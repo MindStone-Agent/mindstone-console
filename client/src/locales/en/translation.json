@@ -3286,7 +3286,7 @@
   "com_mindstone_sys_queue_unknown": "Queue: unknown, the queue file can't be read.",
   "com_mindstone_sys_queue_unreadable": "The delivery queue can't be read: {{0}}",
   "com_mindstone_ent_title": "Enterprise endpoints",
-  "com_mindstone_ent_hint": "Your organization's own model service: Azure OpenAI or AI Foundry, Amazon Bedrock, Google Vertex AI, or an OpenAI-compatible gateway. Keys are stored on the gateway and sent only to the address you enter here.",
+  "com_mindstone_ent_hint": "Your organization's own model service: Azure OpenAI in Microsoft Foundry, Amazon Bedrock, Google Vertex AI, or an OpenAI-compatible gateway. Keys are stored on the gateway and sent only to the address you enter here.",
   "com_mindstone_ent_credentials": "Sign in with",
   "com_mindstone_ent_missing": "Still needed: {{0}}",
   "com_mindstone_ent_register": "Save endpoint",

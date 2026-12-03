@@ -1,7 +1,7 @@
 /**
  * MindStone model providers (MindStone-Agent #126): the providers the agent
  * can use, a live Test for each (one short message through the agent's own
- * path), and enterprise endpoints (Azure OpenAI / AI Foundry, Amazon Bedrock,
+ * path), and enterprise endpoints (Azure OpenAI in Microsoft Foundry, Amazon Bedrock,
  * Google Vertex AI, an OpenAI-compatible enterprise gateway) to add or
  * remove. Adding, testing and removing need advanced settings; keys are only
  * ever named, never shown.
