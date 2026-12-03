@@ -143,7 +143,8 @@ export default function ChatRoute() {
    * invalidate a stored agent pick: on a transient catalog failure (retries are
    * disabled) the map stays unknown, the pick stays trusted, and the gate below
    * releases so the landing never hangs on the error. The list is not requested
-   * at all without the agents "use" permission, so the gate doesn't wait then. */
+   * at all without the agents "use" permission, so once the person's own role has
+   * loaded and denies agents, the gate doesn't wait. */
   const agentsMap: TAgentsMap | undefined = useAgentsMapContext();
   const agentsQuery = useListAgentsQuery(
     { requiredPermission: PermissionBits.VIEW },
@@ -172,6 +173,9 @@ export default function ChatRoute() {
   useEffect(() => {
     // Wait for roles to load so hasAgentAccess has a definitive value in useNewConvo
     const rolesLoaded = roles?.USER != null;
+    /** ADMIN and custom roles load separately from USER; until the person's own
+     * role is in, "no agents access" is not yet an answer. */
+    const ownRoleLoaded = user?.role != null && roles?.[user.role] != null;
     const isNewConvo = conversationId === Constants.NEW_CONVO;
     const isDraftNewConvo = conversation?.conversationId === Constants.NEW_CONVO;
     const draftProjectMismatch = verifiedChatProjectId
@@ -217,7 +221,7 @@ export default function ChatRoute() {
     const awaitsAgentList =
       agentsMap == null &&
       !agentsQuery.isError &&
-      defaultSpecAwaitsAgents(startupConfig, endpointsQuery.data, hasAgentAccess);
+      defaultSpecAwaitsAgents(startupConfig, endpointsQuery.data, hasAgentAccess || !ownRoleLoaded);
     if (awaitsAgentList && (notFoundConvo || (isNewConvo && !hasModelSelection(querySettings)))) {
       return;
     }
@@ -321,6 +325,7 @@ export default function ChatRoute() {
     agentsMap,
     agentsQuery.isError,
     hasAgentAccess,
+    user?.role,
     startupConfig,
     initialConvoQuery.data,
     initialConvoQuery.isError,

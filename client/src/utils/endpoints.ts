@@ -483,15 +483,16 @@ export function getDefaultModelSpec(
  * and the stored last setup names a concrete agent whose existence only the
  * loaded agent map can confirm. Callers should defer `getDefaultModelSpec`
  * until the agent list query settles (data or error) while this returns true.
- * The list is never requested for a person whose role can't use agents
- * (`canUseAgents` false), so there is nothing to wait for.
+ * `agentListWillSettle` is false only when the list will never be requested:
+ * the person's own role has loaded and can't use agents. Then there is nothing
+ * to wait for. While that role is still loading, pass true and keep waiting.
  */
 export function defaultSpecAwaitsAgents(
-  startupConfig?: t.TStartupConfig,
-  endpointsConfig?: t.TEndpointsConfig,
-  canUseAgents = true,
+  startupConfig: t.TStartupConfig | undefined,
+  endpointsConfig: t.TEndpointsConfig | undefined,
+  agentListWillSettle: boolean,
 ): boolean {
-  if (!canUseAgents) {
+  if (!agentListWillSettle) {
     return false;
   }
 
