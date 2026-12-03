@@ -11,6 +11,7 @@ import { ScreenshotProvider, useApiErrorBoundary } from './hooks';
 import WakeLockManager from '~/components/System/WakeLockManager';
 import QueryDevtoolsGate from '~/components/QueryDevtoolsGate';
 import LanguageSync from '~/components/System/LanguageSync';
+import RuntimeBrand from './components/Brand/RuntimeBrand';
 import { initializeFontSize } from '~/store/fontSize';
 import { LiveAnnouncer } from '~/a11y';
 import { router } from './routes';
@@ -56,6 +57,7 @@ const App = () => {
             // so the person's own light/dark choice persists over the brand colors
             {...envThemeProviderProps(envTheme)}
           >
+            <RuntimeBrand envTheme={envTheme} />
             {/* The ThemeProvider will automatically:
                 1. Apply dark/light mode classes
                 2. Apply custom theme colors if envTheme is provided
