@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { RecoilRoot } from 'recoil';
 import { DndProvider } from 'react-dnd';
 import { RouterProvider } from 'react-router-dom';
@@ -45,7 +45,8 @@ const App = () => {
   }, []);
 
   // Load theme from environment variables if available
-  const envTheme = getThemeFromEnv();
+  // Build-time values never change; a new object each render would re-apply them over the runtime brand.
+  const envTheme = useMemo(() => getThemeFromEnv(), []);
 
   return (
     <QueryClientProvider client={queryClient}>

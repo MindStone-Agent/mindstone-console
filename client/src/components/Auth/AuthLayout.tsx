@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { ThemeSelector } from '@librechat/client';
 import { TStartupConfig } from 'librechat-data-provider';
 import { ErrorMessage } from '~/components/Auth/ErrorMessage';
@@ -6,6 +7,8 @@ import SocialLoginRender from './SocialLoginRender';
 import { BlinkAnimation } from './BlinkAnimation';
 import { Banner } from '../Banners';
 import Footer from './Footer';
+
+const STOCK_LOGO = 'assets/logo.svg';
 
 function AuthLayout({
   children,
@@ -27,6 +30,10 @@ function AuthLayout({
   const localize = useLocalize();
 
   const hasStartupConfigError = startupConfigError !== null && startupConfigError !== undefined;
+  const [brandLogoFailed, setBrandLogoFailed] = useState(false);
+  /** Wait for the config so a branded deploy never flashes the stock logo; a failed load shows it. */
+  const showLogo = startupConfig != null || hasStartupConfigError;
+  const logoSrc = startupConfig?.logoUrl && !brandLogoFailed ? startupConfig.logoUrl : STOCK_LOGO;
   const DisplayError = () => {
     if (hasStartupConfigError) {
       return (
@@ -64,11 +71,14 @@ function AuthLayout({
       <Banner />
       <BlinkAnimation active={isFetching}>
         <div className="mt-6 h-10 w-full bg-cover">
-          <img
-            src={startupConfig?.logoUrl ?? 'assets/logo.svg'}
-            className="h-full w-full object-contain"
-            alt={localize('com_ui_logo', { 0: startupConfig?.appTitle ?? 'LibreChat' })}
-          />
+          {showLogo && (
+            <img
+              src={logoSrc}
+              onError={logoSrc === STOCK_LOGO ? undefined : () => setBrandLogoFailed(true)}
+              className="h-full w-full object-contain"
+              alt={localize('com_ui_logo', { 0: startupConfig?.appTitle ?? 'LibreChat' })}
+            />
+          )}
         </div>
       </BlinkAnimation>
       <DisplayError />

@@ -16,7 +16,7 @@ export const RUNTIME_BRAND_THEME = 'brand';
  */
 export default function RuntimeBrand({ envTheme }: { envTheme?: IThemeRGB }) {
   const { data: startupConfig } = useGetStartupConfig();
-  const { setThemeRGB, setThemeName, resetTheme, themeName } = useTheme();
+  const { setThemeRGB, setThemeName, setThemeDefinition, themeName } = useTheme();
   const brandTheme = startupConfig?.brandTheme;
   const faviconUrl = startupConfig?.faviconUrl;
   const loaded = startupConfig !== undefined;
@@ -33,7 +33,8 @@ export default function RuntimeBrand({ envTheme }: { envTheme?: IThemeRGB }) {
         setThemeRGB(envTheme);
         setThemeName(undefined);
       } else {
-        resetTheme();
+        // Clears the colors only. resetTheme() would also set light/dark back to 'system'.
+        setThemeDefinition(undefined);
       }
     }
     // themeName is read to clear a stale brand once; it is not a trigger

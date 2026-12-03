@@ -5,6 +5,7 @@ const mockTheme = {
   setThemeRGB: jest.fn(),
   setThemeName: jest.fn(),
   resetTheme: jest.fn(),
+  setThemeDefinition: jest.fn(),
   themeName: undefined as string | undefined,
 };
 let mockStartupConfig: Record<string, unknown> | undefined;
@@ -16,7 +17,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockTheme.themeName = undefined;
   mockStartupConfig = undefined;
-  document.head.innerHTML = '<link rel="icon" type="image/png" href="assets/favicon-32x32.png" />';
+  document.head.innerHTML =
+    '<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32x32.png" />' +
+    '<link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16x16.png" />';
 });
 
 describe('RuntimeBrand', () => {
@@ -24,6 +27,7 @@ describe('RuntimeBrand', () => {
     mockTheme.themeName = RUNTIME_BRAND_THEME;
     render(<RuntimeBrand />);
     expect(mockTheme.setThemeRGB).not.toHaveBeenCalled();
+    expect(mockTheme.setThemeDefinition).not.toHaveBeenCalled();
     expect(mockTheme.resetTheme).not.toHaveBeenCalled();
   });
 
@@ -41,7 +45,9 @@ describe('RuntimeBrand', () => {
     mockStartupConfig = {};
     mockTheme.themeName = RUNTIME_BRAND_THEME;
     render(<RuntimeBrand />);
-    expect(mockTheme.resetTheme).toHaveBeenCalled();
+    expect(mockTheme.setThemeDefinition).toHaveBeenCalledWith(undefined);
+    // resetTheme would also reset the person's light/dark choice
+    expect(mockTheme.resetTheme).not.toHaveBeenCalled();
   });
 
   it('falls back to the build-time colors when the runtime brand is dropped', () => {
@@ -57,14 +63,18 @@ describe('RuntimeBrand', () => {
     mockTheme.themeName = 'custom';
     render(<RuntimeBrand />);
     expect(mockTheme.resetTheme).not.toHaveBeenCalled();
+    expect(mockTheme.setThemeDefinition).not.toHaveBeenCalled();
     expect(mockTheme.setThemeRGB).not.toHaveBeenCalled();
   });
 
   it('sets the favicon from the startup config', () => {
     mockStartupConfig = { faviconUrl: '/assets/brand.ico' };
     render(<RuntimeBrand />);
-    const link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
-    expect(link?.getAttribute('href')).toBe('/assets/brand.ico');
-    expect(link?.hasAttribute('type')).toBe(false);
+    const links = [...document.querySelectorAll<HTMLLinkElement>('link[rel="icon"]')];
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link.getAttribute('href')).toBe('/assets/brand.ico');
+      expect(link.hasAttribute('type')).toBe(false);
+    }
   });
 });

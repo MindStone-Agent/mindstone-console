@@ -119,6 +119,30 @@ afterEach(() => {
   delete process.env.CODE_ENVIRONMENT_DECISION_VERSION;
 });
 
+const BRAND_ENV = {
+  REACT_APP_THEME_ACCENT_PRIMARY: '1 2 3',
+  BRAND_LOGO_URL: 'https://cdn.example/logo.svg',
+  BRAND_FAVICON_URL: '/assets/brand.ico',
+};
+
+async function getConfigWithBrandEnv(user) {
+  mockGetAppConfig.mockResolvedValue(baseAppConfig);
+  Object.assign(process.env, BRAND_ENV);
+  try {
+    return (await request(createApp(user)).get('/api/config')).body;
+  } finally {
+    for (const key of Object.keys(BRAND_ENV)) {
+      delete process.env[key];
+    }
+  }
+}
+
+const EXPECTED_BRAND = {
+  brandTheme: { 'rgb-accent-primary': '1 2 3' },
+  logoUrl: 'https://cdn.example/logo.svg',
+  faviconUrl: '/assets/brand.ico',
+};
+
 describe('GET /api/config', () => {
   describe('unauthenticated (no req.user)', () => {
     it('should call getAppConfig with baseOnly when no tenant context', async () => {
@@ -256,6 +280,10 @@ describe('GET /api/config', () => {
       expect(response.body).not.toHaveProperty('interface');
     });
 
+    it('serves the runtime brand before sign-in, so the sign-in page is branded', async () => {
+      expect(await getConfigWithBrandEnv(null)).toMatchObject(EXPECTED_BRAND);
+    });
+
     it('should include shared env var fields', async () => {
       mockGetAppConfig.mockResolvedValue(baseAppConfig);
       process.env.APP_TITLE = 'Test App';
@@ -310,6 +338,10 @@ describe('GET /api/config', () => {
   });
 
   describe('authenticated (req.user exists)', () => {
+    it('serves the runtime brand after sign-in too', async () => {
+      expect(await getConfigWithBrandEnv(mockUser)).toMatchObject(EXPECTED_BRAND);
+    });
+
     it('should call getAppConfig with role, userId, and tenantId', async () => {
       mockGetAppConfig.mockResolvedValue(baseAppConfig);
       mockGetTenantId.mockReturnValue('fallback-tenant');
