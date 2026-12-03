@@ -133,6 +133,6 @@ describe('mobile drawer header', () => {
     });
 
     expect(screen.queryByTestId('nav-agents-marketplace-button')).not.toBeInTheDocument();
-    expect(document.querySelector('a[href="/agents"]')).toBeNull();
+    expect(document.querySelector('a[href^="/agents"]')).toBeNull();
   });
 });

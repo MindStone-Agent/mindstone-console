@@ -192,6 +192,11 @@ export const router = createBrowserRouter(
               element: <MindStoneMemoryView />,
             },
             {
+              /** There is no agent marketplace; old /agents links land on a new chat. */
+              path: 'agents/*',
+              element: <Navigate to="/c/new" replace={true} />,
+            },
+            {
               path: 'prompts',
               element: <Navigate to="/c/new" replace={true} />,
             },

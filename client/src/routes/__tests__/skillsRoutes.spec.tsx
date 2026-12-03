@@ -46,8 +46,16 @@ import { router } from '../index';
 
 type RouteNode = {
   path?: string;
+  element?: { props?: { to?: string } };
   children?: RouteNode[];
 };
+
+function flattenRoutes(routes: RouteNode[]): RouteNode[] {
+  return routes.flatMap((route) => [
+    route,
+    ...(route.children ? flattenRoutes(route.children) : []),
+  ]);
+}
 
 function flattenPaths(routes: RouteNode[]): string[] {
   return routes.flatMap((route) => [
@@ -63,9 +71,12 @@ describe('skills routes', () => {
     expect(paths).toContain('skills/new');
   });
 
-  it('routes no agent marketplace', () => {
-    const paths = flattenPaths((router as unknown as { routes: RouteNode[] }).routes);
+  it('routes /agents only to a redirect to a new chat (there is no agent marketplace)', () => {
+    const agentRoutes = flattenRoutes((router as unknown as { routes: RouteNode[] }).routes).filter(
+      (route) => route.path != null && /(^|\/)agents(\/|$|\*)/.test(route.path),
+    );
 
-    expect(paths.filter((path) => path === 'agents' || path.startsWith('agents/'))).toEqual([]);
+    expect(agentRoutes.map((route) => route.path)).toEqual(['agents/*']);
+    expect(agentRoutes[0].element?.props?.to).toBe('/c/new');
   });
 });

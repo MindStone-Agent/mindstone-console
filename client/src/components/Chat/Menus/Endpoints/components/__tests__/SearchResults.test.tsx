@@ -141,7 +141,7 @@ describe('SearchResults', () => {
     expect(mockNavigate).not.toHaveBeenCalledWith('/agents');
   });
 
-  it('does not render agents as a selectable endpoint when marketplace and agent rows are unavailable', () => {
+  it('does not render agents as a selectable endpoint when no agent rows are available', () => {
     mockSelectedValues = { endpoint: '', model: '', modelSpec: '' };
     render(
       <SearchResults
