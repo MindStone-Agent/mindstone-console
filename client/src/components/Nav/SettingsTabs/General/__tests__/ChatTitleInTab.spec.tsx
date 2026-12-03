@@ -124,9 +124,9 @@ describe('ChatTitleInTab', () => {
 
   it('preserves page-specific titles outside chat routes', () => {
     localStorage.setItem(CHAT_TITLE_IN_TAB_KEY, JSON.stringify(true));
-    document.title = 'Agent Marketplace | LibreChat';
+    document.title = 'Skills | LibreChat';
     renderToggle({
-      route: '/agents',
+      route: '/skills',
       recoilConversation: createConversation('conversation-1', 'Previous chat'),
     });
 
@@ -137,6 +137,6 @@ describe('ChatTitleInTab', () => {
 
     expect(toggle).not.toBeChecked();
     expect(localStorage.getItem(CHAT_TITLE_IN_TAB_KEY)).toBe('false');
-    expect(document.title).toBe('Agent Marketplace | LibreChat');
+    expect(document.title).toBe('Skills | LibreChat');
   });
 });

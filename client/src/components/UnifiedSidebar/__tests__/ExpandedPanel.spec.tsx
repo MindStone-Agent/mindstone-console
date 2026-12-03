@@ -44,7 +44,6 @@ jest.mock('~/store', () => {
 jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string) => key,
   useNewConvo: () => ({ newConversation: mockNewConversation }),
-  useShowMarketplace: () => false,
 }));
 
 /**
@@ -181,6 +180,13 @@ describe('ExpandedPanel', () => {
       fireEvent.click(inactiveButton);
       expect(onExpand).toHaveBeenCalledTimes(1);
       expect(localStorage.getItem('side:active-panel')).toBe('prompts');
+    });
+
+    it('has no marketplace entry and no link to /agents', () => {
+      renderPanel({ expanded: true });
+
+      expect(screen.queryByTestId('nav-agents-marketplace-button')).not.toBeInTheDocument();
+      expect(document.querySelector('a[href^="/agents"]')).toBeNull();
     });
 
     it('notifies mobile navigation after a route link is selected', () => {

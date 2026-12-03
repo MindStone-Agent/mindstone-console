@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { dataService, MutationKeys, PermissionBits, QueryKeys } from 'librechat-data-provider';
-import type { QueryClient, UseMutationResult } from '@tanstack/react-query';
+import type { UseMutationResult } from '@tanstack/react-query';
 import type * as t from 'librechat-data-provider';
 
 /**
@@ -97,7 +97,6 @@ export const useCreateAgentMutation = (
           });
         });
       })(allAgentViewAndEditQueryKeys);
-      invalidateAgentMarketplaceQueries(queryClient);
 
       return options?.onSuccess?.(newAgent, variables, context);
     },
@@ -149,7 +148,6 @@ export const useUpdateAgentMutation = (
           [QueryKeys.agent, variables.agent_id, 'expanded'],
           updatedAgent,
         );
-        invalidateAgentMarketplaceQueries(queryClient);
 
         return options?.onSuccess?.(updatedAgent, variables, context);
       },
@@ -209,7 +207,6 @@ export const useDeleteAgentMutation = (
           },
           (agent) => (agent ? pruneAgentEdges(agent, variables.agent_id) : agent),
         );
-        invalidateAgentMarketplaceQueries(queryClient);
 
         return options?.onSuccess?.(_data, variables, data);
       },
@@ -249,7 +246,6 @@ export const useDuplicateAgentMutation = (
         const existingActions = queryClient.getQueryData<t.Action[]>([QueryKeys.actions]) || [];
 
         queryClient.setQueryData<t.Action[]>([QueryKeys.actions], existingActions.concat(actions));
-        invalidateAgentMarketplaceQueries(queryClient);
 
         return options?.onSuccess?.({ agent, actions }, variables, context);
       },
@@ -299,7 +295,6 @@ export const useUploadAgentAvatarMutation = (
         [QueryKeys.agent, variables.agent_id, 'expanded'],
         updatedAgent,
       );
-      invalidateAgentMarketplaceQueries(queryClient);
 
       return options?.onSuccess?.(updatedAgent, variables, context);
     },
@@ -486,8 +481,4 @@ export const useRevertAgentVersionMutation = (
       },
     },
   );
-};
-
-export const invalidateAgentMarketplaceQueries = (queryClient: QueryClient) => {
-  queryClient.invalidateQueries([QueryKeys.marketplaceAgents]);
 };

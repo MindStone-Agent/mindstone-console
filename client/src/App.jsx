@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { RecoilRoot } from 'recoil';
 import { DndProvider } from 'react-dnd';
 import { RouterProvider } from 'react-router-dom';
@@ -6,11 +6,12 @@ import * as RadixToast from '@radix-ui/react-toast';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { QueryClient, QueryClientProvider, QueryCache } from '@tanstack/react-query';
 import { Toast, ThemeProvider, ToastProvider, useInputModality } from '@librechat/client';
+import { envThemeProviderProps, getThemeFromEnv } from './utils/getThemeFromEnv';
 import { ScreenshotProvider, useApiErrorBoundary } from './hooks';
 import WakeLockManager from '~/components/System/WakeLockManager';
 import QueryDevtoolsGate from '~/components/QueryDevtoolsGate';
 import LanguageSync from '~/components/System/LanguageSync';
-import { getThemeFromEnv } from './utils/getThemeFromEnv';
+import RuntimeBrand from './components/Brand/RuntimeBrand';
 import { initializeFontSize } from '~/store/fontSize';
 import { LiveAnnouncer } from '~/a11y';
 import { router } from './routes';
@@ -44,7 +45,8 @@ const App = () => {
   }, []);
 
   // Load theme from environment variables if available
-  const envTheme = getThemeFromEnv();
+  // Build-time values never change; a new object each render would re-apply them over the runtime brand.
+  const envTheme = useMemo(() => getThemeFromEnv(), []);
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -52,10 +54,11 @@ const App = () => {
         <LanguageSync />
         <LiveAnnouncer>
           <ThemeProvider
-            // Only pass initialTheme and themeRGB if environment theme exists
-            // This allows localStorage values to persist when no env theme is set
-            {...(envTheme && { initialTheme: 'system', themeRGB: envTheme })}
+            // A build-time brand theme passes its colors only, never an initialTheme,
+            // so the person's own light/dark choice persists over the brand colors
+            {...envThemeProviderProps(envTheme)}
           >
+            <RuntimeBrand envTheme={envTheme} />
             {/* The ThemeProvider will automatically:
                 1. Apply dark/light mode classes
                 2. Apply custom theme colors if envTheme is provided

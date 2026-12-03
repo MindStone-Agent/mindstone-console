@@ -9,7 +9,6 @@ import {
   RequestPasswordReset,
 } from '~/components/Auth';
 import MindStoneDiagnosticsView from '~/components/MindStone/DiagnosticsView';
-import { MarketplaceProvider } from '~/components/Agents/MarketplaceContext';
 import MindStoneOnboardingView from '~/components/MindStone/OnboardingView';
 import MindStoneApprovalsView from '~/components/MindStone/ApprovalsView';
 import MindStoneProvidersView from '~/components/MindStone/ProvidersView';
@@ -18,7 +17,6 @@ import MindStonePersonasView from '~/components/MindStone/PersonasView';
 import MindStoneSecretsView from '~/components/MindStone/SecretsView';
 import MindStoneSkillsView from '~/components/MindStone/SkillsView';
 import MindStoneMemoryView from '~/components/MindStone/MemoryView';
-import AgentMarketplace from '~/components/Agents/Marketplace';
 import { OAuthSuccess, OAuthError } from '~/components/OAuth';
 import { AuthContextProvider } from '~/hooks/AuthContext';
 import RouteErrorBoundary from './RouteErrorBoundary';
@@ -194,6 +192,11 @@ export const router = createBrowserRouter(
               element: <MindStoneMemoryView />,
             },
             {
+              /** There is no agent marketplace; old /agents links land on a new chat. */
+              path: 'agents/*',
+              element: <Navigate to="/c/new" replace={true} />,
+            },
+            {
               path: 'prompts',
               element: <Navigate to="/c/new" replace={true} />,
             },
@@ -233,22 +236,6 @@ export const router = createBrowserRouter(
             {
               path: 'projects/:projectId',
               lazy: loadProjectWorkspace,
-            },
-            {
-              path: 'agents',
-              element: (
-                <MarketplaceProvider>
-                  <AgentMarketplace />
-                </MarketplaceProvider>
-              ),
-            },
-            {
-              path: 'agents/:category',
-              element: (
-                <MarketplaceProvider>
-                  <AgentMarketplace />
-                </MarketplaceProvider>
-              ),
             },
           ],
         },

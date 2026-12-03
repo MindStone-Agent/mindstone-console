@@ -17,8 +17,8 @@ interface VirtualizedModelListProps {
   isFavorite: (modelId: string) => boolean;
   onToggleFavorite: (modelId: string) => void;
   endpointIndex?: number;
-  /** Count of options rendered ahead of this list in the same listbox (marketplace entry,
-   *  model specs), so `aria-posinset` is relative to the whole listbox and not just this list. */
+  /** Count of options rendered ahead of this list in the same listbox (model specs), so
+   *  `aria-posinset` is relative to the whole listbox and not just this list. */
   precedingOptionCount: number;
 }
 

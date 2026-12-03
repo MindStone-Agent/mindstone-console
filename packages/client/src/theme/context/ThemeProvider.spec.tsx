@@ -75,6 +75,34 @@ beforeEach(() => {
 });
 
 describe('ThemeProvider', () => {
+  it('keeps a saved light/dark choice when a brand theme is passed without initialTheme', async () => {
+    localStorage.setItem('color-theme', 'dark');
+    render(
+      <ThemeProvider themeRGB={{ 'rgb-accent-primary': '1 2 3' }}>
+        <Controls />
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => {
+      expect(document.documentElement).toHaveClass('dark');
+    });
+    expect(localStorage.getItem('color-theme')).toBe('dark');
+    expect(document.documentElement.style.getPropertyValue('--accent-primary')).toBe('1 2 3');
+  });
+
+  it('an initialTheme overwrites the saved choice (why a brand theme must not pass one)', async () => {
+    localStorage.setItem('color-theme', 'dark');
+    render(
+      <ThemeProvider initialTheme="system" themeRGB={{ 'rgb-accent-primary': '1 2 3' }}>
+        <Controls />
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => {
+      expect(localStorage.getItem('color-theme')).toBe('system');
+    });
+  });
+
   it('preserves CSS fallbacks for colors omitted by legacy RGB props', async () => {
     document.documentElement.style.setProperty('--text-primary', '9 9 9');
     render(
