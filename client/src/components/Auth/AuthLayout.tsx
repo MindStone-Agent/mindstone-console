@@ -30,10 +30,13 @@ function AuthLayout({
   const localize = useLocalize();
 
   const hasStartupConfigError = startupConfigError !== null && startupConfigError !== undefined;
-  const [brandLogoFailed, setBrandLogoFailed] = useState(false);
+  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
   /** Wait for the config so a branded deploy never flashes the stock logo; a failed load shows it. */
   const showLogo = startupConfig != null || hasStartupConfigError;
-  const logoSrc = startupConfig?.logoUrl && !brandLogoFailed ? startupConfig.logoUrl : STOCK_LOGO;
+  const logoSrc =
+    startupConfig?.logoUrl && startupConfig.logoUrl !== failedLogoUrl
+      ? startupConfig.logoUrl
+      : STOCK_LOGO;
   const DisplayError = () => {
     if (hasStartupConfigError) {
       return (
@@ -74,7 +77,7 @@ function AuthLayout({
           {showLogo && (
             <img
               src={logoSrc}
-              onError={logoSrc === STOCK_LOGO ? undefined : () => setBrandLogoFailed(true)}
+              onError={logoSrc === STOCK_LOGO ? undefined : () => setFailedLogoUrl(logoSrc)}
               className="h-full w-full object-contain"
               alt={localize('com_ui_logo', { 0: startupConfig?.appTitle ?? 'LibreChat' })}
             />

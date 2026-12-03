@@ -39,6 +39,33 @@ describe('getBrandConfig', () => {
     );
   });
 
+  it.each([
+    ['THEME_LOGO', 'BRAND_LOGO_URL'],
+    ['THEME_LOGO_URL', 'BRAND_LOGO_URL'],
+    ['REACT_APP_THEME_LOGO', 'BRAND_LOGO_URL'],
+    ['THEME_FAVICON', 'BRAND_FAVICON_URL'],
+    ['REACT_APP_THEME_FAVICON_URL', 'BRAND_FAVICON_URL'],
+    ['THEME_NAME', 'APP_TITLE'],
+    ['THEME_TITLE', 'APP_TITLE'],
+  ])('points %s at %s, the setting that does that job', (key, right) => {
+    mockWarn.mockClear();
+    expect(getBrandConfig({ [key]: 'https://cdn.example/x.svg' })).toEqual({});
+    expect(mockWarn).toHaveBeenCalledWith(expect.stringContaining(`set ${right} instead`));
+  });
+
+  it('warns about a rejected logo or favicon URL', () => {
+    mockWarn.mockClear();
+    getBrandConfig({ BRAND_LOGO_URL: 'http://plain.example/x.svg' });
+    expect(mockWarn).toHaveBeenCalledWith(expect.stringContaining('BRAND_LOGO_URL'));
+  });
+
+  it.each(['/.//evil.example/x', '/..//evil.example/x', '/a/..//evil.example/x'])(
+    'rejects %j, whose resolved path starts with // (another host if resolved again)',
+    (bad) => {
+      expect(safeAssetUrl(bad)).toBeUndefined();
+    },
+  );
+
   it('warns once per distinct problem, not on every request', () => {
     mockWarn.mockClear();
     getBrandConfig({ THEME_ONCE_ONLY: '1 2 3' });

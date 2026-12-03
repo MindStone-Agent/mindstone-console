@@ -18,6 +18,12 @@ const { logger } = require('@librechat/data-schemas');
  */
 const THEME_ENV = /^REACT_APP_THEME_([A-Z0-9_]+)$/;
 const UNPREFIXED_THEME_ENV = /^THEME_[A-Z0-9_]+$/;
+/** Theme-style names someone may guess for the settings that are not colors. */
+const NON_COLOR_HINTS = [
+  [/^(REACT_APP_)?THEME_LOGO/, 'BRAND_LOGO_URL'],
+  [/^(REACT_APP_)?THEME_FAVICON/, 'BRAND_FAVICON_URL'],
+  [/^(REACT_APP_)?THEME_(NAME|TITLE|APP_TITLE)$/, 'APP_TITLE'],
+];
 const TRIPLET = /^(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})$/;
 const SAME_ORIGIN_BASE = 'https://same-origin.invalid';
 
@@ -69,7 +75,10 @@ function safeAssetUrl(value) {
     return undefined;
   }
   if (url.startsWith('/')) {
-    return parsed.origin === SAME_ORIGIN_BASE ? url : undefined;
+    // A path that resolves to "//..." would read as another host wherever it is resolved again.
+    return parsed.origin === SAME_ORIGIN_BASE && !parsed.pathname.startsWith('//')
+      ? url
+      : undefined;
   }
   return /^https:\/\//i.test(url) && parsed.protocol === 'https:' ? url : undefined;
 }
@@ -81,6 +90,11 @@ function safeAssetUrl(value) {
 function getBrandConfig(env = process.env) {
   const brandTheme = {};
   for (const [key, value] of Object.entries(env)) {
+    const hint = NON_COLOR_HINTS.find(([pattern]) => pattern.test(key));
+    if (hint) {
+      warnOnce(`${key} is not a brand setting; set ${hint[1]} instead`);
+      continue;
+    }
     const match = THEME_ENV.exec(key);
     if (match) {
       const triplet = normalizeTriplet(value);

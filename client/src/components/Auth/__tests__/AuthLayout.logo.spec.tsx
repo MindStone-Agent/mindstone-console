@@ -60,4 +60,22 @@ describe('AuthLayout logo', () => {
     fireEvent.error(logo() as HTMLElement);
     expect(logo()).toHaveAttribute('src', 'assets/logo.svg');
   });
+
+  it('tries a new brand logo URL after an earlier one failed', () => {
+    const view = renderLayout({ logoUrl: 'https://cdn.example/missing.svg' });
+    fireEvent.error(logo() as HTMLElement);
+    view.rerender(
+      <AuthLayout
+        header={null}
+        isFetching={false}
+        startupConfig={{ logoUrl: 'https://cdn.example/fixed.svg' } as TStartupConfig}
+        startupConfigError={undefined}
+        pathname="/login"
+        error={null}
+      >
+        <div />
+      </AuthLayout>,
+    );
+    expect(logo()).toHaveAttribute('src', 'https://cdn.example/fixed.svg');
+  });
 });
