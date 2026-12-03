@@ -19,3 +19,16 @@ export function getThemeFromEnv(env = import.meta.env) {
 
   return Object.keys(theme).length > 0 ? theme : undefined;
 }
+
+/**
+ * The ThemeProvider props for a build-time brand theme. Only the colors: no
+ * `initialTheme`. Passing `initialTheme: 'system'` here reset the person's own
+ * light/dark choice to system on every page load (ThemeProvider writes an
+ * initialTheme back to storage), so a branded deployment lost the mode switcher.
+ * The brand colors layer over whichever mode the person picked.
+ * @param {import('@librechat/client').IThemeRGB | undefined} envTheme
+ * @returns {{ themeRGB?: import('@librechat/client').IThemeRGB }}
+ */
+export function envThemeProviderProps(envTheme) {
+  return envTheme ? { themeRGB: envTheme } : {};
+}

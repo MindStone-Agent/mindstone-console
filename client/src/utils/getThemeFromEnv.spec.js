@@ -1,4 +1,4 @@
-import { getThemeFromEnv } from './getThemeFromEnv';
+import { envThemeProviderProps, getThemeFromEnv } from './getThemeFromEnv';
 
 describe('getThemeFromEnv', () => {
   it('loads link and accent colors', () => {
@@ -76,5 +76,17 @@ describe('getThemeFromEnv', () => {
 
   it('reads the build-time environment when no source is given', () => {
     expect(getThemeFromEnv()).toBeUndefined();
+  });
+});
+
+describe('envThemeProviderProps', () => {
+  it('passes the brand colors and never an initialTheme, so a saved light/dark choice persists', () => {
+    const theme = { 'rgb-accent-primary': '1 2 3' };
+    expect(envThemeProviderProps(theme)).toEqual({ themeRGB: theme });
+    expect(envThemeProviderProps(theme)).not.toHaveProperty('initialTheme');
+  });
+
+  it('passes nothing when no brand theme is set', () => {
+    expect(envThemeProviderProps(undefined)).toEqual({});
   });
 });
