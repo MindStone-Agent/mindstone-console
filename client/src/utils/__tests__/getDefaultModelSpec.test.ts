@@ -634,6 +634,14 @@ describe('defaultSpecAwaitsAgents', () => {
     );
   });
 
+  it('does not await when the person cannot use agents: the list is never requested for them', () => {
+    persistAgentSelection('agent_123');
+
+    expect(
+      defaultSpecAwaitsAgents(createStartupConfig([softSpec]), fullEndpointsConfig, false),
+    ).toBe(false);
+  });
+
   it('does not await without a stored agent pick', () => {
     expect(defaultSpecAwaitsAgents(createStartupConfig([softSpec]), fullEndpointsConfig)).toBe(
       false,

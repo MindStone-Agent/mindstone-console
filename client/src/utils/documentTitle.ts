@@ -6,7 +6,8 @@ export const DEFAULT_APP_TITLE = 'LibreChat';
 export const hasRealTitle = (title?: string | null): title is string =>
   title != null && title !== '' && title !== 'New Chat';
 
-const getAppTitle = (): string => {
+/** The app title last served by the startup config (kept in storage), else the default. */
+export const getAppTitle = (): string => {
   try {
     return localStorage.getItem(LocalStorageKeys.APP_TITLE) || DEFAULT_APP_TITLE;
   } catch {
