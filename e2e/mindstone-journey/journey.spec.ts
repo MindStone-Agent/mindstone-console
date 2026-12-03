@@ -2442,11 +2442,11 @@ test('J10 persona builder in the Console: a skill and a private KB, saved not ac
   }
 });
 
-/** The provider step's enterprise choice for Azure (the gateway names it "Azure OpenAI / AI Foundry"), and its form. */
+/** The provider step's enterprise choice for Azure (the gateway names it "Azure OpenAI in Microsoft Foundry"), and its form. */
 const AZURE_CHOICE = /^Azure OpenAI\b/;
 const AZURE_FORM = 'ms-ent-form-azure-openai';
 
-test('J11 enterprise endpoint (Azure OpenAI / Foundry): saved, tested and chatted through in the UI', async ({}, testInfo) => {
+test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested and chatted through in the UI', async ({}, testInfo) => {
   testInfo.setTimeout(12 * 60_000);
   const expectEnterprise = process.env.UAT_EXPECT_ENTERPRISE === '1';
   testInfo.annotations.push({ type: 'label', description: expectEnterprise ? 'gated: UAT_EXPECT_ENTERPRISE=1' : 'not gated' });
@@ -2498,7 +2498,7 @@ test('J11 enterprise endpoint (Azure OpenAI / Foundry): saved, tested and chatte
     test.fixme(
       true,
       `PENDING ${ISSUES.enterprise}: ${decision.why}. Not gated (set UAT_EXPECT_ENTERPRISE=1 to require it). ` +
-        'Done when: the provider step (and settings) offer Azure OpenAI / AI Foundry with a form (Endpoint, Deployment names, API key, Save endpoint); ' +
+        'Done when: the provider step (and settings) offer Azure OpenAI in Microsoft Foundry with a form (Endpoint, Deployment names, API key, Save endpoint); ' +
         "saving it against the harness's stub Azure endpoint shows the setup's Test, whose result (ms-ent-test-result) is a success with the stub's token, " +
         'and the stub logged an authenticated POST <endpoint>/responses?api-version=v1 (the key in api-key); choosing its deployment as the model makes ' +
         "a chat's reply come from the stub (its token on screen, the chat's own message in the stub's log); and no gateway credential ever reaches the endpoint.",
