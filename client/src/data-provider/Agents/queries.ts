@@ -1,7 +1,15 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { QueryKeys, dataService, EModelEndpoint, PermissionBits } from 'librechat-data-provider';
+import {
+  QueryKeys,
+  dataService,
+  Permissions,
+  EModelEndpoint,
+  PermissionBits,
+  PermissionTypes,
+} from 'librechat-data-provider';
 import type { QueryObserverResult, UseQueryOptions } from '@tanstack/react-query';
 import type t from 'librechat-data-provider';
+import useHasAccess from '~/hooks/Roles/useHasAccess';
 import { isEphemeralAgent } from '~/common';
 
 /**
@@ -73,7 +81,12 @@ export const useListAgentsQuery = <TData = t.AgentListResponse>(
   const queryClient = useQueryClient();
   const endpointsConfig = queryClient.getQueryData<t.TEndpointsConfig>([QueryKeys.endpoints]);
 
-  const enabled = !!endpointsConfig?.[EModelEndpoint.agents];
+  /** The server refuses the list (403) without the agents "use" permission, so don't ask. */
+  const hasAgentAccess = useHasAccess({
+    permissionType: PermissionTypes.AGENTS,
+    permission: Permissions.USE,
+  });
+  const enabled = hasAgentAccess && !!endpointsConfig?.[EModelEndpoint.agents];
   return useQuery<t.AgentListResponse, unknown, TData>(
     [QueryKeys.agents, params],
     () => fetchAllAgentPages(params),
