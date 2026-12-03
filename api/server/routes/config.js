@@ -21,6 +21,7 @@ const { hasCapability, hasConfigCapability } = require('~/server/middleware/role
 const { getLdapConfig } = require('~/server/services/Config/ldap');
 const { getRumConfig } = require('~/server/services/Config/rum');
 const { getAppConfig } = require('~/server/services/Config/app');
+const { getBrandConfig } = require('~/server/services/Config/brand');
 
 const router = express.Router();
 const emailLoginEnabled =
@@ -100,6 +101,9 @@ function buildPreLoginPayload() {
       !!process.env.EMAIL_FROM,
     passwordResetEnabled,
   };
+
+  // Runtime brand colors, logo and favicon: pre-login, so the sign-in page is branded too
+  Object.assign(payload, getBrandConfig());
 
   const minPasswordLength = parseInt(process.env.MIN_PASSWORD_LENGTH, 10);
   if (minPasswordLength && !isNaN(minPasswordLength)) {
