@@ -539,7 +539,7 @@ summary() {
   j10_line="J10 persona builder (Console): ${j10_status:-MISSING}; $([[ "${EXPECT_PERSONA_BUILDER}" == 1 ]] && echo "in the gate (UAT_EXPECT_PERSONA_BUILDER=1)" || echo "not in the gate (set UAT_EXPECT_PERSONA_BUILDER=1 to require it)"); never in the DEMO SUBSET"
   local j11_status j11_line
   j11_status=$(awk -F'\t' '$1=="J11"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
-  j11_line="J11 enterprise endpoint (Azure OpenAI / Foundry): ${j11_status:-MISSING}; $([[ "${EXPECT_ENTERPRISE}" == 1 ]] && echo "in the gate (UAT_EXPECT_ENTERPRISE=1)" || echo "not in the gate (set UAT_EXPECT_ENTERPRISE=1 to require it)"); never in the DEMO SUBSET"
+  j11_line="J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): ${j11_status:-MISSING}; $([[ "${EXPECT_ENTERPRISE}" == 1 ]] && echo "in the gate (UAT_EXPECT_ENTERPRISE=1)" || echo "not in the gate (set UAT_EXPECT_ENTERPRISE=1 to require it)"); never in the DEMO SUBSET"
   local j12_status j12_line
   j12_status=$(awk -F'\t' '$1=="J12"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
   j12_line="J12 settings parity (every setup choice on Settings): ${j12_status:-MISSING}; $([[ "${EXPECT_SETTINGS_PARITY}" == 1 ]] && echo "in the gate (UAT_EXPECT_SETTINGS_PARITY=1)" || echo "not in the gate (set UAT_EXPECT_SETTINGS_PARITY=1 to require it)"); never in the DEMO SUBSET"
