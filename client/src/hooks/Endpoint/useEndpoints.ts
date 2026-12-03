@@ -20,9 +20,9 @@ import type {
 import type { ProviderIconResolution } from './useProviderIcon';
 import type { Endpoint } from '~/common';
 import useMindStoneModelNames, { MINDSTONE_ENDPOINT } from './useMindStoneModelNames';
-import { useHasAccess } from '~/hooks';
 import { resolveProviderIcon } from './useProviderIcon';
 import { useGetEndpointsQuery } from '~/data-provider';
+import { useHasAccess } from '~/hooks';
 import { mapEndpoints } from '~/utils';
 
 const defaultInterface = getConfigDefaults().interface;
