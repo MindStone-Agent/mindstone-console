@@ -59,14 +59,12 @@ const noModelsEndpoint: Endpoint = {
   icon: null,
 };
 
-const agentsMarketplaceEndpoint: Endpoint = {
+const agentsEndpoint: Endpoint = {
   value: 'agents',
   label: 'My Agents',
   hasModels: true,
   models: [{ name: 'agent-1' }],
   agentNames: { 'agent-1': 'Support Agent' },
-  showMarketplace: true,
-  searchAliases: ['agent marketplace', 'marketplace'],
   icon: null,
 };
 
@@ -130,25 +128,20 @@ describe('SearchResults', () => {
     expect(item).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('renders Marketplace from agent endpoint search results and navigates to agents', () => {
+  it('shows agents by name and offers no marketplace entry', () => {
     mockSelectedValues = { endpoint: '', model: '', modelSpec: '' };
     render(
-      <SearchResults
-        results={[agentsMarketplaceEndpoint]}
-        localize={localize}
-        searchValue="marketplace"
-      />,
+      <SearchResults results={[agentsEndpoint]} localize={localize} searchValue="my agents" />,
     );
 
-    const item = screen.getByRole('menuitem', { name: 'com_agents_marketplace' });
-    expect(item).toBeInTheDocument();
-
+    const item = screen.getByRole('menuitem', { name: /Support Agent/ });
     fireEvent.click(item);
-    expect(mockNavigate).toHaveBeenCalledWith('/agents');
-    expect(mockHandleSelectModel).not.toHaveBeenCalled();
+    expect(mockHandleSelectModel).toHaveBeenCalled();
+    expect(screen.queryByTestId('model-selector-marketplace-item')).not.toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalledWith('/agents');
   });
 
-  it('does not render agents as a selectable endpoint when marketplace and agent rows are unavailable', () => {
+  it('does not render agents as a selectable endpoint when no agent rows are available', () => {
     mockSelectedValues = { endpoint: '', model: '', modelSpec: '' };
     render(
       <SearchResults

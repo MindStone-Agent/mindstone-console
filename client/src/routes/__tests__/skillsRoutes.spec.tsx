@@ -10,11 +10,6 @@ jest.mock('~/components/Auth', () => ({
   RequestPasswordReset: () => null,
 }));
 
-jest.mock('~/components/Agents/MarketplaceContext', () => ({
-  MarketplaceProvider: ({ children }: { children: React.ReactNode }) => children,
-}));
-
-jest.mock('~/components/Agents/Marketplace', () => () => null);
 jest.mock('~/components/OAuth', () => ({
   OAuthSuccess: () => null,
   OAuthError: () => null,
@@ -51,8 +46,16 @@ import { router } from '../index';
 
 type RouteNode = {
   path?: string;
+  element?: { props?: { to?: string } };
   children?: RouteNode[];
 };
+
+function flattenRoutes(routes: RouteNode[]): RouteNode[] {
+  return routes.flatMap((route) => [
+    route,
+    ...(route.children ? flattenRoutes(route.children) : []),
+  ]);
+}
 
 function flattenPaths(routes: RouteNode[]): string[] {
   return routes.flatMap((route) => [
@@ -66,5 +69,14 @@ describe('skills routes', () => {
     const paths = flattenPaths((router as unknown as { routes: RouteNode[] }).routes);
 
     expect(paths).toContain('skills/new');
+  });
+
+  it('routes /agents only to a redirect to a new chat (there is no agent marketplace)', () => {
+    const agentRoutes = flattenRoutes((router as unknown as { routes: RouteNode[] }).routes).filter(
+      (route) => route.path != null && /(^|\/)agents(\/|$|\*)/.test(route.path),
+    );
+
+    expect(agentRoutes.map((route) => route.path)).toEqual(['agents/*']);
+    expect(agentRoutes[0].element?.props?.to).toBe('/c/new');
   });
 });

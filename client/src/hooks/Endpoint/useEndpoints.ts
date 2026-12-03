@@ -20,9 +20,9 @@ import type {
 import type { ProviderIconResolution } from './useProviderIcon';
 import type { Endpoint } from '~/common';
 import useMindStoneModelNames, { MINDSTONE_ENDPOINT } from './useMindStoneModelNames';
-import { useHasAccess, useShowMarketplace } from '~/hooks';
 import { resolveProviderIcon } from './useProviderIcon';
 import { useGetEndpointsQuery } from '~/data-provider';
+import { useHasAccess } from '~/hooks';
 import { mapEndpoints } from '~/utils';
 
 const defaultInterface = getConfigDefaults().interface;
@@ -84,7 +84,6 @@ export const useEndpoints = ({
     permissionType: PermissionTypes.AGENTS,
     permission: Permissions.USE,
   });
-  const showAgentMarketplace = useShowMarketplace();
 
   const assistants: Assistant[] = useMemo(
     () => Object.values(assistantsMap?.[EModelEndpoint.assistants] ?? {}),
@@ -124,7 +123,7 @@ export const useEndpoints = ({
   const mappedEndpoints: Endpoint[] = useMemo(() => {
     return filteredEndpoints.reduce<Endpoint[]>((acc, ep) => {
       const hasModels =
-        (ep === EModelEndpoint.agents && ((agents?.length ?? 0) > 0 || showAgentMarketplace)) ||
+        (ep === EModelEndpoint.agents && (agents?.length ?? 0) > 0) ||
         (ep === EModelEndpoint.assistants && assistants?.length > 0) ||
         (ep !== EModelEndpoint.assistants &&
           ep !== EModelEndpoint.agents &&
@@ -141,11 +140,6 @@ export const useEndpoints = ({
         hasModels,
         icon: createEndpointIcon(ep, resolveProviderIcon({ endpoint: ep, endpointsConfig })),
       };
-
-      if (ep === EModelEndpoint.agents && showAgentMarketplace) {
-        result.showMarketplace = true;
-        result.searchAliases = ['agent marketplace', 'marketplace'];
-      }
 
       // Handle agents case
       if (ep === EModelEndpoint.agents && (agents?.length ?? 0) > 0) {
@@ -231,7 +225,6 @@ export const useEndpoints = ({
     filteredEndpoints,
     modelsQuery.data,
     mindStoneModelNames,
-    showAgentMarketplace,
   ]);
 
   return {

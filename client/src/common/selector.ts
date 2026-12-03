@@ -12,7 +12,6 @@ export interface Endpoint {
   /** Display names for model ids, such as MindStone's agents (mindstone/<agentId>, #53). */
   modelNames?: Record<string, string>;
   modelIcons?: Record<string, string | undefined>;
-  showMarketplace?: boolean;
   searchAliases?: string[];
 }
 

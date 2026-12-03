@@ -72,7 +72,6 @@ jest.mock('~/hooks', () => ({
   useLocalStorage: () => [true, mockSetChatsExpanded],
   useNavScrolling: () => ({ moveToTop: mockMoveToTop }),
   useFavorites: () => mockUseFavorites(),
-  useShowMarketplace: () => false,
   useNewConvo: () => ({ newConversation: jest.fn() }),
   useGetConversation: () => () => null,
 }));
