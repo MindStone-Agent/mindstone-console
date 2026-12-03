@@ -10,11 +10,6 @@ jest.mock('~/components/Auth', () => ({
   RequestPasswordReset: () => null,
 }));
 
-jest.mock('~/components/Agents/MarketplaceContext', () => ({
-  MarketplaceProvider: ({ children }: { children: React.ReactNode }) => children,
-}));
-
-jest.mock('~/components/Agents/Marketplace', () => () => null);
 jest.mock('~/components/OAuth', () => ({
   OAuthSuccess: () => null,
   OAuthError: () => null,
@@ -66,5 +61,11 @@ describe('skills routes', () => {
     const paths = flattenPaths((router as unknown as { routes: RouteNode[] }).routes);
 
     expect(paths).toContain('skills/new');
+  });
+
+  it('routes no agent marketplace', () => {
+    const paths = flattenPaths((router as unknown as { routes: RouteNode[] }).routes);
+
+    expect(paths.filter((path) => path === 'agents' || path.startsWith('agents/'))).toEqual([]);
   });
 });
