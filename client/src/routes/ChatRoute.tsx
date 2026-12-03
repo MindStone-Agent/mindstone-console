@@ -6,8 +6,10 @@ import { useParams, useSearchParams } from 'react-router-dom';
 import { useGetModelsQuery } from 'librechat-data-provider/react-query';
 import {
   Constants,
+  Permissions,
   EModelEndpoint,
   PermissionBits,
+  PermissionTypes,
   isAgentsEndpoint,
   isEphemeralAgentId,
 } from 'librechat-data-provider';
@@ -34,6 +36,7 @@ import {
 import {
   useAssistantListMap,
   useIdChangeEffect,
+  useHasAccess,
   useAppStartup,
   useNewConvo,
   useLocalize,
@@ -139,12 +142,18 @@ export default function ChatRoute() {
    * select-less observer only tracks settle state. Only a loaded list may
    * invalidate a stored agent pick: on a transient catalog failure (retries are
    * disabled) the map stays unknown, the pick stays trusted, and the gate below
-   * releases so the landing never hangs on the error. */
+   * releases so the landing never hangs on the error. The list is not requested
+   * at all without the agents "use" permission, so once the person's own role has
+   * loaded and denies agents, the gate doesn't wait. */
   const agentsMap: TAgentsMap | undefined = useAgentsMapContext();
   const agentsQuery = useListAgentsQuery(
     { requiredPermission: PermissionBits.VIEW },
     { enabled: isAuthenticated },
   );
+  const hasAgentAccess = useHasAccess({
+    permissionType: PermissionTypes.AGENTS,
+    permission: Permissions.USE,
+  });
 
   const isTemporaryChat = isTemporaryConversation(conversation);
 
@@ -164,6 +173,9 @@ export default function ChatRoute() {
   useEffect(() => {
     // Wait for roles to load so hasAgentAccess has a definitive value in useNewConvo
     const rolesLoaded = roles?.USER != null;
+    /** ADMIN and custom roles load separately from USER; until the person's own
+     * role is in, "no agents access" is not yet an answer. */
+    const ownRoleLoaded = user?.role != null && roles?.[user.role] != null;
     const isNewConvo = conversationId === Constants.NEW_CONVO;
     const isDraftNewConvo = conversation?.conversationId === Constants.NEW_CONVO;
     const draftProjectMismatch = verifiedChatProjectId
@@ -209,7 +221,7 @@ export default function ChatRoute() {
     const awaitsAgentList =
       agentsMap == null &&
       !agentsQuery.isError &&
-      defaultSpecAwaitsAgents(startupConfig, endpointsQuery.data);
+      defaultSpecAwaitsAgents(startupConfig, endpointsQuery.data, hasAgentAccess || !ownRoleLoaded);
     if (awaitsAgentList && (notFoundConvo || (isNewConvo && !hasModelSelection(querySettings)))) {
       return;
     }
@@ -312,6 +324,8 @@ export default function ChatRoute() {
     roles,
     agentsMap,
     agentsQuery.isError,
+    hasAgentAccess,
+    user?.role,
     startupConfig,
     initialConvoQuery.data,
     initialConvoQuery.isError,

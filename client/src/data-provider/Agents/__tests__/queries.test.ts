@@ -1,10 +1,18 @@
 import { createElement } from 'react';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { dataService, QueryKeys, EModelEndpoint, PermissionBits } from 'librechat-data-provider';
+import {
+  dataService,
+  QueryKeys,
+  Permissions,
+  EModelEndpoint,
+  PermissionBits,
+  PermissionTypes,
+} from 'librechat-data-provider';
 import type { AgentListResponse } from 'librechat-data-provider';
 import type { ReactNode } from 'react';
 import { defaultAgentParams, useListAgentsQuery } from '../queries';
+import { AuthContext } from '~/hooks/AuthContext';
 
 jest.mock('librechat-data-provider', () => {
   const actual = jest.requireActual('librechat-data-provider');
@@ -29,25 +37,67 @@ const page = (ids: string[], after: string | null): AgentListResponse =>
     last_id: ids[ids.length - 1] ?? '',
   }) as unknown as AgentListResponse;
 
-const createWrapper = (queryClient: QueryClient) =>
+/** A signed-in person whose role does, or does not, have the agents "use" permission. */
+const authValue = (canUseAgents: boolean) =>
+  ({
+    isAuthenticated: true,
+    user: { role: 'USER' },
+    roles: {
+      USER: { permissions: { [PermissionTypes.AGENTS]: { [Permissions.USE]: canUseAgents } } },
+    },
+  }) as unknown as React.ContextType<typeof AuthContext>;
+
+const createWrapper = (queryClient: QueryClient, canUseAgents: boolean) =>
   function Wrapper({ children }: { children: ReactNode }) {
-    return createElement(QueryClientProvider, { client: queryClient }, children);
+    return createElement(
+      AuthContext.Provider,
+      { value: authValue(canUseAgents) },
+      createElement(QueryClientProvider, { client: queryClient }, children),
+    );
   };
 
-const renderListAgents = (params: Parameters<typeof useListAgentsQuery>[0]) => {
+const renderListAgents = (
+  params: Parameters<typeof useListAgentsQuery>[0],
+  { canUseAgents = true, agentsEndpoint = true } = {},
+) => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   /** The hook is gated on the agents endpoint being configured. */
-  queryClient.setQueryData([QueryKeys.endpoints], { [EModelEndpoint.agents]: {} });
+  queryClient.setQueryData(
+    [QueryKeys.endpoints],
+    agentsEndpoint ? { [EModelEndpoint.agents]: {} } : {},
+  );
   return renderHook(() => useListAgentsQuery(params), {
-    wrapper: createWrapper(queryClient),
+    wrapper: createWrapper(queryClient, canUseAgents),
   });
 };
 
 describe('useListAgentsQuery', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('does not ask for the list when the person lacks the agents "use" permission (the server would answer 403)', async () => {
+    listAgents.mockResolvedValue(page(['a'], null));
+
+    const { result } = renderListAgents(
+      { requiredPermission: PermissionBits.VIEW },
+      { canUseAgents: false },
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(listAgents).not.toHaveBeenCalled();
+    expect(result.current.fetchStatus).toBe('idle');
+  });
+
+  it('does not ask for the list when the agents endpoint is not configured', async () => {
+    listAgents.mockResolvedValue(page(['a'], null));
+
+    renderListAgents({ requiredPermission: PermissionBits.VIEW }, { agentsEndpoint: false });
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(listAgents).not.toHaveBeenCalled();
   });
 
   it('requests the server maximum page size so a typical agent set resolves in one round trip', async () => {

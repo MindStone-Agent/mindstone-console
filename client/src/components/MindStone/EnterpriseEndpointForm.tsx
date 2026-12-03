@@ -1,5 +1,5 @@
 /**
- * An enterprise model endpoint (MindStone-Agent #126): Azure OpenAI / AI
+ * An enterprise model endpoint (MindStone-Agent #126): Azure OpenAI in Microsoft
  * Foundry, Amazon Bedrock, Google Vertex AI or an OpenAI-compatible enterprise
  * gateway. The gateway describes each kind's fields (GET /admin/models); every
  * key or token typed here goes to the secrets endpoint first and the provider

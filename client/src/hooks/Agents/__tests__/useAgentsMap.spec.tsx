@@ -1,7 +1,14 @@
 import React from 'react';
 import { renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { EModelEndpoint, QueryKeys, dataService } from 'librechat-data-provider';
+import {
+  QueryKeys,
+  dataService,
+  Permissions,
+  EModelEndpoint,
+  PermissionTypes,
+} from 'librechat-data-provider';
+import { AuthContext } from '~/hooks/AuthContext';
 import useAgentsMap from '../useAgentsMap';
 
 /** `dataService` methods are non-configurable, so the HTTP boundary is mocked
@@ -40,8 +47,16 @@ describe('useAgentsMap', () => {
       has_more: false,
       after: null,
     });
+    /** The list is only requested for a person whose role may use agents. */
+    const auth = {
+      isAuthenticated: true,
+      user: { role: 'USER' },
+      roles: { USER: { permissions: { [PermissionTypes.AGENTS]: { [Permissions.USE]: true } } } },
+    } as unknown as React.ContextType<typeof AuthContext>;
     const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      <AuthContext.Provider value={auth}>
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      </AuthContext.Provider>
     );
     return renderHook(() => useAgentsMap({ isAuthenticated: true }), { wrapper });
   };

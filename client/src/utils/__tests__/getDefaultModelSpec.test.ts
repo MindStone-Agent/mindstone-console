@@ -629,23 +629,31 @@ describe('defaultSpecAwaitsAgents', () => {
   it('awaits the agent list for a stored agent pick with a soft default configured', () => {
     persistAgentSelection('agent_123');
 
-    expect(defaultSpecAwaitsAgents(createStartupConfig([softSpec]), fullEndpointsConfig)).toBe(
-      true,
-    );
+    expect(
+      defaultSpecAwaitsAgents(createStartupConfig([softSpec]), fullEndpointsConfig, true),
+    ).toBe(true);
+  });
+
+  it('does not await when the person cannot use agents: the list is never requested for them', () => {
+    persistAgentSelection('agent_123');
+
+    expect(
+      defaultSpecAwaitsAgents(createStartupConfig([softSpec]), fullEndpointsConfig, false),
+    ).toBe(false);
   });
 
   it('does not await without a stored agent pick', () => {
-    expect(defaultSpecAwaitsAgents(createStartupConfig([softSpec]), fullEndpointsConfig)).toBe(
-      false,
-    );
+    expect(
+      defaultSpecAwaitsAgents(createStartupConfig([softSpec]), fullEndpointsConfig, true),
+    ).toBe(false);
   });
 
   it('does not await when a stored spec decides first', () => {
     persistAppliedSpec(softSpec);
 
-    expect(defaultSpecAwaitsAgents(createStartupConfig([softSpec]), fullEndpointsConfig)).toBe(
-      false,
-    );
+    expect(
+      defaultSpecAwaitsAgents(createStartupConfig([softSpec]), fullEndpointsConfig, true),
+    ).toBe(false);
   });
 
   it('does not await when a hard default decides first', () => {
@@ -653,7 +661,7 @@ describe('defaultSpecAwaitsAgents', () => {
     persistAgentSelection('agent_123');
 
     expect(
-      defaultSpecAwaitsAgents(createStartupConfig([hardSpec, softSpec]), fullEndpointsConfig),
+      defaultSpecAwaitsAgents(createStartupConfig([hardSpec, softSpec]), fullEndpointsConfig, true),
     ).toBe(false);
   });
 
@@ -661,27 +669,31 @@ describe('defaultSpecAwaitsAgents', () => {
     const regularSpec = createModelSpec('regular-spec');
     persistAgentSelection('agent_123');
 
-    expect(defaultSpecAwaitsAgents(createStartupConfig([regularSpec]), fullEndpointsConfig)).toBe(
-      false,
-    );
+    expect(
+      defaultSpecAwaitsAgents(createStartupConfig([regularSpec]), fullEndpointsConfig, true),
+    ).toBe(false);
   });
 
   it('does not await when the endpoints config lacks agents', () => {
     persistAgentSelection('agent_123');
 
     expect(
-      defaultSpecAwaitsAgents(createStartupConfig([softSpec]), {
-        [EModelEndpoint.openAI]: { order: 0 },
-      } as TEndpointsConfig),
+      defaultSpecAwaitsAgents(
+        createStartupConfig([softSpec]),
+        {
+          [EModelEndpoint.openAI]: { order: 0 },
+        } as TEndpointsConfig,
+        true,
+      ),
     ).toBe(false);
   });
 
   it('does not await for an ephemeral stored agent id', () => {
     persistAgentSelection('ephemeral_agent_123');
 
-    expect(defaultSpecAwaitsAgents(createStartupConfig([softSpec]), fullEndpointsConfig)).toBe(
-      false,
-    );
+    expect(
+      defaultSpecAwaitsAgents(createStartupConfig([softSpec]), fullEndpointsConfig, true),
+    ).toBe(false);
   });
 
   it('does not await when model selection is disabled', () => {
@@ -691,6 +703,7 @@ describe('defaultSpecAwaitsAgents', () => {
       defaultSpecAwaitsAgents(
         createStartupConfig([softSpec], { modelSelect: false }),
         fullEndpointsConfig,
+        true,
       ),
     ).toBe(false);
   });
