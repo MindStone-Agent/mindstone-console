@@ -2246,6 +2246,12 @@ export type EndpointsDropParamsMap = Record<string, string[] | Record<string, st
 
 export type TStartupConfig = {
   appTitle: string;
+  /** Runtime brand color tokens (`rgb-*` -> 'R G B'), from REACT_APP_THEME_* in the server env. */
+  brandTheme?: Record<string, string>;
+  /** Runtime brand logo: an https URL or a same-origin path (BRAND_LOGO_URL). */
+  logoUrl?: string;
+  /** Runtime favicon: an https URL or a same-origin path (BRAND_FAVICON_URL). */
+  faviconUrl?: string;
   socialLogins?: string[];
   langfuseFanoutEnabled?: boolean;
   langfuseConnectionAccess?: boolean;
