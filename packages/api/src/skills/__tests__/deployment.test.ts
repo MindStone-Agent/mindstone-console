@@ -610,11 +610,15 @@ describe('createDeploymentSkillMethods', () => {
 
   it('waits to return older deployment rows until the DB page boundary advances', async () => {
     const root = await makeTempRoot();
-    await writeDeploymentSkill(root, {
+    const skillDir = await writeDeploymentSkill(root, {
       skillsDir: 'config/skills',
       name: 'analysis-kit',
       alwaysApply: false,
     });
+    // The deployment row's updatedAt is SKILL.md's mtime. Pin it older than every DB row
+    // below, so the page-boundary ordering doesn't depend on today's date.
+    const olderThanDbRows = new Date('2026-01-01T00:00:00.000Z');
+    await fs.promises.utimes(path.join(skillDir, 'SKILL.md'), olderThanDbRows, olderThanDbRows);
     await initializeDeploymentSkills({
       projectRoot: root,
       env: { [DEPLOYMENT_SKILLS_DIR_ENV]: 'config/skills' },
