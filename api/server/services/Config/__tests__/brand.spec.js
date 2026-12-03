@@ -53,6 +53,10 @@ describe('getBrandConfig', () => {
     expect(mockWarn).toHaveBeenCalledWith(expect.stringContaining(`set ${right} instead`));
   });
 
+  it('never reads a guessed logo name as a color, even with a color value', () => {
+    expect(getBrandConfig({ REACT_APP_THEME_LOGO: '1 2 3' })).toEqual({});
+  });
+
   it('warns about a rejected logo or favicon URL', () => {
     mockWarn.mockClear();
     getBrandConfig({ BRAND_LOGO_URL: 'http://plain.example/x.svg' });
