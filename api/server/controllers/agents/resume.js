@@ -1810,6 +1810,7 @@ const ResumeAgentController = async (req, res, next, initializeClient, addTitle)
           req.body.codeEnvironmentMode ?? req.resolvedConversation?.codeEnvironmentMode,
         codeWorkspaces: req.body.codeWorkspaces ?? req.resolvedConversation?.codeWorkspaces,
         parentMessageId: job.metadata.userMessage?.messageId ?? Constants.NO_PARENT,
+        userParentMessageId: job.metadata.userMessage?.parentMessageId,
       });
     const result = await initializeClient({
       req,

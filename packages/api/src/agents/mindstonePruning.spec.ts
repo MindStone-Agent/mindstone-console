@@ -1,15 +1,20 @@
+import { load } from 'js-yaml';
 import { resolve } from 'node:path';
 import { readFileSync } from 'node:fs';
+import { Constants } from 'librechat-data-provider';
 import { getMessagesWithinTokenLimit } from '@librechat/agents';
 import { AIMessage, HumanMessage, SystemMessage } from '@librechat/agents/langchain/messages';
 import type { BaseMessage } from '@librechat/agents/langchain/messages';
+import { createMCPRuntimeRequestBody } from '~/mcp/request';
+import { resolveHeaders } from '~/utils/env';
 
 /**
  * MindStone-Agent #252. The Console trims a conversation to its context budget before sending it to
  * the MindStone gateway. The gateway reads a request with no history, from a client that sends
  * `x-mindstone-history: full`, as an edited first message only when the new message has no parent
- * (`x-mindstone-parent-message-id`). These tests pin the two facts that makes necessary: the pruner can
- * leave the newest message alone, and the Console's config sends the parent.
+ * (`x-mindstone-parent-message-id`). These tests pin the facts that makes necessary: the pruner can
+ * leave the newest message alone, and the Console's config sends the parent the client gave the user
+ * message, which the runtime body's own `parentMessageId` (the response's parent) is not.
  */
 
 /** The budget the MindStone endpoint gets: no model limit is known for `mindstone/default`, so the default 32,000 less 5%. */
@@ -63,11 +68,37 @@ describe('MindStone endpoint: context trimming (MindStone-Agent #252)', () => {
     expect(prune(messages, counts)).toEqual(['the newest message']);
   });
 
-  it('the Console tells the gateway the whole conversation is sent, and the new message parent', () => {
-    const config = readFileSync(resolve(__dirname, '../../../../mindstone/librechat.yaml'), 'utf8');
-    expect(config).toMatch(/^\s+x-mindstone-history: 'full'$/m);
-    expect(config).toMatch(
-      /^\s+x-mindstone-parent-message-id: '\{\{LIBRECHAT_BODY_PARENTMESSAGEID\}\}'$/m,
-    );
+  describe("the MindStone endpoint's headers, resolved as a run resolves them", () => {
+    const config = load(
+      readFileSync(resolve(__dirname, '../../../../mindstone/librechat.yaml'), 'utf8'),
+    ) as { endpoints: { custom: Array<{ name: string; headers: Record<string, string> }> } };
+    const endpoint = config.endpoints.custom.find((entry) => entry.name === 'MindStone');
+    // The runtime body as the agents controller builds it: its parentMessageId is the new user
+    // message (the response's parent), and userParentMessageId is what the client sent.
+    const headersFor = (clientParent: string) =>
+      resolveHeaders({
+        headers: endpoint?.headers,
+        user: { id: 'user-1' },
+        body: createMCPRuntimeRequestBody({
+          messageId: 'response-id',
+          conversationId: 'conversation-1',
+          parentMessageId: 'new-user-message-id',
+          userParentMessageId: clientParent,
+        }),
+      });
+
+    it('says the whole conversation is sent', () => {
+      expect(headersFor('previous-reply')['x-mindstone-history']).toBe('full');
+    });
+
+    it("sends the no-parent id for a conversation's first message (or an edit of it)", () => {
+      expect(headersFor(Constants.NO_PARENT)['x-mindstone-parent-message-id']).toBe(
+        Constants.NO_PARENT,
+      );
+    });
+
+    it('sends the previous reply for a later message, never the no-parent id', () => {
+      expect(headersFor('previous-reply')['x-mindstone-parent-message-id']).toBe('previous-reply');
+    });
   });
 });

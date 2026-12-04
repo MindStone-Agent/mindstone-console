@@ -17,6 +17,12 @@ export type RequestBody = {
   fileTokenLimit?: number;
   conversationId?: string;
   parentMessageId?: string;
+  /**
+   * The parent of the turn's user message as the client sent it: `NO_PARENT` for a
+   * conversation's first message (or an edit or regenerate of it). The runtime body's
+   * `parentMessageId` is the response's parent (the new user message), so it never says this.
+   */
+  userParentMessageId?: string;
   endpoint?: string;
   endpointType?: string;
   model?: string;

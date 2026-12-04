@@ -338,19 +338,7 @@ jest.mock('@librechat/api', () => ({
     agent?.toolDefinitions?.some((tool) => tool?.name === 'ask_user_question') === true,
   isAgentEventRetentionActive: (expiredAt) =>
     expiredAt == null || new Date(expiredAt).getTime() > Date.now(),
-  createMCPRuntimeRequestBody: ({
-    messageId,
-    conversationId,
-    parentMessageId,
-    codeEnvironmentMode,
-    codeWorkspaces,
-  }) => ({
-    messageId,
-    conversationId,
-    parentMessageId,
-    ...(codeEnvironmentMode !== undefined ? { codeEnvironmentMode } : {}),
-    ...(codeWorkspaces !== undefined ? { codeWorkspaces } : {}),
-  }),
+  createMCPRuntimeRequestBody: jest.requireActual('@librechat/api').createMCPRuntimeRequestBody,
 }));
 
 jest.mock('~/server/cleanup', () => ({
@@ -947,6 +935,7 @@ describe('ResumableAgentController resume metadata', () => {
             messageId: expect.stringMatching(/^[0-9a-f-]{36}$/),
             conversationId,
             parentMessageId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+            userParentMessageId: 'original-response',
           },
           userMessage: {
             messageId: expect.stringMatching(/^[0-9a-f-]{36}$/),
@@ -1426,6 +1415,7 @@ describe('ResumableAgentController resume metadata', () => {
           messageId: expect.stringMatching(/^[0-9a-f-]{36}$/),
           conversationId: 'conversation-123',
           parentMessageId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+          userParentMessageId: 'previous-response',
         },
       }),
     );
@@ -1435,6 +1425,33 @@ describe('ResumableAgentController resume metadata', () => {
     expect(jobOptions.initialMetadata.userMessage.messageId).toBe(requestBody.parentMessageId);
     expect(jobOptions.initialMetadata.mcpRequestBody).toBe(requestBody);
     expect(requestBody.messageId).not.toBe(req.body.messageId);
+  });
+
+  it("carries the client's no-parent id for a first message, unlike the response-scoped parent", async () => {
+    // MindStone-Agent #252: the gateway tells an edited first message from a trimmed conversation by
+    // the parent the client gave the user message.
+    const initializeClient = jest.fn().mockRejectedValue(new Error('stop after MCP discovery'));
+    const req = {
+      user: { id: 'user-123' },
+      body: {
+        text: 'An edited first message.',
+        messageId: 'incoming-client-message',
+        parentMessageId: '00000000-0000-0000-0000-000000000000',
+        conversationId: 'conversation-123',
+        endpointOption: { endpoint: 'agents', modelOptions: { model: 'gpt-4.1' } },
+      },
+      config: {},
+    };
+
+    await AgentController(req, createResumableResponse(), jest.fn(), initializeClient, null);
+
+    const [{ requestBody }] = initializeClient.mock.calls[0];
+    expect(requestBody.userParentMessageId).toBe('00000000-0000-0000-0000-000000000000');
+    expect(requestBody.parentMessageId).not.toBe('00000000-0000-0000-0000-000000000000');
+    const jobOptions = mockGenerationJobManager.createJob.mock.calls[0][3];
+    expect(jobOptions.initialMetadata.mcpRequestBody.userParentMessageId).toBe(
+      '00000000-0000-0000-0000-000000000000',
+    );
   });
 
   it('pins a normalized code-environment decision before provider execution', async () => {
