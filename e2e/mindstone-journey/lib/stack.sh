@@ -245,7 +245,7 @@ stack_install_steps() {
   fi
   printf 'COMPOSE_PROJECT_NAME=%s\nMINDSTONE_REF=%s\nCONSOLE_REF=%s\nCONSOLE_PORT=%s\nMINDSTONE_GATEWAY_PORT=%s\nUID=%s\nGID=%s\n' \
     "${PROJECT}" "${STACK_MSA_INSTALL_REF}" "${STACK_CONSOLE_INSTALL_REF}" "${CONSOLE_PORT}" "${GW_PORT}" "$(id -u)" "$(id -g)" >"${pre}/.env"
-  : >"${pre}/gateway.env"; : >"${pre}/console.env"; : >"${pre}/librechat.yaml"
+  : >"${pre}/gateway.env"; : >"${pre}/console.env"; : >"${pre}/search.env"; : >"${pre}/librechat.yaml"
   if ! stack_guard "${pre}" "${LOG_DIR}/compose-guard.log"; then
     record S1 FAIL "Stack A1: the stack's compose project isn't safe to run and tear down" "${LOG_DIR}/compose-guard.log" \
       "$(grep -v '^compose-guard' "${LOG_DIR}/compose-guard.log" | head -3 | tr '\n' ' ')"

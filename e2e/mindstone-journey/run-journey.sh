@@ -272,8 +272,8 @@ write_header_files() {
 
 secret_sources() {
   if [[ "${INSTALL_MODE}" == stack ]]; then
-    # The stack's generated secrets: console.env and gateway.env (600), the admin password, and the harness's copies.
-    printf '%s\n' "${SECRETS_DIR}" "${STACK_DIR}/console.env" "${STACK_DIR}/gateway.env" "${STACK_DIR}/admin-password" "${STACK_MIRROR}/data/secrets"
+    # The stack's generated secrets: console.env, gateway.env and search.env (600), the admin password, and the harness's copies.
+    printf '%s\n' "${SECRETS_DIR}" "${STACK_DIR}/console.env" "${STACK_DIR}/gateway.env" "${STACK_DIR}/search.env" "${STACK_DIR}/admin-password" "${STACK_MIRROR}/data/secrets"
   else
     printf '%s\n' "${SECRETS_DIR}" "${MSA_DIR}/.runtime/mindstone/secrets" "${COMPOSE_DIR}/.env"
   fi
