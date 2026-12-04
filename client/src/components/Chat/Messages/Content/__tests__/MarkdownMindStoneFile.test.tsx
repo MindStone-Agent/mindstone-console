@@ -1,7 +1,11 @@
 import React from 'react';
 import { RecoilRoot } from 'recoil';
 import { fireEvent, render, waitFor } from '@testing-library/react';
+import ReactMarkdown from 'react-markdown';
+import { MemoryRouter } from 'react-router-dom';
 import { a as MarkdownAnchor } from '../MarkdownComponents';
+import { getRemarkPlugins, getRehypePlugins, getMarkdownComponents } from '../markdownConfig';
+import { ArtifactProvider, CodeBlockProvider } from '~/Providers';
 
 const mockGetResponse = jest.fn();
 const mockTriggerDownload = jest.fn();
@@ -23,10 +27,14 @@ jest.mock('@librechat/client', () => ({
   useToastContext: () => ({ showToast: mockShowToast }),
 }));
 jest.mock('~/data-provider', () => ({
+  ...jest.requireActual('~/data-provider'),
   useFileDownload: () => ({ refetch: jest.fn() }),
 }));
-jest.mock('~/hooks', () => ({
-  useLocalize: () => (key: string) => key,
+jest.mock('~/components/Messages/Content/CodeBlock', () => ({
+  __esModule: true,
+  default: ({ lang }: { lang?: string }) => (
+    <div data-testid="code-block" data-lang={String(lang)} />
+  ),
 }));
 
 const ID = 'ab'.repeat(16);
@@ -76,10 +84,7 @@ describe('a MindStone file link in a reply (MindStone-Agent #219)', () => {
     const { getByTestId } = renderLink(`/api/mindstone/files/${ID}/a.pdf`);
     fireEvent.click(getByTestId('mindstone-file-link'));
     await waitFor(() =>
-      expect(mockShowToast).toHaveBeenCalledWith({
-        status: 'error',
-        message: 'com_ui_download_error',
-      }),
+      expect(mockShowToast).toHaveBeenCalledWith(expect.objectContaining({ status: 'error' })),
     );
     expect(mockTriggerDownload).not.toHaveBeenCalled();
   });
@@ -94,5 +99,77 @@ describe('a MindStone file link in a reply (MindStone-Agent #219)', () => {
       expect(queryByTestId('mindstone-file-link')).toBeNull();
       unmount();
     }
+  });
+});
+
+describe('a MindStone file link the way a model writes it, through the real markdown renderer', () => {
+  const renderReply = (content: string) =>
+    render(
+      <MemoryRouter>
+        <RecoilRoot>
+          <ArtifactProvider>
+            <CodeBlockProvider>
+              <ReactMarkdown
+                /** @ts-ignore */
+                remarkPlugins={getRemarkPlugins()}
+                /** @ts-ignore */
+                rehypePlugins={getRehypePlugins()}
+                components={getMarkdownComponents()}
+              >
+                {content}
+              </ReactMarkdown>
+            </CodeBlockProvider>
+          </ArtifactProvider>
+        </RecoilRoot>
+      </MemoryRouter>,
+    );
+
+  beforeEach(() => {
+    mockGetResponse.mockReset();
+    mockTriggerDownload.mockReset();
+    (window.URL as unknown as { createObjectURL: (b: Blob) => string }).createObjectURL = () =>
+      'blob:mindstone-file';
+  });
+
+  it('a path in inline code becomes a download link, still shown as code', async () => {
+    mockGetResponse.mockResolvedValue({ data: new Blob(['r']) });
+    const { getAllByTestId } = renderReply(
+      `report.txt → \`/api/mindstone/files/${ID}/report.txt\``,
+    );
+    const [link] = getAllByTestId('mindstone-file-link');
+    expect(link.querySelector('code')).toHaveTextContent(`/api/mindstone/files/${ID}/report.txt`);
+    fireEvent.click(link);
+    await waitFor(() =>
+      expect(mockTriggerDownload).toHaveBeenCalledWith('blob:mindstone-file', 'report.txt'),
+    );
+  });
+
+  it('a Markdown link downloads', async () => {
+    mockGetResponse.mockResolvedValue({ data: new Blob(['r']) });
+    const { getAllByTestId } = renderReply(
+      `Here it is: [report.txt](/api/mindstone/files/${ID}/report.txt)`,
+    );
+    fireEvent.click(getAllByTestId('mindstone-file-link')[0]);
+    await waitFor(() =>
+      expect(mockTriggerDownload).toHaveBeenCalledWith('blob:mindstone-file', 'report.txt'),
+    );
+  });
+
+  it('a name with parentheses, encoded as the gateway writes it, stays one link', async () => {
+    mockGetResponse.mockResolvedValue({ data: new Blob(['r']) });
+    const { getAllByTestId } = renderReply(
+      `[deck (v2).pptx](/api/mindstone/files/${ID}/deck%20%28v2%29.pptx)`,
+    );
+    fireEvent.click(getAllByTestId('mindstone-file-link')[0]);
+    await waitFor(() =>
+      expect(mockTriggerDownload).toHaveBeenCalledWith('blob:mindstone-file', 'deck (v2).pptx'),
+    );
+  });
+
+  it('leaves other code alone: other text, a fenced block, a path with more around it', () => {
+    const { queryAllByTestId } = renderReply(
+      `\`npm test\` and \`see /api/mindstone/files/${ID}/a.txt\`\n\n\`\`\`\n/api/mindstone/files/${ID}/a.txt\n\`\`\``,
+    );
+    expect(queryAllByTestId('mindstone-file-link')).toHaveLength(0);
   });
 });

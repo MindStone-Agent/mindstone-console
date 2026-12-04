@@ -32,6 +32,86 @@ const isSingleLineCode = (children: React.ReactNode): boolean => {
   return false;
 };
 
+/**
+ * A file the MindStone agent handed the user (MindStone-Agent #219): the gateway writes this exact
+ * relative link. The Console authenticates with a bearer token a plain link can't carry, so the click
+ * fetches the file with the signed-in session and saves it under its name.
+ */
+const MINDSTONE_FILE_LINK = /^\/api\/mindstone\/files\/([0-9a-f]{32})(?:\/([^/?#]{1,400}))?$/;
+
+function mindstoneFileName(encoded: string | undefined): string {
+  try {
+    const name = decodeURIComponent(encoded ?? '').replace(/[\\/\u0000-\u001f\u007f]/g, '_');
+    return name || 'file';
+  } catch {
+    return 'file';
+  }
+}
+
+/** The download link for a file the MindStone agent stored: fetched with the session, saved under its name. */
+function MindStoneFileLink({
+  href,
+  id,
+  encodedName,
+  children,
+}: {
+  href: string;
+  id: string;
+  encodedName?: string;
+  children: React.ReactNode;
+}) {
+  const { showToast } = useToastContext();
+  const localize = useLocalize();
+  const handleDownload = async (event: React.MouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    try {
+      const response = await request.getResponse(`/api/mindstone/files/${id}`, {
+        responseType: 'blob',
+        headers: { Accept: 'application/octet-stream' },
+      });
+      triggerDownload(
+        window.URL.createObjectURL(response.data as Blob),
+        mindstoneFileName(encodedName),
+      );
+    } catch (error) {
+      console.error('Error downloading the MindStone file:', error);
+      showToast({ status: 'error', message: localize('com_ui_download_error') });
+    }
+  };
+  return (
+    <a href={href} onClick={handleDownload} data-testid="mindstone-file-link">
+      {children}
+    </a>
+  );
+}
+
+/**
+ * Models often put a path in inline code. An inline code span that is exactly a MindStone file link
+ * becomes the same download link (MindStone-Agent #219), still shown as code.
+ */
+function mindstoneFileInCode(
+  children: React.ReactNode,
+  className?: string,
+): React.ReactElement | null {
+  if (
+    className ||
+    (typeof children !== 'string' &&
+      !(Array.isArray(children) && children.length === 1 && typeof children[0] === 'string'))
+  ) {
+    return null;
+  }
+  const text = (Array.isArray(children) ? children[0] : children).trim();
+  const match = MINDSTONE_FILE_LINK.exec(text);
+  if (!match) {
+    return null;
+  }
+  return (
+    <MindStoneFileLink href={text} id={match[1]} encodedName={match[2]}>
+      <code>{text}</code>
+    </MindStoneFileLink>
+  );
+}
+
 export const code: React.ElementType = memo(function MarkdownCode({
   className,
   children,
@@ -68,9 +148,11 @@ export const code: React.ElementType = memo(function MarkdownCode({
     );
   } else if (isSingleLine) {
     return (
-      <code onDoubleClick={handleDoubleClick} className={className}>
-        {children}
-      </code>
+      mindstoneFileInCode(children, className) ?? (
+        <code onDoubleClick={handleDoubleClick} className={className}>
+          {children}
+        </code>
+      )
     );
   } else {
     return (
@@ -99,9 +181,11 @@ export const codeNoExecution: React.ElementType = memo(function MarkdownCodeNoEx
     return <Mermaid>{content}</Mermaid>;
   } else if (isSingleLineCode(children)) {
     return (
-      <code onDoubleClick={handleDoubleClick} className={className}>
-        {children}
-      </code>
+      mindstoneFileInCode(children, className) ?? (
+        <code onDoubleClick={handleDoubleClick} className={className}>
+          {children}
+        </code>
+      )
     );
   } else {
     return <CodeBlock lang={lang ?? 'text'} codeChildren={children} allowExecution={false} />;
@@ -113,22 +197,6 @@ type TAnchorProps = {
   href: string;
   children: React.ReactNode;
 };
-
-/**
- * A file the MindStone agent handed the user (MindStone-Agent #219): the gateway writes this exact
- * relative link. The Console authenticates with a bearer token a plain link can't carry, so the click
- * fetches the file with the signed-in session and saves it under its name.
- */
-const MINDSTONE_FILE_LINK = /^\/api\/mindstone\/files\/([0-9a-f]{32})(?:\/([^/?#]{1,400}))?$/;
-
-function mindstoneFileName(encoded: string | undefined): string {
-  try {
-    const name = decodeURIComponent(encoded ?? '').replace(/[\\/\u0000-\u001f\u007f]/g, '_');
-    return name || 'file';
-  } catch {
-    return 'file';
-  }
-}
 
 export const a: React.ElementType = memo(function MarkdownAnchor({ href, children }: TAnchorProps) {
   const user = useRecoilValue(store.user);
@@ -157,27 +225,10 @@ export const a: React.ElementType = memo(function MarkdownAnchor({ href, childre
 
   const mindstoneFile = MINDSTONE_FILE_LINK.exec(href ?? '');
   if (mindstoneFile) {
-    const [, id, encodedName] = mindstoneFile;
-    const handleMindStoneDownload = async (event: React.MouseEvent<HTMLAnchorElement>) => {
-      event.preventDefault();
-      try {
-        const response = await request.getResponse(`/api/mindstone/files/${id}`, {
-          responseType: 'blob',
-          headers: { Accept: 'application/octet-stream' },
-        });
-        triggerDownload(
-          window.URL.createObjectURL(response.data as Blob),
-          mindstoneFileName(encodedName),
-        );
-      } catch (error) {
-        console.error('Error downloading the MindStone file:', error);
-        showToast({ status: 'error', message: localize('com_ui_download_error') });
-      }
-    };
     return (
-      <a href={href} onClick={handleMindStoneDownload} data-testid="mindstone-file-link">
+      <MindStoneFileLink href={href} id={mindstoneFile[1]} encodedName={mindstoneFile[2]}>
         {children}
-      </a>
+      </MindStoneFileLink>
     );
   }
 
