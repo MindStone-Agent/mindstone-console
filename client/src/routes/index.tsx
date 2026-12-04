@@ -214,7 +214,11 @@ export const router = createBrowserRouter(
             {
               /** MCP servers and the tools allowed on each. The server route enforces admin. */
               path: 'mindstone/mcp',
-              element: <MindStoneMcpView />,
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneMcpView />
+                </MindStoneAdminRoute>
+              ),
             },
             {
               /** MindStone personas (MindStone-Agent #105). The server route enforces admin. */
