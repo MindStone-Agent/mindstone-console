@@ -50,7 +50,7 @@ With `UAT_EXPECT_SETTINGS_PARITY=1`, J12 is in the gate, and it FAILs (instead o
 - the harness commit;
 - `git status --porcelain -- e2e/mindstone-journey`;
 - a sha256 over the harness files (`lib/harness-hash.mjs`: every file git would track there), taken at the start and again at the end;
-- who ran it: `UAT_RAN_BY` (for example `UAT_RAN_BY=Cairn`), plus a sha256 fingerprint of `user@host`. The user and host names themselves are redacted.
+- who ran it: `UAT_RAN_BY` (for example `UAT_RAN_BY=reviewer-1`), plus a sha256 fingerprint of `user@host`. The user and host names themselves are redacted.
 
 **A dirty harness can't pass.** That means a status line, an untracked file, or a hash that changed during the run. Set `UAT_ALLOW_DIRTY_HARNESS=1` to run anyway, for example while developing the harness. The gate line then carries "(DIRTY HARNESS OVERRIDE)", and SUMMARY says in bold that the run used a modified harness and is not evidence for #106.
 

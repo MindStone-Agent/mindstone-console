@@ -1,7 +1,7 @@
 /**
  * Build or edit a persona (MindStone-Agent #125): its text, and its
  * components. For each kind, attach an existing one or create a new one:
- * - skills: Plumb's SkillPicker (installed skills; a new one goes through the
+ * - skills: the SkillPicker (installed skills; a new one goes through the
  *   Skill Builder and the advanced-settings install);
  * - workflows: tried in the order listed; a new one is made in place;
  * - knowledge bases: global collections to attach, and the persona's own
@@ -14,9 +14,9 @@ import { request } from 'librechat-data-provider';
 import type { KnowledgebaseSummary, LoadedPersona, PersonaForm } from './personaForms';
 import type { PickerSkill } from './SkillPicker';
 import { EMPTY_PERSONA, formFromPersona, moveItem, personaBody, toggleId } from './personaForms';
-import KbReembedNote from './KbReembedNote';
 import PrivateKnowledgebases from './PrivateKnowledgebases';
 import WorkflowEditor from './WorkflowEditor';
+import KbReembedNote from './KbReembedNote';
 import { visibleText } from './visibleText';
 import SkillPicker from './SkillPicker';
 import { useLocalize } from '~/hooks';

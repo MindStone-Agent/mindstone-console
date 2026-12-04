@@ -15,7 +15,7 @@
  * and `updated_at` from there.
  * `memoryRecall` ({ query, hitCount, promptTokens }) goes only into the HTTP
  * response (index.ts:1415-1421), NOT onto the assistant transcript entry
- * (index.ts:1370-1381); Cairn is asked to add it there. Until then the
+ * (index.ts:1370-1381); the gateway is asked to add it there. Until then the
  * hitCount cross-check can't run, and the evidence says so in `notes`.
  * With no event, recall wasn't injected or isn't observable, and a reply that
  * names the fact proves nothing.
@@ -122,7 +122,7 @@ function recallEvidence(entries, token, chunkRows) {
     reasons.push(`the reply's metadata.memoryRecall.hitCount (${replyRecall.hitCount}) doesn't match the event's (${hitCount})`);
   }
   if (assistant && !replyRecall) {
-    notes.push("the reply's transcript entry carries no metadata.memoryRecall (the gateway puts it only in the HTTP response; Cairn is asked to add it), so the hitCount cross-check did not run");
+    notes.push("the reply's transcript entry carries no metadata.memoryRecall (the gateway puts it only in the HTTP response; the gateway is asked to add it), so the hitCount cross-check did not run");
   }
 
   return {

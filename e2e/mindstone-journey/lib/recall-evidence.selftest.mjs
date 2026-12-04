@@ -68,7 +68,7 @@ const proofCases = [
     name: 'proven, but the reply carries no memoryRecall: said in notes, not passed silently',
     text: [user(CHAT2, ask, 'r2'), recall(CHAT2, 'r2', [hit]), assistant(CHAT2, TOKEN, 'r2')],
     ok: true,
-    note: /no metadata\.memoryRecall.*Cairn/,
+    note: /no metadata\.memoryRecall.*asked to add it/,
   },
   { name: 'no recall event (the reply names the token anyway): not observable', text: [user(CHAT2, ask, 'r2'), assistant(CHAT2, TOKEN, 'r2', { ...meta, hitCount: 0 })], ok: false, reason: /no memory_recall_injected event.*not observable/ },
   {

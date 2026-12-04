@@ -33,7 +33,7 @@ const STATUS = {
   config: { path: '/secret/path/mindstone.json' },
   system: {
     agents: [
-      { agentId: 'default', name: 'Cairn', identityExists: true, error: 'x' },
+      { agentId: 'default', name: 'Juniper', identityExists: true, error: 'x' },
       { agentId: 'analyst', name: '  Threat Analyst  ' },
       { agentId: 'noname' },
       { agentId: '../evil', name: 'Evil' },
@@ -60,7 +60,7 @@ describe('MindStone model names (#53)', () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({
       names: {
-        'mindstone/default': 'Cairn',
+        'mindstone/default': 'Juniper',
         'mindstone/analyst': 'Threat Analyst',
         'mindstone/noname': 'MindStone (noname)',
         'mindstone/long': 'x'.repeat(80),
@@ -139,11 +139,11 @@ describe('MindStone model names (#53)', () => {
     global.fetch = jest.fn(async () => ({
       ok: true,
       json: async () => ({
-        system: { agents: [{ agentId: 'default', name: 'Ca\u202Eirn\u200B' }] },
+        system: { agents: [{ agentId: 'default', name: 'Jun\u202Eiper\u200B' }] },
       }),
     }));
     const res = await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
-    expect(res.body).toEqual({ names: { 'mindstone/default': 'Cairn' } });
+    expect(res.body).toEqual({ names: { 'mindstone/default': 'Juniper' } });
   });
 
   it('asks the gateway at most once a minute', async () => {
