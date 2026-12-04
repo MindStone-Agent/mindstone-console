@@ -1,7 +1,7 @@
 import React, { memo, useMemo, useRef, useEffect } from 'react';
 import { useRecoilValue } from 'recoil';
 import { useToastContext } from '@librechat/client';
-import { PermissionTypes, Permissions, apiBaseUrl } from 'librechat-data-provider';
+import { PermissionTypes, Permissions, apiBaseUrl, request } from 'librechat-data-provider';
 import {
   handleDoubleClick,
   triggerDownload,
@@ -114,6 +114,22 @@ type TAnchorProps = {
   children: React.ReactNode;
 };
 
+/**
+ * A file the MindStone agent handed the user (MindStone-Agent #219): the gateway writes this exact
+ * relative link. The Console authenticates with a bearer token a plain link can't carry, so the click
+ * fetches the file with the signed-in session and saves it under its name.
+ */
+const MINDSTONE_FILE_LINK = /^\/api\/mindstone\/files\/([0-9a-f]{32})(?:\/([^/?#]{1,400}))?$/;
+
+function mindstoneFileName(encoded: string | undefined): string {
+  try {
+    const name = decodeURIComponent(encoded ?? '').replace(/[\\/\u0000-\u001f\u007f]/g, '_');
+    return name || 'file';
+  } catch {
+    return 'file';
+  }
+}
+
 export const a: React.ElementType = memo(function MarkdownAnchor({ href, children }: TAnchorProps) {
   const user = useRecoilValue(store.user);
   const { showToast } = useToastContext();
@@ -138,6 +154,32 @@ export const a: React.ElementType = memo(function MarkdownAnchor({ href, childre
 
   const { refetch: downloadFile } = useFileDownload(user?.id ?? '', file_id, { direct: false });
   const props: { target?: string; onClick?: React.MouseEventHandler } = { target: '_blank' };
+
+  const mindstoneFile = MINDSTONE_FILE_LINK.exec(href ?? '');
+  if (mindstoneFile) {
+    const [, id, encodedName] = mindstoneFile;
+    const handleMindStoneDownload = async (event: React.MouseEvent<HTMLAnchorElement>) => {
+      event.preventDefault();
+      try {
+        const response = await request.getResponse(`/api/mindstone/files/${id}`, {
+          responseType: 'blob',
+          headers: { Accept: 'application/octet-stream' },
+        });
+        triggerDownload(
+          window.URL.createObjectURL(response.data as Blob),
+          mindstoneFileName(encodedName),
+        );
+      } catch (error) {
+        console.error('Error downloading the MindStone file:', error);
+        showToast({ status: 'error', message: localize('com_ui_download_error') });
+      }
+    };
+    return (
+      <a href={href} onClick={handleMindStoneDownload} data-testid="mindstone-file-link">
+        {children}
+      </a>
+    );
+  }
 
   if (!file_id || !filename) {
     return (

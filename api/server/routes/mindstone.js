@@ -136,7 +136,6 @@ function requireForMethod(req, res, next) {
   return (req.method === 'GET' ? requireRead : requireManage)(req, res, next);
 }
 
-// Express 5 path syntax: a named wildcard, whose value is an array of segments.
 /**
  * Files the agent hands the user (MindStone-Agent #219): GET /api/mindstone/files/<id>/<name>, the link
  * the gateway writes into a reply. Signed-in admins only for now (access:admin and read:configs, as for
@@ -161,7 +160,23 @@ const FILE_TYPES = new Set([
 /** The gateway's own Content-Disposition, only in the exact shape it writes. */
 const FILE_DISPOSITION =
   /^attachment; filename="[\x20-\x21\x23-\x5b\x5d-\x7e]{1,200}"; filename\*=UTF-8''[A-Za-z0-9%._~-]{1,1200}$/;
-const FILE_TIMEOUT_MS = 120_000;
+/** The gateway's answer must start within this; after that, the body may take as long as it keeps moving. */
+const FILE_TIMEOUT_MS = 60_000;
+/** A download that sends nothing for this long is stopped. */
+const FILE_IDLE_MS = 60_000;
+
+/** Waits for a backed-up response to drain or close, removing both listeners either way. */
+function drainOrClose(res) {
+  return new Promise((resolve) => {
+    const done = () => {
+      res.removeListener('drain', done);
+      res.removeListener('close', done);
+      resolve();
+    };
+    res.once('drain', done);
+    res.once('close', done);
+  });
+}
 
 router.get(['/files/:id', '/files/:id/:name'], requireRead, async (req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -189,6 +204,10 @@ router.get(['/files/:id', '/files/:id/:name'], requireRead, async (req, res) => 
       browserGone.abort();
     }
   });
+  // The headers have FILE_TIMEOUT_MS; the body then has FILE_IDLE_MS between chunks, so a large file
+  // to a slow browser isn't cut off as long as it keeps moving.
+  const gatewayStop = new AbortController();
+  const headersTimer = setTimeout(() => gatewayStop.abort(), FILE_TIMEOUT_MS);
   let response;
   try {
     response = await fetch(`${base}/admin/files/${id}`, {
@@ -200,9 +219,11 @@ router.get(['/files/:id', '/files/:id/:name'], requireRead, async (req, res) => 
         'x-mindstone-user-role': 'admin',
       },
       redirect: 'error',
-      signal: AbortSignal.any([AbortSignal.timeout(FILE_TIMEOUT_MS), browserGone.signal]),
+      signal: AbortSignal.any([gatewayStop.signal, browserGone.signal]),
     });
+    clearTimeout(headersTimer);
   } catch (error) {
+    clearTimeout(headersTimer);
     logger.error('[mindstone] file download from the gateway failed', error);
     if (browserGone.signal.aborted) {
       return;
@@ -231,13 +252,13 @@ router.get(['/files/:id', '/files/:id/:name'], requireRead, async (req, res) => 
   }
   res.set('X-Content-Type-Options', 'nosniff');
   res.set('Content-Security-Policy', "sandbox; default-src 'none'");
+  let idle = setTimeout(() => gatewayStop.abort(), FILE_IDLE_MS);
   try {
     for await (const chunk of response.body) {
+      clearTimeout(idle);
+      idle = setTimeout(() => gatewayStop.abort(), FILE_IDLE_MS);
       if (!res.write(chunk)) {
-        await new Promise((resolve) => {
-          res.once('drain', resolve);
-          res.once('close', resolve);
-        });
+        await drainOrClose(res);
       }
       if (browserGone.signal.aborted) {
         break;
@@ -247,9 +268,12 @@ router.get(['/files/:id', '/files/:id/:name'], requireRead, async (req, res) => 
   } catch (error) {
     logger.error('[mindstone] file download was cut off', error);
     res.destroy();
+  } finally {
+    clearTimeout(idle);
   }
 });
 
+// Express 5 path syntax: a named wildcard, whose value is an array of segments.
 router.all('/admin/*path', requireForMethod, async (req, res) => {
   // Nothing here may be cached: the config is masked, but it is still the config.
   res.set('Cache-Control', 'no-store');
