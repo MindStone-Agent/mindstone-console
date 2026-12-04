@@ -77,8 +77,13 @@ export default function MindStoneMcpView() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // The list on the page is older than the last change: it could not be read again after it.
+  // The list on the page may be older than the last change or attempt: it could not be read again
+  // after it. Every list that is read and shown goes through `showList`, which clears this.
   const [stale, setStale] = useState(false);
+  const showList = useCallback((list: McpInfo) => {
+    setInfo(list);
+    setStale(false);
+  }, []);
 
   // `quiet`: a reload after an action. If it fails, the action's own message stays, since that is
   // what the admin needs to read, and the list is marked as possibly out of date.
@@ -89,9 +94,8 @@ export default function MindStoneMcpView() {
           request.get<McpInfo>(`${BASE}/mcp`),
           request.get<{ permissions: { advancedSettings: boolean } }>(`${BASE}/permissions`),
         ]);
-        setInfo(mcp);
+        showList(mcp);
         setAdvanced(permissions.permissions.advancedSettings);
-        setStale(false);
       } catch (error) {
         if (quiet) {
           setStale(true);
@@ -105,7 +109,7 @@ export default function MindStoneMcpView() {
         setLoaded(true);
       }
     },
-    [localize],
+    [localize, showList],
   );
 
   useEffect(() => {
@@ -192,7 +196,7 @@ export default function MindStoneMcpView() {
       // The list may have changed since this page loaded it (another admin, another tab): the
       // name and the secret are checked against the list as it is now, before anything is stored.
       const current = await request.get<McpInfo>(`${BASE}/mcp`);
-      setInfo(current);
+      showList(current);
       if (current.servers.some((server) => server.id === serverName)) {
         setMessage({
           ok: false,
@@ -233,7 +237,7 @@ export default function MindStoneMcpView() {
       if (stored && refused) {
         try {
           const current = await request.get<McpInfo>(`${BASE}/mcp`);
-          setInfo(current);
+          showList(current);
           if (
             !current.servers.some((server) => server.id === serverName || server.secret === secret)
           ) {

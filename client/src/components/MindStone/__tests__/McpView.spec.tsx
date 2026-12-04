@@ -610,6 +610,29 @@ describe('the MCP servers page', () => {
     expect(screen.getByRole('alert')).toBeEmptyDOMElement();
   });
 
+  it('stops saying the list may be out of date once any read of it works, also the one Add makes', async () => {
+    servers = [{ ...DOCS, tools: [ECHO] }];
+    const list = listFailsAfterFirstRead();
+    mockPost.mockResolvedValue({ ok: true });
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'com_mindstone_mcp_remove_tool_named echo docs' }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-mcp-stale')).toHaveTextContent('com_mindstone_mcp_list_stale'),
+    );
+    // The gateway answers again, and its list has moved on.
+    list.recover();
+    servers = [DOCS, { id: 'other', url: 'https://other.example/mcp', tools: [] }];
+    mockPost.mockClear();
+    const { add } = await fillForm({ name: 'other', address: 'https://x.example/mcp' });
+    fireEvent.click(add);
+    // Add reads the list first, finds the name taken and stops: that list is on the page, and it is current.
+    await screen.findByTestId('ms-mcp-server-other');
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(screen.getByTestId('ms-mcp-stale')).toBeEmptyDOMElement();
+  });
+
   it('marks as allowed only the row with that name and that hash', async () => {
     servers = [DOCS];
     mockPost.mockImplementation(async (url: string) =>
