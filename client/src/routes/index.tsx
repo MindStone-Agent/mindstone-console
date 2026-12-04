@@ -20,6 +20,7 @@ import MindStoneMemoryView from '~/components/MindStone/MemoryView';
 import MindStoneMcpView from '~/components/MindStone/McpView';
 import { OAuthSuccess, OAuthError } from '~/components/OAuth';
 import { AuthContextProvider } from '~/hooks/AuthContext';
+import MindStoneAdminRoute from './MindStoneAdminRoute';
 import RouteErrorBoundary from './RouteErrorBoundary';
 import StartupLayout from './Layouts/Startup';
 import LoginLayout from './Layouts/Login';
@@ -150,37 +151,65 @@ export const router = createBrowserRouter(
             {
               /** MindStone settings (MindStone-Agent #38, P2). The server route enforces admin. */
               path: 'mindstone',
-              element: <MindStoneSettingsView />,
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneSettingsView />
+                </MindStoneAdminRoute>
+              ),
             },
             {
               /** MindStone guided setup (MindStone-Agent #38, P2). The server route enforces admin. */
               path: 'mindstone/onboarding',
-              element: <MindStoneOnboardingView />,
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneOnboardingView />
+                </MindStoneAdminRoute>
+              ),
             },
             {
               /** MindStone doctor and gateway logs (MindStone-Agent #86). The server route enforces admin. */
               path: 'mindstone/diagnostics',
-              element: <MindStoneDiagnosticsView />,
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneDiagnosticsView />
+                </MindStoneAdminRoute>
+              ),
             },
             {
               /** MindStone approvals (MindStone-Agent #84). The server route enforces admin. */
               path: 'mindstone/approvals',
-              element: <MindStoneApprovalsView />,
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneApprovalsView />
+                </MindStoneAdminRoute>
+              ),
             },
             {
               /** MindStone stored secrets (MindStone-Agent #88). The server route enforces admin. */
               path: 'mindstone/secrets',
-              element: <MindStoneSecretsView />,
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneSecretsView />
+                </MindStoneAdminRoute>
+              ),
             },
             {
               /** MindStone Skill Builder (MindStone-Agent #104). The server route enforces admin. */
               path: 'mindstone/skills',
-              element: <MindStoneSkillsView />,
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneSkillsView />
+                </MindStoneAdminRoute>
+              ),
             },
             {
               /** MindStone model providers (MindStone-Agent #126). The server route enforces admin. */
               path: 'mindstone/providers',
-              element: <MindStoneProvidersView />,
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneProvidersView />
+                </MindStoneAdminRoute>
+              ),
             },
             {
               /** MCP servers and the tools allowed on each. The server route enforces admin. */
@@ -190,12 +219,20 @@ export const router = createBrowserRouter(
             {
               /** MindStone personas (MindStone-Agent #105). The server route enforces admin. */
               path: 'mindstone/personas',
-              element: <MindStonePersonasView />,
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStonePersonasView />
+                </MindStoneAdminRoute>
+              ),
             },
             {
               /** MindStone memory: setup and status (#53). The server route enforces admin. */
               path: 'mindstone/memory',
-              element: <MindStoneMemoryView />,
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneMemoryView />
+                </MindStoneAdminRoute>
+              ),
             },
             {
               /** There is no agent marketplace; old /agents links land on a new chat. */

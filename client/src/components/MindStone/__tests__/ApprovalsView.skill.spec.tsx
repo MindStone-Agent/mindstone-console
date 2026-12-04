@@ -193,9 +193,7 @@ describe('MindStone approvals: a skill the agent proposed in chat', () => {
     );
   });
 
-  it('shows the advanced-settings refusal and offers no override', async () => {
-    await openIt();
-    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_appr_approve' }));
+  function refuseAdvanced() {
     mockPost.mockRejectedValueOnce({
       response: {
         status: 403,
@@ -205,8 +203,75 @@ describe('MindStone approvals: a skill the agent proposed in chat', () => {
         },
       },
     });
+  }
+
+  it('explains the advanced-settings refusal, offers no override, and offers to turn them on', async () => {
+    await openIt();
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_appr_approve' }));
+    refuseAdvanced();
     fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_appr_confirm_approve' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('advanced-settings permission');
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'com_mindstone_appr_needs_advanced_short',
+    );
     expect(screen.queryByRole('button', { name: 'com_mindstone_appr_skill_replace' })).toBeNull();
+    const panel = screen.getByTestId('ms-appr-needs-advanced');
+    expect(panel).toHaveTextContent('com_mindstone_appr_needs_advanced');
+    const turnOn = within(panel).getByRole('button', {
+      name: 'com_mindstone_appr_turn_on_and_approve',
+    });
+    expect(turnOn).toBeDisabled();
+    fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
+      target: { value: 'enable advanced' },
+    });
+    expect(turnOn).toBeDisabled();
+  });
+
+  it('turns advanced settings on with the phrase, then approves again', async () => {
+    await openIt();
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_appr_approve' }));
+    refuseAdvanced();
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_appr_confirm_approve' }));
+    const panel = await screen.findByTestId('ms-appr-needs-advanced');
+    fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
+      target: { value: '  Enable   Advanced Settings ' },
+    });
+    mockPost.mockResolvedValueOnce({ ok: true });
+    mockPost.mockResolvedValueOnce({ ok: true });
+    fireEvent.click(
+      within(panel).getByRole('button', { name: 'com_mindstone_appr_turn_on_and_approve' }),
+    );
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenLastCalledWith(`${BASE}/approvals/${ID}/approve`, {}),
+    );
+    expect(mockPost).toHaveBeenCalledWith(`${BASE}/permissions/advanced`, {
+      enabled: true,
+      confirm: 'enable advanced settings',
+    });
+    expect(await screen.findByRole('status')).toHaveTextContent('com_mindstone_appr_approved');
+    expect(screen.queryByTestId('ms-appr-needs-advanced')).toBeNull();
+  });
+
+  it('does not approve when turning advanced settings on fails, and says why', async () => {
+    await openIt();
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_appr_approve' }));
+    refuseAdvanced();
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_appr_confirm_approve' }));
+    const panel = await screen.findByTestId('ms-appr-needs-advanced');
+    fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    mockPost.mockRejectedValueOnce({
+      response: { status: 403, data: { error: 'the confirmation phrase did not match' } },
+    });
+    const calls = mockPost.mock.calls.length;
+    fireEvent.click(
+      within(panel).getByRole('button', { name: 'com_mindstone_appr_turn_on_and_approve' }),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent('did not match');
+    expect(mockPost.mock.calls.length).toBe(calls + 1);
+    expect(mockPost).toHaveBeenLastCalledWith(`${BASE}/permissions/advanced`, {
+      enabled: true,
+      confirm: 'enable advanced settings',
+    });
   });
 });
