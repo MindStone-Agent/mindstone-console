@@ -18,6 +18,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
+import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
 import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
 
@@ -433,6 +434,11 @@ export default function MindStoneApprovalsView() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [confirming, setConfirming] = useState<'approve' | 'reject' | null>(null);
   const [needsForce, setNeedsForce] = useState(false);
+  // Installing a skill needs advanced settings (the gateway's 403, code
+  // "advanced"): the card offers to turn them on with the usual phrase, then
+  // approves again, instead of sending the admin to the settings page.
+  const [needsAdvanced, setNeedsAdvanced] = useState(false);
+  const [advancedText, setAdvancedText] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -491,6 +497,7 @@ export default function MindStoneApprovalsView() {
     setMessage(null);
     setPersonasLink(false);
     setNeedsForce(false);
+    setNeedsAdvanced(false);
     if (!keepForm) {
       setConfirming(null);
       setNote('');
@@ -553,6 +560,7 @@ export default function MindStoneApprovalsView() {
       setDetail(null);
       setConfirming(null);
       setNeedsForce(false);
+      setNeedsAdvanced(false);
       setNote('');
       await load();
     } catch (error) {
@@ -564,8 +572,11 @@ export default function MindStoneApprovalsView() {
       // No answer at all (a dropped connection): the decision may have gone
       // through, so the page doesn't say it didn't.
       const shown =
-        text ??
-        localize(heard ? 'com_mindstone_not_changed' : 'com_mindstone_appr_outcome_unknown');
+        code === 'advanced'
+          ? localize('com_mindstone_appr_needs_advanced_short')
+          : (text ??
+            localize(heard ? 'com_mindstone_not_changed' : 'com_mindstone_appr_outcome_unknown'));
+      setNeedsAdvanced(decision === 'approve' && code === 'advanced');
       // An existing memory file or installed skill is only replaced on a second,
       // explicit click; a persona's new skill never replaces one (#125).
       setNeedsForce(
@@ -609,6 +620,27 @@ export default function MindStoneApprovalsView() {
     } finally {
       setBusy(false);
     }
+  };
+
+  /** Turns advanced settings on (the same phrase and call as the settings page), then approves again. */
+  const turnOnAndApprove = async () => {
+    setBusy(true);
+    try {
+      await request.post(`${BASE}/permissions/advanced`, {
+        enabled: true,
+        confirm: normalizeConfirmation(advancedText),
+      });
+    } catch (error) {
+      setBusy(false);
+      setMessage({
+        ok: false,
+        text: errorBody(error).error ?? localize('com_mindstone_not_changed'),
+      });
+      return;
+    }
+    setAdvancedText('');
+    setNeedsAdvanced(false);
+    await decide('approve');
   };
 
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
@@ -801,11 +833,41 @@ export default function MindStoneApprovalsView() {
                     onClick={() => {
                       setConfirming(null);
                       setNeedsForce(false);
+                      setNeedsAdvanced(false);
                     }}
                   >
                     {localize('com_mindstone_appr_cancel')}
                   </button>
                 </div>
+                {needsAdvanced && (
+                  <div
+                    className="flex flex-col gap-2 rounded border border-border-medium p-3"
+                    data-testid="ms-appr-needs-advanced"
+                  >
+                    <p className="text-sm">
+                      {localize('com_mindstone_appr_needs_advanced', { 0: CONFIRMATION })}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        className="rounded border border-border-medium bg-surface-secondary p-1"
+                        value={advancedText}
+                        onChange={(event) => setAdvancedText(event.target.value)}
+                        aria-label={localize('com_mindstone_confirmation')}
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                      />
+                      <button
+                        type="button"
+                        className={primary}
+                        disabled={busy || !confirmationMatches(advancedText)}
+                        onClick={() => void turnOnAndApprove()}
+                      >
+                        {localize('com_mindstone_appr_turn_on_and_approve')}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
             {confirming === 'reject' && detail.status === 'pending' && (
@@ -836,6 +898,7 @@ export default function MindStoneApprovalsView() {
                     onClick={() => {
                       setConfirming(null);
                       setNeedsForce(false);
+                      setNeedsAdvanced(false);
                     }}
                   >
                     {localize('com_mindstone_appr_cancel')}
