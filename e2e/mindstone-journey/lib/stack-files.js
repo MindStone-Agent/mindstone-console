@@ -181,4 +181,23 @@ function removeInGateway(relative) {
   return true;
 }
 
-module.exports = { refresh, hostPath, removeInGateway, stackMode: () => Boolean(stack()) };
+/**
+ * `./scripts/mindstone doctor` in the gateway container, as the README has a person run it
+ * (`docker compose exec gateway ./scripts/mindstone doctor`): its output and whether it exited 0. The doctor
+ * exits non-zero on a failed check, so that is a result here, not an error. Undefined when not in stack mode.
+ */
+function doctorInGateway() {
+  const s = stack();
+  if (!s) return undefined;
+  try {
+    return { ok: true, output: compose(s, ['exec', '-T', 'gateway', './scripts/mindstone', 'doctor']).toString('utf8') };
+  } catch (error) {
+    if (error.stdout === undefined && error.stderr === undefined) throw error;
+    // execFileSync's 120 s limit kills it with a signal: say so, or J2 would only report "no Result: ok".
+    const timedOut = error.code === 'ETIMEDOUT' || (error.signal && error.status === null);
+    const note = timedOut ? `\n[harness: mindstone doctor did not finish within 120 s and was stopped (${error.signal ?? error.code})]\n` : '';
+    return { ok: false, output: `${String(error.stdout ?? '')}${String(error.stderr ?? '')}${note}` };
+  }
+}
+
+module.exports = { refresh, hostPath, removeInGateway, doctorInGateway, stackMode: () => Boolean(stack()) };

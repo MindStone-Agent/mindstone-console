@@ -132,7 +132,22 @@ const stackFiles = require('./stack-files.js') as {
   refresh: (what: 'data' | 'sessions' | 'log') => boolean;
   hostPath: (file: string) => string;
   removeInGateway: (relative: string) => boolean;
+  doctorInGateway: () => { ok: boolean; output: string } | undefined;
 };
+
+/**
+ * Stack mode: `mindstone doctor` in the gateway container after guided setup (MindStone-Agent #242: S2 runs it
+ * before setup, while routing is still placeholder, so a check that only fails once setup has switched routing to
+ * pi-session went unseen). Attaches the output; the step fails unless it ends with Result: ok. Natively a no-op.
+ */
+export async function doctorAfterSetup(testInfo: TestInfo): Promise<void> {
+  const result = stackFiles.doctorInGateway();
+  if (!result) return;
+  await attachText(testInfo, 'msa-doctor-after-setup.log', result.output);
+  const failed = result.output.split('\n').filter((line) => /\[fail\]/.test(line)).map((line) => line.trim());
+  expect(result.output, `\`mindstone doctor\` in the gateway container after setup ends with Result: ok${failed.length ? ` (failed: ${failed.join('; ')})` : ''}`).toContain('Result: ok');
+  note(testInfo, 'stack: mindstone doctor after setup: Result: ok');
+}
 
 /** The last lines of the gateway log, as a log excerpt for the step. */
 export async function gatewayExcerpt(testInfo: TestInfo, lines = 80): Promise<void> {

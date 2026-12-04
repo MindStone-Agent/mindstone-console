@@ -34,6 +34,7 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import type { BrowserContext, Page, Request, TestInfo } from '@playwright/test';
 import {
+  doctorAfterSetup,
   ENDPOINT_LABEL,
   ERROR_REPLY,
   FLOWS,
@@ -484,6 +485,11 @@ test('J2 guided setup in the UI: access, provider, model, persona, (memory, conn
     }
   });
   writeState({ j2Passed: true });
+  // Stack mode (MindStone-Agent #242): the doctor again, now that setup has switched routing to pi-session. J2
+  // fails if it doesn't end with Result: ok, but setup did finish, so the steps after J2 still run.
+  await test.step('mindstone doctor in the gateway container after setup (stack mode)', async () => {
+    await doctorAfterSetup(testInfo);
+  });
 });
 
 test('J3 memory in guided setup: vector store, embedding provider and model, live embed check', async ({}, testInfo) => {
