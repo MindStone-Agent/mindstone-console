@@ -28,6 +28,15 @@ interface:
     create: false
   # Settings > About would show upstream build fields, all empty in this image.
   buildInfo: false
+# Summaries (MindStone-Agent #275): when a conversation outgrows its context budget, the Console
+# summarizes its older turns. That request (every turn but the newest ones, then "write me a
+# checkpoint") goes to the gateway's summary model, which answers it from the model alone and stores
+# nothing. Sent as an ordinary chat, it read as an edit of a later message and took the newest turn
+# out of the gateway's session. The provider is this endpoint, so the request keeps its headers and
+# address. It needs a gateway that has #275: an older one would run it as a chat.
+summarization:
+  provider: 'MindStone'
+  model: 'mindstone/summary'
 endpoints:
   custom:
     - name: 'MindStone'

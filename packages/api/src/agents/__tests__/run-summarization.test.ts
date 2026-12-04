@@ -2417,6 +2417,35 @@ describe('custom-endpoint provider resolution', () => {
     expect(config.parameters).toBeUndefined();
   });
 
+  it('MindStone config (MindStone-Agent #275): summaries go to mindstone/summary on the agent client', async () => {
+    // The real yaml's block: the provider is the MindStone endpoint itself, so no overrides are made
+    // and the SDK reuses the agent's client (its address and request-resolved headers), with only the
+    // model replaced.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { load } = require('js-yaml') as typeof import('js-yaml');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { readFileSync } = require('node:fs') as typeof import('node:fs');
+    const yaml = load(
+      readFileSync(require.resolve('../../../../../mindstone/librechat.yaml'), 'utf8'),
+    ) as { summarization: SummarizationConfig; endpoints: { custom: Array<{ name: string }> } };
+    expect(yaml.summarization).toEqual({ provider: 'MindStone', model: 'mindstone/summary' });
+    const appConfig = makeAppConfig([
+      { name: 'MindStone', baseURL: 'http://gateway:19789/v1', apiKey: 'gateway-token' },
+    ]);
+    const agents = await callAndCapture({
+      agents: [
+        makeAgent({ provider: 'openAI', endpoint: 'MindStone', model: 'mindstone/default' }),
+      ],
+      summarizationConfig: yaml.summarization,
+      appConfig,
+    });
+    const config = agents[0].summarizationConfig as Record<string, unknown>;
+    expect(agents[0].summarizationEnabled).toBe(true);
+    expect(config.provider).toBe('openAI');
+    expect(config.model).toBe('mindstone/summary');
+    expect(config.parameters).toBeUndefined();
+  });
+
   it('skips overrides when endpoints differ only by case for Ollama', async () => {
     const appConfig = makeAppConfig([
       { name: 'Ollama', baseURL: 'http://localhost:11434/v1', apiKey: 'ollama-key' },
