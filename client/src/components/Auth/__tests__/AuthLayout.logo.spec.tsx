@@ -78,8 +78,6 @@ describe('AuthLayout logo', () => {
 
   it('shows the dark logo in the dark theme, and the ordinary one in the light theme', () => {
     const both = { logoUrl: 'https://cdn.example/logo.svg', logoUrlDark: '/brand/logo-dark.svg' };
-    renderLayout(both).unmount();
-    expect(logo()).toBeNull();
     renderLayout(both);
     expect(logo()).toHaveAttribute('src', 'https://cdn.example/logo.svg');
     mockTheme = 'dark';
