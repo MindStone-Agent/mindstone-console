@@ -140,6 +140,8 @@ beforeEach(() => {
         enterprise: [AZURE, BEDROCK, VERTEX, GATEWAY],
       };
     }
+    // The hosted-provider section of the Providers page (MindStone-Agent #98) reads its own list.
+    if (url === `${BASE}/auth`) return { ok: true, providers: [] };
     if (url === `${BASE}/status`) return { ok: true, onboarded: false, profiles: [], steps };
     if (url === `${BASE}/config`) return { config: {}, etag: '"e1"' };
     throw new Error(`unexpected GET ${url}`);

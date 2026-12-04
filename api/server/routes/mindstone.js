@@ -37,6 +37,10 @@ const ALLOWED = [
   { method: 'POST', path: /^providers\/enterprise\/[a-z][a-z-]{0,39}$/ },
   { method: 'POST', path: /^providers\/[a-z0-9][a-z0-9-]{0,59}\/test$/ },
   { method: 'DELETE', path: /^providers\/enterprise-[a-z]{1,20}$/ },
+  // Hosted-provider API keys (MindStone-Agent #98): list, link a stored secret, remove.
+  { method: 'GET', path: /^auth$/ },
+  { method: 'POST', path: /^auth\/[a-z0-9-]{1,40}$/ },
+  { method: 'DELETE', path: /^auth\/[a-z0-9-]{1,40}$/ },
   { method: 'POST', path: /^permissions\/advanced$/ },
   // MCP servers and the tools allowed on each: list, add or change, discover, allow, remove.
   { method: 'GET', path: /^mcp$/ },
