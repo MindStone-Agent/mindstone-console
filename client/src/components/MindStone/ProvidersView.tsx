@@ -3,14 +3,16 @@
  * can use, a live Test for each (one short message through the agent's own
  * path), and enterprise endpoints (Azure OpenAI in Microsoft Foundry, Amazon Bedrock,
  * Google Vertex AI, an OpenAI-compatible enterprise gateway) to add or
- * remove. Adding, testing and removing need advanced settings; keys are only
- * ever named, never shown.
+ * remove. Hosted providers that take an API key (MindStone-Agent #98) have
+ * their own section. Adding, testing and removing need advanced settings;
+ * keys are only ever named, never shown.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
 import type { EnterpriseKind, ProviderTest } from './EnterpriseEndpointForm';
 import EnterpriseEndpointForm, { TestResult, testProvider } from './EnterpriseEndpointForm';
+import HostedProviderKeys from './HostedProviderKeys';
 import { useLocalize } from '~/hooks';
 
 type Registered = {
@@ -208,6 +210,7 @@ export default function MindStoneProvidersView() {
             ))}
           </ul>
         </section>
+        <HostedProviderKeys advanced={advanced} onChanged={load} />
         {info?.enterprise && info.enterprise.length > 0 && (
           <section className={card} aria-labelledby="ms-prov-enterprise">
             <h2 id="ms-prov-enterprise" className="mb-2 text-lg font-medium">
