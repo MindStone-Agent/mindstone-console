@@ -25,6 +25,10 @@ endpoints:
       titleConvo: true
       titleModel: 'mindstone/title'
       titleMethod: 'completion'
+      # The title is asked for after the reply has finished, not alongside it. A
+      # local model that runs one request at a time would otherwise queue the title
+      # behind the reply and pass the gateway's 12 s limit, leaving "New Chat".
+      titleTiming: 'final'
       modelDisplayLabel: 'MindStone'
       headers:
         x-mindstone-user-id: '{{LIBRECHAT_USER_ID}}'
