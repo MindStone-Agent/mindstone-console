@@ -139,7 +139,7 @@ describe('MindStone model names (#53)', () => {
     global.fetch = jest.fn(async () => ({
       ok: true,
       json: async () => ({
-        system: { agents: [{ agentId: 'default', name: 'Ca\u202Eirn\u200B' }] },
+        system: { agents: [{ agentId: 'default', name: 'Jun\u202Eiper\u200B' }] },
       }),
     }));
     const res = await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
