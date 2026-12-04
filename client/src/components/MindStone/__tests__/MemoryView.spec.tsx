@@ -15,9 +15,13 @@ jest.mock('librechat-data-provider', () => ({
 
 const done = { done: true, detail: '' };
 function respond(status: unknown, config: unknown = {}) {
-  mockGet.mockImplementation((url: string) =>
-    url.endsWith('/status') ? Promise.resolve(status) : Promise.resolve({ config }),
-  );
+  mockGet.mockImplementation((url: string) => {
+    // The memory files section reads its own list.
+    if (url.includes('/memory/entries')) {
+      return Promise.resolve({ ok: true, entries: [], total: 0, notShown: { links: 0, other: 0 } });
+    }
+    return url.endsWith('/status') ? Promise.resolve(status) : Promise.resolve({ config });
+  });
 }
 
 function renderPage() {
@@ -92,5 +96,18 @@ describe('MindStone Memory page (#53)', () => {
     mockGet.mockRejectedValue({ response: { status: 403, data: {} } });
     renderPage();
     expect(await screen.findByTestId('ms-mem-error')).toHaveTextContent('com_mindstone_admin_only');
+    // One message, and the memory files are never asked for.
+    expect(screen.queryByTestId('ms-mem-entries')).not.toBeInTheDocument();
+    expect(mockGet.mock.calls.some(([url]) => String(url).includes('/memory/entries'))).toBe(false);
+  });
+
+  it('shows the memory files section below the status', async () => {
+    respond({ onboarded: true, steps: {}, system: {} });
+    renderPage();
+    expect(await screen.findByTestId('ms-mem-entries')).toBeInTheDocument();
+    expect(await screen.findByTestId('ms-mem-empty')).toHaveTextContent(
+      'com_mindstone_mem_entries_none',
+    );
+    expect(mockGet).toHaveBeenCalledWith('/api/mindstone/admin/memory/entries');
   });
 });

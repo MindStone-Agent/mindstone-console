@@ -2,7 +2,8 @@
  * The Memory page (#53): how memory is set up (the embedding model and
  * automatic recall) and whether it's working (the memory store's status),
  * with a link to change the setup. Reads the same gateway status and config
- * as the settings page, through the admin proxy.
+ * as the settings page, through the admin proxy. Below them, the memory files
+ * themselves, read only (MemoryEntries).
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -10,6 +11,7 @@ import { request } from 'librechat-data-provider';
 import type { SystemStatusData } from './SystemStatus';
 import type { StatusSteps } from './steps';
 import { MemoryStatus } from './SystemStatus';
+import MemoryEntries from './MemoryEntries';
 import { visibleText } from './visibleText';
 import { setupChoices } from './YourSetup';
 import { useLocalize } from '~/hooks';
@@ -111,6 +113,8 @@ export default function MindStoneMemoryView() {
             <section className={card} data-testid="ms-mem-status">
               <MemoryStatus memory={status.system?.memory} />
             </section>
+
+            <MemoryEntries />
           </>
         )}
       </div>

@@ -24,6 +24,9 @@ const requireManage = requireCapability(SystemCapabilities.MANAGE_CONFIGS, { pla
 
 router.use(requireJwtAuth, requireCapability(SystemCapabilities.ACCESS_ADMIN));
 
+/** The names the two memory viewer paths start with, as they must be written in the request. */
+const MEMORY_ENTRIES_PREFIX = ['memory', 'entries'];
+
 /** The gateway admin endpoints the Console may reach, and nothing else. */
 const ALLOWED = [
   { method: 'GET', path: /^status$/ },
@@ -66,6 +69,23 @@ const ALLOWED = [
   { method: 'POST', path: /^onboarding\/complete$/ },
   { method: 'POST', path: /^memory\/check$/ },
   { method: 'POST', path: /^memory\/pull$/ },
+  // The memory viewer: the list of memory files, and one file's text by the id the list gave.
+  // An id is names with / between them, ending in .md, 512 characters at most. It is checked
+  // decoded, so an encoded dot, slash or backslash is seen as what it is: no empty name, no name
+  // starting with a dot (so no . or ..), no node_modules, and nowhere in it a backslash, a control
+  // character (U+0000 to U+001F, U+007F to U+009F), a line or paragraph separator (U+2028,
+  // U+2029), or a character that is not seen or that reorders text (U+200B to U+200F, U+202A to
+  // U+202E, U+2060 to U+2069, U+FEFF). The gateway refuses the same ids.
+  // On both rules the first two names must also arrive written exactly as memory and entries
+  // (rawPrefix), so memory%2Fentries, which decodes to the same path, is not one of them.
+  { method: 'GET', path: /^memory\/entries$/, rawPrefix: MEMORY_ENTRIES_PREFIX },
+  {
+    method: 'GET',
+    // The control characters are the point of this rule: they are refused.
+    // eslint-disable-next-line no-control-regex
+    path: /^memory\/entries\/(?=[\s\S]{1,512}$)(?![\s\S]*[\\\x00-\x1f\x7f-\x9f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff])(?:(?!\.|node_modules\/)[^/]+\/)*(?!\.)[^/]*\.[mM][dD]$/,
+    rawPrefix: MEMORY_ENTRIES_PREFIX,
+  },
   { method: 'GET', path: /^personas$/ },
   // What the agent knows about the owner, its USER.md (MindStone-Agent #140).
   { method: 'GET', path: /^user$/ },
@@ -283,7 +303,14 @@ router.all('/admin/*path', requireForMethod, async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const segments = req.params.path;
   const path = Array.isArray(segments) ? segments.join('/') : (segments ?? '');
-  const allowed = ALLOWED.some((rule) => rule.method === req.method && rule.path.test(path));
+  // The names after /admin/ as the browser wrote them, before any decoding.
+  const written = req.path.split('/').slice(2);
+  const allowed = ALLOWED.some(
+    (rule) =>
+      rule.method === req.method &&
+      rule.path.test(path) &&
+      (!rule.rawPrefix || rule.rawPrefix.every((name, index) => written[index] === name)),
+  );
   if (!allowed) {
     return res.status(404).json({ ok: false, error: 'unknown MindStone admin endpoint' });
   }
@@ -319,9 +346,10 @@ router.all('/admin/*path', requireForMethod, async (req, res) => {
     }
     headers['if-match'] = ifMatch;
   }
-  // Three queries reach the gateway, each on one path only: all=1 on the
-  // approvals list (decided actions too), lines on the log tail and source on
-  // one skill; nothing else from the browser's query string does.
+  // Four queries reach the gateway, each on one path only: all=1 on the
+  // approvals list (decided actions too), lines on the log tail, source on
+  // one skill, and q with offset on the memory entries list; nothing else
+  // from the browser's query string does.
   let query = path === 'approvals' && req.query?.all === '1' ? '?all=1' : '';
   if (
     req.method === 'GET' &&
@@ -345,6 +373,28 @@ router.all('/admin/*path', requireForMethod, async (req, res) => {
         .json({ ok: false, error: 'lines must be a whole number from 1 to 500' });
     }
     query = `?lines=${lines}`;
+  }
+  // q: the filter text, 200 characters at most; offset: digits only. The gateway checks both again.
+  if (req.method === 'GET' && path === 'memory/entries') {
+    const { q, offset } = req.query ?? {};
+    const params = [];
+    if (q !== undefined) {
+      if (typeof q !== 'string' || q.length > 200) {
+        return res
+          .status(400)
+          .json({ ok: false, error: 'q must be text of at most 200 characters' });
+      }
+      params.push(`q=${encodeURIComponent(q)}`);
+    }
+    if (offset !== undefined) {
+      if (typeof offset !== 'string' || !/^[0-9]{1,6}$/.test(offset)) {
+        return res
+          .status(400)
+          .json({ ok: false, error: 'offset must be a whole number from 0 to 999999' });
+      }
+      params.push(`offset=${offset}`);
+    }
+    query = params.length ? `?${params.join('&')}` : '';
   }
   const longWait = LONG_WAIT.paths.has(path);
   // A browser that leaves a download stops it on the gateway, which frees its

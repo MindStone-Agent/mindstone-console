@@ -11,8 +11,55 @@
  * grants at platform level. In the single-tenant compose nobody has a
  * tenantId, so it makes no difference there.
  */
+const http = require('http');
 const express = require('express');
 const request = require('supertest');
+
+/**
+ * Each suite listens once, on the loopback address only, and every request goes to that server.
+ * Handing the app itself to the test client makes it listen on every address for each request
+ * and then call 127.0.0.1; where another process is already listening on that port on loopback
+ * alone, that process can get the request, and a row that expects a 404 can pass for the wrong
+ * reason.
+ */
+const LOOPBACK = '127.0.0.1';
+function listen(app) {
+  return new Promise((resolve, reject) => {
+    const server = app.listen(0, LOOPBACK, () => resolve(server));
+    server.once('error', reject);
+  });
+}
+function close(server) {
+  return new Promise((resolve) => {
+    server.closeAllConnections?.();
+    server.close(() => resolve());
+  });
+}
+
+/** One request with its path sent exactly as written; the test client would tidy some of them first. */
+function sendAsWritten(server, method, path, caller = 'manage') {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: LOOPBACK,
+        port: server.address().port,
+        method: method.toUpperCase(),
+        path: `/api/mindstone/admin/${path}`,
+        headers: { 'x-test-caller': caller },
+        agent: false,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () =>
+          resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }),
+        );
+      },
+    );
+    req.on('error', reject);
+    req.end();
+  });
+}
 
 jest.mock('@librechat/data-schemas', () => ({
   logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() },
@@ -96,6 +143,24 @@ const ENDPOINTS = [
   { method: 'post', path: 'onboarding/complete', write: true },
   { method: 'post', path: 'memory/check', write: true },
   { method: 'post', path: 'memory/pull', write: true },
+  // The memory viewer: the list, and one entry by its id (names with / between them, ending in .md).
+  { method: 'get', path: 'memory/entries', write: false },
+  { method: 'get', path: 'memory/entries/MEMORY.md', write: false },
+  { method: 'get', path: 'memory/entries/notes/project.md', write: false },
+  { method: 'get', path: 'memory/entries/a/b/c/d.md', write: false },
+  { method: 'get', path: 'memory/entries/notes/READ.ME.MD', write: false },
+  { method: 'get', path: 'memory/entries/notes/a..b.md', write: false },
+  // Any name the list shows: a space, # ? % and an accent, each name encoded.
+  { method: 'get', path: 'memory/entries/my%20notes/plan%20%231%20%C3%A9%3F%25.md', write: false },
+  // The longest id the gateway lists (512 characters).
+  { method: 'get', path: `memory/entries/${'m'.repeat(509)}.md`, write: false },
+  // The characters next to each refused range are ordinary ones: U+00A0, U+200A, U+2010, U+2027,
+  // U+202F, U+205F, U+206A, U+FEFE and U+FF00.
+  {
+    method: 'get',
+    path: 'memory/entries/a%C2%A0%E2%80%8A%E2%80%90%E2%80%A7%E2%80%AF%E2%81%9F%E2%81%AA%EF%BB%BE%EF%BC%80.md',
+    write: false,
+  },
   { method: 'get', path: 'personas', write: false },
   // The persona builder (MindStone-Agent #125).
   { method: 'post', path: 'personas', write: true },
@@ -128,6 +193,123 @@ const ENDPOINTS = [
   { method: 'patch', path: 'user', write: true },
 ];
 
+/**
+ * Memory viewer calls the proxy refuses. The test client resolves . and .. names (plain or as
+ * %2E) before it sends, so these rows also go through a plain HTTP request that sends each path
+ * exactly as written: that is the request the rule itself has to refuse.
+ */
+const MEMORY_OUTSIDE = [
+  // The memory viewer: read only, at exactly these paths, and only an id the list can give.
+  ['post', 'memory/entries'],
+  ['put', 'memory/entries'],
+  ['patch', 'memory/entries'],
+  ['delete', 'memory/entries'],
+  ['post', 'memory/entries/notes/project.md'],
+  ['put', 'memory/entries/notes/project.md'],
+  ['patch', 'memory/entries/notes/project.md'],
+  ['delete', 'memory/entries/notes/project.md'],
+  ['get', 'memory/entriesx'],
+  ['get', 'memory/entries/'],
+  ['get', 'x/memory/entries'],
+  ['get', 'x/memory/entries/notes/project.md'],
+  ['get', 'Memory/entries'],
+  ['get', 'memory/Entries'],
+  ['get', 'MEMORY/ENTRIES/notes/project.md'],
+  ['get', 'memory/Entries/notes/project.md'],
+  // Anchored at the end: a memory file's name ends in .md.
+  ['get', 'memory/entries/notes'],
+  ['get', 'memory/entries/notes/project'],
+  ['get', 'memory/entries/notes/project.md/'],
+  ['get', 'memory/entries/notes/project.mdx'],
+  ['get', 'memory/entries/notes/project.md/x'],
+  ['get', 'memory/entries/notes/project.md%2F'],
+  ['get', 'memory/entries/notes/project.txt'],
+  ['get', 'memory/entries/notes/project.md%00'],
+  ['get', 'memory/entries/notes/project.md%0A'],
+  // No . or .. name, written plainly or encoded, anywhere in the id.
+  ['get', 'memory/entries/../config'],
+  ['get', 'memory/entries/../secrets.md'],
+  ['get', 'memory/entries/notes/../../x.md'],
+  ['get', 'memory/entries/%2E%2E/x.md'],
+  ['get', 'memory/entries/%2e%2e/x.md'],
+  ['get', 'memory/entries/.%2E/x.md'],
+  ['get', 'memory/entries/..%2Fx.md'],
+  ['get', 'memory/entries/..%2F..%2Fx.md'],
+  ['get', 'memory/entries/notes%2F..%2F..%2Fx.md'],
+  ['get', 'memory/entries/notes%2F%2E%2E%2Fx.md'],
+  ['get', 'memory/entries/notes/..%2Fx.md'],
+  ['get', 'memory/entries/..md'],
+  ['get', 'memory/entries/%2E%2Emd'],
+  ['get', 'memory/entries/...md'],
+  ['get', 'memory/entries/.../x.md'],
+  ['get', 'memory/entries/..%5Cx.md'],
+  ['get', 'memory/entries/%252E%252E/x.md/..'],
+  // No name starting with a dot, and no node_modules.
+  ['get', 'memory/entries/.md'],
+  ['get', 'memory/entries/.hidden.md'],
+  ['get', 'memory/entries/%2Ehidden.md'],
+  ['get', 'memory/entries/.git/x.md'],
+  ['get', 'memory/entries/notes/.hidden.md'],
+  ['get', 'memory/entries/notes%2F.hidden.md'],
+  ['get', 'memory/entries/node_modules/x.md'],
+  ['get', 'memory/entries/notes/node_modules/x.md'],
+  // No empty name: no leading, doubled or trailing slash, encoded or not.
+  ['get', 'memory/entries//x.md'],
+  ['get', 'memory/entries/%2Fx.md'],
+  ['get', 'memory/entries/%2Fetc%2Fx.md'],
+  ['get', 'memory/entries/notes//x.md'],
+  ['get', 'memory/entries/notes%2F%2Fx.md'],
+  ['get', 'memory/entries/notes/%2Fx.md'],
+  ['get', 'memory//entries/x.md'],
+  // No backslash, NUL or other control character.
+  ['get', 'memory/entries/notes%5Cx.md'],
+  ['get', 'memory/entries/notes/%5C..%5Cx.md'],
+  ['get', 'memory/entries/x%00.md'],
+  ['get', 'memory/entries/%00/x.md'],
+  ['get', 'memory/entries/x%0Ay.md'],
+  ['get', 'memory/entries/x%0D%0Ay.md'],
+  ['get', 'memory/entries/x%09y.md'],
+  ['get', 'memory/entries/x%1By.md'],
+  ['get', 'memory/entries/x%7Fy.md'],
+  // No C1 control character (U+0080 to U+009F), in a file name or a folder name.
+  ['get', 'memory/entries/x%C2%80y.md'],
+  ['get', 'memory/entries/x%C2%85y.md'],
+  ['get', 'memory/entries/x%C2%9Fy.md'],
+  ['get', 'memory/entries/x%C2%85y/z.md'],
+  // No line separator (U+2028) or paragraph separator (U+2029).
+  ['get', 'memory/entries/x%E2%80%A8y.md'],
+  ['get', 'memory/entries/x%E2%80%A9y.md'],
+  ['get', 'memory/entries/x%E2%80%A8y/z.md'],
+  // No zero-width character or direction mark (U+200B to U+200F).
+  ['get', 'memory/entries/x%E2%80%8By.md'],
+  ['get', 'memory/entries/x%E2%80%8Cy.md'],
+  ['get', 'memory/entries/x%E2%80%8Dy.md'],
+  ['get', 'memory/entries/x%E2%80%8Ey.md'],
+  ['get', 'memory/entries/x%E2%80%8Fy.md'],
+  ['get', 'memory/entries/%E2%80%8B/z.md'],
+  // No direction embedding or override (U+202A to U+202E).
+  ['get', 'memory/entries/x%E2%80%AAy.md'],
+  ['get', 'memory/entries/x%E2%80%ACy.md'],
+  ['get', 'memory/entries/x%E2%80%AEy.md'],
+  ['get', 'memory/entries/notes%E2%80%AE/z.md'],
+  ['get', 'memory/entries/notes/x%E2%80%AE.md'],
+  // No word joiner, invisible operator or direction isolate (U+2060 to U+2069).
+  ['get', 'memory/entries/x%E2%81%A0y.md'],
+  ['get', 'memory/entries/x%E2%81%A4y.md'],
+  ['get', 'memory/entries/x%E2%81%A6y.md'],
+  ['get', 'memory/entries/x%E2%81%A9y.md'],
+  ['get', 'memory/entries/x%E2%81%A6y/z.md'],
+  // No byte order mark (U+FEFF), at the start or anywhere else.
+  ['get', 'memory/entries/%EF%BB%BFx.md'],
+  ['get', 'memory/entries/x%EF%BB%BFy.md'],
+  ['get', 'memory/entries/%EF%BB%BFnotes/z.md'],
+  ['get', 'memory/entries/notes/x%EF%BB%BF.md'],
+  // Past the longest id the gateway lists (512 characters).
+  ['get', `memory/entries/${'m'.repeat(510)}.md`],
+  ['get', `memory/entries/${'m/'.repeat(255)}mm.md`],
+  ['get', `memory/entries/${'m'.repeat(4000)}.md`],
+];
+
 /** What each caller should get from an allowlisted endpoint. */
 function expectedStatus(caller, endpoint) {
   if (caller === 'none') {
@@ -152,6 +334,7 @@ function gatewayAnswer(status, body, headers = {}) {
 
 describe('MindStone admin proxy', () => {
   let app;
+  let server;
   let fetchMock;
   const savedEnv = {};
   const ENV = {
@@ -160,7 +343,7 @@ describe('MindStone admin proxy', () => {
     MINDSTONE_ADMIN_TOKEN: 'admin-token-synthetic',
   };
 
-  beforeAll(() => {
+  beforeAll(async () => {
     for (const [key, value] of Object.entries(ENV)) {
       savedEnv[key] = process.env[key];
       process.env[key] = value;
@@ -176,9 +359,11 @@ describe('MindStone admin proxy', () => {
       next();
     });
     app.use('/api/mindstone', router);
+    server = await listen(app);
   });
 
-  afterAll(() => {
+  afterAll(async () => {
+    await close(server);
     for (const [key, value] of Object.entries(savedEnv)) {
       if (value === undefined) {
         delete process.env[key];
@@ -199,7 +384,7 @@ describe('MindStone admin proxy', () => {
   });
 
   function call(caller, { method, path }) {
-    const req = request(app)[method](`/api/mindstone/admin/${path}`);
+    const req = request(server)[method](`/api/mindstone/admin/${path}`);
     if (caller !== 'none') {
       req.set('x-test-caller', caller);
     }
@@ -442,6 +627,8 @@ describe('MindStone admin proxy', () => {
       ['post', 'memory/pull/x'],
       ['post', 'x/memory/pull'],
       ['post', 'memory/models/pull'],
+      // The memory viewer: the rows are below, and are also sent unnormalized in their own test.
+      ...MEMORY_OUTSIDE,
       // Personas (#105, #125): no delete, no path tricks, no other methods.
       ['get', 'personas/'],
       ['get', 'personasx'],
@@ -493,7 +680,7 @@ describe('MindStone admin proxy', () => {
   });
 
   it('sends a KB folder name to the gateway as one encoded segment (MindStone-Agent #166)', async () => {
-    const response = await request(app)
+    const response = await request(server)
       .post('/api/mindstone/admin/knowledgebases/HR%20Policies%20%231%20%C3%A9%3F%25/reembed')
       .set('x-test-caller', 'manage')
       .send({});
@@ -505,7 +692,7 @@ describe('MindStone admin proxy', () => {
   });
 
   it('calls the gateway with its own credentials and the session user, not the browser headers', async () => {
-    await request(app)
+    await request(server)
       .patch('/api/mindstone/admin/config/memory?ifMatch=%22abc123%22')
       .set('x-test-caller', 'manage')
       .set('x-mindstone-user-role', 'owner')
@@ -537,7 +724,7 @@ describe('MindStone admin proxy', () => {
     ];
     for (const [path, expected] of cases) {
       fetchMock.mockClear();
-      await request(app).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
+      await request(server).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
       expect([path, fetchMock.mock.calls[0]?.[0]]).toEqual([path, expected]);
     }
   });
@@ -563,13 +750,13 @@ describe('MindStone admin proxy', () => {
     ];
     for (const [path, expected] of cases) {
       fetchMock.mockClear();
-      await request(app).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
+      await request(server).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
       expect([path, fetchMock.mock.calls[0]?.[0]]).toEqual([path, expected]);
     }
     // A write never carries it.
     for (const write of ['skills/drafts', 'skills/weekly-report/install']) {
       fetchMock.mockClear();
-      await request(app)
+      await request(server)
         .post(`/api/mindstone/admin/${write}?source=draft`)
         .set('x-test-caller', 'manage')
         .send({});
@@ -577,7 +764,7 @@ describe('MindStone admin proxy', () => {
     }
     for (const bad of ['Draft', 'drafts', '', 'x', '%2F..', 'draft&source=builtin']) {
       fetchMock.mockClear();
-      const response = await request(app)
+      const response = await request(server)
         .get(`/api/mindstone/admin/skills/weekly-report?source=${bad}`)
         .set('x-test-caller', 'manage');
       expect([bad, response.status]).toEqual([bad, 400]);
@@ -598,15 +785,173 @@ describe('MindStone admin proxy', () => {
     ];
     for (const [path, expected] of cases) {
       fetchMock.mockClear();
-      await request(app).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
+      await request(server).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
       expect([path, fetchMock.mock.calls[0]?.[0]]).toEqual([path, expected]);
     }
     for (const bad of ['-1', '1.5', 'abc', '1000', '', '%2F..', '5&lines=6']) {
       fetchMock.mockClear();
-      const response = await request(app)
+      const response = await request(server)
         .get(`/api/mindstone/admin/logs?lines=${bad}`)
         .set('x-test-caller', 'manage');
       expect([bad, response.status]).toEqual([bad, 400]);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it('refuses every memory viewer path outside the allowlist when it arrives exactly as written', async () => {
+    const send = async (method, path) => (await sendAsWritten(server, method, path)).status;
+    // The path reaches the route as sent: an allowed id is passed on, so a refusal is the rule's.
+    expect(await send('get', 'memory/entries/notes/project.md')).toBe(200);
+    fetchMock.mockClear();
+    const unnormalized = [
+      ...MEMORY_OUTSIDE,
+      // Rows the test client would turn into an allowed path before sending.
+      ['get', 'memory/entries/notes/%2E%2E/x.md'],
+      ['get', 'memory/entries/%2E/x.md'],
+      ['get', 'memory/entries/./x.md'],
+      ['get', 'memory/entries/notes/../x.md'],
+      ['get', 'memory/entries/notes/./x.md'],
+      ['get', 'memory/entries/notes/%2E/x.md'],
+      ['get', 'memory/entries/notes/.%2e/x.md'],
+      ['get', 'memory/entries/notes/x.md/..'],
+      ['get', 'memory/entries/notes/x.md/.'],
+    ];
+    for (const [method, path] of unnormalized) {
+      expect([method, path.slice(0, 80), await send(method, path)]).toEqual([
+        method,
+        path.slice(0, 80),
+        404,
+      ]);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('takes the memory viewer paths only when memory and entries are written out, with a real slash after each', async () => {
+    // Each of these decodes to a path the two rules allow, so only the written form refuses it.
+    const encoded = [
+      'memory%2Fentries',
+      'memory%2fentries',
+      'memory%2Fentries?q=plan&offset=200',
+      'memory%2Fentries%2Fnotes%2Fproject.md',
+      'memory%2Fentries/notes/project.md',
+      'memory/entries%2Fnotes%2Fproject.md',
+      'memory/entries%2Fnotes/project.md',
+      'memory/entries%2FMEMORY.md',
+      '%6Demory/entries',
+      'memory/entrie%73',
+      'memory/%65ntries/notes/project.md',
+    ];
+    for (const caller of ['readOnly', 'manage']) {
+      for (const path of encoded) {
+        const answer = await sendAsWritten(server, 'get', path, caller);
+        expect([path, answer.status, JSON.parse(answer.text)]).toEqual([
+          path,
+          404,
+          { ok: false, error: 'unknown MindStone admin endpoint' },
+        ]);
+      }
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Written out, the same paths are passed on; an encoded slash inside the id is part of a name.
+    const base = 'http://gateway.test:19790/admin';
+    for (const [path, upstream] of [
+      ['memory/entries', `${base}/memory/entries`],
+      ['memory/entries?q=plan&offset=200', `${base}/memory/entries?q=plan&offset=200`],
+      ['memory/entries/notes/project.md', `${base}/memory/entries/notes/project.md`],
+      ['memory/entries/notes%2Fproject.md', `${base}/memory/entries/notes%2Fproject.md`],
+    ]) {
+      fetchMock.mockClear();
+      const answer = await sendAsWritten(server, 'get', path, 'readOnly');
+      expect([path, answer.status, fetchMock.mock.calls[0]?.[0]]).toEqual([path, 200, upstream]);
+    }
+  });
+
+  it('sends a memory entry id to the gateway name by name, each one encoded again', async () => {
+    const cases = [
+      ['notes/project.md', 'notes/project.md'],
+      ['my%20notes/plan%20%231%20%C3%A9%3F%25.md', 'my%20notes/plan%20%231%20%C3%A9%3F%25.md'],
+      // An encoded slash inside a name stays encoded on the way out; the gateway reads the same id.
+      ['notes%2Fproject.md', 'notes%2Fproject.md'],
+    ];
+    for (const [path, expected] of cases) {
+      fetchMock.mockClear();
+      const response = await request(server)
+        .get(`/api/mindstone/admin/memory/entries/${path}`)
+        .set('x-test-caller', 'readOnly');
+      expect([path, response.status]).toEqual([path, 200]);
+      expect(fetchMock.mock.calls[0]?.[0]).toBe(
+        `http://gateway.test:19790/admin/memory/entries/${expected}`,
+      );
+      expect(fetchMock.mock.calls[0]?.[1].method).toBe('GET');
+      expect(fetchMock.mock.calls[0]?.[1].body).toBeUndefined();
+    }
+  });
+
+  it('a regular user, or an admin who may not read the config, is refused both memory viewer paths', async () => {
+    for (const path of ['memory/entries', 'memory/entries/notes/project.md']) {
+      for (const [caller, status] of [
+        ['none', 401],
+        ['noAdminAccess', 403],
+        ['adminOnly', 403],
+        ['tenant', 403],
+      ]) {
+        const response = await call(caller, { method: 'get', path });
+        expect([path, caller, response.status]).toEqual([path, caller, status]);
+      }
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('forwards only q and a digits-only offset, and only on the memory entries list', async () => {
+    const base = 'http://gateway.test:19790/admin';
+    const cases = [
+      ['memory/entries', `${base}/memory/entries`],
+      ['memory/entries?q=plan', `${base}/memory/entries?q=plan`],
+      ['memory/entries?offset=200', `${base}/memory/entries?offset=200`],
+      ['memory/entries?offset=200&q=plan', `${base}/memory/entries?q=plan&offset=200`],
+      ['memory/entries?q=', `${base}/memory/entries?q=`],
+      // The filter text is encoded again, so it can never add a parameter or a path.
+      [
+        'memory/entries?q=a%20b%26offset%3D5%23%2F..%3F&x=1',
+        `${base}/memory/entries?q=a%20b%26offset%3D5%23%2F..%3F`,
+      ],
+      [`memory/entries?q=${'q'.repeat(200)}`, `${base}/memory/entries?q=${'q'.repeat(200)}`],
+      ['memory/entries?offset=999999', `${base}/memory/entries?offset=999999`],
+      ['memory/entries?x=1&all=1&lines=5', `${base}/memory/entries`],
+      ['memory/entries?q[x]=a&offset[]=5', `${base}/memory/entries`],
+      // Never on one entry, or anywhere else.
+      [
+        'memory/entries/notes/project.md?q=plan&offset=5',
+        `${base}/memory/entries/notes/project.md`,
+      ],
+      ['status?q=plan&offset=5', `${base}/status`],
+      ['skills?q=plan&offset=5', `${base}/skills`],
+      ['logs?q=plan&offset=5', `${base}/logs`],
+    ];
+    for (const [path, expected] of cases) {
+      fetchMock.mockClear();
+      await request(server).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'readOnly');
+      expect([path, fetchMock.mock.calls[0]?.[0]]).toEqual([path, expected]);
+    }
+    const bad = [
+      `q=${'q'.repeat(201)}`,
+      'q=a&q=b',
+      'offset=-1',
+      'offset=1.5',
+      'offset=abc',
+      'offset=',
+      'offset=1000000',
+      'offset=1&offset=2',
+      'offset=%2F..',
+      'q=plan&offset=x',
+    ];
+    for (const queryString of bad) {
+      fetchMock.mockClear();
+      const response = await request(server)
+        .get(`/api/mindstone/admin/memory/entries?${queryString}`)
+        .set('x-test-caller', 'readOnly');
+      expect([queryString.slice(0, 40), response.status]).toEqual([queryString.slice(0, 40), 400]);
       expect(fetchMock).not.toHaveBeenCalled();
     }
   });
@@ -636,7 +981,7 @@ describe('MindStone admin proxy', () => {
   });
 
   it('passes the setup body through as sent', async () => {
-    await request(app)
+    await request(server)
       .post('/api/mindstone/admin/memory/check?embeddingProvider=x')
       .set('x-test-caller', 'manage')
       .send({ embeddingProvider: 'ollama:nomic-embed-text' });
@@ -647,7 +992,7 @@ describe('MindStone admin proxy', () => {
   });
 
   it("never forwards the browser's own If-Match header", async () => {
-    await request(app)
+    await request(server)
       .patch('/api/mindstone/admin/config/memory')
       .set('x-test-caller', 'manage')
       .set('if-match', '"abc123"')
@@ -657,7 +1002,7 @@ describe('MindStone admin proxy', () => {
   });
 
   it('refuses a malformed ifMatch instead of dropping it', async () => {
-    const response = await request(app)
+    const response = await request(server)
       .patch('/api/mindstone/admin/config/memory?ifMatch=abc')
       .set('x-test-caller', 'manage')
       .send({ value: 1 });
@@ -802,7 +1147,6 @@ describe('MindStone admin proxy', () => {
 
     it('gets each newline past compression as it is written, not at the end', async () => {
       // The Console mounts compression(), which holds small writes until flushed.
-      const http = require('node:http');
       const compressed = express();
       compressed.use(require('compression')());
       compressed.use(express.json());
@@ -814,13 +1158,14 @@ describe('MindStone admin proxy', () => {
       fetchMock.mockImplementation(async () =>
         accepted(() => later((resolve) => resolve('{"ok":true}'), 300)),
       );
-      const server = compressed.listen(0);
+      const compressedServer = await listen(compressed);
       try {
         const started = Date.now();
         const firstByteAfter = await new Promise((resolve, reject) => {
           const req = http.request(
             {
-              port: server.address().port,
+              host: LOOPBACK,
+              port: compressedServer.address().port,
               method: 'POST',
               path: '/api/mindstone/admin/memory/pull',
               headers: { 'content-type': 'application/json', 'accept-encoding': 'gzip' },
@@ -837,8 +1182,7 @@ describe('MindStone admin proxy', () => {
         });
         expect(firstByteAfter).toBeLessThan(200);
       } finally {
-        server.closeAllConnections?.();
-        server.close();
+        await close(compressedServer);
       }
     });
 
@@ -864,6 +1208,7 @@ describe('MindStone admin proxy', () => {
 
 describe('MindStone file downloads (MindStone-Agent #219)', () => {
   let app;
+  let server;
   let fetchMock;
   const savedEnv = {};
   const ENV = {
@@ -888,7 +1233,7 @@ describe('MindStone file downloads (MindStone-Agent #219)', () => {
     };
   }
 
-  beforeAll(() => {
+  beforeAll(async () => {
     for (const [key, value] of Object.entries(ENV)) {
       savedEnv[key] = process.env[key];
       process.env[key] = value;
@@ -903,9 +1248,11 @@ describe('MindStone file downloads (MindStone-Agent #219)', () => {
       next();
     });
     app.use('/api/mindstone', router);
+    server = await listen(app);
   });
 
-  afterAll(() => {
+  afterAll(async () => {
+    await close(server);
     for (const [key, value] of Object.entries(savedEnv)) {
       if (value === undefined) {
         delete process.env[key];
@@ -930,7 +1277,7 @@ describe('MindStone file downloads (MindStone-Agent #219)', () => {
   });
 
   const download = (caller, path = `${ID}/deck.pptx`) => {
-    const req = request(app)
+    const req = request(server)
       .get(`/api/mindstone/files/${path}`)
       .buffer(true)
       .parse((res, cb) => {
