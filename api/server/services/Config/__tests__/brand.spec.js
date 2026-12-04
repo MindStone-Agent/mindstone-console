@@ -81,12 +81,16 @@ describe('getBrandConfig', () => {
     expect(
       getBrandConfig({
         BRAND_LOGO_URL: 'https://cdn.example/logo.svg',
+        BRAND_LOGO_URL_DARK: '/brand/logo-dark.svg',
         BRAND_FAVICON_URL: '/assets/fav.ico',
       }),
     ).toEqual({
       logoUrl: 'https://cdn.example/logo.svg',
+      logoUrlDark: '/brand/logo-dark.svg',
       faviconUrl: '/assets/fav.ico',
     });
+    expect(getBrandConfig({ BRAND_LOGO_URL_DARK: 'http://plain.example/dark.svg' })).toEqual({});
+    expect(mockWarn).toHaveBeenCalledWith(expect.stringContaining('BRAND_LOGO_URL_DARK'));
   });
 
   it.each([

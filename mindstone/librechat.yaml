@@ -52,4 +52,8 @@ endpoints:
         x-mindstone-user-id: '{{LIBRECHAT_USER_ID}}'
         x-mindstone-user-role: '{{LIBRECHAT_USER_ROLE}}'
         x-mindstone-conversation-id: '{{LIBRECHAT_BODY_CONVERSATIONID}}'
+        # The Console sends the whole conversation with every request. Saying so lets the gateway
+        # tell an edited first message (a request with no history) from a client that sends only
+        # its newest message (MindStone-Agent #248).
+        x-mindstone-history: 'full'
       forcePrompt: false

@@ -1,6 +1,6 @@
-import { useState } from 'react';
-import { ThemeSelector } from '@librechat/client';
+import { useContext, useState } from 'react';
 import { TStartupConfig } from 'librechat-data-provider';
+import { ThemeContext, ThemeSelector, isDark } from '@librechat/client';
 import { ErrorMessage } from '~/components/Auth/ErrorMessage';
 import { TranslationKeys, useLocalize } from '~/hooks';
 import SocialLoginRender from './SocialLoginRender';
@@ -30,13 +30,18 @@ function AuthLayout({
   const localize = useLocalize();
 
   const hasStartupConfigError = startupConfigError !== null && startupConfigError !== undefined;
-  const [failedLogoUrl, setFailedLogoUrl] = useState<string | null>(null);
+  const [failedLogoUrls, setFailedLogoUrls] = useState<string[]>([]);
   /** Wait for the config so a branded deploy never flashes the stock logo; a failed load shows it. */
   const showLogo = startupConfig != null || hasStartupConfigError;
+  const { theme } = useContext(ThemeContext);
+  /**
+   * The dark theme shows the dark logo when the deployment has one. A logo that fails to load is
+   * not tried again: the dark one falls back to the ordinary one, and that one to the stock logo.
+   */
   const logoSrc =
-    startupConfig?.logoUrl && startupConfig.logoUrl !== failedLogoUrl
-      ? startupConfig.logoUrl
-      : STOCK_LOGO;
+    [isDark(theme) ? startupConfig?.logoUrlDark : undefined, startupConfig?.logoUrl].find(
+      (url) => url && !failedLogoUrls.includes(url),
+    ) ?? STOCK_LOGO;
   const DisplayError = () => {
     if (hasStartupConfigError) {
       return (
@@ -77,7 +82,11 @@ function AuthLayout({
           {showLogo && (
             <img
               src={logoSrc}
-              onError={logoSrc === STOCK_LOGO ? undefined : () => setFailedLogoUrl(logoSrc)}
+              onError={
+                logoSrc === STOCK_LOGO
+                  ? undefined
+                  : () => setFailedLogoUrls((failed) => [...failed, logoSrc])
+              }
               className="h-full w-full object-contain"
               alt={localize('com_ui_logo', { 0: startupConfig?.appTitle ?? 'LibreChat' })}
             />
