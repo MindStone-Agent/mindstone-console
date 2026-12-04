@@ -8,9 +8,9 @@
  * shown again.
  */
 import { useCallback, useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
+import type { FormEvent } from 'react';
 import { useLocalize } from '~/hooks';
 
 export type McpAllowedTool = {
