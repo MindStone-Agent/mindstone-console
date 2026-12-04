@@ -19,7 +19,10 @@ import type {
 } from 'librechat-data-provider';
 import type { ProviderIconResolution } from './useProviderIcon';
 import type { Endpoint } from '~/common';
-import useMindStoneModelNames, { MINDSTONE_ENDPOINT } from './useMindStoneModelNames';
+import useMindStoneModelNames, {
+  MINDSTONE_ENDPOINT,
+  mindStoneMenuModels,
+} from './useMindStoneModelNames';
 import { resolveProviderIcon } from './useProviderIcon';
 import { useGetEndpointsQuery } from '~/data-provider';
 import { useHasAccess } from '~/hooks';
@@ -204,12 +207,14 @@ export const useEndpoints = ({
         ep !== EModelEndpoint.assistants &&
         (modelsQuery.data?.[ep]?.length ?? 0) > 0
       ) {
-        result.models = modelsQuery.data?.[ep]?.map((model) => ({
+        // A custom endpoint's value is its configured name, not an EModelEndpoint member.
+        const isMindStone = (ep as string) === MINDSTONE_ENDPOINT;
+        const listed = modelsQuery.data?.[ep] ?? [];
+        result.models = (isMindStone ? mindStoneMenuModels(listed) : listed).map((model) => ({
           name: model,
           isGlobal: false,
         }));
-        // A custom endpoint's value is its configured name, not an EModelEndpoint member.
-        if ((ep as string) === MINDSTONE_ENDPOINT && mindStoneModelNames) {
+        if (isMindStone && mindStoneModelNames) {
           result.modelNames = mindStoneModelNames;
         }
       }

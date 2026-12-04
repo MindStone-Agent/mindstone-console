@@ -146,6 +146,29 @@ describe('MindStone model names (#53)', () => {
     expect(res.body).toEqual({ names: { 'mindstone/default': 'Cairn' } });
   });
 
+  it('tells two agents with one name apart by their ids, and leaves a unique name alone', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        system: {
+          agents: [
+            { agentId: 'default', name: 'Analyst' },
+            { agentId: 'second', name: 'Analyst' },
+            { agentId: 'third', name: 'Writer' },
+          ],
+        },
+      }),
+    }));
+    const res = await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
+    expect(res.body).toEqual({
+      names: {
+        'mindstone/default': 'Analyst (default)',
+        'mindstone/second': 'Analyst (second)',
+        'mindstone/third': 'Writer',
+      },
+    });
+  });
+
   it('asks the gateway at most once a minute', async () => {
     await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
     await request(app({ id: 'u2' })).get('/api/mindstone-model-names');

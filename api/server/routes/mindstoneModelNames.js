@@ -51,6 +51,15 @@ function namesFromStatus(body) {
     const name = title && !PLACEHOLDER_TITLE.test(title) ? title : fallbackName(id);
     names[`mindstone/${id}`] = name.slice(0, NAME_MAX);
   }
+  // Two agents with one name would be two identical rows in the menu: each then says which it is.
+  const counts = {};
+  for (const name of Object.values(names)) counts[name] = (counts[name] ?? 0) + 1;
+  for (const [key, name] of Object.entries(names)) {
+    if (counts[name] > 1) {
+      const id = key.slice('mindstone/'.length);
+      names[key] = `${name.slice(0, NAME_MAX - id.length - 3)} (${id})`;
+    }
+  }
   return names;
 }
 

@@ -16,6 +16,15 @@ jest.mock('~/hooks', () => ({
   }),
 }));
 
+const mockUseMindStoneModelNames = jest.fn(
+  (_enabled: boolean): Record<string, string> | undefined => undefined,
+);
+jest.mock('~/hooks/Endpoint/useMindStoneModelNames', () => ({
+  __esModule: true,
+  MINDSTONE_ENDPOINT: 'MindStone',
+  default: (enabled: boolean) => mockUseMindStoneModelNames(enabled),
+}));
+
 jest.mock('~/components/Chat/Menus/Endpoints/components/SpecIcon', () => ({
   __esModule: true,
   default: ({ agentAvatarURL }: { agentAvatarURL?: string }) => (
@@ -172,5 +181,49 @@ describe('FavoriteItem', () => {
       fireEvent.click(screen.getByTestId('favorite-unpin-button'));
       expect(mockRemoveFavoriteSpec).toHaveBeenCalledWith('my-spec');
     });
+  });
+});
+
+describe('a MindStone agent as a favourite (#56)', () => {
+  const kwargs = { onSelectEndpoint: jest.fn(), onRemoveFocus: jest.fn() };
+
+  afterEach(() => mockUseMindStoneModelNames.mockReset());
+
+  it("shows the agent's name, as the model menu does, and asks for names only for MindStone", () => {
+    mockUseMindStoneModelNames.mockImplementation((enabled) =>
+      enabled ? { 'mindstone/default': 'Juniper' } : undefined,
+    );
+    const { unmount } = render(
+      <FavoriteItem
+        type="model"
+        item={{ model: 'mindstone/default', endpoint: 'MindStone' } as FavoriteModel}
+        {...kwargs}
+      />,
+    );
+    expect(screen.getByText('Juniper')).toBeInTheDocument();
+    expect(screen.queryByText('mindstone/default')).toBeNull();
+    expect(mockUseMindStoneModelNames).toHaveBeenLastCalledWith(true);
+    unmount();
+    render(
+      <FavoriteItem
+        type="model"
+        item={{ model: 'mindstone/default', endpoint: 'openAI' } as FavoriteModel}
+        {...kwargs}
+      />,
+    );
+    expect(mockUseMindStoneModelNames).toHaveBeenLastCalledWith(false);
+    expect(screen.getByText('mindstone/default')).toBeInTheDocument();
+  });
+
+  it('falls back to the id when there is no name for it', () => {
+    mockUseMindStoneModelNames.mockImplementation(() => ({}));
+    render(
+      <FavoriteItem
+        type="model"
+        item={{ model: 'mindstone/other', endpoint: 'MindStone' } as FavoriteModel}
+        {...kwargs}
+      />,
+    );
+    expect(screen.getByText('mindstone/other')).toBeInTheDocument();
   });
 });
