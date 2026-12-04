@@ -10,7 +10,7 @@ jest.mock('~/hooks', () => ({
 const healthy: SystemStatusData = {
   ok: true,
   config: { path: '/home/ms/.mindstone/mindstone.json', exists: true, agentCount: 1 },
-  agents: [{ agentId: 'main', name: 'Mira', identityExists: true, userExists: true }],
+  agents: [{ agentId: 'main', name: 'Rowan', identityExists: true, userExists: true }],
   handoff: { exists: true, bytes: 4200, updatedAt: '2026-09-27T20:00:00Z', tokenEstimate: 1050 },
   gateway: {
     baseUrl: 'http://127.0.0.1:19789',
@@ -119,7 +119,7 @@ describe('MindStone SystemStatus', () => {
       'com_mindstone_sys_send_policy[com_mindstone_sys_policy_approval]',
     );
     expect(telegram).toHaveTextContent('com_mindstone_sys_state_running');
-    expect(screen.getByTestId('ms-sys-agent-main')).toHaveTextContent('Mira');
+    expect(screen.getByTestId('ms-sys-agent-main')).toHaveTextContent('Rowan');
     expect(
       screen.getByText('com_mindstone_sys_handoff_detail', { exact: false }),
     ).toHaveTextContent('[1,050|');

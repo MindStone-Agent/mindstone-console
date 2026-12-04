@@ -13,13 +13,13 @@ const mindstone: Endpoint = {
   hasModels: true,
   icon: null,
   models: [{ name: 'mindstone/default' }, { name: 'mindstone/analyst' }],
-  modelNames: { 'mindstone/default': 'Cairn', 'mindstone/analyst': 'Threat Analyst' },
+  modelNames: { 'mindstone/default': 'Juniper', 'mindstone/analyst': 'Threat Analyst' },
 };
 const localize = ((key: string) => key) as ReturnType<typeof useLocalize>;
 
 describe('MindStone agent names in the model menu (#53)', () => {
   it('shows the name, and the id when there is no name', () => {
-    expect(modelDisplayName(mindstone, 'mindstone/default')).toBe('Cairn');
+    expect(modelDisplayName(mindstone, 'mindstone/default')).toBe('Juniper');
     expect(modelDisplayName(mindstone, 'mindstone/other')).toBe('mindstone/other');
     expect(modelDisplayName(undefined, 'mindstone/default')).toBe('mindstone/default');
   });
@@ -36,7 +36,7 @@ describe('MindStone agent names in the model menu (#53)', () => {
   });
 
   it('finds the endpoint and the agent by name, and still by id', () => {
-    expect(filterItems([mindstone], 'cairn', undefined, undefined)).toEqual([mindstone]);
+    expect(filterItems([mindstone], 'juniper', undefined, undefined)).toEqual([mindstone]);
     expect(filterItems([mindstone], 'nobody', undefined, undefined)).toEqual([]);
     const ids = mindstone.models!.map((m) => m.name);
     expect(filterModels(mindstone, ids, 'threat', undefined, undefined)).toEqual([

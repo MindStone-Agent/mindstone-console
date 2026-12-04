@@ -1,7 +1,7 @@
 /**
  * Build or edit a persona (MindStone-Agent #125): its text, and its
  * components. For each kind, attach an existing one or create a new one:
- * - skills: Plumb's SkillPicker (installed skills; a new one goes through the
+ * - skills: the SkillPicker (installed skills; a new one goes through the
  *   Skill Builder and the advanced-settings install);
  * - workflows: tried in the order listed; a new one is made in place;
  * - knowledge bases: global collections to attach, and the persona's own
