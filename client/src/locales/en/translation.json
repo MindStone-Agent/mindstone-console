@@ -3062,7 +3062,7 @@
   "com_mindstone_appr_personas_link": "Go to Personas",
   "com_mindstone_per_title": "Personas",
   "com_mindstone_per_back": "Back to settings",
-  "com_mindstone_per_intro": "A persona is a role for your agent: its voice and working style, and the skills, workflows and knowledge bases it uses. Build one here, or your agent can propose one in chat for you to approve on the Approvals page. Make one active to use it.",
+  "com_mindstone_per_intro": "A persona is a role for your agent: its voice and working style, and the skills, workflows and knowledge bases it uses. Build one here, or your agent can propose one in chat for you to approve on the Approvals page. Make one active to use it. The base persona chosen in setup is part of the agent itself and is not listed here.",
   "com_mindstone_persona_routes_note": "A persona route rule, if you have one, still picks the persona for the chats it matches.",
   "com_mindstone_per_stale": "The settings changed since you opened this page; reload and try again.",
   "com_mindstone_per_list": "Personas: {{0}}",

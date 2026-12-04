@@ -51,6 +51,22 @@ function namesFromStatus(body) {
     const name = title && !PLACEHOLDER_TITLE.test(title) ? title : fallbackName(id);
     names[`mindstone/${id}`] = name.slice(0, NAME_MAX);
   }
+  // Two agents with one name would be two identical rows in the menu: each then says which it is.
+  // Done until no two are alike: a name with its id added can meet another agent's own name.
+  for (let pass = 0; pass < 3; pass += 1) {
+    const counts = new Map();
+    for (const name of Object.values(names)) counts.set(name, (counts.get(name) ?? 0) + 1);
+    let changed = false;
+    for (const [key, name] of Object.entries(names)) {
+      if (counts.get(name) > 1) {
+        const id = key.slice('mindstone/'.length);
+        const room = Math.max(1, NAME_MAX - id.length - 3);
+        names[key] = `${name.slice(0, room)} (${id})`.slice(0, NAME_MAX);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
   return names;
 }
 

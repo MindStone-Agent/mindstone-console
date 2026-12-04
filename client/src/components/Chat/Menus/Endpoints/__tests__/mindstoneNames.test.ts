@@ -5,6 +5,10 @@
  */
 import type { useLocalize } from '~/hooks';
 import type { Endpoint } from '~/common';
+import {
+  mindStoneMenuModels,
+  withMindStoneMenuModels,
+} from '~/hooks/Endpoint/useMindStoneModelNames';
 import { filterItems, filterModels, getDisplayValue, modelDisplayName } from '../utils';
 
 const mindstone: Endpoint = {
@@ -45,5 +49,42 @@ describe('MindStone agent names in the model menu (#53)', () => {
     expect(filterModels(mindstone, ids, 'mindstone/def', undefined, undefined)).toEqual([
       'mindstone/default',
     ]);
+  });
+});
+
+describe('the models the menu lists for MindStone (#63)', () => {
+  it('lists the agents and leaves out the provider ids they run on', () => {
+    expect(
+      mindStoneMenuModels([
+        'mindstone/default',
+        'mindstone/analyst',
+        'ollama/some-model:tag',
+        'openai/gpt-x',
+      ]),
+    ).toEqual(['mindstone/default', 'mindstone/analyst']);
+  });
+
+  it('keeps the list as it is when it holds no agent, so the menu is never empty', () => {
+    expect(mindStoneMenuModels(['ollama/some-model:tag'])).toEqual(['ollama/some-model:tag']);
+    expect(mindStoneMenuModels([])).toEqual([]);
+  });
+
+  it('goes by the id prefix, not by the word', () => {
+    expect(mindStoneMenuModels(['mindstone/default', 'ollama/mindstone-tuned'])).toEqual([
+      'mindstone/default',
+    ]);
+  });
+
+  it("cuts only MindStone's list in a set of endpoints' lists", () => {
+    const fetched = {
+      MindStone: ['mindstone/default', 'ollama/some-model:tag'],
+      openAI: ['gpt-x', 'mindstone/looks-like-one'],
+    };
+    expect(withMindStoneMenuModels(fetched)).toEqual({
+      MindStone: ['mindstone/default'],
+      openAI: ['gpt-x', 'mindstone/looks-like-one'],
+    });
+    expect(withMindStoneMenuModels(undefined)).toBeUndefined();
+    expect(withMindStoneMenuModels({ openAI: ['gpt-x'] })).toEqual({ openAI: ['gpt-x'] });
   });
 });
