@@ -409,6 +409,8 @@ describe('the MCP servers page', () => {
     await waitFor(() => expect(postedTo()).toContain(`${BASE}/mcp/servers/docs/discover`));
     expect(screen.getByRole('status')).toHaveTextContent('com_mindstone_mcp_added docs');
     expect(screen.getByRole('alert')).toBeEmptyDOMElement();
+    // The list still says there are no servers: the page says it may be out of date.
+    expect(screen.getByTestId('ms-mcp-stale')).toHaveTextContent('com_mindstone_mcp_list_stale');
   });
 
   it('does not store a token under a secret another server started sending after the page loaded', async () => {
@@ -514,6 +516,142 @@ describe('the MCP servers page', () => {
     finish({ ok: true });
     await screen.findByText('com_mindstone_mcp_tool_removed echo docs');
     expect(calls).toBe(2);
+  });
+
+  // After a change that worked, a list that can't be read again keeps the change's message and says
+  // the list may be out of date; a list read again clears that.
+  const listFailsAfterFirstRead = () => {
+    let reads = 0;
+    let failing = true;
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/mcp`) {
+        reads += 1;
+        if (reads === 1 || !failing) return { servers };
+        throw { response: { status: 502, data: { error: "the gateway didn't answer" } } };
+      }
+      if (url === `${BASE}/permissions`) return { permissions: { advancedSettings: advanced } };
+      throw new Error(`unexpected GET ${url}`);
+    });
+    return {
+      reads: () => reads,
+      recover: () => {
+        failing = false;
+      },
+    };
+  };
+
+  it('says the list may be out of date when it cannot be read again after allowing a tool', async () => {
+    servers = [DOCS];
+    const list = listFailsAfterFirstRead();
+    mockPost.mockImplementation(async (url: string) =>
+      url.endsWith('/discover') ? { tools: [OFFER_ECHO, OFFER_SEARCH] } : { ok: true },
+    );
+    renderPage();
+    showTools(await screen.findByTestId('ms-mcp-server-docs'));
+    await screen.findByTestId('ms-mcp-tools-docs');
+    expect(screen.getByTestId('ms-mcp-stale')).toBeEmptyDOMElement();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'com_mindstone_mcp_allow_tool_named echo docs' }),
+    );
+    await screen.findByText('com_mindstone_mcp_tool_allowed echo docs');
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-mcp-stale')).toHaveTextContent('com_mindstone_mcp_list_stale'),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'com_mindstone_mcp_tool_allowed echo docs',
+    );
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement();
+    // The next change whose reload works clears it.
+    list.recover();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'com_mindstone_mcp_allow_tool_named search docs' }),
+    );
+    await screen.findByText('com_mindstone_mcp_tool_allowed search docs');
+    await waitFor(() => expect(screen.getByTestId('ms-mcp-stale')).toBeEmptyDOMElement());
+  });
+
+  it('says the list may be out of date when it cannot be read again after removing a tool', async () => {
+    servers = [{ ...DOCS, tools: [ECHO] }];
+    listFailsAfterFirstRead();
+    mockPost.mockResolvedValue({ ok: true });
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'com_mindstone_mcp_remove_tool_named echo docs' }),
+    );
+    await screen.findByText('com_mindstone_mcp_tool_removed echo docs');
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-mcp-stale')).toHaveTextContent('com_mindstone_mcp_list_stale'),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'com_mindstone_mcp_tool_removed echo docs',
+    );
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement();
+  });
+
+  it('says the list may be out of date when it cannot be read again after removing a server', async () => {
+    servers = [DOCS];
+    listFailsAfterFirstRead();
+    mockDelete.mockResolvedValue({ ok: true });
+    renderPage();
+    const row = await screen.findByTestId('ms-mcp-server-docs');
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'com_mindstone_mcp_remove_server_named docs' }),
+    );
+    fireEvent.click(
+      within(screen.getByTestId('ms-mcp-confirm-docs')).getByRole('button', {
+        name: 'com_mindstone_mcp_confirm_remove',
+      }),
+    );
+    await screen.findByText('com_mindstone_mcp_removed docs');
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-mcp-stale')).toHaveTextContent('com_mindstone_mcp_list_stale'),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('com_mindstone_mcp_removed docs');
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement();
+  });
+
+  it('marks as allowed only the row with that name and that hash', async () => {
+    servers = [DOCS];
+    mockPost.mockImplementation(async (url: string) =>
+      url.endsWith('/discover')
+        ? {
+            tools: [
+              OFFER_ECHO,
+              { ...OFFER_ECHO, schemaHash: HASH_ECHO_NEW },
+              { ...OFFER_SEARCH, schemaHash: HASH_ECHO },
+            ],
+          }
+        : { ok: true },
+    );
+    renderPage();
+    showTools(await screen.findByTestId('ms-mcp-server-docs'));
+    const offered = await screen.findByTestId('ms-mcp-tools-docs');
+    const echo = 'com_mindstone_mcp_allow_tool_named echo docs';
+    expect(within(offered).getAllByRole('button', { name: echo })).toHaveLength(2);
+    fireEvent.click(within(offered).getAllByRole('button', { name: echo })[0]);
+    await screen.findByText('com_mindstone_mcp_tool_allowed echo docs');
+    expect(mockPost.mock.calls.at(-1)?.[1]).toEqual({ name: 'echo', schemaHash: HASH_ECHO });
+    // The other row with that name, and the row with that hash under another name, are still on offer.
+    expect(within(offered).getAllByRole('button', { name: echo })).toHaveLength(1);
+    expect(
+      within(offered).getByRole('button', {
+        name: 'com_mindstone_mcp_allow_tool_named search docs',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('says "not changed" only for a refusal: a failure that does not say what happened is not one', async () => {
+    mockPost.mockRejectedValue({ response: { status: 400, data: {} } });
+    renderPage();
+    const { add } = await fillForm({ name: 'docs', address: 'https://mcp.example/mcp' });
+    fireEvent.click(add);
+    expect(await screen.findByRole('alert')).toHaveTextContent('com_mindstone_not_changed');
+    mockPost.mockRejectedValue({ response: { status: 502, data: '<html>Bad Gateway</html>' } });
+    fireEvent.click(add);
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('com_mindstone_gateway_unreachable'),
+    );
+    expect(screen.getByRole('alert')).not.toHaveTextContent('com_mindstone_not_changed');
   });
 
   it("lists a new server's tools straight after adding it", async () => {

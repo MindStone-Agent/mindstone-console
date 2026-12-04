@@ -77,8 +77,11 @@ export default function MindStoneMcpView() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // `quiet`: a reload after an action. If it fails, the action's own message stays: that is what the
-  // admin needs to read, and the list is simply not refreshed.
+  // The list on the page is older than the last change: it could not be read again after it.
+  const [stale, setStale] = useState(false);
+
+  // `quiet`: a reload after an action. If it fails, the action's own message stays, since that is
+  // what the admin needs to read, and the list is marked as possibly out of date.
   const load = useCallback(
     async (quiet = false) => {
       try {
@@ -88,8 +91,11 @@ export default function MindStoneMcpView() {
         ]);
         setInfo(mcp);
         setAdvanced(permissions.permissions.advancedSettings);
+        setStale(false);
       } catch (error) {
-        if (!quiet) {
+        if (quiet) {
+          setStale(true);
+        } else {
           setMessage({
             ok: false,
             text: errorText(error) ?? localize('com_mindstone_gateway_unreachable'),
@@ -107,14 +113,13 @@ export default function MindStoneMcpView() {
   }, [load]);
 
   const fail = (error: unknown, extra?: string) => {
-    // With no answer at all, whether anything changed isn't known.
+    // Only a refusal (a 4xx) says nothing changed. With no answer, or a failure that doesn't say
+    // what happened, whether anything changed isn't known.
+    const status = (error as Refusal)?.response?.status;
+    const refused = typeof status === 'number' && status >= 400 && status < 500;
     const text =
       errorText(error) ??
-      localize(
-        (error as Refusal)?.response
-          ? 'com_mindstone_not_changed'
-          : 'com_mindstone_gateway_unreachable',
-      );
+      localize(refused ? 'com_mindstone_not_changed' : 'com_mindstone_gateway_unreachable');
     setMessage({ ok: false, text: extra ? `${text} ${extra}` : text });
   };
 
@@ -389,6 +394,10 @@ export default function MindStoneMcpView() {
               ? localize('com_mindstone_mcp_list', { 0: String(info.servers.length) })
               : localize('com_mindstone_mcp_list_title')}
           </h2>
+          {/* Stays mounted, so the text is announced when it arrives. */}
+          <p className="text-sm text-red-600" aria-live="polite" data-testid="ms-mcp-stale">
+            {stale ? localize('com_mindstone_mcp_list_stale') : ''}
+          </p>
           {!loaded && <p className="text-sm text-text-secondary">{localize('com_ui_loading')}</p>}
           {info?.servers.length === 0 && (
             <p className="text-sm text-text-secondary">{localize('com_mindstone_mcp_none')}</p>
