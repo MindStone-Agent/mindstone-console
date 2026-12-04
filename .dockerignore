@@ -12,6 +12,8 @@ meili_data*
 librechat*
 Dockerfile*
 docs
+# The browser test harness: not part of the running Console.
+e2e
 
 # Ignore all hidden files
 .*
