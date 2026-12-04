@@ -29,6 +29,7 @@ type FieldError = { path?: string; error: string };
 const BASE = '/api/mindstone/admin';
 const SECTIONS = [
   'routing',
+  'sandbox',
   'agents',
   'memory',
   'channels',
