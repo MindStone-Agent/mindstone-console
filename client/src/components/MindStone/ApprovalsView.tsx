@@ -497,7 +497,7 @@ export default function MindStoneApprovalsView() {
     setMessage(null);
     setPersonasLink(false);
     setNeedsForce(false);
-      setNeedsAdvanced(false);
+    setNeedsAdvanced(false);
     if (!keepForm) {
       setConfirming(null);
       setNote('');
@@ -632,7 +632,10 @@ export default function MindStoneApprovalsView() {
       });
     } catch (error) {
       setBusy(false);
-      setMessage({ ok: false, text: errorBody(error).error ?? localize('com_mindstone_not_changed') });
+      setMessage({
+        ok: false,
+        text: errorBody(error).error ?? localize('com_mindstone_not_changed'),
+      });
       return;
     }
     setAdvancedText('');
@@ -830,7 +833,7 @@ export default function MindStoneApprovalsView() {
                     onClick={() => {
                       setConfirming(null);
                       setNeedsForce(false);
-      setNeedsAdvanced(false);
+                      setNeedsAdvanced(false);
                     }}
                   >
                     {localize('com_mindstone_appr_cancel')}
@@ -895,7 +898,7 @@ export default function MindStoneApprovalsView() {
                     onClick={() => {
                       setConfirming(null);
                       setNeedsForce(false);
-      setNeedsAdvanced(false);
+                      setNeedsAdvanced(false);
                     }}
                   >
                     {localize('com_mindstone_appr_cancel')}
