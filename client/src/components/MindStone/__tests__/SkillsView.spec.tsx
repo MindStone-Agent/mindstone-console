@@ -210,6 +210,211 @@ describe('MindStone Skill Builder page', () => {
     );
   });
 
+  describe('uninstalling an installed skill (#117)', () => {
+    const UNINSTALL = 'com_mindstone_skill_uninstall';
+    /** The list the gateway gives, and a different one after an uninstall. */
+    function lists(before: unknown[], after: unknown[] = before) {
+      let uninstalled = false;
+      mockDelete.mockImplementation(() => {
+        uninstalled = true;
+        return Promise.resolve({ ok: true });
+      });
+      mockGet.mockImplementation((url: string) => {
+        if (url === `${BASE}/skills`)
+          return Promise.resolve({ skills: uninstalled ? after : before });
+        if (url === `${BASE}/permissions`)
+          return Promise.resolve({ permissions: { advancedSettings: false } });
+        return Promise.reject(new Error(`unexpected ${url}`));
+      });
+    }
+    const installed = (id: string, label: string) => ({ id, label, source: 'installed' });
+    const listReads = () => mockGet.mock.calls.filter(([url]) => url === `${BASE}/skills`).length;
+    /** Clicks the row's Uninstall button and gives back the question the row then asks. */
+    async function ask(id: string) {
+      const row = await screen.findByTestId(`ms-skill-installed-${id}`);
+      fireEvent.click(
+        within(row).getByRole('button', { name: /^com_mindstone_skill_uninstall_named / }),
+      );
+      return within(row).getByRole('group');
+    }
+
+    it('offers Uninstall on installed skills only', async () => {
+      gateway(false);
+      renderPage();
+      for (const id of ['weekly-report', 'big-one']) {
+        const row = await screen.findByTestId(`ms-skill-installed-${id}`);
+        expect(within(row).getByText(UNINSTALL).tagName).toBe('BUTTON');
+      }
+      expect(
+        within(screen.getByTestId('ms-skill-installed-weekly-report')).getByRole('button', {
+          name: 'com_mindstone_skill_uninstall_named Weekly report',
+        }),
+      ).toBeEnabled();
+      for (const id of ['ms-skill-draft-triage', 'ms-skill-builtin-integration-builder']) {
+        expect(within(screen.getByTestId(id)).queryByText(UNINSTALL)).toBeNull();
+      }
+      expect(screen.getAllByText(UNINSTALL)).toHaveLength(2);
+    });
+
+    it('says what uninstalling means for a built-in, a skill with a draft and one without', async () => {
+      lists([
+        installed('integration-builder', 'Integration Builder'),
+        installed('triage', 'Triage'),
+        installed('weekly-report', 'Weekly report'),
+        { id: 'triage', label: 'Triage', source: 'draft' },
+        { id: 'integration-builder', label: 'Integration Builder', source: 'builtin' },
+      ]);
+      renderPage();
+      const cases = [
+        ['integration-builder', 'Integration Builder', 'com_mindstone_skill_uninstall_builtin'],
+        ['triage', 'Triage', 'com_mindstone_skill_uninstall_draft_kept'],
+        ['weekly-report', 'Weekly report', 'com_mindstone_skill_uninstall_no_draft'],
+      ];
+      const notes = cases.map(([, , note]) => note);
+      for (const [id, label, note] of cases) {
+        const question = await ask(id);
+        expect(question).toHaveTextContent(`com_mindstone_skill_confirm_uninstall ${label}`);
+        for (const other of notes) {
+          if (other === note) expect(question).toHaveTextContent(other);
+          else expect(question).not.toHaveTextContent(other);
+        }
+        fireEvent.click(
+          within(question).getByRole('button', { name: 'com_mindstone_skill_cancel' }),
+        );
+      }
+      expect(mockDelete).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing on Cancel, and gives focus back to the Uninstall button', async () => {
+      lists(SKILLS);
+      renderPage();
+      const question = await ask('weekly-report');
+      const cancel = within(question).getByRole('button', { name: 'com_mindstone_skill_cancel' });
+      expect(cancel).toHaveFocus();
+      fireEvent.click(cancel);
+      const row = screen.getByTestId('ms-skill-installed-weekly-report');
+      expect(within(row).queryByRole('group')).toBeNull();
+      expect(within(row).getByText(UNINSTALL)).toHaveFocus();
+      expect(mockDelete).not.toHaveBeenCalled();
+      expect(mockPost).not.toHaveBeenCalled();
+      expect(screen.queryByRole('status')).toBeNull();
+    });
+
+    it('sends one DELETE for the skill, says so and reads the list again', async () => {
+      lists(
+        SKILLS,
+        SKILLS.filter((skill) => skill.id !== 'weekly-report'),
+      );
+      renderPage();
+      const question = await ask('weekly-report');
+      const readsBefore = listReads();
+      const confirm = within(question).getByRole('button', { name: UNINSTALL });
+      // A double click is one request.
+      fireEvent.click(confirm);
+      fireEvent.click(confirm);
+      const status = await screen.findByRole('status');
+      expect(status).toHaveTextContent('com_mindstone_skill_uninstalled Weekly report');
+      expect(mockDelete).toHaveBeenCalledTimes(1);
+      expect(mockDelete).toHaveBeenCalledWith(`${BASE}/skills/weekly-report`);
+      await waitFor(() =>
+        expect(screen.queryByTestId('ms-skill-installed-weekly-report')).toBeNull(),
+      );
+      expect(listReads()).toBe(readsBefore + 1);
+      expect(screen.getByTestId('ms-skill-installed-big-one')).toBeInTheDocument();
+      // The row is gone: focus is on what the page says about it.
+      expect(status).toHaveFocus();
+      // Advanced settings are off here, and uninstalling never asked for them.
+      expect(screen.getByText('com_mindstone_skill_need_advanced')).toBeInTheDocument();
+      expect(mockPost).not.toHaveBeenCalled();
+    });
+
+    it('keeps the buttons off while the request runs', async () => {
+      lists(SKILLS);
+      let answer: (value: unknown) => void = () => undefined;
+      mockDelete.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+      renderPage();
+      const question = await ask('weekly-report');
+      const confirm = within(question).getByRole('button', { name: UNINSTALL });
+      fireEvent.click(confirm);
+      await waitFor(() => expect(confirm).toBeDisabled());
+      expect(
+        within(question).getByRole('button', { name: 'com_mindstone_skill_cancel' }),
+      ).toBeDisabled();
+      expect(
+        within(screen.getByTestId('ms-skill-installed-big-one')).getByText(UNINSTALL),
+      ).toBeDisabled();
+      fireEvent.click(confirm);
+      answer({ ok: true });
+      expect(await screen.findByRole('status')).toHaveTextContent(
+        'com_mindstone_skill_uninstalled',
+      );
+      expect(mockDelete).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the open skill when it is the one uninstalled', async () => {
+      gateway(false, {
+        ...DRAFT,
+        id: 'weekly-report',
+        label: 'Weekly report',
+        source: 'installed',
+      });
+      mockDelete.mockResolvedValue({ ok: true });
+      renderPage();
+      const row = await screen.findByTestId('ms-skill-installed-weekly-report');
+      fireEvent.click(within(row).getAllByRole('button')[0]);
+      await screen.findByText(/TRIAGE-SKILL-BODY/);
+      fireEvent.click(within(await ask('weekly-report')).getByRole('button', { name: UNINSTALL }));
+      await waitFor(() => expect(screen.queryByText(/TRIAGE-SKILL-BODY/)).toBeNull());
+    });
+
+    it('says a skill removed elsewhere was already uninstalled, and reads the list again', async () => {
+      lists(SKILLS);
+      mockDelete.mockRejectedValue(
+        refusal(404, {
+          ok: false,
+          error: 'no installed skill named "weekly-report"',
+          code: 'not_found',
+        }),
+      );
+      renderPage();
+      const question = await ask('weekly-report');
+      const readsBefore = listReads();
+      fireEvent.click(within(question).getByRole('button', { name: UNINSTALL }));
+      const status = await screen.findByRole('status');
+      expect(status).toHaveTextContent('com_mindstone_skill_uninstall_already');
+      expect(status).not.toHaveTextContent('no installed skill');
+      await waitFor(() => expect(listReads()).toBe(readsBefore + 1));
+    });
+
+    it("shows the gateway's own words when it refuses, and leaves the skill listed", async () => {
+      lists(SKILLS);
+      const error =
+        'the folder of skill "weekly-report" is a link, not a folder in the skills directory; remove it on the host';
+      mockDelete.mockRejectedValue(refusal(409, { ok: false, error, code: 'unsafe_path' }));
+      renderPage();
+      const question = await ask('weekly-report');
+      const readsBefore = listReads();
+      fireEvent.click(within(question).getByRole('button', { name: UNINSTALL }));
+      expect(await screen.findByRole('status')).toHaveTextContent(error);
+      const row = screen.getByTestId('ms-skill-installed-weekly-report');
+      await waitFor(() => expect(within(row).getByText(UNINSTALL)).toBeEnabled());
+      expect(listReads()).toBe(readsBefore);
+      // A 404 that is not about the skill (no code) is shown as it came, not as "already uninstalled".
+      mockDelete.mockRejectedValue(refusal(404, { ok: false, error: 'unknown admin endpoint' }));
+      fireEvent.click(within(await ask('weekly-report')).getByRole('button', { name: UNINSTALL }));
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent('unknown admin endpoint'),
+      );
+    });
+
+    it('encodes the id in the URL', async () => {
+      lists([installed('a/b?c#d', 'Odd')]);
+      renderPage();
+      fireEvent.click(within(await ask('a/b?c#d')).getByRole('button', { name: UNINSTALL }));
+      await waitFor(() => expect(mockDelete).toHaveBeenCalledWith(`${BASE}/skills/a%2Fb%3Fc%23d`));
+    });
+  });
+
   it('drafts a skill from scratch, then opens the draft for review', async () => {
     gateway(true);
     renderPage();

@@ -4,9 +4,11 @@
  * a built-in or from scratch, and the draft review: read it, then install or
  * discard it. An installed skill is active: the agent sees it on the owner's
  * turns. Installing needs advanced settings, as approving a skill that the
- * agent proposed in chat does; drafting doesn't.
+ * agent proposed in chat does; drafting doesn't, and neither does uninstalling
+ * (mindstone-console #117): each installed skill has an Uninstall button that
+ * says what it does before it does it.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
 import type { SkillDraftFields } from './skillDraft';
@@ -60,6 +62,13 @@ export default function MindStoneSkillsView() {
   const [draftExists, setDraftExists] = useState(false);
   const [installExists, setInstallExists] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  // The installed skill whose row is asking "Uninstall?", by id.
+  const [confirmUninstall, setConfirmUninstall] = useState<string | null>(null);
+  // Set before the state that disables the buttons arrives: a second click never sends a second request.
+  const uninstalling = useRef(false);
+  // Where focus goes when a row's buttons change under it: `cancel:<id>` or `uninstall:<id>`.
+  const focusNext = useRef<string | null>(null);
+  const statusLine = useRef<HTMLParagraphElement>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -87,6 +96,13 @@ export default function MindStoneSkillsView() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // After an uninstall the row's buttons are gone: focus goes to what the page says about it. Only
+  // when focus was lost, never away from wherever the admin has gone meanwhile.
+  useEffect(() => {
+    const active = document.activeElement;
+    if (message && (!active || active === document.body)) statusLine.current?.focus();
+  }, [message]);
 
   const open = async (id: string, source: Source) => {
     setInstallExists(false);
@@ -179,6 +195,53 @@ export default function MindStoneSkillsView() {
     }
   };
 
+  const uninstall = async (skill: Summary) => {
+    if (uninstalling.current) return;
+    uninstalling.current = true;
+    setBusy(true);
+    const closeDetail = () =>
+      setDetail((shown) => (shown?.id === skill.id && shown.source === 'installed' ? null : shown));
+    try {
+      await request.delete(`${BASE}/skills/${encodeURIComponent(skill.id)}`);
+      setMessage({
+        ok: true,
+        text: localize('com_mindstone_skill_uninstalled', { 0: visibleText(skill.label) }),
+      });
+      closeDetail();
+      await load();
+    } catch (error) {
+      const { error: text, code } = errorBody(error);
+      if (code === 'not_found') {
+        // Removed somewhere else meanwhile: it is gone, which is what was asked for.
+        setMessage({ ok: true, text: localize('com_mindstone_skill_uninstall_already') });
+        closeDetail();
+        await load();
+      } else {
+        setMessage({ ok: false, text: text ?? localize('com_mindstone_not_changed') });
+      }
+    } finally {
+      setConfirmUninstall(null);
+      setBusy(false);
+      uninstalling.current = false;
+    }
+  };
+
+  /** What uninstalling this skill means for getting it back, from what the list shows. */
+  const uninstallNote = (id: string): TranslationKeys => {
+    const has = (source: Source) =>
+      skills?.some((entry) => entry.id === id && entry.source === source) ?? false;
+    if (has('draft')) return 'com_mindstone_skill_uninstall_draft_kept';
+    if (has('builtin')) return 'com_mindstone_skill_uninstall_builtin';
+    return 'com_mindstone_skill_uninstall_no_draft';
+  };
+  /** Focuses a row's button once, when it is the one `focusNext` names. */
+  const takeFocus = (name: string) => (element: HTMLButtonElement | null) => {
+    if (element && focusNext.current === name) {
+      focusNext.current = null;
+      element.focus();
+    }
+  };
+
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
   const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50';
   const secondary = 'rounded border border-border-medium px-3 py-1 disabled:opacity-50';
@@ -239,7 +302,12 @@ export default function MindStoneSkillsView() {
           </p>
         )}
         {message && (
-          <p role="status" className={message.ok ? 'text-green-600' : 'text-red-600'}>
+          <p
+            ref={statusLine}
+            tabIndex={-1}
+            role="status"
+            className={message.ok ? 'text-green-600' : 'text-red-600'}
+          >
             {message.text}
           </p>
         )}
@@ -260,34 +328,91 @@ export default function MindStoneSkillsView() {
                   {group.map((skill) => (
                     <li
                       key={skill.id}
-                      className="flex items-center justify-between gap-2 py-2"
+                      className="flex flex-col gap-2 py-2"
                       data-testid={`ms-skill-${source}-${skill.id}`}
                     >
-                      <button
-                        type="button"
-                        className="flex-1 rounded px-2 py-1 text-left hover:bg-surface-hover"
-                        aria-current={detail?.id === skill.id && detail.source === source}
-                        disabled={Boolean(skill.error)}
-                        onClick={() => void open(skill.id, source)}
-                      >
-                        <span className="text-sm font-medium">{visibleText(skill.label)}</span>{' '}
-                        <span className="font-mono text-xs text-text-secondary">{skill.id}</span>{' '}
-                        <span className="text-xs text-text-secondary">
-                          · {localize(stateOf(skill))}
-                        </span>
-                        <br />
-                        <span className="text-xs text-text-secondary">
-                          {skill.error ?? visibleText(skill.description ?? '')}
-                        </span>
-                      </button>
-                      {source === 'builtin' && !skill.error && (
+                      <div className="flex items-center justify-between gap-2">
                         <button
                           type="button"
-                          className={secondary}
-                          onClick={() => startFrom(skill.id)}
+                          className="flex-1 rounded px-2 py-1 text-left hover:bg-surface-hover"
+                          aria-current={detail?.id === skill.id && detail.source === source}
+                          disabled={Boolean(skill.error)}
+                          onClick={() => void open(skill.id, source)}
                         >
-                          {localize('com_mindstone_skill_start_from')}
+                          <span className="text-sm font-medium">{visibleText(skill.label)}</span>{' '}
+                          <span className="font-mono text-xs text-text-secondary">{skill.id}</span>{' '}
+                          <span className="text-xs text-text-secondary">
+                            · {localize(stateOf(skill))}
+                          </span>
+                          <br />
+                          <span className="text-xs text-text-secondary">
+                            {skill.error ?? visibleText(skill.description ?? '')}
+                          </span>
                         </button>
+                        {source === 'builtin' && !skill.error && (
+                          <button
+                            type="button"
+                            className={secondary}
+                            onClick={() => startFrom(skill.id)}
+                          >
+                            {localize('com_mindstone_skill_start_from')}
+                          </button>
+                        )}
+                        {source === 'installed' && confirmUninstall !== skill.id && (
+                          <button
+                            type="button"
+                            ref={takeFocus(`uninstall:${skill.id}`)}
+                            className={danger}
+                            aria-label={localize('com_mindstone_skill_uninstall_named', {
+                              0: visibleText(skill.label),
+                            })}
+                            disabled={busy}
+                            onClick={() => {
+                              focusNext.current = `cancel:${skill.id}`;
+                              setConfirmUninstall(skill.id);
+                            }}
+                          >
+                            {localize('com_mindstone_skill_uninstall')}
+                          </button>
+                        )}
+                      </div>
+                      {source === 'installed' && confirmUninstall === skill.id && (
+                        <div
+                          role="group"
+                          aria-label={localize('com_mindstone_skill_uninstall_named', {
+                            0: visibleText(skill.label),
+                          })}
+                          className="flex flex-col gap-2 rounded bg-surface-secondary p-2"
+                        >
+                          <p className="text-sm">
+                            {localize('com_mindstone_skill_confirm_uninstall', {
+                              0: visibleText(skill.label),
+                            })}{' '}
+                            {localize(uninstallNote(skill.id))}
+                          </p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              className={danger}
+                              disabled={busy}
+                              onClick={() => void uninstall(skill)}
+                            >
+                              {localize('com_mindstone_skill_uninstall')}
+                            </button>
+                            <button
+                              type="button"
+                              ref={takeFocus(`cancel:${skill.id}`)}
+                              className={secondary}
+                              disabled={busy}
+                              onClick={() => {
+                                focusNext.current = `uninstall:${skill.id}`;
+                                setConfirmUninstall(null);
+                              }}
+                            >
+                              {localize('com_mindstone_skill_cancel')}
+                            </button>
+                          </div>
+                        </div>
                       )}
                     </li>
                   ))}

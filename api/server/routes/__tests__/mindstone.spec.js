@@ -92,6 +92,9 @@ const ENDPOINTS = [
   { method: 'get', path: 'skills/integration-builder', write: false },
   { method: 'post', path: 'skills/drafts', write: true },
   { method: 'delete', path: 'skills/drafts/weekly-report', write: true },
+  // Uninstall (#117): the longest id a skill can have is accepted too (64 characters).
+  { method: 'delete', path: 'skills/weekly-report', write: true },
+  { method: 'delete', path: `skills/${'a'.repeat(64)}`, write: true },
   { method: 'post', path: 'skills/weekly-report/install', write: true },
   { method: 'post', path: 'onboarding/complete', write: true },
   { method: 'post', path: 'memory/check', write: true },
@@ -406,9 +409,27 @@ describe('MindStone admin proxy', () => {
       ['patch', 'skills/drafts'],
       ['patch', 'skills/weekly-report'],
       ['delete', 'skills'],
-      ['delete', 'skills/weekly-report'],
-      ['delete', 'skills/drafts'],
+      ['delete', 'skills/'],
       ['delete', 'skills/drafts/'],
+      // Uninstall (#117): DELETE on one lowercase skill id, exactly.
+      ['delete', 'skills/Weekly-Report'],
+      ['delete', 'skills/-weekly'],
+      ['delete', 'skills/weekly_report'],
+      ['delete', 'skills/weekly.report'],
+      ['delete', 'skills/.hidden'],
+      ['delete', 'skills/%2E%2E'],
+      ['delete', 'skills/..%2Fconfig'],
+      ['delete', 'skills/a%2F..%2F..%2Fconfig'],
+      ['delete', 'skills/weekly-report%2Finstall'],
+      ['delete', 'skills/weekly-report%00'],
+      ['delete', 'skills/weekly-report%0A'],
+      ['delete', 'skills/weekly-report/'],
+      ['delete', 'skills/weekly-report/x'],
+      ['delete', `skills/${'a'.repeat(65)}`],
+      ['delete', 'skillsx/weekly-report'],
+      ['delete', 'x/skills/weekly-report'],
+      ['delete', 'v1/skills/weekly-report'],
+      ['put', 'skills/weekly-report'],
       ['delete', 'skills/drafts/..'],
       ['delete', 'skills/drafts/a%2F..%2F..%2Fconfig'],
       ['delete', 'skills/drafts/a/b'],
@@ -490,6 +511,57 @@ describe('MindStone admin proxy', () => {
       expect([path, response.status]).toEqual([path, 404]);
     }
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('uninstalls one skill by id, and still discards a draft at its own path (#117)', async () => {
+    const cases = [
+      ['skills/weekly-report', 'http://gateway.test:19790/admin/skills/weekly-report'],
+      [
+        'skills/drafts/weekly-report',
+        'http://gateway.test:19790/admin/skills/drafts/weekly-report',
+      ],
+      // "drafts" alone is an ordinary id here; the gateway answers that it has no such skill.
+      ['skills/drafts', 'http://gateway.test:19790/admin/skills/drafts'],
+      // Nothing from the query string goes with it.
+      [
+        'skills/weekly-report?source=draft&force=1',
+        'http://gateway.test:19790/admin/skills/weekly-report',
+      ],
+    ];
+    for (const [path, expected] of cases) {
+      fetchMock.mockClear();
+      const response = await request(app)
+        .delete(`/api/mindstone/admin/${path}`)
+        .set('x-test-caller', 'manage');
+      expect([path, response.status]).toEqual([path, 200]);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect([path, url]).toEqual([path, expected]);
+      expect(init.method).toBe('DELETE');
+    }
+  });
+
+  it("passes the gateway's uninstall refusals through with their code (#117)", async () => {
+    const refusals = [
+      [404, { ok: false, error: 'no installed skill named "weekly-report"', code: 'not_found' }],
+      [
+        409,
+        {
+          ok: false,
+          error:
+            'the folder of skill "weekly-report" is a link, not a folder in the skills directory; remove it on the host',
+          code: 'unsafe_path',
+        },
+      ],
+    ];
+    for (const [status, body] of refusals) {
+      fetchMock.mockImplementation(async () => gatewayAnswer(status, JSON.stringify(body)));
+      const response = await request(app)
+        .delete('/api/mindstone/admin/skills/weekly-report')
+        .set('x-test-caller', 'manage');
+      expect(response.status).toBe(status);
+      expect(response.body).toEqual(body);
+    }
   });
 
   it('sends a KB folder name to the gateway as one encoded segment (MindStone-Agent #166)', async () => {
