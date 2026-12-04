@@ -77,30 +77,44 @@ export default function MindStoneMcpView() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const [mcp, permissions] = await Promise.all([
-        request.get<McpInfo>(`${BASE}/mcp`),
-        request.get<{ permissions: { advancedSettings: boolean } }>(`${BASE}/permissions`),
-      ]);
-      setInfo(mcp);
-      setAdvanced(permissions.permissions.advancedSettings);
-    } catch (error) {
-      setMessage({
-        ok: false,
-        text: errorText(error) ?? localize('com_mindstone_gateway_unreachable'),
-      });
-    } finally {
-      setLoaded(true);
-    }
-  }, [localize]);
+  // `quiet`: a reload after an action. If it fails, the action's own message stays: that is what the
+  // admin needs to read, and the list is simply not refreshed.
+  const load = useCallback(
+    async (quiet = false) => {
+      try {
+        const [mcp, permissions] = await Promise.all([
+          request.get<McpInfo>(`${BASE}/mcp`),
+          request.get<{ permissions: { advancedSettings: boolean } }>(`${BASE}/permissions`),
+        ]);
+        setInfo(mcp);
+        setAdvanced(permissions.permissions.advancedSettings);
+      } catch (error) {
+        if (!quiet) {
+          setMessage({
+            ok: false,
+            text: errorText(error) ?? localize('com_mindstone_gateway_unreachable'),
+          });
+        }
+      } finally {
+        setLoaded(true);
+      }
+    },
+    [localize],
+  );
 
   useEffect(() => {
     void load();
   }, [load]);
 
   const fail = (error: unknown, extra?: string) => {
-    const text = errorText(error) ?? localize('com_mindstone_not_changed');
+    // With no answer at all, whether anything changed isn't known.
+    const text =
+      errorText(error) ??
+      localize(
+        (error as Refusal)?.response
+          ? 'com_mindstone_not_changed'
+          : 'com_mindstone_gateway_unreachable',
+      );
     setMessage({ ok: false, text: extra ? `${text} ${extra}` : text });
   };
 
@@ -119,7 +133,10 @@ export default function MindStoneMcpView() {
   // of that name, storing it would replace that server's token.
   const secretTaken =
     token.trim() !== '' &&
-    (info?.servers.some((server) => server.secret === mcpSecretName(serverName)) ?? false);
+    (info?.servers.some(
+      (server) => server.id !== serverName && server.secret === mcpSecretName(serverName),
+    ) ??
+      false);
   const working = busy || listing !== null;
   const canAdd =
     advanced && !working && nameOk && !nameTaken && !secretTaken && address.trim() !== '';
@@ -199,7 +216,7 @@ export default function MindStoneMcpView() {
       setName('');
       setAddress('');
       setMessage({ ok: true, text: localize('com_mindstone_mcp_added', { 0: serverName }) });
-      await load();
+      await load(true);
     } catch (error) {
       const status = (error as Refusal)?.response?.status;
       const refused = typeof status === 'number' && status >= 400 && status < 500;
@@ -225,7 +242,7 @@ export default function MindStoneMcpView() {
       fail(error, kept ? localize('com_mindstone_mcp_token_kept', { 0: secret }) : undefined);
       if (!refused) {
         // What happened isn't known: show the list as it is now.
-        await load();
+        await load(true);
       }
     } finally {
       setBusy(false);
@@ -259,12 +276,14 @@ export default function MindStoneMcpView() {
           ? new Map(current).set(
               serverId,
               tools.map((each) =>
-                each.name === tool.name ? { ...each, allowed: true, changed: false } : each,
+                each.name === tool.name && each.schemaHash === tool.schemaHash
+                  ? { ...each, allowed: true, changed: false }
+                  : each,
               ),
             )
           : current;
       });
-      await load();
+      await load(true);
     } catch (error) {
       // A 409: the tool, the server or the list changed since this listing was made (or a limit
       // was reached). The gateway's words say which; the listing is asked for again either way.
@@ -299,7 +318,7 @@ export default function MindStoneMcpView() {
             )
           : current;
       });
-      await load();
+      await load(true);
     } catch (error) {
       fail(error);
     } finally {
@@ -315,7 +334,7 @@ export default function MindStoneMcpView() {
       setConfirming(null);
       forget(serverId);
       setMessage({ ok: true, text: localize('com_mindstone_mcp_removed', { 0: serverId }) });
-      await load();
+      await load(true);
     } catch (error) {
       fail(error);
     } finally {

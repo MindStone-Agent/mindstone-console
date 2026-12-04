@@ -325,7 +325,8 @@ describe('the MCP servers page', () => {
     mockPost.mockImplementation(async (url: string) => {
       if (url === `${BASE}/mcp/servers/docs`) {
         // Refused here, yet by the time the list is read again the server is there.
-        servers = [{ ...DOCS, secret: 'mcp-docs.token' }];
+        // Listed with no secret named, so only its name says it is there.
+        servers = [DOCS];
         throw { response: { status: 409, data: { error: 'changed' } } };
       }
       return { ok: true };
@@ -341,6 +342,178 @@ describe('the MCP servers page', () => {
       await screen.findByText('changed com_mindstone_mcp_token_kept mcp-docs.token'),
     ).toBeInTheDocument();
     expect(mockDelete).not.toHaveBeenCalled();
+  });
+
+  it('keeps saying the token is still there when the list cannot be read again', async () => {
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/mcp/servers/docs`) {
+        throw {
+          response: { status: 502, data: { error: "the gateway couldn't handle the request" } },
+        };
+      }
+      return { ok: true };
+    });
+    renderPage();
+    const { add } = await fillForm({
+      name: 'docs',
+      address: 'https://mcp.example/mcp',
+      token: 'TOKEN-123',
+    });
+    // From here on the list can't be read either.
+    let reads = 0;
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/mcp`) {
+        reads += 1;
+        if (reads === 1) return { servers };
+      }
+      throw { response: { status: 502, data: { error: "the gateway didn't answer" } } };
+    });
+    fireEvent.click(add);
+    expect(
+      await screen.findByText(
+        "the gateway couldn't handle the request com_mindstone_mcp_token_kept mcp-docs.token",
+      ),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(reads).toBeGreaterThanOrEqual(2));
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'com_mindstone_mcp_token_kept mcp-docs.token',
+    );
+    expect(mockDelete).not.toHaveBeenCalled();
+  });
+
+  it('says the gateway could not be reached, not that nothing changed, when there is no answer', async () => {
+    mockPost.mockRejectedValue(new Error('Network Error'));
+    renderPage();
+    const { add } = await fillForm({ name: 'docs', address: 'https://mcp.example/mcp' });
+    fireEvent.click(add);
+    expect(await screen.findByRole('alert')).toHaveTextContent('com_mindstone_gateway_unreachable');
+    expect(screen.getByRole('alert')).not.toHaveTextContent('com_mindstone_not_changed');
+  });
+
+  it('keeps "Added" on screen when the list cannot be read again afterwards', async () => {
+    mockPost.mockImplementation(async (url: string) =>
+      url.endsWith('/discover') ? { tools: [] } : { ok: true },
+    );
+    renderPage();
+    const { add } = await fillForm({ name: 'docs', address: 'https://mcp.example/mcp' });
+    let reads = 0;
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/mcp`) {
+        reads += 1;
+        if (reads === 1) return { servers };
+      }
+      throw { response: { status: 502, data: { error: "the gateway didn't answer" } } };
+    });
+    fireEvent.click(add);
+    expect(await screen.findByText('com_mindstone_mcp_added docs')).toBeInTheDocument();
+    await waitFor(() => expect(postedTo()).toContain(`${BASE}/mcp/servers/docs/discover`));
+    expect(screen.getByRole('status')).toHaveTextContent('com_mindstone_mcp_added docs');
+    expect(screen.getByRole('alert')).toBeEmptyDOMElement();
+  });
+
+  it('does not store a token under a secret another server started sending after the page loaded', async () => {
+    mockPost.mockResolvedValue({ ok: true });
+    renderPage();
+    const { add } = await fillForm({ name: 'docs', address: 'https://x.example/mcp', token: 'T' });
+    servers = [
+      { id: 'other', url: 'https://other.example/mcp', secret: 'mcp-docs.token', tools: [] },
+    ];
+    fireEvent.click(add);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'com_mindstone_mcp_secret_taken mcp-docs.token',
+    );
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('keeps the token when, after a refusal, another server turns out to send that secret', async () => {
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/mcp/servers/docs`) {
+        servers = [
+          { id: 'other', url: 'https://other.example/mcp', secret: 'mcp-docs.token', tools: [] },
+        ];
+        throw { response: { status: 400, data: { error: 'url must use https' } } };
+      }
+      return { ok: true };
+    });
+    renderPage();
+    const { add } = await fillForm({ name: 'docs', address: 'http://x.example/mcp', token: 'T' });
+    fireEvent.click(add);
+    expect(
+      await screen.findByText('url must use https com_mindstone_mcp_token_kept mcp-docs.token'),
+    ).toBeInTheDocument();
+    expect(mockDelete).not.toHaveBeenCalled();
+  });
+
+  it('says a name is taken, and nothing about another server, when the same server has a token', async () => {
+    servers = [{ ...DOCS, secret: 'mcp-docs.token' }];
+    renderPage();
+    await screen.findByTestId('ms-mcp-server-docs');
+    await fillForm({ name: 'docs', address: 'https://x.example/mcp', token: 'NEW' });
+    expect(screen.getByTestId('ms-mcp-name-taken')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-mcp-secret-taken')).not.toBeInTheDocument();
+  });
+
+  it('asks again before removing, gives the focus back on Cancel, and needs advanced settings to confirm', async () => {
+    servers = [{ ...DOCS, tools: [ECHO] }];
+    mockPost.mockImplementation(async () => {
+      // Removing the tool works; by the time the page reloads, the grant has ended.
+      advanced = false;
+      servers = [DOCS];
+      return { ok: true };
+    });
+    renderPage();
+    const row = await screen.findByTestId('ms-mcp-server-docs');
+    const removeName = 'com_mindstone_mcp_remove_server_named docs';
+    fireEvent.click(within(row).getByRole('button', { name: removeName }));
+    fireEvent.click(
+      within(screen.getByTestId('ms-mcp-confirm-docs')).getByRole('button', {
+        name: 'com_mindstone_sec_cancel',
+      }),
+    );
+    await waitFor(() =>
+      expect(within(row).getByRole('button', { name: removeName })).toHaveFocus(),
+    );
+    // Open the question again, then lose the grant: the answer that removes can't be given.
+    fireEvent.click(within(row).getByRole('button', { name: removeName }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'com_mindstone_mcp_remove_tool_named echo docs' }),
+    );
+    await screen.findByTestId('ms-mcp-need-advanced');
+    expect(
+      within(screen.getByTestId('ms-mcp-confirm-docs')).getByRole('button', {
+        name: 'com_mindstone_mcp_confirm_remove',
+      }),
+    ).toBeDisabled();
+  });
+
+  it('lets nothing be clicked while a change is being made, and clears the last message first', async () => {
+    servers = [{ ...DOCS, tools: [ECHO] }];
+    let finish: (value: unknown) => void = () => undefined;
+    let calls = 0;
+    mockPost.mockImplementation(async (url: string) => {
+      calls += 1;
+      if (url.endsWith('/discover')) {
+        throw { response: { status: 424, data: { error: 'the MCP server did not answer' } } };
+      }
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
+    });
+    renderPage();
+    const row = await screen.findByTestId('ms-mcp-server-docs');
+    showTools(row);
+    expect(await screen.findByRole('alert')).toHaveTextContent('the MCP server did not answer');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'com_mindstone_mcp_remove_tool_named echo docs' }),
+    );
+    // The old error is gone as soon as the next action starts, and every button waits for it.
+    await waitFor(() => expect(screen.getByRole('alert')).toBeEmptyDOMElement());
+    for (const button of screen.getAllByRole('button')) {
+      expect(button).toBeDisabled();
+    }
+    finish({ ok: true });
+    await screen.findByText('com_mindstone_mcp_tool_removed echo docs');
+    expect(calls).toBe(2);
   });
 
   it("lists a new server's tools straight after adding it", async () => {
