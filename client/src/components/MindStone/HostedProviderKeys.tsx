@@ -85,6 +85,8 @@ export default function HostedProviderKeys({
         await request.post(`${BASE}/secrets/${encodeURIComponent(secret)}`, { value });
       } catch (error) {
         setMessage({ ok: false, text: errorText(error) ?? localize('com_mindstone_not_saved') });
+        // The answer may be late or about a change made elsewhere: show what the gateway has now.
+        await reload();
         return;
       }
       try {
@@ -98,12 +100,15 @@ export default function HostedProviderKeys({
         } catch (cleanupError) {
           cleaned = errorStatus(cleanupError) === 404;
         }
+        const sentence = /[.!?]$/.test(reason.trim()) ? reason.trim() : `${reason.trim()}.`;
         setMessage({
           ok: false,
           text: cleaned
             ? reason
-            : `${reason} ${localize('com_mindstone_hp_secret_left', { 0: secret })}`,
+            : `${sentence} ${localize('com_mindstone_hp_secret_left', { 0: secret })}`,
         });
+        // A link that timed out here may still have landed on the gateway.
+        await reload();
         return;
       }
       setEditing(null);
@@ -121,21 +126,37 @@ export default function HostedProviderKeys({
       try {
         await request.delete(`${BASE}/auth/${encodeURIComponent(provider.providerId)}`);
       } catch (error) {
-        setMessage({ ok: false, text: errorText(error) ?? localize('com_mindstone_not_changed') });
-        return;
+        // No key on the provider (404) is the state asked for: an earlier attempt may have landed
+        // after its answer was given up on. Its stored secret still goes, below.
+        if (errorStatus(error) !== 404) {
+          setMessage({
+            ok: false,
+            text: errorText(error) ?? localize('com_mindstone_not_changed'),
+          });
+          await reload();
+          return;
+        }
       }
       setConfirming(null);
       // The key is off the provider; its stored secret goes too. None under this name is fine:
       // the key may have been stored under another name, or deleted already.
       let secretGone = true;
+      let secretFound = true;
       try {
         await request.delete(`${BASE}/secrets/${encodeURIComponent(secret)}`);
       } catch (error) {
-        secretGone = errorStatus(error) === 404;
+        secretFound = errorStatus(error) !== 404;
+        secretGone = !secretFound;
       }
       setMessage(
         secretGone
-          ? { ok: true, text: localize('com_mindstone_hp_removed', { 0: provider.name }) }
+          ? {
+              ok: true,
+              text: localize(
+                secretFound ? 'com_mindstone_hp_removed' : 'com_mindstone_hp_removed_link',
+                { 0: provider.name },
+              ),
+            }
           : {
               ok: false,
               text: localize('com_mindstone_hp_removed_secret_left', {
@@ -268,21 +289,24 @@ export default function HostedProviderKeys({
                 )}
               </div>
               {editing === provider.providerId && (
-                <div className="flex flex-wrap items-center gap-2">
+                <form
+                  className="flex flex-wrap items-center gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!locked && keyValue.trim()) void saveKey(provider);
+                  }}
+                >
                   <input
                     type="password"
                     autoComplete="off"
+                    // eslint-disable-next-line jsx-a11y/no-autofocus -- the field just opened where the clicked button was
+                    autoFocus
                     className={input}
                     aria-label={localize('com_mindstone_hp_key_label', { 0: provider.name })}
                     value={keyValue}
                     onChange={(event) => setKeyValue(event.target.value)}
                   />
-                  <button
-                    type="button"
-                    className={primary}
-                    disabled={locked || !keyValue.trim()}
-                    onClick={() => void saveKey(provider)}
-                  >
+                  <button type="submit" className={primary} disabled={locked || !keyValue.trim()}>
                     {localize('com_mindstone_hp_save')}
                   </button>
                   <button
@@ -296,7 +320,7 @@ export default function HostedProviderKeys({
                   >
                     {localize('com_mindstone_sec_cancel')}
                   </button>
-                </div>
+                </form>
               )}
               {confirming === provider.providerId && (
                 <div className="flex flex-col gap-2 rounded bg-surface-secondary p-2">

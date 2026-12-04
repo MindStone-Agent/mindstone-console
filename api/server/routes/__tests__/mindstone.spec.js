@@ -306,6 +306,7 @@ describe('MindStone admin proxy', () => {
       ['get', 'x/models'],
       // Hosted-provider keys: GET the list; POST or DELETE one lowercase provider id, exactly.
       ['get', 'authx'],
+      ['get', 'Auth'],
       ['get', 'auth/'],
       ['get', 'auth/anthropic'],
       ['get', 'x/auth'],

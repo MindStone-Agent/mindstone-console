@@ -70,7 +70,9 @@ beforeEach(() => {
   });
 });
 
+// As a real request error is: it carries the request it failed on, key included.
 const refusal = (status: number, error: string) => ({
+  config: { data: JSON.stringify({ value: KEY }) },
   response: { status, data: { ok: false, error } },
 });
 
@@ -232,8 +234,9 @@ describe('the hosted-provider section', () => {
     const { row } = await typeKey('anthropic', 'Anthropic', 'com_mindstone_hp_set');
     fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_hp_save' }));
     expect(await screen.findByRole('status')).toHaveTextContent(
-      'advanced settings are off com_mindstone_hp_secret_left provider-anthropic.key',
+      'advanced settings are off. com_mindstone_hp_secret_left provider-anthropic.key',
     );
+    expect(document.body.innerHTML).not.toContain(KEY);
   });
 
   it('when the secret cannot be stored, links nothing and deletes nothing', async () => {
@@ -247,6 +250,55 @@ describe('the hosted-provider section', () => {
     expect(await screen.findByRole('status')).toHaveTextContent('advanced settings are off');
     expect(calls).toEqual([`POST ${BASE}/secrets/provider-anthropic.key`]);
     expect(input.value).toBe('');
+    expect(document.body.innerHTML).not.toContain(KEY);
+  });
+
+  it('reads the list again after a failure, since a late answer may have landed', async () => {
+    mockPost.mockImplementation(async (url: string) => {
+      calls.push(`POST ${url}`);
+      if (url === `${BASE}/auth/anthropic`) throw refusal(504, "the gateway didn't answer in time");
+      return { ok: true };
+    });
+    renderSection();
+    const { row } = await typeKey('anthropic', 'Anthropic', 'com_mindstone_hp_set');
+    // The link landed on the gateway although its answer never came.
+    providers = providers.map((p) =>
+      p.providerId === 'anthropic' ? { ...p, auth: 'stored key' } : p,
+    );
+    fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_hp_save' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-hp-status-anthropic')).toHaveTextContent(
+        'com_mindstone_hp_stored',
+      ),
+    );
+  });
+
+  it("a key typed for one provider is not in another provider's field, nor back after Cancel", async () => {
+    renderSection();
+    await typeKey('anthropic', 'Anthropic', 'com_mindstone_hp_set');
+    const openai = await screen.findByTestId('ms-hp-openai');
+    fireEvent.click(within(openai).getByRole('button', { name: 'com_mindstone_hp_replace' }));
+    const other = within(openai).getByLabelText('com_mindstone_hp_key_label OpenAI');
+    expect((other as HTMLInputElement).value).toBe('');
+    fireEvent.change(other, { target: { value: KEY } });
+    fireEvent.click(within(openai).getByRole('button', { name: 'com_mindstone_sec_cancel' }));
+    fireEvent.click(within(openai).getByRole('button', { name: 'com_mindstone_hp_replace' }));
+    expect(
+      (within(openai).getByLabelText('com_mindstone_hp_key_label OpenAI') as HTMLInputElement)
+        .value,
+    ).toBe('');
+    fireEvent.change(within(openai).getByLabelText('com_mindstone_hp_key_label OpenAI'), {
+      target: { value: KEY },
+    });
+    fireEvent.click(within(openai).getByRole('button', { name: 'com_mindstone_sec_cancel' }));
+    fireEvent.click(within(openai).getByRole('button', { name: 'com_mindstone_hp_remove' }));
+    fireEvent.click(within(openai).getByRole('button', { name: 'com_mindstone_sec_cancel' }));
+    fireEvent.click(within(openai).getByRole('button', { name: 'com_mindstone_hp_replace' }));
+    expect(
+      (within(openai).getByLabelText('com_mindstone_hp_key_label OpenAI') as HTMLInputElement)
+        .value,
+    ).toBe('');
+    expect(mockPost).not.toHaveBeenCalled();
   });
 
   it('removes a key after a confirmation: the link first, then its stored secret', async () => {
@@ -285,9 +337,35 @@ describe('the hosted-provider section', () => {
       within(openai).getByRole('button', { name: 'com_mindstone_hp_confirm_remove' }),
     );
     const status = await screen.findByRole('status');
-    expect(status).toHaveTextContent('com_mindstone_hp_removed OpenAI');
+    // Said without claiming a secret was deleted: there was none under this name.
+    expect(status).toHaveTextContent('com_mindstone_hp_removed_link OpenAI');
     expect(status).not.toHaveTextContent('com_mindstone_hp_removed_secret_left');
     expect(calls).toHaveLength(2);
+  });
+
+  it('a provider that already has no key (404) still has its stored secret deleted', async () => {
+    mockDelete.mockImplementation(async (url: string) => {
+      calls.push(`DELETE ${url}`);
+      if (url === `${BASE}/auth/openai`) throw refusal(404, 'OpenAI has no stored API key');
+      return { ok: true };
+    });
+    renderSection();
+    const openai = await screen.findByTestId('ms-hp-openai');
+    fireEvent.click(within(openai).getByRole('button', { name: 'com_mindstone_hp_remove' }));
+    providers = providers.map((p) => (p.providerId === 'openai' ? { ...p, auth: null } : p));
+    fireEvent.click(
+      within(openai).getByRole('button', { name: 'com_mindstone_hp_confirm_remove' }),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent('com_mindstone_hp_removed OpenAI');
+    expect(calls).toEqual([
+      `DELETE ${BASE}/auth/openai`,
+      `DELETE ${BASE}/secrets/provider-openai.key`,
+    ]);
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-hp-status-openai')).toHaveTextContent(
+        'com_mindstone_hp_not_set',
+      ),
+    );
   });
 
   it('says the stored secret is still there when deleting it fails another way', async () => {
