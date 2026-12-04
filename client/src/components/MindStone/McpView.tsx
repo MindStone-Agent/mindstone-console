@@ -72,6 +72,8 @@ export default function MindStoneMcpView() {
   const [listed, setListed] = useState<Map<string, McpServerTool[]>>(new Map());
   const [listing, setListing] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  // The server whose Remove button gets the focus back once its question is closed.
+  const [refocus, setRefocus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -113,8 +115,45 @@ export default function MindStoneMcpView() {
   const nameOk = MCP_SERVER_NAME.test(serverName);
   // A name that is already set up is not saved over: that would drop its token or its allowed tools without a word.
   const nameTaken = info?.servers.some((server) => server.id === serverName) ?? false;
+  // A token typed here is stored as this server's own secret. If a listed server already sends a secret
+  // of that name, storing it would replace that server's token.
+  const secretTaken =
+    token.trim() !== '' &&
+    (info?.servers.some((server) => server.secret === mcpSecretName(serverName)) ?? false);
   const working = busy || listing !== null;
-  const canAdd = advanced && !working && nameOk && !nameTaken && address.trim() !== '';
+  const canAdd =
+    advanced && !working && nameOk && !nameTaken && !secretTaken && address.trim() !== '';
+
+  /** Asks the server for its tools. Returns whether it answered. */
+  const listTools = async (serverId: string, afterAdd = false): Promise<boolean> => {
+    setListing(serverId);
+    if (!afterAdd) {
+      setMessage(null);
+    }
+    try {
+      const result = (await request.post(
+        `${BASE}/mcp/servers/${encodeURIComponent(serverId)}/discover`,
+        {},
+      )) as { tools: McpServerTool[] };
+      setListed((current) => new Map(current).set(serverId, result.tools));
+      return true;
+    } catch (error) {
+      if (afterAdd) {
+        // The server is saved; the admin still needs to know it didn't answer, and why.
+        setMessage({
+          ok: false,
+          text: `${localize('com_mindstone_mcp_added_unlisted', { 0: serverId })} ${
+            errorText(error) ?? localize('com_mindstone_gateway_unreachable')
+          }`,
+        });
+      } else {
+        fail(error);
+      }
+      return false;
+    } finally {
+      setListing(null);
+    }
+  };
 
   const addServer = async (event: FormEvent) => {
     event.preventDefault();
@@ -122,10 +161,30 @@ export default function MindStoneMcpView() {
       return;
     }
     setBusy(true);
+    setMessage(null);
     const typed = token.trim();
     const secret = mcpSecretName(serverName);
     let stored = false;
+    let added = false;
     try {
+      // The list may have changed since this page loaded it (another admin, another tab): the
+      // name and the secret are checked against the list as it is now, before anything is stored.
+      const current = await request.get<McpInfo>(`${BASE}/mcp`);
+      setInfo(current);
+      if (current.servers.some((server) => server.id === serverName)) {
+        setMessage({
+          ok: false,
+          text: localize('com_mindstone_mcp_name_taken', { 0: serverName }),
+        });
+        return;
+      }
+      if (typed && current.servers.some((server) => server.secret === secret)) {
+        setMessage({
+          ok: false,
+          text: localize('com_mindstone_mcp_secret_taken', { 0: secret }),
+        });
+        return;
+      }
       if (typed) {
         await request.post(`${BASE}/secrets/${encodeURIComponent(secret)}`, { value: typed });
         stored = true;
@@ -134,6 +193,7 @@ export default function MindStoneMcpView() {
         url: address.trim(),
         ...(typed ? { secret } : {}),
       });
+      added = true;
       // The typed token is gone once it is stored.
       setToken('');
       setName('');
@@ -141,36 +201,39 @@ export default function MindStoneMcpView() {
       setMessage({ ok: true, text: localize('com_mindstone_mcp_added', { 0: serverName }) });
       await load();
     } catch (error) {
-      // The server wasn't added, so the token stored for it a moment ago is taken back,
-      // unless another server already sends that secret. If it can't be, the admin is told it is there.
+      const status = (error as Refusal)?.response?.status;
+      const refused = typeof status === 'number' && status >= 400 && status < 500;
+      // The token stored a moment ago is taken back only when it is certain the server wasn't
+      // saved: the gateway refused the save, and the list as it is now has neither this server
+      // nor another one that sends this secret. A save that may have gone through (no answer, a
+      // gateway fault) leaves the token where it is, and the admin is told it is there.
       let kept = stored;
-      if (stored && !info?.servers.some((server) => server.secret === secret)) {
+      if (stored && refused) {
         try {
-          await request.delete(`${BASE}/secrets/${encodeURIComponent(secret)}`);
-          kept = false;
+          const current = await request.get<McpInfo>(`${BASE}/mcp`);
+          setInfo(current);
+          if (
+            !current.servers.some((server) => server.id === serverName || server.secret === secret)
+          ) {
+            await request.delete(`${BASE}/secrets/${encodeURIComponent(secret)}`);
+            kept = false;
+          }
         } catch {
           kept = true;
         }
       }
       fail(error, kept ? localize('com_mindstone_mcp_token_kept', { 0: secret }) : undefined);
+      if (!refused) {
+        // What happened isn't known: show the list as it is now.
+        await load();
+      }
     } finally {
       setBusy(false);
     }
-  };
-
-  const listTools = async (serverId: string) => {
-    setListing(serverId);
-    try {
-      const result = (await request.post(
-        `${BASE}/mcp/servers/${encodeURIComponent(serverId)}/discover`,
-        {},
-      )) as { tools: McpServerTool[] };
-      setListed((current) => new Map(current).set(serverId, result.tools));
-      setMessage(null);
-    } catch (error) {
-      fail(error);
-    } finally {
-      setListing(null);
+    if (added) {
+      // A new server is asked for its tools straight away: they are what the admin came for,
+      // and a wrong address or token shows now, not on the next click.
+      await listTools(serverName, true);
     }
   };
 
@@ -180,6 +243,7 @@ export default function MindStoneMcpView() {
       return;
     }
     setBusy(true);
+    setMessage(null);
     try {
       await request.post(`${BASE}/mcp/servers/${encodeURIComponent(serverId)}/tools`, {
         name: tool.name,
@@ -202,7 +266,8 @@ export default function MindStoneMcpView() {
       });
       await load();
     } catch (error) {
-      // The server changed the tool after it was listed: what is on screen is out of date.
+      // A 409: the tool, the server or the list changed since this listing was made (or a limit
+      // was reached). The gateway's words say which; the listing is asked for again either way.
       if ((error as Refusal)?.response?.status === 409) {
         forget(serverId);
       }
@@ -214,6 +279,7 @@ export default function MindStoneMcpView() {
 
   const removeTool = async (serverId: string, toolName: string) => {
     setBusy(true);
+    setMessage(null);
     try {
       await request.post(`${BASE}/mcp/servers/${encodeURIComponent(serverId)}/tools/remove`, {
         name: toolName,
@@ -243,6 +309,7 @@ export default function MindStoneMcpView() {
 
   const removeServer = async (serverId: string) => {
     setBusy(true);
+    setMessage(null);
     try {
       await request.delete(`${BASE}/mcp/servers/${encodeURIComponent(serverId)}`);
       setConfirming(null);
@@ -350,6 +417,12 @@ export default function MindStoneMcpView() {
                           aria-label={localize('com_mindstone_mcp_remove_server_named', {
                             0: server.id,
                           })}
+                          ref={(button) => {
+                            if (button && refocus === server.id) {
+                              button.focus();
+                              setRefocus(null);
+                            }
+                          }}
                           onClick={() => setConfirming(server.id)}
                         >
                           {localize('com_mindstone_mcp_remove_server')}
@@ -370,7 +443,7 @@ export default function MindStoneMcpView() {
                         <button
                           type="button"
                           className={danger}
-                          disabled={working}
+                          disabled={!advanced || working}
                           onClick={() => void removeServer(server.id)}
                         >
                           {localize('com_mindstone_mcp_confirm_remove')}
@@ -381,7 +454,10 @@ export default function MindStoneMcpView() {
                           disabled={working}
                           // eslint-disable-next-line jsx-a11y/no-autofocus -- the question just appeared; focus goes to its safe answer
                           autoFocus
-                          onClick={() => setConfirming(null)}
+                          onClick={() => {
+                            setConfirming(null);
+                            setRefocus(server.id);
+                          }}
                         >
                           {localize('com_mindstone_sec_cancel')}
                         </button>
@@ -408,7 +484,9 @@ export default function MindStoneMcpView() {
                           data-testid={`ms-mcp-allowed-${server.id}-${tool.name}`}
                         >
                           <div className="min-w-0">
-                            <span className="font-medium">{tool.name}</span>{' '}
+                            <span className="break-words font-medium [overflow-wrap:anywhere]">
+                              {tool.name}
+                            </span>{' '}
                             <span className="font-mono text-xs text-text-secondary">
                               {tool.agentName}
                             </span>
@@ -440,14 +518,17 @@ export default function MindStoneMcpView() {
                         })}
                       </h3>
                       <ul className="flex flex-col gap-1">
-                        {offered.map((tool) => (
+                        {offered.map((tool, index) => (
                           <li
-                            key={tool.name}
+                            // A server may list two tools whose shown names are the same.
+                            key={`${index}:${tool.name}`}
                             className="flex flex-wrap items-start justify-between gap-2 rounded border border-border-light p-2 text-sm"
                             data-testid={`ms-mcp-offered-${server.id}-${tool.name}`}
                           >
                             <div className="min-w-0">
-                              <span className="font-medium">{tool.name}</span>
+                              <span className="break-words font-medium [overflow-wrap:anywhere]">
+                                {tool.name}
+                              </span>
                               {tool.description !== undefined && (
                                 <div className={small}>{tool.description}</div>
                               )}
@@ -558,6 +639,11 @@ export default function MindStoneMcpView() {
               <span className="text-xs text-text-secondary">
                 {localize('com_mindstone_mcp_token_hint')}
               </span>
+              {secretTaken && (
+                <span className="text-xs text-red-600" data-testid="ms-mcp-secret-taken">
+                  {localize('com_mindstone_mcp_secret_taken', { 0: mcpSecretName(serverName) })}
+                </span>
+              )}
             </label>
             <div>
               <button type="submit" className={primary} disabled={!canAdd}>
