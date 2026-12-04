@@ -13,13 +13,17 @@ import {
 } from 'librechat-data-provider';
 import type { TAssistantsMap, TEndpointsConfig } from 'librechat-data-provider';
 import type { MentionOption } from '~/common';
+import useMindStoneModelNames, {
+  MINDSTONE_ENDPOINT,
+  mentionModelLabel,
+  withMindStoneMenuModels,
+} from '~/hooks/Endpoint/useMindStoneModelNames';
 import {
   useGetPresetsQuery,
   useGetEndpointsQuery,
   useListAgentsQuery,
   useGetStartupConfig,
 } from '~/data-provider';
-import { withMindStoneMenuModels } from '~/hooks/Endpoint/useMindStoneModelNames';
 import useAssistantListMap from '~/hooks/Assistants/useAssistantListMap';
 import { useAgentsMapContext } from '~/Providers/AgentsMapContext';
 import { mapEndpoints, getPresetTitle } from '~/utils';
@@ -71,6 +75,8 @@ export default function useMentions({
   const { data: fetchedModels, isLoading: isLoadingModels } = useGetModelsQuery();
   // The mention list offers what the model menu offers: MindStone's agents, not the provider ids they run on (#63).
   const modelsConfig = useMemo(() => withMindStoneMenuModels(fetchedModels), [fetchedModels]);
+  // And by the same names: an agent's, not its id.
+  const mindStoneNames = useMindStoneModelNames(Array.isArray(fetchedModels?.[MINDSTONE_ENDPOINT]));
   const { data: startupConfig, isLoading: isLoadingStartup } = useGetStartupConfig();
   const { data: endpointsConfig, isLoading: isLoadingEndpoints } = useGetEndpointsQuery();
   const { data: endpoints = [] } = useGetEndpointsQuery({
@@ -186,7 +192,7 @@ export default function useMentions({
 
       const models = (modelsConfig?.[endpoint] ?? []).map((model) => ({
         value: endpoint,
-        label: model,
+        ...mentionModelLabel(endpoint, model, mindStoneNames),
         type: 'model' as const,
         icon: EndpointIcon({
           conversation: { endpoint, model },
@@ -268,6 +274,7 @@ export default function useMentions({
     agentsList,
     assistantMap,
     modelsConfig,
+    mindStoneNames,
     validEndpoints,
     validEndpointSet,
     endpointsConfig,
@@ -291,6 +298,7 @@ export default function useMentions({
     modelSpecs,
     agentsList,
     modelsConfig,
+    mindStoneNames,
     endpointsConfig,
     assistantListMap,
   };

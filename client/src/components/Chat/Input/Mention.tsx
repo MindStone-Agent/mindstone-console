@@ -5,6 +5,7 @@ import { useRecoilValue, useSetRecoilState } from 'recoil';
 import { Input, Spinner, useCombobox } from '@librechat/client';
 import type { RecoilState } from 'recoil';
 import type { MentionOption, ConvoGenerator } from '~/common';
+import { mentionModelLabel } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { useGetConversation, useLocalize, TranslationKeys } from '~/hooks';
 import useInitPopoverInput from '~/hooks/Input/useInitPopoverInput';
 import useSelectMention from '~/hooks/Input/useSelectMention';
@@ -44,6 +45,7 @@ function MentionContent({
     modelSpecs,
     agentsList,
     modelsConfig,
+    mindStoneNames,
     endpointsConfig,
     assistantListMap,
   } = useMentions({ assistantMap: assistantsMap || {}, includeAssistants });
@@ -108,7 +110,7 @@ function MentionContent({
     } else if (mention.type === 'endpoint') {
       const models = (modelsConfig?.[mention.value || ''] ?? []).map((model) => ({
         value: mention.value,
-        label: model,
+        ...mentionModelLabel(mention.value, model, mindStoneNames),
         type: 'model',
       }));
 

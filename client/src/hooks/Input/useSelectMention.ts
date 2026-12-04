@@ -17,6 +17,7 @@ import {
   getConvoSwitchLogic,
   logger,
 } from '~/utils';
+import { mentionOptionModel } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { useDefaultConvo } from '~/hooks';
 import store from '~/store';
 
@@ -316,7 +317,8 @@ export default function useSelectMention({
         const modelSpec = modelSpecs.find((spec) => spec.name === key);
         onSelectSpec(modelSpec);
       } else if (option.type === 'model') {
-        onSelectEndpoint(key, { model: option.label });
+        // A row shown by a display name carries the id it selects.
+        onSelectEndpoint(key, { model: mentionOptionModel(option) });
       } else if (option.type === 'endpoint') {
         onSelectEndpoint(key);
       } else if (isAssistantsEndpoint(option.type)) {
