@@ -193,7 +193,10 @@ function doctorInGateway() {
     return { ok: true, output: compose(s, ['exec', '-T', 'gateway', './scripts/mindstone', 'doctor']).toString('utf8') };
   } catch (error) {
     if (error.stdout === undefined && error.stderr === undefined) throw error;
-    return { ok: false, output: `${String(error.stdout ?? '')}${String(error.stderr ?? '')}` };
+    // execFileSync's 120 s limit kills it with a signal: say so, or J2 would only report "no Result: ok".
+    const timedOut = error.code === 'ETIMEDOUT' || (error.signal && error.status === null);
+    const note = timedOut ? `\n[harness: mindstone doctor did not finish within 120 s and was stopped (${error.signal ?? error.code})]\n` : '';
+    return { ok: false, output: `${String(error.stdout ?? '')}${String(error.stderr ?? '')}${note}` };
   }
 }
 
