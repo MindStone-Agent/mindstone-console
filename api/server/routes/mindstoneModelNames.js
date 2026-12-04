@@ -13,7 +13,8 @@ const { requireJwtAuth } = require('~/server/middleware');
 
 const router = express.Router();
 
-const CACHE_MS = 60_000;
+/** How long names are kept: an agent renamed on the gateway shows under its new name within this, plus the browser's own wait. */
+const CACHE_MS = 10_000;
 /** A failed read is remembered too, so a down gateway isn't asked on every request. */
 const FAILURE_CACHE_MS = 30_000;
 const NAME_MAX = 80;

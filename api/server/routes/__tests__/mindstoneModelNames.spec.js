@@ -199,9 +199,19 @@ describe('MindStone model names (#53)', () => {
     expect(names['mindstone/g']).toBe('Long (g)');
   });
 
-  it('asks the gateway at most once a minute', async () => {
-    await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
-    await request(app({ id: 'u2' })).get('/api/mindstone-model-names');
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+  it('asks the gateway at most once in ten seconds, and again after that, so a rename shows soon (#56)', async () => {
+    const now = jest.spyOn(Date, 'now');
+    try {
+      now.mockReturnValue(1_000_000);
+      await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
+      now.mockReturnValue(1_009_000);
+      await request(app({ id: 'u2' })).get('/api/mindstone-model-names');
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(1_011_000);
+      await request(app({ id: 'u3' })).get('/api/mindstone-model-names');
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+    }
   });
 });

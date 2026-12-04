@@ -54,7 +54,8 @@ export default function useMindStoneModelNames(enabled: boolean) {
     queryKey: ['mindstoneModelNames'],
     queryFn: () => request.get<{ names: Record<string, string> }>('/api/mindstone-model-names'),
     enabled,
-    staleTime: 60_000,
+    // With the server's ten seconds: a renamed agent shows within about twenty (#56).
+    staleTime: 10_000,
     retry: false,
   });
   return data?.names;
