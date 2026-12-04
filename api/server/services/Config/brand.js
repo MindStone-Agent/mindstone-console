@@ -12,7 +12,7 @@ const { logger } = require('@librechat/data-schemas');
  *   REACT_APP_THEME_ACCENT_PRIMARY -> rgb-accent-primary). Only three integers
  *   from 0 to 255 separated by whitespace are passed on; anything else is
  *   dropped, with a warning in the server log.
- * - BRAND_LOGO_URL, BRAND_FAVICON_URL: an https URL or a path on this server
+ * - BRAND_LOGO_URL, BRAND_LOGO_URL_DARK, BRAND_FAVICON_URL: an https URL or a path on this server
  *   (one that starts with "/" and resolves to the same origin). Anything else,
  *   including any backslash or control character, is dropped with a warning.
  */
@@ -85,7 +85,7 @@ function safeAssetUrl(value) {
 
 /**
  * @param {Record<string, string | undefined>} [env]
- * @returns {{ brandTheme?: Record<string, string>, logoUrl?: string, faviconUrl?: string }}
+ * @returns {{ brandTheme?: Record<string, string>, logoUrl?: string, logoUrlDark?: string, faviconUrl?: string }}
  */
 function getBrandConfig(env = process.env) {
   const brandTheme = {};
@@ -113,6 +113,7 @@ function getBrandConfig(env = process.env) {
   }
   for (const [key, field] of [
     ['BRAND_LOGO_URL', 'logoUrl'],
+    ['BRAND_LOGO_URL_DARK', 'logoUrlDark'],
     ['BRAND_FAVICON_URL', 'faviconUrl'],
   ]) {
     if (env[key] === undefined || env[key] === '') {

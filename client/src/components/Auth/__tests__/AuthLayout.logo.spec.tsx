@@ -3,7 +3,18 @@ import type { TStartupConfig } from 'librechat-data-provider';
 import AuthLayout from '../AuthLayout';
 
 jest.mock('~/hooks', () => ({ useLocalize: () => (key: string) => key }));
-jest.mock('@librechat/client', () => ({ ThemeSelector: () => null }));
+let mockTheme = 'light';
+jest.mock('@librechat/client', () => {
+  const react = jest.requireActual('react');
+  return {
+    ThemeSelector: () => null,
+    /** The component reads the theme from the context; the test sets it through `mockTheme`. */
+    get ThemeContext() {
+      return react.createContext({ theme: mockTheme });
+    },
+    isDark: (theme: string) => theme === 'dark',
+  };
+});
 jest.mock('../../Banners', () => ({ Banner: () => null }));
 jest.mock('../SocialLoginRender', () => () => null);
 jest.mock('../Footer', () => () => null);
@@ -35,6 +46,10 @@ function renderLayout(
 const logo = () => screen.queryByRole('img', { name: 'com_ui_logo' });
 
 describe('AuthLayout logo', () => {
+  beforeEach(() => {
+    mockTheme = 'light';
+  });
+
   it('shows the deployment logo from the startup config', () => {
     renderLayout({ logoUrl: 'https://cdn.example/logo.svg' });
     expect(logo()).toHaveAttribute('src', 'https://cdn.example/logo.svg');
@@ -58,6 +73,39 @@ describe('AuthLayout logo', () => {
   it('falls back to the stock logo when the brand logo fails to load', () => {
     renderLayout({ logoUrl: 'https://cdn.example/missing.svg' });
     fireEvent.error(logo() as HTMLElement);
+    expect(logo()).toHaveAttribute('src', 'assets/logo.svg');
+  });
+
+  it('shows the dark logo in the dark theme, and the ordinary one in the light theme', () => {
+    const both = { logoUrl: 'https://cdn.example/logo.svg', logoUrlDark: '/brand/logo-dark.svg' };
+    renderLayout(both);
+    expect(logo()).toHaveAttribute('src', 'https://cdn.example/logo.svg');
+    mockTheme = 'dark';
+    renderLayout(both);
+    expect(screen.getAllByRole('img', { name: 'com_ui_logo' }).at(-1)).toHaveAttribute(
+      'src',
+      '/brand/logo-dark.svg',
+    );
+  });
+
+  it('shows the ordinary logo in the dark theme when there is no dark one', () => {
+    mockTheme = 'dark';
+    renderLayout({ logoUrl: 'https://cdn.example/logo.svg' });
+    expect(logo()).toHaveAttribute('src', 'https://cdn.example/logo.svg');
+  });
+
+  it('falls back from a dark logo that fails to the ordinary one, then to the stock one', () => {
+    mockTheme = 'dark';
+    renderLayout({ logoUrl: 'https://cdn.example/logo.svg', logoUrlDark: '/brand/missing.svg' });
+    expect(logo()).toHaveAttribute('src', '/brand/missing.svg');
+    fireEvent.error(logo() as HTMLElement);
+    expect(logo()).toHaveAttribute('src', 'https://cdn.example/logo.svg');
+    fireEvent.error(logo() as HTMLElement);
+    expect(logo()).toHaveAttribute('src', 'assets/logo.svg');
+  });
+
+  it('shows the stock logo in the light theme when only a dark one is set', () => {
+    renderLayout({ logoUrlDark: '/brand/logo-dark.svg' });
     expect(logo()).toHaveAttribute('src', 'assets/logo.svg');
   });
 
