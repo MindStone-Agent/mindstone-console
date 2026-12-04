@@ -2250,6 +2250,8 @@ export type TStartupConfig = {
   brandTheme?: Record<string, string>;
   /** Runtime brand logo: an https URL or a same-origin path (BRAND_LOGO_URL). */
   logoUrl?: string;
+  /** The logo for the dark theme (BRAND_LOGO_URL_DARK); without it the dark theme shows `logoUrl`. */
+  logoUrlDark?: string;
   /** Runtime favicon: an https URL or a same-origin path (BRAND_FAVICON_URL). */
   faviconUrl?: string;
   socialLogins?: string[];
