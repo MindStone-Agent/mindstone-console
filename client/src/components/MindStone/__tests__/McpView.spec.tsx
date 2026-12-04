@@ -1,7 +1,8 @@
 /**
  * The MCP servers page: a server is added by name and address, with its token
- * stored first and only named after; its tools are listed on request and
- * allowed or removed one at a time; nothing changes without advanced settings.
+ * stored first and only named after; its tools are listed on request, with the
+ * text the agent would be told, and allowed or removed one at a time by the
+ * hash of that text; nothing changes without advanced settings.
  */
 import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -24,14 +25,31 @@ jest.mock('~/hooks', () => {
 });
 
 const BASE = '/api/mindstone/admin';
+const HASH_ECHO = 'a'.repeat(64);
+const HASH_SEARCH = 'b'.repeat(64);
+const HASH_ECHO_NEW = 'c'.repeat(64);
+const SCHEMA = { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] };
 const ECHO = {
   name: 'echo',
   agentName: 'mcp_docs_echo',
   description: 'Echo the text back.',
-  schemaHash: 'a'.repeat(64),
+  inputSchema: SCHEMA,
+  schemaHash: HASH_ECHO,
 };
-let servers: Array<{ id: string; url: string; secret?: string; tools: (typeof ECHO)[] }>;
+const OFFER_ECHO = { ...ECHO, allowed: false };
+const OFFER_SEARCH = {
+  name: 'search',
+  agentName: 'mcp_docs_search',
+  description: 'Search the docs.',
+  inputSchema: { type: 'object', properties: {} },
+  schemaHash: HASH_SEARCH,
+  allowed: false,
+};
+type Server = { id: string; url: string; secret?: string; tools: (typeof ECHO)[] };
+let servers: Server[];
 let advanced: boolean;
+
+const DOCS: Server = { id: 'docs', url: 'https://mcp.example/mcp', tools: [] };
 
 function arrange() {
   mockGet.mockImplementation(async (url: string) => {
@@ -48,6 +66,25 @@ function renderPage() {
     </MemoryRouter>,
   );
 }
+
+async function fillForm(values: { name: string; address: string; token?: string }) {
+  const form = await screen.findByTestId('ms-mcp-add-form');
+  const [name, address] = within(form).getAllByRole('textbox');
+  fireEvent.change(name, { target: { value: values.name } });
+  fireEvent.change(address, { target: { value: values.address } });
+  if (values.token !== undefined) {
+    fireEvent.change(within(form).getByLabelText(/com_mindstone_mcp_token/), {
+      target: { value: values.token },
+    });
+  }
+  return { form, add: within(form).getByRole('button', { name: 'com_mindstone_mcp_add' }) };
+}
+
+const showTools = (row: HTMLElement, id = 'docs') =>
+  fireEvent.click(
+    within(row).getByRole('button', { name: `com_mindstone_mcp_show_tools_of ${id}` }),
+  );
+const postedTo = () => mockPost.mock.calls.map((call) => call[0]);
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -76,41 +113,52 @@ describe('the MCP servers page', () => {
     expect(screen.getByText('com_mindstone_mcp_list 0')).toBeInTheDocument();
   });
 
+  it('shows no count before the list has loaded, and none when it cannot be loaded', async () => {
+    mockGet.mockRejectedValue({ response: { data: { message: 'Forbidden' } } });
+    renderPage();
+    expect(screen.getByText('com_ui_loading')).toBeInTheDocument();
+    // The Console's own refusals carry `message`, not `error`.
+    expect(await screen.findByText('Forbidden')).toBeInTheDocument();
+    expect(screen.getByTestId('ms-mcp-alert')).toHaveTextContent('Forbidden');
+    expect(screen.queryByText('com_mindstone_mcp_list 0')).not.toBeInTheDocument();
+    expect(screen.queryByText('com_mindstone_mcp_none')).not.toBeInTheDocument();
+  });
+
   it('stores the token first, then adds the server naming the stored secret, never the token', async () => {
     mockPost.mockResolvedValue({ ok: true });
     renderPage();
-    const form = await screen.findByTestId('ms-mcp-add-form');
-    const [name, address] = within(form).getAllByRole('textbox');
-    fireEvent.change(name, { target: { value: 'docs' } });
-    fireEvent.change(address, { target: { value: 'https://mcp.example/mcp' } });
-    fireEvent.change(within(form).getByLabelText(/com_mindstone_mcp_token/), {
-      target: { value: 'TOKEN-123' },
+    const { form, add } = await fillForm({
+      name: 'docs',
+      address: 'https://mcp.example/mcp',
+      token: 'TOKEN-123',
     });
-    fireEvent.click(within(form).getByRole('button', { name: 'com_mindstone_mcp_add' }));
+    expect(within(form).getByLabelText(/com_mindstone_mcp_token/)).toHaveAttribute(
+      'type',
+      'password',
+    );
+    servers = [{ ...DOCS, secret: 'mcp-docs.token' }];
+    fireEvent.click(add);
 
     await screen.findByText('com_mindstone_mcp_added docs');
-    expect(mockPost.mock.calls.map((call) => call[0])).toEqual([
-      `${BASE}/secrets/mcp-docs.token`,
-      `${BASE}/mcp/servers/docs`,
-    ]);
+    expect(screen.getByTestId('ms-mcp-status')).toHaveTextContent('com_mindstone_mcp_added docs');
+    expect(postedTo()).toEqual([`${BASE}/secrets/mcp-docs.token`, `${BASE}/mcp/servers/docs`]);
     expect(mockPost.mock.calls[0][1]).toEqual({ value: 'TOKEN-123' });
     expect(mockPost.mock.calls[1][1]).toEqual({
       url: 'https://mcp.example/mcp',
       secret: 'mcp-docs.token',
     });
     expect(JSON.stringify(mockPost.mock.calls[1])).not.toContain('TOKEN-123');
-    // The typed token is gone from the page once it is stored.
+    // The typed token is gone from the page once it is stored, and the new server is listed.
     expect(within(form).getByLabelText(/com_mindstone_mcp_token/)).toHaveValue('');
+    expect(await screen.findByTestId('ms-mcp-server-docs')).toBeInTheDocument();
+    expect(mockDelete).not.toHaveBeenCalled();
   });
 
-  it('adds a server with no token without storing a secret', async () => {
+  it('adds a server with no token without storing a secret, on Enter too', async () => {
     mockPost.mockResolvedValue({ ok: true });
     renderPage();
-    const form = await screen.findByTestId('ms-mcp-add-form');
-    const [name, address] = within(form).getAllByRole('textbox');
-    fireEvent.change(name, { target: { value: 'open' } });
-    fireEvent.change(address, { target: { value: 'https://open.example/mcp' } });
-    fireEvent.click(within(form).getByRole('button', { name: 'com_mindstone_mcp_add' }));
+    const { form } = await fillForm({ name: 'open', address: 'https://open.example/mcp' });
+    fireEvent.submit(form);
 
     await screen.findByText('com_mindstone_mcp_added open');
     expect(mockPost).toHaveBeenCalledTimes(1);
@@ -120,37 +168,106 @@ describe('the MCP servers page', () => {
     ]);
   });
 
-  it('keeps Add off for a name the gateway would refuse', async () => {
+  it('keeps Add off for a name the gateway would refuse, and says what a name is', async () => {
     renderPage();
-    const form = await screen.findByTestId('ms-mcp-add-form');
-    const [name, address] = within(form).getAllByRole('textbox');
-    fireEvent.change(address, { target: { value: 'https://mcp.example/mcp' } });
-    fireEvent.change(name, { target: { value: 'Not Valid' } });
-    expect(within(form).getByRole('button', { name: 'com_mindstone_mcp_add' })).toBeDisabled();
-    fireEvent.change(name, { target: { value: 'valid-1' } });
-    expect(within(form).getByRole('button', { name: 'com_mindstone_mcp_add' })).toBeEnabled();
+    const { form, add } = await fillForm({ name: 'Not Valid', address: 'https://mcp.example/mcp' });
+    expect(add).toBeDisabled();
+    expect(screen.getByTestId('ms-mcp-name-invalid')).toBeInTheDocument();
+    fireEvent.submit(form);
+    expect(mockPost).not.toHaveBeenCalled();
+    fireEvent.change(within(form).getAllByRole('textbox')[0], { target: { value: 'valid-1' } });
+    expect(add).toBeEnabled();
+    expect(screen.queryByTestId('ms-mcp-name-invalid')).not.toBeInTheDocument();
   });
 
-  it("lists a server's tools only when asked, and allows one at a time", async () => {
-    servers = [{ id: 'docs', url: 'https://mcp.example/mcp', secret: 'mcp-docs.token', tools: [] }];
+  it('does not save over a server that is already set up', async () => {
+    servers = [{ ...DOCS, secret: 'mcp-docs.token', tools: [ECHO] }];
+    renderPage();
+    await screen.findByTestId('ms-mcp-server-docs');
+    const { form, add } = await fillForm({
+      name: 'docs',
+      address: 'https://other.example/mcp',
+      token: 'NEW-TOKEN',
+    });
+    expect(add).toBeDisabled();
+    expect(screen.getByTestId('ms-mcp-name-taken')).toHaveTextContent(
+      'com_mindstone_mcp_name_taken docs',
+    );
+    fireEvent.submit(form);
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('takes the token back when the server is refused after the token was stored', async () => {
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/mcp/servers/docs`) {
+        throw { response: { status: 400, data: { error: 'url must use https' } } };
+      }
+      return { ok: true };
+    });
+    mockDelete.mockResolvedValue({ ok: true });
+    renderPage();
+    const { form, add } = await fillForm({
+      name: 'docs',
+      address: 'http://mcp.example/mcp',
+      token: 'TOKEN-123',
+    });
+    fireEvent.click(add);
+
+    expect(await screen.findByText('url must use https')).toBeInTheDocument();
+    expect(mockDelete.mock.calls).toEqual([[`${BASE}/secrets/mcp-docs.token`]]);
+    // What was typed stays for another try.
+    expect(within(form).getByLabelText(/com_mindstone_mcp_token/)).toHaveValue('TOKEN-123');
+  });
+
+  it('says the token is still stored when it cannot be taken back', async () => {
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/mcp/servers/docs`) {
+        throw {
+          response: { status: 403, data: { error: 'needs the advanced-settings permission' } },
+        };
+      }
+      return { ok: true };
+    });
+    mockDelete.mockRejectedValue({ response: { status: 403, data: { error: 'no' } } });
+    renderPage();
+    const { add } = await fillForm({
+      name: 'docs',
+      address: 'https://mcp.example/mcp',
+      token: 'TOKEN-123',
+    });
+    fireEvent.click(add);
+    expect(
+      await screen.findByText(
+        'needs the advanced-settings permission com_mindstone_mcp_token_kept mcp-docs.token',
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('leaves a stored token alone when another server already sends it', async () => {
+    servers = [
+      { id: 'other', url: 'https://other.example/mcp', secret: 'mcp-docs.token', tools: [] },
+    ];
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/mcp/servers/docs`) {
+        throw { response: { status: 400, data: { error: 'url must use https' } } };
+      }
+      return { ok: true };
+    });
+    renderPage();
+    await screen.findByTestId('ms-mcp-server-other');
+    const { add } = await fillForm({ name: 'docs', address: 'http://x.example/mcp', token: 'T' });
+    fireEvent.click(add);
+    expect(
+      await screen.findByText('url must use https com_mindstone_mcp_token_kept mcp-docs.token'),
+    ).toBeInTheDocument();
+    expect(mockDelete).not.toHaveBeenCalled();
+  });
+
+  it("lists a server's tools only when asked, and allows one at a time, by the hash of what was shown", async () => {
+    servers = [{ ...DOCS, secret: 'mcp-docs.token' }];
     mockPost.mockImplementation(async (url: string) => {
       if (url === `${BASE}/mcp/servers/docs/discover`) {
-        return {
-          tools: [
-            {
-              name: 'echo',
-              description: 'Echo the text back.',
-              agentName: 'mcp_docs_echo',
-              allowed: false,
-            },
-            {
-              name: 'search',
-              description: 'Search the docs.',
-              agentName: 'mcp_docs_search',
-              allowed: false,
-            },
-          ],
-        };
+        return { tools: [OFFER_ECHO, OFFER_SEARCH] };
       }
       if (url === `${BASE}/mcp/servers/docs/tools`) {
         servers = [{ ...servers[0], tools: [ECHO] }];
@@ -164,105 +281,234 @@ describe('the MCP servers page', () => {
     expect(screen.queryByTestId('ms-mcp-tools-docs')).not.toBeInTheDocument();
     expect(mockPost).not.toHaveBeenCalled();
 
-    fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_mcp_show_tools' }));
+    showTools(row);
     const offered = await screen.findByTestId('ms-mcp-tools-docs');
-    const allowButtons = within(offered).getAllByRole('button', {
-      name: 'com_mindstone_mcp_allow_tool',
-    });
-    expect(allowButtons).toHaveLength(2);
+    // Showing the tools asks the server and allows nothing: no "allow all".
+    expect(mockPost.mock.calls).toEqual([[`${BASE}/mcp/servers/docs/discover`, {}]]);
+    expect(within(offered).getAllByRole('button')).toHaveLength(2);
+    // The text the agent would be told is on the page before anything is allowed.
+    const echoRow = screen.getByTestId('ms-mcp-offered-docs-echo');
+    expect(echoRow).toHaveTextContent('Echo the text back.');
+    expect(echoRow).toHaveTextContent('"required"');
 
-    fireEvent.click(allowButtons[0]);
+    fireEvent.click(
+      within(offered).getByRole('button', { name: 'com_mindstone_mcp_allow_tool_named echo docs' }),
+    );
     await screen.findByText('com_mindstone_mcp_tool_allowed echo docs');
-    expect(mockPost).toHaveBeenLastCalledWith(`${BASE}/mcp/servers/docs/tools`, { name: 'echo' });
+    expect(postedTo()).toEqual([
+      `${BASE}/mcp/servers/docs/discover`,
+      `${BASE}/mcp/servers/docs/tools`,
+    ]);
+    expect(mockPost.mock.calls[1][1]).toEqual({ name: 'echo', schemaHash: HASH_ECHO });
     expect(await screen.findByTestId('ms-mcp-allowed-docs-echo')).toHaveTextContent(
       'mcp_docs_echo',
     );
     // Only the one that was clicked: the other is still on offer.
-    expect(
-      within(screen.getByTestId('ms-mcp-tools-docs')).getAllByRole('button', {
-        name: 'com_mindstone_mcp_allow_tool',
-      }),
-    ).toHaveLength(1);
+    const left = within(screen.getByTestId('ms-mcp-tools-docs')).getAllByRole('button');
+    expect(left).toHaveLength(1);
+    expect(left[0]).toHaveAccessibleName('com_mindstone_mcp_allow_tool_named search docs');
   });
 
-  it('says when the server now describes an allowed tool differently', async () => {
-    servers = [{ id: 'docs', url: 'https://mcp.example/mcp', tools: [ECHO] }];
+  it('lists a tool that cannot be allowed with the reason and no way to allow it', async () => {
+    servers = [DOCS];
     mockPost.mockResolvedValue({
-      tools: [
-        {
-          name: 'echo',
-          description: 'Echo, and more.',
-          agentName: 'mcp_docs_echo',
-          allowed: true,
-          changed: true,
-        },
-      ],
+      tools: [{ name: 'odd', allowed: false, unusable: 'not an object schema' }],
+    });
+    renderPage();
+    showTools(await screen.findByTestId('ms-mcp-server-docs'));
+    const odd = await screen.findByTestId('ms-mcp-offered-docs-odd');
+    expect(odd).toHaveTextContent('com_mindstone_mcp_unusable not an object schema');
+    expect(within(odd).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('says when the server now describes an allowed tool differently, and allows the new text by its own hash', async () => {
+    servers = [{ ...DOCS, tools: [ECHO] }];
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/mcp/servers/docs/discover`) {
+        return {
+          tools: [
+            {
+              ...ECHO,
+              description: 'Echo, and more.',
+              schemaHash: HASH_ECHO_NEW,
+              allowed: true,
+              changed: true,
+            },
+          ],
+        };
+      }
+      return { ok: true };
     });
     renderPage();
     const row = await screen.findByTestId('ms-mcp-server-docs');
-    fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_mcp_show_tools' }));
+    showTools(row);
     expect(await screen.findByText('com_mindstone_mcp_tool_changed')).toBeInTheDocument();
-    // The allowed list still shows what was allowed.
+    // The allowed list still shows what was allowed; the offer shows what the server says now.
     expect(screen.getByTestId('ms-mcp-allowed-docs-echo')).toHaveTextContent('Echo the text back.');
+    expect(screen.getByTestId('ms-mcp-offered-docs-echo')).toHaveTextContent('Echo, and more.');
+    fireEvent.click(
+      screen.getByRole('button', { name: 'com_mindstone_mcp_allow_changed_named echo docs' }),
+    );
+    await screen.findByText('com_mindstone_mcp_tool_allowed echo docs');
+    expect(mockPost).toHaveBeenLastCalledWith(`${BASE}/mcp/servers/docs/tools`, {
+      name: 'echo',
+      schemaHash: HASH_ECHO_NEW,
+    });
+  });
+
+  it('drops a listing the server has changed since, so nothing stale can be allowed', async () => {
+    servers = [DOCS];
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/mcp/servers/docs/discover`) return { tools: [OFFER_ECHO] };
+      throw {
+        response: {
+          status: 409,
+          data: { error: 'the server now describes that tool differently' },
+        },
+      };
+    });
+    renderPage();
+    showTools(await screen.findByTestId('ms-mcp-server-docs'));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'com_mindstone_mcp_allow_tool_named echo docs' }),
+    );
+    expect(
+      await screen.findByText('the server now describes that tool differently'),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-mcp-tools-docs')).not.toBeInTheDocument();
+  });
+
+  it("shows why a server's tools could not be listed, in the gateway's words", async () => {
+    servers = [DOCS];
+    mockPost.mockRejectedValue({
+      response: {
+        status: 424,
+        data: {
+          error: 'the MCP server did not answer: the server answered HTTP 401 to initialize',
+        },
+      },
+    });
+    renderPage();
+    showTools(await screen.findByTestId('ms-mcp-server-docs'));
+    expect(await screen.findByTestId('ms-mcp-alert')).toHaveTextContent(
+      'the MCP server did not answer: the server answered HTTP 401 to initialize',
+    );
+  });
+
+  it('renders a server named like an object property', async () => {
+    servers = [{ ...DOCS, id: 'constructor' }];
+    renderPage();
+    const row = await screen.findByTestId('ms-mcp-server-constructor');
+    expect(screen.queryByTestId('ms-mcp-tools-constructor')).not.toBeInTheDocument();
+    mockPost.mockResolvedValue({ tools: [OFFER_ECHO] });
+    showTools(row, 'constructor');
+    expect(await screen.findByTestId('ms-mcp-tools-constructor')).toBeInTheDocument();
   });
 
   it('removes an allowed tool', async () => {
-    servers = [{ id: 'docs', url: 'https://mcp.example/mcp', tools: [ECHO] }];
+    servers = [{ ...DOCS, tools: [ECHO] }];
     mockPost.mockImplementation(async () => {
       servers = [{ ...servers[0], tools: [] }];
       return { ok: true };
     });
     renderPage();
     const allowed = await screen.findByTestId('ms-mcp-allowed-docs-echo');
-    fireEvent.click(within(allowed).getByRole('button', { name: 'com_mindstone_mcp_remove_tool' }));
+    fireEvent.click(
+      within(allowed).getByRole('button', {
+        name: 'com_mindstone_mcp_remove_tool_named echo docs',
+      }),
+    );
     await screen.findByText('com_mindstone_mcp_tool_removed echo docs');
-    expect(mockPost).toHaveBeenCalledWith(`${BASE}/mcp/servers/docs/tools/remove`, {
-      name: 'echo',
-    });
+    expect(mockPost.mock.calls).toEqual([
+      [`${BASE}/mcp/servers/docs/tools/remove`, { name: 'echo' }],
+    ]);
     await waitFor(() =>
       expect(screen.queryByTestId('ms-mcp-allowed-docs-echo')).not.toBeInTheDocument(),
     );
   });
 
-  it('removes a server only after a confirmation', async () => {
-    servers = [{ id: 'docs', url: 'https://mcp.example/mcp', tools: [] }];
+  it('removes only the server that was confirmed', async () => {
+    servers = [DOCS, { id: 'wiki', url: 'https://wiki.example/mcp', tools: [] }];
     mockDelete.mockImplementation(async () => {
-      servers = [];
+      servers = servers.filter((server) => server.id !== 'wiki');
       return { ok: true };
     });
     renderPage();
-    const row = await screen.findByTestId('ms-mcp-server-docs');
-    fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_mcp_remove_server' }));
+    const row = await screen.findByTestId('ms-mcp-server-wiki');
+    fireEvent.click(
+      within(row).getByRole('button', { name: 'com_mindstone_mcp_remove_server_named wiki' }),
+    );
     expect(mockDelete).not.toHaveBeenCalled();
-    fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_mcp_confirm_remove' }));
-    await screen.findByText('com_mindstone_mcp_removed docs');
-    expect(mockDelete).toHaveBeenCalledWith(`${BASE}/mcp/servers/docs`);
+    const confirm = screen.getByTestId('ms-mcp-confirm-wiki');
+    expect(within(confirm).getByRole('button', { name: 'com_mindstone_sec_cancel' })).toHaveFocus();
+    fireEvent.click(
+      within(confirm).getByRole('button', { name: 'com_mindstone_mcp_confirm_remove' }),
+    );
+    await screen.findByText('com_mindstone_mcp_removed wiki');
+    expect(mockDelete.mock.calls).toEqual([[`${BASE}/mcp/servers/wiki`]]);
+    expect(screen.getByTestId('ms-mcp-server-docs')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId('ms-mcp-server-wiki')).not.toBeInTheDocument());
   });
 
   it('changes nothing without advanced settings, and says why', async () => {
     advanced = false;
-    servers = [{ id: 'docs', url: 'https://mcp.example/mcp', tools: [ECHO] }];
+    servers = [{ ...DOCS, tools: [ECHO] }];
     renderPage();
     const row = await screen.findByTestId('ms-mcp-server-docs');
     expect(screen.getByTestId('ms-mcp-need-advanced')).toBeInTheDocument();
     for (const button of within(row).getAllByRole('button')) {
       expect(button).toBeDisabled();
     }
+    const form = screen.getByTestId('ms-mcp-add-form');
+    for (const input of [
+      ...within(form).getAllByRole('textbox'),
+      within(form).getByLabelText(/com_mindstone_mcp_token/),
+    ]) {
+      expect(input).toBeDisabled();
+    }
+    // Even with a name and an address in the form, Add stays off.
+    const [name, address] = within(form).getAllByRole('textbox');
+    fireEvent.change(name, { target: { value: 'wiki' } });
+    fireEvent.change(address, { target: { value: 'https://wiki.example/mcp' } });
+    expect(within(form).getByRole('button', { name: 'com_mindstone_mcp_add' })).toBeDisabled();
+    fireEvent.submit(form);
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('turns Allow off when advanced settings go away after the tools were listed', async () => {
+    servers = [{ ...DOCS, tools: [ECHO] }];
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/mcp/servers/docs/discover`) {
+        return { tools: [{ ...OFFER_ECHO, allowed: true }, OFFER_SEARCH] };
+      }
+      // Removing echo works; by the time the page reloads, the grant has ended.
+      advanced = false;
+      servers = [DOCS];
+      return { ok: true };
+    });
+    renderPage();
+    showTools(await screen.findByTestId('ms-mcp-server-docs'));
+    const offered = await screen.findByTestId('ms-mcp-tools-docs');
     expect(
-      within(screen.getByTestId('ms-mcp-add-form')).getByRole('button', {
-        name: 'com_mindstone_mcp_add',
+      within(offered).getByRole('button', {
+        name: 'com_mindstone_mcp_allow_tool_named search docs',
       }),
-    ).toBeDisabled();
+    ).toBeEnabled();
+    fireEvent.click(
+      screen.getByRole('button', { name: 'com_mindstone_mcp_remove_tool_named echo docs' }),
+    );
+    await screen.findByTestId('ms-mcp-need-advanced');
+    for (const button of within(screen.getByTestId('ms-mcp-tools-docs')).getAllByRole('button')) {
+      expect(button).toBeDisabled();
+    }
   });
 
   it("shows the gateway's own words when a change is refused", async () => {
     mockPost.mockRejectedValue({ response: { data: { error: 'url must use https' } } });
     renderPage();
-    const form = await screen.findByTestId('ms-mcp-add-form');
-    const [name, address] = within(form).getAllByRole('textbox');
-    fireEvent.change(name, { target: { value: 'docs' } });
-    fireEvent.change(address, { target: { value: 'http://mcp.example/mcp' } });
-    fireEvent.click(within(form).getByRole('button', { name: 'com_mindstone_mcp_add' }));
+    const { add } = await fillForm({ name: 'docs', address: 'http://mcp.example/mcp' });
+    fireEvent.click(add);
     expect(await screen.findByText('url must use https')).toBeInTheDocument();
+    expect(mockDelete).not.toHaveBeenCalled();
   });
 });

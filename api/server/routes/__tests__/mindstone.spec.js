@@ -275,7 +275,16 @@ describe('MindStone admin proxy', () => {
       ['post', 'mcp/servers/docs/tools/remove/x'],
       ['post', 'mcp/servers/docs/call'],
       ['delete', 'mcp/servers/docs/tools'],
+      ['delete', 'mcp/servers/docs/tools/remove'],
+      ['delete', 'mcp/servers/docs/discover'],
       ['delete', 'mcp'],
+      ['put', 'mcp'],
+      ['patch', 'mcp/servers/docs'],
+      ['post', `mcp/servers/${'a'.repeat(33)}`],
+      ['post', 'mcp/servers/-docs'],
+      ['post', 'mcp/servers/do.cs'],
+      ['post', 'mcp/servers/do_cs'],
+      ['post', 'mcp/servers/docs/'],
       // Enterprise endpoints: register, test and remove, exactly.
       ['post', 'providers/enterprise/azure-openai/x'],
       ['post', 'providers/enterprise/..%2F..%2Fv1'],
@@ -642,6 +651,20 @@ describe('MindStone admin proxy', () => {
     const response = await call('manage', { method: 'patch', path: 'config/memory' });
     expect(response.status).toBe(412);
     expect(response.body.error).toBe('the config changed');
+  });
+
+  it("passes on why an MCP server could not be asked: the gateway's 424 and its words", async () => {
+    fetchMock.mockImplementation(async () =>
+      gatewayAnswer(
+        424,
+        '{"ok":false,"error":"the MCP server did not answer: the server answered HTTP 401 to initialize"}',
+      ),
+    );
+    const response = await call('manage', { method: 'post', path: 'mcp/servers/docs/discover' });
+    expect(response.status).toBe(424);
+    expect(response.body.error).toBe(
+      'the MCP server did not answer: the server answered HTTP 401 to initialize',
+    );
   });
 
   it('never passes a gateway 5xx or a body that is not JSON to the browser', async () => {
