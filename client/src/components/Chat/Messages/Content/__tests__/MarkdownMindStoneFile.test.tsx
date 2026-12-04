@@ -1,11 +1,12 @@
+/* eslint-disable i18next/no-literal-string */
 import React from 'react';
 import { RecoilRoot } from 'recoil';
-import { fireEvent, render, waitFor } from '@testing-library/react';
 import ReactMarkdown from 'react-markdown';
 import { MemoryRouter } from 'react-router-dom';
-import { a as MarkdownAnchor } from '../MarkdownComponents';
+import { fireEvent, render, waitFor } from '@testing-library/react';
 import { getRemarkPlugins, getRehypePlugins, getMarkdownComponents } from '../markdownConfig';
 import { ArtifactProvider, CodeBlockProvider } from '~/Providers';
+import { a as MarkdownAnchor } from '../MarkdownComponents';
 
 const mockGetResponse = jest.fn();
 const mockTriggerDownload = jest.fn();

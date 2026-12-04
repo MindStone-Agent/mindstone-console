@@ -887,15 +887,13 @@ describe('MindStone file downloads (MindStone-Agent #219)', () => {
   });
 
   beforeEach(() => {
-    fetchMock = jest
-      .spyOn(global, 'fetch')
-      .mockImplementation(async () =>
-        fileAnswer(200, ['PK', 'DECK-BYTES'], {
-          'content-type': PPTX,
-          'content-disposition': DISPOSITION,
-          'content-length': '12',
-        }),
-      );
+    fetchMock = jest.spyOn(global, 'fetch').mockImplementation(async () =>
+      fileAnswer(200, ['PK', 'DECK-BYTES'], {
+        'content-type': PPTX,
+        'content-disposition': DISPOSITION,
+        'content-length': '12',
+      }),
+    );
   });
 
   afterEach(() => {

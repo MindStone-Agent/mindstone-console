@@ -41,7 +41,10 @@ const MINDSTONE_FILE_LINK = /^\/api\/mindstone\/files\/([0-9a-f]{32})(?:\/([^/?#
 
 function mindstoneFileName(encoded: string | undefined): string {
   try {
-    const name = decodeURIComponent(encoded ?? '').replace(/[\\/\u0000-\u001f\u007f]/g, '_');
+    // A slash, backslash or control character (U+0000 to U+001F, U+007F) becomes "_".
+    const name = Array.from(decodeURIComponent(encoded ?? ''), (c) =>
+      c === '/' || c === '\\' || c < ' ' || c === '\u007f' ? '_' : c,
+    ).join('');
     return name || 'file';
   } catch {
     return 'file';
