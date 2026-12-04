@@ -19,6 +19,7 @@ import {
   useListAgentsQuery,
   useGetStartupConfig,
 } from '~/data-provider';
+import { withMindStoneMenuModels } from '~/hooks/Endpoint/useMindStoneModelNames';
 import useAssistantListMap from '~/hooks/Assistants/useAssistantListMap';
 import { useAgentsMapContext } from '~/Providers/AgentsMapContext';
 import { mapEndpoints, getPresetTitle } from '~/utils';
@@ -67,7 +68,9 @@ export default function useMentions({
 
   const agentsMap = useAgentsMapContext();
   const { data: presets, isLoading: isLoadingPresets } = useGetPresetsQuery();
-  const { data: modelsConfig, isLoading: isLoadingModels } = useGetModelsQuery();
+  const { data: fetchedModels, isLoading: isLoadingModels } = useGetModelsQuery();
+  // The mention list offers what the model menu offers: MindStone's agents, not the provider ids they run on (#63).
+  const modelsConfig = useMemo(() => withMindStoneMenuModels(fetchedModels), [fetchedModels]);
   const { data: startupConfig, isLoading: isLoadingStartup } = useGetStartupConfig();
   const { data: endpointsConfig, isLoading: isLoadingEndpoints } = useGetEndpointsQuery();
   const { data: endpoints = [] } = useGetEndpointsQuery({

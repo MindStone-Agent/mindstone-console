@@ -16,6 +16,15 @@ export function mindStoneMenuModels(models: string[]): string[] {
   return agents.length > 0 ? agents : models;
 }
 
+/** Every endpoint's model list as fetched, with MindStone's cut to what its menu lists. */
+export function withMindStoneMenuModels<T extends Record<string, string[]> | undefined>(
+  config: T,
+): T {
+  const listed = config?.[MINDSTONE_ENDPOINT];
+  if (!config || !Array.isArray(listed)) return config;
+  return { ...config, [MINDSTONE_ENDPOINT]: mindStoneMenuModels(listed) };
+}
+
 /**
  * Display names for MindStone's models (#53): each agent is listed as
  * mindstone/<agentId>, and the model menu shows the agent's name instead.

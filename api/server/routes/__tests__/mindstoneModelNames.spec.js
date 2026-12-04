@@ -169,6 +169,36 @@ describe('MindStone model names (#53)', () => {
     });
   });
 
+  it('still tells agents apart when an added id meets another name, for odd names, and for a long id', async () => {
+    const longId = 'x'.repeat(90);
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        system: {
+          agents: [
+            { agentId: 'b', name: 'A' },
+            { agentId: 'c', name: 'A' },
+            { agentId: 'd', name: 'A (b)' },
+            { agentId: 'e', name: 'constructor' },
+            { agentId: 'f', name: 'constructor' },
+            { agentId: longId, name: 'Long' },
+            { agentId: 'g', name: 'Long' },
+          ],
+        },
+      }),
+    }));
+    const { names } = (await request(app({ id: 'u1' })).get('/api/mindstone-model-names')).body;
+    const shown = Object.values(names);
+    expect(new Set(shown).size).toBe(shown.length);
+    expect(names['mindstone/e']).toBe('constructor (e)');
+    expect(names['mindstone/c']).toBe('A (c)');
+    for (const name of shown) {
+      expect(name.length).toBeLessThanOrEqual(80);
+      expect(name.trim().length).toBeGreaterThan(0);
+    }
+    expect(names['mindstone/g']).toBe('Long (g)');
+  });
+
   it('asks the gateway at most once a minute', async () => {
     await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
     await request(app({ id: 'u2' })).get('/api/mindstone-model-names');

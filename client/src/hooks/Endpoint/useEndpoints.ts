@@ -21,7 +21,7 @@ import type { ProviderIconResolution } from './useProviderIcon';
 import type { Endpoint } from '~/common';
 import useMindStoneModelNames, {
   MINDSTONE_ENDPOINT,
-  mindStoneMenuModels,
+  withMindStoneMenuModels,
 } from './useMindStoneModelNames';
 import { resolveProviderIcon } from './useProviderIcon';
 import { useGetEndpointsQuery } from '~/data-provider';
@@ -209,8 +209,8 @@ export const useEndpoints = ({
       ) {
         // A custom endpoint's value is its configured name, not an EModelEndpoint member.
         const isMindStone = (ep as string) === MINDSTONE_ENDPOINT;
-        const listed = modelsQuery.data?.[ep] ?? [];
-        result.models = (isMindStone ? mindStoneMenuModels(listed) : listed).map((model) => ({
+        const listed = withMindStoneMenuModels(modelsQuery.data)?.[ep] ?? [];
+        result.models = listed.map((model) => ({
           name: model,
           isGlobal: false,
         }));

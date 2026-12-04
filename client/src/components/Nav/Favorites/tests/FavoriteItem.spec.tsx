@@ -190,9 +190,8 @@ describe('a MindStone agent as a favourite (#56)', () => {
   afterEach(() => mockUseMindStoneModelNames.mockReset());
 
   it("shows the agent's name, as the model menu does, and asks for names only for MindStone", () => {
-    mockUseMindStoneModelNames.mockImplementation((enabled) =>
-      enabled ? { 'mindstone/default': 'Juniper' } : undefined,
-    );
+    // As the real hook does: the names it already has come back whether or not it may ask again.
+    mockUseMindStoneModelNames.mockImplementation(() => ({ 'mindstone/default': 'Juniper' }));
     const { unmount } = render(
       <FavoriteItem
         type="model"
