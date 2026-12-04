@@ -38,6 +38,14 @@ const ALLOWED = [
   { method: 'POST', path: /^providers\/[a-z0-9][a-z0-9-]{0,59}\/test$/ },
   { method: 'DELETE', path: /^providers\/enterprise-[a-z]{1,20}$/ },
   { method: 'POST', path: /^permissions\/advanced$/ },
+  // MCP servers and the tools allowed on each: list, add or change, discover, allow, remove.
+  { method: 'GET', path: /^mcp$/ },
+  { method: 'POST', path: /^mcp\/servers\/[a-z0-9][a-z0-9-]{0,31}$/ },
+  { method: 'DELETE', path: /^mcp\/servers\/[a-z0-9][a-z0-9-]{0,31}$/ },
+  {
+    method: 'POST',
+    path: /^mcp\/servers\/[a-z0-9][a-z0-9-]{0,31}\/(discover|tools|tools\/remove)$/,
+  },
   { method: 'POST', path: /^restart$/ },
   { method: 'GET', path: /^doctor$/ },
   { method: 'GET', path: /^logs$/ },

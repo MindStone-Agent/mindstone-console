@@ -17,6 +17,7 @@ import MindStonePersonasView from '~/components/MindStone/PersonasView';
 import MindStoneSecretsView from '~/components/MindStone/SecretsView';
 import MindStoneSkillsView from '~/components/MindStone/SkillsView';
 import MindStoneMemoryView from '~/components/MindStone/MemoryView';
+import MindStoneMcpView from '~/components/MindStone/McpView';
 import { OAuthSuccess, OAuthError } from '~/components/OAuth';
 import { AuthContextProvider } from '~/hooks/AuthContext';
 import MindStoneAdminRoute from './MindStoneAdminRoute';
@@ -207,6 +208,15 @@ export const router = createBrowserRouter(
               element: (
                 <MindStoneAdminRoute>
                   <MindStoneProvidersView />
+                </MindStoneAdminRoute>
+              ),
+            },
+            {
+              /** MCP servers and the tools allowed on each. The server route enforces admin. */
+              path: 'mindstone/mcp',
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneMcpView />
                 </MindStoneAdminRoute>
               ),
             },

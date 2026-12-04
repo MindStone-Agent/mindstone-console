@@ -6,7 +6,7 @@
 import { memo } from 'react';
 import { useMediaQuery } from '@librechat/client';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Brain, CheckSquare, Drama, Server, Settings, Wrench } from 'lucide-react';
+import { Brain, CheckSquare, Drama, Plug, Server, Settings, Wrench } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { TranslationKeys } from '~/hooks';
 import useSidebarToggle from '~/hooks/Nav/useSidebarToggle';
@@ -19,6 +19,7 @@ export const MINDSTONE_PAGES: { to: string; label: TranslationKeys; icon: Lucide
   { to: '/mindstone/memory', label: 'com_mindstone_mem_title', icon: Brain },
   { to: '/mindstone/approvals', label: 'com_mindstone_appr_title', icon: CheckSquare },
   { to: '/mindstone/providers', label: 'com_mindstone_prov_title', icon: Server },
+  { to: '/mindstone/mcp', label: 'com_mindstone_mcp_title', icon: Plug },
   { to: '/mindstone', label: 'com_mindstone_settings_title', icon: Settings },
 ];
 
