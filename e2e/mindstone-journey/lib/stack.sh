@@ -245,7 +245,7 @@ stack_install_steps() {
   fi
   printf 'COMPOSE_PROJECT_NAME=%s\nMINDSTONE_REF=%s\nCONSOLE_REF=%s\nCONSOLE_PORT=%s\nMINDSTONE_GATEWAY_PORT=%s\nUID=%s\nGID=%s\n' \
     "${PROJECT}" "${STACK_MSA_INSTALL_REF}" "${STACK_CONSOLE_INSTALL_REF}" "${CONSOLE_PORT}" "${GW_PORT}" "$(id -u)" "$(id -g)" >"${pre}/.env"
-  : >"${pre}/gateway.env"; : >"${pre}/console.env"; : >"${pre}/librechat.yaml"
+  : >"${pre}/gateway.env"; : >"${pre}/console.env"; : >"${pre}/search.env"; : >"${pre}/librechat.yaml"
   if ! stack_guard "${pre}" "${LOG_DIR}/compose-guard.log"; then
     record S1 FAIL "Stack A1: the stack's compose project isn't safe to run and tear down" "${LOG_DIR}/compose-guard.log" \
       "$(grep -v '^compose-guard' "${LOG_DIR}/compose-guard.log" | head -3 | tr '\n' ' ')"
@@ -396,7 +396,7 @@ YAML
   problems=()
   count=$(grep -cE '^(CREDS_KEY|CREDS_IV|JWT_SECRET|JWT_REFRESH_SECRET|MINDSTONE_GATEWAY_TOKEN|MINDSTONE_ADMIN_TOKEN)=.+' "${STACK_DIR}/console.env" || true)
   [[ "${count}" == 6 ]] || problems+=("console.env's grep count is ${count}, want 6")
-  for f in gateway.env console.env; do
+  for f in gateway.env console.env search.env; do
     [[ "$(stack_mode_of "${STACK_DIR}/${f}")" == "-rw-------" ]] || problems+=("${f} is $(stack_mode_of "${STACK_DIR}/${f}"), want -rw-------")
   done
   stack_secret_to_file "${STACK_DIR}/gateway.env" MINDSTONE_AGENT_GATEWAY_TOKEN "${GW_TOKEN_FILE}" || problems+=("no gateway token in gateway.env")
@@ -415,7 +415,7 @@ YAML
   onboarded=$(node -e 'try{const s=require(process.argv[1]);process.stdout.write(String(s.onboarded))}catch{process.stdout.write("unknown")}' "${SCRATCH}/admin-status.json" 2>/dev/null)
   echo "gateway_onboarded_before_console=${onboarded}" >>"${EVIDENCE}/run.env"
   if [[ ${#problems[@]} -eq 0 ]]; then
-    record S5 PASS "Stack A2: console.env has the 6 secrets, gateway.env and console.env are -rw-------; \`docker compose restart gateway\` (A5); /v1/models 200 with the token, 401 without" \
+    record S5 PASS "Stack A2: console.env has the 6 secrets, gateway.env, console.env and search.env are -rw-------; \`docker compose restart gateway\` (A5); /v1/models 200 with the token, 401 without" \
       "${LOG_DIR}/gateway-restart.log" "admin /status ${admin_status}, onboarded=${onboarded}"
   else
     stack_compose logs --no-color --tail 80 gateway >"${LOG_DIR}/gateway.tail.log" 2>&1
