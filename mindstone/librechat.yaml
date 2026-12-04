@@ -56,4 +56,9 @@ endpoints:
         # tell an edited first message (a request with no history) from a client that sends only
         # its newest message (MindStone-Agent #248).
         x-mindstone-history: 'full'
+        # The new message's parent: LibreChat's no-parent id for a conversation's first message. The
+        # gateway takes the old turns back for an edited first message only when it is that id, so a
+        # long conversation trimmed to its newest message (a large paste late in a chat) keeps its
+        # session (MindStone-Agent #252).
+        x-mindstone-parent-message-id: '{{LIBRECHAT_BODY_PARENTMESSAGEID}}'
       forcePrompt: false
