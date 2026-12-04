@@ -136,6 +136,23 @@ describe('MCP runtime request body', () => {
     ).toEqual(expect.objectContaining({ parentMessageId: '00000000-0000-0000-0000-000000000000' }));
   });
 
+  it("keeps the client's parent for the user message only when one was sent", () => {
+    const base = {
+      messageId: 'response-1',
+      conversationId: 'conversation-1',
+      parentMessageId: 'user-1',
+    };
+    expect(
+      createMCPRuntimeRequestBody({
+        ...base,
+        userParentMessageId: '00000000-0000-0000-0000-000000000000',
+      }),
+    ).toEqual({ ...base, userParentMessageId: '00000000-0000-0000-0000-000000000000' });
+    expect(createMCPRuntimeRequestBody({ ...base, userParentMessageId: null })).toEqual(base);
+    expect(createMCPRuntimeRequestBody({ ...base, userParentMessageId: '' })).toEqual(base);
+    expect(createMCPRuntimeRequestBody(base)).toEqual(base);
+  });
+
   it('leaves the parent absent when the protocol cannot supply that identity', () => {
     const requestBody = createMCPRuntimeRequestBody({
       messageId: 'response-1',

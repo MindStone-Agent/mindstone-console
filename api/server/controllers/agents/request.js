@@ -1513,6 +1513,9 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
     }),
     parentMessageId:
       editedContent != null ? preallocatedResponseMessageId : preallocatedUserMessageId,
+    /** The client's parent for the user message (NO_PARENT on a first message). The MindStone
+     * gateway reads it to tell an edited first message from a trimmed conversation. */
+    userParentMessageId: parentMessageId,
   });
 
   let client = null;
@@ -1947,6 +1950,7 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
       ...(Object.prototype.hasOwnProperty.call(mcpRequestBody, 'parentMessageId') && {
         parentMessageId: mcpRequestBody.parentMessageId,
       }),
+      userParentMessageId: mcpRequestBody.userParentMessageId,
     });
     if (JSON.stringify(normalizedMCPRequestBody) !== JSON.stringify(mcpRequestBody)) {
       await GenerationJobManager.updateMetadata(
