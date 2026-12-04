@@ -52,4 +52,8 @@ endpoints:
         x-mindstone-user-id: '{{LIBRECHAT_USER_ID}}'
         x-mindstone-user-role: '{{LIBRECHAT_USER_ROLE}}'
         x-mindstone-conversation-id: '{{LIBRECHAT_BODY_CONVERSATIONID}}'
+        # The parent of the message being sent. The first message of a conversation has none (the
+        # all-zero id), which is how the gateway tells an edited first message from a client that
+        # sends only its newest message (MindStone-Agent #248).
+        x-mindstone-parent-message-id: '{{LIBRECHAT_BODY_PARENTMESSAGEID}}'
       forcePrompt: false
