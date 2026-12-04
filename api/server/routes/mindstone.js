@@ -137,6 +137,119 @@ function requireForMethod(req, res, next) {
 }
 
 // Express 5 path syntax: a named wildcard, whose value is an array of segments.
+/**
+ * Files the agent hands the user (MindStone-Agent #219): GET /api/mindstone/files/<id>/<name>, the link
+ * the gateway writes into a reply. Signed-in admins only for now (access:admin and read:configs, as for
+ * reading the gateway config). The bytes come from the gateway's GET /admin/files/<id> and go to the
+ * browser as a download, never shown inline: the type only from the allow-list below, always an
+ * attachment, nosniff, a sandbox CSP, no caching. The name in the path is decoration; the id decides.
+ */
+const FILE_ID = /^[0-9a-f]{32}$/;
+const FILE_TYPES = new Set([
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/pdf',
+  'image/png',
+  'image/jpeg',
+  'text/csv',
+  'text/plain',
+  'text/markdown',
+  'application/zip',
+  'application/octet-stream',
+]);
+/** The gateway's own Content-Disposition, only in the exact shape it writes. */
+const FILE_DISPOSITION =
+  /^attachment; filename="[\x20-\x21\x23-\x5b\x5d-\x7e]{1,200}"; filename\*=UTF-8''[A-Za-z0-9%._~-]{1,1200}$/;
+const FILE_TIMEOUT_MS = 120_000;
+
+router.get(['/files/:id', '/files/:id/:name'], requireRead, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const id = req.params.id;
+  if (!FILE_ID.test(id)) {
+    return res.status(404).json({ ok: false, error: 'no such file, or it has expired' });
+  }
+  const base = gatewayBase();
+  const token = process.env.MINDSTONE_GATEWAY_TOKEN;
+  const adminToken = process.env.MINDSTONE_ADMIN_TOKEN;
+  if (!base || !token || !adminToken) {
+    return res.status(503).json({
+      ok: false,
+      error:
+        'MINDSTONE_GATEWAY_URL, MINDSTONE_GATEWAY_TOKEN and MINDSTONE_ADMIN_TOKEN must be set on the Console server',
+    });
+  }
+  const userId = req.user?.id ?? req.user?._id;
+  if (!userId) {
+    return res.status(401).json({ ok: false, error: 'no signed-in user' });
+  }
+  const browserGone = new AbortController();
+  res.on('close', () => {
+    if (!res.writableFinished) {
+      browserGone.abort();
+    }
+  });
+  let response;
+  try {
+    response = await fetch(`${base}/admin/files/${id}`, {
+      method: 'GET',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'x-mindstone-admin-token': adminToken,
+        'x-mindstone-user-id': String(userId),
+        'x-mindstone-user-role': 'admin',
+      },
+      redirect: 'error',
+      signal: AbortSignal.any([AbortSignal.timeout(FILE_TIMEOUT_MS), browserGone.signal]),
+    });
+  } catch (error) {
+    logger.error('[mindstone] file download from the gateway failed', error);
+    if (browserGone.signal.aborted) {
+      return;
+    }
+    return res.status(502).json({ ok: false, error: "the MindStone gateway didn't answer" });
+  }
+  if (response.status === 404) {
+    await response.body?.cancel?.().catch(() => undefined);
+    return res.status(404).json({ ok: false, error: 'no such file, or it has expired' });
+  }
+  if (response.status !== 200 || !response.body) {
+    await response.body?.cancel?.().catch(() => undefined);
+    logger.error(`[mindstone] the gateway answered ${response.status} to a file download`);
+    return res
+      .status(502)
+      .json({ ok: false, error: "the MindStone gateway couldn't serve the file" });
+  }
+  const type = response.headers.get('content-type') ?? '';
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const length = response.headers.get('content-length') ?? '';
+  res.status(200);
+  res.set('Content-Type', FILE_TYPES.has(type) ? type : 'application/octet-stream');
+  res.set('Content-Disposition', FILE_DISPOSITION.test(disposition) ? disposition : 'attachment');
+  if (/^\d{1,12}$/.test(length)) {
+    res.set('Content-Length', length);
+  }
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Security-Policy', "sandbox; default-src 'none'");
+  try {
+    for await (const chunk of response.body) {
+      if (!res.write(chunk)) {
+        await new Promise((resolve) => {
+          res.once('drain', resolve);
+          res.once('close', resolve);
+        });
+      }
+      if (browserGone.signal.aborted) {
+        break;
+      }
+    }
+    res.end();
+  } catch (error) {
+    logger.error('[mindstone] file download was cut off', error);
+    res.destroy();
+  }
+});
+
 router.all('/admin/*path', requireForMethod, async (req, res) => {
   // Nothing here may be cached: the config is masked, but it is still the config.
   res.set('Cache-Control', 'no-store');

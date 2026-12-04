@@ -832,3 +832,164 @@ describe('MindStone admin proxy', () => {
     });
   });
 });
+
+describe('MindStone file downloads (MindStone-Agent #219)', () => {
+  let app;
+  let fetchMock;
+  const savedEnv = {};
+  const ENV = {
+    MINDSTONE_GATEWAY_URL: 'http://gateway.test:19790/v1',
+    MINDSTONE_GATEWAY_TOKEN: 'service-token-synthetic',
+    MINDSTONE_ADMIN_TOKEN: 'admin-token-synthetic',
+  };
+  const ID = 'a'.repeat(32);
+  const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  const DISPOSITION = 'attachment; filename="deck.pptx"; filename*=UTF-8\'\'deck.pptx';
+
+  function fileAnswer(status, chunks = [], headers = {}) {
+    return {
+      status,
+      headers: { get: (name) => headers[name.toLowerCase()] ?? null },
+      body:
+        status === 200 || chunks.length
+          ? (async function* () {
+              for (const c of chunks) yield Buffer.from(c);
+            })()
+          : null,
+    };
+  }
+
+  beforeAll(() => {
+    for (const [key, value] of Object.entries(ENV)) {
+      savedEnv[key] = process.env[key];
+      process.env[key] = value;
+    }
+    const router = require('../mindstone');
+    app = express();
+    app.use((req, _res, next) => {
+      const caller = req.get('x-test-caller');
+      if (caller && CALLERS[caller]) {
+        req.user = CALLERS[caller];
+      }
+      next();
+    });
+    app.use('/api/mindstone', router);
+  });
+
+  afterAll(() => {
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  });
+
+  beforeEach(() => {
+    fetchMock = jest
+      .spyOn(global, 'fetch')
+      .mockImplementation(async () =>
+        fileAnswer(200, ['PK', 'DECK-BYTES'], {
+          'content-type': PPTX,
+          'content-disposition': DISPOSITION,
+          'content-length': '12',
+        }),
+      );
+  });
+
+  afterEach(() => {
+    fetchMock.mockRestore();
+  });
+
+  const download = (caller, path = `${ID}/deck.pptx`) => {
+    const req = request(app)
+      .get(`/api/mindstone/files/${path}`)
+      .buffer(true)
+      .parse((res, cb) => {
+        const chunks = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      });
+    return caller === 'none' ? req : req.set('x-test-caller', caller);
+  };
+
+  it('is for signed-in admins who may read the config, and nobody else', async () => {
+    expect((await download('none')).status).toBe(401);
+    expect((await download('noAdminAccess')).status).toBe(403);
+    expect((await download('adminOnly')).status).toBe(403);
+    expect((await download('tenant')).status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((await download('readOnly')).status).toBe(200);
+  });
+
+  it('asks the gateway for the id with its own credentials, never the browser headers', async () => {
+    await download('readOnly')
+      .set('x-mindstone-admin-token', 'forged')
+      .set('authorization', 'Bearer forged');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`http://gateway.test:19790/admin/files/${ID}`);
+    expect(init.redirect).toBe('error');
+    expect(init.headers).toEqual({
+      authorization: 'Bearer service-token-synthetic',
+      'x-mindstone-admin-token': 'admin-token-synthetic',
+      'x-mindstone-user-id': 'u-read',
+      'x-mindstone-user-role': 'admin',
+    });
+  });
+
+  it('streams the bytes as a download: allow-list type, attachment, nosniff, sandbox CSP, no caching', async () => {
+    const res = await download('readOnly');
+    expect(res.status).toBe(200);
+    expect(res.body.toString()).toBe('PKDECK-BYTES');
+    expect(res.headers['content-type']).toBe(PPTX);
+    expect(res.headers['content-disposition']).toBe(DISPOSITION);
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['content-security-policy']).toBe("sandbox; default-src 'none'");
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('works without the name in the path; the id decides', async () => {
+    expect((await download('readOnly', ID)).status).toBe(200);
+    expect(fetchMock.mock.calls[0][0]).toBe(`http://gateway.test:19790/admin/files/${ID}`);
+  });
+
+  it('never passes on a type outside the allow-list, or a disposition in another shape', async () => {
+    fetchMock.mockImplementation(async () =>
+      fileAnswer(200, ['<script>'], {
+        'content-type': 'text/html',
+        'content-disposition': 'inline; filename="x.html"',
+      }),
+    );
+    const res = await download('readOnly');
+    expect(res.headers['content-type']).toBe('application/octet-stream');
+    expect(res.headers['content-disposition']).toBe('attachment');
+  });
+
+  it('refuses a malformed id without asking the gateway', async () => {
+    for (const bad of [
+      '..%2F..%2Fadmin%2Fconfig',
+      'A'.repeat(32),
+      'a'.repeat(31),
+      'a'.repeat(33),
+    ]) {
+      expect((await download('readOnly', bad)).status).toBe(404);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("passes the gateway's 404 on, and turns anything else that isn't the file into a 502", async () => {
+    fetchMock.mockImplementation(async () => fileAnswer(404));
+    expect((await download('readOnly')).status).toBe(404);
+    fetchMock.mockImplementation(async () => fileAnswer(401));
+    expect((await download('readOnly')).status).toBe(502);
+    fetchMock.mockImplementation(async () => fileAnswer(500));
+    expect((await download('readOnly')).status).toBe(502);
+    fetchMock.mockImplementation(async () => {
+      throw new Error('connect ECONNREFUSED with Bearer service-token-synthetic');
+    });
+    const res = await download('readOnly');
+    expect(res.status).toBe(502);
+    expect(res.body.toString()).not.toContain('service-token-synthetic');
+  });
+});
