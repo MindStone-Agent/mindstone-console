@@ -18,7 +18,17 @@ endpoints:
       models:
         default: ['mindstone/default']
         fetch: true
-      titleConvo: false
+      # Conversation titles (MindStone-Agent #205): the gateway answers this model
+      # with one short title and stores nothing. It needs a gateway that has #205:
+      # an older one would run the title request as a chat. The method is set to
+      # completion because the other methods send tools, which the gateway doesn't take.
+      titleConvo: true
+      titleModel: 'mindstone/title'
+      titleMethod: 'completion'
+      # The title is asked for after the reply has finished, not alongside it. A
+      # local model that runs one request at a time would otherwise queue the title
+      # behind the reply and pass the gateway's 12 s limit, leaving "New Chat".
+      titleTiming: 'final'
       modelDisplayLabel: 'MindStone'
       headers:
         x-mindstone-user-id: '{{LIBRECHAT_USER_ID}}'
