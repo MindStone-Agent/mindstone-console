@@ -10,6 +10,24 @@ interface:
   presets: false
   agents: false
   memories: false
+  # The chat goes to the MindStone gateway, which runs its own tools, skills and
+  # memory. These upstream tools only work on the agents endpoint, which is off,
+  # so they are hidden rather than left as buttons that fail:
+  # Run Code (no code sandbox), Web Search (asks each user for search API keys),
+  # File Search (needs the RAG API, which the stack doesn't run).
+  runCode: false
+  webSearch: false
+  fileSearch: false
+  # MCP servers and skills are configured on the gateway (MindStone pages), not
+  # in these upstream panels, which never reach the MindStone agent.
+  mcpServers:
+    use: false
+    create: false
+  skills:
+    use: false
+    create: false
+  # Settings > About would show upstream build fields, all empty in this image.
+  buildInfo: false
 endpoints:
   custom:
     - name: 'MindStone'
