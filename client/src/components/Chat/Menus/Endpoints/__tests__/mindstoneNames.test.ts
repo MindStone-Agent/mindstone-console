@@ -6,6 +6,8 @@
 import type { useLocalize } from '~/hooks';
 import type { Endpoint } from '~/common';
 import {
+  mentionModelLabel,
+  mentionOptionModel,
   mindStoneMenuModels,
   withMindStoneMenuModels,
 } from '~/hooks/Endpoint/useMindStoneModelNames';
@@ -86,5 +88,46 @@ describe('the models the menu lists for MindStone (#63)', () => {
     });
     expect(withMindStoneMenuModels(undefined)).toBeUndefined();
     expect(withMindStoneMenuModels({ openAI: ['gpt-x'] })).toEqual({ openAI: ['gpt-x'] });
+  });
+});
+
+describe('a model in the "@" mention list', () => {
+  const names = { 'mindstone/default': 'Juniper' };
+
+  it("reads as the agent's name for MindStone and still selects its id", () => {
+    expect(mentionModelLabel('MindStone', 'mindstone/default', names)).toEqual({
+      label: 'Juniper',
+      model: 'mindstone/default',
+    });
+  });
+
+  it('reads as its id when there is no name, and for any other endpoint', () => {
+    expect(mentionModelLabel('MindStone', 'mindstone/other', names)).toEqual({
+      label: 'mindstone/other',
+      model: 'mindstone/other',
+    });
+    expect(mentionModelLabel('MindStone', 'mindstone/default', undefined).label).toBe(
+      'mindstone/default',
+    );
+    expect(mentionModelLabel('openAI', 'mindstone/default', names)).toEqual({
+      label: 'mindstone/default',
+      model: 'mindstone/default',
+    });
+  });
+});
+
+describe('what a mention row selects', () => {
+  it('is the model id, never the display name', () => {
+    const row = {
+      value: 'MindStone',
+      type: 'model',
+      ...mentionModelLabel('MindStone', 'mindstone/default', { 'mindstone/default': 'Juniper' }),
+    };
+    expect(row.label).toBe('Juniper');
+    expect(mentionOptionModel(row)).toBe('mindstone/default');
+  });
+
+  it('is the label for a row that carries no id of its own', () => {
+    expect(mentionOptionModel({ label: 'gpt-x' })).toBe('gpt-x');
   });
 });

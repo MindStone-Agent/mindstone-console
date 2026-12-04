@@ -26,6 +26,25 @@ export function withMindStoneMenuModels<T extends Record<string, string[]> | und
 }
 
 /**
+ * How a model reads in the "@" mention list and what it selects: a MindStone
+ * agent by its name, as in the model menu, and still by its id underneath.
+ * Any other model reads as its id.
+ */
+export function mentionModelLabel(
+  endpoint: string | undefined,
+  model: string,
+  names: Record<string, string> | undefined,
+): { label: string; model: string } {
+  const name = endpoint === MINDSTONE_ENDPOINT ? names?.[model] : undefined;
+  return { label: name ?? model, model };
+}
+
+/** The model id a mention row selects: its own id when it is shown by a display name, else its label. */
+export function mentionOptionModel(option: { label?: string; model?: string }): string | undefined {
+  return option.model ?? option.label;
+}
+
+/**
  * Display names for MindStone's models (#53): each agent is listed as
  * mindstone/<agentId>, and the model menu shows the agent's name instead.
  * Any signed-in user may read them; a failure just leaves the ids.

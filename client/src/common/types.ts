@@ -571,6 +571,8 @@ export type MentionOption = OptionWithIcon & {
   type: string;
   value: string;
   description?: string;
+  /** For a model row whose label is a display name: the model id it selects. Without it, the label is the id. */
+  model?: string;
 };
 export type PromptOption = MentionOption & {
   id: string;
