@@ -174,7 +174,7 @@ Sign in as the admin for these: the agent uses documents, tools and delegation o
 
 ## Known issues
 
-- Interrupt-and-send on a chat's first message while the model is still starting may leave the message queued; press **Send now** on the queued message.
+- Interrupt-and-send on a chat's first message while the model is still starting may leave the message queued. If Send now isn't available, reload the page and send it again.
 
 ## Built on LibreChat
 
