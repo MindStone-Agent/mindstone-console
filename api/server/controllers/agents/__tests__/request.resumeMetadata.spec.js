@@ -6021,7 +6021,15 @@ describe('ResumableAgentController resume metadata', () => {
         });
       };
 
-      const runFollowUpTurn = async ({ conversationId, userId = 'user-123', addTitle }) => {
+      /** A Regenerate of the first reply by default; `body` turns it into a
+       *  follow-up, `reqFlags` into a background (trigger) turn. */
+      const runFollowUpTurn = async ({
+        conversationId,
+        userId = 'user-123',
+        addTitle = jest.fn(async () => {}),
+        body = {},
+        reqFlags = {},
+      }) => {
         let signalFinished;
         const finished = new Promise((resolve) => {
           signalFinished = resolve;
@@ -6034,18 +6042,18 @@ describe('ResumableAgentController resume metadata', () => {
           sendMessage: jest.fn(async (_text, options) => {
             options.onStart(
               {
-                messageId: 'user-msg',
-                parentMessageId: Constants.NO_PARENT,
+                messageId: body.messageId ?? 'user-msg',
+                parentMessageId: body.parentMessageId ?? Constants.NO_PARENT,
                 conversationId,
-                text: 'First message',
+                text: body.text ?? 'First message',
               },
               'response-msg-2',
             );
             return {
               messageId: 'response-msg-2',
-              parentMessageId: 'user-msg',
+              parentMessageId: body.messageId ?? 'user-msg',
               conversationId,
-              content: [{ type: 'text', text: 'Regenerated answer' }],
+              content: [{ type: 'text', text: 'Another answer' }],
               databasePromise: Promise.resolve({ conversation: { conversationId } }),
             };
           }),
@@ -6060,8 +6068,10 @@ describe('ResumableAgentController resume metadata', () => {
             isRegenerate: true,
             conversationId,
             endpointOption: { endpoint: 'agents', modelOptions: { model: 'gpt-4.1' } },
+            ...body,
           },
           config: {},
+          ...reqFlags,
         };
         await AgentController(
           req,
@@ -6074,6 +6084,115 @@ describe('ResumableAgentController resume metadata', () => {
         await nextTick();
         await nextTick();
       };
+
+      const followUpBody = {
+        text: 'A different second question',
+        messageId: 'user-msg-2',
+        parentMessageId: 'response-msg',
+        overrideParentMessageId: undefined,
+        isRegenerate: undefined,
+      };
+
+      /** Issue #94 review S1: only a first turn asks for a title, so a cancelled
+       *  title must be requested again by the turn that cancelled it. */
+      it.each([
+        ['a Regenerate', {}],
+        ['a quick follow-up', followUpBody],
+      ])(
+        'requests the cancelled title once in %s, from the first user message',
+        async (_label, body) => {
+          resolveTitleTiming.mockReturnValueOnce('final');
+          const { addTitle, state } = createHangingTitle();
+          await runFirstTurn({ addTitle });
+          const firstConversationId = mockGenerationJobManager.createJob.mock.calls[0][0];
+
+          const retitle = jest.fn(async () => {});
+          mockReplacementJob();
+          await runFollowUpTurn({ conversationId: firstConversationId, addTitle: retitle, body });
+
+          expect(state.signal.aborted).toBe(true);
+          expect(retitle).toHaveBeenCalledTimes(1);
+          expect(retitle).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({
+              text: 'First message',
+              conversationId: firstConversationId,
+              immediate: true,
+              onlyIfUntitled: true,
+            }),
+          );
+        },
+      );
+
+      it('requests an owed title at most once across later turns', async () => {
+        const { addTitle } = createHangingTitle();
+        await runFirstTurn({ addTitle });
+        const firstConversationId = mockGenerationJobManager.createJob.mock.calls[0][0];
+
+        // B cancels A's title and requests it; its request is still pending.
+        const retitleB = createHangingTitle();
+        mockReplacementJob();
+        await runFollowUpTurn({ conversationId: firstConversationId, addTitle: retitleB.addTitle });
+        expect(retitleB.addTitle).toHaveBeenCalledTimes(1);
+
+        // C cancels B's pending request and takes it over: still one live request.
+        let resolveC;
+        const retitleC = jest.fn(
+          () =>
+            new Promise((resolve) => {
+              resolveC = resolve;
+            }),
+        );
+        mockReplacementJob();
+        await runFollowUpTurn({
+          conversationId: firstConversationId,
+          addTitle: retitleC,
+          body: followUpBody,
+        });
+        expect(retitleB.state.signal.aborted).toBe(true);
+        expect(retitleC).toHaveBeenCalledTimes(1);
+
+        // C's request runs to the end, so the debt is settled.
+        resolveC();
+        await nextTick();
+        await nextTick();
+
+        const retitleD = jest.fn(async () => {});
+        mockReplacementJob();
+        await runFollowUpTurn({
+          conversationId: firstConversationId,
+          addTitle: retitleD,
+          body: { ...followUpBody, messageId: 'user-msg-3', parentMessageId: 'response-msg-2' },
+        });
+        expect(retitleD).not.toHaveBeenCalled();
+      });
+
+      /** Issue #94 review S2: a background continuation must not kill the title. */
+      it('leaves the title alone when an agent trigger continuation lands on the conversation', async () => {
+        const { addTitle, state } = createHangingTitle();
+        await runFirstTurn({ addTitle });
+        const firstConversationId = mockGenerationJobManager.createJob.mock.calls[0][0];
+
+        const triggerTitle = jest.fn(async () => {});
+        mockReplacementJob();
+        await runFollowUpTurn({
+          conversationId: firstConversationId,
+          addTitle: triggerTitle,
+          body: followUpBody,
+          reqFlags: { _isAgentTrigger: true },
+        });
+
+        expect(mockGenerationJobManager.createJob).toHaveBeenCalledTimes(2);
+        expect(state.signal.aborted).toBe(false);
+        expect(triggerTitle).not.toHaveBeenCalled();
+
+        // The user's own next turn still cancels and re-requests it.
+        const retitle = jest.fn(async () => {});
+        mockReplacementJob();
+        await runFollowUpTurn({ conversationId: firstConversationId, addTitle: retitle });
+        expect(state.signal.aborted).toBe(true);
+        expect(retitle).toHaveBeenCalledTimes(1);
+      });
 
       it.each(['immediate', 'final'])(
         'cancels the finished turn %s title before the replacement handoff, so its drain is recorded',
@@ -6096,10 +6215,7 @@ describe('ResumableAgentController resume metadata', () => {
             titleAbortedWhenReplacing = state.signal.aborted;
           });
 
-          await runFollowUpTurn({
-            conversationId: firstConversationId,
-            addTitle: jest.fn(),
-          });
+          await runFollowUpTurn({ conversationId: firstConversationId });
 
           expect(titleAbortedWhenReplacing).toBe(true);
           expect(mockGenerationJobManager.markProviderExecutionDrained).toHaveBeenCalledWith(
@@ -6117,11 +6233,7 @@ describe('ResumableAgentController resume metadata', () => {
         const firstConversationId = mockGenerationJobManager.createJob.mock.calls[0][0];
 
         mockReplacementJob();
-        await runFollowUpTurn({
-          conversationId: firstConversationId,
-          userId: 'someone-else',
-          addTitle: jest.fn(),
-        });
+        await runFollowUpTurn({ conversationId: firstConversationId, userId: 'someone-else' });
 
         // The other user's request did reach job creation (the handoff point).
         expect(mockGenerationJobManager.createJob).toHaveBeenCalledTimes(2);
@@ -6134,7 +6246,7 @@ describe('ResumableAgentController resume metadata', () => {
 
         // Clean up: the owner's own next generation releases it.
         mockReplacementJob();
-        await runFollowUpTurn({ conversationId: firstConversationId, addTitle: jest.fn() });
+        await runFollowUpTurn({ conversationId: firstConversationId });
         expect(state.signal.aborted).toBe(true);
       });
 

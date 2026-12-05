@@ -561,21 +561,29 @@ function classifyScheduledFailure(error, aborted = false) {
  * failing title model used to block it until the drain wait gave up. A newer
  * generation cancels the superseded turn's pending title instead: the title
  * settles at once, the drain is recorded and the handoff proceeds.
+ *
+ * Only a conversation's first turn asks for a title, so a cancelled title is
+ * owed (`owedConversationTitles`): the next user turn on that conversation that
+ * finishes claims it and requests the title once, from the first user message,
+ * saving it only while the conversation is still untitled. One claim at a time;
+ * a claim whose title is itself cancelled is owed again to the turn after it.
  * Process-local: a replacement served by another node still waits as before.
- * @type {Map<string, Set<() => void>>}
+ * @type {Map<string, Set<{ cancel: () => void, text: string }>>}
  */
 const pendingFinishedTurnTitles = new Map();
+/** @type {Map<string, { text: string, claimed: boolean }>} */
+const owedConversationTitles = new Map();
 
-function trackFinishedTurnTitle(userId, streamId, titlePromise, cancel) {
+function trackFinishedTurnTitle(userId, streamId, titlePromise, entry) {
   const key = `${userId}:${streamId}`;
   let entries = pendingFinishedTurnTitles.get(key);
   if (!entries) {
     entries = new Set();
     pendingFinishedTurnTitles.set(key, entries);
   }
-  entries.add(cancel);
+  entries.add(entry);
   const untrack = () => {
-    entries.delete(cancel);
+    entries.delete(entry);
     if (entries.size === 0 && pendingFinishedTurnTitles.get(key) === entries) {
       pendingFinishedTurnTitles.delete(key);
     }
@@ -583,19 +591,52 @@ function trackFinishedTurnTitle(userId, streamId, titlePromise, cancel) {
   Promise.resolve(titlePromise).then(untrack, untrack);
 }
 
+/** Cancels the finished turns' pending titles on this conversation and records
+ *  the title as owed. Returns whether anything was cancelled. */
 function cancelFinishedTurnTitles(userId, streamId) {
   const key = `${userId}:${streamId}`;
   const entries = pendingFinishedTurnTitles.get(key);
   if (!entries) {
-    return;
+    return false;
   }
   pendingFinishedTurnTitles.delete(key);
-  for (const cancel of entries) {
+  let owedText = null;
+  for (const entry of entries) {
+    owedText ??= entry.text;
     try {
-      cancel();
+      entry.cancel();
     } catch (error) {
       logger.warn('[ResumableAgentController] Failed to cancel a superseded title', error);
     }
+  }
+  if (typeof owedText === 'string' && owedText.length > 0) {
+    owedConversationTitles.set(key, { text: owedText, claimed: false });
+  }
+  return true;
+}
+
+/** Claims this conversation's owed title for the calling turn, at most one claim at a time. */
+function claimOwedConversationTitle(userId, streamId) {
+  const owed = owedConversationTitles.get(`${userId}:${streamId}`);
+  if (!owed || owed.claimed) {
+    return null;
+  }
+  owed.claimed = true;
+  return owed;
+}
+
+/** A claim whose title ran settles the debt (titled, already titled, or the model
+ *  gave none: the request ran once). A claim that never ran is released for the
+ *  next turn. A newer cancel replaces the record, so a stale claim is a no-op. */
+function releaseOwedConversationTitle(userId, streamId, claim, ran) {
+  const key = `${userId}:${streamId}`;
+  if (claim == null || owedConversationTitles.get(key) !== claim) {
+    return;
+  }
+  if (ran) {
+    owedConversationTitles.delete(key);
+  } else {
+    claim.claimed = false;
   }
 }
 
@@ -1639,7 +1680,15 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         );
     // A finished turn on this conversation may still hold its provider drain
     // for title work; cancel it so the replacement handoff below does not wait.
-    cancelFinishedTurnTitles(userId, streamId);
+    // The title becomes owed and this turn requests it again once it finishes.
+    // If createJob fails after this, no reply and no title come from this
+    // request; the owed title stays for the next user turn that finishes.
+    // Background turns (agent triggers, scheduled fires) never cancel: they
+    // would kill the user's title without any user action, and the handoff
+    // wait is acceptable for them.
+    if (req._isAgentTrigger !== true && !isScheduledFire) {
+      cancelFinishedTurnTitles(userId, streamId);
+    }
     const job = await GenerationJobManager.createJob(streamId, userId, conversationId, {
       startupTelemetry,
       ...(recoveredSteerId && { recoveredSteerId }),
@@ -2245,6 +2294,8 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
       const titleAbortController = new AbortController();
       /** Releases this turn's entry in `pendingFinishedTurnTitles` once its title settles. */
       let settleTrackedTitle = () => {};
+      /** This turn's claim on a title a newer turn cancelled earlier, if any. */
+      let owedTitle = null;
       /** Separate from `titleAbortController`: a user Stop cancels the in-flight
        *  title model call but keeps a title that already finished generating.
        *  Only a superseded/failed stream aborts this to discard such a title so it
@@ -3066,18 +3117,36 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
           titleAbortController.abort();
         } else {
           job.abortController.signal.removeEventListener('abort', abortTitleOnJobAbort);
-          // From here the job abort no longer cancels the title, and only title
-          // work can still hold this turn's provider drain. Let a newer
-          // generation on this conversation cancel it instead of waiting for the
-          // title model; a title that already finished generating is still saved.
-          if (titleEligible || shouldGenerateTitle) {
+          // A first turn whose title a newer turn cancelled left it owed: this
+          // turn requests it once, from the first user message (background
+          // turns leave it for the user's next turn).
+          if (
+            !titleEligible &&
+            !shouldGenerateTitle &&
+            addTitle &&
+            req._isAgentTrigger !== true &&
+            !isScheduledFire &&
+            !req.body?.isTemporary
+          ) {
+            owedTitle = claimOwedConversationTitle(userId, streamId);
+          }
+          // From here the job abort no longer cancels the title. Title work, along
+          // with this turn's terminal publication and request cleanup, holds the
+          // provider drain; the title is the only part that can take long. Let a
+          // newer generation on this conversation cancel it instead of waiting
+          // for the title model; a title that already finished generating is
+          // still saved.
+          if (titleEligible || shouldGenerateTitle || owedTitle) {
             trackFinishedTurnTitle(
               userId,
               streamId,
               new Promise((resolve) => {
                 settleTrackedTitle = resolve;
               }),
-              () => titleAbortController.abort(),
+              {
+                cancel: () => titleAbortController.abort(),
+                text: owedTitle?.text ?? (text || getAttachmentTitleText(req.body.files)),
+              },
             );
           }
         }
@@ -3174,7 +3243,34 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         }
         await finishResumableRequest(req, userId);
 
-        if (titleTiming === 'immediate') {
+        if (owedTitle) {
+          // Built from the first user message only (`immediate` leaves out this
+          // turn's reply, which may answer a later message), and saved only while
+          // the conversation is still untitled, so a rename is never overwritten.
+          const claim = owedTitle;
+          trailingWritePromise = addTitle(req, {
+            text: claim.text,
+            conversationId,
+            client,
+            immediate: true,
+            onlyIfUntitled: true,
+            signal: titleAbortController.signal,
+          })
+            .catch((err) => {
+              logger.error('[ResumableAgentController] Error in owed title generation', err);
+            })
+            .finally(() => {
+              releaseOwedConversationTitle(
+                userId,
+                streamId,
+                claim,
+                !titleAbortController.signal.aborted,
+              );
+              if (client) {
+                disposeClient(client);
+              }
+            });
+        } else if (titleTiming === 'immediate') {
           // Title was fired in parallel above (if eligible); a stopped turn already
           // aborted it before `resolveConvoReady`. Defer disposal until it settles
           // so the run/req aren't torn down mid-generation.
@@ -3210,6 +3306,7 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         Promise.resolve(immediateTitlePromise ?? trailingWritePromise).finally(settleTrackedTitle);
       } catch (error) {
         settleTrackedTitle();
+        releaseOwedConversationTitle(userId, streamId, owedTitle, false);
         // Any failure (user Stop, or a preflight/quota failure before the run is
         // even created) must cancel the title and unblock its waits: the title's
         // `_waitForRun` would otherwise never resolve, deferring client disposal
