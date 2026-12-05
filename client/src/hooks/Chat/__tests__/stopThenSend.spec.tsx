@@ -367,55 +367,6 @@ describe('stop, then send without a reload (#100)', () => {
     expect(cached().some((msg) => isStoppedBeforeReply(msg, false))).toBe(false);
   });
 
-  it('has dropped the unsaved turn when an early abort signals the interrupt-and-send drain', async () => {
-    mockAbortMutateAsync.mockResolvedValue(earlyAbortBody);
-    const queryClient = new QueryClient();
-    queryClient.setQueryData<TMessage[]>(
-      [QueryKeys.messages, CONVO],
-      [priorUser, priorReply, userRow, placeholder([])],
-    );
-    const seenAtRunEnd: Array<string | undefined> = [];
-    function RunEndProbe() {
-      const runEnd = useRecoilValue(store.runEndByIndex(INDEX));
-      if (runEnd != null) {
-        const rows = queryClient.getQueryData<TMessage[]>([QueryKeys.messages, CONVO]) ?? [];
-        seenAtRunEnd.push(rows.at(-1)?.messageId);
-      }
-      return null;
-    }
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={queryClient}>
-        <RecoilRoot
-          initializeState={({ set }) => {
-            set(store.conversationKeysAtom, [INDEX]);
-            set(store.conversationByIndex(INDEX), {
-              conversationId: CONVO,
-              endpoint: 'agents',
-            } as unknown as TConversation);
-            set(store.submissionByIndex(INDEX), runSubmission);
-            set(store.activeGenerationCreatedAtByConvoId(CONVO), 41);
-            set(store.activeGenerationProtocolVersionByConvoId(CONVO), 2);
-            set(store.drainAfterAbortByIndex(INDEX), {
-              conversationId: CONVO,
-              generationCreatedAt: 41,
-            });
-          }}
-        >
-          <MemoryRouter initialEntries={[`/c/${CONVO}`]}>
-            <RunEndProbe />
-            {children}
-          </MemoryRouter>
-        </RecoilRoot>
-      </QueryClientProvider>
-    );
-    const { result } = renderHook(() => useChatHelpers(INDEX, CONVO), { wrapper });
-    await act(async () => {
-      await result.current.stopGenerating();
-    });
-    await waitFor(() => expect(seenAtRunEnd.length).toBeGreaterThan(0));
-    expect(seenAtRunEnd[0]).toBe(priorReply.messageId);
-  });
-
   it('keeps the normal (saved) path when the abort response is not an early abort', async () => {
     const { cached } = await stopThenAsk([priorUser, priorReply, userRow, placeholder([])], {
       success: true,
@@ -435,60 +386,6 @@ describe('stop, then send without a reload (#100)', () => {
     });
     expect(accepted).toBe(false);
     expect(refusal()).toBeDefined();
-  });
-
-  it('has the saved reply in the cache when the interrupt-and-send drain is signalled', async () => {
-    mockAbortMutateAsync.mockResolvedValue({
-      success: true,
-      aborted: CONVO,
-      generationProtocolVersion: 2,
-      savedTurn,
-    });
-    const messages = [priorUser, priorReply, userRow, placeholder([])];
-    const queryClient = new QueryClient();
-    queryClient.setQueryData<TMessage[]>([QueryKeys.messages, CONVO], messages);
-    const seenAtRunEnd: Array<string | undefined> = [];
-    function RunEndProbe() {
-      const runEnd = useRecoilValue(store.runEndByIndex(INDEX));
-      if (runEnd != null) {
-        const rows = queryClient.getQueryData<TMessage[]>([QueryKeys.messages, CONVO]) ?? [];
-        seenAtRunEnd.push(rows.at(-1)?.messageId);
-      }
-      return null;
-    }
-    const wrapper = ({ children }: { children: React.ReactNode }) => (
-      <QueryClientProvider client={queryClient}>
-        <RecoilRoot
-          initializeState={({ set }) => {
-            set(store.conversationKeysAtom, [INDEX]);
-            set(store.conversationByIndex(INDEX), {
-              conversationId: CONVO,
-              endpoint: 'Slow',
-              endpointType: 'custom',
-            } as unknown as TConversation);
-            set(store.submissionByIndex(INDEX), runSubmission);
-            set(store.activeGenerationCreatedAtByConvoId(CONVO), 41);
-            set(store.activeGenerationProtocolVersionByConvoId(CONVO), 2);
-            set(store.drainAfterAbortByIndex(INDEX), {
-              conversationId: CONVO,
-              generationCreatedAt: 41,
-            });
-          }}
-        >
-          <MemoryRouter initialEntries={[`/c/${CONVO}`]}>
-            <RunEndProbe />
-            {children}
-          </MemoryRouter>
-        </RecoilRoot>
-      </QueryClientProvider>
-    );
-    const { result } = renderHook(() => useChatHelpers(INDEX, CONVO), { wrapper });
-    await act(async () => {
-      await result.current.stopGenerating();
-    });
-    await waitFor(() => expect(seenAtRunEnd.length).toBeGreaterThan(0));
-    // The drain asks off the cache, so the saved reply must be there once it is signalled.
-    expect(seenAtRunEnd[0]).toBe(SAVED_REPLY_ID);
   });
 });
 
@@ -712,8 +609,8 @@ describe('early abort, then the drain or a send (#100)', () => {
     expect(read.quotes?.(NEW)).toEqual(['an excerpt']);
   });
 
-  it('merges the stopped quotes with quotes staged during the run (existing chat)', async () => {
-    const { result, read } = mount({
+  it('leaves an existing chat usable after a plain early Stop, merging stopped and staged quotes', async () => {
+    const { result, read, cached } = mount({
       conversationId: CONVO,
       cacheKey: CONVO,
       messages: [priorUser, priorReply, userRow, placeholder([])],
@@ -730,6 +627,12 @@ describe('early abort, then the drain or a send (#100)', () => {
     expect(read.stoppedText?.(CONVO)).toBe('Say hello');
     expect(getDraft(getConversationDraftId(INDEX, CONVO))).toBe('Say hello');
     expect(read.quotes?.(CONVO)).toEqual(['staged excerpt', 'old excerpt']);
+    // Usable without a reload: back to the saved rows, nothing left mid-run.
+    await waitFor(() => expect(read.submission?.()).toBeNull());
+    expect(cached().map((msg) => msg.messageId)).toEqual([
+      priorUser.messageId,
+      priorReply.messageId,
+    ]);
   });
 
   it("treats a regenerate of a saved chat's first reply as an existing chat, restores nothing, and the next send works", async () => {

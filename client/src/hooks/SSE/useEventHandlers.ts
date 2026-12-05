@@ -48,6 +48,7 @@ import {
 } from '~/data-provider';
 import useFocusRegeneratedResponse from '~/hooks/Chat/useFocusRegeneratedResponse';
 import { shouldResetSubagentAtomsOnConversationChange } from './cleanup';
+import useRestoreStoppedComposer from '~/hooks/Chat/stoppedComposer';
 import useAttachmentHandler from '~/hooks/SSE/useAttachmentHandler';
 import useContentHandler from '~/hooks/SSE/useContentHandler';
 import useStepHandler from '~/hooks/SSE/useStepHandler';
@@ -428,6 +429,8 @@ export default function useEventHandlers({
       },
     [],
   );
+
+  const { isInterruptArmed, restoreStoppedComposer } = useRestoreStoppedComposer(runIndex);
 
   const lastAnnouncementTimeRef = useRef(Date.now());
   const { conversationId: paramId } = useParams();
@@ -818,9 +821,17 @@ export default function useEventHandlers({
           setIsSubmitting(false);
 
           const currentConvoId = submissionConvo.conversationId;
-          const isInitialNewConvo = isInitialNewConversationSubmission(submission);
+          /** A regenerate or edit of a saved chat's first turn keeps the root
+           * parent but is still that saved chat (#100). */
           const isExistingConvo =
-            currentConvoId && currentConvoId !== Constants.NEW_CONVO && !isInitialNewConvo;
+            currentConvoId != null &&
+            currentConvoId !== '' &&
+            !startedAsNewConversation(submission);
+          /** Whether this Stop was an interrupt-and-send: read before the
+           * run-end signal below lets the drain consume the arm. */
+          const interruptArmed = isInterruptArmed(
+            isExistingConvo ? currentConvoId : String(Constants.NEW_CONVO),
+          );
           if (isExistingConvo) {
             const abortMessages = getExistingConversationAbortMessages({
               messages,
@@ -833,8 +844,7 @@ export default function useEventHandlers({
               [QueryKeys.messages, currentConvoId],
               abortMessages,
             );
-            setDraft({ id: currentConvoId, value: requestMessage?.text });
-            restorePendingQuotes(currentConvoId, requestMessage?.quotes);
+            restoreStoppedComposer(currentConvoId, submission, interruptArmed);
             return;
           }
 
@@ -845,11 +855,7 @@ export default function useEventHandlers({
           }
           setMessages([]);
           queryClient.setQueryData<TMessage[]>([QueryKeys.messages, Constants.NEW_CONVO], []);
-          setDraft({
-            id: getConversationDraftId(runIndex, Constants.NEW_CONVO),
-            value: requestMessage?.text,
-          });
-          restorePendingQuotes(String(Constants.NEW_CONVO), requestMessage?.quotes);
+          restoreStoppedComposer(String(Constants.NEW_CONVO), submission, interruptArmed);
           if (location.pathname !== `/c/${Constants.NEW_CONVO}`) {
             navigate(`/c/${Constants.NEW_CONVO}`, { replace: true });
           }
@@ -1074,6 +1080,8 @@ export default function useEventHandlers({
       attachmentHandler,
       setSubmissionStart,
       restorePendingQuotes,
+      isInterruptArmed,
+      restoreStoppedComposer,
     ],
   );
 

@@ -136,7 +136,11 @@ describe('resolveRunEndTarget', () => {
         earlyAbort: true,
         startedAsNewConvo: true,
       }),
-    ).toEqual({ conversationId: String(Constants.NEW_CONVO), startedAsNewConvo: false });
+    ).toEqual({
+      conversationId: String(Constants.NEW_CONVO),
+      startedAsNewConvo: false,
+      noPredecessor: true,
+    });
   });
 
   it('keeps the real conversation id for an early abort of an existing conversation', () => {

@@ -358,7 +358,9 @@ export default function useQueueDrain(
                 afterIds: remainder.map((item) => item.id),
               },
               expectedPredecessorCreatedAt:
-                end.noPredecessor === true
+                /** A new chat's first message has no predecessor: the server
+                 * starts a fresh conversation for it (#100). */
+                end.noPredecessor === true || conversationId === Constants.NEW_CONVO
                   ? undefined
                   : (end.generationCreatedAt ?? next.expectedPredecessorCreatedAt),
             }

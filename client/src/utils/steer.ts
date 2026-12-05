@@ -181,10 +181,16 @@ export function resolveRunEndTarget(params: {
   conversationId: string;
   earlyAbort: boolean;
   startedAsNewConvo: boolean;
-}): { conversationId: string; startedAsNewConvo: boolean } {
+}): { conversationId: string; startedAsNewConvo: boolean; noPredecessor?: true } {
   const { conversationId, earlyAbort, startedAsNewConvo } = params;
   if (earlyAbort && startedAsNewConvo) {
-    return { conversationId: String(Constants.NEW_CONVO), startedAsNewConvo: false };
+    /** No conversation exists on the server, so a drained follow-up starts a
+     *  new one and must not name the aborted run as its predecessor (#100). */
+    return {
+      conversationId: String(Constants.NEW_CONVO),
+      startedAsNewConvo: false,
+      noPredecessor: true,
+    };
   }
   return { conversationId, startedAsNewConvo };
 }

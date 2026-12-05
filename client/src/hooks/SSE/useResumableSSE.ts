@@ -2118,6 +2118,9 @@ export default function useResumableSSE(
               startedAsNewConvo: runEndTarget.startedAsNewConvo,
               endedAt: Date.now(),
               generationCreatedAt,
+              // An early-aborted first turn left no conversation on the server:
+              // a drained follow-up starts a new one, with no predecessor (#100).
+              ...(runEndTarget.noPredecessor === true && { noPredecessor: true }),
               ...(data.responseMessage?.messageId != null && {
                 responseMessageId: data.responseMessage.messageId,
               }),

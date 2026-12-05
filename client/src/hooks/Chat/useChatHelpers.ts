@@ -3,7 +3,7 @@ import { useSetAtom } from 'jotai';
 import { useQueryClient } from '@tanstack/react-query';
 import { Constants, QueryKeys, isAssistantsEndpoint } from 'librechat-data-provider';
 import { useRecoilState, useRecoilValue, useSetRecoilState, useRecoilCallback } from 'recoil';
-import type { TMessage, TSubmission } from 'librechat-data-provider';
+import type { TMessage } from 'librechat-data-provider';
 import {
   useAbortCleanup,
   isSavedAbortTurn,
@@ -12,21 +12,17 @@ import {
   markStoppedBeforeReply,
 } from './abort';
 import {
-  setDraft,
-  getConversationDraftId,
-  resolveAbortSteerTarget,
-  removeConvoFromAllQueries,
-} from '~/utils';
-import {
   useGetStartupConfig,
   useAbortStreamMutation,
   supportsGenerationProtocolV2,
 } from '~/data-provider';
 import { useLatestMessage, useLatestMessageId } from '~/hooks/Messages/useLatestMessage';
 import { siblingIdxFamily, siblingKey } from '~/components/Chat/Messages/Thread/state';
+import { resolveAbortSteerTarget, removeConvoFromAllQueries } from '~/utils';
 import { startedAsNewConversation } from '~/hooks/SSE/useEventHandlers';
 import useChatFunctions from '~/hooks/Chat/useChatFunctions';
 import useSteerConvert from '~/hooks/Chat/useSteerConvert';
+import useRestoreStoppedComposer from './stoppedComposer';
 import useNewConvo from '~/hooks/useNewConvo';
 import { getMessageCacheIds } from './cache';
 import store from '~/store';
@@ -62,48 +58,7 @@ export default function useChatHelpers(index = 0, paramId?: string) {
     [index],
   );
 
-  /**
-   * An early abort drops a turn the server never saved. For a plain send, put
-   * its text back: in the draft store and in the live composer (which applies
-   * it only while empty), and merge its quoted excerpts with any staged since.
-   * Nothing is restored for a regenerate, continue or edit (their user message
-   * is an already-saved question), nor for interrupt-and-send, whose queued
-   * message is what the user wants sent instead (#100).
-   */
-  const restoreStoppedComposer = useRecoilCallback(
-    ({ snapshot, set }) =>
-      (
-        convoId: string,
-        submission: TSubmission,
-        generationCreatedAt: number,
-        armedConversationId: string,
-      ) => {
-        if (
-          submission.isRegenerate === true ||
-          submission.isContinued === true ||
-          submission.isEdited === true
-        ) {
-          return;
-        }
-        const armed = snapshot.getLoadable(store.drainAfterAbortByIndex(index)).getValue();
-        if (
-          armed !== false &&
-          armed.conversationId === armedConversationId &&
-          armed.generationCreatedAt === generationCreatedAt
-        ) {
-          return;
-        }
-        const { text, quotes } = submission.userMessage;
-        if (typeof text === 'string' && text.length > 0) {
-          setDraft({ id: getConversationDraftId(index, convoId), value: text });
-          set(store.stoppedComposerTextByConvoId(convoId), text);
-        }
-        if (Array.isArray(quotes) && quotes.length > 0) {
-          set(store.pendingQuotesByConvoId(convoId), (prev) => [...new Set([...prev, ...quotes])]);
-        }
-      },
-    [index],
-  );
+  const { isInterruptArmed, restoreStoppedComposer } = useRestoreStoppedComposer(index);
 
   /**
    * Interrupt & send fallback: clearing submissions below can tear down the
@@ -286,6 +241,9 @@ export default function useChatHelpers(index = 0, paramId?: string) {
       // start the NEXT submission) while the abort response is in flight —
       // the fallback clear below must not tear down that new run.
       const submissionAtAbort = captureSubmission();
+      /** Whether this Stop is an interrupt-and-send, read now: the drain can
+       * consume the arm (off the abort FINAL) before the response returns. */
+      const interruptArmedAtStop = isInterruptArmed(conversationId, activeGenerationCreatedAt);
       try {
         console.log('[useChatHelpers] Calling abort mutation for:', conversationId);
         const response = await abortStream({
@@ -387,17 +345,11 @@ export default function useChatHelpers(index = 0, paramId?: string) {
             restoreStoppedComposer(
               String(Constants.NEW_CONVO),
               submissionAtAbort,
-              activeGenerationCreatedAt,
-              conversationId,
+              interruptArmedAtStop,
             );
           } else if (earlyAbort) {
             stoppedMessages = dropEarlyAbortedTurn(currentMessages, submissionAtAbort);
-            restoreStoppedComposer(
-              conversationId,
-              submissionAtAbort,
-              activeGenerationCreatedAt,
-              conversationId,
-            );
+            restoreStoppedComposer(conversationId, submissionAtAbort, interruptArmedAtStop);
           } else {
             const savedTurn = isSavedAbortTurn(response?.savedTurn)
               ? response.savedTurn
@@ -475,6 +427,7 @@ export default function useChatHelpers(index = 0, paramId?: string) {
     clearInterruptDrain,
     getMessages,
     setMessages,
+    isInterruptArmed,
     restoreStoppedComposer,
   ]);
 
