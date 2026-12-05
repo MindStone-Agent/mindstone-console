@@ -829,9 +829,16 @@ export default function useEventHandlers({
             !startedAsNewConversation(submission);
           /** Whether this Stop was an interrupt-and-send: read before the
            * run-end signal below lets the drain consume the arm. */
-          const interruptArmed = isInterruptArmed(
-            isExistingConvo ? currentConvoId : String(Constants.NEW_CONVO),
-          );
+          /** The arm is keyed like the queue (useSteering's queueKey): the real
+           * id once the composer has one, else NEW_CONVO. The stream's
+           * submission can carry the optimistic id of a new chat whose composer
+           * still says 'new', so check both keys. */
+          const interruptArmed =
+            isInterruptArmed(String(Constants.NEW_CONVO)) ||
+            (currentConvoId != null &&
+              currentConvoId !== '' &&
+              currentConvoId !== Constants.NEW_CONVO &&
+              isInterruptArmed(currentConvoId));
           if (isExistingConvo) {
             const abortMessages = getExistingConversationAbortMessages({
               messages,

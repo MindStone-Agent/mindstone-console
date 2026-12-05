@@ -5,7 +5,7 @@ import type {
   TSteerAppliedEvent,
   TMessageContentParts,
 } from 'librechat-data-provider';
-import type { QueuedMessage, QueuedMessageOrigin } from '~/store/families';
+import type { QueuedMessage, QueuedMessageOrigin, RunEnd } from '~/store/families';
 
 type SteerPart = Extract<TMessageContentParts, { type: ContentTypes.STEER }>;
 
@@ -193,6 +193,49 @@ export function resolveRunEndTarget(params: {
     };
   }
   return { conversationId, startedAsNewConvo };
+}
+
+/**
+ * The run-end signal useResumableSSE writes after a FINAL frame (the queue
+ * drain's one-shot input). Kept pure so the object the drain receives is
+ * tested directly, including the `noPredecessor` pass-through (#100).
+ */
+export function buildFinalRunEnd(params: {
+  finalConvoId: string;
+  earlyAbort: boolean;
+  startedAsNewConvo: boolean;
+  aborted: boolean;
+  unfinished: boolean;
+  finalHandled: boolean;
+  generationCreatedAt?: number;
+  responseMessageId?: string | null;
+  endedAt?: number;
+}): RunEnd {
+  const target = resolveRunEndTarget({
+    conversationId: params.finalConvoId,
+    earlyAbort: params.earlyAbort,
+    startedAsNewConvo: params.startedAsNewConvo,
+  });
+  let outcome: RunEnd['outcome'] = 'error';
+  // A Stop that lands before completion can arrive as a final with
+  // `unfinished: true` and no `aborted` flag (request.js's
+  // wasAbortedBeforeComplete branch) — it must not auto-drain.
+  if (params.aborted || params.unfinished) {
+    outcome = 'aborted';
+  } else if (params.finalHandled) {
+    outcome = 'completed';
+  }
+  return {
+    conversationId: target.conversationId,
+    outcome,
+    startedAsNewConvo: target.startedAsNewConvo,
+    endedAt: params.endedAt ?? Date.now(),
+    generationCreatedAt: params.generationCreatedAt,
+    // An early-aborted first turn left no conversation on the server: a
+    // drained follow-up starts a new one, with no predecessor (#100).
+    ...(target.noPredecessor === true && { noPredecessor: true }),
+    ...(params.responseMessageId != null && { responseMessageId: params.responseMessageId }),
+  };
 }
 
 /**

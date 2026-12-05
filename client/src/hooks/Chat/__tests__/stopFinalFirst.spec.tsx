@@ -8,7 +8,7 @@ import type { TConversation, TMessage, TSubmission } from 'librechat-data-provid
 import type { QueuedMessage, RunEnd } from '~/store/families';
 import { getDraft, getConversationDraftId } from '~/utils/drafts';
 import useEventHandlers from '~/hooks/SSE/useEventHandlers';
-import { resolveRunEndTarget } from '~/utils/steer';
+import { buildFinalRunEnd } from '~/utils/steer';
 import useChatHelpers from '../useChatHelpers';
 import useQueueDrain from '../useQueueDrain';
 import store from '~/store';
@@ -116,6 +116,8 @@ type Mount = {
   messages: TMessage[];
   submission: TSubmission;
   interrupt?: QueuedMessage;
+  /** Where the interrupt arm is keyed (defaults to the composer's conversation). */
+  armKey?: string;
   stagedQuotes?: string[];
 };
 
@@ -134,6 +136,7 @@ function mount(options: Mount) {
     stoppedText?: (id: string) => string | undefined;
     quotes?: (id: string) => string[];
     setRunEnd?: (end: RunEnd) => void;
+    setConversationId?: (id: string) => void;
     clearArm?: () => void;
     path?: string;
   } = {};
@@ -163,6 +166,15 @@ function mount(options: Mount) {
           set(store.drainAfterAbortByIndex(INDEX), false),
       [],
     );
+    read.setConversationId = useRecoilCallback(
+      ({ set }) =>
+        (id: string) =>
+          set(
+            store.conversationByIndex(INDEX),
+            (prev) => ({ ...prev, conversationId: id }) as TConversation,
+          ),
+      [],
+    );
     read.setRunEnd = useRecoilCallback(
       ({ set }) =>
         (end: RunEnd) =>
@@ -190,7 +202,10 @@ function mount(options: Mount) {
           }
           if (interrupt) {
             set(store.queuedMessagesByConvoId(conversationId), [interrupt]);
-            set(store.drainAfterAbortByIndex(INDEX), { conversationId, generationCreatedAt: 41 });
+            set(store.drainAfterAbortByIndex(INDEX), {
+              conversationId: options.armKey ?? conversationId,
+              generationCreatedAt: 41,
+            });
           }
         }}
       >
@@ -229,7 +244,13 @@ function mount(options: Mount) {
   );
   const cached = (key = cacheKey) =>
     queryClient.getQueryData<TMessage[]>([QueryKeys.messages, key]) ?? [];
-  return { ...hook, read, cached, resolveAbort: (body: unknown) => resolveAbort?.(body) };
+  return {
+    ...hook,
+    read,
+    cached,
+    queryClient,
+    resolveAbort: (body: unknown) => resolveAbort?.(body),
+  };
 }
 
 /** The early-abort FINAL as GenerationJobManager publishes it. */
@@ -244,23 +265,18 @@ const earlyAbortFinal = (text: string, quotes?: string[]) =>
     responseMessage: null,
   }) as unknown as Parameters<ReturnType<typeof useEventHandlers>['finalHandler']>[0];
 
-/** What useResumableSSE writes right after finalHandler. `withFlag: false`
- *  leaves out noPredecessor, so the drain's own new-chat rule is what holds. */
-const runEndAfterFinal = (finalConvoId: string, startedAsNewConvo: boolean, withFlag = true) => {
-  const target = resolveRunEndTarget({
-    conversationId: finalConvoId,
+/** The run end useResumableSSE writes right after finalHandler for an
+ *  early-abort FINAL, built by the same function it calls. */
+const runEndAfterFinal = (finalConvoId: string, startedAsNewConvo: boolean) =>
+  buildFinalRunEnd({
+    finalConvoId,
     earlyAbort: true,
     startedAsNewConvo,
-  });
-  const { noPredecessor, ...rest } = target;
-  return {
-    ...rest,
-    ...(withFlag && noPredecessor === true && { noPredecessor: true }),
-    outcome: 'aborted' as const,
-    endedAt: Date.now(),
+    aborted: true,
+    unfinished: false,
+    finalHandled: true,
     generationCreatedAt: 41,
-  };
-};
+  });
 
 const interruptItem: QueuedMessage = {
   id: 'queued-1',
@@ -313,48 +329,119 @@ describe('early abort with the FINAL handled before the abort response (#100)', 
     jest.restoreAllMocks();
   });
 
+  it("sends a new chat's interrupting message with no predecessor", async () => {
+    const { result, read, cached, resolveAbort } = mount({
+      conversationId: NEW,
+      cacheKey: NEW,
+      messages: [firstUser, firstPlaceholder],
+      submission: firstSubmission,
+      interrupt: interruptItem,
+    });
+    let stopPromise: Promise<void> | undefined;
+    act(() => {
+      stopPromise = result.current.helpers.stopGenerating();
+    });
+    act(() => {
+      result.current.events.finalHandler(
+        earlyAbortFinal('Write three sentences about tides.', ['an excerpt']),
+        firstSubmission as never,
+      );
+      read.setRunEnd?.(runEndAfterFinal(RESOLVED, true));
+    });
+    await waitFor(() => expect(read.submission?.()?.userMessage.text).toBe(interruptItem.text));
+    const sent = read.submission?.() as TSubmission & { expectedPredecessorCreatedAt?: number };
+    expect(refusal()).toBeUndefined();
+    expect(sent.userMessage.parentMessageId).toBe(NO_PARENT);
+    expect(sent.expectedPredecessorCreatedAt).toBeUndefined();
+
+    await act(async () => {
+      resolveAbort(earlyAbortBody);
+      await stopPromise;
+    });
+    // The late abort response leaves the started message alone.
+    expect(read.submission?.()?.userMessage.text).toBe(interruptItem.text);
+    expect(cached().map((msg) => msg.messageId)).not.toContain('first-user');
+    expect(read.path).toBe(`/c/${NEW}`);
+    // Interrupt-and-send: the stopped question is not put back, by either path.
+    expect(read.stoppedText?.(NEW)).toBeUndefined();
+    expect(getDraft(getConversationDraftId(INDEX, NEW)) ?? '').toBe('');
+    expect(read.quotes?.(NEW)).toEqual([]);
+  });
+
+  it('keeps the predecessor when a normal (not early) first-turn abort is keyed to the new chat', async () => {
+    const X = 'server-chat-x';
+    const { result, read, resolveAbort, queryClient } = mount({
+      conversationId: NEW,
+      cacheKey: NEW,
+      messages: [firstUser, firstPlaceholder],
+      submission: firstSubmission,
+      interrupt: interruptItem,
+    });
+    let stopPromise: Promise<void> | undefined;
+    act(() => {
+      stopPromise = result.current.helpers.stopGenerating();
+    });
+    // useResumableSSE keeps the run's rows under the stream id as well as NEW_CONVO.
+    queryClient.setQueryData([QueryKeys.messages, X], [firstUser, firstPlaceholder]);
+    // `created` reached the page while the abort was in flight: the server saved
+    // the turn under X and the conversation atom now holds X; the URL is /c/new.
+    act(() => {
+      read.setConversationId?.(X);
+    });
+    await act(async () => {
+      resolveAbort({
+        success: true,
+        aborted: X,
+        generationProtocolVersion: 2,
+        savedTurn: {
+          requestMessage: { messageId: 'first-user', parentMessageId: NO_PARENT, createdAt: 'c1' },
+          responseMessage: {
+            messageId: 'saved-first-reply',
+            parentMessageId: 'first-user',
+            createdAt: 'c2',
+          },
+        },
+      });
+      await stopPromise;
+    });
+    await waitFor(() => expect(read.submission?.()?.userMessage.text).toBe(interruptItem.text));
+    const sent = read.submission?.() as TSubmission & { expectedPredecessorCreatedAt?: number };
+    expect(refusal()).toBeUndefined();
+    expect(sent.conversation?.conversationId).toBe(X);
+    expect(sent.userMessage.parentMessageId).toBe('saved-first-reply');
+    // The server's predecessor guard still applies to this conversation.
+    expect(sent.expectedPredecessorCreatedAt).toBe(41);
+  });
+
   it.each([
-    ['with', true],
-    ['without', false],
+    ['the new-chat key', NEW],
+    ['the stream id key', RESOLVED],
   ])(
-    "sends a new chat's interrupting message with no predecessor (run end %s the flag)",
-    async (_label, withFlag) => {
-      const { result, read, cached, resolveAbort } = mount({
+    'sees the interrupt arm under %s when the FINAL carries the stream id',
+    async (_label, armKey) => {
+      const hydrated = {
+        ...firstSubmission,
+        conversation: { conversationId: RESOLVED },
+      } as unknown as TSubmission;
+      const { result, read } = mount({
         conversationId: NEW,
         cacheKey: NEW,
         messages: [firstUser, firstPlaceholder],
         submission: firstSubmission,
         interrupt: interruptItem,
+        armKey,
       });
-      let stopPromise: Promise<void> | undefined;
       act(() => {
-        stopPromise = result.current.helpers.stopGenerating();
+        void result.current.helpers.stopGenerating();
       });
       act(() => {
         result.current.events.finalHandler(
           earlyAbortFinal('Write three sentences about tides.', ['an excerpt']),
-          firstSubmission as never,
+          hydrated as never,
         );
-        read.setRunEnd?.(runEndAfterFinal(RESOLVED, true, withFlag));
       });
-      await waitFor(() => expect(read.submission?.()?.userMessage.text).toBe(interruptItem.text));
-      const sent = read.submission?.() as TSubmission & { expectedPredecessorCreatedAt?: number };
-      expect(refusal()).toBeUndefined();
-      expect(sent.userMessage.parentMessageId).toBe(NO_PARENT);
-      expect(sent.expectedPredecessorCreatedAt).toBeUndefined();
-
-      await act(async () => {
-        resolveAbort(earlyAbortBody);
-        await stopPromise;
-      });
-      // The late abort response leaves the started message alone.
-      expect(read.submission?.()?.userMessage.text).toBe(interruptItem.text);
-      expect(cached().map((msg) => msg.messageId)).not.toContain('first-user');
-      expect(read.path).toBe(`/c/${NEW}`);
-      // Interrupt-and-send: the stopped question is not put back, by either path.
       expect(read.stoppedText?.(NEW)).toBeUndefined();
       expect(getDraft(getConversationDraftId(INDEX, NEW)) ?? '').toBe('');
-      expect(read.quotes?.(NEW)).toEqual([]);
     },
   );
 

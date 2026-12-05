@@ -4,6 +4,7 @@ import {
   getSteerPart,
   applySteerPart,
   resolveRunEndTarget,
+  buildFinalRunEnd,
   findSteerMessageIndex,
   appendAppliedSteerIds,
   resolveAbortSteerTarget,
@@ -161,6 +162,73 @@ describe('resolveRunEndTarget', () => {
         startedAsNewConvo: true,
       }),
     ).toEqual({ conversationId: 'convo-real', startedAsNewConvo: true });
+  });
+});
+
+describe('buildFinalRunEnd', () => {
+  const base = {
+    aborted: true,
+    unfinished: false,
+    finalHandled: true,
+    generationCreatedAt: 41,
+    endedAt: 1,
+  };
+
+  it('flags an early-aborted first turn as having no predecessor, keyed to the new chat (#100)', () => {
+    expect(
+      buildFinalRunEnd({
+        ...base,
+        finalConvoId: 'optimistic-stream-id',
+        earlyAbort: true,
+        startedAsNewConvo: true,
+      }),
+    ).toEqual({
+      conversationId: String(Constants.NEW_CONVO),
+      outcome: 'aborted',
+      startedAsNewConvo: false,
+      endedAt: 1,
+      generationCreatedAt: 41,
+      noPredecessor: true,
+    });
+  });
+
+  it('keeps the predecessor for a normal abort of a first turn and of an existing chat', () => {
+    const first = buildFinalRunEnd({
+      ...base,
+      finalConvoId: 'convo-real',
+      earlyAbort: false,
+      startedAsNewConvo: true,
+      responseMessageId: 'reply-1',
+    });
+    expect(first).toEqual({
+      conversationId: 'convo-real',
+      outcome: 'aborted',
+      startedAsNewConvo: true,
+      endedAt: 1,
+      generationCreatedAt: 41,
+      responseMessageId: 'reply-1',
+    });
+    const existing = buildFinalRunEnd({
+      ...base,
+      finalConvoId: 'convo-real',
+      earlyAbort: true,
+      startedAsNewConvo: false,
+    });
+    expect(existing).not.toHaveProperty('noPredecessor');
+    expect(existing.conversationId).toBe('convo-real');
+  });
+
+  it('marks a clean final completed and an unhandled one an error', () => {
+    const clean = {
+      ...base,
+      aborted: false,
+      finalConvoId: 'c',
+      earlyAbort: false,
+      startedAsNewConvo: false,
+    };
+    expect(buildFinalRunEnd(clean).outcome).toBe('completed');
+    expect(buildFinalRunEnd({ ...clean, unfinished: true }).outcome).toBe('aborted');
+    expect(buildFinalRunEnd({ ...clean, finalHandled: false }).outcome).toBe('error');
   });
 });
 
