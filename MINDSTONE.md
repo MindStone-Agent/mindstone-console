@@ -57,4 +57,4 @@ Use the files in `mindstone/` only. The repo root's `docker-compose.yml`, `deplo
 
 ## License
 
-LibreChat is MIT licensed (see `LICENSE`); that notice stays. MindStone's changes are under the same license unless a file says otherwise.
+MindStone's changes and additions are under the Business Source License 1.1 (see `LICENSE`), from versions released on or after 2026-12-05; earlier versions were MIT. LibreChat's own code stays under the MIT License, with its notice in `LICENSE-LIBRECHAT`. See `NOTICE` for which license applies to what.
