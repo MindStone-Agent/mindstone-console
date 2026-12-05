@@ -143,7 +143,7 @@ const PROVIDERS_LINK = 'Model providers';
 /**
  * J7's rule for the /mindstone links (less the ignored ones): the list it must
  * equal, exactly. With UAT_EXPECT_ENTERPRISE=1: today's plus Model providers
- * right after Skills (required). Without it: today's, or today's plus Model
+ * right after the last of them (required). Without it: today's, or today's plus Model
  * providers in that one place (a Console with or without #126). Anything else
  * (the link elsewhere, twice, or another link changed) doesn't match either.
  */
@@ -151,7 +151,7 @@ function expectedStatusLinks({ links, today, expectEnterprise }) {
   const withProviders = [...today, PROVIDERS_LINK];
   if (expectEnterprise) return { expected: withProviders };
   if (JSON.stringify(links) === JSON.stringify(withProviders)) {
-    return { expected: withProviders, note: `"${PROVIDERS_LINK}" (#126) is there after Skills; accepted without UAT_EXPECT_ENTERPRISE (J11 checks it)` };
+    return { expected: withProviders, note: `"${PROVIDERS_LINK}" (#126) is there after today's links; accepted without UAT_EXPECT_ENTERPRISE (J11 checks it)` };
   }
   return { expected: today };
 }

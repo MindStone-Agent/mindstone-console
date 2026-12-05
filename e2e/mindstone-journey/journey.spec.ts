@@ -125,7 +125,7 @@ const ISSUES = {
 const TYPED_PHRASE = 'Enable advanced settings ';
 
 /** The links in /mindstone's status section today (the setup link reads "Run guided setup again" once set up). */
-const TODAY_STATUS_LINKS = ['Run guided setup again', 'Diagnostics', 'Approvals', 'Skills'];
+const TODAY_STATUS_LINKS = ['Run guided setup again', 'Diagnostics', 'Approvals', 'Skills', 'Documents'];
 
 /**
  * Left out of the comparison: links inside the #102 checklist items (a step's
