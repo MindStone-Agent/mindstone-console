@@ -7,6 +7,7 @@ const mockCache = {
   delete: jest.fn((key) => mockCacheStore.delete(key)),
 };
 const mockSaveConvo = jest.fn();
+const mockGetConvo = jest.fn();
 
 jest.mock('@librechat/api', () => ({
   ...jest.requireActual('@librechat/api'),
@@ -22,6 +23,7 @@ jest.mock('~/cache/getLogStores', () => jest.fn(() => mockCache));
 
 jest.mock('~/models', () => ({
   saveConvo: (...args) => mockSaveConvo(...args),
+  getConvo: (...args) => mockGetConvo(...args),
 }));
 
 const addTitle = require('./title');
@@ -339,5 +341,83 @@ describe('agents addTitle', () => {
       expect.objectContaining({ noUpsert: true }),
     );
     expect(mockCache.delete).not.toHaveBeenCalled();
+  });
+
+  /** Issue #94 review: a title requested again on a later turn (`onlyIfUntitled`)
+   *  must never overwrite a chat the user renamed. */
+  describe('onlyIfUntitled', () => {
+    const retitle = (client) =>
+      addTitle(makeReq(), {
+        text: 'First message',
+        client,
+        conversationId: 'cid-retitle',
+        immediate: true,
+        onlyIfUntitled: true,
+      });
+
+    it.each([
+      ['unset', { title: null }],
+      ['the default', { title: 'New Chat' }],
+    ])('generates and saves the title while the title is %s', async (_label, convo) => {
+      mockGetConvo.mockResolvedValue(convo);
+      const client = makeClient('Retitled');
+
+      await retitle(client);
+
+      expect(mockGetConvo).toHaveBeenCalledWith('user-1', 'cid-retitle');
+      expect(client.titleConvo).toHaveBeenCalledTimes(1);
+      expect(mockSaveConvo).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ conversationId: 'cid-retitle', title: 'Retitled' }),
+        expect.objectContaining({ noUpsert: true }),
+      );
+    });
+
+    it('skips generation for a conversation the user already renamed', async () => {
+      mockGetConvo.mockResolvedValue({ title: 'My renamed chat' });
+      const client = makeClient('Retitled');
+
+      await retitle(client);
+
+      expect(client.titleConvo).not.toHaveBeenCalled();
+      expect(mockCache.set).not.toHaveBeenCalled();
+      expect(mockSaveConvo).not.toHaveBeenCalled();
+    });
+
+    it('discards the title when the user renames the chat while it is generating', async () => {
+      mockGetConvo
+        .mockResolvedValueOnce({ title: 'New Chat' })
+        .mockResolvedValueOnce({ title: 'My renamed chat' });
+      const client = makeClient('Retitled');
+
+      await retitle(client);
+
+      expect(client.titleConvo).toHaveBeenCalledTimes(1);
+      expect(mockCache.set).not.toHaveBeenCalled();
+      expect(mockSaveConvo).not.toHaveBeenCalled();
+    });
+
+    it('skips a conversation that no longer exists', async () => {
+      mockGetConvo.mockResolvedValue(null);
+      const client = makeClient('Retitled');
+
+      await retitle(client);
+
+      expect(client.titleConvo).not.toHaveBeenCalled();
+      expect(mockSaveConvo).not.toHaveBeenCalled();
+    });
+
+    it('does not look the conversation up for a first-turn title', async () => {
+      await addTitle(makeReq(), {
+        text: 'hello',
+        client: makeClient(),
+        conversationId: 'cid-first',
+        immediate: true,
+        convoReady: Promise.resolve(),
+      });
+
+      expect(mockGetConvo).not.toHaveBeenCalled();
+      expect(mockSaveConvo).toHaveBeenCalled();
+    });
   });
 });
