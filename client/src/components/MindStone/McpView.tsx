@@ -355,7 +355,8 @@ export default function MindStoneMcpView() {
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
   const danger = 'rounded bg-red-600 px-3 py-1 text-white disabled:opacity-50';
   const primary = 'rounded bg-surface-submit px-3 py-1 text-white disabled:opacity-50';
-  const secondary = 'rounded border border-border-medium px-3 py-1 disabled:opacity-50';
+  const secondary =
+    'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-3 py-1 disabled:opacity-50';
   const field = 'w-full rounded border border-border-medium bg-surface-secondary p-2';
   const small = 'break-words text-xs text-text-secondary [overflow-wrap:anywhere]';
 
@@ -372,7 +373,7 @@ export default function MindStoneMcpView() {
   return (
     <div className="h-full overflow-y-auto p-6 text-text-primary">
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between rounded-xl bg-surface-primary-alt px-5 py-4">
           <h1 className="text-2xl font-semibold">{localize('com_mindstone_mcp_title')}</h1>
           <Link to="/mindstone" className="text-sm text-link underline hover:text-link-hover">
             {localize('com_mindstone_sec_back')}
@@ -387,10 +388,10 @@ export default function MindStoneMcpView() {
           </p>
         )}
         {/* Both regions stay mounted, so a screen reader announces text that arrives in them. */}
-        <p role="status" className="text-green-600" data-testid="ms-mcp-status">
+        <p role="status" className="text-status-success" data-testid="ms-mcp-status">
           {message?.ok ? message.text : ''}
         </p>
-        <p role="alert" className="text-red-600" data-testid="ms-mcp-alert">
+        <p role="alert" className="text-status-error" data-testid="ms-mcp-alert">
           {message && !message.ok ? message.text : ''}
         </p>
 
@@ -401,7 +402,7 @@ export default function MindStoneMcpView() {
               : localize('com_mindstone_mcp_list_title')}
           </h2>
           {/* Stays mounted, so the text is announced when it arrives. */}
-          <p className="text-sm text-red-600" aria-live="polite" data-testid="ms-mcp-stale">
+          <p className="text-sm text-status-error" aria-live="polite" data-testid="ms-mcp-stale">
             {stale ? localize('com_mindstone_mcp_list_stale') : ''}
           </p>
           {!loaded && <p className="text-sm text-text-secondary">{localize('com_ui_loading')}</p>}
@@ -568,12 +569,12 @@ export default function MindStoneMcpView() {
                               )}
                               {schemaOf(tool)}
                               {tool.unusable && (
-                                <div className="text-xs text-red-600">
+                                <div className="text-xs text-status-error">
                                   {localize('com_mindstone_mcp_unusable', { 0: tool.unusable })}
                                 </div>
                               )}
                               {tool.allowed && tool.changed && (
-                                <div className="text-xs text-red-600">
+                                <div className="text-xs text-status-error">
                                   {localize('com_mindstone_mcp_tool_changed')}
                                 </div>
                               )}
@@ -636,12 +637,12 @@ export default function MindStoneMcpView() {
                 {localize('com_mindstone_mcp_name_hint')}
               </span>
               {serverName !== '' && !nameOk && (
-                <span className="text-xs text-red-600" data-testid="ms-mcp-name-invalid">
+                <span className="text-xs text-status-error" data-testid="ms-mcp-name-invalid">
                   {localize('com_mindstone_mcp_name_invalid')}
                 </span>
               )}
               {nameTaken && (
-                <span className="text-xs text-red-600" data-testid="ms-mcp-name-taken">
+                <span className="text-xs text-status-error" data-testid="ms-mcp-name-taken">
                   {localize('com_mindstone_mcp_name_taken', { 0: serverName })}
                 </span>
               )}
@@ -674,7 +675,7 @@ export default function MindStoneMcpView() {
                 {localize('com_mindstone_mcp_token_hint')}
               </span>
               {secretTaken && (
-                <span className="text-xs text-red-600" data-testid="ms-mcp-secret-taken">
+                <span className="text-xs text-status-error" data-testid="ms-mcp-secret-taken">
                   {localize('com_mindstone_mcp_secret_taken', { 0: mcpSecretName(serverName) })}
                 </span>
               )}

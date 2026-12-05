@@ -86,12 +86,13 @@ export default function MindStoneSecretsView() {
 
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
   const danger = 'rounded bg-red-600 px-3 py-1 text-white disabled:opacity-50';
-  const secondary = 'rounded border border-border-medium px-3 py-1 disabled:opacity-50';
+  const secondary =
+    'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-3 py-1 disabled:opacity-50';
 
   return (
     <div className="h-full overflow-y-auto p-6 text-text-primary">
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between rounded-xl bg-surface-primary-alt px-5 py-4">
           <h1 className="text-2xl font-semibold">{localize('com_mindstone_sec_title')}</h1>
           <Link to="/mindstone" className="text-sm text-link underline hover:text-link-hover">
             {localize('com_mindstone_sec_back')}
@@ -116,7 +117,7 @@ export default function MindStoneSecretsView() {
           </p>
         )}
         {message && (
-          <p role="status" className={message.ok ? 'text-green-600' : 'text-red-600'}>
+          <p role="status" className={message.ok ? 'text-status-success' : 'text-status-error'}>
             {message.text}
           </p>
         )}

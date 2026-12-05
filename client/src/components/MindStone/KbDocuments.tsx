@@ -520,7 +520,7 @@ export default function KbDocuments({
   }
   if (!loaded) {
     return alert ? (
-      <p role="alert" className="text-sm text-red-600" data-testid="ms-kbdocs-alert">
+      <p role="alert" className="text-sm text-status-error" data-testid="ms-kbdocs-alert">
         {visibleText(alert)}
       </p>
     ) : null;
@@ -528,13 +528,14 @@ export default function KbDocuments({
   if (!loaded.documents && hideWithoutDocuments) {
     // Nothing of this component is shown, but a read that failed is still said.
     return alert ? (
-      <p role="alert" className="text-sm text-red-600" data-testid="ms-kbdocs-alert">
+      <p role="alert" className="text-sm text-status-error" data-testid="ms-kbdocs-alert">
         {visibleText(alert)}
       </p>
     ) : null;
   }
 
-  const secondary = 'rounded border border-border-medium px-2 py-1 text-sm disabled:opacity-50';
+  const secondary =
+    'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-2 py-1 text-sm disabled:opacity-50';
   const danger = 'rounded bg-red-600 px-2 py-1 text-sm text-white disabled:opacity-50';
   const index = loaded.index;
   const locked = running || removing;
@@ -627,7 +628,9 @@ export default function KbDocuments({
           {rows.map((row) => (
             <li key={row.key} data-testid={`ms-kbdocs-row-${row.key}`} data-state={row.state}>
               <span className="font-mono">{visibleText(row.name)}</span>:{' '}
-              <span className={row.state === 'failed' ? 'text-red-600' : 'text-text-secondary'}>
+              <span
+                className={row.state === 'failed' ? 'text-status-error' : 'text-text-secondary'}
+              >
                 {row.state === 'failed' ? visibleText(row.note ?? '') : rowText[row.state]}
               </span>
             </li>
@@ -650,7 +653,7 @@ export default function KbDocuments({
         {progress}
       </p>
       {alert && (
-        <p role="alert" className="text-sm text-red-600" data-testid="ms-kbdocs-alert">
+        <p role="alert" className="text-sm text-status-error" data-testid="ms-kbdocs-alert">
           {visibleText(alert)}
         </p>
       )}
@@ -671,7 +674,7 @@ export default function KbDocuments({
       {index?.state === 'error' && (
         <p
           role="alert"
-          className="text-sm text-red-600"
+          className="text-sm text-status-error"
           data-testid="ms-kbdocs-index"
           data-state="error"
         >

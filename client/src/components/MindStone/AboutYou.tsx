@@ -122,14 +122,14 @@ export default function AboutYou({ advanced }: { advanced: boolean }) {
       </h2>
       <p className="mb-2 text-sm text-text-secondary">{localize('com_mindstone_about_hint')}</p>
       {loadError && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-status-error">
           {visibleText(loadError)}
         </p>
       )}
       {file && (
         <div className="flex flex-col gap-2">
           {file.tooLarge && (
-            <p className="text-sm text-red-600">
+            <p className="text-sm text-status-error">
               {localize('com_mindstone_about_too_large', { 0: String(file.bytes) })}
             </p>
           )}
@@ -162,7 +162,7 @@ export default function AboutYou({ advanced }: { advanced: boolean }) {
             {stale && (
               <button
                 type="button"
-                className="rounded border border-border-medium px-3 py-1"
+                className="rounded border border-accent-primary px-3 py-1 text-accent-primary hover:bg-surface-hover"
                 disabled={busy}
                 data-testid="ms-about-reload"
                 onClick={() => void load(true)}
@@ -170,7 +170,7 @@ export default function AboutYou({ advanced }: { advanced: boolean }) {
                 {localize('com_mindstone_about_reload')}
               </button>
             )}
-            <span className={tooBig ? 'text-red-600' : 'text-text-secondary'}>
+            <span className={tooBig ? 'text-status-error' : 'text-text-secondary'}>
               {localize('com_mindstone_about_size', {
                 0: String(bytes),
                 1: String(USER_MD_MAX_BYTES),
@@ -188,7 +188,7 @@ export default function AboutYou({ advanced }: { advanced: boolean }) {
               <div>
                 <button
                   type="button"
-                  className="rounded border border-border-medium px-3 py-1 text-sm"
+                  className="rounded border border-accent-primary px-3 py-1 text-sm text-accent-primary hover:bg-surface-hover"
                   data-testid="ms-about-use-current"
                   onClick={() => {
                     setDraft(current);
@@ -209,7 +209,7 @@ export default function AboutYou({ advanced }: { advanced: boolean }) {
             <p
               role="status"
               data-testid="ms-about-status"
-              className={message.ok ? 'text-sm text-green-600' : 'text-sm text-red-600'}
+              className={message.ok ? 'text-sm text-status-success' : 'text-sm text-status-error'}
             >
               {visibleText(message.text)}
             </p>

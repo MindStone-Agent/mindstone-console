@@ -84,7 +84,7 @@ export default function MindStoneMemoryView() {
         <p className="text-sm text-text-secondary">{localize('com_mindstone_mem_hint')}</p>
 
         {loadError && (
-          <p role="alert" className="text-red-500" data-testid="ms-mem-error">
+          <p role="alert" className="text-status-error" data-testid="ms-mem-error">
             {loadError}
           </p>
         )}

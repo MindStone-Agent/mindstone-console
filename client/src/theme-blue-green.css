@@ -32,9 +32,9 @@ html {
   --palette-gold: 248 200 56; /* #F8C838: the MindStone logo's gold, for small accents only (gold on white is 1.6:1: never text) */
   --palette-light: 240 240 240; /* #F0F0F0 */
 
-  /* Light: white and blue-tinted surfaces, navy text, blue actions, teal focus. */
-  --accent-primary: var(--palette-teal);
-  --accent-primary-hover: var(--palette-teal-deep);
+  /* Light: white reading surfaces, a pale blue-green sidebar and header bands, navy text, blue actions, teal-green accents and focus. */
+  --accent-primary: var(--palette-teal-deep); /* accent text and marks: 7.1:1 on white, 5.6:1 on the hover fill */
+  --accent-primary-hover: 0 77 85; /* #004D55 */
   --ring-primary: var(--palette-teal);
   --text-primary: var(--palette-navy-ink);
   --text-secondary: 61 79 99; /* #3D4F63 */
@@ -43,22 +43,22 @@ html {
   --link: var(--palette-blue);
   --link-hover: var(--palette-navy);
   --surface-primary: 255 255 255;
-  --surface-primary-alt: 244 247 251; /* #F4F7FB */
+  --surface-primary-alt: 228 242 244; /* #E4F2F4: the pale blue-green of the sidebar and page header bands */
   --surface-primary-contrast: 236 241 247; /* #ECF1F7 */
-  --surface-secondary: 244 247 251;
+  --surface-secondary: 244 247 251; /* #F4F7FB */
   --surface-secondary-alt: 227 234 243; /* #E3EAF3 */
   --surface-tertiary: 236 241 247;
-  --surface-hover: 227 234 243;
-  --surface-hover-alt: 213 224 238; /* #D5E0EE */
-  --surface-active: 227 234 243;
-  --surface-active-alt: 213 224 238;
+  --surface-hover: 211 232 238; /* #D3E8EE: visible on the blue-green sidebar */
+  --surface-hover-alt: 196 227 232; /* #C4E3E8 */
+  --surface-active: 211 232 238;
+  --surface-active-alt: 196 227 232; /* #C4E3E8: the selected sidebar item */
   --surface-composer-hover: 227 234 243;
   --surface-submit: var(--palette-blue);
   --surface-submit-hover: var(--palette-navy);
-  --border-light: 225 232 240; /* #E1E8F0 */
-  --border-medium: 207 218 230; /* #CFDAE6 */
-  --border-medium-alt: 207 218 230;
-  --border-heavy: 169 187 208; /* #A9BBD0 */
+  --border-light: 213 227 240; /* #D5E3F0 */
+  --border-medium: 185 207 229; /* #B9CFE5: blue-tinted card borders */
+  --border-medium-alt: 185 207 229;
+  --border-heavy: 139 168 201; /* #8BA8C9 */
   --status-info: var(--palette-blue);
   --status-info-subtle: 234 242 251; /* #EAF2FB */
   --status-info-border: var(--palette-blue-soft);
@@ -109,6 +109,7 @@ html {
   --status-success: var(--palette-green);
   --status-success-subtle: 10 52 60; /* #0A343C */
   --status-success-border: var(--palette-teal);
+  --status-warning: var(--palette-gold); /* gold on navy: warnings, pending */
 }
 
 /* style.css pins the dark page to #171717 / #212121; the blue-green page is navy ink. */
@@ -124,6 +125,28 @@ html {
 }
 .dark :focus-visible {
   outline-color: rgb(var(--ring-primary));
+}
+
+/* The chat composer: a brand-blue edge (teal in dark) that takes the accent while typing, and a send
+   button in the submit color with a white arrow once there is something to send. The chat components
+   are unchanged; these follow their test ids. */
+[data-testid='composer-surface'] {
+  border-color: rgb(var(--palette-blue-mid));
+}
+.dark [data-testid='composer-surface'] {
+  border-color: rgb(var(--palette-teal));
+}
+[data-testid='composer-surface']:focus-within {
+  border-color: rgb(var(--accent-primary));
+}
+#send-button:not(:disabled) {
+  background-color: rgb(var(--surface-submit));
+}
+#send-button:not(:disabled):hover {
+  background-color: rgb(var(--surface-submit-hover));
+}
+#send-button:not(:disabled) svg {
+  color: rgb(255 255 255);
 }
 
 /* Sign-in fields: style.css paints #0D0D0D inside them in dark; on the navy card they take the card's color. */

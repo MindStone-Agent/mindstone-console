@@ -179,7 +179,7 @@ function SaveLine({ result, testId }: { result: Result | null; testId: string })
     <p
       role="status"
       data-testid={testId}
-      className={result?.ok ? 'text-sm text-green-600' : 'text-sm text-red-600'}
+      className={result?.ok ? 'text-sm text-status-success' : 'text-sm text-status-error'}
     >
       {result?.text ?? ''}
     </p>
@@ -313,7 +313,7 @@ export default function MindStoneModelsView() {
   return (
     <div className="h-full overflow-y-auto p-6 text-text-primary">
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between rounded-xl bg-surface-primary-alt px-5 py-4">
           <h1 className="text-2xl font-semibold">{localize('com_mindstone_models_title')}</h1>
           <Link to="/mindstone" className="text-sm text-link underline hover:text-link-hover">
             {localize('com_mindstone_sec_back')}
@@ -321,7 +321,7 @@ export default function MindStoneModelsView() {
         </div>
         <p className="text-sm text-text-secondary">{localize('com_mindstone_models_intro')}</p>
         {loadError && (
-          <p role="alert" className="text-red-600" data-testid="ms-models-error">
+          <p role="alert" className="text-status-error" data-testid="ms-models-error">
             {localize(loadError)}
           </p>
         )}
@@ -526,7 +526,7 @@ export default function MindStoneModelsView() {
                     onChange={(value) => setLengthField('minRecentMessages', value)}
                   />
                   {problem && (
-                    <p className="text-sm text-red-600" data-testid="ms-models-length-problem">
+                    <p className="text-sm text-status-error" data-testid="ms-models-length-problem">
                       {localize('com_mindstone_models_window_order')}
                     </p>
                   )}

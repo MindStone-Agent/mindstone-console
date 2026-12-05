@@ -146,7 +146,7 @@ describe("MindStone approvals: deciding a persona's component cards (MindStone-A
     await screen.findByRole('status');
     expect(screen.getByRole('status')).toHaveTextContent('embedding provider unreachable');
     // Written but not indexed isn't a success: it reads as a problem.
-    expect(screen.getByRole('status')).toHaveClass('text-red-600');
+    expect(screen.getByRole('status')).toHaveClass('text-status-error');
   });
 
   it('an approved workflow that could not join its persona says so (listed: false)', async () => {

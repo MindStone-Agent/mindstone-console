@@ -132,7 +132,8 @@ export default function PersonaEditor({
   };
 
   const input = 'rounded border border-border-medium bg-surface-primary px-2 py-1 text-sm';
-  const secondary = 'rounded border border-border-medium px-2 py-1 text-sm disabled:opacity-50';
+  const secondary =
+    'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-2 py-1 text-sm disabled:opacity-50';
   const primary = 'rounded bg-surface-submit px-3 py-1 text-white disabled:opacity-50';
   const section = 'flex flex-col gap-2 border-t border-border-light pt-3';
   const workflowName = (id: string) => workflows.find((workflow) => workflow.id === id)?.name;
@@ -149,7 +150,7 @@ export default function PersonaEditor({
     // A failed load can still be closed, so the list is usable again.
     return message ? (
       <div className="flex items-center gap-2" data-testid="ms-persona-editor-failed">
-        <p className="text-sm text-red-600">{visibleText(message.text)}</p>
+        <p className="text-sm text-status-error">{visibleText(message.text)}</p>
         <button type="button" className={secondary} onClick={onClose}>
           {localize('com_mindstone_pe_close')}
         </button>
@@ -250,7 +251,7 @@ export default function PersonaEditor({
                   {index + 1}. {visibleText(workflowName(id) ?? id)}{' '}
                   {workflowBroken(id) && (
                     <span
-                      className="text-xs text-red-600"
+                      className="text-xs text-status-error"
                       data-testid={`ms-pe-workflow-broken-${id}`}
                     >
                       {localize('com_mindstone_pe_workflow_broken')}
@@ -394,7 +395,7 @@ export default function PersonaEditor({
                   />
                   {visibleText(kb.name)}{' '}
                   {kb.error && (
-                    <span className="text-xs text-red-600">
+                    <span className="text-xs text-status-error">
                       {localize('com_mindstone_pe_kb_broken')}
                     </span>
                   )}{' '}
@@ -431,7 +432,7 @@ export default function PersonaEditor({
             >
               <span>
                 <span className="font-mono">{visibleText(id)}</span>{' '}
-                <span className="text-xs text-red-600">
+                <span className="text-xs text-status-error">
                   {localize('com_mindstone_pe_kb_missing')}
                 </span>
               </span>
@@ -476,7 +477,10 @@ export default function PersonaEditor({
         </button>
       </div>
       {message && (
-        <p role="status" className={message.ok ? 'text-sm text-green-600' : 'text-sm text-red-600'}>
+        <p
+          role="status"
+          className={message.ok ? 'text-sm text-status-success' : 'text-sm text-status-error'}
+        >
           {visibleText(message.text)}
         </p>
       )}

@@ -31,7 +31,7 @@ describe('the sqlite-vec extension missing (#53)', () => {
   it('is still a warning when search has no vectors at all', () => {
     render(<MemoryStatus memory={{ sqlite: { ...noExtension, vectorBackend: 'lexical' } }} />);
     expect(screen.getByText(/com_mindstone_sys_sqlite_vec .*vec_version/)).toHaveClass(
-      'text-orange-500',
+      'text-status-warning',
     );
   });
 });

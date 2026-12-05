@@ -79,7 +79,8 @@ export default function SkillPicker({
   );
   const byId = new Map(installed.map((skill) => [skill.id, skill]));
   const addable = installed.filter((skill) => !selected.includes(skill.id));
-  const secondary = 'rounded border border-border-medium px-3 py-1 disabled:opacity-50';
+  const secondary =
+    'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-3 py-1 disabled:opacity-50';
   const primary = 'rounded bg-surface-submit px-3 py-1 text-white disabled:opacity-50';
 
   /** Install a drafted skill and add it; on a refusal it stays pending, saying why. */
@@ -146,7 +147,7 @@ export default function SkillPicker({
                   {skill ? visibleText(skill.label) : visibleText(id)}{' '}
                   <span className="font-mono text-xs text-text-secondary">{visibleText(id)}</span>
                   {!skill && (
-                    <span className="ml-2 text-xs text-red-600">
+                    <span className="ml-2 text-xs text-status-error">
                       {localize('com_mindstone_picker_not_installed')}
                     </span>
                   )}
@@ -268,7 +269,7 @@ export default function SkillPicker({
       {message && (
         <p
           role="status"
-          className={`break-words text-sm [overflow-wrap:anywhere] ${message.ok ? 'text-green-600' : 'text-red-600'}`}
+          className={`break-words text-sm [overflow-wrap:anywhere] ${message.ok ? 'text-status-success' : 'text-status-error'}`}
         >
           {visibleText(message.text)}
         </p>

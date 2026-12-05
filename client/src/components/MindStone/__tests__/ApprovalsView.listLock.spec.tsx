@@ -208,7 +208,7 @@ describe('MindStone approvals: the locked list, failed decisions and not-in-use 
     fireEvent.click(await screen.findByText(kbCard.summary));
     approve(await screen.findByRole('region', { name: kbCard.summary }));
     const status = await screen.findByRole('status');
-    expect(status).toHaveClass('text-red-600');
+    expect(status).toHaveClass('text-status-error');
   });
 
   it('the deciding note is announced (a live region)', async () => {

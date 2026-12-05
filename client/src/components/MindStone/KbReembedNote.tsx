@@ -45,7 +45,7 @@ export default function KbReembedNote({
   const reason = typeof reembed.reason === 'string' && reembed.reason ? reembed.reason : undefined;
   return (
     <span
-      className={`block text-xs ${reembed.gaveUp ? 'text-red-600' : 'text-text-secondary'}`}
+      className={`block text-xs ${reembed.gaveUp ? 'text-status-error' : 'text-text-secondary'}`}
       data-testid={testId}
     >
       {reembed.gaveUp

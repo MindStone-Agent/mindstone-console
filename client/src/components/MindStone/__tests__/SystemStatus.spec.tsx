@@ -80,7 +80,7 @@ const problems = (): SystemStatusData => ({
   handoff: { exists: false, bytes: 0 },
 });
 
-const warnings = () => document.querySelectorAll('.text-red-500, .text-orange-500');
+const warnings = () => document.querySelectorAll('.text-status-error, .text-status-warning');
 
 describe('MindStone SystemStatus', () => {
   it('says so when the gateway sends no system block', () => {
@@ -160,7 +160,7 @@ describe('MindStone SystemStatus', () => {
     expect(screen.getByTestId('ms-system-overall')).toHaveTextContent(
       'com_mindstone_sys_ok_issues[10]',
     );
-    expect(screen.getByTestId('ms-system-overall')).toHaveClass('text-orange-500');
+    expect(screen.getByTestId('ms-system-overall')).toHaveClass('text-status-warning');
     expect(warnings()).toHaveLength(11); // the ten, plus the top line
   });
 
@@ -465,7 +465,7 @@ describe('MindStone SystemStatus against a real gateway payload', () => {
     const telegram = screen.getByTestId('ms-sys-connector-telegram');
     expect(telegram).toHaveTextContent('com_mindstone_sys_enabled_lc');
     expect(telegram).toHaveTextContent('com_mindstone_sys_state_error');
-    expect(telegram.querySelectorAll('.text-red-500')).toHaveLength(1);
+    expect(telegram.querySelectorAll('.text-status-error')).toHaveLength(1);
     expect(telegram).toHaveTextContent('credential unresolved: secret file not found');
     expect(screen.getByTestId('ms-sys-connector-discord')).toHaveTextContent(
       'com_mindstone_sys_state_never_started',
