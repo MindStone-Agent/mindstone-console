@@ -127,7 +127,9 @@ describe('MindStone Skill Builder page', () => {
     expect(broken).toHaveTextContent('bad JSON');
     expect(within(broken).getByRole('button')).toBeDisabled();
     expect(screen.getByText('com_mindstone_skill_need_advanced')).toBeInTheDocument();
-    expect(screen.getByTestId('ms-skills-need-advanced')).toHaveTextContent('com_mindstone_skill_need_advanced');
+    expect(screen.getByTestId('ms-skills-need-advanced')).toHaveTextContent(
+      'com_mindstone_skill_need_advanced',
+    );
   });
 
   it('tells a non-admin the page is for admins', async () => {
