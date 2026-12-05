@@ -19,6 +19,9 @@ type Secret = {
   gatewayCredential: boolean;
 };
 
+/** Config syntax, not prose: shown as code, the same in every language. */
+const TOKEN_FILE_EXAMPLE = 'tokenFile: "secrets/<name>"';
+
 const BASE = '/api/mindstone/admin';
 
 /** The names the gateway's secrets endpoint accepts; anything else was made on the host (#92). */
@@ -94,6 +97,17 @@ export default function MindStoneSecretsView() {
           </Link>
         </div>
         <p className="text-sm text-text-secondary">{localize('com_mindstone_sec_intro')}</p>
+        <details className="text-sm text-text-secondary" data-testid="ms-sec-config-help">
+          <summary className="cursor-pointer select-none">
+            {localize('com_mindstone_sec_config_help_summary')}
+          </summary>
+          <p className="mt-1">
+            {localize('com_mindstone_sec_config_help')}{' '}
+            <code className="rounded bg-surface-secondary px-1 font-mono text-xs">
+              {TOKEN_FILE_EXAMPLE}
+            </code>
+          </p>
+        </details>
         {!advanced && (
           <p className="text-sm text-text-secondary">
             {localize('com_mindstone_sec_need_advanced')}

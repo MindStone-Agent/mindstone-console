@@ -1,7 +1,30 @@
-import { useEffect } from 'react';
+import { useEffect, useReducer } from 'react';
 import { useTheme } from '@librechat/client';
+import { QueryKeys } from 'librechat-data-provider';
+import { useQueryClient } from '@tanstack/react-query';
 import type { IThemeRGB } from '@librechat/client';
 import { useGetStartupConfig } from '~/data-provider';
+
+/**
+ * Renders again whenever the startup config's query is put back in the cache.
+ * Signing out (which also runs on a first, signed-out visit) removes every
+ * query; an observer only moves to the new one when its component renders, and
+ * nothing else re-renders this one, so the brand never applied on the sign-in
+ * page until a login attempt did (punch list #21).
+ */
+function useFollowStartupConfigQuery() {
+  const queryClient = useQueryClient();
+  const [, rerender] = useReducer((count: number) => count + 1, 0);
+  useEffect(
+    () =>
+      queryClient.getQueryCache().subscribe((event) => {
+        if (event.type === 'added' && event.query.queryKey[0] === QueryKeys.startupConfig) {
+          rerender();
+        }
+      }),
+    [queryClient],
+  );
+}
 
 /** The theme name a runtime brand is applied under, so it can be told apart and cleared. */
 export const RUNTIME_BRAND_THEME = 'brand';
@@ -15,6 +38,7 @@ export const RUNTIME_BRAND_THEME = 'brand';
  * light/dark choice is never touched: the colors layer over either mode.
  */
 export default function RuntimeBrand({ envTheme }: { envTheme?: IThemeRGB }) {
+  useFollowStartupConfigQuery();
   const { data: startupConfig } = useGetStartupConfig();
   const { setThemeRGB, setThemeName, setThemeDefinition, themeName } = useTheme();
   const brandTheme = startupConfig?.brandTheme;

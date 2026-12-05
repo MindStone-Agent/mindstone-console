@@ -2073,6 +2073,8 @@ export const interfaceSchema = z
     /** Tool keys (and `'mcp'` or an MCP server name) pinned to the prompt bar by default */
     defaultPinnedTools: z.array(z.string()).optional(),
     buildInfo: z.boolean().optional(),
+    /** Settings > Langfuse, where an admin connects their own Langfuse project. `false` hides it; unset keeps it wherever tracing allows a connection. */
+    langfuseConnection: z.boolean().optional(),
     remoteAgents: z
       .object({
         use: z.boolean().optional(),

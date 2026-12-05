@@ -38,6 +38,7 @@ const {
   loadToolApprovalHooks,
   maybeInjectQueryDevtoolsBootstrap,
   injectConfiguredFooterBootstrap,
+  injectAppTitle,
   preAuthTenantMiddleware,
   requestContextMiddleware,
   configureServerTimeouts,
@@ -543,6 +544,8 @@ if (cluster.isMaster) {
       customFooter: process.env.CUSTOM_FOOTER,
       interfaceConfig: baseAppConfig?.interfaceConfig,
     });
+
+    indexHTML = injectAppTitle(indexHTML, process.env.APP_TITLE);
 
     const cspPolicy = createCspPolicy();
     const shellCache = shellCacheHeaders(cspPolicy != null);
