@@ -77,6 +77,29 @@ describe('MindStone approvals: plain row labels (punch list #5)', () => {
     );
   });
 
+  it("shows a kind or status it doesn't know as the gateway sent it, in a neutral pill", async () => {
+    const future = {
+      id: 'f0000000-1111-4222-8333-444455556666',
+      status: 'deferred',
+      kind: 'calendar_invite',
+      connectorId: 'openai',
+      summary: 'invite for Friday',
+    };
+    mockGet.mockResolvedValue({ actions: [future], status: { pending: 0 } });
+    render(
+      <MemoryRouter>
+        <ApprovalsView />
+      </MemoryRouter>,
+    );
+    const row = (await screen.findByText('invite for Friday')).closest('button') as HTMLElement;
+    const pill = within(row).getByTestId('ms-appr-status');
+    expect(pill).toHaveTextContent('deferred');
+    expect(pill.className).toContain('bg-status-neutral-subtle');
+    expect(pill.className).not.toContain('status-warning');
+    expect(within(row).getByText('calendar_invite')).toBeInTheDocument();
+    expect(within(row).getByText('com_mindstone_appr_source_console')).toBeInTheDocument();
+  });
+
   it('keeps the full card id in the detail', async () => {
     serve();
     render(

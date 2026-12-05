@@ -23,6 +23,7 @@ import {
   KIND_LABELS,
   STATUS_CLASSES,
   STATUS_LABELS,
+  UNKNOWN_STATUS_CLASS,
   sourceLabel,
   plainSummary,
 } from './approvalLabels';
@@ -149,11 +150,13 @@ function CardLabels({ action }: { action: Summary }) {
       <span
         className={cn(
           'rounded-full border px-2 py-0.5 font-medium',
-          STATUS_CLASSES[action.status] ?? STATUS_CLASSES.pending,
+          STATUS_CLASSES[action.status] ?? UNKNOWN_STATUS_CLASS,
         )}
         data-testid="ms-appr-status"
       >
-        {STATUS_LABELS[action.status] ? localize(STATUS_LABELS[action.status]) : action.status}
+        {STATUS_LABELS[action.status]
+          ? localize(STATUS_LABELS[action.status])
+          : visibleText(String(action.status))}
       </span>
       <span className="font-medium text-text-primary">
         {kind ? localize(kind) : visibleText(action.kind)}

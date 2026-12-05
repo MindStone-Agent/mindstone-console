@@ -82,6 +82,8 @@ export const dropMissingBrandAssets = <T extends BrandAssetUrls>(
 /**
  * The startup config's filter for brand images: drops each logo or favicon
  * path with no file under `roots`, and reports each one once per process.
+ * Each path is looked up once; a file added later is picked up on restart,
+ * which is also when a changed brand setting takes effect.
  */
 export const createBrandAssetFilter = ({
   roots,
@@ -90,7 +92,17 @@ export const createBrandAssetFilter = ({
   roots: string[];
   warn: (message: string) => void;
 }) => {
-  const assetExists = createStaticAssetCheck(roots);
+  const check = createStaticAssetCheck(roots);
+  /** One look per path: the brand settings come from the environment, so they hold until a restart. */
+  const known = new Map<string, boolean>();
+  const assetExists = (urlPath: string): boolean => {
+    let exists = known.get(urlPath);
+    if (exists === undefined) {
+      exists = check(urlPath);
+      known.set(urlPath, exists);
+    }
+    return exists;
+  };
   const reported = new Set<string>();
   const onMissing = (field: keyof BrandAssetUrls, url: string) => {
     if (reported.has(url)) {
