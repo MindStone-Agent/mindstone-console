@@ -102,6 +102,9 @@ describe('the Documents page (#279)', () => {
     expect(screen.getByTestId('ms-docs-persona-note')).toHaveTextContent(
       'A persona can have documents of its own.',
     );
+    expect(screen.getByTestId('ms-docs-persona-note')).toHaveTextContent(
+      'A persona that lists knowledge bases uses these documents only if it lists Documents.',
+    );
     expect(screen.getByRole('link', { name: 'Go to Personas' })).toHaveAttribute(
       'href',
       '/mindstone/personas',

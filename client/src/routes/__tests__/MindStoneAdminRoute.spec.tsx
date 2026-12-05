@@ -56,10 +56,10 @@ describe('MindStoneAdminRoute', () => {
 
   it("sets the tab to the deployment's name", () => {
     mockUser = { id: 'a1', role: 'ADMIN' };
-    mockAppTitle = 'Arcova';
+    mockAppTitle = 'Example Co';
     document.title = 'Some chat';
     renderAt('/mindstone');
-    expect(document.title).toBe('Arcova');
+    expect(document.title).toBe('Example Co');
     mockAppTitle = undefined;
   });
 

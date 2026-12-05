@@ -13,8 +13,8 @@ const SHELL =
 
 describe('injectAppTitle', () => {
   it('serves the deployment title in the shell', () => {
-    expect(injectAppTitle(SHELL, 'Arcova')).toContain('<title>Arcova</title>');
-    expect(injectAppTitle(SHELL, 'Arcova')).not.toContain('MindStone Console');
+    expect(injectAppTitle(SHELL, 'Example Co')).toContain('<title>Example Co</title>');
+    expect(injectAppTitle(SHELL, 'Example Co')).not.toContain('MindStone Console');
   });
 
   it('escapes the title as text', () => {

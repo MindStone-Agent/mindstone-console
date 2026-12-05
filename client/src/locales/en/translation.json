@@ -3409,7 +3409,7 @@
   "com_mindstone_ent_registered": "Saved {{0}}: {{1}} models, sent to {{2}}.",
   "com_mindstone_ent_test": "Test",
   "com_mindstone_ent_testing": "Testing…",
-  "com_mindstone_ent_test_hint": "Test sends one short message to the model, the same way a chat would.",
+  "com_mindstone_ent_test_hint": "Test sends one short message to this provider's first model, or to the model you chose if it is one of this provider's, the same way a chat would. The result names the model it tried.",
   "com_mindstone_ent_test_ok": "{{0}} answered in {{1}} ms: {{2}}",
   "com_mindstone_ent_test_failed": "{{0}} didn't answer: {{1}}",
   "com_mindstone_ent_change": "Change",
@@ -3658,7 +3658,7 @@
   "com_mindstone_docs_back": "Back to settings",
   "com_mindstone_docs_intro": "Add files here and the agent can use what they say in its answers. It is told which file each passage came from, so it can name the file.",
   "com_mindstone_docs_scope": "The agent can use these documents in any conversation it answers as you, including apps you run through it.",
-  "com_mindstone_docs_persona_note": "A persona can have documents of its own. Add those on the Personas page.",
+  "com_mindstone_docs_persona_note": "A persona can have documents of its own. Add those on the Personas page. A persona that lists knowledge bases uses these documents only if it lists Documents.",
   "com_mindstone_docs_personas_link": "Go to Personas",
   "com_mindstone_docs_name": "the agent's knowledge base",
   "com_mindstone_docs_try": "Try it: start a new chat and ask about something in a document."
