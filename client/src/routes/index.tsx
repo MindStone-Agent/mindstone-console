@@ -15,6 +15,7 @@ import MindStoneProvidersView from '~/components/MindStone/ProvidersView';
 import MindStoneSettingsView from '~/components/MindStone/SettingsView';
 import MindStonePersonasView from '~/components/MindStone/PersonasView';
 import MindStoneSecretsView from '~/components/MindStone/SecretsView';
+import MindStoneModelsView from '~/components/MindStone/ModelsView';
 import MindStoneSkillsView from '~/components/MindStone/SkillsView';
 import MindStoneMemoryView from '~/components/MindStone/MemoryView';
 import MindStoneMcpView from '~/components/MindStone/McpView';
@@ -208,6 +209,15 @@ export const router = createBrowserRouter(
               element: (
                 <MindStoneAdminRoute>
                   <MindStoneProvidersView />
+                </MindStoneAdminRoute>
+              ),
+            },
+            {
+              /** MindStone models and conversation length (MindStone-Agent #297). The server route enforces admin. */
+              path: 'mindstone/models',
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneModelsView />
                 </MindStoneAdminRoute>
               ),
             },
