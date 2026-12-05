@@ -13,6 +13,7 @@
  * tenant.
  */
 const express = require('express');
+const mongoSanitize = require('express-mongo-sanitize');
 const { logger, SystemCapabilities } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
@@ -146,6 +147,11 @@ const LONG_WAIT = { paths: new Set(['memory/pull']), heartbeatMs: 10_000 };
  * A knowledge-base document is uploaded as JSON (#279): POST .../sources with the file's text in the
  * body. One request may be as large as the gateway accepts, its limits.maxRequestBytes (12582912):
  * keep the two numbers the same. Every other route keeps the app-wide JSON limit.
+ *
+ * Uploads are not counted or queued here. One accepted upload can hold about four times its size in
+ * memory while it is handled (the bytes as they arrive, the parsed text, and the JSON sent on to the
+ * gateway), and only an admin with the manage capability can send one: the body is read after that
+ * check.
  */
 const KB_DOCUMENT_BODY_BYTES = 12 * 1024 * 1024;
 /** The POST paths that take a body that large, as the allowlist spells them. One line adds another. */
@@ -176,7 +182,12 @@ function exceptKbDocumentUpload(parser) {
       : parser(req, res, next);
 }
 
-/** Reads a document upload's body, up to KB_DOCUMENT_BODY_BYTES; a body already read is left as it is. */
+/**
+ * Reads a document upload's body, up to KB_DOCUMENT_BODY_BYTES; a body already read is left as it is.
+ * The app-wide sanitizer (server/index.js) ran before this, when there was no body yet, so the body
+ * gets the same pass here: keys that start with $ or hold a dot are dropped. Values are never
+ * changed, so a document's title and text arrive as they were sent.
+ */
 function readKbDocument(req, res, next) {
   const segments = req.params.path;
   const path = Array.isArray(segments) ? segments.join('/') : (segments ?? '');
@@ -185,13 +196,19 @@ function readKbDocument(req, res, next) {
   }
   return parseKbDocument(req, res, (error) => {
     if (!error) {
+      if (req.body) {
+        req.body = mongoSanitize.sanitize(req.body);
+      }
       return next();
     }
     // Fixed words only: a parse error can quote the body.
     if (error.type === 'entity.too.large') {
+      // A file under the document limit can still be over this one: quotes, backslashes, line ends
+      // and control characters each take more than one byte as JSON.
       return res.status(413).json({
         ok: false,
-        error: 'This file is too large to send in one request.',
+        error:
+          'This file is too large to send in one request. Files with many special characters take more room.',
         code: 'request_too_large',
       });
     }

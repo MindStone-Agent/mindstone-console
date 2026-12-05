@@ -23,6 +23,20 @@ describe('Experimental server configuration', () => {
     expect(source).toMatch(/if \(shuttingDown\) \{[\s\S]*?return;[\s\S]*?Starting a new worker/);
   });
 
+  it('leaves a knowledge-base document upload to the MindStone router, as index.js does', () => {
+    const jsonParserIndex = source.indexOf(
+      "app.use(routes.mindstone.exceptKbDocumentUpload(express.json({ limit: '3mb' })));",
+    );
+    const sanitizerIndex = source.indexOf('app.use(mongoSanitize());');
+    const mindstoneRouteIndex = source.indexOf("app.use('/api/mindstone', routes.mindstone);");
+
+    expect(jsonParserIndex).toBeGreaterThan(-1);
+    expect(sanitizerIndex).toBeGreaterThan(jsonParserIndex);
+    expect(mindstoneRouteIndex).toBeGreaterThan(sanitizerIndex);
+    // No JSON parser of the app's own beside it: that one would read an upload before anyone is signed in.
+    expect(source).not.toMatch(/app\.use\(\s*express\.json\(/);
+  });
+
   it('starts approval expiry after installing the scheduled-run callback', () => {
     const handlerIndex = source.indexOf(
       'GenerationJobManager.setApprovalExpiredHandler(recordExpiredScheduleApproval);',

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import KbDocuments, { BATCH_MAX, POLL_MAX, POLL_MS } from '../KbDocuments';
 import PrivateKnowledgebases from '../PrivateKnowledgebases';
+import english from '~/locales/en/translation.json';
 
 const mockLocalize = (key: string, values?: Record<string, string>) =>
   values ? `${key}:${Object.values(values).join('|')}` : key;
@@ -201,6 +202,30 @@ describe('knowledge-base documents (#279)', () => {
     });
   });
 
+  it('refuses a file that holds a NUL character, as UTF-16 text without a mark at its start does', async () => {
+    await mount();
+    mockPost.mockResolvedValue(added('good.md'));
+    pick([
+      file('nul.md', bytes([0x61, 0x00, 0x62])),
+      // "hi" in UTF-16: every other byte is zero, and all of it is valid UTF-8.
+      file('utf16.txt', bytes([0x68, 0x00, 0x69, 0x00])),
+      file('good.md', 'fine'),
+    ]);
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-kbdocs-progress')).toHaveTextContent(
+        'com_mindstone_kbdoc_summary:1|2',
+      ),
+    );
+    expect(screen.getByTestId('ms-kbdocs-row-0')).toHaveTextContent(
+      'nul.md: com_mindstone_kbdoc_refused_not_text',
+    );
+    expect(screen.getByTestId('ms-kbdocs-row-1')).toHaveTextContent(
+      'utf16.txt: com_mindstone_kbdoc_refused_not_text',
+    );
+    expect(mockPost).toHaveBeenCalledTimes(1);
+    expect(mockPost.mock.calls[0][1].title).toBe('good.md');
+  });
+
   it('takes none of a batch over 20 files and says so; 20 are all sent', async () => {
     await mount();
     mockPost.mockImplementation((_url: string, body: { title: string }) =>
@@ -303,6 +328,21 @@ describe('knowledge-base documents (#279)', () => {
     );
   });
 
+  it('says what to drop when a drop holds no files, and sends nothing', async () => {
+    await mount();
+    const zone = screen.getByTestId('ms-kbdocs-zone');
+    // Text or a link dragged in: the browser gives no files.
+    fireEvent.drop(zone, { dataTransfer: { files: [] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('com_mindstone_kbdoc_drop_files');
+    expect(screen.queryByTestId('ms-kbdocs-rows')).not.toBeInTheDocument();
+    expect(mockPost).not.toHaveBeenCalled();
+    // The line goes when files are added.
+    mockPost.mockResolvedValue(added('a.md'));
+    fireEvent.drop(zone, { dataTransfer: { files: [file('a.md')] } });
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('lists the documents with size and time; Remove only on uploaded ones', async () => {
     await mount(
       answer({ documents: [UPLOADED, ON_HOST], index: { state: 'ready', entryCount: 7 } }),
@@ -312,11 +352,11 @@ describe('knowledge-base documents (#279)', () => {
     expect(uploaded).toHaveTextContent('com_mindstone_kbdoc_size_kb:2');
     expect(uploaded).toHaveTextContent(new Date(UPLOADED.addedAt).toLocaleString());
     expect(within(uploaded).getByRole('button')).toHaveTextContent('com_mindstone_kbdoc_remove');
-    expect(uploaded).not.toHaveTextContent('com_mindstone_kbdoc_on_host');
+    expect(uploaded).not.toHaveTextContent('com_mindstone_kbdoc_not_from_page');
     const onHost = screen.getByTestId(`ms-kbdocs-doc-${ON_HOST.id}`);
     expect(onHost).toHaveTextContent('plant/notes');
     expect(onHost).toHaveTextContent('com_mindstone_kbdoc_size_bytes:300');
-    expect(onHost).toHaveTextContent('com_mindstone_kbdoc_on_host');
+    expect(onHost).toHaveTextContent('com_mindstone_kbdoc_not_from_page');
     expect(within(onHost).queryByRole('button')).not.toBeInTheDocument();
     expect(screen.queryByTestId('ms-kbdocs-none')).not.toBeInTheDocument();
     expect(screen.getByTestId('ms-kbdocs-index')).toHaveTextContent('com_mindstone_kbdoc_ready:7');
@@ -358,6 +398,24 @@ describe('knowledge-base documents (#279)', () => {
     );
     expect(screen.getByTestId(`ms-kbdocs-doc-${ON_HOST.id}`)).toBeInTheDocument();
     expect(mockDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves focus to the question, back to Remove on Cancel, and to Add documents after a removal', async () => {
+    await mount(answer({ documents: [UPLOADED, ON_HOST] }));
+    const removeButton = () => screen.getByTestId(`ms-kbdocs-remove-${UPLOADED.id}`);
+    removeButton().focus();
+    fireEvent.click(removeButton());
+    // The safe answer has the focus.
+    const cancel = screen.getByText('com_mindstone_cancel');
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.click(cancel);
+    expect(document.activeElement).toBe(removeButton());
+    fireEvent.click(removeButton());
+    mockDelete.mockResolvedValue({ ok: true, index: { state: 'ready', entryCount: 1 } });
+    mockGet.mockResolvedValue(answer({ documents: [ON_HOST] }));
+    fireEvent.click(screen.getByTestId(`ms-kbdocs-confirm-${UPLOADED.id}`));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('ms-kbdocs-add')));
+    expect(screen.queryByTestId(`ms-kbdocs-doc-${UPLOADED.id}`)).not.toBeInTheDocument();
   });
 
   it("shows the gateway's words when a removal is refused, and keeps the document", async () => {
@@ -466,6 +524,100 @@ describe('knowledge-base documents (#279)', () => {
       );
     });
 
+    it('waits for a slow answer instead of asking over it', async () => {
+      await mountIndexing();
+      // Each answer now takes 4 s, longer than the wait between two polls: indexing once, then ready.
+      const slow = (index: Answer) => () =>
+        new Promise((resolve) => setTimeout(() => resolve(answer({ index })), 4000));
+      mockGet
+        .mockImplementationOnce(slow({ state: 'indexing', entryCount: 0 }))
+        .mockImplementation(slow({ state: 'ready', entryCount: 5 }));
+      // A second at a time, so an answer is taken in before the next poll is due.
+      const seconds = async (count: number) => {
+        for (let passed = 0; passed < count; passed += 1) {
+          await act(async () => {
+            jest.advanceTimersByTime(1000);
+          });
+        }
+      };
+      // Asked at 3 s; at 6 s that poll is still out, so no second one starts.
+      await seconds(6);
+      expect(mockGet).toHaveBeenCalledTimes(2);
+      // Answered at 7 s (indexing); asked again at 9 s; answered at 13 s (ready).
+      await seconds(6);
+      expect(mockGet).toHaveBeenCalledTimes(3);
+      await seconds(2);
+      expect(screen.getByTestId('ms-kbdocs-index')).toHaveTextContent(
+        'com_mindstone_kbdoc_ready:5',
+      );
+      await seconds(15);
+      expect(mockGet).toHaveBeenCalledTimes(3);
+    });
+
+    it('drops a read that was asked before an upload answered, and reads again after', async () => {
+      jest.useFakeTimers();
+      const onChanged = jest.fn();
+      mockGet.mockResolvedValueOnce(
+        answer({ documents: [UPLOADED], index: { state: 'indexing', entryCount: 0 } }),
+      );
+      render(<KbDocuments base={BASE} name="notes" onChanged={onChanged} />);
+      await act(async () => {});
+      let finishPoll: (value: unknown) => void = () => undefined;
+      mockGet.mockImplementationOnce(() => new Promise((resolve) => (finishPoll = resolve)));
+      await tick();
+      expect(mockGet).toHaveBeenCalledTimes(2);
+      // That poll is still out. Two files are added: the first is answered, the second is held.
+      let finishSecond: (value: unknown) => void = () => undefined;
+      mockPost
+        .mockResolvedValueOnce(added('a.md'))
+        .mockImplementationOnce(() => new Promise((resolve) => (finishSecond = resolve)));
+      pick([file('a.md'), file('b.md')]);
+      for (let turn = 0; turn < 20 && mockPost.mock.calls.length < 2; turn += 1) {
+        await act(async () => {
+          jest.advanceTimersByTime(10);
+        });
+      }
+      expect(mockPost).toHaveBeenCalledTimes(2);
+      const fresh = 'ms-kbdocs-doc-doc-aaaaaaaaa-000000000001';
+      expect(screen.getByTestId(fresh)).toHaveTextContent('a.md');
+      // The old poll lands now, from before the upload: it does not know the new document.
+      await act(async () =>
+        finishPoll(answer({ documents: [UPLOADED], index: { state: 'ready', entryCount: 3 } })),
+      );
+      expect(screen.getByTestId(fresh)).toHaveTextContent('a.md');
+      expect(screen.getByTestId('ms-kbdocs-index')).toHaveTextContent(
+        'com_mindstone_kbdoc_indexing',
+      );
+      expect(onChanged).not.toHaveBeenCalled();
+      // Still indexing, so the next poll asks afresh and its answer is the one shown.
+      mockGet.mockResolvedValue(
+        answer({
+          documents: [added('a.md').document, UPLOADED],
+          index: { state: 'indexing', entryCount: 3 },
+        }),
+      );
+      await tick();
+      expect(mockGet).toHaveBeenCalledTimes(3);
+      expect(screen.getByTestId(fresh)).toBeInTheDocument();
+      await act(async () => finishSecond(added('b.md', 'doc-aaaaaaaaa-000000000002')));
+    });
+
+    it('keeps one status line for progress, and puts an index error in an alert of its own', async () => {
+      await mountIndexing();
+      const live = () =>
+        Array.from(document.querySelectorAll('[role=status],[role=alert]')).map(
+          (node) => `${node.getAttribute('role')}:${node.getAttribute('data-testid')}`,
+        );
+      expect(live()).toEqual(['status:ms-kbdocs-progress', 'status:ms-kbdocs-index']);
+      const whileIndexing = screen.getByTestId('ms-kbdocs-index');
+      mockGet.mockResolvedValue(answer({ index: { state: 'error', message: 'It failed.' } }));
+      await tick();
+      expect(live()).toEqual(['status:ms-kbdocs-progress', 'alert:ms-kbdocs-index']);
+      // Another element, not the same one with its role changed.
+      expect(whileIndexing).not.toBeInTheDocument();
+      expect(whileIndexing).toHaveAttribute('role', 'status');
+    });
+
     it('shows a message whatever the state', async () => {
       await mount(
         answer({
@@ -497,6 +649,39 @@ describe('knowledge-base documents (#279)', () => {
     mockPost.mockResolvedValue(added('x.rst'));
     pick([file('x.rst')]);
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    ['a size limit of 0', { ...LIMITS, maxDocumentBytes: 0 }],
+    ['a size limit below 0', { ...LIMITS, maxDocumentBytes: -1 }],
+    ['a size limit that is not a number', { ...LIMITS, maxDocumentBytes: '5242880' }],
+    ['no type but a bare dot', { ...LIMITS, acceptedTypes: ['.'] }],
+    ['types that are not a list', { ...LIMITS, acceptedTypes: '.md' }],
+  ])('offers no upload zone when the limits have %s', async (_what, limits) => {
+    await mount(answer({ limits, documents: [UPLOADED] }));
+    expect(screen.queryByTestId('ms-kbdocs-zone')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-kbdocs-input')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ms-kbdocs-unsupported')).toHaveTextContent(
+      'com_mindstone_kbdoc_unsupported',
+    );
+    // What is already there is still listed.
+    expect(screen.getByTestId(`ms-kbdocs-doc-${UPLOADED.id}`)).toBeInTheDocument();
+  });
+
+  it('uses only the accepted types that are a dot and a name', async () => {
+    await mount(answer({ limits: { ...LIMITS, acceptedTypes: ['.md', '.', 7, 'txt'] } }));
+    expect(screen.getByTestId('ms-kbdocs-input')).toHaveAttribute('accept', '.md');
+    mockPost.mockResolvedValue(added('a.md'));
+    pick([file('a.md'), file('dot.'), file('b.txt')]);
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-kbdocs-progress')).toHaveTextContent(
+        'com_mindstone_kbdoc_summary:1|2',
+      ),
+    );
+    expect(screen.getByTestId('ms-kbdocs-row-1')).toHaveTextContent(
+      'dot.: com_mindstone_kbdoc_refused_type:.md',
+    );
+    expect(mockPost).toHaveBeenCalledTimes(1);
   });
 
   it('an older gateway, with no documents or limits: no upload zone, and nothing at all when asked to hide', async () => {
@@ -603,8 +788,8 @@ describe("a persona's knowledge bases with documents (#279)", () => {
     });
   }
 
-  async function open() {
-    render(<PrivateKnowledgebases personaId="atlas" advanced={false} />);
+  async function open(advanced = false) {
+    render(<PrivateKnowledgebases personaId="atlas" advanced={advanced} />);
     fireEvent.click(
       await screen.findByRole('button', { name: 'com_mindstone_pkb_sources_named:notes' }),
     );
@@ -646,7 +831,20 @@ describe("a persona's knowledge bases with documents (#279)", () => {
 
   it('keeps the knowledge base open while files are being sent, and reloads its line after', async () => {
     serve(answer());
-    await open();
+    await open(true);
+    // A pasted text and a URL are typed and ready to add.
+    fireEvent.change(screen.getByTestId('ms-pkb-notes-text-name'), { target: { value: 'facts' } });
+    fireEvent.change(screen.getByTestId('ms-pkb-notes-text'), { target: { value: 'A fact.' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'com_mindstone_pkb_url_name_label' }), {
+      target: { value: 'site' },
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: 'com_mindstone_pkb_url_label' }), {
+      target: { value: 'https://example.com' },
+    });
+    const addText = screen.getByTestId('ms-pkb-notes-add-text');
+    const addUrl = screen.getByRole('button', { name: 'com_mindstone_pkb_add_url' });
+    expect(addText).toBeEnabled();
+    expect(addUrl).toBeEnabled();
     let finish: (value: unknown) => void = () => undefined;
     mockPost.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
     pick([file('a.md')]);
@@ -654,11 +852,139 @@ describe("a persona's knowledge bases with documents (#279)", () => {
     await waitFor(() => expect(toggle).toBeDisabled());
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
     expect(screen.getByTestId('ms-pkb-create')).toBeDisabled();
+    // Neither can be added while the files are being sent.
+    expect(addText).toBeDisabled();
+    expect(addUrl).toBeDisabled();
     mockGet.mockClear();
     await act(async () => finish(added('a.md')));
     await waitFor(() => expect(toggle).toBeEnabled());
+    expect(addText).toBeEnabled();
+    expect(addUrl).toBeEnabled();
     await waitFor(() =>
       expect(mockGet).toHaveBeenCalledWith(`${ADMIN}/personas/atlas/knowledgebases`),
     );
+  });
+
+  const sourcesReads = () =>
+    mockGet.mock.calls.filter(([url]) => String(url).endsWith('/notes/sources')).length;
+
+  it('reads the sources once when a knowledge base is opened', async () => {
+    serve(answer({ documents: [UPLOADED] }));
+    await open();
+    expect(await screen.findByTestId(`ms-kbdocs-doc-${UPLOADED.id}`)).toBeInTheDocument();
+    await act(async () => {});
+    expect(sourcesReads()).toBe(1);
+  });
+
+  it('lists a pasted text once it is added, and reads the index again after Ingest', async () => {
+    const PASTED = {
+      id: 'pasted',
+      title: 'pasted',
+      size: 5,
+      addedAt: '2026-12-04T10:00:00.000Z',
+      uploaded: false,
+    };
+    // The gateway's answer, as each step changes it.
+    let sources = answer({
+      sources: { text: [UPLOADED.id], urls: [] },
+      documents: [UPLOADED],
+      index: { state: 'ready', entryCount: 3 },
+    });
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${ADMIN}/personas/atlas/knowledgebases`)
+        return Promise.resolve({ knowledgebases: [KB] });
+      if (url === `${ADMIN}/personas/atlas/knowledgebases/notes/sources`)
+        return Promise.resolve(sources);
+      return Promise.reject(new Error(`unexpected GET ${url}`));
+    });
+    mockPost.mockImplementation((url: string) => {
+      if (url.endsWith('/sources')) {
+        sources = { ...sources, documents: [UPLOADED, PASTED] };
+        return Promise.resolve({ ok: true });
+      }
+      sources = { ...sources, index: { state: 'ready', entryCount: 5 } };
+      return Promise.resolve({ ok: true, knowledgebase: { id: 'notes', entryCount: 5 } });
+    });
+    await open();
+    expect(await screen.findByTestId('ms-kbdocs-index')).toHaveTextContent(
+      'com_mindstone_kbdoc_ready:3',
+    );
+    fireEvent.change(screen.getByTestId('ms-pkb-notes-text-name'), { target: { value: 'pasted' } });
+    fireEvent.change(screen.getByTestId('ms-pkb-notes-text'), { target: { value: 'hello' } });
+    fireEvent.click(screen.getByTestId('ms-pkb-notes-add-text'));
+    expect(await screen.findByText('com_mindstone_pkb_source_added')).toBeInTheDocument();
+    // The new source is on the page, as a row that this page cannot remove.
+    const row = await screen.findByTestId('ms-kbdocs-doc-pasted');
+    expect(row).toHaveTextContent('pasted');
+    expect(row).toHaveTextContent('com_mindstone_kbdoc_not_from_page');
+    expect(within(row).queryByRole('button')).not.toBeInTheDocument();
+    expect(sourcesReads()).toBe(2);
+    fireEvent.click(screen.getByTestId('ms-pkb-notes-ingest'));
+    expect(await screen.findByText('com_mindstone_pkb_ingested:5')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-kbdocs-index')).toHaveTextContent(
+        'com_mindstone_kbdoc_ready:5',
+      ),
+    );
+    expect(sourcesReads()).toBe(3);
+  });
+
+  it('does not say "not ingested yet" beside the index state of an open knowledge base that holds a document', async () => {
+    const NOT_INGESTED = { ...KB, indexed: false, entryCount: 0 };
+    const kbList = (sources: Answer) =>
+      mockGet.mockImplementation((url: string) => {
+        if (url === `${ADMIN}/personas/atlas/knowledgebases`)
+          return Promise.resolve({ knowledgebases: [NOT_INGESTED] });
+        if (url === `${ADMIN}/personas/atlas/knowledgebases/notes/sources`)
+          return Promise.resolve(sources);
+        return Promise.reject(new Error(`unexpected GET ${url}`));
+      });
+    // Uploaded files only: they were indexed by themselves, and the component says so.
+    kbList(answer({ documents: [UPLOADED], index: { state: 'ready', entryCount: 4 } }));
+    const toggle = { name: 'com_mindstone_pkb_sources_named:notes' };
+    const view = render(<PrivateKnowledgebases personaId="atlas" advanced={false} />);
+    // Closed: the list's own line is all there is.
+    expect(await screen.findByRole('button', toggle)).toBeInTheDocument();
+    expect(screen.getByTestId('ms-pkb-notes')).toHaveTextContent('com_mindstone_pkb_not_indexed');
+    fireEvent.click(screen.getByRole('button', toggle));
+    expect(await screen.findByTestId('ms-kbdocs-index')).toHaveTextContent(
+      'com_mindstone_kbdoc_ready:4',
+    );
+    expect(screen.getByTestId('ms-pkb-notes')).not.toHaveTextContent(
+      'com_mindstone_pkb_not_indexed',
+    );
+    view.unmount();
+    // Open with nothing in it, or on an older gateway: the line stays.
+    for (const sources of [answer(), { sources: { text: [], urls: [] } }]) {
+      kbList(sources);
+      const next = render(<PrivateKnowledgebases personaId="atlas" advanced={false} />);
+      fireEvent.click(await screen.findByRole('button', toggle));
+      await act(async () => {});
+      await act(async () => {});
+      expect(screen.getByTestId('ms-pkb-notes')).toHaveTextContent('com_mindstone_pkb_not_indexed');
+      next.unmount();
+    }
+  });
+});
+
+describe('the words on these pages (#279)', () => {
+  const words = english as Record<string, string>;
+
+  it('say that files are indexed by themselves, and that text and URLs wait for an ingest', () => {
+    expect(words.com_mindstone_pkb_intro).toBe(
+      'Searched only while this persona answers, never under another persona. Files you add are indexed automatically. Pasted text and URLs are used after you ingest.',
+    );
+    expect(words.com_mindstone_pkb_created).toBe(
+      'Created {{0}}. Add files, or add a source and ingest.',
+    );
+  });
+
+  it('do not call a pasted text or a fetched URL "added on the host"', () => {
+    expect(words.com_mindstone_kbdoc_not_from_page).toBe('not added from this page');
+    expect(words.com_mindstone_kbdoc_on_host).toBeUndefined();
+  });
+
+  it('say what to drop', () => {
+    expect(words.com_mindstone_kbdoc_drop_files).toBe('Drop files here, not text or links.');
   });
 });

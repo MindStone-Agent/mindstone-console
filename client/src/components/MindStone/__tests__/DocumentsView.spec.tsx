@@ -92,7 +92,10 @@ describe('the Documents page (#279)', () => {
     expect(intro).toHaveTextContent(
       'Add files here and the agent can use what they say in its answers.',
     );
-    expect(intro).toHaveTextContent("When it uses one, it gives the file's name.");
+    expect(intro).toHaveTextContent(
+      'It is told which file each passage came from, so it can name the file.',
+    );
+    expect(intro).not.toHaveTextContent('it gives the file');
     expect(intro).toHaveTextContent(
       'The agent can use these documents in any conversation it answers as you, including apps you run through it.',
     );

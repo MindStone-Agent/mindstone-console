@@ -14,6 +14,7 @@
 const http = require('http');
 const express = require('express');
 const request = require('supertest');
+const mongoSanitize = require('express-mongo-sanitize');
 
 jest.mock('@librechat/data-schemas', () => ({
   logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() },
@@ -49,6 +50,7 @@ const MANAGE = 'manage:configs';
 
 const CALLERS = {
   none: undefined,
+  user: { id: 'u-user', capabilities: [] },
   adminOnly: { id: 'u-admin-only', capabilities: [ADMIN] },
   readOnly: { id: 'u-read', capabilities: [ADMIN, READ] },
   manage: { id: 'u-manage', capabilities: [ADMIN, READ, MANAGE] },
@@ -150,7 +152,12 @@ function expectedStatus(caller, endpoint) {
   if (caller === 'none') {
     return 401;
   }
-  if (caller === 'adminOnly' || caller === 'noAdminAccess' || caller === 'tenant') {
+  if (
+    caller === 'user' ||
+    caller === 'adminOnly' ||
+    caller === 'noAdminAccess' ||
+    caller === 'tenant'
+  ) {
     return 403;
   }
   if (caller === 'readOnly') {
@@ -170,6 +177,8 @@ function gatewayAnswer(status, body, headers = {}) {
 describe('MindStone admin proxy', () => {
   let app;
   let fetchMock;
+  /** How much of the last request's body had been read when its answer was finished. */
+  let bodyAtAnswer;
   const savedEnv = {};
   const ENV = {
     MINDSTONE_GATEWAY_URL: 'http://gateway.test:19790/v1',
@@ -186,7 +195,11 @@ describe('MindStone admin proxy', () => {
     app = express();
     // As the server mounts it: the app-wide parser and its limit, except for a document upload.
     app.use(router.exceptKbDocumentUpload(express.json({ limit: '3mb' })));
-    app.use((req, _res, next) => {
+    app.use((req, res, next) => {
+      // `complete` is true once the whole body has come off the socket; `parsed` once a parser set req.body.
+      res.on('finish', () => {
+        bodyAtAnswer = { complete: req.complete, parsed: req.body !== undefined };
+      });
       const caller = req.get('x-test-caller');
       if (caller && CALLERS[caller]) {
         req.user = CALLERS[caller];
@@ -648,7 +661,8 @@ describe('MindStone admin proxy', () => {
       expect(response.status).toBe(413);
       expect(response.body).toEqual({
         ok: false,
-        error: 'This file is too large to send in one request.',
+        error:
+          'This file is too large to send in one request. Files with many special characters take more room.',
         code: 'request_too_large',
       });
       expect(fetchMock).not.toHaveBeenCalled();
@@ -669,18 +683,29 @@ describe('MindStone admin proxy', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it('refuses a large body from anyone but an admin who may change the config', async () => {
+    it('refuses a large body from anyone but an admin who may change the config, without reading it', async () => {
       for (const [caller, status] of [
         ['none', 401],
+        ['user', 403],
         ['adminOnly', 403],
         ['readOnly', 403],
         ['noAdminAccess', 403],
         ['tenant', 403],
       ]) {
+        bodyAtAnswer = undefined;
         const response = await post(SOURCES, caller, document(6 * MIB));
-        expect([caller, response.status]).toEqual([caller, status]);
+        // Refused on who is asking, before the body was read: none of it parsed, most of it not yet arrived.
+        expect([caller, response.status, bodyAtAnswer]).toEqual([
+          caller,
+          status,
+          { complete: false, parsed: false },
+        ]);
       }
       expect(fetchMock).not.toHaveBeenCalled();
+      // The same record does show a body that was read: the admin who may send one.
+      bodyAtAnswer = undefined;
+      const accepted = await post(SOURCES, 'manage', document(6 * MIB));
+      expect([accepted.status, bodyAtAnswer]).toEqual([200, { complete: true, parsed: true }]);
     });
 
     it('keeps the app-wide limit on every other route, and on other spellings of this one', async () => {
@@ -858,18 +883,29 @@ describe('MindStone admin proxy', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it('refuses a large body from anyone but an admin who may change the config', async () => {
+    it('refuses a large body from anyone but an admin who may change the config, without reading it', async () => {
       for (const [caller, status] of [
         ['none', 401],
+        ['user', 403],
         ['adminOnly', 403],
         ['readOnly', 403],
         ['noAdminAccess', 403],
         ['tenant', 403],
       ]) {
+        bodyAtAnswer = undefined;
         const response = await post(SOURCES, caller, document(6 * MIB));
-        expect([caller, response.status]).toEqual([caller, status]);
+        // Refused on who is asking, before the body was read: none of it parsed, most of it not yet arrived.
+        expect([caller, response.status, bodyAtAnswer]).toEqual([
+          caller,
+          status,
+          { complete: false, parsed: false },
+        ]);
       }
       expect(fetchMock).not.toHaveBeenCalled();
+      // The same record does show a body that was read: the admin who may send one.
+      bodyAtAnswer = undefined;
+      const accepted = await post(SOURCES, 'manage', document(6 * MIB));
+      expect([accepted.status, bodyAtAnswer]).toEqual([200, { complete: true, parsed: true }]);
     });
 
     it('keeps the app-wide limit on the paths next to it, and on other spellings of it', async () => {
@@ -887,6 +923,67 @@ describe('MindStone admin proxy', () => {
         expect([path, response.status]).toEqual([path, 413]);
       }
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('keys that start with $ or hold a dot, in an upload path body (#279)', () => {
+    const PERSONA_SOURCES = '/api/mindstone/admin/personas/analyst/knowledgebases/notes/sources';
+    const SHARED_SOURCES = '/api/mindstone/admin/knowledgebases/documents/sources';
+    const INGEST = '/api/mindstone/admin/personas/analyst/knowledgebases/notes/ingest';
+
+    // As the server mounts them (server/index.js): the parser that skips an upload, then the sanitizer.
+    let sanitized;
+    beforeAll(() => {
+      const router = require('../mindstone');
+      sanitized = express();
+      sanitized.use(router.exceptKbDocumentUpload(express.json({ limit: '3mb' })));
+      sanitized.use((req, _res, next) => {
+        Object.defineProperty(req, 'query', {
+          ...Object.getOwnPropertyDescriptor(req, 'query'),
+          value: req.query,
+          writable: true,
+        });
+        next();
+      });
+      sanitized.use(mongoSanitize());
+      sanitized.use((req, _res, next) => {
+        req.user = CALLERS.manage;
+        next();
+      });
+      sanitized.use('/api/mindstone', router);
+    });
+
+    const forwarded = async (path, body) => {
+      fetchMock.mockClear();
+      const response = await request(sanitized).post(path).send(body);
+      expect([path, response.status]).toEqual([path, 200]);
+      return JSON.parse(fetchMock.mock.calls[0][1].body);
+    };
+
+    it('drops them on the two upload paths as on the path next to them', async () => {
+      const body = {
+        kind: 'text',
+        name: 'facts',
+        text: 'A fact.',
+        $where: 1,
+        'a.b': 2,
+        nested: { $gt: 1, kept: true },
+      };
+      const clean = { kind: 'text', name: 'facts', text: 'A fact.', nested: { kept: true } };
+      // The neighbour gets the app-wide parser and the sanitizer after it.
+      expect(await forwarded(INGEST, body)).toEqual(clean);
+      expect(await forwarded(PERSONA_SOURCES, body)).toEqual(clean);
+      expect(await forwarded(SHARED_SOURCES, body)).toEqual(clean);
+    });
+
+    it('leaves a document whose title and text hold $ and dots as it was sent', async () => {
+      const body = {
+        kind: 'document',
+        title: '$prices.v2.md',
+        content: 'Cost: $5.00 {"$gt": 1} a.b.c',
+      };
+      expect(await forwarded(PERSONA_SOURCES, body)).toEqual(body);
+      expect(await forwarded(SHARED_SOURCES, body)).toEqual(body);
     });
   });
 

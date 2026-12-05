@@ -34,8 +34,9 @@ type SourcesAnswer = { documents?: unknown; index?: unknown; limits?: unknown };
  * The three fields sit beside `sources` in the gateway's answer; inside it is read too. `exists` is
  * false for a knowledge base that is only made by its first upload.
  */
-type SourcesResponse = SourcesAnswer & { sources?: SourcesAnswer; exists?: unknown };
-type Loaded = { documents?: KbDocument[]; index?: KbIndex; limits?: KbLimits };
+export type SourcesResponse = SourcesAnswer & { sources?: SourcesAnswer; exists?: unknown };
+/** What this component shows of an answer. */
+export type Loaded = { documents?: KbDocument[]; index?: KbIndex; limits?: KbLimits };
 type Row = {
   key: number;
   name: string;
@@ -80,17 +81,22 @@ function readAnswer(answer: SourcesAnswer | undefined): Loaded {
       entryCount: typeof index.entryCount === 'number' ? index.entryCount : undefined,
     };
   }
-  const limits = answer?.limits as Partial<KbLimits> | undefined;
+  // Limits are used only when they can be: a size above 0, and at least one type that is a dot and a
+  // name. Without them there is no upload zone.
+  const limits = answer?.limits as
+    | { maxDocumentBytes?: unknown; acceptedTypes?: unknown }
+    | undefined;
+  const maxDocumentBytes = limits?.maxDocumentBytes;
+  const acceptedTypes = (Array.isArray(limits?.acceptedTypes) ? limits.acceptedTypes : []).filter(
+    (type): type is string => typeof type === 'string' && type.startsWith('.') && type.length > 1,
+  );
   if (
-    typeof limits?.maxDocumentBytes === 'number' &&
-    Array.isArray(limits.acceptedTypes) &&
-    limits.acceptedTypes.length > 0 &&
-    limits.acceptedTypes.every((type) => typeof type === 'string' && type.startsWith('.'))
+    typeof maxDocumentBytes === 'number' &&
+    Number.isFinite(maxDocumentBytes) &&
+    maxDocumentBytes > 0 &&
+    acceptedTypes.length > 0
   ) {
-    loaded.limits = {
-      maxDocumentBytes: limits.maxDocumentBytes,
-      acceptedTypes: limits.acceptedTypes,
-    };
+    loaded.limits = { maxDocumentBytes, acceptedTypes };
   }
   return loaded;
 }
@@ -123,8 +129,10 @@ export default function KbDocuments({
   hideWithoutDocuments = false,
   ownPage = false,
   readyNote,
+  reloadKey,
   onChanged,
   onBusy,
+  onLoaded,
 }: {
   /** The knowledge base's routes under the admin proxy, each segment already encoded: `personas/<persona>/knowledgebases/<kb>`. */
   base: string;
@@ -141,10 +149,20 @@ export default function KbDocuments({
   ownPage?: boolean;
   /** A line under the list, shown while it holds a document and the index is ready. */
   readyNote?: string;
+  /**
+   * Read the knowledge base again when this number changes: whoever changed it by another route (a
+   * pasted text, a URL, an ingest) raises it.
+   */
+  reloadKey?: number;
   /** After an upload batch, a removal, or indexing that ended: whoever shows this KB elsewhere reloads. */
   onChanged?: () => void;
   /** True while a batch of files is being sent. */
   onBusy?: (busy: boolean) => void;
+  /**
+   * Each answer to a read of the sources, as it is shown: the answer itself, for whoever shows other
+   * parts of it, and what this component took from it. This component is the one reader.
+   */
+  onLoaded?: (answer: SourcesResponse, shown: Loaded) => void;
 }) {
   const localize = useLocalize();
   const url = `${ADMIN}/${base}/sources`;
@@ -166,13 +184,23 @@ export default function KbDocuments({
   const limitsId = useId();
   const mounted = useRef(true);
   const cancelled = useRef(false);
-  /** Only the latest read may set the list: an older, slower answer is dropped. */
+  const addButton = useRef<HTMLButtonElement>(null);
+  /** Where the focus goes next: back to a document's Remove button, or to Add documents. */
+  const [refocus, setRefocus] = useState<{ remove: string } | 'add' | null>(null);
+  /**
+   * Only the latest read may set the list: an older, slower answer is dropped. An upload or a removal
+   * that is answered counts as later than any read asked before it.
+   */
   const ticket = useRef(0);
+  /** A poll is out: the next one waits for it, or a slow gateway would never be heard. */
+  const polling = useRef(false);
   const wasIndexing = useRef(false);
   const changed = useRef(onChanged);
   changed.current = onChanged;
   const busyChanged = useRef(onBusy);
   busyChanged.current = onBusy;
+  const loadedChanged = useRef(onLoaded);
+  loadedChanged.current = onLoaded;
 
   useEffect(() => {
     mounted.current = true;
@@ -207,6 +235,7 @@ export default function KbDocuments({
         }
         wasIndexing.current = indexing;
         setLoaded(next);
+        loadedChanged.current?.(answer ?? {}, next);
       } catch (error) {
         if (!quiet && mounted.current && mine === ticket.current) {
           const status = ownPage ? errorStatus(error) : undefined;
@@ -235,6 +264,15 @@ export default function KbDocuments({
     void load(false);
   }, [load]);
 
+  const lastReloadKey = useRef(reloadKey);
+  useEffect(() => {
+    if (reloadKey === lastReloadKey.current) {
+      return;
+    }
+    lastReloadKey.current = reloadKey;
+    void load(false);
+  }, [reloadKey, load]);
+
   const indexing = loaded?.index?.state === 'indexing';
   useEffect(() => {
     if (!indexing) {
@@ -249,7 +287,13 @@ export default function KbDocuments({
         setStillIndexing(true);
         return;
       }
-      void load(true);
+      if (polling.current) {
+        return;
+      }
+      polling.current = true;
+      void load(true).finally(() => {
+        polling.current = false;
+      });
     }, POLL_MS);
     return () => clearInterval(timer);
   }, [indexing, pollEpoch, load]);
@@ -257,6 +301,8 @@ export default function KbDocuments({
   /** The gateway's answer to an upload or a removal says indexing: shown at once, then polled. */
   const showIndex = (index: unknown, change: (documents: KbDocument[]) => KbDocument[]) => {
     const next = readAnswer({ index }).index ?? { state: 'indexing' as const };
+    // A read asked before this answer does not know the change: it is dropped when it lands.
+    ticket.current += 1;
     wasIndexing.current = next.state === 'indexing';
     setLoaded((now) =>
       now ? { ...now, index: next, documents: change(now.documents ?? []) } : now,
@@ -368,7 +414,8 @@ export default function KbDocuments({
         set(key, 'failed', localize('com_mindstone_kbdoc_refused_unreadable'));
         continue;
       }
-      if (content === null) {
+      // A NUL is no part of plain text. UTF-16 text with no mark at its start decodes as UTF-8 full of them.
+      if (content === null || content.includes('\u0000')) {
         set(key, 'failed', localize('com_mindstone_kbdoc_refused_not_text'));
         continue;
       }
@@ -417,6 +464,8 @@ export default function KbDocuments({
         return;
       }
       setConfirming(null);
+      // Its row is gone, so the focus goes to Add documents, once that button is on again.
+      setRefocus('add');
       showIndex(result?.index, (documents) => documents.filter((doc) => doc.id !== id));
       await load(true);
       changed.current?.();
@@ -430,6 +479,13 @@ export default function KbDocuments({
       }
     }
   };
+
+  useEffect(() => {
+    if (refocus === 'add' && !running && !removing) {
+      addButton.current?.focus();
+      setRefocus(null);
+    }
+  }, [refocus, running, removing]);
 
   if (!loaded && missing) {
     return (
@@ -481,7 +537,13 @@ export default function KbDocuments({
           onDrop={(event) => {
             event.preventDefault();
             setDragging(false);
-            void addFiles(Array.from(event.dataTransfer?.files ?? []));
+            const files = Array.from(event.dataTransfer?.files ?? []);
+            if (files.length === 0 && !locked) {
+              // Text or a link was dragged in.
+              setAlert(localize('com_mindstone_kbdoc_drop_files'));
+              return;
+            }
+            void addFiles(files);
           }}
         >
           <input
@@ -501,6 +563,7 @@ export default function KbDocuments({
             }}
           />
           <button
+            ref={addButton}
             type="button"
             className="rounded px-2 py-3 text-sm disabled:opacity-50"
             disabled={locked}
@@ -557,24 +620,30 @@ export default function KbDocuments({
           {visibleText(alert)}
         </p>
       )}
-      {index && (
-        <p
-          role={index.state === 'error' ? 'alert' : 'status'}
-          className={index.state === 'error' ? 'text-sm text-red-600' : 'text-sm'}
-          data-testid="ms-kbdocs-index"
-          data-state={index.state}
-        >
+      {/* Two elements, never one whose role changes: a problem is an alert of its own. */}
+      {index && index.state !== 'error' && (
+        <p role="status" className="text-sm" data-testid="ms-kbdocs-index" data-state={index.state}>
           {index.state === 'indexing' && localize('com_mindstone_kbdoc_indexing')}
           {index.state === 'ready' &&
             (index.entryCount === undefined
               ? localize('com_mindstone_kbdoc_ready_plain')
               : localize('com_mindstone_kbdoc_ready', { 0: String(index.entryCount) }))}
-          {index.state === 'error' && !index.message && localize('com_mindstone_kbdoc_index_error')}
-          {index.message &&
-            `${index.state === 'error' ? '' : ' '}${visibleText(short(index.message))}`}
+          {index.message && ` ${visibleText(short(index.message))}`}
           {index.state === 'indexing' &&
             stillIndexing &&
             ` ${localize('com_mindstone_kbdoc_still_indexing')}`}
+        </p>
+      )}
+      {index?.state === 'error' && (
+        <p
+          role="alert"
+          className="text-sm text-red-600"
+          data-testid="ms-kbdocs-index"
+          data-state="error"
+        >
+          {index.message
+            ? visibleText(short(index.message))
+            : localize('com_mindstone_kbdoc_index_error')}
         </p>
       )}
       {loaded.documents && (
@@ -604,7 +673,7 @@ export default function KbDocuments({
                   <span className="text-text-secondary">{when}</span>
                   {!doc.uploaded && (
                     <span className="text-text-secondary">
-                      {localize('com_mindstone_kbdoc_on_host')}
+                      {localize('com_mindstone_kbdoc_not_from_page')}
                     </span>
                   )}
                   {doc.uploaded && confirming !== doc.id && (
@@ -614,6 +683,17 @@ export default function KbDocuments({
                       disabled={locked}
                       aria-label={localize('com_mindstone_kbdoc_remove_named', { 0: title })}
                       data-testid={`ms-kbdocs-remove-${doc.id}`}
+                      ref={(button) => {
+                        if (
+                          button &&
+                          refocus !== null &&
+                          refocus !== 'add' &&
+                          refocus.remove === doc.id
+                        ) {
+                          button.focus();
+                          setRefocus(null);
+                        }
+                      }}
                       onClick={() => {
                         setAlert('');
                         setConfirming(doc.id);
@@ -642,7 +722,12 @@ export default function KbDocuments({
                         type="button"
                         className={secondary}
                         disabled={removing}
-                        onClick={() => setConfirming(null)}
+                        // eslint-disable-next-line jsx-a11y/no-autofocus -- the question just appeared; focus goes to its safe answer
+                        autoFocus
+                        onClick={() => {
+                          setConfirming(null);
+                          setRefocus({ remove: doc.id });
+                        }}
                       >
                         {localize('com_mindstone_cancel')}
                       </button>
