@@ -123,12 +123,15 @@ type Mount = {
   /** The conversation atom when it already holds the server id (`created`
    *  handled) while the route is still the one in `conversationId`. */
   atomConversationId?: string;
+  /** A second pane (index 1) does not own the route. */
+  paneIndex?: number;
   stagedQuotes?: string[];
 };
 
 function mount(options: Mount) {
   const { conversationId, cacheKey, messages, submission, interrupt } = options;
   const atomId = options.atomConversationId ?? conversationId;
+  const paneIndex = options.paneIndex ?? INDEX;
   let resolveAbort: ((body: unknown) => void) | undefined;
   mockAbortMutateAsync.mockReturnValue(
     new Promise((resolve) => {
@@ -158,7 +161,7 @@ function mount(options: Mount) {
     read.submission = useRecoilCallback(
       ({ snapshot }) =>
         () =>
-          snapshot.getLoadable(store.submissionByIndex(INDEX)).getValue(),
+          snapshot.getLoadable(store.submissionByIndex(paneIndex)).getValue(),
       [],
     );
     read.stoppedText = useRecoilCallback(
@@ -176,20 +179,20 @@ function mount(options: Mount) {
     read.clearArm = useRecoilCallback(
       ({ set }) =>
         () =>
-          set(store.drainAfterAbortByIndex(INDEX), false),
+          set(store.drainAfterAbortByIndex(paneIndex), false),
       [],
     );
     read.setSubmission = useRecoilCallback(
       ({ set }) =>
         (value: TSubmission | null) =>
-          set(store.submissionByIndex(INDEX), value),
+          set(store.submissionByIndex(paneIndex), value),
       [],
     );
     read.setConversationId = useRecoilCallback(
       ({ set }) =>
         (id: string) =>
           set(
-            store.conversationByIndex(INDEX),
+            store.conversationByIndex(paneIndex),
             (prev) => ({ ...prev, conversationId: id }) as TConversation,
           ),
       [],
@@ -197,7 +200,7 @@ function mount(options: Mount) {
     read.setRunEnd = useRecoilCallback(
       ({ set }) =>
         (end: RunEnd) =>
-          set(store.runEndByIndex(INDEX), end),
+          set(store.runEndByIndex(paneIndex), end),
       [],
     );
     return null;
@@ -206,14 +209,14 @@ function mount(options: Mount) {
     <QueryClientProvider client={queryClient}>
       <RecoilRoot
         initializeState={({ set }) => {
-          set(store.conversationKeysAtom, [INDEX]);
-          set(store.conversationByIndex(INDEX), {
+          set(store.conversationKeysAtom, [...new Set([INDEX, paneIndex])]);
+          set(store.conversationByIndex(paneIndex), {
             conversationId: atomId,
             endpoint: 'agents',
             model: 'gpt-4o',
             agent_id: 'agent-1',
           } as unknown as TConversation);
-          set(store.submissionByIndex(INDEX), submission);
+          set(store.submissionByIndex(paneIndex), submission);
           set(store.activeGenerationCreatedAtByConvoId(atomId), 41);
           set(store.activeGenerationProtocolVersionByConvoId(atomId), 2);
           if (options.stagedQuotes) {
@@ -221,7 +224,7 @@ function mount(options: Mount) {
           }
           if (interrupt) {
             set(store.queuedMessagesByConvoId(atomId), [interrupt]);
-            set(store.drainAfterAbortByIndex(INDEX), {
+            set(store.drainAfterAbortByIndex(paneIndex), {
               conversationId: options.armKey ?? atomId,
               generationCreatedAt: 41,
             });
@@ -248,13 +251,13 @@ function mount(options: Mount) {
     () => {
       /** Like ChatView: the route param keys both the helpers and the drain. */
       const routeId = useParams().conversationId ?? conversationId;
-      const helpers = useChatHelpers(INDEX, routeId);
-      useQueueDrain(INDEX, routeId, helpers.ask);
+      const helpers = useChatHelpers(paneIndex, routeId);
+      useQueueDrain(paneIndex, routeId, helpers.ask);
       const events = useEventHandlers({
         setMessages: helpers.setMessages,
         getMessages: helpers.getMessages,
         setCompleted: jest.fn(),
-        runIndex: INDEX,
+        runIndex: paneIndex,
         setConversation: jest.fn(),
         setIsSubmitting: jest.fn(),
         setShowStopButton: jest.fn(),
@@ -338,6 +341,17 @@ const earlyAbortBody = {
   earlyAbort: true,
 };
 
+/** A subdirectory deploy: the server rewrites `<base href>` and the router's
+ *  basename follows it. '' is the root (no base element). */
+const setBase = (base: string) => {
+  document.querySelector('base')?.remove();
+  if (base !== '') {
+    const el = document.createElement('base');
+    el.setAttribute('href', `${base}/`);
+    document.head.appendChild(el);
+  }
+};
+
 describe('early abort with the FINAL handled before the abort response (#100)', () => {
   beforeEach(() => {
     mockAbortMutateAsync.mockReset();
@@ -349,6 +363,7 @@ describe('early abort with the FINAL handled before the abort response (#100)', 
   afterEach(() => {
     jest.restoreAllMocks();
     window.history.replaceState(null, '', '/');
+    document.querySelector('base')?.remove();
   });
 
   it("sends a new chat's interrupting message with no predecessor", async () => {
@@ -467,57 +482,152 @@ describe('early abort with the FINAL handled before the abort response (#100)', 
     },
   );
 
-  it("drains a new chat's interrupt after a saved first-turn Stop (created handled, route still /c/new)", async () => {
-    const X = 'server-chat-x';
-    const savedUser = { ...firstUser, conversationId: X } as TMessage;
-    const savedPlaceholder = { ...firstPlaceholder, conversationId: X } as TMessage;
-    const { result, read, resolveAbort, queryClient } = mount({
-      conversationId: NEW,
-      atomConversationId: X,
-      cacheKey: NEW,
-      messages: [savedUser, savedPlaceholder],
-      submission: firstSubmission,
-      interrupt: interruptItem,
-    });
-    queryClient.setQueryData([QueryKeys.messages, X], [savedUser, savedPlaceholder]);
-    // useResumableSSE stamped the saved id into the address bar (replaceState).
-    window.history.replaceState(null, '', `/c/${X}?endpoint=agents`);
-    mockResetSubagentAtoms.mockClear();
-    mockResetPtcAtoms.mockClear();
-    let stopPromise: Promise<void> | undefined;
-    act(() => {
-      stopPromise = result.current.helpers.stopGenerating();
-    });
-    await act(async () => {
-      resolveAbort({
-        success: true,
-        aborted: X,
-        generationProtocolVersion: 2,
-        savedTurn: {
-          requestMessage: { messageId: 'first-user', parentMessageId: NO_PARENT, createdAt: 'c1' },
-          responseMessage: {
-            messageId: 'saved-first-reply',
-            parentMessageId: 'first-user',
-            createdAt: 'c2',
-          },
-        },
+  it.each([
+    ['at the root', ''],
+    ['under a /sub base path', '/sub'],
+  ])(
+    "drains a new chat's interrupt after a saved first-turn Stop %s (created handled, route still /c/new)",
+    async (_label, base) => {
+      setBase(base);
+      const X = 'server-chat-x';
+      const savedUser = { ...firstUser, conversationId: X } as TMessage;
+      const savedPlaceholder = { ...firstPlaceholder, conversationId: X } as TMessage;
+      const { result, read, resolveAbort, queryClient } = mount({
+        conversationId: NEW,
+        atomConversationId: X,
+        cacheKey: NEW,
+        messages: [savedUser, savedPlaceholder],
+        submission: firstSubmission,
+        interrupt: interruptItem,
       });
-      await stopPromise;
-    });
-    await waitFor(() => expect(read.submission?.()?.userMessage.text).toBe(interruptItem.text));
-    const sent = read.submission?.() as TSubmission & { expectedPredecessorCreatedAt?: number };
-    expect(refusal()).toBeUndefined();
-    expect(read.path).toBe(`/c/${X}`);
-    expect(sent.conversation?.conversationId).toBe(X);
-    expect(sent.userMessage.parentMessageId).toBe('saved-first-reply');
-    expect(sent.expectedPredecessorCreatedAt).toBe(41);
-    expect(read.search).toBe('?endpoint=agents');
-    // The move keeps the stopped run's live subagent/PTC state, like the FINAL's.
-    expect(mockResetSubagentAtoms).not.toHaveBeenCalled();
-    expect(mockResetPtcAtoms).not.toHaveBeenCalled();
-  });
+      queryClient.setQueryData([QueryKeys.messages, X], [savedUser, savedPlaceholder]);
+      // useResumableSSE stamped the saved id into the address bar (replaceState).
+      window.history.replaceState(null, '', `${base}/c/${X}?endpoint=agents`);
+      mockResetSubagentAtoms.mockClear();
+      mockResetPtcAtoms.mockClear();
+      let stopPromise: Promise<void> | undefined;
+      act(() => {
+        stopPromise = result.current.helpers.stopGenerating();
+      });
+      await act(async () => {
+        resolveAbort({
+          success: true,
+          aborted: X,
+          generationProtocolVersion: 2,
+          savedTurn: {
+            requestMessage: {
+              messageId: 'first-user',
+              parentMessageId: NO_PARENT,
+              createdAt: 'c1',
+            },
+            responseMessage: {
+              messageId: 'saved-first-reply',
+              parentMessageId: 'first-user',
+              createdAt: 'c2',
+            },
+          },
+        });
+        await stopPromise;
+      });
+      await waitFor(() => expect(read.submission?.()?.userMessage.text).toBe(interruptItem.text));
+      const sent = read.submission?.() as TSubmission & { expectedPredecessorCreatedAt?: number };
+      expect(refusal()).toBeUndefined();
+      expect(read.path).toBe(`/c/${X}`);
+      expect(sent.conversation?.conversationId).toBe(X);
+      expect(sent.userMessage.parentMessageId).toBe('saved-first-reply');
+      expect(sent.expectedPredecessorCreatedAt).toBe(41);
+      expect(read.search).toBe('?endpoint=agents');
+      // The move keeps the stopped run's live subagent/PTC state, like the FINAL's.
+      expect(mockResetSubagentAtoms).not.toHaveBeenCalled();
+      expect(mockResetPtcAtoms).not.toHaveBeenCalled();
+    },
+  );
 
-  it('does not pull the user back when they opened another chat before the abort response', async () => {
+  it.each([
+    ['at the root', ''],
+    ['under a /sub base path', '/sub'],
+  ])(
+    'does not pull the user back when they opened another chat before the abort response (%s)',
+    async (_label, base) => {
+      setBase(base);
+      const X = 'server-chat-x';
+      const savedUser = { ...firstUser, conversationId: X } as TMessage;
+      const savedPlaceholder = { ...firstPlaceholder, conversationId: X } as TMessage;
+      const { result, read, resolveAbort, queryClient } = mount({
+        conversationId: NEW,
+        atomConversationId: X,
+        cacheKey: NEW,
+        messages: [savedUser, savedPlaceholder],
+        submission: firstSubmission,
+      });
+      queryClient.setQueryData([QueryKeys.messages, X], [savedUser, savedPlaceholder]);
+      window.history.replaceState(null, '', `${base}/c/${X}`);
+      mockResetSubagentAtoms.mockClear();
+      let stopPromise: Promise<void> | undefined;
+      act(() => {
+        stopPromise = result.current.helpers.stopGenerating();
+      });
+      // Sidebar click: useNavigateToConvo clears the submission and navigates.
+      act(() => {
+        read.setSubmission?.(null);
+        read.navigate?.('/c/other-chat');
+        window.history.replaceState(null, '', `${base}/c/other-chat`);
+      });
+      await act(async () => {
+        resolveAbort({
+          success: true,
+          aborted: X,
+          generationProtocolVersion: 2,
+          savedTurn: {
+            requestMessage: {
+              messageId: 'first-user',
+              parentMessageId: NO_PARENT,
+              createdAt: 'c1',
+            },
+            responseMessage: {
+              messageId: 'saved-first-reply',
+              parentMessageId: 'first-user',
+              createdAt: 'c2',
+            },
+          },
+        });
+        await stopPromise;
+      });
+      expect(read.path).toBe('/c/other-chat');
+      expect(window.location.pathname).toBe(`${base}/c/other-chat`);
+      // A real switch still resets the live subagent state.
+      expect(mockResetSubagentAtoms).toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['at the root', ''],
+    ['under a /sub base path', '/sub'],
+  ])(
+    'puts the address bar back on the new chat after a first-turn early abort (%s)',
+    async (_label, base) => {
+      setBase(base);
+      window.history.replaceState(null, '', `${base}/c/${RESOLVED}?endpoint=agents`);
+      const { result, resolveAbort } = mount({
+        conversationId: NEW,
+        cacheKey: NEW,
+        messages: [firstUser, firstPlaceholder],
+        submission: firstSubmission,
+      });
+      let stopPromise: Promise<void> | undefined;
+      act(() => {
+        stopPromise = result.current.helpers.stopGenerating();
+      });
+      await act(async () => {
+        resolveAbort(earlyAbortBody);
+        await stopPromise;
+      });
+      expect(window.location.pathname).toBe(`${base}/c/${NEW}`);
+      expect(window.location.search).toBe('?endpoint=agents');
+    },
+  );
+
+  it('does not move the route for a second pane (only the primary pane owns it)', async () => {
     const X = 'server-chat-x';
     const savedUser = { ...firstUser, conversationId: X } as TMessage;
     const savedPlaceholder = { ...firstPlaceholder, conversationId: X } as TMessage;
@@ -527,19 +637,13 @@ describe('early abort with the FINAL handled before the abort response (#100)', 
       cacheKey: NEW,
       messages: [savedUser, savedPlaceholder],
       submission: firstSubmission,
+      paneIndex: 1,
     });
     queryClient.setQueryData([QueryKeys.messages, X], [savedUser, savedPlaceholder]);
     window.history.replaceState(null, '', `/c/${X}`);
-    mockResetSubagentAtoms.mockClear();
     let stopPromise: Promise<void> | undefined;
     act(() => {
       stopPromise = result.current.helpers.stopGenerating();
-    });
-    // Sidebar click: useNavigateToConvo clears the submission and navigates.
-    act(() => {
-      read.setSubmission?.(null);
-      read.navigate?.('/c/other-chat');
-      window.history.replaceState(null, '', '/c/other-chat');
     });
     await act(async () => {
       resolveAbort({
@@ -557,10 +661,7 @@ describe('early abort with the FINAL handled before the abort response (#100)', 
       });
       await stopPromise;
     });
-    expect(read.path).toBe('/c/other-chat');
-    expect(window.location.pathname).toBe('/c/other-chat');
-    // A real switch still resets the live subagent state.
-    expect(mockResetSubagentAtoms).toHaveBeenCalled();
+    expect(read.path).toBe(`/c/${NEW}`);
   });
 
   it('decides interrupt-and-send from the arm held at Stop, not one the drain already consumed', async () => {

@@ -13,13 +13,18 @@ import {
   markStoppedBeforeReply,
 } from './abort';
 import {
+  getRouterBasePath,
+  resolveAbortSteerTarget,
+  removeConvoFromAllQueries,
+  getRouterRelativePathname,
+} from '~/utils';
+import {
   useGetStartupConfig,
   useAbortStreamMutation,
   supportsGenerationProtocolV2,
 } from '~/data-provider';
 import { useLatestMessage, useLatestMessageId } from '~/hooks/Messages/useLatestMessage';
 import { siblingIdxFamily, siblingKey } from '~/components/Chat/Messages/Thread/state';
-import { resolveAbortSteerTarget, removeConvoFromAllQueries } from '~/utils';
 import { startedAsNewConversation } from '~/hooks/SSE/useEventHandlers';
 import useChatFunctions from '~/hooks/Chat/useChatFunctions';
 import useSteerConvert from '~/hooks/Chat/useSteerConvert';
@@ -332,11 +337,11 @@ export default function useChatHelpers(index = 0, paramId?: string) {
               removeConvoFromAllQueries(queryClient, resolvedId);
               queryClient.removeQueries({ queryKey: [QueryKeys.conversation, resolvedId] });
               queryClient.removeQueries({ queryKey: [QueryKeys.messages, resolvedId] });
-              if (window.location.pathname === `/c/${resolvedId}`) {
+              if (getRouterRelativePathname() === `/c/${resolvedId}`) {
                 window.history.replaceState(
                   window.history.state,
                   '',
-                  `/c/${Constants.NEW_CONVO}${window.location.search}`,
+                  `${getRouterBasePath()}/c/${Constants.NEW_CONVO}${window.location.search}`,
                 );
               }
             }
@@ -372,7 +377,8 @@ export default function useChatHelpers(index = 0, paramId?: string) {
              * that history entry), and with the stopped run's live subagent/PTC
              * state kept through the move (see `preserveSubagentAtomsFor`). */
             const savedConvoId = response?.aborted ?? conversationId;
-            const livePath = window.location.pathname;
+            /** Relative to the router's base (a subdirectory deploy). */
+            const livePath = getRouterRelativePathname();
             if (
               savedTurn != null &&
               // Only the primary pane owns the route (the FINAL's move skips added panes).
