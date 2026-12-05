@@ -66,8 +66,10 @@ import {
   useTitleGeneration,
   genTitleQueryKey,
   queueTitleGeneration,
+  requeueTitleGeneration,
   markTitleGenerationProcessed,
 } from '../queries';
+import type { QueryClient } from '@tanstack/react-query';
 
 const notFound = { response: { status: 404 } };
 
@@ -174,5 +176,147 @@ describe('useTitleGeneration — result handling', () => {
     rerender();
 
     expect(mockResetQueries).toHaveBeenCalledWith(genTitleQueryKey('conv-done404'));
+  });
+});
+
+/** Issue #94: a later turn that claims an owed title saves it after its stream
+ *  closed; its FINAL carries `titlePending` and the client polls again. */
+describe('useTitleGeneration — a title owed to a later turn', () => {
+  const queryClient = {
+    removeQueries: mockRemoveQueries,
+  } as unknown as QueryClient;
+
+  /** The queue is module-level, so earlier tests' conversations may still be
+   *  ready; give `id` its result at its own index and leave the rest pending. */
+  const resultFor = (id: string, result: (typeof mockQueriesResults)[number]) =>
+    mockCapturedQueries.map((q) =>
+      JSON.stringify(q.queryKey) === JSON.stringify(genTitleQueryKey(id)) ? result : {},
+    );
+
+  /** The common demo flow: the first-turn poll is still live when the quick
+   *  second turn's claim caches the owed title, so it needs no help. */
+  it('the first-turn poll, deferred during a quick second turn, picks the owed title up after it', () => {
+    mockActiveJobIds = ['conv-quick'];
+    const { rerender } = renderHook(() => useTitleGeneration(true));
+    act(() => queueTitleGeneration('conv-quick')); // queued at the first send
+    expect(isEligible('conv-quick')).toBe(true);
+
+    // The first turn's title was cancelled; the poll 404s out while the second
+    // turn (same conversation id) is still running: deferred, not dropped.
+    mockQueriesResults = resultFor('conv-quick', {
+      isError: true,
+      isSuccess: false,
+      error: notFound,
+    });
+    rerender();
+    expect(mockRemoveQueries).toHaveBeenCalledWith(genTitleQueryKey('conv-quick'));
+    mockQueriesResults = [];
+    rerender();
+    expect(isEligible('conv-quick')).toBe(false);
+
+    // The FINAL carries titlePending; a live (deferred) poll is left alone.
+    mockRemoveQueries.mockClear();
+    act(() => requeueTitleGeneration(queryClient, 'conv-quick'));
+    expect(mockRemoveQueries).not.toHaveBeenCalled();
+    rerender();
+    expect(isEligible('conv-quick')).toBe(false);
+
+    // The second turn completes: the deferred poll runs again and finds the
+    // title the claim cached.
+    mockActiveJobIds = [];
+    rerender();
+    expect(isEligible('conv-quick')).toBe(true);
+    mockQueriesResults = resultFor('conv-quick', {
+      isSuccess: true,
+      isError: false,
+      data: { title: 'Owed Title' },
+    });
+    rerender();
+    expect(mockUpdateConvoInAllQueries).toHaveBeenCalledWith(
+      expect.anything(),
+      'conv-quick',
+      expect.any(Function),
+    );
+    expect(isEligible('conv-quick')).toBe(false);
+  });
+
+  it('a first-turn poll that finished is not re-armed by queueTitleGeneration', () => {
+    const { rerender } = renderHook(() => useTitleGeneration(true));
+    act(() => queueTitleGeneration('conv-done'));
+    act(() => markTitleGenerationProcessed('conv-done'));
+    rerender();
+    expect(isEligible('conv-done')).toBe(false);
+
+    act(() => queueTitleGeneration('conv-done'));
+    rerender();
+    expect(isEligible('conv-done')).toBe(false);
+  });
+
+  it('re-arms the poll for a conversation whose first-turn poll finished, and applies the title', () => {
+    const { rerender } = renderHook(() => useTitleGeneration(true));
+    act(() => queueTitleGeneration('conv-owed'));
+    act(() => markTitleGenerationProcessed('conv-owed'));
+    rerender();
+    expect(isEligible('conv-owed')).toBe(false);
+
+    act(() => requeueTitleGeneration(queryClient, 'conv-owed'));
+    // The finished poll's cached result is dropped so a fresh fetch runs.
+    expect(mockRemoveQueries).toHaveBeenCalledWith(genTitleQueryKey('conv-owed'));
+    expect(isEligible('conv-owed')).toBe(true);
+
+    mockQueriesResults = resultFor('conv-owed', {
+      isSuccess: true,
+      isError: false,
+      data: { title: 'Owed Title' },
+    });
+    rerender();
+
+    const call = mockSetQueryData.mock.calls.find(
+      ([key]) => JSON.stringify(key) === JSON.stringify(['conversation', 'conv-owed']),
+    );
+    const updater = call?.[1] as (c?: { title?: string }) => { title?: string };
+    expect(updater({ title: 'New Chat' })).toEqual(
+      expect.objectContaining({ title: 'Owed Title' }),
+    );
+    expect(mockUpdateConvoInAllQueries).toHaveBeenCalledWith(
+      expect.anything(),
+      'conv-owed',
+      expect.any(Function),
+    );
+  });
+
+  it('polls a conversation this page never polled, without touching the query cache', () => {
+    renderHook(() => useTitleGeneration(true));
+    act(() => requeueTitleGeneration(queryClient, 'conv-loaded'));
+
+    expect(isEligible('conv-loaded')).toBe(true);
+    expect(mockRemoveQueries).not.toHaveBeenCalled();
+    act(() => markTitleGenerationProcessed('conv-loaded'));
+  });
+
+  it('stops after its retry budget when no title comes (renamed meanwhile, model failed)', () => {
+    const { rerender } = renderHook(() => useTitleGeneration(true));
+    act(() => requeueTitleGeneration(queryClient, 'conv-none'));
+
+    // First exhausted cycle after the stream closed: one fresh cycle.
+    mockQueriesResults = resultFor('conv-none', {
+      isError: true,
+      isSuccess: false,
+      error: notFound,
+    });
+    rerender();
+    expect(mockResetQueries).toHaveBeenCalledWith(genTitleQueryKey('conv-none'));
+    expect(isEligible('conv-none')).toBe(true);
+
+    // The fresh cycle also 404s: polling stops and no title is written.
+    mockQueriesResults = resultFor('conv-none', {
+      isError: true,
+      isSuccess: false,
+      error: { ...notFound },
+    });
+    rerender();
+    expect(isEligible('conv-none')).toBe(false);
+    expect(mockSetQueryData).not.toHaveBeenCalled();
+    expect(mockUpdateConvoInAllQueries).not.toHaveBeenCalled();
   });
 });

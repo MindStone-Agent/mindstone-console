@@ -6,6 +6,7 @@ import {
   isInitialNewConversationSubmission,
   keepLocalCodeApprovalMode,
   buildRecoveryPreset,
+  getPendingTitleConversationId,
   mergeErrorMessages,
   mergeRegenerateFinalMessages,
   startedAsNewConversation,
@@ -350,5 +351,32 @@ describe('buildRecoveryPreset', () => {
 
   it('falls back to the sent mode when no record exists', () => {
     expect(buildRecoveryPreset(sent, undefined, '_fresh').codeApprovalMode).toBe('ask');
+  });
+});
+
+/** Issue #94: a turn that claims an owed title saves it after its stream closed;
+ *  its FINAL says so and the client polls for that conversation. */
+describe('getPendingTitleConversationId', () => {
+  const conversation = { conversationId: 'convo-owed' };
+
+  it('names the conversation when the FINAL carries titlePending', () => {
+    expect(getPendingTitleConversationId({ titlePending: true, conversation }, false)).toBe(
+      'convo-owed',
+    );
+  });
+
+  it('asks for nothing without the flag', () => {
+    expect(getPendingTitleConversationId({ conversation }, false)).toBeNull();
+    expect(getPendingTitleConversationId({ titlePending: false, conversation }, false)).toBeNull();
+  });
+
+  it('asks for nothing for a temporary chat or a FINAL without a conversation id', () => {
+    expect(getPendingTitleConversationId({ titlePending: true, conversation }, true)).toBeNull();
+    expect(
+      getPendingTitleConversationId(
+        { titlePending: true, conversation: { conversationId: '' } },
+        false,
+      ),
+    ).toBeNull();
   });
 });

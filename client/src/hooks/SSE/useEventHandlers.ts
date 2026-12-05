@@ -43,6 +43,7 @@ import {
 import {
   startupConfigKey,
   queueTitleGeneration,
+  requeueTitleGeneration,
   markTitleGenerationProcessed,
 } from '~/data-provider';
 import useFocusRegeneratedResponse from '~/hooks/Chat/useFocusRegeneratedResponse';
@@ -133,6 +134,20 @@ export const startedAsNewConversation = ({
     isRegenerate !== true &&
     isInitialNewConversationSubmission({ userMessage })
   );
+};
+
+/**
+ * The conversation whose title a later turn is still generating (#94): a title
+ * a newer turn cancelled is owed, and the turn that claims it saves it after its
+ * stream closed, so its FINAL carries `titlePending` and the client polls for it
+ * as for a first turn. Temporary chats never get titles.
+ */
+export const getPendingTitleConversationId = (
+  data: Pick<TFinalResData, 'titlePending' | 'conversation'>,
+  isTemporary: boolean,
+): string | null => {
+  const conversationId = data.titlePending === true ? data.conversation?.conversationId : null;
+  return conversationId && !isTemporary ? conversationId : null;
 };
 
 export const mergeRegenerateFinalMessages = ({
@@ -857,6 +872,14 @@ export default function useEventHandlers({
         }
 
         setCompleted((prev) => new Set(prev.add(submission.initialResponse.messageId)));
+
+        /* A later turn is generating a title a newer turn cancelled (#94). It is
+         * saved after the stream closed, so poll for it as for a first turn; the
+         * sidebar needs it even if the user navigated away. */
+        const pendingTitleConversationId = getPendingTitleConversationId(data, _isTemporary);
+        if (pendingTitleConversationId) {
+          requeueTitleGeneration(queryClient, pendingTitleConversationId);
+        }
 
         const currentMessages = getMessages();
         /* Early return if messages are empty; i.e., the user navigated away */

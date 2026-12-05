@@ -6112,6 +6112,14 @@ describe('ResumableAgentController resume metadata', () => {
 
           expect(state.signal.aborted).toBe(true);
           expect(retitle).toHaveBeenCalledTimes(1);
+          // The owed title is requested after the stream closes, so the FINAL
+          // tells the client to poll for it; the first turn's FINAL does not.
+          const finalEvents = mockGenerationJobManager.publishTerminalClaim.mock.calls.map(
+            ([, finalEvent]) => finalEvent,
+          );
+          expect(finalEvents).toHaveLength(2);
+          expect(finalEvents[0]).not.toHaveProperty('titlePending');
+          expect(finalEvents[1]).toEqual(expect.objectContaining({ titlePending: true }));
           expect(retitle).toHaveBeenCalledWith(
             expect.anything(),
             expect.objectContaining({
@@ -6165,6 +6173,111 @@ describe('ResumableAgentController resume metadata', () => {
           body: { ...followUpBody, messageId: 'user-msg-3', parentMessageId: 'response-msg-2' },
         });
         expect(retitleD).not.toHaveBeenCalled();
+        // B and C each claimed the owed title; D, with nothing owed, does not
+        // ask the client to poll.
+        const pendingFlags = mockGenerationJobManager.publishTerminalClaim.mock.calls.map(
+          ([, finalEvent]) => finalEvent?.titlePending,
+        );
+        expect(pendingFlags).toEqual([undefined, true, true, undefined]);
+      });
+
+      /** Leaves the conversation's title owed and unclaimed: A's title hangs, B
+       *  (a user follow-up) cancels it and claims it, then B's terminal publish
+       *  throws before B requests it, which releases the claim. */
+      const leaveTitleOwedByFailedClaimant = async () => {
+        const { addTitle, state } = createHangingTitle();
+        await runFirstTurn({ addTitle });
+        const firstConversationId = mockGenerationJobManager.createJob.mock.calls[0][0];
+
+        const claimantTitle = jest.fn(async () => {});
+        mockReplacementJob();
+        mockGenerationJobManager.publishTerminalClaim.mockImplementationOnce(async () => {
+          throw new Error('terminal publish failed');
+        });
+        await runFollowUpTurn({
+          conversationId: firstConversationId,
+          addTitle: claimantTitle,
+          body: followUpBody,
+        });
+        expect(state.signal.aborted).toBe(true);
+        expect(claimantTitle).not.toHaveBeenCalled();
+        return firstConversationId;
+      };
+
+      /** Issue #94 follow-up N2: a claimant that fails before requesting the title
+       *  releases its claim, so the next user turn still requests it. */
+      it('lets the next user turn request an owed title whose claimant failed', async () => {
+        const firstConversationId = await leaveTitleOwedByFailedClaimant();
+
+        const retitle = jest.fn(async () => {});
+        mockReplacementJob();
+        await runFollowUpTurn({
+          conversationId: firstConversationId,
+          addTitle: retitle,
+          body: { ...followUpBody, messageId: 'user-msg-3', parentMessageId: 'response-msg-2' },
+        });
+        expect(retitle).toHaveBeenCalledTimes(1);
+        expect(retitle).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ text: 'First message', onlyIfUntitled: true }),
+        );
+      });
+
+      /** Issue #94 follow-up N1: a background turn that finishes while a title is
+       *  owed leaves it for the user's next turn. */
+      it('does not let a trigger turn claim an owed title, and the next user turn still does', async () => {
+        const firstConversationId = await leaveTitleOwedByFailedClaimant();
+
+        const triggerTitle = jest.fn(async () => {});
+        mockReplacementJob();
+        await runFollowUpTurn({
+          conversationId: firstConversationId,
+          addTitle: triggerTitle,
+          body: { ...followUpBody, messageId: 'user-msg-3', parentMessageId: 'response-msg-2' },
+          reqFlags: { _isAgentTrigger: true },
+        });
+        expect(triggerTitle).not.toHaveBeenCalled();
+
+        const retitle = jest.fn(async () => {});
+        mockReplacementJob();
+        await runFollowUpTurn({
+          conversationId: firstConversationId,
+          addTitle: retitle,
+          body: { ...followUpBody, messageId: 'user-msg-4', parentMessageId: 'response-msg-2' },
+        });
+        expect(retitle).toHaveBeenCalledTimes(1);
+        expect(retitle).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ text: 'First message', onlyIfUntitled: true }),
+        );
+      });
+
+      /** Issue #94 follow-up N3: an edit-and-resubmit of the first message is the
+       *  first message now, so the owed title comes from its own text. */
+      it('titles from the claimant itself when it resubmits the first message', async () => {
+        const { addTitle } = createHangingTitle();
+        await runFirstTurn({ addTitle });
+        const firstConversationId = mockGenerationJobManager.createJob.mock.calls[0][0];
+
+        const retitle = jest.fn(async () => {});
+        mockReplacementJob();
+        await runFollowUpTurn({
+          conversationId: firstConversationId,
+          addTitle: retitle,
+          body: {
+            text: 'An edited first message',
+            messageId: 'user-msg-edited',
+            parentMessageId: Constants.NO_PARENT,
+            overrideParentMessageId: undefined,
+            isRegenerate: undefined,
+            isEdited: true,
+          },
+        });
+        expect(retitle).toHaveBeenCalledTimes(1);
+        expect(retitle).toHaveBeenCalledWith(
+          expect.anything(),
+          expect.objectContaining({ text: 'An edited first message', onlyIfUntitled: true }),
+        );
       });
 
       /** Issue #94 review S2: a background continuation must not kill the title. */
