@@ -61,6 +61,8 @@ type Detail = Summary & {
     instructions?: string;
   };
   persona?: Persona;
+  /** A domain the sandbox may reach once approved (MindStone-Agent #220). */
+  egress?: { domain: string; reason: string };
   /** A proposed persona's existing components (#125). */
   components?: { skills: string[]; workflows: string[]; knowledgebases: string[] };
   /** The steps of each workflow a proposed persona lists; null when it doesn't exist (#125). */
@@ -174,6 +176,37 @@ export function collapseBlankRuns(text: string, marker: (count: number) => strin
     const blank = run.split('\n').length - 2;
     return `\n\n${marker(blank)}\n\n`;
   });
+}
+
+/**
+ * A network proposal (MindStone-Agent #220): the domain, then the agent's reason, labelled as the
+ * agent's own text. Both are rendered as text (never markdown or links), with non-printing
+ * characters shown, so the reason can't read as the page talking.
+ */
+function EgressFields({ egress }: { egress: NonNullable<Detail['egress']> }) {
+  const localize = useLocalize();
+  const cell = 'overflow-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm';
+  return (
+    <dl className="mb-2 flex flex-col gap-2" data-testid="ms-appr-egress">
+      <div>
+        <dt className="text-xs font-medium text-text-secondary">
+          {localize('com_mindstone_appr_egress_domain')}
+        </dt>
+        <dd className={cn(cell, 'font-mono')}>{visibleText(egress.domain)}</dd>
+      </div>
+      <div>
+        <dt className="text-xs font-medium text-text-secondary">
+          {localize('com_mindstone_appr_egress_reason')}
+        </dt>
+        <dd className={cn(cell, 'rounded bg-surface-secondary p-2')}>
+          {visibleText(egress.reason)}
+        </dd>
+        <p className="mt-1 text-xs text-text-secondary">
+          {localize('com_mindstone_appr_egress_note')}
+        </p>
+      </div>
+    </dl>
+  );
 }
 
 /**
@@ -810,17 +843,22 @@ export default function MindStoneApprovalsView() {
               </>
             ) : null}
             {detail.skill && <SkillFields skill={detail.skill} />}
+            {detail.egress && <EgressFields egress={detail.egress} />}
             {detail.skill && detail.parentApprovalId && detail.status === 'pending' && (
               <p className="mt-1 text-sm" data-testid="ms-appr-skill-everyone">
                 {localize('com_mindstone_appr_skill_everyone')}
               </p>
             )}
             {(detail.workflow || detail.knowledgebase) && <ComponentFields detail={detail} />}
-            {!detail.persona && !detail.skill && !detail.workflow && !detail.knowledgebase && (
-              <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-secondary p-2 text-sm">
-                {visibleText(payloadText(detail))}
-              </pre>
-            )}
+            {!detail.persona &&
+              !detail.skill &&
+              !detail.workflow &&
+              !detail.knowledgebase &&
+              !detail.egress && (
+                <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-secondary p-2 text-sm">
+                  {visibleText(payloadText(detail))}
+                </pre>
+              )}
             {detail.status === 'pending' && confirming === null && (
               <div className="mt-3 flex gap-2">
                 <button type="button" className={primary} onClick={() => setConfirming('approve')}>
@@ -834,7 +872,13 @@ export default function MindStoneApprovalsView() {
             {confirming === 'approve' && detail.status === 'pending' && (
               <div className="mt-3 flex flex-col gap-2">
                 <p className="text-sm">
-                  {localize(CONFIRM_APPROVE[detail.kind] ?? 'com_mindstone_appr_confirm_send')}
+                  {detail.kind === 'sandbox_egress'
+                    ? localize('com_mindstone_appr_confirm_egress', {
+                        0: detail.egress
+                          ? visibleText(detail.egress.domain)
+                          : localize('com_mindstone_appr_egress_this_domain'),
+                      })
+                    : localize(CONFIRM_APPROVE[detail.kind] ?? 'com_mindstone_appr_confirm_send')}
                 </p>
                 <div className="flex gap-2">
                   <button
