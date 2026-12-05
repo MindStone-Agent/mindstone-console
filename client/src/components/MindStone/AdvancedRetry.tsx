@@ -4,10 +4,16 @@
  * phrase, and the Console sends the same grant the settings page sends
  * (`POST permissions/advanced` with the phrase, through the admin proxy), then
  * runs the refused save again. A grant that fails says why and keeps the prompt.
+ *
+ * The prompt is shown only for a 403 that names a setting it can unlock
+ * (`unlocksWithAdvanced`): the gateway's config refusal is
+ * `{ error, errors: [{ path, error }] }`. Any other 403, such as the Console's
+ * own `{ message: 'Forbidden' }`, is shown as it came (`refusalReason`).
  */
 import { useState } from 'react';
 import { request } from 'librechat-data-provider';
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
+import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
 
 const BASE = '/api/mindstone/admin';
@@ -15,9 +21,36 @@ const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity
 const secondary =
   'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-3 py-1 disabled:opacity-50';
 
+type RefusalBody = { error?: unknown; message?: unknown; errors?: unknown };
+
+function refusalBody(error: unknown): RefusalBody | undefined {
+  const data = (error as { response?: { data?: unknown } })?.response?.data;
+  return data !== null && typeof data === 'object' ? (data as RefusalBody) : undefined;
+}
+
 function errorText(error: unknown): string | undefined {
-  const data = (error as { response?: { data?: { error?: unknown } } })?.response?.data;
+  const data = refusalBody(error);
   return typeof data?.error === 'string' ? data.error : undefined;
+}
+
+/** The refusal's own words: the gateway's `error`, or the Console proxy's `message`. */
+export function refusalReason(error: unknown): string | undefined {
+  const data = refusalBody(error);
+  if (typeof data?.error === 'string') return data.error;
+  return typeof data?.message === 'string' ? data.message : undefined;
+}
+
+/** Whether a refusal is a 403 whose `errors` name one of `paths`, settings this prompt can unlock. */
+export function unlocksWithAdvanced(error: unknown, paths: readonly string[]): boolean {
+  if ((error as { response?: { status?: number } })?.response?.status !== 403) return false;
+  const errors = refusalBody(error)?.errors;
+  if (!Array.isArray(errors)) return false;
+  return errors.some(
+    (item) =>
+      item !== null &&
+      typeof item === 'object' &&
+      paths.includes((item as { path?: unknown }).path as string),
+  );
 }
 
 export default function AdvancedRetry({
@@ -54,7 +87,7 @@ export default function AdvancedRetry({
       });
     } catch (failure) {
       setGranting(false);
-      setError(errorText(failure) ?? localize('com_mindstone_not_changed'));
+      setError(visibleText(errorText(failure) ?? localize('com_mindstone_not_changed')));
       return;
     }
     setPhrase('');

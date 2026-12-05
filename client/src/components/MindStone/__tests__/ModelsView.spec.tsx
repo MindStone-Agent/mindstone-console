@@ -485,6 +485,83 @@ describe('Models page: the background models (MindStone-Agent #317)', () => {
     expect(decision().value).toBe('ollama/gemma');
   });
 
+  it('the retry saves the field as it is when granted, not the value that was refused', async () => {
+    renderPage();
+    await screen.findByTestId('ms-models-backgroundDecisionModel');
+    fireEvent.change(decision(), { target: { value: 'ollama/gemma' } });
+    fireEvent.click(saveButton());
+    const panel = await screen.findByTestId('ms-models-background-advanced');
+    expect(mockPatch).toHaveBeenLastCalledWith('/api/mindstone/admin/config/routing?ifMatch=e1', {
+      backgroundDecisionModel: 'ollama/gemma',
+    });
+
+    // Edited while the prompt is open: the new value is the one saved.
+    fireEvent.change(decision(), { target: { value: 'ollama/qwen3' } });
+    fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    fireEvent.click(within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-models-background-result')).toHaveTextContent(
+        'com_mindstone_models_saved:com_mindstone_models_bg_decision',
+      ),
+    );
+    expect(mockPatch).toHaveBeenCalledTimes(2);
+    expect(mockPatch).toHaveBeenLastCalledWith('/api/mindstone/admin/config/routing?ifMatch=e1', {
+      backgroundDecisionModel: 'ollama/qwen3',
+    });
+    expect((store.routing as Json).backgroundDecisionModel).toBe('ollama/qwen3');
+    expect(decision().value).toBe('ollama/qwen3');
+  });
+
+  it('the retry is held back while the field has a problem or matches what is stored', async () => {
+    renderPage();
+    await screen.findByTestId('ms-models-backgroundDecisionModel');
+    fireEvent.change(decision(), { target: { value: 'ollama/gemma' } });
+    fireEvent.click(saveButton());
+    const panel = await screen.findByTestId('ms-models-background-advanced');
+    fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    const turnOn = within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' });
+    expect(turnOn).toBeEnabled();
+    fireEvent.change(decision(), { target: { value: 'no slash' } });
+    expect(turnOn).toBeDisabled();
+    fireEvent.change(decision(), { target: { value: '' } });
+    expect(turnOn).toBeDisabled();
+  });
+
+  it("a 403 that names no background model (the Console's own) says Not changed, with no prompt", async () => {
+    renderPage();
+    await screen.findByTestId('ms-models-backgroundDecisionModel');
+    refuseNext = { status: 403, data: { message: 'Forbidden' } };
+    fireEvent.change(decision(), { target: { value: 'ollama/gemma' } });
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-models-background-result')).toHaveTextContent(
+        'com_mindstone_not_changed Forbidden',
+      ),
+    );
+    expect(screen.queryByTestId('ms-models-background-advanced')).toBeNull();
+
+    // A gateway refusal that names some other setting can't be helped by the prompt either.
+    refuseNext = {
+      status: 403,
+      data: {
+        error: 'these settings need the advanced-settings permission',
+        errors: [{ path: 'routing.pi.resumeCap.maxEntries', error: 'needs it' }],
+      },
+    };
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-models-background-result')).toHaveTextContent(
+        'com_mindstone_not_changed these settings need the advanced-settings permission',
+      ),
+    );
+    expect(screen.queryByTestId('ms-models-background-advanced')).toBeNull();
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
   it('clears a model without asking for advanced settings', async () => {
     store = {
       ...store,
@@ -572,15 +649,16 @@ describe('Models page: the background models (MindStone-Agent #317)', () => {
     const panel = await screen.findByTestId('ms-models-background-advanced');
     mockPost.mockImplementationOnce(async () => {
       throw {
-        response: { status: 403, data: { error: 'advanced settings are off on this host' } },
+        response: { status: 403, data: { error: 'advanced settings are off\u202E on this host' } },
       };
     });
     fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
       target: { value: 'enable advanced settings' },
     });
     fireEvent.click(within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' }));
+    // The gateway's words, with a hidden character shown, as everywhere else on the page.
     expect(await within(panel).findByRole('alert')).toHaveTextContent(
-      'advanced settings are off on this host',
+      'advanced settings are off\\u{202E} on this host',
     );
     expect(mockPatch).toHaveBeenCalledTimes(1);
     expect((store.routing as Json).backgroundDecisionModel).toBeUndefined();

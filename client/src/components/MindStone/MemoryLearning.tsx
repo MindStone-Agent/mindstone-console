@@ -5,20 +5,24 @@
  *
  * The switch saves at once through PATCH config/memory (with the etag read just
  * before). Turning it off is free; turning it back on from off needs advanced
- * settings, so a refusal asks inline and saves again. Learning runs only with
- * a background decision model set on the Models page, which this says.
+ * settings, so a refusal that names memory.learning.enabled asks inline and,
+ * once granted, saves "on" again (the one thing the prompt offers, so nothing
+ * it saves can be stale). Any other refusal is shown as it came. Learning runs
+ * only with a background decision model set on the Models page, which this says.
  *
  * The list is GET memory/learned, newest first, a page at a time (?before= the
  * last id shown). Undo is POST memory/learned/<id>/undo: on success the row
- * goes and a line says so; on failure the row stays with the gateway's reason.
+ * goes and a line says so; a 404 or 409 (gone, or already undone) drops the
+ * row the same way, with the gateway's words; any other failure keeps the row
+ * with the gateway's reason.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
+import AdvancedRetry, { refusalReason, unlocksWithAdvanced } from './AdvancedRetry';
 import { CONFIRMATION } from './confirmation';
 import { visibleText } from './visibleText';
-import AdvancedRetry from './AdvancedRetry';
 import { useLocalize } from '~/hooks';
 
 const BASE = '/api/mindstone/admin';
@@ -43,6 +47,9 @@ type MemoryConfig = {
   routing?: { backgroundDecisionModel?: string };
 };
 type Result = { ok: boolean; text: string };
+
+/** The settings the inline prompt here can unlock. */
+const LEARNING_PATHS = ['memory.learning.enabled'];
 
 const KIND_LABELS: Record<string, TranslationKeys> = {
   fact: 'com_mindstone_learn_kind_fact',
@@ -207,6 +214,13 @@ export default function MemoryLearning({
       setItems((current) => (current ?? []).filter((row) => row.id !== item.id));
       setUndone(localize('com_mindstone_learn_undone'));
     } catch (error) {
+      const status = statusOf(error);
+      if (status === 404 || status === 409) {
+        // Already gone or already undone: the row has nothing left to undo.
+        setItems((current) => (current ?? []).filter((row) => row.id !== item.id));
+        setUndone(visibleText(errorText(error) ?? localize('com_mindstone_learn_undone')));
+        return;
+      }
       setRowErrors((current) => ({
         ...current,
         [item.id]: visibleText(errorText(error) ?? localize('com_mindstone_learn_undo_failed')),
@@ -234,16 +248,20 @@ export default function MemoryLearning({
       await onConfigSaved();
     } catch (error) {
       const status = statusOf(error);
-      const reason = errorText(error);
-      let text = localize('com_mindstone_not_saved');
+      const reason = refusalReason(error);
+      // Only turning it on needs advanced settings, and only a refusal that names the setting can
+      // be helped by the prompt: ask inline, then save again.
+      const ask = enabled && unlocksWithAdvanced(error, LEARNING_PATHS);
+      let text = localize(
+        status === 403 && !ask ? 'com_mindstone_not_changed' : 'com_mindstone_not_saved',
+      );
       if (status === 412) {
         text = localize('com_mindstone_stale_save');
       } else if (reason) {
         text = `${text} ${visibleText(reason)}`;
       }
       setSwitchResult({ ok: false, text });
-      // Only turning it on needs advanced settings: ask inline, then save again.
-      if (status === 403 && enabled) setAskToTurnOn(true);
+      if (ask) setAskToTurnOn(true);
     } finally {
       setSaving(false);
     }
@@ -320,10 +338,17 @@ export default function MemoryLearning({
         )}
         {items !== null && items.length === 0 && !next && (
           <p className="text-sm text-text-secondary" data-testid="ms-learned-empty">
-            {localize('com_mindstone_learned_empty')}{' '}
-            <Link to="/mindstone/models" className="text-link underline hover:text-link-hover">
-              {localize('com_mindstone_models_title')}
-            </Link>
+            {localize('com_mindstone_learned_empty')}
+            {!learningOn && ` ${localize('com_mindstone_learned_empty_off')}`}
+            {learningOn && decisionModel === '' && (
+              <>
+                {' '}
+                {localize('com_mindstone_learn_no_model')}{' '}
+                <Link to="/mindstone/models" className="text-link underline hover:text-link-hover">
+                  {localize('com_mindstone_models_title')}
+                </Link>
+              </>
+            )}
           </p>
         )}
         {items !== null && items.length > 0 && (

@@ -37,9 +37,9 @@ import {
   BACKGROUND_MODEL_MAX,
   backgroundModelProblem,
 } from './modelSettings';
+import AdvancedRetry, { refusalReason, unlocksWithAdvanced } from './AdvancedRetry';
 import { CONFIRMATION } from './confirmation';
 import { visibleText } from './visibleText';
-import AdvancedRetry from './AdvancedRetry';
 import UnlockBanner from './UnlockBanner';
 import { useLocalize } from '~/hooks';
 
@@ -51,10 +51,14 @@ const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity
 type Result = { ok: boolean; text: string };
 type SectionKey = 'default' | 'agents' | 'vision' | 'background' | 'length' | 'resume';
 const SECTIONS: SectionKey[] = ['default', 'agents', 'vision', 'background', 'length', 'resume'];
-/** A save the gateway refused for want of advanced settings, kept to run again once they're on. */
-type Pending = { key: SectionKey; section: string; patch: Record<string, unknown> };
-/** The sections whose 403 asks for advanced settings inline instead of pointing at the banner. */
-const ASK_INLINE: SectionKey[] = ['background'];
+/**
+ * The sections whose 403 asks for advanced settings inline instead of pointing at the banner, and
+ * the config paths a refusal must name for the prompt to help. The retry rebuilds its patch from
+ * the fields as they are then, so an edit made while the prompt is open is what gets saved.
+ */
+const ASK_INLINE: Partial<Record<SectionKey, string[]>> = {
+  background: ['routing.backgroundDecisionModel', 'routing.backgroundWriterModel'],
+};
 const BACKGROUND_LABELS: Record<BackgroundKey, { label: TranslationKeys; hint: TranslationKeys }> =
   {
     backgroundDecisionModel: {
@@ -228,7 +232,8 @@ export default function MindStoneModelsView() {
   const [loadError, setLoadError] = useState<TranslationKeys | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [results, setResults] = useState<Partial<Record<SectionKey, Result | null>>>({});
-  const [pending, setPending] = useState<Pending | null>(null);
+  /** The section whose save was refused for want of advanced settings, asking inline. */
+  const [askAdvanced, setAskAdvanced] = useState<SectionKey | null>(null);
 
   const [defaultModel, setDefaultModel] = useState('');
   const [agentChoices, setAgentChoices] = useState<Record<string, string>>({});
@@ -296,7 +301,7 @@ export default function MindStoneModelsView() {
   const save = async (key: SectionKey, section: string, patch: Record<string, unknown>) => {
     setBusy(key);
     setResults((previous) => ({ ...previous, [key]: null }));
-    setPending(null);
+    setAskAdvanced(null);
     try {
       const query = etag ? `?ifMatch=${encodeURIComponent(etag)}` : '';
       const answer = (await request.patch(`${BASE}/config/${section}${query}`, patch)) as {
@@ -323,12 +328,16 @@ export default function MindStoneModelsView() {
       let text = localize('com_mindstone_models_not_saved');
       if (response?.status === 412) {
         text = localize('com_mindstone_stale_save');
-      } else if (response?.status === 403 && ASK_INLINE.includes(key)) {
-        // Asked for inline, below the save; the gateway's own reason is shown with it.
-        setPending({ key, section, patch });
-        if (typeof response.data?.error === 'string') {
-          text = `${text} ${visibleText(response.data.error)}`;
+      } else if (response?.status === 403 && ASK_INLINE[key]) {
+        const reason = refusalReason(error);
+        if (unlocksWithAdvanced(error, ASK_INLINE[key] ?? [])) {
+          // Asked for inline, below the save; the gateway's own reason is shown with it.
+          setAskAdvanced(key);
+        } else {
+          // A refusal the prompt can't help with (the Console's own, say): shown as it came.
+          text = localize('com_mindstone_not_changed');
         }
+        if (reason !== undefined) text = `${text} ${visibleText(reason)}`;
       } else if (response?.status === 403) {
         text = localize('com_mindstone_models_needs_unlock');
       } else if (typeof response?.data?.error === 'string') {
@@ -353,6 +362,9 @@ export default function MindStoneModelsView() {
   const pendingAgents = agentsPatch(config, agentChoices);
   const pendingBackground = backgroundPatch(config, background);
   const backgroundProblems = BACKGROUND_KEYS.map((key) => backgroundModelProblem(background[key]));
+  const backgroundBlocked =
+    backgroundProblems.some((item) => item !== undefined) ||
+    Object.keys(pendingBackground).length === 0;
 
   return (
     <div className="h-full overflow-y-auto p-6 text-text-primary">
@@ -579,28 +591,24 @@ export default function MindStoneModelsView() {
                 type="button"
                 className={`${primary} mt-3`}
                 data-testid="ms-models-background-save"
-                disabled={
-                  busy !== null ||
-                  backgroundProblems.some((item) => item !== undefined) ||
-                  Object.keys(pendingBackground).length === 0
-                }
+                disabled={busy !== null || backgroundBlocked}
                 onClick={() => void save('background', 'routing', pendingBackground)}
               >
                 {localize('com_mindstone_models_save')}
               </button>
               <SaveLine result={results.background ?? null} testId="ms-models-background-result" />
-              {pending?.key === 'background' && (
+              {askAdvanced === 'background' && (
                 <AdvancedRetry
                   testId="ms-models-background-advanced"
                   text={localize('com_mindstone_models_bg_needs_advanced', { 0: CONFIRMATION })}
                   buttonLabel={localize('com_mindstone_turn_on_and_save')}
-                  disabled={busy !== null}
+                  disabled={busy !== null || backgroundBlocked}
                   onGranted={async () => {
-                    const retry = pending;
                     await readPermissions().catch(() => undefined);
-                    await save(retry.key, retry.section, retry.patch);
+                    // The fields as they are now, not as they were when the save was refused.
+                    await save('background', 'routing', backgroundPatch(config, background));
                   }}
-                  onCancel={() => setPending(null)}
+                  onCancel={() => setAskAdvanced(null)}
                 />
               )}
             </section>

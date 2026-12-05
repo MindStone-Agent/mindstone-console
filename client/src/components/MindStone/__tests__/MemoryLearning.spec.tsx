@@ -9,6 +9,7 @@
 import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { LearnedMemory } from '../MemoryLearning';
+import english from '~/locales/en/translation.json';
 import MemoryLearning from '../MemoryLearning';
 
 jest.mock('~/hooks', () => ({
@@ -205,17 +206,7 @@ describe('What I learned (MindStone-Agent #317)', () => {
     expect(screen.getByTestId(`ms-learn-row-${ID_1}`)).toBeInTheDocument();
     expect(screen.getByTestId('ms-learned-undone')).toHaveTextContent('');
 
-    // A 409 says its own reason too, and a failure with no reason says it wasn't undone.
-    undoFailure = {
-      status: 409,
-      data: { ok: false, error: 'that learned memory was already undone' },
-    };
-    fireEvent.click(within(row).getByTestId(`ms-learn-undo-${ID_1}`));
-    await waitFor(() =>
-      expect(within(row).getByTestId('ms-learn-undo-error')).toHaveTextContent(
-        'that learned memory was already undone',
-      ),
-    );
+    // A failure with no reason says it wasn't undone.
     undoFailure = { status: 502, data: {} };
     fireEvent.click(within(row).getByTestId(`ms-learn-undo-${ID_1}`));
     await waitFor(() =>
@@ -226,13 +217,67 @@ describe('What I learned (MindStone-Agent #317)', () => {
     expect(screen.getAllByTestId(/^ms-learn-row-/)).toHaveLength(2);
   });
 
-  it('says nothing has been learned yet, and that learning needs a decision model on the Models page', async () => {
+  it('an Undo the gateway answers 404 or 409 (gone, or already undone) drops the row with its words', async () => {
+    learned = [FULL, BARE, { ...BARE, id: ID_3, excerpt: 'An older one.' }];
+    renderLearning();
+    await screen.findByTestId(`ms-learn-row-${ID_1}`);
+    undoFailure = {
+      status: 409,
+      data: { ok: false, error: 'that learned memory was already undone' },
+    };
+    fireEvent.click(screen.getByTestId(`ms-learn-undo-${ID_1}`));
+    await waitFor(() => expect(screen.queryByTestId(`ms-learn-row-${ID_1}`)).toBeNull());
+    expect(screen.getByTestId('ms-learned-undone')).toHaveTextContent(
+      'that learned memory was already undone',
+    );
+    expect(screen.queryByTestId('ms-learn-undo-error')).toBeNull();
+
+    undoFailure = { status: 404, data: { ok: false, error: 'no learned memory with that id' } };
+    fireEvent.click(screen.getByTestId(`ms-learn-undo-${ID_2}`));
+    await waitFor(() => expect(screen.queryByTestId(`ms-learn-row-${ID_2}`)).toBeNull());
+    expect(screen.getByTestId('ms-learned-undone')).toHaveTextContent(
+      'no learned memory with that id',
+    );
+    expect(screen.getAllByTestId(/^ms-learn-row-/)).toHaveLength(1);
+    expect(screen.queryByTestId('ms-learn-undo-error')).toBeNull();
+  });
+
+  it('with nothing to show and a decision model set, says only that: no "learned yet", no Models link', async () => {
     learned = [];
     renderLearning();
     const empty = await screen.findByTestId('ms-learned-empty');
-    expect(empty).toHaveTextContent('com_mindstone_learned_empty');
-    expect(within(empty).getByRole('link')).toHaveAttribute('href', '/mindstone/models');
+    expect(empty).toHaveTextContent(/^com_mindstone_learned_empty$/);
+    expect(within(empty).queryByRole('link')).toBeNull();
     expect(screen.queryByTestId('ms-learned-list')).toBeNull();
+    const strings = english as Record<string, string>;
+    expect(strings.com_mindstone_learned_empty).not.toMatch(/yet|decision model/i);
+  });
+
+  it('after undoing every row, the empty state says nothing to show, not that nothing was learned', async () => {
+    learned = [FULL];
+    renderLearning();
+    await screen.findByTestId(`ms-learn-row-${ID_1}`);
+    fireEvent.click(screen.getByTestId(`ms-learn-undo-${ID_1}`));
+    const empty = await screen.findByTestId('ms-learned-empty');
+    expect(empty).toHaveTextContent(/^com_mindstone_learned_empty$/);
+  });
+
+  it('with nothing to show and no decision model, says learning needs one, linking the Models page', async () => {
+    learned = [];
+    renderLearning({ memory: {} });
+    const empty = await screen.findByTestId('ms-learned-empty');
+    expect(empty).toHaveTextContent('com_mindstone_learned_empty com_mindstone_learn_no_model');
+    expect(within(empty).getByRole('link')).toHaveAttribute('href', '/mindstone/models');
+  });
+
+  it('with nothing to show and learning off, says learning is off and nothing about the model', async () => {
+    learned = [];
+    renderLearning({ memory: { learning: { enabled: false } } });
+    const empty = await screen.findByTestId('ms-learned-empty');
+    expect(empty).toHaveTextContent(
+      /^com_mindstone_learned_empty com_mindstone_learned_empty_off$/,
+    );
+    expect(within(empty).queryByRole('link')).toBeNull();
   });
 
   it('says why when the list cannot be read', async () => {
@@ -299,6 +344,22 @@ describe('the learning switch (MindStone-Agent #317)', () => {
     expect(((config.memory as Json).learning as Json).enabled).toBe(true);
     expect(screen.queryByTestId('ms-learn-advanced')).toBeNull();
     expect(onConfigSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it("a 403 that doesn't name the setting (the Console's own) says Not changed, with no prompt", async () => {
+    config = { ...config, memory: { learning: { enabled: false } } };
+    mockPatch.mockImplementationOnce(async () => {
+      throw { response: { status: 403, data: { message: 'Forbidden' } } };
+    });
+    renderLearning();
+    fireEvent.click(await screen.findByTestId('ms-learn-switch'));
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-learn-switch-result')).toHaveTextContent(
+        'com_mindstone_not_changed Forbidden',
+      ),
+    );
+    expect(screen.queryByTestId('ms-learn-advanced')).toBeNull();
+    expect(onConfigSaved).not.toHaveBeenCalled();
   });
 
   it('says learning needs a decision model when none is set', async () => {

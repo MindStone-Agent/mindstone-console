@@ -177,10 +177,12 @@ describe('memory step', () => {
 
   it('says in plain words that chats go to the embedding model with recall off too (MindStone-Agent #317)', () => {
     const strings = english as Record<string, string>;
-    // The gateway indexes and embeds each turn after the reply whatever automatic recall says.
+    // The gateway indexes and embeds the owner's turns and their replies after each reply,
+    // whatever automatic recall says.
     expect(strings.com_mindstone_onb_auto_recall_hint).toMatch(
-      /whether recall is on or off, each chat turn's text is sent to this embedding model/i,
+      /whether recall is on or off, after each reply the owner's message and the reply are sent to this embedding model/i,
     );
+    expect(strings.com_mindstone_onb_auto_recall_hint).not.toMatch(/each chat turn's text/i);
     // The note that said chats aren't embedded again with recall off is gone: they are.
     expect(strings).not.toHaveProperty('com_mindstone_onb_memory_reembed_off');
     expect(strings.com_mindstone_onb_memory_reembed).not.toMatch(/recall off/i);
