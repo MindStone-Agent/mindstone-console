@@ -11,6 +11,8 @@ export interface Endpoint {
   assistantNames?: Record<string, string>;
   /** Display names for model ids, such as MindStone's agents (mindstone/<agentId>, #53). */
   modelNames?: Record<string, string>;
+  /** One line of plain text shown under a model's name in the menu, such as a MindStone agent's description. */
+  modelDescriptions?: Record<string, string>;
   modelIcons?: Record<string, string | undefined>;
   searchAliases?: string[];
 }

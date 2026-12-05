@@ -9,6 +9,7 @@ import {
   renderCustomGroups,
 } from './components';
 import { ModelSelectorProvider, useModelSelectorContext } from './ModelSelectorContext';
+import { mindStoneOnlyModelDescription } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { useShortcutAriaKey, useShortcutHint } from '~/hooks/useKeyboardShortcuts';
 import { ModelSelectorChatProvider } from './ModelSelectorChatContext';
 import { getSelectedIcon, getDisplayValue } from './utils';
@@ -64,6 +65,10 @@ function ModelSelectorContent() {
       }),
     [localize, agentsMap, modelSpecs, selectedValues, mappedEndpoints],
   );
+  const selectedDescription = useMemo(
+    () => mindStoneOnlyModelDescription(mappedEndpoints ?? [], selectedValues),
+    [mappedEndpoints, selectedValues],
+  );
 
   const trigger = (
     <TooltipAnchor
@@ -82,6 +87,15 @@ function ModelSelectorContent() {
             </div>
           )}
           <span className="truncate text-left">{selectedDisplayValue}</span>
+          {/* Plain text, where there is room: it gives way before the name does. */}
+          {selectedDescription && (
+            <span
+              className="hidden min-w-0 shrink-[100] truncate text-left text-xs text-text-secondary sm:inline"
+              data-testid="model-selector-description"
+            >
+              {selectedDescription}
+            </span>
+          )}
         </button>
       }
     />

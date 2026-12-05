@@ -34,9 +34,56 @@ export function mentionModelLabel(
   endpoint: string | undefined,
   model: string,
   names: Record<string, string> | undefined,
-): { label: string; model: string } {
-  const name = endpoint === MINDSTONE_ENDPOINT ? names?.[model] : undefined;
-  return { label: name ?? model, model };
+  descriptions?: Record<string, string>,
+): { label: string; model: string; description?: string } {
+  const isMindStone = endpoint === MINDSTONE_ENDPOINT;
+  const name = isMindStone ? names?.[model] : undefined;
+  const description = isMindStone ? descriptions?.[model] : undefined;
+  return description
+    ? { label: name ?? model, model, description }
+    : { label: name ?? model, model };
+}
+
+/**
+ * The descriptions the model menu shows under its rows for an endpoint:
+ * MindStone's agents have them, no other endpoint's models do.
+ */
+export function mindStoneMenuDescriptions(
+  endpoint: string | undefined,
+  descriptions: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  return endpoint === MINDSTONE_ENDPOINT ? descriptions : undefined;
+}
+
+/**
+ * The one model MindStone lists, when it lists exactly one. Its row in the
+ * model menu then selects that model: a menu of one inside it adds nothing.
+ * No other endpoint has this, however many models it lists.
+ */
+export function mindStoneOnlyModel(
+  endpoint: { value: string; models?: Array<{ name: string }> } | undefined,
+): string | undefined {
+  if (endpoint?.value !== MINDSTONE_ENDPOINT || endpoint.models?.length !== 1) return undefined;
+  return endpoint.models[0].name;
+}
+
+/**
+ * The description beside the name on the selected-model button: that of
+ * MindStone's one agent while it is the selected model. With a single agent
+ * its row has no menu of its own, so this is where the description is read.
+ */
+export function mindStoneOnlyModelDescription(
+  endpoints: Array<{
+    value: string;
+    models?: Array<{ name: string }>;
+    modelDescriptions?: Record<string, string>;
+  }>,
+  selected: { endpoint?: string | null; model?: string | null; modelSpec?: string | null },
+): string | undefined {
+  const endpoint = endpoints.find((entry) => entry.value === MINDSTONE_ENDPOINT);
+  const only = mindStoneOnlyModel(endpoint);
+  if (!only || selected.modelSpec || selected.endpoint !== MINDSTONE_ENDPOINT) return undefined;
+  return selected.model === only ? endpoint?.modelDescriptions?.[only] : undefined;
 }
 
 /** The model id a mention row selects: its own id when it is shown by a display name, else its label. */
@@ -50,13 +97,31 @@ export function mentionOptionModel(option: { label?: string; model?: string }): 
  * Any signed-in user may read them; a failure just leaves the ids.
  */
 export default function useMindStoneModelNames(enabled: boolean) {
+  return useMindStoneModelInfo(enabled)?.names;
+}
+
+/**
+ * The one-line description of each MindStone agent that has one, by model id.
+ * It comes with the names, in the same request: asking for both costs one read.
+ */
+export function useMindStoneModelDescriptions(enabled: boolean) {
+  return useMindStoneModelInfo(enabled)?.descriptions;
+}
+
+type MindStoneModelInfo = {
+  names: Record<string, string>;
+  /** Absent from a server that does not send descriptions yet. */
+  descriptions?: Record<string, string>;
+};
+
+function useMindStoneModelInfo(enabled: boolean) {
   const { data } = useQuery({
     queryKey: ['mindstoneModelNames'],
-    queryFn: () => request.get<{ names: Record<string, string> }>('/api/mindstone-model-names'),
+    queryFn: () => request.get<MindStoneModelInfo>('/api/mindstone-model-names'),
     enabled,
     // With the server's ten seconds: a renamed agent shows within about twenty (#56).
     staleTime: 10_000,
     retry: false,
   });
-  return data?.names;
+  return data;
 }

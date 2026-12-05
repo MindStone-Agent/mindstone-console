@@ -7,6 +7,7 @@ import type { TModelSpec } from 'librechat-data-provider';
 import type { Endpoint } from '~/common';
 import { renderEndpointModels, VIRTUALIZE_THRESHOLD } from './EndpointModelItem';
 import { CustomMenu as Menu, CustomMenuItem as MenuItem } from '../CustomMenu';
+import { mindStoneOnlyModel } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { filterModels, shouldRenderEndpointOption } from '../utils';
 import { useModelSelectorContext } from '../ModelSelectorContext';
 import VirtualizedModelList from './VirtualizedModelList';
@@ -242,7 +243,9 @@ function EndpointModels({
 export function EndpointItem({ endpoint, endpointIndex }: EndpointItemProps) {
   const localize = useLocalize();
   const {
+    modelSpecs,
     selectedValues,
+    handleSelectModel,
     handleOpenKeyDialog,
     handleSelectEndpoint,
     endpointSearchValues,
@@ -271,13 +274,20 @@ export function EndpointItem({ endpoint, endpointIndex }: EndpointItemProps) {
     </div>
   );
 
-  const isEndpointSelected = !selectedSpec && selectedEndpoint === endpoint.value;
+  // MindStone with one agent: the row selects it, with no menu of one inside (#56).
+  // Specs grouped under the endpoint are listed in that menu, so it stays when there are any.
+  const hasGroupedSpecs = (modelSpecs ?? []).some((spec) => spec.group === endpoint.value);
+  const onlyModel = hasGroupedSpecs ? undefined : mindStoneOnlyModel(endpoint);
+  const isEndpointSelected =
+    !selectedSpec &&
+    selectedEndpoint === endpoint.value &&
+    (!onlyModel || selectedValues.model === onlyModel);
 
   if (!shouldRenderEndpointOption(endpoint)) {
     return null;
   }
 
-  if (endpoint.hasModels) {
+  if (endpoint.hasModels && !onlyModel) {
     const placeholder =
       isAgentsEndpoint(endpoint.value) || isAssistantsEndpoint(endpoint.value)
         ? localize('com_endpoint_search_var', { 0: endpoint.label })
@@ -316,7 +326,9 @@ export function EndpointItem({ endpoint, endpointIndex }: EndpointItemProps) {
       <MenuItem
         id={`endpoint-${endpoint.value}-menu`}
         key={`endpoint-${endpoint.value}-item`}
-        onClick={() => handleSelectEndpoint(endpoint)}
+        onClick={() =>
+          onlyModel ? handleSelectModel(endpoint, onlyModel) : handleSelectEndpoint(endpoint)
+        }
         aria-selected={isEndpointSelected || undefined}
         className="group flex w-full cursor-pointer items-center justify-between gap-1.5 py-2 text-sm"
       >

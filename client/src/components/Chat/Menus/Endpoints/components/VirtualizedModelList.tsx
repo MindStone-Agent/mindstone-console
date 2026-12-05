@@ -119,6 +119,7 @@ export default function VirtualizedModelList({
             onToggleFavorite={onToggleFavorite}
             posInSet={precedingOptionCount + index + 1}
             setSize={precedingOptionCount + rowCount}
+            singleLine
           />
         </div>
       );

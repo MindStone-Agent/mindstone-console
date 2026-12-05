@@ -27,6 +27,11 @@ interface EndpointModelItemProps {
    */
   posInSet?: number;
   setSize?: number;
+  /**
+   * Keeps the row to one line: a description is then left for assistive technology only.
+   * Set by the virtualized list, whose rows have one fixed height.
+   */
+  singleLine?: boolean;
 }
 
 function EndpointModelItemComponent({
@@ -37,6 +42,7 @@ function EndpointModelItemComponent({
   onToggleFavorite,
   posInSet,
   setSize,
+  singleLine = false,
 }: EndpointModelItemProps) {
   const localize = useLocalize();
   const { handleSelectModel, selectedValues } = useModelSelectorContext();
@@ -57,6 +63,8 @@ function EndpointModelItemComponent({
   if (modelId) {
     modelName = modelDisplayName(endpoint, modelId);
   }
+  /** Plain text, shown as text: never parsed as markup. */
+  const description = (modelId && endpoint?.modelDescriptions?.[modelId]) || null;
 
   const handleFavoriteClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -104,7 +112,21 @@ function EndpointModelItemComponent({
     >
       <div className="flex w-full min-w-0 items-center gap-2 px-1 py-1">
         {renderAvatar()}
-        <span className="truncate">{modelName}</span>
+        {description && !singleLine ? (
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="truncate text-left">{modelName}</span>
+            {/* Cut to one line by CSS only: the whole text stays in the row for a screen reader. */}
+            <span
+              className="truncate text-left text-xs font-normal"
+              data-testid="model-description"
+            >
+              {description}
+            </span>
+          </div>
+        ) : (
+          <span className="truncate">{modelName}</span>
+        )}
+        {description && singleLine && <VisuallyHidden>{description}</VisuallyHidden>}
         {isGlobal && <EarthIcon className="ml-1 size-4 text-surface-submit" />}
       </div>
       <button
