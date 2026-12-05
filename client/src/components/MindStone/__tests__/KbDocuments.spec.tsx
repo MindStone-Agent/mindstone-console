@@ -534,6 +534,25 @@ describe('knowledge-base documents (#279)', () => {
     );
   });
 
+  it('inside an editor, a refused first read stays an alert, and there is no line under the list (as before the Documents page)', async () => {
+    mockGet.mockRejectedValue(refusal(404, 'unknown admin endpoint', 'not_found'));
+    const missing = render(<KbDocuments base={BASE} name="notes" />);
+    expect(await screen.findByTestId('ms-kbdocs-alert')).toHaveTextContent(
+      'unknown admin endpoint',
+    );
+    expect(screen.queryByTestId('ms-kbdocs-unsupported')).not.toBeInTheDocument();
+    missing.unmount();
+    mockGet.mockRejectedValue({ response: { status: 403, data: { message: 'Forbidden' } } });
+    const refused = render(<KbDocuments base={BASE} name="notes" />);
+    expect(await screen.findByTestId('ms-kbdocs-alert')).toHaveTextContent(
+      'com_mindstone_gateway_unreachable',
+    );
+    refused.unmount();
+    await mount(answer({ documents: [UPLOADED], index: { state: 'ready', entryCount: 3 } }));
+    expect(screen.getByTestId('ms-kbdocs-index')).toHaveTextContent('com_mindstone_kbdoc_ready:3');
+    expect(screen.queryByTestId('ms-kbdocs-ready-note')).not.toBeInTheDocument();
+  });
+
   it('reads, adds and removes under the base it is given', async () => {
     const shared = '/api/mindstone/admin/knowledgebases/documents/sources';
     mockGet.mockResolvedValue(answer({ documents: [UPLOADED] }));

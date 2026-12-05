@@ -99,6 +99,14 @@ const ALLOWED = [
     method: 'POST',
     path: /^personas\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\/knowledgebases\/[a-z0-9][a-z0-9-]{0,39}\/ingest$/,
   },
+  // The agent's own documents, the Documents page (#279): one shared knowledge base, whose id is the
+  // word "documents" and nothing else. List, add one, remove one by the gateway's own id.
+  { method: 'GET', path: /^knowledgebases\/documents\/sources$/ },
+  { method: 'POST', path: /^knowledgebases\/documents\/sources$/ },
+  {
+    method: 'DELETE',
+    path: /^knowledgebases\/documents\/sources\/doc-[0-9a-z]{9}-[0-9a-f]{12}$/,
+  },
   // Try again after a give-up (MindStone-Agent #158): clears a KB's re-embed state.
   // A shared KB's id is its folder's name, any name the list shows (MindStone-Agent #166):
   // one segment (checked decoded, so an encoded / is refused), never a dot folder.
@@ -143,6 +151,7 @@ const KB_DOCUMENT_BODY_BYTES = 12 * 1024 * 1024;
 /** The POST paths that take a body that large, as the allowlist spells them. One line adds another. */
 const KB_DOCUMENT_UPLOAD_PATHS = [
   /^personas\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\/knowledgebases\/[a-z0-9][a-z0-9-]{0,39}\/sources$/,
+  /^knowledgebases\/documents\/sources$/,
 ];
 /** Where this router is mounted (server/index.js): the app-wide parser sees the whole path. */
 const ADMIN_MOUNT = '/api/mindstone/admin/';

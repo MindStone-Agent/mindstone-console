@@ -3525,5 +3525,13 @@
   "com_mindstone_kbdoc_ready_plain": "Ready",
   "com_mindstone_kbdoc_index_error": "The index has a problem.",
   "com_mindstone_kbdoc_still_indexing": "Still indexing. Check back in a few minutes.",
-  "com_mindstone_kbdoc_unsupported": "This gateway does not take document uploads yet."
+  "com_mindstone_kbdoc_unsupported": "This gateway does not take document uploads yet.",
+  "com_mindstone_docs_title": "Documents",
+  "com_mindstone_docs_back": "Back to settings",
+  "com_mindstone_docs_intro": "Add files here and the agent can use what they say in its answers. When it uses one, it gives the file's name.",
+  "com_mindstone_docs_scope": "The agent can use these documents in any conversation it answers as you, including apps you run through it.",
+  "com_mindstone_docs_persona_note": "A persona can have documents of its own. Add those on the Personas page.",
+  "com_mindstone_docs_personas_link": "Go to Personas",
+  "com_mindstone_docs_name": "the agent's knowledge base",
+  "com_mindstone_docs_try": "Try it: start a new chat and ask about something in a document."
 }

@@ -30,8 +30,11 @@ type KbIndex = {
 };
 type KbLimits = { maxDocumentBytes: number; acceptedTypes: string[] };
 type SourcesAnswer = { documents?: unknown; index?: unknown; limits?: unknown };
-/** The three fields sit beside `sources` in the gateway's answer; inside it is read too. */
-type SourcesResponse = SourcesAnswer & { sources?: SourcesAnswer };
+/**
+ * The three fields sit beside `sources` in the gateway's answer; inside it is read too. `exists` is
+ * false for a knowledge base that is only made by its first upload.
+ */
+type SourcesResponse = SourcesAnswer & { sources?: SourcesAnswer; exists?: unknown };
 type Loaded = { documents?: KbDocument[]; index?: KbIndex; limits?: KbLimits };
 type Row = {
   key: number;
@@ -43,6 +46,11 @@ type Row = {
 function errorText(error: unknown): string | undefined {
   const data = (error as { response?: { data?: { error?: unknown } } })?.response?.data;
   return typeof data?.error === 'string' && data.error ? data.error : undefined;
+}
+
+function errorStatus(error: unknown): number | undefined {
+  const status = (error as { response?: { status?: unknown } })?.response?.status;
+  return typeof status === 'number' ? status : undefined;
 }
 
 function short(text: string): string {
@@ -113,6 +121,8 @@ export default function KbDocuments({
   name,
   heading,
   hideWithoutDocuments = false,
+  ownPage = false,
+  readyNote,
   onChanged,
   onBusy,
 }: {
@@ -123,6 +133,14 @@ export default function KbDocuments({
   heading?: string;
   /** Render nothing when the gateway's answer has no `documents` (an older gateway). */
   hideWithoutDocuments?: boolean;
+  /**
+   * On a page of its own rather than inside an editor. The first read says what the page can do: a
+   * 404 is a gateway without these routes, shown as one that takes no documents, and the Console's
+   * own 403 reads as it does on the other pages.
+   */
+  ownPage?: boolean;
+  /** A line under the list, shown while it holds a document and the index is ready. */
+  readyNote?: string;
   /** After an upload batch, a removal, or indexing that ended: whoever shows this KB elsewhere reloads. */
   onChanged?: () => void;
   /** True while a batch of files is being sent. */
@@ -140,6 +158,8 @@ export default function KbDocuments({
   const [confirming, setConfirming] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
   const [stillIndexing, setStillIndexing] = useState(false);
+  /** The first read was a 404 on a page of its own: the gateway has no such routes. */
+  const [missing, setMissing] = useState(false);
   /** Raised by an upload or a removal, so the wait for the index starts over. */
   const [pollEpoch, setPollEpoch] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -177,6 +197,10 @@ export default function KbDocuments({
           index: answer?.index ?? answer?.sources?.index,
           limits: answer?.limits ?? answer?.sources?.limits,
         });
+        if (answer?.exists === false) {
+          // Not made yet, so nothing is indexed: no index line, and nothing to wait for.
+          next.index = undefined;
+        }
         const indexing = next.index?.state === 'indexing';
         if (wasIndexing.current && !indexing) {
           changed.current?.();
@@ -185,15 +209,28 @@ export default function KbDocuments({
         setLoaded(next);
       } catch (error) {
         if (!quiet && mounted.current && mine === ticket.current) {
-          setAlert(short(errorText(error) ?? localize('com_mindstone_gateway_unreachable')));
+          const status = ownPage ? errorStatus(error) : undefined;
+          if (status === 404) {
+            setMissing(true);
+            return;
+          }
+          setAlert(
+            short(
+              errorText(error) ??
+                localize(
+                  status === 403 ? 'com_mindstone_admin_only' : 'com_mindstone_gateway_unreachable',
+                ),
+            ),
+          );
         }
       }
     },
-    [url, localize],
+    [url, localize, ownPage],
   );
 
   useEffect(() => {
     setLoaded(null);
+    setMissing(false);
     wasIndexing.current = false;
     void load(false);
   }, [load]);
@@ -394,6 +431,13 @@ export default function KbDocuments({
     }
   };
 
+  if (!loaded && missing) {
+    return (
+      <p className="text-sm text-text-secondary" data-testid="ms-kbdocs-unsupported">
+        {localize('com_mindstone_kbdoc_unsupported')}
+      </p>
+    );
+  }
   if (!loaded) {
     return alert ? (
       <p role="alert" className="text-sm text-red-600" data-testid="ms-kbdocs-alert">
@@ -609,6 +653,11 @@ export default function KbDocuments({
             );
           })}
         </ul>
+      )}
+      {readyNote && index?.state === 'ready' && (loaded.documents?.length ?? 0) > 0 && (
+        <p className="text-sm text-text-secondary" data-testid="ms-kbdocs-ready-note">
+          {readyNote}
+        </p>
       )}
     </div>
   );
