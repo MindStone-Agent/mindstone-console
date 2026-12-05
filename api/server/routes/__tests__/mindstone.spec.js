@@ -411,7 +411,8 @@ describe('MindStone admin proxy', () => {
       ['delete', 'skills'],
       ['delete', 'skills/'],
       ['delete', 'skills/drafts/'],
-      // Uninstall (#117): DELETE on one lowercase skill id, exactly.
+      // Uninstall (#117): DELETE on one lowercase skill id, exactly. "drafts" alone is not one.
+      ['delete', 'skills/drafts'],
       ['delete', 'skills/Weekly-Report'],
       ['delete', 'skills/-weekly'],
       ['delete', 'skills/weekly_report'],
@@ -520,8 +521,9 @@ describe('MindStone admin proxy', () => {
         'skills/drafts/weekly-report',
         'http://gateway.test:19790/admin/skills/drafts/weekly-report',
       ],
-      // "drafts" alone is an ordinary id here; the gateway answers that it has no such skill.
-      ['skills/drafts', 'http://gateway.test:19790/admin/skills/drafts'],
+      // An id that only starts with, or ends in, "drafts" is an ordinary id.
+      ['skills/drafts-2', 'http://gateway.test:19790/admin/skills/drafts-2'],
+      ['skills/my-drafts', 'http://gateway.test:19790/admin/skills/my-drafts'],
       // Nothing from the query string goes with it.
       [
         'skills/weekly-report?source=draft&force=1',

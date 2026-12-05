@@ -66,6 +66,8 @@ export default function MindStoneSkillsView() {
   const [confirmUninstall, setConfirmUninstall] = useState<string | null>(null);
   // Set before the state that disables the buttons arrives: a second click never sends a second request.
   const uninstalling = useRef(false);
+  // The skill whose uninstall request is running: its row can't be opened meanwhile.
+  const [uninstallingId, setUninstallingId] = useState<string | null>(null);
   // Where focus goes when a row's buttons change under it: `cancel:<id>` or `uninstall:<id>`.
   const focusNext = useRef<string | null>(null);
   const statusLine = useRef<HTMLParagraphElement>(null);
@@ -98,11 +100,23 @@ export default function MindStoneSkillsView() {
   }, [load]);
 
   // After an uninstall the row's buttons are gone: focus goes to what the page says about it. Only
-  // when focus was lost, never away from wherever the admin has gone meanwhile.
+  // when focus was lost, never away from wherever the admin has gone meanwhile. The row can go
+  // after the message arrives (the list is read again), so this looks again when the list changes.
   useEffect(() => {
     const active = document.activeElement;
     if (message && (!active || active === document.body)) statusLine.current?.focus();
-  }, [message]);
+  }, [message, skills]);
+
+  // A question about a skill that has left the list is over: it doesn't come back with the skill.
+  useEffect(() => {
+    if (
+      confirmUninstall !== null &&
+      skills !== null &&
+      !skills.some((entry) => entry.id === confirmUninstall && entry.source === 'installed')
+    ) {
+      setConfirmUninstall(null);
+    }
+  }, [skills, confirmUninstall]);
 
   const open = async (id: string, source: Source) => {
     setInstallExists(false);
@@ -198,6 +212,7 @@ export default function MindStoneSkillsView() {
   const uninstall = async (skill: Summary) => {
     if (uninstalling.current) return;
     uninstalling.current = true;
+    setUninstallingId(skill.id);
     setBusy(true);
     const closeDetail = () =>
       setDetail((shown) => (shown?.id === skill.id && shown.source === 'installed' ? null : shown));
@@ -210,17 +225,32 @@ export default function MindStoneSkillsView() {
       closeDetail();
       await load();
     } catch (error) {
-      const { error: text, code } = errorBody(error);
+      const { error: text, code, status } = errorBody(error);
       if (code === 'not_found') {
         // Removed somewhere else meanwhile: it is gone, which is what was asked for.
-        setMessage({ ok: true, text: localize('com_mindstone_skill_uninstall_already') });
+        setMessage({
+          ok: true,
+          text: localize('com_mindstone_skill_uninstall_already', { 0: visibleText(skill.label) }),
+        });
         closeDetail();
         await load();
-      } else {
+      } else if (status !== undefined && status >= 400 && status < 500) {
+        // A refusal: nothing was removed, and the gateway's own words say why.
         setMessage({ ok: false, text: text ?? localize('com_mindstone_not_changed') });
+      } else {
+        // A gateway error, a timeout or no answer at all: some of the skill's files may be gone.
+        // The proxy keeps a gateway error's text back, so the page says what may have happened and
+        // shows the list as it is now.
+        setMessage({
+          ok: false,
+          text: localize('com_mindstone_skill_uninstall_unsure', { 0: visibleText(skill.label) }),
+        });
+        closeDetail();
+        await load();
       }
     } finally {
       setConfirmUninstall(null);
+      setUninstallingId(null);
       setBusy(false);
       uninstalling.current = false;
     }
@@ -336,7 +366,10 @@ export default function MindStoneSkillsView() {
                           type="button"
                           className="flex-1 rounded px-2 py-1 text-left hover:bg-surface-hover"
                           aria-current={detail?.id === skill.id && detail.source === source}
-                          disabled={Boolean(skill.error)}
+                          disabled={
+                            Boolean(skill.error) ||
+                            (source === 'installed' && uninstallingId === skill.id)
+                          }
                           onClick={() => void open(skill.id, source)}
                         >
                           <span className="text-sm font-medium">{visibleText(skill.label)}</span>{' '}
@@ -389,6 +422,10 @@ export default function MindStoneSkillsView() {
                               0: visibleText(skill.label),
                             })}{' '}
                             {localize(uninstallNote(skill.id))}
+                            {/* The copy advice needs the skill to open: one with an error can't. */}
+                            {uninstallNote(skill.id) === 'com_mindstone_skill_uninstall_no_draft' &&
+                              !skill.error &&
+                              ` ${localize('com_mindstone_skill_uninstall_copy_first')}`}
                           </p>
                           <div className="flex gap-2">
                             <button
