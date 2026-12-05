@@ -391,6 +391,23 @@ describe('initializeCustom – token-config fetch header forwarding', () => {
     );
   });
 
+  it('fetches the MindStone endpoint token config (context sizes, MindStone-Agent #284), by name in any case', async () => {
+    const params = createTokenConfigParams({
+      apiKey: 'gateway-token',
+      baseURL: 'http://gateway:19789/v1',
+    });
+    await initializeCustom({ ...params, endpoint: 'MindStone' });
+    expect(fetchModels).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'MindStone', baseURL: 'http://gateway:19789/v1' }),
+    );
+  });
+
+  it('does not fetch a token config for a custom endpoint that is not listed', async () => {
+    const params = createTokenConfigParams({ apiKey: 'k', baseURL: 'http://ollama:11434/v1' });
+    await initializeCustom({ ...params, endpoint: 'Ollama' });
+    expect(fetchModels).not.toHaveBeenCalled();
+  });
+
   it('drops headers when base URL is user-provided (token leak guard)', async () => {
     const headers = {
       Authorization: 'Bearer {{LIBRECHAT_OPENID_ID_TOKEN}}',
