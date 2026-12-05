@@ -12,9 +12,10 @@
  *
  * The list is GET memory/learned, newest first, a page at a time (?before= the
  * last id shown). Undo is POST memory/learned/<id>/undo: on success the row
- * goes and a line says so; a 404 or 409 (gone, or already undone) drops the
- * row the same way, with the gateway's words; any other failure keeps the row
- * with the gateway's reason.
+ * goes and a line says so; a 404 (no such memory) drops the row the same way,
+ * with the gateway's words; any other failure, a 409 included (it can mean the
+ * memory is still live but an undone copy already exists), keeps the row with
+ * the gateway's reason.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -215,8 +216,9 @@ export default function MemoryLearning({
       setUndone(localize('com_mindstone_learn_undone'));
     } catch (error) {
       const status = statusOf(error);
-      if (status === 404 || status === 409) {
-        // Already gone or already undone: the row has nothing left to undo.
+      if (status === 404) {
+        // No such memory: the row has nothing left to undo. A 409 is not this: the
+        // memory can still be live (an undone copy is already kept), so its row stays.
         setItems((current) => (current ?? []).filter((row) => row.id !== item.id));
         setUndone(visibleText(errorText(error) ?? localize('com_mindstone_learn_undone')));
         return;

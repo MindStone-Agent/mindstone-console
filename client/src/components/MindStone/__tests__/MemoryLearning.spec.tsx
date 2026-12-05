@@ -217,20 +217,24 @@ describe('What I learned (MindStone-Agent #317)', () => {
     expect(screen.getAllByTestId(/^ms-learn-row-/)).toHaveLength(2);
   });
 
-  it('an Undo the gateway answers 404 or 409 (gone, or already undone) drops the row with its words', async () => {
+  it('an Undo the gateway answers 404 drops the row with its words; a 409 keeps the row and shows why', async () => {
     learned = [FULL, BARE, { ...BARE, id: ID_3, excerpt: 'An older one.' }];
     renderLearning();
     await screen.findByTestId(`ms-learn-row-${ID_1}`);
     undoFailure = {
       status: 409,
-      data: { ok: false, error: 'that learned memory was already undone' },
+      data: {
+        ok: false,
+        error: "an undone copy of that memory is already kept; it can't be undone again",
+      },
     };
     fireEvent.click(screen.getByTestId(`ms-learn-undo-${ID_1}`));
-    await waitFor(() => expect(screen.queryByTestId(`ms-learn-row-${ID_1}`)).toBeNull());
-    expect(screen.getByTestId('ms-learned-undone')).toHaveTextContent(
-      'that learned memory was already undone',
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-learn-undo-error')).toHaveTextContent(
+        'an undone copy of that memory is already kept',
+      ),
     );
-    expect(screen.queryByTestId('ms-learn-undo-error')).toBeNull();
+    expect(screen.getByTestId(`ms-learn-row-${ID_1}`)).toBeInTheDocument();
 
     undoFailure = { status: 404, data: { ok: false, error: 'no learned memory with that id' } };
     fireEvent.click(screen.getByTestId(`ms-learn-undo-${ID_2}`));
@@ -238,8 +242,7 @@ describe('What I learned (MindStone-Agent #317)', () => {
     expect(screen.getByTestId('ms-learned-undone')).toHaveTextContent(
       'no learned memory with that id',
     );
-    expect(screen.getAllByTestId(/^ms-learn-row-/)).toHaveLength(1);
-    expect(screen.queryByTestId('ms-learn-undo-error')).toBeNull();
+    expect(screen.getAllByTestId(/^ms-learn-row-/)).toHaveLength(2);
   });
 
   it('with nothing to show and a decision model set, says only that: no "learned yet", no Models link', async () => {
