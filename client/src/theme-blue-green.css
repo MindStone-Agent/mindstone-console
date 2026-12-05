@@ -129,23 +129,24 @@ html {
 
 /* The chat composer: a brand-blue edge (teal in dark) that takes the accent while typing, and a send
    button in the submit color with a white arrow once there is something to send. The chat components
-   are unchanged; these follow their test ids. */
-[data-testid='composer-surface'] {
+   are unchanged; these follow their ids. High contrast keeps its own composer and send button (its
+   submit color is pale and expects a dark arrow), and a temporary chat keeps its purple edge. */
+html:not(.high-contrast) [data-testid='composer-surface']:not([class*='border-series-6']) {
   border-color: rgb(var(--palette-blue-mid));
 }
-.dark [data-testid='composer-surface'] {
+html.dark:not(.high-contrast) [data-testid='composer-surface']:not([class*='border-series-6']) {
   border-color: rgb(var(--palette-teal));
 }
-[data-testid='composer-surface']:focus-within {
+html:not(.high-contrast) [data-testid='composer-surface']:not([class*='border-series-6']):focus-within {
   border-color: rgb(var(--accent-primary));
 }
-#send-button:not(:disabled) {
+html:not(.high-contrast) :is(#send-button, #during-run-send-button):not(:disabled) {
   background-color: rgb(var(--surface-submit));
 }
-#send-button:not(:disabled):hover {
+html:not(.high-contrast) :is(#send-button, #during-run-send-button):not(:disabled):hover {
   background-color: rgb(var(--surface-submit-hover));
 }
-#send-button:not(:disabled) svg {
+html:not(.high-contrast) :is(#send-button, #during-run-send-button):not(:disabled) svg {
   color: rgb(255 255 255);
 }
 

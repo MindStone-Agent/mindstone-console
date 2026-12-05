@@ -191,7 +191,9 @@ function hasWildcard(text: string): boolean {
 
 /** The current step bold, finished steps dimmed. */
 function stepClass(index: number, current: number): string {
-  if (index === current) return 'font-semibold text-accent-primary';
+  // The current step is a filled pill; done steps take the success color.
+  if (index === current)
+    return 'rounded-full bg-surface-active-alt px-2 font-semibold text-text-primary';
   return index < current ? 'text-status-success' : 'text-text-secondary';
 }
 

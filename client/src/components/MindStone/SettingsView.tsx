@@ -218,7 +218,7 @@ export default function MindStoneSettingsView() {
       <div className="mx-auto flex max-w-4xl flex-col gap-4 p-6 text-text-primary">
         <h1 className="text-2xl font-semibold">{localize('com_mindstone_settings_title')}</h1>
         {loadError && (
-          <div role="alert" className="rounded-lg border border-red-500 p-3 text-status-error">
+          <div role="alert" className="rounded-lg border border-status-error p-3 text-status-error">
             {loadError}
           </div>
         )}

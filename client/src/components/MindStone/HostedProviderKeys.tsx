@@ -210,7 +210,7 @@ export default function HostedProviderKeys({
       {authError !== undefined && (
         <p
           role="alert"
-          className="mb-2 rounded border border-red-600 p-2 text-sm text-status-error"
+          className="mb-2 rounded border border-status-error p-2 text-sm text-status-error"
           data-testid="ms-hp-auth-error"
         >
           {localize('com_mindstone_hp_auth_error', { 0: authError })}
