@@ -13,7 +13,23 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('@playwright/test');
-const { screenMatch } = require('./screen-match.js');
+const { screenMatch, screenNeedles } = require('./screen-match.js');
+// lib/journey.ts's screenText, copied for the offline test (keep in step).
+const screenText = (text) =>
+  text
+    .replace(/```[a-z]*\n?/gi, ' ')
+    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, ' ')
+    .replace(/[*_`#>|~]/g, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+// A reply row holding several rendered parts with a Thoughts block between (console #109, J6).
+const partsRow = (id, parts, between = 'Thoughts') => `
+  <div id="${id}" role="group" class="message-render">
+    <div class="agent-turn">
+      <div data-testid="message-body"><div class="markdown"><p>${parts[0]}</p></div><div class="thinking">${between}</div><div class="markdown"><p>${parts[1]}</p></div></div>
+    </div>
+  </div>`;
 
 const row = (id, turn, text, hidden = false) => `
   <div id="${id}" role="group" class="message-render">
@@ -71,7 +87,51 @@ const cases = [
     arg: { needle: 'Please say hello back.', role: 'user' },
     want: '',
   },
+  {
+    name: 'a two-part reply with a Thoughts block between: each part found in its row',
+    html: row('u1', 'user-turn', 'remember this') + partsRow('a1', ['Noted.', 'Noted.']),
+    arg: { needles: screenNeedles('Noted.\nNoted.', screenText), role: 'assistant', messageId: 'a1' },
+    want: 'by-id',
+  },
+  {
+    name: 'two different parts with a Thoughts block between: both found in the row',
+    html: partsRow('a1', ['Noted.', "I've noted your project codename amber-heron-4242."]),
+    arg: { needles: screenNeedles("Noted.\nI've noted your project codename amber-heron-4242.", screenText), role: 'assistant', messageId: 'a1' },
+    want: 'by-id',
+  },
+  {
+    name: 'the joined text of a two-part reply is not on screen in one piece (why needles exist)',
+    html: partsRow('a1', ['Noted.', 'Noted.']),
+    arg: { needle: 'Noted. Noted.', role: 'assistant', messageId: 'a1' },
+    want: '',
+  },
+  {
+    name: 'a part missing from the row fails, even if the other part is there',
+    html: partsRow('a1', ['Noted.', 'Something else.']),
+    arg: { needles: screenNeedles("Noted.\nI've noted your project codename amber-heron-4242.", screenText), role: 'assistant', messageId: 'a1' },
+    want: '',
+  },
+  {
+    name: 'parts spread over two assistant turns do not count as one reply (no row id)',
+    html: row('a1', 'agent-turn', 'Noted.') + row('a2', 'agent-turn', "I've noted your project codename amber-heron-4242."),
+    arg: { needles: screenNeedles("Noted.\nI've noted your project codename amber-heron-4242.", screenText), role: 'assistant' },
+    want: '',
+  },
+  {
+    name: 'a part only in the user bubble does not count',
+    html: row('u1', 'user-turn', 'amber-heron-4242') + row('a1', 'agent-turn', 'Noted.'),
+    arg: { needles: screenNeedles('Noted.\namber-heron-4242', screenText), role: 'assistant', messageId: 'a1' },
+    want: '',
+  },
 ];
+
+// screenNeedles: line starts, rules and fences dropped, duplicates removed.
+{
+  const got = screenNeedles('Noted.\nNoted.\n\n| a | b |\n|---|---|\n```\n```', screenText);
+  const ok = JSON.stringify(got) === JSON.stringify(['Noted.', 'a b']);
+  if (!ok) process.exitCode = 1;
+  console.log(`  ${ok ? 'ok  ' : 'FAIL'} screenNeedles keeps line starts, drops rules and fences, dedupes (${JSON.stringify(got)})`);
+}
 
 const browser = await chromium.launch();
 let failures = 0;

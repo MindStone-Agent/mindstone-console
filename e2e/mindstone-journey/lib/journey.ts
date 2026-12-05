@@ -577,8 +577,9 @@ function screenSnippet(text: string): string {
 type ScreenRole = 'assistant' | 'user';
 // Shared with lib/screen-check.selftest.mjs, so the self-test runs the same in-page code.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { screenMatch } = require('./screen-match.js') as {
-  screenMatch: (arg: { needle: string; role: ScreenRole; messageId?: string }) => string;
+const { screenMatch, screenNeedles } = require('./screen-match.js') as {
+  screenMatch: (arg: { needle?: string; needles?: string[]; role: ScreenRole; messageId?: string }) => string;
+  screenNeedles: (text: string, flatten: (text: string) => string) => string[];
 };
 
 /**
@@ -596,8 +597,11 @@ export async function expectOnScreen(
   what: string,
   opts: { role?: ScreenRole; messageId?: string; timeout?: number } = {},
 ): Promise<string> {
-  const snippet = screenSnippet(text);
-  const arg = { needle: snippet, role: opts.role ?? 'assistant', messageId: opts.messageId };
+  // The start of each line, all in the same row: a reply in several text parts (a Thoughts or tool
+  // block between them) never shows its joined text in one piece.
+  const needles = screenNeedles(text, screenText);
+  const snippet = needles.length ? needles.join(' | ') : screenSnippet(text);
+  const arg = { needle: screenSnippet(text), needles, role: opts.role ?? 'assistant', messageId: opts.messageId };
   let how = '';
   await expect
     .poll(
