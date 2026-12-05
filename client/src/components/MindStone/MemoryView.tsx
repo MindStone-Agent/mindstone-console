@@ -71,6 +71,7 @@ export default function MindStoneMemoryView() {
         recall: localize('com_mindstone_ys_recall'),
         none: localize('com_mindstone_ys_none'),
         host: localize('com_mindstone_ys_host'),
+        skipped: localize('com_mindstone_ys_memory_skipped'),
       }).find((choice) => choice.key === 'memory')
     : undefined;
 
@@ -98,11 +99,15 @@ export default function MindStoneMemoryView() {
                 {localize('com_mindstone_mem_setup')}
               </h2>
               <p className="text-sm">
-                {memoryChoice?.value !== undefined ? (
+                {memoryChoice?.skipped && (
+                  <span data-testid="ms-mem-skipped">{memoryChoice.value}</span>
+                )}
+                {!memoryChoice?.skipped && memoryChoice?.value !== undefined && (
                   <span className="break-all font-mono" data-testid="ms-mem-embedding">
                     {visibleText(memoryChoice.value)}
                   </span>
-                ) : (
+                )}
+                {!memoryChoice?.skipped && memoryChoice?.value === undefined && (
                   <span className="text-text-secondary" data-testid="ms-mem-not-set">
                     {localize('com_mindstone_mem_not_set')}
                   </span>
@@ -115,7 +120,11 @@ export default function MindStoneMemoryView() {
                     className="underline"
                     data-testid="ms-mem-change"
                   >
-                    {localize('com_mindstone_mem_change')}
+                    {localize(
+                      memoryChoice.skipped
+                        ? 'com_mindstone_ys_set_up_memory'
+                        : 'com_mindstone_mem_change',
+                    )}
                   </Link>
                 )}
                 <Link to="/mindstone" className="underline" data-testid="ms-mem-settings">

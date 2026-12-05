@@ -4,7 +4,8 @@
  * must be done first (MindStone-Agent #102). One list, so a link is only
  * shown where the setup page will actually open it.
  */
-export type StatusSteps = Record<string, { done: boolean; detail: string }>;
+/** `skipped` (memory only): setup's memory step was skipped, so recall is by words only. */
+export type StatusSteps = Record<string, { done: boolean; detail: string; skipped?: boolean }>;
 
 const LINKABLE = {
   memory: ['provider', 'persona'],

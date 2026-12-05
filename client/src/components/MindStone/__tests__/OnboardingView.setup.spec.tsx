@@ -991,3 +991,76 @@ describe('?step= from the settings page', () => {
     ).toBeInTheDocument();
   });
 });
+
+describe('skipping memory for now', () => {
+  it('saves the skip with the vector store and recall, without a check, then moves on to connectors', async () => {
+    renderAt('memory');
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_memory_title' });
+    const skip = button('com_mindstone_onb_memory_skip');
+    expect(skip).toHaveAccessibleDescription('com_mindstone_onb_memory_skip_hint');
+    fireEvent.click(skip);
+    expect(
+      await screen.findByRole('heading', { name: 'com_mindstone_onb_connectors_title' }),
+    ).toBeInTheDocument();
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(mockPatch).toHaveBeenCalledWith(`${BASE}/config/memory?ifMatch=%22e1%22`, {
+      skipped: true,
+      vectorStore: 'sqlite-vec',
+      autoRecall: true,
+    });
+    expect(postsTo('memory/check')).toEqual([]);
+  });
+
+  it('keeps the owner on the memory step when the skip is refused', async () => {
+    mockPatch.mockRejectedValue({
+      response: { status: 422, data: { error: "the change doesn't validate" } },
+    });
+    renderAt('memory');
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_memory_title' });
+    fireEvent.click(button('com_mindstone_onb_memory_skip'));
+    expect(await screen.findByText("the change doesn't validate")).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'com_mindstone_onb_memory_title' }),
+    ).toBeInTheDocument();
+  });
+
+  it('is not offered once an embedding provider is saved', async () => {
+    const base = mockGet.getMockImplementation();
+    mockGet.mockImplementation(async (url: string) =>
+      url === `${BASE}/config`
+        ? {
+            config: {
+              memory: { vectorStore: 'sqlite-vec', embeddingProvider: 'ollama:nomic-embed-text' },
+            },
+            etag: '"e1"',
+          }
+        : base?.(url),
+    );
+    renderAt('memory');
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_memory_title' });
+    expect(screen.queryByRole('button', { name: 'com_mindstone_onb_memory_skip' })).toBeNull();
+    expect(screen.queryByText('com_mindstone_onb_memory_skip_hint')).toBeNull();
+  });
+
+  it('a later Test and Save after a skip clears it', async () => {
+    const base = mockGet.getMockImplementation();
+    mockGet.mockImplementation(async (url: string) =>
+      url === `${BASE}/config`
+        ? { config: { memory: { vectorStore: 'sqlite-vec', skipped: true } }, etag: '"e1"' }
+        : base?.(url),
+    );
+    mockPost.mockResolvedValue(CHECK_OK);
+    renderAt('memory');
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_memory_title' });
+    fireEvent.click(button('com_mindstone_onb_memory_test'));
+    await waitFor(() => expect(button('com_mindstone_onb_save_next')).toBeEnabled());
+    fireEvent.click(button('com_mindstone_onb_save_next'));
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_connectors_title' });
+    expect(mockPatch.mock.calls[0][1]).toEqual({
+      vectorStore: 'sqlite-vec',
+      embeddingProvider: 'ollama:nomic-embed-text',
+      autoRecall: true,
+      skipped: null,
+    });
+  });
+});

@@ -2,7 +2,8 @@
  * MindStone onboarding (MindStone-Agent #38, P2): the guided first-run flow on
  * top of the gateway admin API. Access (the advanced-settings permission),
  * a model provider and its key, the default model, a base persona, memory
- * (required, with a live embed check), an optional connector, and what the
+ * (with a live embed check, or skipped for now: recall then finds memories
+ * by their words only), an optional connector, and what the
  * agent should know about you (MindStone-Agent #102). Each step is one or
  * two admin API writes, so leaving midway keeps a valid partial config.
  * The settings page links straight to a step with ?step=.
@@ -51,7 +52,7 @@ type Permissions = { advancedSettings: boolean; expiresAt?: string };
 type Config = {
   routing?: { mode?: string; defaultAgentId?: string; defaultModel?: string };
   onboarding?: { profile?: { id?: string } };
-  memory?: { embeddingProvider?: string; autoRecall?: boolean };
+  memory?: { embeddingProvider?: string; autoRecall?: boolean; skipped?: boolean };
   /** A connector as saved: its lists are shown again, its tokens never (MindStone-Agent #140). */
   channels?: Record<string, SavedConnector | undefined>;
 };
@@ -660,7 +661,27 @@ export default function MindStoneOnboardingView() {
         vectorStore: VECTOR_STORE,
         embeddingProvider: embedSpec,
         autoRecall,
+        // An embedding provider ends a skipped memory step (the gateway also drops it).
+        ...(config?.memory?.skipped === true ? { skipped: null } : {}),
       });
+      await load();
+      advance('connectors');
+    } catch (error) {
+      showWriteError(error);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /**
+   * Skip memory for now: no embedding provider, so recall finds memories by
+   * their words only. The vector store is still saved, so chats are indexed
+   * for that. Settings offers to set memory up later.
+   */
+  const skipMemory = async () => {
+    setBusy(true);
+    try {
+      await patchSection('memory', { skipped: true, vectorStore: VECTOR_STORE, autoRecall });
       await load();
       advance('connectors');
     } catch (error) {
@@ -1336,7 +1357,25 @@ export default function MindStoneOnboardingView() {
               >
                 {localize(saveLabel)}
               </button>
+              {/* Guided setup only, and only while no embedding provider is saved. */}
+              {!changing && !config?.memory?.embeddingProvider && (
+                <button
+                  type="button"
+                  className="text-sm underline disabled:opacity-50"
+                  disabled={busy || pulling}
+                  aria-describedby="ms-onb-memory-skip-hint"
+                  data-testid="ms-onb-memory-skip"
+                  onClick={() => void skipMemory()}
+                >
+                  {localize('com_mindstone_onb_memory_skip')}
+                </button>
+              )}
             </div>
+            {!changing && !config?.memory?.embeddingProvider && (
+              <p id="ms-onb-memory-skip-hint" className="mt-2 text-sm text-text-secondary">
+                {localize('com_mindstone_onb_memory_skip_hint')}
+              </p>
+            )}
           </section>
         )}
 

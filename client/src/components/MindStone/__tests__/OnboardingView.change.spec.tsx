@@ -35,7 +35,7 @@ const PROFILES = [
   { id: 'analyst', label: 'Analyst', description: 'Threat analysis' },
 ];
 
-let steps: Record<string, { done: boolean; detail: string }>;
+let steps: Record<string, { done: boolean; detail: string; skipped?: boolean }>;
 let advancedSettings: boolean;
 let config: Record<string, unknown>;
 let presets: Array<Record<string, unknown>>;
@@ -428,5 +428,31 @@ describe('changing one setup choice', () => {
     expect(screen.getByRole('heading', { name: 'com_mindstone_onb_title' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'com_mindstone_onb_back' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'com_mindstone_onb_save_next' })).toBeInTheDocument();
+  });
+});
+
+describe('setting up memory after it was skipped', () => {
+  it('opens the memory step from Settings without the skip, and saving the provider clears the skip', async () => {
+    steps = { ...steps, memory: { done: true, detail: 'memory skipped', skipped: true } };
+    config = { ...config, memory: { vectorStore: 'sqlite-vec', skipped: true } };
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/memory/check`) {
+        return { ok: true, providerId: 'ollama', model: 'nomic-embed-text', dimensions: 768 };
+      }
+      throw new Error(`unexpected POST ${url}`);
+    });
+    renderAt('change=memory&from=settings');
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_memory_title' });
+    expect(screen.queryByRole('button', { name: 'com_mindstone_onb_memory_skip' })).toBeNull();
+    fireEvent.click(button('com_mindstone_onb_memory_test'));
+    await waitFor(() => expect(button('com_mindstone_onb_change_save')).toBeEnabled());
+    fireEvent.click(button('com_mindstone_onb_change_save'));
+    await waitFor(() => expect(patchesTo('memory')).toHaveLength(1));
+    expect(patchesTo('memory')[0][1]).toEqual({
+      vectorStore: 'sqlite-vec',
+      embeddingProvider: 'ollama:nomic-embed-text',
+      autoRecall: true,
+      skipped: null,
+    });
   });
 });
