@@ -219,7 +219,7 @@ try {
   check(d(true, true, false) === 'run' && d(true, true, true) === 'run' && d(true, true, false, true) === 'run', 'the form is there: the real test, with or without the flag');
 
   // --- J7's /mindstone link rule ---
-  const today = ['Run guided setup again', 'Diagnostics', 'Approvals', 'Skills'];
+  const today = ['Run guided setup again', 'Diagnostics', 'Approvals', 'Skills', 'Documents'];
   const withP = [...today, 'Model providers'];
   const matches = (links, expectEnterprise) => JSON.stringify(links) === JSON.stringify(expectedStatusLinks({ links, today, expectEnterprise }).expected);
   check(matches(today, false) && matches(withP, false), 'J7 without the flag: today\'s links, with or without "Model providers" right after Skills');
