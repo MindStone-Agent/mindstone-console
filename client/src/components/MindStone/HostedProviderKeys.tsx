@@ -187,7 +187,8 @@ export default function HostedProviderKeys({
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
   const primary = 'rounded bg-surface-submit px-3 py-1 text-white disabled:opacity-50';
   const danger = 'rounded bg-red-600 px-3 py-1 text-white disabled:opacity-50';
-  const secondary = 'rounded border border-border-medium px-3 py-1 disabled:opacity-50';
+  const secondary =
+    'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-3 py-1 disabled:opacity-50';
   const input = 'rounded border border-border-medium bg-surface-secondary p-1 text-sm';
 
   return (
@@ -202,14 +203,14 @@ export default function HostedProviderKeys({
         </p>
       )}
       {loadError !== null && (
-        <p role="alert" className="mb-2 text-sm text-red-600" data-testid="ms-hp-load-error">
+        <p role="alert" className="mb-2 text-sm text-status-error" data-testid="ms-hp-load-error">
           {localize('com_mindstone_hp_load_error', { 0: loadError })}
         </p>
       )}
       {authError !== undefined && (
         <p
           role="alert"
-          className="mb-2 rounded border border-red-600 p-2 text-sm text-red-600"
+          className="mb-2 rounded border border-status-error p-2 text-sm text-status-error"
           data-testid="ms-hp-auth-error"
         >
           {localize('com_mindstone_hp_auth_error', { 0: authError })}
@@ -218,7 +219,7 @@ export default function HostedProviderKeys({
       {message && (
         <p
           role="status"
-          className={`mb-2 text-sm ${message.ok ? 'text-green-600' : 'text-red-600'}`}
+          className={`mb-2 text-sm ${message.ok ? 'text-status-success' : 'text-status-error'}`}
           data-testid="ms-hp-message"
         >
           {message.text}

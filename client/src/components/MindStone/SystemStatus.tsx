@@ -137,8 +137,8 @@ const POLICIES: Record<string, TranslationKeys> = {
 type Issue = { tone: 'error' | 'warning' | 'note'; text: string };
 
 const TONE_CLASS: Record<Issue['tone'], string> = {
-  error: 'text-sm text-red-500',
-  warning: 'text-sm text-orange-500',
+  error: 'text-sm text-status-error',
+  warning: 'text-sm text-status-warning',
   note: 'text-sm text-text-secondary',
 };
 
@@ -363,10 +363,10 @@ export default function SystemStatus({ system }: { system?: SystemStatusData | n
 
   let overall: { className: string; message: string };
   if (system.ok === false) {
-    overall = { className: 'text-red-500', message: localize('com_mindstone_sys_not_ok') };
+    overall = { className: 'text-status-error', message: localize('com_mindstone_sys_not_ok') };
   } else if (problemCount > 0) {
     overall = {
-      className: 'text-orange-500',
+      className: 'text-status-warning',
       message: localize(
         problemCount === 1 ? 'com_mindstone_sys_issues_one' : 'com_mindstone_sys_issues',
         { count: problemCount },
@@ -379,7 +379,7 @@ export default function SystemStatus({ system }: { system?: SystemStatusData | n
       );
     }
   } else if (system.ok === true) {
-    overall = { className: 'text-green-600', message: localize('com_mindstone_sys_ok') };
+    overall = { className: 'text-status-success', message: localize('com_mindstone_sys_ok') };
   } else {
     // A status without `ok` says nothing about the core checks either way.
     overall = {

@@ -218,7 +218,7 @@ export default function MindStoneSettingsView() {
       <div className="mx-auto flex max-w-4xl flex-col gap-4 p-6 text-text-primary">
         <h1 className="text-2xl font-semibold">{localize('com_mindstone_settings_title')}</h1>
         {loadError && (
-          <div role="alert" className="rounded-lg border border-red-500 p-3 text-red-500">
+          <div role="alert" className="rounded-lg border border-status-error p-3 text-status-error">
             {loadError}
           </div>
         )}
@@ -249,7 +249,12 @@ export default function MindStoneSettingsView() {
                 const link = target && linkableStep(target.step, status.steps) ? target : undefined;
                 return (
                   <li key={name} data-testid={`ms-step-${name}`}>
-                    <span aria-hidden="true">{step.done ? '✓' : '○'}</span>{' '}
+                    <span
+                      aria-hidden="true"
+                      className={step.done ? 'text-status-success' : 'text-text-tertiary'}
+                    >
+                      {step.done ? '✓' : '○'}
+                    </span>{' '}
                     <strong className="capitalize">{label ? localize(label) : name}</strong>:{' '}
                     {/* A connector is optional, so none is not a gap. */}
                     {name === 'connectors' && !step.done
@@ -260,7 +265,7 @@ export default function MindStoneSettingsView() {
                         {' '}
                         <Link
                           to={`/mindstone/onboarding?step=${link.step}`}
-                          className="text-sm underline"
+                          className="text-sm text-link underline hover:text-link-hover"
                         >
                           {localize(link.label)}
                         </Link>
@@ -274,28 +279,46 @@ export default function MindStoneSettingsView() {
               to="/mindstone/onboarding"
               className={
                 status.onboarded
-                  ? 'mt-2 inline-block text-sm underline'
+                  ? 'mt-2 inline-block text-sm text-link underline hover:text-link-hover'
                   : 'mt-3 inline-block rounded bg-surface-submit px-4 py-2 text-white'
               }
             >
               {localize(status.onboarded ? 'com_mindstone_onb_rerun' : 'com_mindstone_onb_start')}
             </Link>{' '}
-            <Link to="/mindstone/diagnostics" className="ml-3 mt-2 inline-block text-sm underline">
+            <Link
+              to="/mindstone/diagnostics"
+              className="ml-3 mt-2 inline-block text-sm text-link underline hover:text-link-hover"
+            >
               {localize('com_mindstone_diag_title')}
             </Link>{' '}
-            <Link to="/mindstone/approvals" className="ml-3 mt-2 inline-block text-sm underline">
+            <Link
+              to="/mindstone/approvals"
+              className="ml-3 mt-2 inline-block text-sm text-link underline hover:text-link-hover"
+            >
               {localize('com_mindstone_appr_title')}
             </Link>{' '}
-            <Link to="/mindstone/skills" className="ml-3 mt-2 inline-block text-sm underline">
+            <Link
+              to="/mindstone/skills"
+              className="ml-3 mt-2 inline-block text-sm text-link underline hover:text-link-hover"
+            >
               {localize('com_mindstone_skill_manage')}
             </Link>{' '}
-            <Link to="/mindstone/personas" className="ml-3 mt-2 inline-block text-sm underline">
+            <Link
+              to="/mindstone/personas"
+              className="ml-3 mt-2 inline-block text-sm text-link underline hover:text-link-hover"
+            >
               {localize('com_mindstone_per_title')}
             </Link>{' '}
-            <Link to="/mindstone/documents" className="ml-3 mt-2 inline-block text-sm underline">
+            <Link
+              to="/mindstone/documents"
+              className="ml-3 mt-2 inline-block text-sm text-link underline hover:text-link-hover"
+            >
               {localize('com_mindstone_docs_title')}
             </Link>{' '}
-            <Link to="/mindstone/providers" className="ml-3 mt-2 inline-block text-sm underline">
+            <Link
+              to="/mindstone/providers"
+              className="ml-3 mt-2 inline-block text-sm text-link underline hover:text-link-hover"
+            >
               {localize('com_mindstone_prov_title')}
             </Link>
           </section>
@@ -352,7 +375,7 @@ export default function MindStoneSettingsView() {
                 </span>
                 <button
                   type="button"
-                  className="rounded border border-border-medium px-3 py-1"
+                  className="rounded border border-accent-primary px-3 py-1 text-accent-primary hover:bg-surface-hover"
                   onClick={() => void setAdvanced(false)}
                 >
                   {localize('com_mindstone_turn_off')}
@@ -443,7 +466,7 @@ export default function MindStoneSettingsView() {
                   aria-label={localize('com_mindstone_section_json', { 0: section })}
                   spellCheck={false}
                 />
-                {draftError && <p className="text-sm text-red-500">{draftError}</p>}
+                {draftError && <p className="text-sm text-status-error">{draftError}</p>}
                 <button
                   type="button"
                   className="mt-2 rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50"
@@ -455,7 +478,9 @@ export default function MindStoneSettingsView() {
                 {saveResult && (
                   <div
                     role="status"
-                    className={saveResult.ok ? 'mt-2 text-green-600' : 'mt-2 text-red-500'}
+                    className={
+                      saveResult.ok ? 'mt-2 text-status-success' : 'mt-2 text-status-error'
+                    }
                   >
                     {saveResult.text}
                     {saveResult.errors && (
@@ -474,7 +499,10 @@ export default function MindStoneSettingsView() {
               <h2 id="ms-secrets" className="mb-2 text-lg font-medium">
                 {localize('com_mindstone_store_secret')}
               </h2>
-              <Link to="/mindstone/secrets" className="mb-2 inline-block text-sm underline">
+              <Link
+                to="/mindstone/secrets"
+                className="mb-2 inline-block text-sm text-link underline hover:text-link-hover"
+              >
                 {localize('com_mindstone_sec_manage')}
               </Link>
               <p className="mb-2 text-sm text-text-secondary">

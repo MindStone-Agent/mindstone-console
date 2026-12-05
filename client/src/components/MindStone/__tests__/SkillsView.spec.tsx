@@ -648,7 +648,7 @@ describe('MindStone Skill Builder page', () => {
         expect(status).toHaveTextContent('com_mindstone_skill_uninstall_unsure Weekly report');
         expect(status).not.toHaveTextContent("couldn't handle");
         expect(status).not.toHaveTextContent('com_mindstone_not_changed');
-        expect(status).toHaveClass('text-red-600');
+        expect(status).toHaveClass('text-status-error');
         await waitFor(() => expect(listReads()).toBe(readsBefore + 1));
         // The open skill is closed: what it showed may no longer be there.
         await waitFor(() => expect(screen.queryByText(/TRIAGE-SKILL-BODY/)).toBeNull());
@@ -1031,7 +1031,7 @@ describe('MindStone Skill Builder page', () => {
         named(await row('ms-skill-draft-triage'), 'com_mindstone_skill_install_named Triage'),
       );
       expect(await statusText()).toContain(text);
-      expect(screen.getByRole('status')).toHaveClass('text-red-600');
+      expect(screen.getByRole('status')).toHaveClass('text-status-error');
     });
 
     it('a 409 from an install it did not expect turns into the replace question', async () => {

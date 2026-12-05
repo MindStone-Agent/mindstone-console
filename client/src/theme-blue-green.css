@@ -1,0 +1,164 @@
+/*
+ * MindStone Console theme: "blue-green".
+ *
+ * A navy, blue and green palette with a little gold, over LibreChat's semantic tokens. This file is
+ * loaded after style.css and sets the same tokens on the same selectors (html for light, .dark for
+ * dark), so its values win; high contrast (html.high-contrast) keeps priority, being more specific.
+ * Values are RGB channel triples, as style.css uses.
+ *
+ * To restyle a deployment, override the --palette-* tokens (or the --accent-* ones) in a stylesheet
+ * loaded after this one; the semantic tokens below follow them.
+ *
+ * Contrast (WCAG AA) is checked for the text and control pairs it sets; the pairs and ratios are in
+ * docs/design/theme-refresh/PROPOSAL.md.
+ */
+
+html {
+  /* The palette. */
+  --palette-navy: 0 32 91; /* #00205B: deep navy */
+  --palette-navy-ink: 19 30 41; /* #131E29: dark page */
+  --palette-navy-panel: 12 31 58; /* #0C1F3A: dark cards */
+  --palette-navy-hover: 9 31 68; /* #091F44 */
+  --palette-navy-line: 38 58 84; /* #263A54: dark borders */
+  --palette-navy-raise: 22 40 64; /* #162840: raised controls on dark */
+  --palette-blue: 0 78 168; /* #004EA8 */
+  --palette-blue-mid: 81 125 185; /* #517DB9 */
+  --palette-blue-soft: 139 190 232; /* #8BBEE8 */
+  --palette-blue-light: 188 223 249; /* #BCDFF9 */
+  --palette-teal: 0 125 138; /* #007D8A */
+  --palette-teal-deep: 0 98 108; /* #00626C */
+  --palette-green: 0 193 159; /* #00C19F */
+  --palette-mint: 182 244 232; /* #B6F4E8 */
+  --palette-gold: 248 200 56; /* #F8C838: the MindStone logo's gold, for small accents only (gold on white is 1.6:1: never text) */
+  --palette-light: 240 240 240; /* #F0F0F0 */
+
+  /* Light: white reading surfaces, a pale blue-green sidebar and header bands, navy text, blue actions, teal-green accents and focus. */
+  --accent-primary: var(--palette-teal-deep); /* accent text and marks: 7.1:1 on white, 5.6:1 on the hover fill */
+  --accent-primary-hover: 0 77 85; /* #004D55 */
+  --ring-primary: var(--palette-teal);
+  --text-primary: var(--palette-navy-ink);
+  --text-secondary: 61 79 99; /* #3D4F63 */
+  --text-secondary-alt: 88 107 128; /* #586B80 */
+  --text-tertiary: 88 107 128;
+  --link: var(--palette-blue);
+  --link-hover: var(--palette-navy);
+  --surface-primary: 255 255 255;
+  --surface-primary-alt: 228 242 244; /* #E4F2F4: the pale blue-green of the sidebar and page header bands */
+  --surface-primary-contrast: 236 241 247; /* #ECF1F7 */
+  --surface-secondary: 244 247 251; /* #F4F7FB */
+  --surface-secondary-alt: 227 234 243; /* #E3EAF3 */
+  --surface-tertiary: 236 241 247;
+  --surface-hover: 211 232 238; /* #D3E8EE: visible on the blue-green sidebar */
+  --surface-hover-alt: 196 227 232; /* #C4E3E8 */
+  --surface-active: 211 232 238;
+  --surface-active-alt: 196 227 232; /* #C4E3E8: the selected sidebar item */
+  --surface-composer-hover: 227 234 243;
+  --surface-submit: var(--palette-blue);
+  --surface-submit-hover: var(--palette-navy);
+  --border-light: 213 227 240; /* #D5E3F0 */
+  --border-medium: 185 207 229; /* #B9CFE5: blue-tinted card borders */
+  --border-medium-alt: 185 207 229;
+  --border-heavy: 139 168 201; /* #8BA8C9 */
+  --status-info: var(--palette-blue);
+  --status-info-subtle: 234 242 251; /* #EAF2FB */
+  --status-info-border: var(--palette-blue-soft);
+  --status-success: var(--palette-teal-deep); /* 6.4:1 on its subtle fill */
+  --status-success-subtle: 230 246 243; /* #E6F6F3 */
+  --status-success-border: 128 214 196; /* #80D6C4 */
+}
+
+.dark {
+  /* Dark: navy surfaces (navy-panel cards on a navy-ink page, a deep navy sidebar), green and teal actions. */
+  --presentation: var(--palette-navy-ink);
+  --accent-primary: var(--palette-green);
+  --accent-primary-hover: var(--palette-mint);
+  --ring-primary: var(--palette-green);
+  --text-primary: var(--palette-light);
+  --text-secondary: var(--palette-blue-light);
+  --text-secondary-alt: var(--palette-blue-soft);
+  --text-tertiary: var(--palette-blue-soft);
+  --text-muted: var(--palette-blue-soft);
+  --link: var(--palette-green);
+  --link-hover: var(--palette-mint);
+  --header-primary: var(--palette-navy-panel);
+  --header-hover: var(--palette-navy-line);
+  --header-button-hover: var(--palette-navy-raise);
+  --surface-primary: var(--palette-navy-panel);
+  --surface-primary-alt: var(--palette-navy);
+  --surface-primary-contrast: var(--palette-navy-raise);
+  --surface-secondary: var(--palette-navy-ink);
+  --surface-secondary-alt: var(--palette-navy-raise);
+  --surface-tertiary: var(--palette-navy-raise);
+  --surface-tertiary-alt: var(--palette-navy-raise);
+  --surface-hover: var(--palette-navy-line);
+  --surface-hover-alt: 47 70 100; /* #2F4664 */
+  --surface-active: var(--palette-navy-line);
+  --surface-active-alt: 47 70 100; /* #2F4664: visible on the deep navy sidebar (1.6:1) */
+  --surface-composer-hover: var(--palette-navy-line);
+  --surface-dialog: var(--palette-navy-panel);
+  --surface-chat: var(--palette-navy-raise);
+  --surface-submit: var(--palette-teal);
+  --surface-submit-hover: var(--palette-teal-deep);
+  --border-light: 28 46 69; /* #1C2E45 */
+  --border-medium: var(--palette-navy-line);
+  --border-medium-alt: var(--palette-navy-line);
+  --border-heavy: var(--palette-blue-mid);
+  --status-info: var(--palette-blue-soft);
+  --status-info-subtle: var(--palette-navy-raise);
+  --status-info-border: var(--palette-blue-mid);
+  --status-success: var(--palette-green);
+  --status-success-subtle: 10 52 60; /* #0A343C */
+  --status-success-border: var(--palette-teal);
+  /* Warnings and pending in dark: gold text and border on navy, never an orange or brown fill.
+     The fill is the card navy with a faint gold tint; gold text on it is 9.5:1. The strong fill (the
+     warning toast, white text) is raised navy: 14.9:1. Plain warning text is gold too. */
+  --status-warning: var(--palette-gold);
+  --status-warning-subtle: 24 40 58; /* #18283A */
+  --status-warning-border: var(--palette-gold);
+  --status-warning-strong: var(--palette-navy-raise);
+  --text-warning: var(--palette-gold);
+}
+
+/* style.css pins the dark page to #171717 / #212121; the blue-green page is navy ink. */
+.dark body,
+.dark html {
+  background-color: rgb(var(--palette-navy-ink));
+}
+
+/* Keyboard focus: the browser-wide outline (black or white in style.css) takes the theme's ring color.
+   Text inputs and popovers keep style.css's own text-colored focus rules. */
+:focus-visible {
+  outline-color: rgb(var(--ring-primary));
+}
+.dark :focus-visible {
+  outline-color: rgb(var(--ring-primary));
+}
+
+/* The chat composer: a brand-blue edge (teal in dark) that takes the accent while typing, and a send
+   button in the submit color with a white arrow once there is something to send. The chat components
+   are unchanged; these follow their ids. High contrast keeps its own composer and send button (its
+   submit color is pale and expects a dark arrow), and a temporary chat keeps its purple edge. */
+html:not(.high-contrast) [data-testid='composer-surface']:not([class*='border-series-6']) {
+  border-color: rgb(var(--palette-blue-mid));
+}
+html.dark:not(.high-contrast) [data-testid='composer-surface']:not([class*='border-series-6']) {
+  border-color: rgb(var(--palette-teal));
+}
+html:not(.high-contrast) [data-testid='composer-surface']:not([class*='border-series-6']):focus-within {
+  border-color: rgb(var(--accent-primary));
+}
+html:not(.high-contrast) :is(#send-button, #during-run-send-button):not(:disabled) {
+  background-color: rgb(var(--surface-submit));
+}
+html:not(.high-contrast) :is(#send-button, #during-run-send-button):not(:disabled):hover {
+  background-color: rgb(var(--surface-submit-hover));
+}
+html:not(.high-contrast) :is(#send-button, #during-run-send-button):not(:disabled) svg {
+  color: rgb(255 255 255);
+}
+
+/* Sign-in fields: style.css paints #0D0D0D inside them in dark; on the navy card they take the card's color. */
+.dark .webkit-dark-styles,
+.dark .webkit-dark-styles:focus {
+  -webkit-box-shadow: 0 0 0 50vh rgb(var(--palette-navy-panel)) inset;
+}

@@ -84,7 +84,7 @@ export default function MindStoneMemoryView() {
         <p className="text-sm text-text-secondary">{localize('com_mindstone_mem_hint')}</p>
 
         {loadError && (
-          <p role="alert" className="text-red-500" data-testid="ms-mem-error">
+          <p role="alert" className="text-status-error" data-testid="ms-mem-error">
             {loadError}
           </p>
         )}
@@ -117,7 +117,7 @@ export default function MindStoneMemoryView() {
                 {memoryChoice?.change && (
                   <Link
                     to={`/mindstone/onboarding?change=${memoryChoice.change}&from=memory`}
-                    className="underline"
+                    className="text-link underline hover:text-link-hover"
                     data-testid="ms-mem-change"
                   >
                     {localize(
@@ -127,7 +127,11 @@ export default function MindStoneMemoryView() {
                     )}
                   </Link>
                 )}
-                <Link to="/mindstone" className="underline" data-testid="ms-mem-settings">
+                <Link
+                  to="/mindstone"
+                  className="text-link underline hover:text-link-hover"
+                  data-testid="ms-mem-settings"
+                >
                   {localize('com_mindstone_mem_all_settings')}
                 </Link>
               </p>

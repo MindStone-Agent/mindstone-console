@@ -141,7 +141,7 @@ export function TestResult({ result }: { result: ProviderTest }) {
     <p
       role="status"
       data-testid="ms-ent-test-result"
-      className={`break-words text-sm [overflow-wrap:anywhere] ${result.ok ? 'text-green-600' : 'text-red-600'}`}
+      className={`break-words text-sm [overflow-wrap:anywhere] ${result.ok ? 'text-status-success' : 'text-status-error'}`}
     >
       {result.ok
         ? localize('com_mindstone_ent_test_ok', {
@@ -264,7 +264,7 @@ export default function EnterpriseEndpointForm({
               </label>
               <button
                 type="button"
-                className="rounded border border-border-medium px-2"
+                className="rounded border border-accent-primary px-2 text-accent-primary hover:bg-surface-hover"
                 aria-label={localize('com_mindstone_ent_header_remove')}
                 onClick={() => setHeaders((rows) => rows.filter((_, i) => i !== index))}
               >
@@ -274,7 +274,7 @@ export default function EnterpriseEndpointForm({
           ))}
           <button
             type="button"
-            className="self-start rounded border border-border-medium px-3 py-1"
+            className="self-start rounded border border-accent-primary px-3 py-1 text-accent-primary hover:bg-surface-hover"
             disabled={headers.length >= 20}
             onClick={() => setHeaders((rows) => [...rows, { name: '', value: '', secret: true }])}
           >

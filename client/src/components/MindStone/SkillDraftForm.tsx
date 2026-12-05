@@ -54,7 +54,8 @@ export default function SkillDraftForm({
 }) {
   const localize = useLocalize();
   const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50';
-  const secondary = 'rounded border border-border-medium px-3 py-1 disabled:opacity-50';
+  const secondary =
+    'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-3 py-1 disabled:opacity-50';
   const input = 'rounded border border-border-medium bg-surface-secondary p-2';
   const field = (
     key: keyof SkillDraftFields,

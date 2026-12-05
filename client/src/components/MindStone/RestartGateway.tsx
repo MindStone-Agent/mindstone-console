@@ -84,7 +84,8 @@ export default function RestartGateway({ needed }: { needed: boolean }) {
 
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
   const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50';
-  const secondary = 'rounded border border-border-medium px-3 py-1';
+  const secondary =
+    'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-3 py-1';
   const canRestart = Boolean(status?.supervisor && status.supervisorConfirmed);
 
   return (
@@ -109,7 +110,7 @@ export default function RestartGateway({ needed }: { needed: boolean }) {
         </p>
       )}
       {(status?.recentStarts ?? 0) >= 3 && (
-        <p className="mb-2 text-sm text-yellow-600">
+        <p className="mb-2 text-sm text-status-warning">
           {localize('com_mindstone_rst_crash_loop', { 0: String(status?.recentStarts) })}
         </p>
       )}
@@ -140,12 +141,12 @@ export default function RestartGateway({ needed }: { needed: boolean }) {
         </p>
       )}
       {phase === 'done' && (
-        <p role="status" className="text-sm text-green-600">
+        <p role="status" className="text-sm text-status-success">
           {localize('com_mindstone_rst_done')}
         </p>
       )}
       {phase === 'failed' && message && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-status-error">
           {message}
         </p>
       )}

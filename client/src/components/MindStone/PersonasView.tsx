@@ -94,16 +94,17 @@ export default function MindStonePersonasView() {
   };
 
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
-  const secondary = 'rounded border border-border-medium px-3 py-1 disabled:opacity-50';
+  const secondary =
+    'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-3 py-1 disabled:opacity-50';
   const activeMissing =
     personas !== null && active !== null && !personas.some((persona) => persona.id === active);
 
   return (
     <div className="h-full overflow-y-auto p-6 text-text-primary">
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between rounded-xl bg-surface-primary-alt px-5 py-4">
           <h1 className="text-2xl font-semibold">{localize('com_mindstone_per_title')}</h1>
-          <Link to="/mindstone" className="text-sm underline">
+          <Link to="/mindstone" className="text-sm text-link underline hover:text-link-hover">
             {localize('com_mindstone_per_back')}
           </Link>
         </div>
@@ -112,7 +113,7 @@ export default function MindStonePersonasView() {
           {localize('com_mindstone_persona_routes_note')}
         </p>
         {message && (
-          <p role="status" className={message.ok ? 'text-green-600' : 'text-red-600'}>
+          <p role="status" className={message.ok ? 'text-status-success' : 'text-status-error'}>
             {visibleText(message.text)}
           </p>
         )}
@@ -160,7 +161,7 @@ export default function MindStonePersonasView() {
             </p>
           )}
           {activeMissing && (
-            <p className="mb-2 text-sm text-red-600">
+            <p className="mb-2 text-sm text-status-error">
               {localize('com_mindstone_per_active_missing', { 0: visibleText(active ?? '') })}
             </p>
           )}
@@ -192,7 +193,7 @@ export default function MindStonePersonasView() {
                       <span className="text-sm">{visibleText(persona.description)}</span>
                     )}
                     {persona.error && (
-                      <span className="text-xs text-red-600">
+                      <span className="text-xs text-status-error">
                         {localize('com_mindstone_per_broken')}
                       </span>
                     )}

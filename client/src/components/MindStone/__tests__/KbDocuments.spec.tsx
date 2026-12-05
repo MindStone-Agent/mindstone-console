@@ -1141,7 +1141,7 @@ describe("a persona's knowledge bases with documents (#279)", () => {
     expect(alerts).toHaveLength(1);
     expect(alerts[0]).toHaveTextContent('The gateway is not answering.');
     expect(alerts[0]).toHaveAttribute('data-testid', 'ms-kbdocs-alert');
-    expect(alerts[0]).toHaveClass('text-sm', 'text-red-600');
+    expect(alerts[0]).toHaveClass('text-sm', 'text-status-error');
     // Still an older gateway: nothing else of the component is shown.
     expect(screen.queryByTestId('ms-kbdocs')).not.toBeInTheDocument();
     // The next read is answered, and the alert goes.

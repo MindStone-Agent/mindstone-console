@@ -206,7 +206,7 @@ function DescriptionField({
         <p
           id={invalidId}
           role="alert"
-          className="text-sm text-red-600"
+          className="text-sm text-status-error"
           data-testid={`ms-agent-description-invalid-${agent.id}`}
         >
           {localize('com_mindstone_ad_invalid')}
@@ -225,7 +225,7 @@ function DescriptionField({
         </button>
         <span
           id={hintId}
-          className={length > DESCRIPTION_MAX ? 'text-red-600' : 'text-text-secondary'}
+          className={length > DESCRIPTION_MAX ? 'text-status-error' : 'text-text-secondary'}
         >
           {localize('com_mindstone_ad_count', {
             0: String(length),
@@ -237,7 +237,7 @@ function DescriptionField({
         <p
           role="status"
           data-testid={`ms-agent-description-status-${agent.id}`}
-          className={message.ok ? 'text-sm text-green-600' : 'text-sm text-red-600'}
+          className={message.ok ? 'text-sm text-status-success' : 'text-sm text-status-error'}
         >
           {visibleText(message.text)}
         </p>

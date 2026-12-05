@@ -27,9 +27,9 @@ const LINE_COUNTS = [50, 80, 200, 500];
 const DOCKER_LOG_COMMAND = 'docker compose logs gateway';
 const SEVERITY_MARK = { pass: '✓', warn: '!', fail: '✗', info: 'i' } as const;
 const SEVERITY_CLASS = {
-  pass: 'text-green-600',
-  warn: 'text-yellow-600',
-  fail: 'text-red-600',
+  pass: 'text-status-success',
+  warn: 'text-status-warning',
+  fail: 'text-status-error',
   info: 'text-text-secondary',
 } as const;
 
@@ -88,14 +88,15 @@ export default function MindStoneDiagnosticsView() {
 
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
   const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50';
-  const secondary = 'rounded border border-border-medium px-3 py-1';
+  const secondary =
+    'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-3 py-1';
 
   return (
     <div className="h-full overflow-y-auto p-6 text-text-primary">
       <div className="mx-auto flex max-w-4xl flex-col gap-4">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between rounded-xl bg-surface-primary-alt px-5 py-4">
           <h1 className="text-2xl font-semibold">{localize('com_mindstone_diag_title')}</h1>
-          <Link to="/mindstone" className="text-sm underline">
+          <Link to="/mindstone" className="text-sm text-link underline hover:text-link-hover">
             {localize('com_mindstone_diag_back')}
           </Link>
         </div>
@@ -118,13 +119,13 @@ export default function MindStoneDiagnosticsView() {
             {localize('com_mindstone_diag_doctor_hint')}
           </p>
           {doctorError && (
-            <p role="alert" className="text-red-600">
+            <p role="alert" className="text-status-error">
               {doctorError}
             </p>
           )}
           {report && (
             <>
-              <p role="status" className={report.ok ? 'text-green-600' : 'text-red-600'}>
+              <p role="status" className={report.ok ? 'text-status-success' : 'text-status-error'}>
                 {localize(report.ok ? 'com_mindstone_diag_ok' : 'com_mindstone_diag_not_ok', {
                   0: String(report.summary.pass),
                   1: String(report.summary.warn),
@@ -175,7 +176,7 @@ export default function MindStoneDiagnosticsView() {
             </div>
           </div>
           {logsError && (
-            <p role="alert" className="text-red-600">
+            <p role="alert" className="text-status-error">
               {logsError}
             </p>
           )}

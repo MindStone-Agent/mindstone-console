@@ -61,7 +61,9 @@ const MindStoneSection = memo(function MindStoneSection() {
             data-testid={`mindstone-nav-${to.split('/').pop()}`}
             className={cn(
               'flex items-center gap-2 rounded-lg px-2 py-2 text-sm text-text-primary transition-colors hover:bg-surface-hover',
-              current && 'bg-surface-active-alt',
+              // The current page: a filled pill with the accent bar on its leading edge.
+              current &&
+                'bg-surface-active-alt font-medium shadow-[inset_3px_0_0_rgb(var(--accent-primary))]',
             )}
             onClick={(e) => {
               // A plain click stays in the app; a modified click opens a new tab as usual.
@@ -75,7 +77,10 @@ const MindStoneSection = memo(function MindStoneSection() {
               }
             }}
           >
-            <Icon className="h-4 w-4 text-text-secondary" aria-hidden="true" />
+            <Icon
+              className={cn('h-4 w-4', current ? 'text-accent-primary' : 'text-text-secondary')}
+              aria-hidden="true"
+            />
             <span>{localize(label)}</span>
           </a>
         );

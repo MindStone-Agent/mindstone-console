@@ -155,7 +155,7 @@ describe('MindStone approvals: a decision in flight never touches another card (
     fireEvent.click(await screen.findByText(kbCard.summary));
     approve(await screen.findByRole('region', { name: kbCard.summary }));
     const status = await screen.findByRole('status');
-    expect(status).toHaveClass('text-red-600');
+    expect(status).toHaveClass('text-status-error');
   });
 
   it('gateway_timeout on approve re-reads the card and keeps the timeout text', async () => {
@@ -259,6 +259,6 @@ describe('MindStone approvals: a decision in flight never touches another card (
     const status = await screen.findByRole('status');
     expect(status).toHaveTextContent('com_mindstone_appr_component_not_joined');
     expect(status).toHaveTextContent("the persona doesn't load");
-    expect(status).toHaveClass('text-red-600');
+    expect(status).toHaveClass('text-status-error');
   });
 });

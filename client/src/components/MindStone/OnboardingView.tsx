@@ -191,8 +191,10 @@ function hasWildcard(text: string): boolean {
 
 /** The current step bold, finished steps dimmed. */
 function stepClass(index: number, current: number): string {
-  if (index === current) return 'font-semibold';
-  return index < current ? 'text-text-secondary' : '';
+  // The current step is a filled pill; done steps take the success color.
+  if (index === current)
+    return 'rounded-full bg-surface-active-alt px-2 font-semibold text-text-primary';
+  return index < current ? 'text-status-success' : 'text-text-secondary';
 }
 
 function errorText(error: unknown): string | undefined {
@@ -800,7 +802,8 @@ export default function MindStoneOnboardingView() {
 
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
   const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50';
-  const secondary = 'rounded border border-border-medium px-3 py-1';
+  const secondary =
+    'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-3 py-1';
   const input = 'rounded border border-border-medium bg-surface-secondary p-2';
   const stepIndex = STEPS.indexOf(step);
   // A change saves in place; guided setup saves and moves on.
@@ -836,7 +839,11 @@ export default function MindStoneOnboardingView() {
         </h1>
         {changing ? (
           <p className="text-sm">
-            <Link to={back.path} className="underline" data-testid="ms-onb-change-back">
+            <Link
+              to={back.path}
+              className="text-link underline hover:text-link-hover"
+              data-testid="ms-onb-change-back"
+            >
               {localize(back.label)}
             </Link>
           </p>
@@ -857,7 +864,7 @@ export default function MindStoneOnboardingView() {
           </ol>
         )}
         {loadError && (
-          <div role="alert" className="flex flex-wrap items-center gap-2 text-red-500">
+          <div role="alert" className="flex flex-wrap items-center gap-2 text-status-error">
             <span>{loadError}</span>
             <button
               type="button"
@@ -870,7 +877,7 @@ export default function MindStoneOnboardingView() {
           </div>
         )}
         {message && (
-          <div role="status" className={message.ok ? 'text-green-600' : 'text-red-500'}>
+          <div role="status" className={message.ok ? 'text-status-success' : 'text-status-error'}>
             {message.text}
           </div>
         )}
@@ -1317,7 +1324,7 @@ export default function MindStoneOnboardingView() {
             <div role="status" data-testid="ms-onb-memory-check" className="mb-3 text-sm">
               {pulling && localize('com_mindstone_onb_memory_downloading')}
               {!pulling && currentCheck && (
-                <span className={currentCheck.ok ? 'text-green-600' : 'text-red-500'}>
+                <span className={currentCheck.ok ? 'text-status-success' : 'text-status-error'}>
                   {currentCheck.text}
                 </span>
               )}
@@ -1366,7 +1373,7 @@ export default function MindStoneOnboardingView() {
               {canSkipMemory && (
                 <button
                   type="button"
-                  className="text-sm underline disabled:opacity-50"
+                  className="text-sm text-link underline hover:text-link-hover disabled:opacity-50"
                   disabled={busy || pulling}
                   aria-describedby="ms-onb-memory-skip-hint"
                   data-testid="ms-onb-memory-skip"
@@ -1487,7 +1494,7 @@ export default function MindStoneOnboardingView() {
               </div>
             )}
             {wildcard && (
-              <p role="alert" className="mb-3 text-sm text-red-500">
+              <p role="alert" className="mb-3 text-sm text-status-error">
                 {localize('com_mindstone_onb_no_wildcard')}
               </p>
             )}

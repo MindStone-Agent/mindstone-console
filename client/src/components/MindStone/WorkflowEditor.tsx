@@ -108,7 +108,8 @@ export default function WorkflowEditor({
   };
 
   const input = 'rounded border border-border-medium bg-surface-primary px-2 py-1 text-sm';
-  const secondary = 'rounded border border-border-medium px-2 py-1 text-sm disabled:opacity-50';
+  const secondary =
+    'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-2 py-1 text-sm disabled:opacity-50';
   const primary = 'rounded bg-surface-submit px-3 py-1 text-white disabled:opacity-50';
 
   /**
@@ -154,7 +155,7 @@ export default function WorkflowEditor({
   if (!loaded) {
     return message ? (
       <div className="flex items-center gap-2" data-testid="ms-workflow-editor-failed">
-        <p className="text-sm text-red-600">{visibleText(message)}</p>
+        <p className="text-sm text-status-error">{visibleText(message)}</p>
         <button type="button" className={secondary} onClick={onCancel}>
           {localize('com_mindstone_cancel')}
         </button>
@@ -389,7 +390,7 @@ export default function WorkflowEditor({
         </button>
       </div>
       {message && (
-        <p role="alert" className="text-sm text-red-600">
+        <p role="alert" className="text-sm text-status-error">
           {visibleText(message)}
         </p>
       )}

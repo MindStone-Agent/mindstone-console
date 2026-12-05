@@ -176,7 +176,8 @@ export default function PrivateKnowledgebases({
   };
 
   const input = 'rounded border border-border-medium bg-surface-primary px-2 py-1 text-sm';
-  const secondary = 'rounded border border-border-medium px-2 py-1 text-sm disabled:opacity-50';
+  const secondary =
+    'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-2 py-1 text-sm disabled:opacity-50';
   const primary = 'rounded bg-surface-submit px-3 py-1 text-sm text-white disabled:opacity-50';
 
   return (
@@ -394,7 +395,10 @@ export default function PrivateKnowledgebases({
         </button>
       </div>
       {message && (
-        <p role="status" className={message.ok ? 'text-sm text-green-600' : 'text-sm text-red-600'}>
+        <p
+          role="status"
+          className={message.ok ? 'text-sm text-status-success' : 'text-sm text-status-error'}
+        >
           {visibleText(message.text)}
         </p>
       )}
