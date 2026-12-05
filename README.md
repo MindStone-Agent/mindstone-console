@@ -28,7 +28,7 @@ See [Install everything (Docker)](https://github.com/MindStone-Agent/MindStone-A
   - **Documents:** add files the agent can use in its answers. It takes `.md` and `.txt` files only; PDF and Word files are refused.
   - **Memory:** shows how memory is set up (the embedding model and automatic recall) and whether the memory store is working, with a link to change the setup.
   - **Approvals:** approve or reject what the agent proposes: personas, skills, workflows, knowledge bases, memory writes, network access for the sandbox, and replies and changes that a connector holds.
-  - **Model providers:** the model services the agent can use. Test one, and add or remove your organization's own endpoints. All three need advanced settings.
+  - **Model providers:** the model services the agent can use. Set an API key for a hosted provider, test one, and add or remove your organization's own endpoints. All of these need advanced settings.
   - **Models:** the default model, a model for each agent, the vision model (it describes images for a model that can't see them), and what happens when a conversation gets long (drop old messages or summarize them).
   - **MCP servers:** add an outside tool server (HTTPS only), look at its tools, and allow them one at a time. Every change here needs advanced settings.
   - **MindStone settings** (`/mindstone`): your setup choices with links to change them, what the agent knows about you, the system status, config editing section by section (secrets masked), stored secrets, diagnostics (the doctor report and logs), restarting the gateway, and the **advanced-settings permission**: type `enable advanced settings` to allow sensitive changes for one hour.
@@ -134,7 +134,7 @@ Sign-up from the page is off. The first account you create is the admin; later o
 
 - Open <http://localhost:3080> and sign in.
 - Chat with the agent from the model menu. The gateway lists each agent as `mindstone/<agentId>`, plus its default model.
-- The admin pages are in the **MindStone** section of the left sidebar, for admins only. [What it does](#what-it-does) lists them. Settings is at <http://localhost:3080/mindstone>.
+- The admin pages are in the **MindStone** section of the left sidebar, for admins only. [What it does](#what-it-does) lists them. MindStone settings is at <http://localhost:3080/mindstone>.
 - **First-time setup:** until setup is finished, an admin sees a **Set up MindStone** banner on the chat page. The same setup is at <http://localhost:3080/mindstone/onboarding>. Its first step asks you to type `enable advanced settings`; capitals and extra spaces don't matter.
 
 **Check:** a chat message gets a real answer, and `/mindstone` shows the status panel without errors.
@@ -174,7 +174,7 @@ Sign in as the admin for these: the agent uses documents, tools and delegation o
 
 ## Known issues
 
-- Interrupt-and-send on a chat's first message while the model is still starting may leave the message queued; press Send now.
+- Interrupt-and-send on a chat's first message while the model is still starting may leave the message queued; press **Send now** on the queued message.
 
 ## Built on LibreChat
 
