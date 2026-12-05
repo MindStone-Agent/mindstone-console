@@ -165,25 +165,22 @@ describe('loadAgent', () => {
         },
         deps,
       );
+    const resend = async (endpoint: string, model: string, params: Record<string, unknown>) =>
+      (
+        (await load(endpoint, model, params))?.model_parameters as
+          | Record<string, unknown>
+          | undefined
+      )?.resendFiles;
     // The conversation said true; the MindStone endpoint's false wins.
-    expect(
-      (await load('MindStone', 'mindstone/default', { resendFiles: true }))?.model_parameters
-        .resendFiles,
-    ).toBe(false);
-    expect((await load('MindStone', 'mindstone/default', {}))?.model_parameters.resendFiles).toBe(
-      false,
-    );
+    expect(await resend('MindStone', 'mindstone/default', { resendFiles: true })).toBe(false);
+    expect(await resend('MindStone', 'mindstone/default', {})).toBe(false);
     // 'text' keeps earlier files on, even when the saved conversation turned them off; the client then
     // sends again only those read as text.
-    expect(
-      (await load('TextOnly', 't', { resendFiles: false }))?.model_parameters.resendFiles,
-    ).toBe(true);
-    expect((await load('TextOnly', 't', {}))?.model_parameters.resendFiles).toBe(true);
+    expect(await resend('TextOnly', 't', { resendFiles: false })).toBe(true);
+    expect(await resend('TextOnly', 't', {})).toBe(true);
     // An endpoint that doesn't set it keeps the conversation's own value.
-    expect((await load('Other', 'm', { resendFiles: true }))?.model_parameters.resendFiles).toBe(
-      true,
-    );
-    expect((await load('Other', 'm', {}))?.model_parameters.resendFiles).toBeUndefined();
+    expect(await resend('Other', 'm', { resendFiles: true })).toBe(true);
+    expect(await resend('Other', 'm', {})).toBeUndefined();
   });
 
   test('should skip cached tools for servers made request-scoped by a config overlay', async () => {
