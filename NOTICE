@@ -1,0 +1,25 @@
+MindStone Console
+Copyright (c) 2026 Clint Bodungen
+
+MindStone Console is built on LibreChat (https://github.com/danny-avila/LibreChat),
+Copyright (c) 2026 LibreChat, used under the MIT License.
+
+Which license applies:
+
+- LibreChat's own code, as received from upstream, remains under the MIT License.
+  Its notice is in LICENSE-LIBRECHAT, and it must be kept with any copy.
+- The modifications and additions made for MindStone Console are under the
+  Business Source License 1.1 in LICENSE, starting with versions released on or
+  after 2026-12-05. In short: any person or organization may use, modify and run
+  MindStone Console, including inside a company for commercial work, but may not
+  sell, resell, repackage or host it as a commercial product or service without a
+  commercial license from the Licensor. Each version converts to the Apache
+  License 2.0 on the Change Date in LICENSE.
+- Versions of this repository published before 2026-12-05 were released under the
+  MIT License, and copies of those versions keep that license.
+- License fields in individual package.json files inherited from upstream
+  (for example "ISC" or "MIT") describe those upstream packages; they do not
+  change the license of the MindStone code described above.
+
+MindStone Console is source-available. It is not open source as defined by the
+Open Source Initiative.

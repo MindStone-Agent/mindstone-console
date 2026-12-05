@@ -190,4 +190,4 @@ The Console turns off the LibreChat features that MindStone handles itself, or t
 
 ## License
 
-MIT. See [LICENSE](LICENSE). LibreChat's copyright notice stays, and MindStone's changes are under the same license unless a file says otherwise.
+Source-available under the [Business Source License 1.1](LICENSE) for MindStone's changes and additions: any organization may use, modify and run MindStone Console, including inside a company for commercial work, but may not sell, resell, repackage or host it as a commercial product or service without a commercial license. LibreChat's own code stays under the MIT License ([LICENSE-LIBRECHAT](LICENSE-LIBRECHAT)), with its copyright notice kept. Versions published before 2026-12-05 were MIT. See [NOTICE](NOTICE).
