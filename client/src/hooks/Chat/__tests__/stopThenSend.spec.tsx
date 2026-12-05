@@ -345,7 +345,7 @@ describe('stop, then send without a reload (#100)', () => {
     expect(refusal()).toBeDefined();
   });
 
-  it('writes the saved rows before releasing the interrupt-and-send drain', async () => {
+  it('has the saved reply in the cache when the interrupt-and-send drain is signalled', async () => {
     mockAbortMutateAsync.mockResolvedValue({
       success: true,
       aborted: CONVO,
@@ -395,7 +395,7 @@ describe('stop, then send without a reload (#100)', () => {
       await result.current.stopGenerating();
     });
     await waitFor(() => expect(seenAtRunEnd.length).toBeGreaterThan(0));
-    // The first render that sees the drain signal already sees the saved reply.
+    // The drain asks off the cache, so the saved reply must be there once it is signalled.
     expect(seenAtRunEnd[0]).toBe(SAVED_REPLY_ID);
   });
 });

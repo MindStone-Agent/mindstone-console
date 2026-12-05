@@ -463,6 +463,124 @@ describe('Agent Abort Endpoint', () => {
         expect(response.body.persistenceFailed).toBe(true);
         expect(response.body).not.toHaveProperty('savedTurn');
       });
+
+      /** The abort FINAL `abortJob` publishes after `beforePublish`, shaped as
+       * GenerationJobManager builds it: no timestamps on either message. */
+      const buildAbortFinal = (jobStreamId, userMessageId, responseMessageId) => ({
+        final: true,
+        aborted: true,
+        conversation: { conversationId: jobStreamId },
+        requestMessage: {
+          messageId: userMessageId,
+          parentMessageId: 'older-response',
+          conversationId: jobStreamId,
+          text: 'Stop before the first model token.',
+          isCreatedByUser: true,
+        },
+        responseMessage: {
+          messageId: responseMessageId,
+          parentMessageId: userMessageId,
+          conversationId: jobStreamId,
+          content: [],
+          unfinished: true,
+          error: false,
+          isCreatedByUser: false,
+        },
+      });
+
+      const runAbortWithFinal = async ({ saveMessage, persistenceFails = false }) => {
+        const jobStreamId = 'test-stream-123';
+        const userMessageId = 'user-msg-123';
+        const responseMessageId = 'response-uuid-456';
+        const finalEvent = buildAbortFinal(jobStreamId, userMessageId, responseMessageId);
+        let published;
+        mockGenerationJobManager.getJob.mockResolvedValue({
+          metadata: { userId: 'test-user-123', generationProtocolVersion: 2 },
+        });
+        const abortResult = {
+          success: true,
+          jobData: {
+            createdEventEmitted: true,
+            userMessage: {
+              messageId: userMessageId,
+              parentMessageId: 'older-response',
+              conversationId: jobStreamId,
+              text: 'Stop before the first model token.',
+            },
+            responseMessageId,
+            conversationId: jobStreamId,
+            endpoint: 'agents',
+          },
+          content: [],
+          text: '',
+          finalEvent,
+        };
+        mockGenerationJobManager.abortJob.mockImplementation(async (_streamId, options) => {
+          try {
+            await options.beforePublish(abortResult);
+          } catch {
+            // The manager publishes a reconciliation frame instead of this FINAL.
+            return { ...abortResult, persistenceFailed: true };
+          }
+          // What `publishTerminalClaim` would send to the page.
+          published = JSON.parse(JSON.stringify(abortResult.finalEvent));
+          return abortResult;
+        });
+        mockSaveMessage.mockImplementation(saveMessage);
+
+        const response = await request(app)
+          .post('/api/agents/chat/abort')
+          .set('X-LibreChat-Generation-Protocol', '2')
+          .send({ conversationId: jobStreamId, generationProtocolVersion: 2 });
+        expect(response.status).toBe(200);
+        expect(response.body.persistenceFailed === true).toBe(persistenceFails);
+        return { finalEvent, published, userMessageId, responseMessageId };
+      };
+
+      it('stamps the saved ids and timestamps onto the published abort FINAL', async () => {
+        const createdAt = new Date('2026-12-05T10:01:00.000Z');
+        const updatedAt = new Date('2026-12-05T10:01:01.000Z');
+        const { published, userMessageId, responseMessageId } = await runAbortWithFinal({
+          saveMessage: async (_context, message) => ({
+            ...message,
+            _id: `db:${message.messageId}`,
+            createdAt,
+            updatedAt,
+          }),
+        });
+
+        /** A FINAL that reaches the page before the abort response must clear
+         * the client's preliminary-parent check by itself (#100). */
+        expect(published.requestMessage).toMatchObject({
+          messageId: userMessageId,
+          parentMessageId: 'older-response',
+          text: 'Stop before the first model token.',
+          createdAt: createdAt.toISOString(),
+          updatedAt: updatedAt.toISOString(),
+        });
+        expect(published.responseMessage).toMatchObject({
+          messageId: responseMessageId,
+          parentMessageId: userMessageId,
+          unfinished: true,
+          content: [],
+          createdAt: createdAt.toISOString(),
+          updatedAt: updatedAt.toISOString(),
+        });
+        expect(published.responseMessage).not.toHaveProperty('_id');
+        expect(published.responseMessage).not.toHaveProperty('user');
+      });
+
+      it('leaves the abort FINAL as built when the reply row was not written', async () => {
+        const { finalEvent, userMessageId, responseMessageId } = await runAbortWithFinal({
+          saveMessage: async (_context, message) =>
+            message.isCreatedByUser ? { ...message, createdAt: new Date() } : null,
+          persistenceFails: true,
+        });
+
+        expect(finalEvent).toEqual(
+          buildAbortFinal('test-stream-123', userMessageId, responseMessageId),
+        );
+      });
     });
 
     describe('Partial Response Saving', () => {

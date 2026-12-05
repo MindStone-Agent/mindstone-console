@@ -874,6 +874,17 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
                 requestMessage: toSavedAbortRow(persistedRequest, requestMessage),
                 responseMessage: toSavedAbortRow(persistedResponse, responseMessage),
               };
+              /** The FINAL can reach the page before this response does, and
+               * the drain then fires off it alone. Stamp the same saved ids and
+               * timestamps onto the frame `abortJob` publishes, so its reply is
+               * not treated as preliminary and refused as a parent (#100). */
+              const finalEvent = pendingAbortResult.finalEvent;
+              if (finalEvent?.requestMessage) {
+                Object.assign(finalEvent.requestMessage, savedAbortTurn.requestMessage);
+              }
+              if (finalEvent?.responseMessage) {
+                Object.assign(finalEvent.responseMessage, savedAbortTurn.responseMessage);
+              }
             }
           }
 
