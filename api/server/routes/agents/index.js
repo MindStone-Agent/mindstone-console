@@ -67,6 +67,18 @@ const { LIMIT_MESSAGE_IP, LIMIT_MESSAGE_USER } = process.env ?? {};
 const unless = (isExempt, limiter) => (req, res, next) =>
   isExempt(req) ? next() : limiter(req, res, next);
 
+/** The ids and timestamps of a row the abort route saved, for the client's
+ * cache. Nothing else from the stored document leaves the server. */
+function toSavedAbortRow(saved, submitted) {
+  const toIso = (value) => (value instanceof Date ? value.toISOString() : value);
+  return {
+    messageId: saved.messageId ?? submitted.messageId,
+    parentMessageId: saved.parentMessageId ?? submitted.parentMessageId ?? null,
+    ...(saved.createdAt != null && { createdAt: toIso(saved.createdAt) }),
+    ...(saved.updatedAt != null && { updatedAt: toIso(saved.updatedAt) }),
+  };
+}
+
 /** Untenanted jobs (pre-multi-tenancy) remain accessible if the userId check passes. */
 function hasTenantMismatch(job, user) {
   return job.metadata?.tenantId != null && job.metadata.tenantId !== user.tenantId;
@@ -726,6 +738,11 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
         }
         scheduledStopStamped = stopStamp === true;
       }
+      /** The rows `beforePublish` saved, returned on the response: the client
+       * closes its SSE right after this response, often before the abort FINAL
+       * (which carries the same ids) is handled, and a page left holding the
+       * preliminary reply refuses it as the parent of the next message (#100). */
+      let savedAbortTurn = null;
       const abortResult = await GenerationJobManager.abortJob(jobStreamId, {
         expectedCreatedAt: job.createdAt,
         transformAbortContent: (content, abortJobData) => {
@@ -827,8 +844,10 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
              * await the user prerequisite first, but still attempt the child
              * write and checkpoint cleanup so every independently useful
              * operation gets a chance to succeed. */
+            let persistedRequest;
+            let persistedResponse;
             try {
-              const persistedRequest = await saveMessage(messageContext, requestMessage, {
+              persistedRequest = await saveMessage(messageContext, requestMessage, {
                 context: 'api/server/routes/agents/index.js - abort user prerequisite',
               });
               if (!persistedRequest) {
@@ -839,7 +858,7 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
             }
 
             try {
-              const persistedResponse = await saveMessage(messageContext, responseMessage, {
+              persistedResponse = await saveMessage(messageContext, responseMessage, {
                 context: 'api/server/routes/agents/index.js - abort endpoint',
               });
               if (!persistedResponse) {
@@ -848,6 +867,13 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
               logger.debug(`[AgentStream] Saved partial response for: ${jobStreamId}`);
             } catch (error) {
               persistenceErrors.push(error);
+            }
+
+            if (persistedRequest && persistedResponse) {
+              savedAbortTurn = {
+                requestMessage: toSavedAbortRow(persistedRequest, requestMessage),
+                responseMessage: toSavedAbortRow(persistedResponse, responseMessage),
+              };
             }
           }
 
@@ -1009,6 +1035,8 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
           abortResult.pendingSteers?.length > 0 && {
             pendingSteers: abortResult.pendingSteers,
           }),
+        ...(!abortResult.persistenceFailed &&
+          savedAbortTurn != null && { savedTurn: savedAbortTurn }),
       });
     }
 

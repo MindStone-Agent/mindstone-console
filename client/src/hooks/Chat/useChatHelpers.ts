@@ -16,7 +16,12 @@ import useSteerConvert from '~/hooks/Chat/useSteerConvert';
 import { resolveAbortSteerTarget } from '~/utils';
 import useNewConvo from '~/hooks/useNewConvo';
 import { getMessageCacheIds } from './cache';
-import { useAbortCleanup, markStoppedBeforeReply } from './abort';
+import {
+  useAbortCleanup,
+  isSavedAbortTurn,
+  applySavedAbortTurn,
+  markStoppedBeforeReply,
+} from './abort';
 import store from '~/store';
 
 // this to be set somewhere else
@@ -288,17 +293,24 @@ export default function useChatHelpers(index = 0, paramId?: string) {
             generationProtocolVersion: canUseV2AbortResponse ? 2 : 1,
           });
         }
-        signalInterruptDrain(chipConvoId, activeGenerationCreatedAt, conversationId);
         // Clearing submissions below can close the SSE before the abort FINAL
-        // is handled; label a placeholder that never got a token (#93).
+        // is handled. Do its work here, before the drain signal: move the run's
+        // rows onto the ids the server saved (a follow-up or interrupt-and-send
+        // refuses the preliminary reply as a parent, #100), and label a reply that
+        // never got a token (#93).
         const currentSubmission = captureSubmission();
         if (currentSubmission == null || currentSubmission === submissionAtAbort) {
           const currentMessages = getMessages();
-          const stoppedMessages = markStoppedBeforeReply(currentMessages, submissionAtAbort);
+          const savedTurn = isSavedAbortTurn(response?.savedTurn) ? response.savedTurn : undefined;
+          const stoppedMessages = markStoppedBeforeReply(
+            applySavedAbortTurn(currentMessages, submissionAtAbort, savedTurn),
+            submissionAtAbort,
+          );
           if (stoppedMessages != null && stoppedMessages !== currentMessages) {
             setMessages(stoppedMessages);
           }
         }
+        signalInterruptDrain(chipConvoId, activeGenerationCreatedAt, conversationId);
         // The SSE will receive a `done` event with `aborted: true` and clean up
         // We still clear submissions as a fallback
         clearSubmissionsUnlessReplaced(submissionAtAbort);
