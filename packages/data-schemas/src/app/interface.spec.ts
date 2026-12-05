@@ -27,6 +27,17 @@ describe('loadDefaultInterface', () => {
     expect(interfaceConfig?.autoSubmitFromUrl).toBe(false);
   });
 
+  it('preserves a disabled Langfuse connection, and leaves it unset when not configured', async () => {
+    const disabled = await loadDefaultInterface({
+      config: { interface: { langfuseConnection: false } },
+      configDefaults: getConfigDefaults(),
+    });
+    expect(disabled?.langfuseConnection).toBe(false);
+
+    const unset = await loadDefaultInterface({ config: {}, configDefaults: getConfigDefaults() });
+    expect(unset?.langfuseConnection).toBeUndefined();
+  });
+
   it('preserves a disabled build info flag', async () => {
     const config: Partial<TCustomConfig> = {
       interface: {

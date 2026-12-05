@@ -34,13 +34,17 @@ describe('injectAppTitle', () => {
 });
 
 describe('brand assets on this server', () => {
+  /** The served root sits inside `parent`, beside a file it must not reach. */
+  let parent: string;
   let root: string;
   beforeAll(() => {
-    root = fs.mkdtempSync(path.join(os.tmpdir(), 'brand-assets-'));
+    parent = fs.mkdtempSync(path.join(os.tmpdir(), 'brand-assets-'));
+    root = path.join(parent, 'public');
     fs.mkdirSync(path.join(root, 'assets', 'acme'), { recursive: true });
     fs.writeFileSync(path.join(root, 'assets', 'acme', 'logo.svg'), '<svg/>');
+    fs.writeFileSync(path.join(parent, 'outside.txt'), 'not served');
   });
-  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+  afterAll(() => fs.rmSync(parent, { recursive: true, force: true }));
 
   it('finds a file a static root serves, and nothing outside the roots', () => {
     const exists = createStaticAssetCheck([root]);
@@ -50,6 +54,9 @@ describe('brand assets on this server', () => {
     expect(exists('/assets/acme')).toBe(false);
     expect(exists('/../../etc/passwd')).toBe(false);
     expect(exists('/assets/%2e%2e/%2e%2e/etc/passwd')).toBe(false);
+    // An encoded slash survives URL parsing and decodes to "../": only the root guard stops it.
+    expect(exists('/..%2foutside.txt')).toBe(false);
+    expect(exists('/assets/..%2f..%2f..%2foutside.txt')).toBe(false);
   });
 
   it('drops a missing same-origin logo or favicon and keeps https URLs', () => {
@@ -68,6 +75,18 @@ describe('brand assets on this server', () => {
       logoUrlDark: 'https://cdn.example.test/dark.svg',
     });
     expect(missing).toEqual(['faviconUrl']);
+  });
+
+  it('looks each path up once, not on every config request', () => {
+    const stat = jest.spyOn(fs, 'statSync');
+    const filter = createBrandAssetFilter({ roots: [root], warn: jest.fn() });
+    const brand = { logoUrl: '/assets/acme/logo.svg', faviconUrl: '/assets/acme/gone.png' };
+    filter(brand);
+    const firstCalls = stat.mock.calls.length;
+    filter(brand);
+    filter(brand);
+    expect(stat.mock.calls.length).toBe(firstCalls);
+    stat.mockRestore();
   });
 
   it('reports each missing image once per process', () => {

@@ -38,6 +38,10 @@ export const STATUS_CLASSES: Record<ApprovalStatus, string> = {
   rejected: 'border-status-neutral-border bg-status-neutral-subtle text-status-neutral',
 };
 
+/** A status this Console doesn't know (from a newer gateway): shown as it is, in a neutral pill. */
+export const UNKNOWN_STATUS_CLASS =
+  'border-status-neutral-border bg-status-neutral-subtle text-status-neutral';
+
 /**
  * The gateway names a proposal made in a Console chat by the channel it came
  * in on, "openai" (its OpenAI-compatible API), which reads like the vendor.
