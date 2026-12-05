@@ -400,6 +400,9 @@ describe('initializeCustom – token-config fetch header forwarding', () => {
     expect(fetchModels).toHaveBeenCalledWith(
       expect.objectContaining({ name: 'MindStone', baseURL: 'http://gateway:19789/v1' }),
     );
+    (fetchModels as jest.Mock).mockClear();
+    await initializeCustom({ ...params, endpoint: 'MINDSTONE' });
+    expect(fetchModels).toHaveBeenCalledWith(expect.objectContaining({ name: 'MINDSTONE' }));
   });
 
   it('does not fetch a token config for a custom endpoint that is not listed', async () => {

@@ -3069,8 +3069,8 @@ export enum KnownEndpoints {
 export enum FetchTokenConfig {
   openrouter = KnownEndpoints.openrouter,
   helicone = KnownEndpoints.helicone,
-  /** The MindStone gateway lists each model's context size (MindStone-Agent #284), so the Console's
-   *  budget for a MindStone model is that model's, not a 32,000-token guess. */
+  /** The MindStone gateway lists a context size for each model (MindStone-Agent #284), so the
+   *  Console's budget for a MindStone model is the gateway's number, not a 32,000-token guess. */
   mindstone = 'mindstone',
 }
 
