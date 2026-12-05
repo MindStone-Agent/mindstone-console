@@ -1117,6 +1117,126 @@ describe('MindStone Skill Builder page', () => {
       await waitFor(() => expect(reads()).toBe(before + 1));
     });
 
+    describe('when the installed skill is disabled, nothing says it is live', () => {
+      const DISABLED = {
+        id: 'weekly-report',
+        label: 'Weekly report',
+        source: 'installed',
+        inPrompt: false,
+        disabled: true,
+      };
+      const PENDING = { id: 'weekly-report', label: 'Weekly report', source: 'draft' };
+
+      it('labels the rows: Disabled with a draft pending, and a draft that keeps it disabled', async () => {
+        world({ skills: [DISABLED, PENDING] });
+        renderPage();
+        const installed = await row('ms-skill-installed-weekly-report');
+        expect(installed).toHaveTextContent(
+          'com_mindstone_skill_state_disabled · com_mindstone_skill_state_draft_pending',
+        );
+        expect(installed).not.toHaveTextContent('com_mindstone_skill_state_active');
+        const draft = await row('ms-skill-draft-weekly-report');
+        expect(draft).toHaveTextContent('com_mindstone_skill_state_draft_replaces_disabled');
+        expect(draft).not.toHaveTextContent(/com_mindstone_skill_state_draft_replaces(?!_)/);
+      });
+
+      it.each([
+        ['with no draft pending', [DISABLED], 'installed'],
+        ['editing the pending draft', [DISABLED, PENDING], 'draft'],
+      ])(
+        'Edit says the installed skill is disabled and stays so (%s)',
+        async (_n, skills, from) => {
+          world({
+            skills,
+            details: {
+              [`weekly-report?source=${from}`]: { ...INSTALLED, source: from },
+              'weekly-report?source=draft': { ...INSTALLED, source: 'draft' },
+            },
+          });
+          renderPage();
+          fireEvent.click(
+            named(
+              await row('ms-skill-installed-weekly-report'),
+              'com_mindstone_skill_edit_named Weekly report',
+            ),
+          );
+          const note = await screen.findByRole('note');
+          expect(note).toHaveTextContent(
+            'com_mindstone_skill_edit_installed_disabled_note Weekly report',
+          );
+          expect(note).not.toHaveTextContent(/com_mindstone_skill_edit_installed_note/);
+          mockPost.mockResolvedValueOnce({
+            ok: true,
+            skill: { id: 'weekly-report', source: 'draft' },
+          });
+          fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_save_draft' }));
+          await waitFor(() =>
+            expect(screen.getByRole('status')).toHaveTextContent(
+              'com_mindstone_skill_draft_saved_disabled weekly-report',
+            ),
+          );
+          expect(screen.getByRole('status')).not.toHaveTextContent('draft_saved_active');
+          expect(mockPost.mock.calls[0][1]).toMatchObject({ id: 'weekly-report', force: true });
+        },
+      );
+
+      it('Install asks in words that keep it disabled, and says it stays disabled', async () => {
+        world({
+          skills: [DISABLED, PENDING],
+          details: { 'weekly-report?source=installed': { ...INSTALLED, disabled: true } },
+        });
+        renderPage();
+        const draft = await row('ms-skill-draft-weekly-report');
+        fireEvent.click(named(draft, 'com_mindstone_skill_install_named Weekly report'));
+        const question = within(draft).getByRole('group');
+        expect(question).toHaveTextContent(
+          'com_mindstone_skill_confirm_install_replace_disabled Weekly report',
+        );
+        expect(question).not.toHaveTextContent(/com_mindstone_skill_confirm_install_replace(?!_)/);
+        mockPost.mockResolvedValueOnce({
+          ok: true,
+          skill: { id: 'weekly-report', source: 'installed' },
+        });
+        fireEvent.click(
+          within(question).getByRole('button', {
+            name: 'com_mindstone_skill_install_replace_confirm Weekly report',
+          }),
+        );
+        await waitFor(() =>
+          expect(screen.getByRole('status')).toHaveTextContent(
+            'com_mindstone_skill_installed_disabled weekly-report',
+          ),
+        );
+        expect(mockPost).toHaveBeenCalledWith(`${BASE}/skills/weekly-report/install`, {
+          force: true,
+        });
+      });
+
+      it('an install over an enabled skill still says it is active', async () => {
+        world({
+          skills: [{ ...DISABLED, disabled: undefined, inPrompt: true }, PENDING],
+          details: { 'weekly-report?source=installed': INSTALLED },
+        });
+        renderPage();
+        const draft = await row('ms-skill-draft-weekly-report');
+        fireEvent.click(named(draft, 'com_mindstone_skill_install_named Weekly report'));
+        mockPost.mockResolvedValueOnce({
+          ok: true,
+          skill: { id: 'weekly-report', source: 'installed' },
+        });
+        fireEvent.click(
+          within(within(draft).getByRole('group')).getByRole('button', {
+            name: 'com_mindstone_skill_install_replace_confirm Weekly report',
+          }),
+        );
+        await waitFor(() =>
+          expect(screen.getByRole('status')).toHaveTextContent(
+            /com_mindstone_skill_installed weekly-report$/,
+          ),
+        );
+      });
+    });
+
     it('says when the gateway cannot read its list of disabled skills', async () => {
       mockGet.mockImplementation((url: string) => {
         if (url === `${BASE}/skills`)

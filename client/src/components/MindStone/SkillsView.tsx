@@ -96,7 +96,8 @@ export default function MindStoneSkillsView() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const load = useCallback(async () => {
+  /** Reads the list and the permission; gives back the list it read (null when it failed). */
+  const load = useCallback(async (): Promise<Summary[] | null> => {
     try {
       const [list, permissions] = await Promise.all([
         request.get<{ skills: Summary[]; disabledListError?: string }>(`${BASE}/skills`),
@@ -108,6 +109,7 @@ export default function MindStoneSkillsView() {
       );
       setAdvanced(permissions.permissions.advancedSettings);
       setLoadError(null);
+      return list.skills;
     } catch (error) {
       const { error: text, status } = errorBody(error);
       // The Console's own 403 (not an admin) has no gateway error text.
@@ -117,6 +119,7 @@ export default function MindStoneSkillsView() {
             status === 403 ? 'com_mindstone_admin_only' : 'com_mindstone_gateway_unreachable',
           ),
       );
+      return null;
     }
   }, [localize]);
 
@@ -158,6 +161,9 @@ export default function MindStoneSkillsView() {
     if (formOpen) formHeading.current?.focus();
   }, [formOpen, editing]);
 
+  /** The installed skill of this id, as the list shows it now. */
+  const installedOf = (id: string) =>
+    skills?.find((entry) => entry.id === id && entry.source === 'installed');
   /** Whether the list holds a skill of this id from this source. */
   const has = (id: string, source: Source) =>
     skills?.some((entry) => entry.id === id && entry.source === source) ?? false;
@@ -236,17 +242,13 @@ export default function MindStoneSkillsView() {
       )) as {
         skill: { id: string };
       };
-      setMessage({
-        ok: true,
-        text: edited
-          ? localize(
-              edited.replacesActive
-                ? 'com_mindstone_skill_draft_saved_active'
-                : 'com_mindstone_skill_draft_saved',
-              { 0: result.skill.id },
-            )
-          : localize('com_mindstone_skill_drafted', { 0: result.skill.id }),
-      });
+      // What stays live is read from the list now: the skill may have been disabled meanwhile.
+      const installedNow = edited ? installedOf(edited.id) : undefined;
+      let saved: TranslationKeys = 'com_mindstone_skill_drafted';
+      if (edited && !installedNow) saved = 'com_mindstone_skill_draft_saved';
+      else if (installedNow?.disabled) saved = 'com_mindstone_skill_draft_saved_disabled';
+      else if (installedNow) saved = 'com_mindstone_skill_draft_saved_active';
+      setMessage({ ok: true, text: localize(saved, { 0: result.skill.id }) });
       setForm(EMPTY_SKILL_DRAFT);
       setFormOpen(false);
       setEditing(null);
@@ -273,9 +275,22 @@ export default function MindStoneSkillsView() {
         `${BASE}/skills/${encodeURIComponent(id)}/install`,
         force ? { force: true } : {},
       );
-      setMessage({ ok: true, text: localize('com_mindstone_skill_installed', { 0: id }) });
       setConfirmInstall(null);
-      await load();
+      // A skill installed over a disabled one stays disabled (the gateway keeps it so): the
+      // message says what the list now shows, not that it is active.
+      const list = await load();
+      const stillDisabled =
+        list?.some((entry) => entry.id === id && entry.source === 'installed' && entry.disabled) ??
+        false;
+      setMessage({
+        ok: true,
+        text: localize(
+          stillDisabled
+            ? 'com_mindstone_skill_installed_disabled'
+            : 'com_mindstone_skill_installed',
+          { 0: id },
+        ),
+      });
       await open(id, 'installed');
     } catch (error) {
       const { error: text, code, status } = errorBody(error);
@@ -461,7 +476,11 @@ export default function MindStoneSkillsView() {
       return has(skill.id, 'draft') ? [main, 'com_mindstone_skill_state_draft_pending'] : [main];
     }
     if (skill.source === 'draft' && has(skill.id, 'installed')) {
-      return ['com_mindstone_skill_state_draft_replaces'];
+      return [
+        installedOf(skill.id)?.disabled
+          ? 'com_mindstone_skill_state_draft_replaces_disabled'
+          : 'com_mindstone_skill_state_draft_replaces',
+      ];
     }
     return [state[skill.source]];
   };
@@ -491,7 +510,12 @@ export default function MindStoneSkillsView() {
           </Link>
         </div>
         <p className="text-sm text-text-secondary">{localize('com_mindstone_skill_intro')}</p>
-        <UnlockBanner onChange={load} disabled={busy} />
+        <UnlockBanner
+          onChange={async () => {
+            await load();
+          }}
+          disabled={busy}
+        />
         {!advanced && (
           <p className="text-sm text-text-secondary">
             {localize('com_mindstone_skill_need_advanced')}
@@ -653,9 +677,12 @@ export default function MindStoneSkillsView() {
                           className="flex flex-col gap-2 rounded bg-surface-secondary p-2"
                         >
                           <p className="text-sm">
-                            {localize('com_mindstone_skill_confirm_install_replace', {
-                              0: visibleText(skill.label),
-                            })}
+                            {localize(
+                              installedOf(skill.id)?.disabled
+                                ? 'com_mindstone_skill_confirm_install_replace_disabled'
+                                : 'com_mindstone_skill_confirm_install_replace',
+                              { 0: visibleText(skill.label) },
+                            )}
                           </p>
                           <div className="flex gap-2">
                             <button
@@ -760,7 +787,15 @@ export default function MindStoneSkillsView() {
                 setEditing(null);
                 setDraftExists(false);
               }}
-              editing={editing ?? undefined}
+              editing={
+                editing
+                  ? {
+                      ...editing,
+                      replacesActive: has(editing.id, 'installed'),
+                      activeDisabled: installedOf(editing.id)?.disabled === true,
+                    }
+                  : undefined
+              }
             />
           )}
         </section>

@@ -14,7 +14,22 @@ import { useLocalize } from '~/hooks';
 export type BuiltinSkill = { id: string; label: string };
 
 /** What the form is editing: the id, and whether an installed skill of that id is live meanwhile. */
-export type SkillEditing = { id: string; label: string; replacesActive: boolean };
+export type SkillEditing = {
+  id: string;
+  label: string;
+  /** An installed skill of this id exists: installing the draft replaces it. */
+  replacesActive: boolean;
+  /** That installed skill is disabled (MindStone-Agent #287): it isn't live, and a replacement stays disabled. */
+  activeDisabled?: boolean;
+};
+
+/** What the form says it is editing, and what stays live meanwhile. */
+function editNote(editing: SkillEditing): TranslationKeys {
+  if (!editing.replacesActive) return 'com_mindstone_skill_edit_draft_note';
+  return editing.activeDisabled
+    ? 'com_mindstone_skill_edit_installed_disabled_note'
+    : 'com_mindstone_skill_edit_installed_note';
+}
 
 export default function SkillDraftForm({
   form,
@@ -84,11 +99,7 @@ export default function SkillDraftForm({
     >
       {editing && (
         <p role="note" className="rounded bg-surface-secondary p-2 text-sm">
-          {editing.replacesActive
-            ? localize('com_mindstone_skill_edit_installed_note', {
-                0: visibleText(editing.label),
-              })
-            : localize('com_mindstone_skill_edit_draft_note', { 0: visibleText(editing.label) })}
+          {localize(editNote(editing), { 0: visibleText(editing.label) })}
         </p>
       )}
       {!editing && (
