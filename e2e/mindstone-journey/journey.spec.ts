@@ -779,7 +779,8 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
     await expect(state).toBeVisible();
     if ((await state.textContent())?.trim() === 'Off.') {
       await navigate(page, '/mindstone/skills');
-      await expect(page.getByText('Installing a skill needs advanced settings')).toBeVisible();
+      // The notice's test id, not its wording (console #107 reworded it and broke this step).
+      await expect(page.getByTestId('ms-skills-need-advanced')).toBeVisible();
       await navigate(page, '/mindstone');
       await page.getByLabel('Confirmation').fill(TYPED_PHRASE);
       await page.getByRole('button', { name: 'Turn on' }).click();
@@ -1198,7 +1199,9 @@ test('J9 memory recall across chats: a fact told in one chat is recalled in a fr
   note(testInfo, `chat 2 ${answer.conversationId}: "${answer.text.slice(0, 120)}"`);
 
   // Negative control: with automatic recall turned off (through the Console; turning it off needs no
-  // permission), a third chat asking the same must not get the token. The setting is put back afterwards.
+  // permission), a third chat asking the same gets no recall: no memory_recall_injected and no reply hitCount.
+  // Owner turns keep the on-demand memory tools (MindStone-Agent #120), so the reply may name the token only if
+  // that turn called mindstone_memory_search or mindstone_memory_read. The setting is put back afterwards.
   const setAutoRecall = async (value: boolean) => {
     const current = await consoleApi<MemoryConfig>(page, 'GET', '/api/mindstone/admin/config');
     const query = current.json.etag ? `?ifMatch=${encodeURIComponent(current.json.etag)}` : '';
@@ -1220,12 +1223,12 @@ test('J9 memory recall across chats: a fact told in one chat is recalled in a fr
     expectAnswer(control, 'chat 3 (control)');
     const controlEvidence = controlForConversation(control.conversationId, token);
     await attachText(testInfo, 'control-transcript.json', JSON.stringify(controlEvidence, null, 2));
-    note(
-      testInfo,
-      `negative control, chat 3 ${control.conversationId} with recall off: ` +
-        `${controlEvidence.reasons.length ? `BROKEN: ${controlEvidence.reasons.join('; ')}` : 'no recall event, no token'}; reply "${control.text.slice(0, 120)}"`,
-    );
-    expect(control.text.toLowerCase(), "with automatic recall off, chat 3's reply doesn't have the token").not.toContain(token);
+    let controlVerdict = 'no recall event, no token';
+    if (controlEvidence.reasons.length) controlVerdict = `BROKEN: ${controlEvidence.reasons.join('; ')}`;
+    else if (controlEvidence.answeredByMemoryTool) {
+      controlVerdict = `no recall event; the reply names the token and the turn called a memory tool (${controlEvidence.memoryToolCalls?.join(', ')})`;
+    }
+    note(testInfo, `negative control, chat 3 ${control.conversationId} with recall off: ${controlVerdict}; reply "${control.text.slice(0, 120)}"`);
     expect(controlEvidence.reasons, `the gateway transcript for chat 3 (${control.conversationId}), with recall off`).toEqual([]);
   } finally {
     const restored = await setAutoRecall(true).catch((error: Error) => ({ status: 0, json: { error: error.message } }));

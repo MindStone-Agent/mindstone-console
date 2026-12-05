@@ -518,7 +518,7 @@ export default function MindStoneSkillsView() {
           disabled={busy}
         />
         {!advanced && (
-          <p className="text-sm text-text-secondary">
+          <p className="text-sm text-text-secondary" data-testid="ms-skills-need-advanced">
             {localize('com_mindstone_skill_need_advanced')}
           </p>
         )}
