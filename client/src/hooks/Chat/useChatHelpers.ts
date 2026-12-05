@@ -16,7 +16,7 @@ import useSteerConvert from '~/hooks/Chat/useSteerConvert';
 import { resolveAbortSteerTarget } from '~/utils';
 import useNewConvo from '~/hooks/useNewConvo';
 import { getMessageCacheIds } from './cache';
-import { useAbortCleanup } from './abort';
+import { useAbortCleanup, markStoppedBeforeReply } from './abort';
 import store from '~/store';
 
 // this to be set somewhere else
@@ -289,6 +289,16 @@ export default function useChatHelpers(index = 0, paramId?: string) {
           });
         }
         signalInterruptDrain(chipConvoId, activeGenerationCreatedAt, conversationId);
+        // Clearing submissions below can close the SSE before the abort FINAL
+        // is handled; label a placeholder that never got a token (#93).
+        const currentSubmission = captureSubmission();
+        if (currentSubmission == null || currentSubmission === submissionAtAbort) {
+          const currentMessages = getMessages();
+          const stoppedMessages = markStoppedBeforeReply(currentMessages, submissionAtAbort);
+          if (stoppedMessages != null && stoppedMessages !== currentMessages) {
+            setMessages(stoppedMessages);
+          }
+        }
         // The SSE will receive a `done` event with `aborted: true` and clean up
         // We still clear submissions as a fallback
         clearSubmissionsUnlessReplaced(submissionAtAbort);
@@ -346,6 +356,8 @@ export default function useChatHelpers(index = 0, paramId?: string) {
     clearAllSubmissions,
     queryClient,
     clearInterruptDrain,
+    getMessages,
+    setMessages,
   ]);
 
   const handleStopGenerating = useCallback(

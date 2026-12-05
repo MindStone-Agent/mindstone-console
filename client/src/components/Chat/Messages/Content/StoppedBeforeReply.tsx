@@ -14,6 +14,10 @@ const isBlankPart = (part: TMessageContentParts | undefined | null): boolean => 
   return text.trim().length === 0;
 };
 
+/** True when none of the message's parts shows anything (an empty list counts). */
+export const hasOnlyBlankContent = (message: Pick<TMessage, 'content'>): boolean =>
+  ((message.content ?? []) as Array<TMessageContentParts | undefined | null>).every(isBlankPart);
+
 /**
  * True for an assistant row the user stopped before the model sent anything.
  * The server persists that row (empty content, `unfinished`) so the next message
@@ -31,8 +35,7 @@ export function isStoppedBeforeReply(message: TMessage | undefined, isSubmitting
   if (message.finish_reason === Constants.TOOL_CALL_LIMIT_FINISH_REASON) {
     return false;
   }
-  const content = (message.content ?? []) as Array<TMessageContentParts | undefined | null>;
-  return content.every(isBlankPart);
+  return hasOnlyBlankContent(message);
 }
 
 export default function StoppedBeforeReply() {

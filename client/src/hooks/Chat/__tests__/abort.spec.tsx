@@ -1,10 +1,13 @@
 import React from 'react';
-import { Constants } from 'librechat-data-provider';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { Constants, QueryKeys } from 'librechat-data-provider';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { RecoilRoot, useSetRecoilState, useRecoilValue } from 'recoil';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { TSubmission, TConversation } from 'librechat-data-provider';
+import type { TSubmission, TConversation, TMessage } from 'librechat-data-provider';
 import type { DrainAfterAbort, RunEnd } from '~/store/families';
+import StoppedBeforeReply, {
+  isStoppedBeforeReply,
+} from '~/components/Chat/Messages/Content/StoppedBeforeReply';
 import useChatHelpers from '../useChatHelpers';
 import { useAbortCleanup } from '../abort';
 import store from '~/store';
@@ -461,5 +464,192 @@ describe('useChatHelpers stopGenerating (abort steer targeting)', () => {
       generationProtocolVersion: 2,
     });
     expect(observed.runEnd).toMatchObject({ conversationId: 'convo-held', outcome: 'aborted' });
+  });
+});
+
+/**
+ * #93: a Stop before the first token. The abort POST resolves with the
+ * server's real body, and `clearSubmissionsUnlessReplaced` then tears the SSE
+ * down before the abort FINAL (the only frame carrying the saved
+ * `unfinished` row) is handled. Seeded with the state the live stream leaves
+ * behind: the `created` event put the SERVER-stamped user id in the cache and
+ * the preliminary `${userId}_` placeholder under it, while the stored
+ * submission still holds the client user id.
+ */
+describe('useChatHelpers stopGenerating (stop before the first token, #93)', () => {
+  const CONVO = 'convo-93';
+  const SERVER_USER_ID = 'server-user-id';
+  const prior = {
+    messageId: 'prior-response',
+    parentMessageId: 'prior-user',
+    conversationId: CONVO,
+    isCreatedByUser: false,
+    unfinished: false,
+    text: '',
+    content: [{ type: 'text', text: '' }],
+  } as unknown as TMessage;
+  const userRow = {
+    messageId: SERVER_USER_ID,
+    parentMessageId: prior.messageId,
+    conversationId: CONVO,
+    isCreatedByUser: true,
+    text: 'Say hello',
+  } as unknown as TMessage;
+  const placeholder = (content: unknown[]) =>
+    ({
+      messageId: `${SERVER_USER_ID}_`,
+      parentMessageId: SERVER_USER_ID,
+      conversationId: CONVO,
+      isCreatedByUser: false,
+      unfinished: false,
+      error: false,
+      text: '',
+      content,
+    }) as unknown as TMessage;
+  const runSubmission = {
+    userMessage: {
+      messageId: 'client-user-id',
+      parentMessageId: prior.messageId,
+      text: 'Say hello',
+    },
+    initialResponse: { messageId: 'client-user-id_', parentMessageId: 'client-user-id' },
+    messages: [prior],
+    conversation: { conversationId: CONVO },
+  } as unknown as TSubmission;
+
+  function setupStoppedRun(messages: TMessage[]) {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData<TMessage[]>([QueryKeys.messages, CONVO], messages);
+    const observedSubmission: { current: TSubmission | null } = { current: null };
+    function SubmissionProbe() {
+      observedSubmission.current = useRecoilValue(store.submissionByIndex(INDEX));
+      return null;
+    }
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <RecoilRoot
+          initializeState={({ set }) => {
+            set(store.conversationKeysAtom, [INDEX]);
+            set(store.conversationByIndex(INDEX), {
+              conversationId: CONVO,
+              endpoint: 'Slow',
+              endpointType: 'custom',
+            } as unknown as TConversation);
+            set(store.submissionByIndex(INDEX), runSubmission);
+            set(store.activeGenerationCreatedAtByConvoId(CONVO), 41);
+            set(store.activeGenerationProtocolVersionByConvoId(CONVO), 2);
+          }}
+        >
+          <SubmissionProbe />
+          {children}
+        </RecoilRoot>
+      </QueryClientProvider>
+    );
+    const hook = renderHook(() => useChatHelpers(INDEX, CONVO), { wrapper });
+    const cached = () => queryClient.getQueryData<TMessage[]>([QueryKeys.messages, CONVO]) ?? [];
+    return { ...hook, cached, observedSubmission };
+  }
+
+  beforeEach(() => {
+    mockAbortMutateAsync.mockReset();
+    mockConvertSteersToQueued.mockReset();
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    // The body the abort route returned in the live repro.
+    mockAbortMutateAsync.mockResolvedValue({
+      success: true,
+      aborted: CONVO,
+      generationProtocolVersion: 2,
+    });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('leaves the blank placeholder labelled "stopped before any reply" once the abort settles', async () => {
+    const { result, cached, observedSubmission } = setupStoppedRun([
+      prior,
+      userRow,
+      placeholder([]),
+    ]);
+
+    await act(async () => {
+      await result.current.stopGenerating();
+    });
+
+    await waitFor(() => expect(observedSubmission.current).toBeNull());
+    const response = cached().find((msg) => msg.messageId === `${SERVER_USER_ID}_`);
+    expect(response).toMatchObject({ unfinished: true, content: [] });
+    expect(isStoppedBeforeReply(response, false)).toBe(true);
+
+    render(<>{isStoppedBeforeReply(response, false) && <StoppedBeforeReply />}</>);
+    expect(screen.getByTestId('stopped-before-reply')).toBeInTheDocument();
+    // Rows from before the run are never touched, even blank ones.
+    expect(cached().find((msg) => msg.messageId === prior.messageId)).toBe(prior);
+  });
+
+  it('keeps the text of a reply stopped after some output and does not label it', async () => {
+    const partial = placeholder([{ type: 'text', text: 'Hello from' }]);
+    const { result, cached } = setupStoppedRun([prior, userRow, partial]);
+
+    await act(async () => {
+      await result.current.stopGenerating();
+    });
+
+    const response = cached().find((msg) => msg.messageId === `${SERVER_USER_ID}_`);
+    expect(response).toBe(partial);
+    expect(response?.content).toEqual([{ type: 'text', text: 'Hello from' }]);
+    expect(isStoppedBeforeReply(response, false)).toBe(false);
+  });
+
+  it('leaves the history alone when a newer submission replaced the stopped run', async () => {
+    let resolveAbort: ((value: unknown) => void) | undefined;
+    mockAbortMutateAsync.mockReturnValue(
+      new Promise((resolve) => {
+        resolveAbort = resolve;
+      }),
+    );
+    const messages = [prior, userRow, placeholder([])];
+    const queryClient = new QueryClient();
+    queryClient.setQueryData<TMessage[]>([QueryKeys.messages, CONVO], messages);
+    let setSubmission: ((value: TSubmission | null) => void) | undefined;
+    function SubmissionSetter() {
+      setSubmission = useSetRecoilState(store.submissionByIndex(INDEX));
+      return null;
+    }
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <RecoilRoot
+          initializeState={({ set }) => {
+            set(store.conversationKeysAtom, [INDEX]);
+            set(store.conversationByIndex(INDEX), {
+              conversationId: CONVO,
+              endpoint: 'Slow',
+            } as unknown as TConversation);
+            set(store.submissionByIndex(INDEX), runSubmission);
+            set(store.activeGenerationCreatedAtByConvoId(CONVO), 41);
+            set(store.activeGenerationProtocolVersionByConvoId(CONVO), 2);
+          }}
+        >
+          <SubmissionSetter />
+          {children}
+        </RecoilRoot>
+      </QueryClientProvider>
+    );
+    const { result } = renderHook(() => useChatHelpers(INDEX, CONVO), { wrapper });
+
+    let stopPromise: Promise<void> | undefined;
+    act(() => {
+      stopPromise = result.current.stopGenerating();
+    });
+    act(() => {
+      setSubmission?.({ ...runSubmission } as TSubmission);
+    });
+    await act(async () => {
+      resolveAbort?.({ success: true, aborted: CONVO, generationProtocolVersion: 2 });
+      await stopPromise;
+    });
+
+    expect(queryClient.getQueryData([QueryKeys.messages, CONVO])).toBe(messages);
   });
 });
