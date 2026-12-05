@@ -779,7 +779,8 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
     await expect(state).toBeVisible();
     if ((await state.textContent())?.trim() === 'Off.') {
       await navigate(page, '/mindstone/skills');
-      await expect(page.getByText('Installing a skill needs advanced settings')).toBeVisible();
+      // The notice's test id, not its wording (console #107 reworded it and broke this step).
+      await expect(page.getByTestId('ms-skills-need-advanced')).toBeVisible();
       await navigate(page, '/mindstone');
       await page.getByLabel('Confirmation').fill(TYPED_PHRASE);
       await page.getByRole('button', { name: 'Turn on' }).click();
