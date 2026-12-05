@@ -154,7 +154,7 @@ describe('changing one setup choice', () => {
     );
   });
 
-  it('says re-embedding needs a backfill when automatic recall is turned off', async () => {
+  it('says the same about re-embedding with automatic recall off: chats are embedded either way (MindStone-Agent #317)', async () => {
     mockPost.mockImplementation(async (url: string) => {
       if (url === `${BASE}/memory/check`) {
         return { ok: true, dimensions: 1024, index: { embedded: 7, otherModel: 5 } };
@@ -164,10 +164,11 @@ describe('changing one setup choice', () => {
     renderAt('change=memory&from=settings');
     await screen.findByRole('heading', { name: 'com_mindstone_onb_memory_title' });
     fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
     fireEvent.click(button('com_mindstone_onb_memory_test'));
-    expect(await screen.findByTestId('ms-onb-memory-reembed')).toHaveTextContent(
-      'com_mindstone_onb_memory_reembed_off 5',
-    );
+    const note = await screen.findByTestId('ms-onb-memory-reembed');
+    expect(note).toHaveTextContent('com_mindstone_onb_memory_reembed 5');
+    expect(note).not.toHaveTextContent('reembed_off');
   });
 
   it('a connector whose token is in the host environment keeps it when none is typed', async () => {

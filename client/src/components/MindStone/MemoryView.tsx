@@ -2,7 +2,8 @@
  * The Memory page (#53): how memory is set up (the embedding model and
  * automatic recall) and whether it's working (the memory store's status),
  * with a link to change the setup. Reads the same gateway status and config
- * as the settings page, through the admin proxy.
+ * as the settings page, through the admin proxy. Below them, learning from
+ * conversations: its switch and what the agent learned (MindStone-Agent #317).
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -11,6 +12,7 @@ import type { SystemStatusData } from './SystemStatus';
 import type { TranslationKeys } from '~/hooks';
 import type { StatusSteps } from './steps';
 import { MemoryStatus } from './SystemStatus';
+import MemoryLearning from './MemoryLearning';
 import { visibleText } from './visibleText';
 import { setupChoices } from './YourSetup';
 import { useLocalize } from '~/hooks';
@@ -156,6 +158,8 @@ export default function MindStoneMemoryView() {
                 <MemoryStatus memory={status.system?.memory} />
               </details>
             </section>
+
+            <MemoryLearning config={config} onConfigSaved={load} />
           </>
         )}
       </div>

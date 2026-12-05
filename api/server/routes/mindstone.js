@@ -25,6 +25,10 @@ const requireManage = requireCapability(SystemCapabilities.MANAGE_CONFIGS, { pla
 
 router.use(requireJwtAuth, requireCapability(SystemCapabilities.ACCESS_ADMIN));
 
+/** A learned memory's id, as the gateway checks it: e.g. 20261205T140233123Z-1a2b3c4d. */
+const LEARNED_ID = /^\d{8}T\d{9}Z-[0-9a-f]{8}$/;
+const LEARNED_UNDO_PATH = /^memory\/learned\/\d{8}T\d{9}Z-[0-9a-f]{8}\/undo$/;
+
 /** The gateway admin endpoints the Console may reach, and nothing else. */
 const ALLOWED = [
   { method: 'GET', path: /^status$/ },
@@ -73,6 +77,12 @@ const ALLOWED = [
   { method: 'POST', path: /^onboarding\/complete$/ },
   { method: 'POST', path: /^memory\/check$/ },
   { method: 'POST', path: /^memory\/pull$/ },
+  // What the agent learned from the owner's chats, and undoing one (MindStone-Agent #317). The id is
+  // the gateway's own learned-memory id, exactly: its UTC creation time to the millisecond and 8
+  // lowercase hex digits (mindstone-core memory/learning.ts LEARNED_MEMORY_ID).
+  { method: 'GET', path: /^memory\/learned$/ },
+  // Four segments as they arrived, so an encoded slash (`<id>%2Fundo`) can't make up the path.
+  { method: 'POST', path: LEARNED_UNDO_PATH, segments: 4 },
   { method: 'GET', path: /^personas$/ },
   // What the agent knows about the owner, its USER.md (MindStone-Agent #140).
   { method: 'GET', path: /^user$/ },
@@ -388,7 +398,13 @@ router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) =>
   res.set('Cache-Control', 'no-store');
   const segments = req.params.path;
   const path = Array.isArray(segments) ? segments.join('/') : (segments ?? '');
-  const allowed = ALLOWED.some((rule) => rule.method === req.method && rule.path.test(path));
+  const segmentCount = Array.isArray(segments) ? segments.length : path.split('/').length;
+  const allowed = ALLOWED.some(
+    (rule) =>
+      rule.method === req.method &&
+      rule.path.test(path) &&
+      (rule.segments === undefined || rule.segments === segmentCount),
+  );
   if (!allowed) {
     return res.status(404).json({ ok: false, error: 'unknown MindStone admin endpoint' });
   }
@@ -450,6 +466,27 @@ router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) =>
         .json({ ok: false, error: 'lines must be a whole number from 1 to 500' });
     }
     query = `?lines=${lines}`;
+  }
+  // The learned-memory list's paging: limit as digits (the gateway checks 1 to 100) and before as a
+  // learned-memory id, and only on that list.
+  if (path === 'memory/learned') {
+    const params = [];
+    const { limit, before } = req.query ?? {};
+    if (limit !== undefined) {
+      if (typeof limit !== 'string' || !/^[0-9]{1,3}$/.test(limit)) {
+        return res
+          .status(400)
+          .json({ ok: false, error: 'limit must be a whole number from 1 to 100' });
+      }
+      params.push(`limit=${limit}`);
+    }
+    if (before !== undefined) {
+      if (typeof before !== 'string' || !LEARNED_ID.test(before)) {
+        return res.status(400).json({ ok: false, error: 'before must be a learned memory id' });
+      }
+      params.push(`before=${before}`);
+    }
+    query = params.length > 0 ? `?${params.join('&')}` : '';
   }
   const longWait = LONG_WAIT.paths.has(path);
   // A browser that leaves a download stops it on the gateway, which frees its
@@ -519,6 +556,15 @@ router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) =>
       JSON.parse(text);
     } catch {
       isJson = false;
+    }
+    // One exception: undoing a learned memory answers 503 when nothing was undone (the memory index
+    // couldn't be updated, or the config couldn't be read), and the page shows why. Only a string
+    // error, bounded, goes on; anything else is the generic 502 below.
+    if (response.status === 503 && isJson && LEARNED_UNDO_PATH.test(path)) {
+      const error = JSON.parse(text)?.error;
+      if (typeof error === 'string' && error.length <= 300) {
+        return fail(503, { ok: false, error });
+      }
     }
     if (response.status >= 500 || !isJson) {
       logger.error(

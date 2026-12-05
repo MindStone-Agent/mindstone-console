@@ -106,6 +106,10 @@ const ENDPOINTS = [
   { method: 'post', path: 'onboarding/complete', write: true },
   { method: 'post', path: 'memory/check', write: true },
   { method: 'post', path: 'memory/pull', write: true },
+  // What the agent learned, and undoing one (MindStone-Agent #317): the gateway's own id shape.
+  { method: 'get', path: 'memory/learned', write: false },
+  { method: 'post', path: 'memory/learned/20261205T140233123Z-1a2b3c4d/undo', write: true },
+  { method: 'post', path: 'memory/learned/00000101T000000000Z-00000000/undo', write: true },
   { method: 'get', path: 'personas', write: false },
   // The persona builder (MindStone-Agent #125).
   { method: 'post', path: 'personas', write: true },
@@ -508,6 +512,41 @@ describe('MindStone admin proxy', () => {
       ['post', 'memory/pull/x'],
       ['post', 'x/memory/pull'],
       ['post', 'memory/models/pull'],
+      // Learned memories (#317): GET the list; POST undo on one learned-memory id, exactly.
+      ['post', 'memory/learned'],
+      ['delete', 'memory/learned'],
+      ['get', 'memory/learnedx'],
+      ['get', 'memory/learned/'],
+      ['get', 'memory/learned/20261205T140233123Z-1a2b3c4d'],
+      ['get', 'memory/learned/20261205T140233123Z-1a2b3c4d/undo'],
+      ['delete', 'memory/learned/20261205T140233123Z-1a2b3c4d'],
+      ['delete', 'memory/learned/20261205T140233123Z-1a2b3c4d/undo'],
+      ['patch', 'memory/learned/20261205T140233123Z-1a2b3c4d/undo'],
+      ['post', 'memory/learned/20261205T140233123Z-1a2b3c4d'],
+      ['post', 'memory/learned/20261205T140233123Z-1a2b3c4d/undox'],
+      ['post', 'memory/learned/20261205T140233123Z-1a2b3c4d/undo/x'],
+      ['post', 'memory/learned/20261205T140233123Z-1a2b3c4d/'],
+      ['post', 'x/memory/learned/20261205T140233123Z-1a2b3c4d/undo'],
+      ['post', 'memory/learned/../config/undo'],
+      ['post', 'memory/learned/..%2F..%2Fconfig/undo'],
+      ['post', 'memory/learned/%2E%2E/undo'],
+      ['post', 'memory/learned/20261205T140233123Z-1a2b3c4d%2F..%2F..%2Fv1/undo'],
+      ['post', 'memory/learned/20261205T140233123Z-1a2b3c4d%2Fundo'],
+      ['post', 'memory/learned/a%2F..%2F..%2Fconfig/undo'],
+      ['post', 'memory/learned/20261205T140233123Z-1a2b3c4d%00/undo'],
+      ['post', 'memory/learned/20261205T140233123Z-1a2b3c4d%0A/undo'],
+      ['post', 'memory/learned/2026/12/20261205T140233123Z-1a2b3c4d/undo'],
+      // Not the gateway's id shape: uppercase hex, a short or long part, no Z, a seconds-only time.
+      ['post', 'memory/learned/20261205T140233123Z-1A2B3C4D/undo'],
+      ['post', 'memory/learned/20261205T140233123Z-1a2b3c4/undo'],
+      ['post', 'memory/learned/20261205T140233123Z-1a2b3c4d5/undo'],
+      ['post', 'memory/learned/20261205T140233123-1a2b3c4d/undo'],
+      ['post', 'memory/learned/20261205T140233Z-1a2b3c4d/undo'],
+      ['post', 'memory/learned/2026125T140233123Z-1a2b3c4d/undo'],
+      ['post', 'memory/learned/20261205t140233123z-1a2b3c4d/undo'],
+      ['post', 'memory/learned/x20261205T140233123Z-1a2b3c4d/undo'],
+      ['post', 'memory/learned/20261205T140233123Z-1a2b3c4d.md/undo'],
+      ['post', 'memory/learned/.undone/undo'],
       // Personas (#105, #125): no delete, no path tricks, no other methods.
       ['get', 'personas/'],
       ['get', 'personasx'],
@@ -1235,6 +1274,107 @@ describe('MindStone admin proxy', () => {
       expect([bad, response.status]).toEqual([bad, 400]);
       expect(fetchMock).not.toHaveBeenCalled();
     }
+  });
+
+  it('forwards only a learned-memory paging, and only on the learned list (#317)', async () => {
+    const cases = [
+      ['memory/learned', 'http://gateway.test:19790/admin/memory/learned'],
+      ['memory/learned?limit=20', 'http://gateway.test:19790/admin/memory/learned?limit=20'],
+      [
+        'memory/learned?before=20261205T140233123Z-1a2b3c4d',
+        'http://gateway.test:19790/admin/memory/learned?before=20261205T140233123Z-1a2b3c4d',
+      ],
+      [
+        'memory/learned?limit=5&before=20261205T140233123Z-1a2b3c4d&x=1',
+        'http://gateway.test:19790/admin/memory/learned?limit=5&before=20261205T140233123Z-1a2b3c4d',
+      ],
+      ['memory/learned?x=1', 'http://gateway.test:19790/admin/memory/learned'],
+      ['status?before=20261205T140233123Z-1a2b3c4d', 'http://gateway.test:19790/admin/status'],
+      ['logs?limit=5', 'http://gateway.test:19790/admin/logs'],
+    ];
+    for (const [path, expected] of cases) {
+      fetchMock.mockClear();
+      await request(app).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
+      expect([path, fetchMock.mock.calls[0]?.[0]]).toEqual([path, expected]);
+    }
+    // The undo never carries the browser's query.
+    fetchMock.mockClear();
+    await request(app)
+      .post(
+        '/api/mindstone/admin/memory/learned/20261205T140233123Z-1a2b3c4d/undo?before=20261205T140233123Z-1a2b3c4d&limit=1',
+      )
+      .set('x-test-caller', 'manage')
+      .send({});
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      'http://gateway.test:19790/admin/memory/learned/20261205T140233123Z-1a2b3c4d/undo',
+    );
+    for (const bad of [
+      'limit=-1',
+      'limit=1.5',
+      'limit=abc',
+      'limit=1000',
+      'limit=',
+      'limit=5&limit=6',
+      'before=',
+      'before=..%2Fconfig',
+      'before=20261205T140233123Z-1A2B3C4D',
+      'before=20261205T140233123Z-1a2b3c4d%2F..',
+      'before=20261205T140233123Z-1a2b3c4d&before=20261205T140233123Z-1a2b3c4d',
+    ]) {
+      fetchMock.mockClear();
+      const response = await request(app)
+        .get(`/api/mindstone/admin/memory/learned?${bad}`)
+        .set('x-test-caller', 'manage');
+      expect([bad, response.status]).toEqual([bad, 400]);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("passes the gateway's 503 reason on for a learned-memory undo, and nowhere else (#317)", async () => {
+    const reason = "the memory index couldn't be updated; nothing was undone, try again";
+    fetchMock.mockImplementation(async () =>
+      gatewayAnswer(503, JSON.stringify({ ok: false, error: reason })),
+    );
+    const undo = await call('manage', {
+      method: 'post',
+      path: 'memory/learned/20261205T140233123Z-1a2b3c4d/undo',
+    });
+    expect(undo.status).toBe(503);
+    expect(undo.body).toEqual({ ok: false, error: reason });
+    // The same answer on any other route is still the generic 502.
+    for (const endpoint of [
+      { method: 'get', path: 'memory/learned' },
+      { method: 'patch', path: 'config/memory' },
+    ]) {
+      const response = await call('manage', endpoint);
+      expect([endpoint.path, response.status]).toEqual([endpoint.path, 502]);
+      expect(response.text).not.toContain('memory index');
+    }
+    // Only a bounded string reason goes on; anything else on the undo is the generic 502 too.
+    for (const body of [
+      JSON.stringify({ ok: false, error: 'x'.repeat(301) }),
+      JSON.stringify({ ok: false, error: { path: '/home/synthetic' } }),
+      JSON.stringify({ ok: false }),
+      '<html>proxy error at 10.0.0.9</html>',
+    ]) {
+      fetchMock.mockImplementation(async () => gatewayAnswer(503, body));
+      const response = await call('manage', {
+        method: 'post',
+        path: 'memory/learned/20261205T140233123Z-1a2b3c4d/undo',
+      });
+      expect(response.status).toBe(502);
+      expect(response.text).not.toMatch(/synthetic|10\.0\.0\.9|xxxx/);
+    }
+    // A 500 from the undo is never passed on, whatever it says.
+    fetchMock.mockImplementation(async () =>
+      gatewayAnswer(500, JSON.stringify({ ok: false, error: 'ENOENT /home/synthetic' })),
+    );
+    const crashed = await call('manage', {
+      method: 'post',
+      path: 'memory/learned/20261205T140233123Z-1a2b3c4d/undo',
+    });
+    expect(crashed.status).toBe(502);
+    expect(crashed.text).not.toContain('synthetic');
   });
 
   it("waits past the gateway's own limits on the embed check and the model download, 15 s elsewhere", async () => {

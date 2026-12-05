@@ -5,13 +5,21 @@
  * Every save is a patch of one config section through the admin proxy
  * (PATCH config/<section>, with the etag read with the config), so the
  * gateway applies its own checks. The session reload size is the one setting
- * here that needs advanced settings, so it sits under Advanced with the
- * unlock banner.
+ * here that always needs advanced settings, so it sits under Advanced with the
+ * unlock banner. The background models (MindStone-Agent #317) need them to be
+ * set or changed, not cleared: a refused save asks inline and saves again.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
-import type { LengthMode, LengthSettings, ModelConfig, ModelsList } from './modelSettings';
+import type {
+  LengthMode,
+  ModelsList,
+  ModelConfig,
+  BackgroundKey,
+  LengthSettings,
+  BackgroundModels,
+} from './modelSettings';
 import type { TranslationKeys } from '~/hooks';
 import {
   agentIds,
@@ -23,7 +31,14 @@ import {
   lengthProblem,
   PERCENT_RANGE,
   readResumeCap,
+  readBackground,
+  BACKGROUND_KEYS,
+  backgroundPatch,
+  BACKGROUND_MODEL_MAX,
+  backgroundModelProblem,
 } from './modelSettings';
+import AdvancedRetry, { refusalReason, unlocksWithAdvanced } from './AdvancedRetry';
+import { CONFIRMATION } from './confirmation';
 import { visibleText } from './visibleText';
 import UnlockBanner from './UnlockBanner';
 import { useLocalize } from '~/hooks';
@@ -34,8 +49,27 @@ const field = 'w-full rounded border border-border-medium bg-surface-secondary p
 const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50';
 
 type Result = { ok: boolean; text: string };
-type SectionKey = 'default' | 'agents' | 'vision' | 'length' | 'resume';
-const SECTIONS: SectionKey[] = ['default', 'agents', 'vision', 'length', 'resume'];
+type SectionKey = 'default' | 'agents' | 'vision' | 'background' | 'length' | 'resume';
+const SECTIONS: SectionKey[] = ['default', 'agents', 'vision', 'background', 'length', 'resume'];
+/**
+ * The sections whose 403 asks for advanced settings inline instead of pointing at the banner, and
+ * the config paths a refusal must name for the prompt to help. The retry rebuilds its patch from
+ * the fields as they are then, so an edit made while the prompt is open is what gets saved.
+ */
+const ASK_INLINE: Partial<Record<SectionKey, string[]>> = {
+  background: ['routing.backgroundDecisionModel', 'routing.backgroundWriterModel'],
+};
+const BACKGROUND_LABELS: Record<BackgroundKey, { label: TranslationKeys; hint: TranslationKeys }> =
+  {
+    backgroundDecisionModel: {
+      label: 'com_mindstone_models_bg_decision',
+      hint: 'com_mindstone_models_bg_decision_hint',
+    },
+    backgroundWriterModel: {
+      label: 'com_mindstone_models_bg_writer',
+      hint: 'com_mindstone_models_bg_writer_hint',
+    },
+  };
 type Refusal = {
   response?: {
     status?: number;
@@ -47,6 +81,8 @@ type Refusal = {
 const PATH_LABELS: Record<string, TranslationKeys> = {
   'routing.defaultModel': 'com_mindstone_models_default',
   'routing.visionModel': 'com_mindstone_models_vision',
+  'routing.backgroundDecisionModel': 'com_mindstone_models_bg_decision',
+  'routing.backgroundWriterModel': 'com_mindstone_models_bg_writer',
   'contextManagement.mode': 'com_mindstone_models_length_mode',
   'contextManagement.ceilingPercent': 'com_mindstone_models_window_start',
   'contextManagement.floorPercent': 'com_mindstone_models_window_target',
@@ -196,10 +232,13 @@ export default function MindStoneModelsView() {
   const [loadError, setLoadError] = useState<TranslationKeys | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [results, setResults] = useState<Partial<Record<SectionKey, Result | null>>>({});
+  /** The section whose save was refused for want of advanced settings, asking inline. */
+  const [askAdvanced, setAskAdvanced] = useState<SectionKey | null>(null);
 
   const [defaultModel, setDefaultModel] = useState('');
   const [agentChoices, setAgentChoices] = useState<Record<string, string>>({});
   const [visionModel, setVisionModel] = useState('');
+  const [background, setBackground] = useState<BackgroundModels>(readBackground(null));
   const [length, setLength] = useState<LengthSettings>(readLength(null));
   const [resumeCap, setResumeCap] = useState(readResumeCap(null));
 
@@ -207,6 +246,7 @@ export default function MindStoneModelsView() {
   const resetSection = useCallback((section: SectionKey, next: ModelConfig) => {
     if (section === 'default') setDefaultModel(next.routing?.defaultModel ?? '');
     if (section === 'vision') setVisionModel(next.routing?.visionModel ?? '');
+    if (section === 'background') setBackground(readBackground(next));
     if (section === 'agents') {
       setAgentChoices(
         Object.fromEntries(agentIds(next).map((id) => [id, next.agents?.[id]?.defaultModel ?? ''])),
@@ -261,6 +301,7 @@ export default function MindStoneModelsView() {
   const save = async (key: SectionKey, section: string, patch: Record<string, unknown>) => {
     setBusy(key);
     setResults((previous) => ({ ...previous, [key]: null }));
+    setAskAdvanced(null);
     try {
       const query = etag ? `?ifMatch=${encodeURIComponent(etag)}` : '';
       const answer = (await request.patch(`${BASE}/config/${section}${query}`, patch)) as {
@@ -287,6 +328,16 @@ export default function MindStoneModelsView() {
       let text = localize('com_mindstone_models_not_saved');
       if (response?.status === 412) {
         text = localize('com_mindstone_stale_save');
+      } else if (response?.status === 403 && ASK_INLINE[key]) {
+        const reason = refusalReason(error);
+        if (unlocksWithAdvanced(error, ASK_INLINE[key] ?? [])) {
+          // Asked for inline, below the save; the gateway's own reason is shown with it.
+          setAskAdvanced(key);
+        } else {
+          // A refusal the prompt can't help with (the Console's own, say): shown as it came.
+          text = localize('com_mindstone_not_changed');
+        }
+        if (reason !== undefined) text = `${text} ${visibleText(reason)}`;
       } else if (response?.status === 403) {
         text = localize('com_mindstone_models_needs_unlock');
       } else if (typeof response?.data?.error === 'string') {
@@ -309,6 +360,11 @@ export default function MindStoneModelsView() {
     JSON.stringify(length) !== JSON.stringify(readLength(config)) &&
     Object.keys(pendingLength).length > 0;
   const pendingAgents = agentsPatch(config, agentChoices);
+  const pendingBackground = backgroundPatch(config, background);
+  const backgroundProblems = BACKGROUND_KEYS.map((key) => backgroundModelProblem(background[key]));
+  const backgroundBlocked =
+    backgroundProblems.some((item) => item !== undefined) ||
+    Object.keys(pendingBackground).length === 0;
 
   return (
     <div className="h-full overflow-y-auto p-6 text-text-primary">
@@ -473,6 +529,88 @@ export default function MindStoneModelsView() {
                 {localize('com_mindstone_models_save')}
               </button>
               <SaveLine result={results.vision ?? null} testId="ms-models-vision-result" />
+            </section>
+
+            <section className={card} aria-labelledby="ms-models-background">
+              <h2 id="ms-models-background" className="mb-1 text-lg font-medium">
+                {localize('com_mindstone_models_bg')}
+              </h2>
+              <p className="mb-2 text-sm text-text-secondary">
+                {localize('com_mindstone_models_bg_hint')}
+              </p>
+              <datalist id="ms-models-bg-options">
+                {usable.map((id) => (
+                  <option key={id} value={id} />
+                ))}
+              </datalist>
+              <div className="flex flex-col gap-3">
+                {BACKGROUND_KEYS.map((name, index) => {
+                  const fieldProblem = backgroundProblems[index];
+                  const problemId = `ms-models-${name}-problem`;
+                  return (
+                    <label key={name} className="flex flex-col gap-1 text-sm">
+                      <span>{localize(BACKGROUND_LABELS[name].label)}</span>
+                      <input
+                        type="text"
+                        className={field}
+                        list="ms-models-bg-options"
+                        data-testid={`ms-models-${name}`}
+                        value={background[name]}
+                        maxLength={BACKGROUND_MODEL_MAX + 50}
+                        placeholder={localize('com_mindstone_models_bg_placeholder')}
+                        aria-invalid={fieldProblem !== undefined}
+                        aria-describedby={fieldProblem ? problemId : undefined}
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        spellCheck={false}
+                        onChange={(event) =>
+                          setBackground((previous) => ({
+                            ...previous,
+                            [name]: event.target.value.replace(/[\r\n]/g, ''),
+                          }))
+                        }
+                      />
+                      <span className="text-text-secondary">
+                        {localize(BACKGROUND_LABELS[name].hint)}
+                      </span>
+                      {fieldProblem && (
+                        <span id={problemId} className="text-status-error" data-testid={problemId}>
+                          {localize(
+                            fieldProblem === 'too_long'
+                              ? 'com_mindstone_models_bg_too_long'
+                              : 'com_mindstone_models_bg_shape',
+                            { 0: String(BACKGROUND_MODEL_MAX) },
+                          )}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                className={`${primary} mt-3`}
+                data-testid="ms-models-background-save"
+                disabled={busy !== null || backgroundBlocked}
+                onClick={() => void save('background', 'routing', pendingBackground)}
+              >
+                {localize('com_mindstone_models_save')}
+              </button>
+              <SaveLine result={results.background ?? null} testId="ms-models-background-result" />
+              {askAdvanced === 'background' && (
+                <AdvancedRetry
+                  testId="ms-models-background-advanced"
+                  text={localize('com_mindstone_models_bg_needs_advanced', { 0: CONFIRMATION })}
+                  buttonLabel={localize('com_mindstone_turn_on_and_save')}
+                  disabled={busy !== null || backgroundBlocked}
+                  onGranted={async () => {
+                    await readPermissions().catch(() => undefined);
+                    // The fields as they are now, not as they were when the save was refused.
+                    await save('background', 'routing', backgroundPatch(config, background));
+                  }}
+                  onCancel={() => setAskAdvanced(null)}
+                />
+              )}
             </section>
 
             <section className={card} aria-labelledby="ms-models-length">

@@ -1334,15 +1334,12 @@ export default function MindStoneOnboardingView() {
                 </span>
               )}
             </div>
-            {/* Re-embedding happens after a chat only while automatic recall is on (#140 review). */}
+            {/* Re-embedding follows each chat whether automatic recall is on or off (MindStone-Agent #317). */}
             {!pulling && currentCheck?.ok && currentCheck.reembed !== undefined && (
               <p className="mb-3 text-sm text-text-secondary" data-testid="ms-onb-memory-reembed">
-                {localize(
-                  autoRecall
-                    ? 'com_mindstone_onb_memory_reembed'
-                    : 'com_mindstone_onb_memory_reembed_off',
-                  { 0: String(currentCheck.reembed) },
-                )}
+                {localize('com_mindstone_onb_memory_reembed', {
+                  0: String(currentCheck.reembed),
+                })}
               </p>
             )}
             {!pulling && currentCheck?.ok && currentCheck.skipped !== undefined && (
