@@ -5,16 +5,22 @@ import { Constants, QueryKeys, isAssistantsEndpoint } from 'librechat-data-provi
 import { useRecoilState, useRecoilValue, useSetRecoilState, useRecoilCallback } from 'recoil';
 import type { TMessage } from 'librechat-data-provider';
 import {
+  useAbortCleanup,
+  isSavedAbortTurn,
+  applySavedAbortTurn,
+  dropEarlyAbortedTurn,
+  markStoppedBeforeReply,
+} from './abort';
+import {
   useGetStartupConfig,
   useAbortStreamMutation,
   supportsGenerationProtocolV2,
 } from '~/data-provider';
 import { useLatestMessage, useLatestMessageId } from '~/hooks/Messages/useLatestMessage';
 import { siblingIdxFamily, siblingKey } from '~/components/Chat/Messages/Thread/state';
-import { useAbortCleanup, markStoppedBeforeReply } from './abort';
 import useChatFunctions from '~/hooks/Chat/useChatFunctions';
+import { resolveAbortSteerTarget, setDraft } from '~/utils';
 import useSteerConvert from '~/hooks/Chat/useSteerConvert';
-import { resolveAbortSteerTarget } from '~/utils';
 import useNewConvo from '~/hooks/useNewConvo';
 import { getMessageCacheIds } from './cache';
 import store from '~/store';
@@ -48,6 +54,18 @@ export default function useChatHelpers(index = 0, paramId?: string) {
         }
       },
     [index],
+  );
+
+  /** An early abort puts the stopped message back in the composer; re-queue its
+   *  quoted excerpts with it, as the abort FINAL's handler does. */
+  const restorePendingQuotes = useRecoilCallback(
+    ({ set }) =>
+      (convoId: string, quotes?: string[]) => {
+        if (Array.isArray(quotes) && quotes.length > 0) {
+          set(store.pendingQuotesByConvoId(convoId), quotes);
+        }
+      },
+    [],
   );
 
   /**
@@ -288,17 +306,41 @@ export default function useChatHelpers(index = 0, paramId?: string) {
             generationProtocolVersion: canUseV2AbortResponse ? 2 : 1,
           });
         }
-        signalInterruptDrain(chipConvoId, activeGenerationCreatedAt, conversationId);
         // Clearing submissions below can close the SSE before the abort FINAL
-        // is handled; label a placeholder that never got a token (#93).
+        // is handled. Do its work here, before the drain signal: move the run's
+        // rows onto the ids the server saved (a follow-up or interrupt-and-send
+        // refuses the preliminary reply as a parent, #100), and label a reply that
+        // never got a token (#93).
         const currentSubmission = captureSubmission();
         if (currentSubmission == null || currentSubmission === submissionAtAbort) {
           const currentMessages = getMessages();
-          const stoppedMessages = markStoppedBeforeReply(currentMessages, submissionAtAbort);
+          /** Early abort: nothing was saved, so drop the unsaved turn the way
+           * the FINAL's handler does. A first turn (no conversation exists yet)
+           * stays with that handler, which also leaves the conversation. */
+          const earlyAbortExisting =
+            response?.earlyAbort === true &&
+            submissionAtAbort != null &&
+            submissionAtAbort.userMessage?.parentMessageId !== Constants.NO_PARENT;
+          let stoppedMessages: TMessage[] | undefined;
+          if (earlyAbortExisting) {
+            stoppedMessages = dropEarlyAbortedTurn(currentMessages, submissionAtAbort);
+            const { text, quotes } = submissionAtAbort.userMessage;
+            setDraft({ id: conversationId, value: text });
+            restorePendingQuotes(conversationId, quotes);
+          } else {
+            const savedTurn = isSavedAbortTurn(response?.savedTurn)
+              ? response.savedTurn
+              : undefined;
+            stoppedMessages = markStoppedBeforeReply(
+              applySavedAbortTurn(currentMessages, submissionAtAbort, savedTurn),
+              submissionAtAbort,
+            );
+          }
           if (stoppedMessages != null && stoppedMessages !== currentMessages) {
             setMessages(stoppedMessages);
           }
         }
+        signalInterruptDrain(chipConvoId, activeGenerationCreatedAt, conversationId);
         // The SSE will receive a `done` event with `aborted: true` and clean up
         // We still clear submissions as a fallback
         clearSubmissionsUnlessReplaced(submissionAtAbort);
@@ -358,6 +400,7 @@ export default function useChatHelpers(index = 0, paramId?: string) {
     clearInterruptDrain,
     getMessages,
     setMessages,
+    restorePendingQuotes,
   ]);
 
   const handleStopGenerating = useCallback(

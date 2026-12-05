@@ -360,6 +360,291 @@ describe('Agent Abort Endpoint', () => {
       });
     });
 
+    describe('Saved turn on the abort response (#100)', () => {
+      it('names the saved rows (ids and timestamps only) so the page can reparent a follow-up', async () => {
+        const jobStreamId = 'test-stream-123';
+        const userMessageId = 'user-msg-123';
+        const savedResponseId = 'response-uuid-456';
+        const createdAt = new Date('2026-12-05T10:01:00.000Z');
+        const updatedAt = new Date('2026-12-05T10:01:01.000Z');
+
+        mockGenerationJobManager.getJob.mockResolvedValue({
+          metadata: { userId: 'test-user-123', generationProtocolVersion: 2 },
+        });
+        const abortResult = {
+          success: true,
+          jobData: {
+            createdEventEmitted: true,
+            userMessage: {
+              messageId: userMessageId,
+              parentMessageId: 'older-response',
+              conversationId: jobStreamId,
+              text: 'Stop before the first model token.',
+            },
+            responseMessageId: savedResponseId,
+            conversationId: jobStreamId,
+            endpoint: 'agents',
+          },
+          content: [],
+          text: '',
+        };
+        mockGenerationJobManager.abortJob.mockImplementation(async (_streamId, options) => {
+          await options.beforePublish(abortResult);
+          return abortResult;
+        });
+        mockSaveMessage.mockImplementation(async (_context, message) => ({
+          ...message,
+          _id: `db:${message.messageId}`,
+          createdAt,
+          updatedAt,
+        }));
+
+        const response = await request(app)
+          .post('/api/agents/chat/abort')
+          .set('X-LibreChat-Generation-Protocol', '2')
+          .send({ conversationId: jobStreamId, generationProtocolVersion: 2 });
+
+        expect(response.status).toBe(200);
+        expect(response.body).toEqual({
+          success: true,
+          aborted: jobStreamId,
+          generationProtocolVersion: 2,
+          savedTurn: {
+            requestMessage: {
+              messageId: userMessageId,
+              parentMessageId: 'older-response',
+              createdAt: createdAt.toISOString(),
+              updatedAt: updatedAt.toISOString(),
+            },
+            responseMessage: {
+              messageId: savedResponseId,
+              parentMessageId: userMessageId,
+              createdAt: createdAt.toISOString(),
+              updatedAt: updatedAt.toISOString(),
+            },
+          },
+        });
+      });
+
+      it('names no saved turn when the reply row was not written', async () => {
+        const jobStreamId = 'test-stream-123';
+        mockGenerationJobManager.getJob.mockResolvedValue({
+          metadata: { userId: 'test-user-123', generationProtocolVersion: 2 },
+        });
+        const abortResult = {
+          success: true,
+          jobData: {
+            createdEventEmitted: true,
+            userMessage: { messageId: 'user-msg-123', conversationId: jobStreamId },
+            responseMessageId: 'response-uuid-456',
+            conversationId: jobStreamId,
+          },
+          content: [],
+          text: '',
+        };
+        mockGenerationJobManager.abortJob.mockImplementation(async (_streamId, options) => {
+          try {
+            await options.beforePublish(abortResult);
+          } catch {
+            return { ...abortResult, persistenceFailed: true };
+          }
+          return abortResult;
+        });
+        mockSaveMessage.mockImplementation(async (_context, message) =>
+          message.isCreatedByUser ? { ...message, createdAt: new Date() } : null,
+        );
+
+        const response = await request(app)
+          .post('/api/agents/chat/abort')
+          .set('X-LibreChat-Generation-Protocol', '2')
+          .send({ conversationId: jobStreamId, generationProtocolVersion: 2 });
+
+        expect(response.status).toBe(200);
+        expect(response.body.persistenceFailed).toBe(true);
+        expect(response.body).not.toHaveProperty('savedTurn');
+      });
+
+      /** The abort FINAL `abortJob` publishes after `beforePublish`, shaped as
+       * GenerationJobManager builds it: no timestamps on either message. */
+      const buildAbortFinal = (jobStreamId, userMessageId, responseMessageId) => ({
+        final: true,
+        aborted: true,
+        conversation: { conversationId: jobStreamId },
+        requestMessage: {
+          messageId: userMessageId,
+          parentMessageId: 'older-response',
+          conversationId: jobStreamId,
+          text: 'Stop before the first model token.',
+          isCreatedByUser: true,
+        },
+        responseMessage: {
+          messageId: responseMessageId,
+          parentMessageId: userMessageId,
+          conversationId: jobStreamId,
+          content: [],
+          unfinished: true,
+          error: false,
+          isCreatedByUser: false,
+        },
+      });
+
+      const runAbortWithFinal = async ({ saveMessage, persistenceFails = false }) => {
+        const jobStreamId = 'test-stream-123';
+        const userMessageId = 'user-msg-123';
+        const responseMessageId = 'response-uuid-456';
+        const finalEvent = buildAbortFinal(jobStreamId, userMessageId, responseMessageId);
+        let published;
+        mockGenerationJobManager.getJob.mockResolvedValue({
+          metadata: { userId: 'test-user-123', generationProtocolVersion: 2 },
+        });
+        const abortResult = {
+          success: true,
+          jobData: {
+            createdEventEmitted: true,
+            userMessage: {
+              messageId: userMessageId,
+              parentMessageId: 'older-response',
+              conversationId: jobStreamId,
+              text: 'Stop before the first model token.',
+            },
+            responseMessageId,
+            conversationId: jobStreamId,
+            endpoint: 'agents',
+          },
+          content: [],
+          text: '',
+          finalEvent,
+        };
+        mockGenerationJobManager.abortJob.mockImplementation(async (_streamId, options) => {
+          try {
+            await options.beforePublish(abortResult);
+          } catch {
+            // The manager publishes a reconciliation frame instead of this FINAL.
+            return { ...abortResult, persistenceFailed: true };
+          }
+          // What `publishTerminalClaim` would send to the page.
+          published = JSON.parse(JSON.stringify(abortResult.finalEvent));
+          return abortResult;
+        });
+        mockSaveMessage.mockImplementation(saveMessage);
+
+        const response = await request(app)
+          .post('/api/agents/chat/abort')
+          .set('X-LibreChat-Generation-Protocol', '2')
+          .send({ conversationId: jobStreamId, generationProtocolVersion: 2 });
+        expect(response.status).toBe(200);
+        expect(response.body.persistenceFailed === true).toBe(persistenceFails);
+        return { finalEvent, published, userMessageId, responseMessageId };
+      };
+
+      it('stamps the saved ids and timestamps onto the published abort FINAL', async () => {
+        const createdAt = new Date('2026-12-05T10:01:00.000Z');
+        const updatedAt = new Date('2026-12-05T10:01:01.000Z');
+        const { published, userMessageId, responseMessageId } = await runAbortWithFinal({
+          saveMessage: async (_context, message) => ({
+            ...message,
+            _id: `db:${message.messageId}`,
+            createdAt,
+            updatedAt,
+          }),
+        });
+
+        /** A FINAL that reaches the page before the abort response must clear
+         * the client's preliminary-parent check by itself (#100). */
+        expect(published.requestMessage).toMatchObject({
+          messageId: userMessageId,
+          parentMessageId: 'older-response',
+          text: 'Stop before the first model token.',
+          createdAt: createdAt.toISOString(),
+          updatedAt: updatedAt.toISOString(),
+        });
+        expect(published.responseMessage).toMatchObject({
+          messageId: responseMessageId,
+          parentMessageId: userMessageId,
+          unfinished: true,
+          content: [],
+          createdAt: createdAt.toISOString(),
+          updatedAt: updatedAt.toISOString(),
+        });
+        expect(published.responseMessage).not.toHaveProperty('_id');
+        expect(published.responseMessage).not.toHaveProperty('user');
+      });
+
+      it('says earlyAbort on the response when Stop landed before the run was created (#100)', async () => {
+        const jobStreamId = 'test-stream-123';
+        mockGenerationJobManager.getJob.mockResolvedValue({
+          metadata: { userId: 'test-user-123', generationProtocolVersion: 2 },
+        });
+        const abortResult = {
+          success: true,
+          jobData: { conversationId: jobStreamId },
+          content: [],
+          text: '',
+          finalEvent: { final: true, aborted: true, earlyAbort: true, conversation: null },
+        };
+        mockGenerationJobManager.abortJob.mockImplementation(async (_streamId, options) => {
+          await options.beforePublish(abortResult);
+          return abortResult;
+        });
+
+        const response = await request(app)
+          .post('/api/agents/chat/abort')
+          .set('X-LibreChat-Generation-Protocol', '2')
+          .send({ conversationId: jobStreamId, generationProtocolVersion: 2 });
+
+        expect(response.status).toBe(200);
+        expect(mockSaveMessage).not.toHaveBeenCalled();
+        expect(response.body).toEqual({
+          success: true,
+          aborted: jobStreamId,
+          generationProtocolVersion: 2,
+          earlyAbort: true,
+        });
+      });
+
+      it('does not say earlyAbort for a normal abort or a failed persistence', async () => {
+        const jobStreamId = 'test-stream-123';
+        mockGenerationJobManager.getJob.mockResolvedValue({
+          metadata: { userId: 'test-user-123', generationProtocolVersion: 2 },
+        });
+        mockGenerationJobManager.abortJob.mockResolvedValueOnce({
+          success: true,
+          jobData: { conversationId: jobStreamId },
+          finalEvent: { final: true, aborted: true, earlyAbort: false },
+        });
+        const normal = await request(app)
+          .post('/api/agents/chat/abort')
+          .set('X-LibreChat-Generation-Protocol', '2')
+          .send({ conversationId: jobStreamId, generationProtocolVersion: 2 });
+        expect(normal.body).not.toHaveProperty('earlyAbort');
+
+        mockGenerationJobManager.abortJob.mockResolvedValueOnce({
+          success: true,
+          jobData: { conversationId: jobStreamId },
+          persistenceFailed: true,
+          finalEvent: { final: true, aborted: true, earlyAbort: true },
+        });
+        const failed = await request(app)
+          .post('/api/agents/chat/abort')
+          .set('X-LibreChat-Generation-Protocol', '2')
+          .send({ conversationId: jobStreamId, generationProtocolVersion: 2 });
+        expect(failed.body.persistenceFailed).toBe(true);
+        expect(failed.body).not.toHaveProperty('earlyAbort');
+      });
+
+      it('leaves the abort FINAL as built when the reply row was not written', async () => {
+        const { finalEvent, userMessageId, responseMessageId } = await runAbortWithFinal({
+          saveMessage: async (_context, message) =>
+            message.isCreatedByUser ? { ...message, createdAt: new Date() } : null,
+          persistenceFails: true,
+        });
+
+        expect(finalEvent).toEqual(
+          buildAbortFinal('test-stream-123', userMessageId, responseMessageId),
+        );
+      });
+    });
+
     describe('Partial Response Saving', () => {
       it('should save partial response when both userMessage and responseMessageId exist', async () => {
         const jobStreamId = 'test-stream-123';

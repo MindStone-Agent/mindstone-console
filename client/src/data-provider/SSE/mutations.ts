@@ -28,6 +28,23 @@ export interface AbortStreamResponse {
   persistenceFailed?: boolean;
   /** Steers that never reached an injection boundary; restored as queued chips. */
   pendingSteers?: TPendingSteer[];
+  /** The stopped turn's rows as saved before the abort FINAL was published.
+   * The client can close the SSE before that frame lands, so this is how the
+   * page learns the saved ids (#100). */
+  savedTurn?: {
+    requestMessage: AbortSavedRow;
+    responseMessage: AbortSavedRow;
+  };
+  /** Stopped before the run's `created` event: the server saved neither the
+   * user message nor a reply (the abort FINAL's `earlyAbort`). */
+  earlyAbort?: boolean;
+}
+
+export interface AbortSavedRow {
+  messageId: string;
+  parentMessageId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 /**
