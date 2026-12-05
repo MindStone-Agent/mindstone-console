@@ -172,10 +172,6 @@ Sign in as the admin for these: the agent uses documents, tools and delegation o
 - **Use the sandbox and approve a domain.** The sandbox gives the agent a shell in a separate container. It ships in the Docker stack (path A) and is off until an admin turns it on in MindStone settings, which needs advanced settings. With no approved domains it reaches nothing outside the stack. When the agent asks to reach a domain, the request appears on the Approvals page. See [SANDBOX.md](https://github.com/MindStone-Agent/MindStone-Agent/blob/main/docs/operations/SANDBOX.md).
 - **Delegate to another agent.** The agent can hand a task to another configured agent. A fresh install has only one agent, so there is no delegate tool until you add a second agent or set `routing.delegation.agents` in the gateway config. See [DELEGATION.md](https://github.com/MindStone-Agent/MindStone-Agent/blob/main/docs/operations/DELEGATION.md).
 
-## Known issues
-
-- Interrupt-and-send on a chat's first message while the model is still starting may leave the message queued. If Send now isn't available, reload the page and send it again.
-
 ## Built on LibreChat
 
 MindStone Console is a fork of [LibreChat](https://github.com/danny-avila/LibreChat) (MIT), kept close to upstream so upstream fixes can be merged in. The chat experience comes from LibreChat:
