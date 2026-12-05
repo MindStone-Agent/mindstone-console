@@ -7,6 +7,13 @@ import useChatHelpers from '../useChatHelpers';
 
 let mockStartupConfig: Partial<TStartupConfig> | undefined;
 
+/** stopGenerating moves a saved first turn off /c/new (#100); these harnesses
+ *  render without a router. */
+jest.mock('react-router-dom', () => ({
+  ...jest.requireActual('react-router-dom'),
+  useNavigate: () => jest.fn(),
+}));
+
 jest.mock('~/data-provider', () => ({
   useGetStartupConfig: () => ({ data: mockStartupConfig }),
   useAbortStreamMutation: () => ({ mutateAsync: jest.fn() }),

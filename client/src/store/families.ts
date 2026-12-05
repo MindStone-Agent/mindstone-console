@@ -347,6 +347,17 @@ const pendingComposerTextByConvoId = atomFamily<string | undefined, string>({
 });
 
 /**
+ * The text of a message stopped before the server saved anything (an early
+ * abort, #100). The page drops that turn, so the composer gets the text back;
+ * `useStoppedTextRestore` puts it there only while the composer is empty, so
+ * nothing the user has typed since is overwritten, and drains it either way.
+ */
+const stoppedComposerTextByConvoId = atomFamily<string | undefined, string>({
+  key: 'stoppedComposerTextByConvoId',
+  default: undefined,
+});
+
+/**
  * A steer message submitted mid-run. Server truth: `sending` covers the POST
  * in flight, `pending` means the server queued it (awaiting its injection
  * boundary — the next tool batch, or the next safe token boundary when
@@ -515,6 +526,10 @@ export type RunEnd = {
   /** Armed "Interrupt & send" flag traveling with a PARKED signal, so
    *  another run on the same pane can neither consume nor clear it. */
   interruptArmed?: boolean;
+  /** The aborted run left nothing on the server (an early-aborted first
+   *  turn), so the drained successor starts a new conversation and must not
+   *  name this run as its predecessor (#100). */
+  noPredecessor?: boolean;
 };
 
 /** A pane can receive A's terminal frame after the user has navigated to and
@@ -817,6 +832,7 @@ export default {
   useClearSubmissionState,
   showPromptsPopoverFamily,
   pendingComposerTextByConvoId,
+  stoppedComposerTextByConvoId,
   pendingManualSkillsByConvoId,
   pendingQuotesByConvoId,
   pendingSteersByConvoId,

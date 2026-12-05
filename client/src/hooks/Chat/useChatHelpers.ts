@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useSetAtom } from 'jotai';
+import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Constants, QueryKeys, isAssistantsEndpoint } from 'librechat-data-provider';
 import { useRecoilState, useRecoilValue, useSetRecoilState, useRecoilCallback } from 'recoil';
@@ -12,15 +13,22 @@ import {
   markStoppedBeforeReply,
 } from './abort';
 import {
+  getRouterBasePath,
+  resolveAbortSteerTarget,
+  removeConvoFromAllQueries,
+  getRouterRelativePathname,
+} from '~/utils';
+import {
   useGetStartupConfig,
   useAbortStreamMutation,
   supportsGenerationProtocolV2,
 } from '~/data-provider';
 import { useLatestMessage, useLatestMessageId } from '~/hooks/Messages/useLatestMessage';
 import { siblingIdxFamily, siblingKey } from '~/components/Chat/Messages/Thread/state';
+import { startedAsNewConversation } from '~/hooks/SSE/useEventHandlers';
 import useChatFunctions from '~/hooks/Chat/useChatFunctions';
-import { resolveAbortSteerTarget, setDraft } from '~/utils';
 import useSteerConvert from '~/hooks/Chat/useSteerConvert';
+import useRestoreStoppedComposer from './stoppedComposer';
 import useNewConvo from '~/hooks/useNewConvo';
 import { getMessageCacheIds } from './cache';
 import store from '~/store';
@@ -32,6 +40,7 @@ export default function useChatHelpers(index = 0, paramId?: string) {
   const [filesLoading, setFilesLoading] = useState(false);
 
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   /** `mutateAsync` is bound once per observer; the mutation result object is
    * fresh every render and would defeat the context value memo below. */
   const { mutateAsync: abortStream } = useAbortStreamMutation();
@@ -56,17 +65,7 @@ export default function useChatHelpers(index = 0, paramId?: string) {
     [index],
   );
 
-  /** An early abort puts the stopped message back in the composer; re-queue its
-   *  quoted excerpts with it, as the abort FINAL's handler does. */
-  const restorePendingQuotes = useRecoilCallback(
-    ({ set }) =>
-      (convoId: string, quotes?: string[]) => {
-        if (Array.isArray(quotes) && quotes.length > 0) {
-          set(store.pendingQuotesByConvoId(convoId), quotes);
-        }
-      },
-    [],
-  );
+  const { isInterruptArmed, restoreStoppedComposer } = useRestoreStoppedComposer(index);
 
   /**
    * Interrupt & send fallback: clearing submissions below can tear down the
@@ -79,7 +78,12 @@ export default function useChatHelpers(index = 0, paramId?: string) {
    */
   const signalInterruptDrain = useRecoilCallback(
     ({ snapshot, set }) =>
-      (convoId: string, generationCreatedAt: number, armedConversationId = convoId) => {
+      (
+        convoId: string,
+        generationCreatedAt: number,
+        armedConversationId = convoId,
+        options?: { noPredecessor?: boolean },
+      ) => {
         const armed = snapshot.getLoadable(store.drainAfterAbortByIndex(index)).getValue();
         const runEnd = snapshot.getLoadable(store.runEndByIndex(index)).getValue();
         const matchesArm =
@@ -96,6 +100,7 @@ export default function useChatHelpers(index = 0, paramId?: string) {
           outcome: 'aborted',
           endedAt: Date.now(),
           generationCreatedAt,
+          ...(options?.noPredecessor === true && { noPredecessor: true }),
         });
       },
     [index],
@@ -243,6 +248,9 @@ export default function useChatHelpers(index = 0, paramId?: string) {
       // start the NEXT submission) while the abort response is in flight —
       // the fallback clear below must not tear down that new run.
       const submissionAtAbort = captureSubmission();
+      /** Whether this Stop is an interrupt-and-send, read now: the drain can
+       * consume the arm (off the abort FINAL) before the response returns. */
+      const interruptArmedAtStop = isInterruptArmed(conversationId, activeGenerationCreatedAt);
       try {
         console.log('[useChatHelpers] Calling abort mutation for:', conversationId);
         const response = await abortStream({
@@ -312,21 +320,43 @@ export default function useChatHelpers(index = 0, paramId?: string) {
         // refuses the preliminary reply as a parent, #100), and label a reply that
         // never got a token (#93).
         const currentSubmission = captureSubmission();
+        let earlyAbortFirstTurn = false;
         if (currentSubmission == null || currentSubmission === submissionAtAbort) {
           const currentMessages = getMessages();
           /** Early abort: nothing was saved, so drop the unsaved turn the way
-           * the FINAL's handler does. A first turn (no conversation exists yet)
-           * stays with that handler, which also leaves the conversation. */
-          const earlyAbortExisting =
-            response?.earlyAbort === true &&
-            submissionAtAbort != null &&
-            submissionAtAbort.userMessage?.parentMessageId !== Constants.NO_PARENT;
+           * the FINAL's handler does. */
+          const earlyAbort = response?.earlyAbort === true && submissionAtAbort != null;
           let stoppedMessages: TMessage[] | undefined;
-          if (earlyAbortExisting) {
+          if (earlyAbort && startedAsNewConversation(submissionAtAbort)) {
+            /** A first turn: no conversation exists on the server. Return the
+             * page to the new-chat state, as the FINAL's handler does, so a
+             * queued interrupt drains as the new chat's first message. */
+            earlyAbortFirstTurn = true;
+            const resolvedId = response?.aborted;
+            if (resolvedId && resolvedId !== Constants.NEW_CONVO) {
+              removeConvoFromAllQueries(queryClient, resolvedId);
+              queryClient.removeQueries({ queryKey: [QueryKeys.conversation, resolvedId] });
+              queryClient.removeQueries({ queryKey: [QueryKeys.messages, resolvedId] });
+              if (getRouterRelativePathname() === `/c/${resolvedId}`) {
+                window.history.replaceState(
+                  window.history.state,
+                  '',
+                  `${getRouterBasePath()}/c/${Constants.NEW_CONVO}${window.location.search}`,
+                );
+              }
+            }
+            queryClient.setQueryData<TMessage[]>([QueryKeys.messages, Constants.NEW_CONVO], []);
+            if (conversationId !== Constants.NEW_CONVO) {
+              queryClient.setQueryData<TMessage[]>([QueryKeys.messages, conversationId], []);
+            }
+            restoreStoppedComposer(
+              String(Constants.NEW_CONVO),
+              submissionAtAbort,
+              interruptArmedAtStop,
+            );
+          } else if (earlyAbort) {
             stoppedMessages = dropEarlyAbortedTurn(currentMessages, submissionAtAbort);
-            const { text, quotes } = submissionAtAbort.userMessage;
-            setDraft({ id: conversationId, value: text });
-            restorePendingQuotes(conversationId, quotes);
+            restoreStoppedComposer(conversationId, submissionAtAbort, interruptArmedAtStop);
           } else {
             const savedTurn = isSavedAbortTurn(response?.savedTurn)
               ? response.savedTurn
@@ -335,12 +365,49 @@ export default function useChatHelpers(index = 0, paramId?: string) {
               applySavedAbortTurn(currentMessages, submissionAtAbort, savedTurn),
               submissionAtAbort,
             );
+            /** A new chat's first turn the server saved (Stop after `created`):
+             * the page's route is still /c/new while the chip, the interrupt arm
+             * and the run end are keyed by the saved conversation, so the drain
+             * (keyed by the route) would park the run end and leave the chip.
+             * Move the route to the saved conversation, as the abort FINAL's
+             * handler does for a first turn that ends (#100), with its two
+             * safeguards: only while the page is still on that chat (the live
+             * path, not this render's: the user may have opened another chat
+             * while the abort was in flight, and replace would also overwrite
+             * that history entry), and with the stopped run's live subagent/PTC
+             * state kept through the move (see `preserveSubagentAtomsFor`). */
+            const savedConvoId = response?.aborted ?? conversationId;
+            /** Relative to the router's base (a subdirectory deploy). Under a
+             * base useResumableSSE does not stamp the saved id into the address
+             * bar (it is not base-aware), so the `/c/new` alternative is the one
+             * that matches there. */
+            const livePath = getRouterRelativePathname();
+            if (
+              savedTurn != null &&
+              // Only the primary pane owns the route (the FINAL's move skips added panes).
+              index === 0 &&
+              queryParam === Constants.NEW_CONVO &&
+              savedConvoId !== Constants.NEW_CONVO &&
+              savedConvoId !== '' &&
+              (livePath === `/c/${Constants.NEW_CONVO}` || livePath === `/c/${savedConvoId}`) &&
+              submissionAtAbort != null &&
+              startedAsNewConversation(submissionAtAbort)
+            ) {
+              navigate(`/c/${savedConvoId}${window.location.search}`, {
+                replace: true,
+                state: { preserveSubagentAtomsFor: savedConvoId },
+              });
+            }
           }
           if (stoppedMessages != null && stoppedMessages !== currentMessages) {
             setMessages(stoppedMessages);
           }
         }
-        signalInterruptDrain(chipConvoId, activeGenerationCreatedAt, conversationId);
+        /** The interrupting message of an early-aborted first turn starts a new
+         * conversation, so it must not name the aborted run as its predecessor. */
+        signalInterruptDrain(chipConvoId, activeGenerationCreatedAt, conversationId, {
+          noPredecessor: earlyAbortFirstTurn,
+        });
         // The SSE will receive a `done` event with `aborted: true` and clean up
         // We still clear submissions as a fallback
         clearSubmissionsUnlessReplaced(submissionAtAbort);
@@ -400,7 +467,11 @@ export default function useChatHelpers(index = 0, paramId?: string) {
     clearInterruptDrain,
     getMessages,
     setMessages,
-    restorePendingQuotes,
+    isInterruptArmed,
+    restoreStoppedComposer,
+    queryParam,
+    navigate,
+    index,
   ]);
 
   const handleStopGenerating = useCallback(

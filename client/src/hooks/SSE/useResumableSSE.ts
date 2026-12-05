@@ -48,7 +48,7 @@ import {
   applySteerPart,
   applyPendingAction,
   carriedSteerContext,
-  resolveRunEndTarget,
+  buildFinalRunEnd,
   findSteerMessageIndex,
   applyActivityLabelPart,
   applyReasoningLabel,
@@ -2098,30 +2098,18 @@ export default function useResumableSSE(
             // drain effect observes it (both land in the same Recoil batch).
             // An early-aborted FIRST turn keys under NEW_CONVO: finalHandler
             // restored /c/new, so the optimistic id would strand the queue.
-            const runEndTarget = resolveRunEndTarget({
-              conversationId: finalConvoId,
-              earlyAbort: data.earlyAbort === true,
-              startedAsNewConvo: optimisticStreamIdsRef.current.has(currentStreamId),
-            });
-            let finalOutcome: 'completed' | 'aborted' | 'error' = 'error';
-            if (data.aborted === true || data.responseMessage?.unfinished === true) {
-              finalOutcome = 'aborted';
-            } else if (finalHandled) {
-              finalOutcome = 'completed';
-            }
-            setRunEnd({
-              conversationId: runEndTarget.conversationId,
-              // A Stop that lands before completion can arrive as a final with
-              // `unfinished: true` and no `aborted` flag (request.js's
-              // wasAbortedBeforeComplete branch) — it must not auto-drain.
-              outcome: finalOutcome,
-              startedAsNewConvo: runEndTarget.startedAsNewConvo,
-              endedAt: Date.now(),
-              generationCreatedAt,
-              ...(data.responseMessage?.messageId != null && {
-                responseMessageId: data.responseMessage.messageId,
+            setRunEnd(
+              buildFinalRunEnd({
+                finalConvoId,
+                earlyAbort: data.earlyAbort === true,
+                startedAsNewConvo: optimisticStreamIdsRef.current.has(currentStreamId),
+                aborted: data.aborted === true,
+                unfinished: data.responseMessage?.unfinished === true,
+                finalHandled,
+                generationCreatedAt,
+                responseMessageId: data.responseMessage?.messageId,
               }),
-            });
+            );
             // Clear handler maps on stream completion to prevent memory leaks
             clearStepMaps();
             // Optimistically remove from active jobs

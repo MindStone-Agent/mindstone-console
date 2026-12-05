@@ -358,7 +358,12 @@ export default function useQueueDrain(
                 afterIds: remainder.map((item) => item.id),
               },
               expectedPredecessorCreatedAt:
-                end.generationCreatedAt ?? next.expectedPredecessorCreatedAt,
+                /** Only a run that left nothing on the server (an early-aborted
+                 * first turn, flagged by both of its writers) has no
+                 * predecessor; every other run keeps the server's guard (#100). */
+                end.noPredecessor === true
+                  ? undefined
+                  : (end.generationCreatedAt ?? next.expectedPredecessorCreatedAt),
             }
           : null;
       },
