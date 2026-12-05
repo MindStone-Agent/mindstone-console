@@ -487,9 +487,17 @@ export default function useEventHandlers({
    *    - id → undefined (route teardown / navigate away) */
   const lastConversationIdRef = useRef<string | null | undefined>(paramId);
   const preserveSubagentAtomsForNewConvoIdRef = useRef<string | null>(null);
+  /** The Stop fallback's move off /c/new (useChatHelpers.stopGenerating) marks
+   *  the saved id the same way, through the navigation's state (#100). */
+  const preserveFromNavigation = (location.state as { preserveSubagentAtomsFor?: unknown } | null)
+    ?.preserveSubagentAtomsFor;
   useEffect(() => {
     const previous = lastConversationIdRef.current;
-    const preserveNewConversationId = preserveSubagentAtomsForNewConvoIdRef.current;
+    const preserveNewConversationId =
+      preserveSubagentAtomsForNewConvoIdRef.current ??
+      (typeof preserveFromNavigation === 'string' && preserveFromNavigation === paramId
+        ? preserveFromNavigation
+        : null);
     lastConversationIdRef.current = paramId;
     preserveSubagentAtomsForNewConvoIdRef.current = null;
     if (
@@ -501,7 +509,7 @@ export default function useEventHandlers({
        *  them when the conversation changes. */
       resetPtcAtoms();
     }
-  }, [paramId, resetSubagentAtoms, resetPtcAtoms]);
+  }, [paramId, resetSubagentAtoms, resetPtcAtoms, preserveFromNavigation]);
 
   /** Final cleanup on component unmount. `useStepHandler` keeps the
    *  set of known atom keys in a ref; when the hook unmounts (user

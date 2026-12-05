@@ -365,17 +365,29 @@ export default function useChatHelpers(index = 0, paramId?: string) {
              * and the run end are keyed by the saved conversation, so the drain
              * (keyed by the route) would park the run end and leave the chip.
              * Move the route to the saved conversation, as the abort FINAL's
-             * handler does for a first turn that ends (#100). */
+             * handler does for a first turn that ends (#100), with its two
+             * safeguards: only while the page is still on that chat (the live
+             * path, not this render's: the user may have opened another chat
+             * while the abort was in flight, and replace would also overwrite
+             * that history entry), and with the stopped run's live subagent/PTC
+             * state kept through the move (see `preserveSubagentAtomsFor`). */
             const savedConvoId = response?.aborted ?? conversationId;
+            const livePath = window.location.pathname;
             if (
               savedTurn != null &&
+              // Only the primary pane owns the route (the FINAL's move skips added panes).
+              index === 0 &&
               queryParam === Constants.NEW_CONVO &&
               savedConvoId !== Constants.NEW_CONVO &&
               savedConvoId !== '' &&
+              (livePath === `/c/${Constants.NEW_CONVO}` || livePath === `/c/${savedConvoId}`) &&
               submissionAtAbort != null &&
               startedAsNewConversation(submissionAtAbort)
             ) {
-              navigate(`/c/${savedConvoId}`, { replace: true });
+              navigate(`/c/${savedConvoId}${window.location.search}`, {
+                replace: true,
+                state: { preserveSubagentAtomsFor: savedConvoId },
+              });
             }
           }
           if (stoppedMessages != null && stoppedMessages !== currentMessages) {
@@ -450,6 +462,7 @@ export default function useChatHelpers(index = 0, paramId?: string) {
     restoreStoppedComposer,
     queryParam,
     navigate,
+    index,
   ]);
 
   const handleStopGenerating = useCallback(
