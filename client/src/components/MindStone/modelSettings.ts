@@ -117,23 +117,14 @@ export function lengthProblem(settings: LengthSettings): 'floor_above_ceiling' |
     : undefined;
 }
 
-/**
- * The contextManagement patch: the mode and that mode's own fields. The
- * recent-token budget is sent only when it is stored already or changed from
- * the gateway's default: the gateway's secret guard refuses a first write of
- * any key named like `...Tokens` (MindStone-Agent #297 follow-up), and leaving
- * it out keeps the default, which is the same value.
- */
-export function lengthPatch(settings: LengthSettings, config?: ModelConfig | null): ContextConfig {
+/** The contextManagement patch: the mode and that mode's own fields. */
+export function lengthPatch(settings: LengthSettings): ContextConfig {
   if (settings.mode === 'auto_compact') {
-    const storedKeep = config?.contextManagement?.keepRecentTokens;
-    const sendKeep =
-      storedKeep !== undefined || settings.keepRecentTokens !== LENGTH_DEFAULTS.keepRecentTokens;
     return {
       mode: 'auto_compact',
       checkpointWarningPercent: settings.checkpointWarningPercent,
       compactTargetPercent: settings.compactTargetPercent,
-      ...(sendKeep ? { keepRecentTokens: settings.keepRecentTokens } : {}),
+      keepRecentTokens: settings.keepRecentTokens,
     };
   }
   return {

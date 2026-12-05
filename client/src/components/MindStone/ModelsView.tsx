@@ -528,9 +528,7 @@ export default function MindStoneModelsView() {
                 className={`${primary} mt-3`}
                 data-testid="ms-models-length-save"
                 disabled={busy !== null || problem !== undefined || !lengthChanged}
-                onClick={() =>
-                  void save('length', 'contextManagement', lengthPatch(length, config))
-                }
+                onClick={() => void save('length', 'contextManagement', lengthPatch(length))}
               >
                 {localize('com_mindstone_models_save')}
               </button>

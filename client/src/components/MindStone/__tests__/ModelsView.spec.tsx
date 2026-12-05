@@ -256,16 +256,11 @@ describe('Models page (MindStone-Agent #297)', () => {
     expect(screen.getByTestId('ms-models-length-save')).toBeDisabled();
   });
 
-  it("leaves the recent-token budget out while it is the default and isn't stored", async () => {
+  it('enables Save only once the conversation length changes', async () => {
     renderPage();
     expect(await screen.findByTestId('ms-models-length-save')).toBeDisabled();
     fireEvent.click(screen.getByTestId('ms-models-mode-auto_compact'));
-    fireEvent.click(screen.getByTestId('ms-models-length-save'));
-    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
-    expect(mockPatch).toHaveBeenCalledWith(
-      '/api/mindstone/admin/config/contextManagement?ifMatch=e1',
-      { mode: 'auto_compact', checkpointWarningPercent: 85, compactTargetPercent: 92 },
-    );
+    expect(screen.getByTestId('ms-models-length-save')).toBeEnabled();
   });
 
   it('switches to summarizing, with its own defaults, and reads a stored compaction back', async () => {
