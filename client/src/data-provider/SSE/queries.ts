@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueries, useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 import { apiBaseUrl, QueryKeys, request, dataService } from 'librechat-data-provider';
 import type { Agents, TConversation, TPendingSteer } from 'librechat-data-provider';
 import { isNotFoundError, updateConvoInAllQueries, setDocumentTitle } from '~/utils';
@@ -78,6 +79,23 @@ export function queueTitleGeneration(conversationId: string) {
     titleQueue.add(conversationId);
     queueListeners.forEach((listener) => listener());
   }
+}
+
+/**
+ * Poll again for a title a later turn is generating (the server's FINAL carries
+ * `titlePending`: a title a newer turn cancelled is owed and requested after the
+ * stream closed). A first-turn poll still running (or deferred until this turn
+ * completed) already picks it up and is left alone. This covers the gaps: the
+ * first-turn poll already gave up (a long or late later turn), or this page never
+ * polled the conversation (reloaded since the first turn).
+ */
+export function requeueTitleGeneration(queryClient: QueryClient, conversationId: string) {
+  if (processedTitles.delete(conversationId)) {
+    // The finished poll's settled query (staleTime: Infinity) would otherwise be
+    // reused instead of fetched; no observer holds it once processed.
+    queryClient.removeQueries(genTitleQueryKey(conversationId));
+  }
+  queueTitleGeneration(conversationId);
 }
 
 export function markTitleGenerationProcessed(conversationId: string) {
