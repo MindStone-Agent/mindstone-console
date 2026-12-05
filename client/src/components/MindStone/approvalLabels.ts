@@ -11,7 +11,8 @@ export type ApprovalKind =
   | 'persona_create'
   | 'skill_install'
   | 'workflow_create'
-  | 'persona_kb_create';
+  | 'persona_kb_create'
+  | 'sandbox_egress';
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
@@ -23,6 +24,7 @@ export const KIND_LABELS: Record<ApprovalKind, TranslationKeys> = {
   skill_install: 'com_mindstone_appr_kind_skill_install',
   workflow_create: 'com_mindstone_appr_kind_workflow_create',
   persona_kb_create: 'com_mindstone_appr_kind_persona_kb_create',
+  sandbox_egress: 'com_mindstone_appr_kind_sandbox_egress',
 };
 
 export const STATUS_LABELS: Record<ApprovalStatus, TranslationKeys> = {
@@ -63,6 +65,7 @@ const OWNER_ONLY: ReadonlySet<ApprovalKind> = new Set([
   'skill_install',
   'workflow_create',
   'persona_kb_create',
+  'sandbox_egress',
 ]);
 
 export type SourceLabel = { key: TranslationKeys } | { raw: string };
