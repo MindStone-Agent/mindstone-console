@@ -201,6 +201,8 @@ export default function KbDocuments({
    */
   const polling = useRef(0);
   const wasIndexing = useRef(false);
+  /** The alert a failed read put up, '' for none: a read that succeeds takes down that one only. */
+  const readAlert = useRef('');
   const changed = useRef(onChanged);
   changed.current = onChanged;
   const busyChanged = useRef(onBusy);
@@ -241,8 +243,10 @@ export default function KbDocuments({
         }
         wasIndexing.current = indexing;
         if (!quiet) {
-          // What an earlier read could not say, this one has.
-          setAlert('');
+          // What an earlier read could not say, this one has. Any other alert stays.
+          const said = readAlert.current;
+          readAlert.current = '';
+          setAlert((now) => (said && now === said ? '' : now));
         }
         setLoaded(next);
         loadedChanged.current?.(answer ?? {}, next);
@@ -253,14 +257,14 @@ export default function KbDocuments({
             setMissing(true);
             return;
           }
-          setAlert(
-            short(
-              errorText(error) ??
-                localize(
-                  status === 403 ? 'com_mindstone_admin_only' : 'com_mindstone_gateway_unreachable',
-                ),
-            ),
+          const said = short(
+            errorText(error) ??
+              localize(
+                status === 403 ? 'com_mindstone_admin_only' : 'com_mindstone_gateway_unreachable',
+              ),
           );
+          readAlert.current = said;
+          setAlert(said);
         }
       }
     },

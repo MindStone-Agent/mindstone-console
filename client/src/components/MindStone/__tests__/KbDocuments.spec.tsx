@@ -1209,3 +1209,19 @@ describe('the words on these pages (#279)', () => {
     expect(words.com_mindstone_kbdoc_drop_files).toBe('Drop files here, not text or links.');
   });
 });
+
+describe('an alert that did not come from a read', () => {
+  it('stays when a read that was already out answers', async () => {
+    const view = await mount(answer(), { reloadKey: 0 });
+    let finish: (value: unknown) => void = () => undefined;
+    mockGet.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+    view.rerender(<KbDocuments base={BASE} name="notes" reloadKey={1} />);
+    await act(async () => {});
+    fireEvent.drop(screen.getByTestId('ms-kbdocs-zone'), { dataTransfer: { files: [] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('com_mindstone_kbdoc_drop_files');
+    await act(async () => {
+      finish(answer());
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('com_mindstone_kbdoc_drop_files');
+  });
+});
