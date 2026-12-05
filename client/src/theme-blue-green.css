@@ -110,11 +110,13 @@ html {
   --status-success-subtle: 10 52 60; /* #0A343C */
   --status-success-border: var(--palette-teal);
   /* Warnings and pending in dark: gold text and border on navy, never an orange or brown fill.
-     The fill is the card navy with a faint gold tint; gold text on it is 9.5:1. */
+     The fill is the card navy with a faint gold tint; gold text on it is 9.5:1. The strong fill (the
+     warning toast, white text) is raised navy: 14.9:1. Plain warning text is gold too. */
   --status-warning: var(--palette-gold);
   --status-warning-subtle: 24 40 58; /* #18283A */
   --status-warning-border: var(--palette-gold);
-  --status-warning-strong: var(--palette-gold);
+  --status-warning-strong: var(--palette-navy-raise);
+  --text-warning: var(--palette-gold);
 }
 
 /* style.css pins the dark page to #171717 / #212121; the blue-green page is navy ink. */
