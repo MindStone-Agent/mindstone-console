@@ -6,7 +6,7 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
-## [0.1.0-beta] - 2026-12-05
+## [0.1.0-beta] - 2026-12-06
 
 The first release of the MindStone Console on its own version line, based on LibreChat v0.8.8-rc3. Tested with **MindStone-Agent 0.2.0-beta** (the stack journey on this pair). The changes below are relative to that LibreChat base.
 
@@ -20,10 +20,9 @@ The first release of the MindStone Console on its own version line, based on Lib
 - **Chat through the MindStone agent:**
   - its agents by name in the model menu and the mention list;
   - conversation titles and summaries through the gateway;
-  - files the agent hands the user;
-  - the Approvals link when a reply puts something up for approval.
+  - files the agent hands the user.
 - **A brand theme from the deployment's environment at runtime**, including a logo for the dark theme.
-- **The blue-green theme:** navy surfaces in dark mode, blue and green accents in both themes, gold for warnings.
+- **The blue-green theme:** navy surfaces in dark mode, blue and green accents in both themes, gold for warnings in dark mode.
 - **The stack journey** (`e2e/mindstone-journey`): the end-to-end test of a fresh install, J1 to J13.
 
 ### Changed
