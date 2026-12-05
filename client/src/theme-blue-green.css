@@ -117,7 +117,8 @@ html {
   background-color: rgb(var(--palette-navy-ink));
 }
 
-/* Keyboard focus: the browser-wide outline (black or white in style.css) takes the theme's ring color. */
+/* Keyboard focus: the browser-wide outline (black or white in style.css) takes the theme's ring color.
+   Text inputs and popovers keep style.css's own text-colored focus rules. */
 :focus-visible {
   outline-color: rgb(var(--ring-primary));
 }

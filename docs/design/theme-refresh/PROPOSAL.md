@@ -25,7 +25,7 @@ The amber accent in the sections further down was the first proposal and is supe
 | `--palette-blue` | `#004EA8` | light primary buttons and links |
 | `--palette-blue-mid` | `#517DB9` | dark strong borders |
 | `--palette-blue-soft` / `-light` | `#8BBEE8` / `#BCDFF9` | dark muted and secondary text |
-| `--palette-teal` | `#007D8A` | dark primary buttons; light focus ring |
+| `--palette-teal` | `#007D8A` | dark primary buttons; light accent and focus ring |
 | `--palette-teal-deep` | `#00626C` | button hover; light success text |
 | `--palette-green` | `#00C19F` | dark links and focus ring |
 | `--palette-mint` | `#B6F4E8` | dark link hover |
@@ -62,7 +62,7 @@ These are for the component pass.
 ---
 
 
-**Status:** step 1, a proposal for Clint. Nothing is implemented. Step 2 starts only once the direction is agreed.
+**Status:** the original step-1 proposal, kept for its reasoning. The decision above supersedes its accent and open questions; the color layer is built in `client/src/theme-blue-green.css`.
 
 **Goal:** someone used to Copilot Studio, ChatGPT, Claude.ai or Gemini should find the Console modern and familiar, not dated or amateurish.
 
@@ -186,7 +186,7 @@ Once the direction is agreed, the change goes in layers, lowest risk first:
   - the specs, `tsc`, ESLint, Prettier and import sorting pass.
 - Contrast is checked for AA on every token pair that changes.
 
-**Open questions for Clint:**
-1. **Accent:** amber from the logo (proposed), or a neutral black/white primary like ChatGPT's?
-2. **Display face:** keep Inter for headings too (proposed), or add a serif display face for page titles, the way Claude does?
-3. **Chat:** leave the chat page as it is apart from the accent and composer polish (proposed), or bring it into scope?
+**Questions asked in the proposal, now answered** (see the decision at the top):
+1. **Accent:** blue-green, with gold as a small secondary accent (not amber, and not a black/white primary).
+2. **Display face:** Inter for headings.
+3. **Chat:** unchanged apart from the new colors.
