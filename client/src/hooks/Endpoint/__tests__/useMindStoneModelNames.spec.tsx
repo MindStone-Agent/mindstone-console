@@ -4,8 +4,8 @@
  * it always did.
  */
 import React from 'react';
-import { renderHook, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import useMindStoneModelNames, { useMindStoneModelDescriptions } from '../useMindStoneModelNames';
 
 const mockGet = jest.fn();
@@ -70,5 +70,63 @@ describe('useMindStoneModelNames and useMindStoneModelDescriptions', () => {
     const failed = renderHook(() => useMindStoneModelDescriptions(true), { wrapper: wrapper() });
     await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
     expect(failed.result.current).toBeUndefined();
+  });
+
+  describe('while a page stays open', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => {
+      focusManager.setFocused(undefined);
+      jest.useRealTimers();
+    });
+
+    const tick = (ms: number) =>
+      act(async () => {
+        await jest.advanceTimersByTimeAsync(ms);
+      });
+
+    it('asks again within 20 seconds, with nothing but time passing, and shows what changed', async () => {
+      const { result, unmount } = renderHook(
+        () => ({
+          names: useMindStoneModelNames(true),
+          descriptions: useMindStoneModelDescriptions(true),
+        }),
+        { wrapper: wrapper() },
+      );
+      await tick(0);
+      expect(mockGet).toHaveBeenCalledTimes(1);
+      expect(result.current.names).toEqual(NAMES);
+
+      const renamed = { ...NAMES, 'mindstone/default': 'Sage' };
+      const described = { 'mindstone/default': 'Now answers questions about pumps.' };
+      mockGet.mockResolvedValue({ names: renamed, descriptions: described });
+      await tick(20_000);
+      expect(mockGet.mock.calls.length).toBeGreaterThanOrEqual(2);
+      expect(result.current).toEqual({ names: renamed, descriptions: described });
+
+      // One request per interval for the two hooks, and none once the page is left.
+      expect(mockGet.mock.calls.length).toBeLessThanOrEqual(3);
+      unmount();
+      const asked = mockGet.mock.calls.length;
+      await tick(60_000);
+      expect(mockGet).toHaveBeenCalledTimes(asked);
+    });
+
+    it('does not ask while the tab is hidden, and asks again when it is back', async () => {
+      renderHook(() => useMindStoneModelNames(true), { wrapper: wrapper() });
+      await tick(0);
+      expect(mockGet).toHaveBeenCalledTimes(1);
+      act(() => focusManager.setFocused(false));
+      await tick(60_000);
+      expect(mockGet).toHaveBeenCalledTimes(1);
+      act(() => focusManager.setFocused(true));
+      await tick(10_000);
+      expect(mockGet.mock.calls.length).toBeGreaterThanOrEqual(2);
+    });
+
+    it('does not ask at all when it is off', async () => {
+      renderHook(() => useMindStoneModelNames(false), { wrapper: wrapper() });
+      await tick(60_000);
+      expect(mockGet).not.toHaveBeenCalled();
+    });
   });
 });

@@ -70,7 +70,8 @@ export function mindStoneOnlyModel(
 /**
  * The description beside the name on the selected-model button: that of
  * MindStone's one agent while it is the selected model. With a single agent
- * its row has no menu of its own, so this is where the description is read.
+ * its row in the menu has no menu of its own: the description is on that row
+ * and, while the agent is selected, here.
  */
 export function mindStoneOnlyModelDescription(
   endpoints: Array<{
@@ -119,8 +120,10 @@ function useMindStoneModelInfo(enabled: boolean) {
     queryKey: ['mindstoneModelNames'],
     queryFn: () => request.get<MindStoneModelInfo>('/api/mindstone-model-names'),
     enabled,
-    // With the server's ten seconds: a renamed agent shows within about twenty (#56).
+    // With the server's ten seconds: a renamed agent shows within about twenty (#56),
+    // in a page that stays open too. The interval waits while the tab is hidden.
     staleTime: 10_000,
+    refetchInterval: 10_000,
     retry: false,
   });
   return data;

@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
+import { Pin, PinOff } from 'lucide';
 import { VisuallyHidden } from '@ariakit/react';
-import { Spinner, TooltipAnchor } from '@librechat/client';
+import { MorphIcon, Spinner, TooltipAnchor } from '@librechat/client';
 import { CheckCircle2, MousePointerClick, SettingsIcon } from 'lucide-react';
 import { EModelEndpoint, isAgentsEndpoint, isAssistantsEndpoint } from 'librechat-data-provider';
 import type { TModelSpec } from 'librechat-data-provider';
@@ -13,6 +14,7 @@ import { useModelSelectorContext } from '../ModelSelectorContext';
 import VirtualizedModelList from './VirtualizedModelList';
 import { useFavorites, useLocalize } from '~/hooks';
 import { ModelSpecItem } from './ModelSpecItem';
+import useActiveItem from '../useActiveItem';
 import { cn } from '~/utils';
 
 interface EndpointItemProps {
@@ -78,6 +80,70 @@ const SettingsButton = ({
       >
         <span className="min-w-0 truncate pr-0.5">{text}</span>
       </span>
+    </button>
+  );
+};
+
+/**
+ * The pin on the row of MindStone's one agent: that row has no menu of model rows,
+ * which is where the pin of a model is otherwise. It pins or unpins the agent as a
+ * favourite and never selects it. Mounted for that row only, so `useFavorites` is
+ * not subscribed once per endpoint.
+ */
+const OnlyModelPin = ({
+  endpoint,
+  modelId,
+  isActive,
+}: {
+  endpoint: Endpoint;
+  modelId: string;
+  /** The row is the menu's active item: the pin is then in the tab order. */
+  isActive: boolean;
+}) => {
+  const localize = useLocalize();
+  const { isFavoriteModel, toggleFavoriteModel } = useFavorites();
+  const isFavorite = isFavoriteModel(modelId, endpoint.value);
+  const toggle = () => toggleFavoriteModel({ model: modelId, endpoint: endpoint.value });
+
+  const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    toggle();
+  };
+
+  // As the settings button on these rows: the key acts here and does not reach the row.
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      toggle();
+    }
+  };
+
+  // A browser that clicks a button when Space is released would toggle a second time.
+  const handleKeyUp = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  };
+
+  return (
+    <button
+      type="button"
+      tabIndex={isActive ? 0 : -1}
+      onClick={handleClick}
+      onKeyDown={handleKeyDown}
+      onKeyUp={handleKeyUp}
+      aria-label={isFavorite ? localize('com_ui_unpin') : localize('com_ui_pin')}
+      className={cn(
+        'rounded-md p-1 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring-primary',
+        isFavorite
+          ? 'visible'
+          : // As on a model row: in view for touch, hidden until hover or focus where a pointer can hover.
+            'group-focus-within:visible group-hover:visible group-data-[active-item]:visible [@media(hover:hover)]:invisible',
+      )}
+    >
+      <MorphIcon icon={isFavorite ? PinOff : Pin} className="h-4 w-4 text-text-secondary" />
     </button>
   );
 };
@@ -262,6 +328,16 @@ export function EndpointItem({ endpoint, endpointIndex }: EndpointItemProps) {
 
   const isAssistantsNotLoaded =
     isAssistantsEndpoint(endpoint.value) && endpoint.models === undefined;
+  const { ref: itemRef, isActive } = useActiveItem<HTMLDivElement>();
+
+  // MindStone with one agent: the row selects it, with no menu of one inside (#56).
+  // Specs grouped under the endpoint are listed in that menu, so it stays when there are any.
+  const hasGroupedSpecs = (modelSpecs ?? []).some((spec) => spec.group === endpoint.value);
+  const onlyModel = hasGroupedSpecs ? undefined : mindStoneOnlyModel(endpoint);
+  // That row is the agent's: its name, as on the selected-model button, and its description.
+  const onlyName = onlyModel ? (endpoint.modelNames?.[onlyModel] ?? endpoint.label) : undefined;
+  /** Plain text, shown as text: never parsed as markup. */
+  const onlyDescription = onlyModel ? endpoint.modelDescriptions?.[onlyModel] : undefined;
 
   const renderIconLabel = () => (
     <div className="flex min-w-0 items-center gap-2">
@@ -270,14 +346,24 @@ export function EndpointItem({ endpoint, endpointIndex }: EndpointItemProps) {
           {endpoint.icon}
         </div>
       )}
-      <span className="truncate text-left">{endpoint.label}</span>
+      {onlyModel ? (
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="truncate text-left">{onlyName}</span>
+          {/* Cut to one line by CSS only: the whole text stays in the row for a screen reader. */}
+          {onlyDescription && (
+            <span
+              className="truncate text-left text-xs font-normal"
+              data-testid="model-description"
+            >
+              {onlyDescription}
+            </span>
+          )}
+        </div>
+      ) : (
+        <span className="truncate text-left">{endpoint.label}</span>
+      )}
     </div>
   );
-
-  // MindStone with one agent: the row selects it, with no menu of one inside (#56).
-  // Specs grouped under the endpoint are listed in that menu, so it stays when there are any.
-  const hasGroupedSpecs = (modelSpecs ?? []).some((spec) => spec.group === endpoint.value);
-  const onlyModel = hasGroupedSpecs ? undefined : mindStoneOnlyModel(endpoint);
   const isEndpointSelected =
     !selectedSpec &&
     selectedEndpoint === endpoint.value &&
@@ -324,6 +410,7 @@ export function EndpointItem({ endpoint, endpointIndex }: EndpointItemProps) {
   } else {
     return (
       <MenuItem
+        ref={itemRef}
         id={`endpoint-${endpoint.value}-menu`}
         key={`endpoint-${endpoint.value}-item`}
         onClick={() =>
@@ -336,6 +423,9 @@ export function EndpointItem({ endpoint, endpointIndex }: EndpointItemProps) {
         <div className="flex shrink-0 items-center gap-2">
           {endpointRequiresUserKey(endpoint.value) && (
             <SettingsButton endpoint={endpoint} handleOpenKeyDialog={handleOpenKeyDialog} />
+          )}
+          {onlyModel && (
+            <OnlyModelPin endpoint={endpoint} modelId={onlyModel} isActive={isActive} />
           )}
           {isAssistantsNotLoaded && (
             <TooltipAnchor

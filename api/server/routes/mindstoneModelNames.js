@@ -9,8 +9,12 @@
  *
  * An agent may also carry a one-line description, shown under its name in the
  * menu. It is returned beside the names, for the agents that have one, from
- * the same read and the same cache. The gateway checks it when it is set; it
- * is checked again here, so the menu never depends on that.
+ * the same read and the same cache. The gateway checks it when it is set: one
+ * line of plain text, at most 160 characters. It is checked again here, by the
+ * same rule the Settings card applies before it saves, and a description that
+ * fails is left out whole, never repaired and shown: the menu then shows the
+ * agent's name alone. Names keep their own handling (hidden characters taken
+ * out, cut to 80).
  */
 const express = require('express');
 const { logger } = require('@librechat/data-schemas');
@@ -29,6 +33,13 @@ const NOTHING = { names: {}, descriptions: {} };
 let cached = { at: 0, value: null, ttl: CACHE_MS };
 /** One gateway read at a time, shared by the requests that arrive while it runs. */
 let pending = null;
+
+/**
+ * What a description may not hold, as on the gateway and in the Settings card: control,
+ * format and surrogate characters, line and paragraph separators, blank fillers, and a
+ * run of five or more combining marks.
+ */
+const NOT_PLAIN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u034F\u115F\u1160\u3164\uFFA0\u2800]|\p{M}{5,}/u;
 
 /** Control, bidi and zero-width characters out: a name can't disguise itself in the menu. */
 // eslint-disable-next-line no-control-regex -- stripping control characters is the point
@@ -80,8 +91,9 @@ function namesFromStatus(body) {
 }
 
 /**
- * { "mindstone/<agentId>": description } for the agents that have one. Text only, one line:
- * hidden characters out, trimmed, cut to the gateway's limit. An agent the names skip is skipped here.
+ * { "mindstone/<agentId>": description } for the agents that have one that passes the rule:
+ * text, one line, nothing hidden, within the gateway's limit once trimmed. One that fails is
+ * dropped, not stripped or cut. An agent the names skip is skipped here.
  */
 function descriptionsFromStatus(body) {
   const agents = body?.system?.agents;
@@ -90,11 +102,12 @@ function descriptionsFromStatus(body) {
   for (const agent of agents) {
     const id = agent?.agentId;
     if (typeof id !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(id)) continue;
-    if (typeof agent.description !== 'string') continue;
-    // Counted in characters, as the gateway counts them: a cut never splits an emoji in two.
-    const shown = [...agent.description.replace(HIDDEN, '').trim()];
-    const text = shown.slice(0, DESCRIPTION_MAX).join('').trim();
-    if (text) descriptions[`mindstone/${id}`] = text;
+    // Checked as it came, before trimming: a line break at either end fails too.
+    if (typeof agent.description !== 'string' || NOT_PLAIN.test(agent.description)) continue;
+    const text = agent.description.trim();
+    // Counted in characters, as the gateway counts them: an emoji is one.
+    if (!text || [...text].length > DESCRIPTION_MAX) continue;
+    descriptions[`mindstone/${id}`] = text;
   }
   return descriptions;
 }

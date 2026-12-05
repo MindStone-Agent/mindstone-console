@@ -274,29 +274,59 @@ describe('MindStone model names (#53)', () => {
       expect(Object.keys(body.names)).toHaveLength(7);
     });
 
-    it('trims a description, strips hidden characters, and cuts it to 160 characters', async () => {
+    it('drops a description that is not one line of plain text of up to 160 characters, and never shows part of it', async () => {
+      const mark = '́';
       withAgents([
-        { agentId: 'a', name: 'A', description: '  Writes \u202Ereports\u200B\n\tdaily  ' },
-        { agentId: 'b', name: 'B', description: 'y'.repeat(500) },
-        { agentId: 'c', name: 'C', description: `${'z'.repeat(159)} tail` },
-        { agentId: 'd', name: 'D', description: '<b>bold</b> & "quoted"' },
+        { agentId: 'lines', name: 'A', description: 'Writes reports\ndaily' },
+        { agentId: 'ending', name: 'A', description: 'Writes reports daily\n' },
+        { agentId: 'tab', name: 'A', description: 'Writes\treports' },
+        { agentId: 'bidi', name: 'A', description: 'Writes ‮reports' },
+        { agentId: 'tag', name: 'A', description: 'Writes\u{E0041} reports' },
+        { agentId: 'hyphen', name: 'A', description: 'Writes re­ports' },
+        { agentId: 'joiner', name: 'A', description: '\u{1F468}‍\u{1F469}' },
+        { agentId: 'fillers', name: 'A', description: 'ㅤᅟᅠﾠ⠀͏' },
+        { agentId: 'filler', name: 'A', description: 'Writesㅤreports' },
+        { agentId: 'marks', name: 'A', description: `Writes e${mark.repeat(5)}` },
+        { agentId: 'surrogate', name: 'A', description: 'Writes \uD83D reports' },
+        { agentId: 'separator', name: 'A', description: 'Writes reports' },
+        { agentId: 'long', name: 'A', description: 'y'.repeat(161) },
+        { agentId: 'longer', name: 'A', description: 'y'.repeat(500) },
+        { agentId: 'long-emoji', name: 'A', description: `${'x'.repeat(160)}\u{1F600}` },
+      ]);
+      const body = await read();
+      expect(body.descriptions).toEqual({});
+      // The agents are still listed: only their descriptions are left out.
+      expect(Object.keys(body.names)).toHaveLength(15);
+    });
+
+    it('gives a description that passes as it is, trimmed, in any script', async () => {
+      const mark = '́';
+      const shown = {
+        full: 'y'.repeat(160),
+        emoji: `${'x'.repeat(159)}\u{1F600}`,
+        emojis: '\u{1F600}'.repeat(160),
+        latin: 'Résumés et déjà vu, composed or not: é',
+        marks: `e${mark.repeat(4)}`,
+        japanese: '工場の質問に答えます',
+        arabic: 'يجيب عن الأسئلة',
+        // Text is passed as it is: the menu shows it as text.
+        markup: '<b>bold</b> & "quoted"',
+      };
+      withAgents([
+        ...Object.entries(shown).map(([agentId, description]) => ({
+          agentId,
+          name: agentId,
+          description,
+        })),
+        // The limit is on the trimmed text.
+        { agentId: 'padded', name: 'padded', description: `  ${'z'.repeat(160)}  ` },
       ]);
       const { descriptions } = await read();
-      expect(descriptions['mindstone/a']).toBe('Writes reportsdaily');
-      expect(descriptions['mindstone/b']).toBe('y'.repeat(160));
-      // A cut that ends on a space is trimmed again.
-      expect(descriptions['mindstone/c']).toBe('z'.repeat(159));
-      // Counted in characters: 160 emoji are kept whole, and a cut never leaves half of one.
-      withAgents([
-        { agentId: 'e', name: 'E', description: '\u{1F600}'.repeat(160) },
-        { agentId: 'f', name: 'F', description: `${'x'.repeat(159)}${'\u{1F600}'.repeat(3)}` },
-      ]);
-      router.resetCache();
-      const cut = (await read()).descriptions;
-      expect(cut['mindstone/e']).toBe('\u{1F600}'.repeat(160));
-      expect(cut['mindstone/f']).toBe(`${'x'.repeat(159)}\u{1F600}`);
-      // Text is passed as it is: the menu shows it as text.
-      expect(descriptions['mindstone/d']).toBe('<b>bold</b> & "quoted"');
+      expect(descriptions).toEqual({
+        ...Object.fromEntries(Object.entries(shown).map(([id, text]) => [`mindstone/${id}`, text])),
+        'mindstone/padded': 'z'.repeat(160),
+      });
+      expect([...descriptions['mindstone/emoji']]).toHaveLength(160);
     });
 
     it('gives no description for an agent skipped for a malformed id', async () => {

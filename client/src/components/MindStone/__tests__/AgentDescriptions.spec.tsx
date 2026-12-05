@@ -9,13 +9,18 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import AgentDescriptions, {
   DESCRIPTION_MAX,
+  menuAgentName,
   describedAgents,
   checkAgentDescription,
 } from '../AgentDescriptions';
 
 const mockPatch = jest.fn();
+const mockGet = jest.fn();
 jest.mock('librechat-data-provider', () => ({
-  request: { patch: (...args: unknown[]) => mockPatch(...args) },
+  request: {
+    patch: (...args: unknown[]) => mockPatch(...args),
+    get: (...args: unknown[]) => mockGet(...args),
+  },
 }));
 const mockLocalize = (key: string, values?: Record<string, string>) =>
   values ? `${key} ${Object.values(values).join(' ')}` : key;
@@ -51,6 +56,9 @@ function renderCard(props: Partial<React.ComponentProps<typeof AgentDescriptions
 beforeEach(() => {
   mockPatch.mockReset();
   mockPatch.mockResolvedValue({ changed: ['agents.default.description'], restartRequired: false });
+  // The menu's names, not answered unless a test is about them.
+  mockGet.mockReset();
+  mockGet.mockReturnValue(new Promise(() => undefined));
 });
 
 describe('describedAgents', () => {
@@ -79,6 +87,18 @@ describe('describedAgents', () => {
     expect(describedAgents({ agents: { default: { description: 7 } } }, AGENTS)).toEqual([
       { id: 'default', name: 'Juniper', description: '' },
     ]);
+  });
+});
+
+describe('menuAgentName', () => {
+  it("gives an agent the name the model menu gives it: its own, or MindStone in place of setup's placeholder", () => {
+    expect(menuAgentName('default', 'Juniper')).toBe('Juniper');
+    expect(menuAgentName('default', 'MindStone Agent')).toBe('MindStone');
+    expect(menuAgentName('default', 'mindstone agent identity pending')).toBe('MindStone');
+    expect(menuAgentName('default', undefined)).toBe('MindStone');
+    expect(menuAgentName('analyst', 'MindStone Agent')).toBe('MindStone (analyst)');
+    expect(menuAgentName('analyst', undefined)).toBe('MindStone (analyst)');
+    expect(menuAgentName('analyst', 'MindStone Agent Smith')).toBe('MindStone Agent Smith');
   });
 });
 
@@ -219,7 +239,7 @@ describe('AgentDescriptions', () => {
     expect(mockPatch).not.toHaveBeenCalled();
   });
 
-  it('does not show a 403 about the description as a permission problem', async () => {
+  it('says a 403 about the description may be an older gateway, not a permission problem', async () => {
     mockPatch.mockRejectedValue({
       response: {
         status: 403,
@@ -233,11 +253,108 @@ describe('AgentDescriptions', () => {
     fireEvent.change(field(), { target: { value: 'New text' } });
     fireEvent.click(save());
     const message = await status();
-    expect(message.textContent).toBe('com_mindstone_ad_not_saved');
+    expect(message.textContent).toBe('com_mindstone_ad_refused');
     expect(message).not.toHaveTextContent('advanced-settings');
     // The typed text stays, and nothing is reloaded over it.
     expect(field()).toHaveValue('New text');
     expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it('shows a 403 about another setting of an agent called "description" as the permission problem it is', async () => {
+    const refusedFor = (path: string) => ({
+      response: {
+        status: 403,
+        data: {
+          error: 'these settings need the advanced-settings permission',
+          errors: [{ path, error: 'needs advanced settings' }],
+        },
+      },
+    });
+    renderCard({ config: {}, agents: [{ agentId: 'description', name: 'Describer' }] });
+    for (const path of [
+      'agents.description.profileId',
+      // Another agent's description, and paths that only contain the word.
+      'agents.default.description',
+      'agents.description.description.extra',
+      'personas.description',
+    ]) {
+      mockPatch.mockRejectedValueOnce(refusedFor(path));
+      fireEvent.change(field('description'), { target: { value: `New text for ${path}` } });
+      fireEvent.click(save('description'));
+      await waitFor(() => expect(save('description')).toBeEnabled());
+      expect((await status('description')).textContent).toBe(
+        'com_mindstone_ad_not_saved these settings need the advanced-settings permission',
+      );
+    }
+    // Its own description refused is still the other case.
+    mockPatch.mockRejectedValueOnce(refusedFor('agents.description.description'));
+    fireEvent.click(save('description'));
+    await waitFor(async () =>
+      expect((await status('description')).textContent).toBe('com_mindstone_ad_refused'),
+    );
+  });
+
+  it('holds the field while a save is on its way, so nothing typed meanwhile is lost', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    mockPatch.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    renderCard();
+    expect(field()).toBeEnabled();
+    fireEvent.change(field(), { target: { value: 'Knows the plant.' } });
+    fireEvent.click(save());
+    await waitFor(() => expect(field()).toBeDisabled());
+    expect(save()).toBeDisabled();
+    finish({ changed: ['agents.default.description'] });
+    expect(await status()).toHaveTextContent('com_mindstone_ad_saved');
+    expect(field()).toBeEnabled();
+
+    // And after a refused save.
+    mockPatch.mockRejectedValue({ response: { status: 502, data: {} } });
+    fireEvent.change(field(), { target: { value: 'Knows the pumps.' } });
+    fireEvent.click(save());
+    await waitFor(async () =>
+      expect((await status()).textContent).toBe('com_mindstone_ad_not_saved'),
+    );
+    expect(field()).toBeEnabled();
+    expect(field()).toHaveValue('Knows the pumps.');
+  });
+
+  it('names each agent as the model menu does: by the names the menu reads', async () => {
+    mockGet.mockResolvedValue({
+      names: { 'mindstone/default': 'MindStone', 'mindstone/analyst': 'Juniper (analyst)' },
+      descriptions: {},
+    });
+    renderCard({
+      agents: [
+        { agentId: 'default', name: 'MindStone Agent' },
+        { agentId: 'analyst', name: 'Juniper' },
+      ],
+    });
+    // Until the names are read, the menu's rule: the agent's own name.
+    expect(screen.getByLabelText('com_mindstone_ad_label_named Juniper')).toBe(field('analyst'));
+    expect(await screen.findByLabelText('com_mindstone_ad_label_named Juniper (analyst)')).toBe(
+      field('analyst'),
+    );
+    expect(screen.getByLabelText('com_mindstone_ad_label_named MindStone')).toBe(field());
+    expect(mockGet).toHaveBeenCalledTimes(1);
+    expect(mockGet).toHaveBeenCalledWith('/api/mindstone-model-names');
+    expect(screen.queryByLabelText(/MindStone Agent/)).toBeNull();
+  });
+
+  it("names each agent by the menu's rule when its names cannot be read", async () => {
+    mockGet.mockRejectedValue(new Error('down'));
+    renderCard({
+      agents: [
+        { agentId: 'default', name: 'MindStone Agent' },
+        { agentId: 'analyst' },
+        { agentId: 'writer', name: 'Quill' },
+      ],
+    });
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+    expect(screen.getByLabelText('com_mindstone_ad_label_named MindStone')).toBe(field());
+    expect(screen.getByLabelText('com_mindstone_ad_label_named MindStone (analyst)')).toBe(
+      field('analyst'),
+    );
+    expect(screen.getByLabelText('com_mindstone_ad_label_named Quill')).toBe(field('writer'));
   });
 
   it("adds the gateway's text to a 403 that does not name the description, and says so when the settings changed meanwhile (412)", async () => {

@@ -3300,6 +3300,7 @@
   "com_mindstone_ad_invalid": "One line, up to 160 characters, plain text.",
   "com_mindstone_ad_invalid_line_break": "Remove the line break.",
   "com_mindstone_ad_not_saved": "The description could not be saved.",
+  "com_mindstone_ad_refused": "The description could not be saved. If the text is one plain line of up to 160 characters, this MindStone-Agent version may not support descriptions yet: update the gateway and try again.",
   "com_mindstone_ad_removed": "Removed. It can take about 20 seconds to leave the model menu.",
   "com_mindstone_ent_registered": "Saved {{0}}: {{1}} models, sent to {{2}}.",
   "com_mindstone_ent_test": "Test",

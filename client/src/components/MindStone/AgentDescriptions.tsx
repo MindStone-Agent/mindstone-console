@@ -6,7 +6,9 @@
  * The gateway allows this change without the advanced-settings permission and
  * checks the text. The same rule is checked here before anything is sent, and
  * a value that fails it is shown and flagged as typed, never altered: the
- * gateway's answer to a refused value reads as a permission problem.
+ * gateway's answer to a refused value reads as a permission problem, and so
+ * does the answer of an older gateway that has no descriptions at all.
+ * Each agent is named as the model menu names it.
  */
 import { useEffect, useState } from 'react';
 import { request } from 'librechat-data-provider';
@@ -83,8 +85,24 @@ export function describedAgents(
     }));
 }
 
-/** A refused save: its status, the gateway's text, and whether the answer is about the description. */
-function refusal(error: unknown): { status?: number; text?: string; namesField: boolean } {
+/** The titles setup gives an agent before it has a name of its own, as the names route knows them. */
+const PLACEHOLDER_TITLE = /^mindstone agent(?: identity pending)?$/i;
+
+/**
+ * The name the model menu shows for an agent when the menu's names cannot be
+ * read: the names route's rule for one agent. Its own name, or MindStone in
+ * place of setup's placeholder or of no name.
+ */
+export function menuAgentName(id: string, name: string | undefined): string {
+  if (name && !PLACEHOLDER_TITLE.test(name)) return name;
+  return id === 'default' ? 'MindStone' : `MindStone (${id})`;
+}
+
+/** A refused save: its status, the gateway's text, and whether the answer is about this agent's description. */
+function refusal(
+  error: unknown,
+  agentId: string,
+): { status?: number; text?: string; namesField: boolean } {
   const response = (error as { response?: { status?: number; data?: unknown } })?.response;
   const data = record(response?.data);
   const errors = (Array.isArray(data.errors) ? data.errors : []).filter(
@@ -93,19 +111,23 @@ function refusal(error: unknown): { status?: number; text?: string; namesField: 
   return {
     status: response?.status,
     text: typeof data.error === 'string' ? data.error : undefined,
-    namesField: errors.some((entry) => entry.path?.includes('description')),
+    // The whole path, not a part of it: an agent may itself be called "description".
+    namesField: errors.some((entry) => entry.path === `agents.${agentId}.description`),
   };
 }
 
 function DescriptionField({
   agent,
   named,
+  menuName,
   etag,
   onSaved,
 }: {
   agent: DescribedAgent;
   /** Say which agent the field is for: there is more than one. */
   named: boolean;
+  /** The agent's name in the model menu. */
+  menuName: string;
   etag: string | null;
   onSaved: () => Promise<void> | void;
 }) {
@@ -122,7 +144,6 @@ function DescriptionField({
   const check = checkAgentDescription(draft);
   const length = [...draft.trim()].length;
   const changed = check.ok ? (check.value ?? '') !== agent.description : true;
-  const label = agent.name ?? agent.id;
   const hintId = `ms-agent-description-hint-${agent.id}`;
   const invalidId = `ms-agent-description-invalid-${agent.id}`;
 
@@ -143,15 +164,16 @@ function DescriptionField({
       });
       await onSaved();
     } catch (error) {
-      const refused = refusal(error);
+      const refused = refusal(error, agent.id);
       const notSaved = localize('com_mindstone_ad_not_saved');
       let text = refused.text ? `${notSaved} ${refused.text}` : notSaved;
       if (refused.status === 412) {
         text = localize('com_mindstone_stale_save');
       } else if (refused.status === 403 && refused.namesField) {
         // The value passed the check here and the gateway still refused it: its text for
-        // that is about a permission, which is not what is wrong.
-        text = notSaved;
+        // that is about a permission, which is not what is wrong. Either the gateway's
+        // rule is stricter than the one here, or it is a version without descriptions.
+        text = localize('com_mindstone_ad_refused');
       }
       setMessage({ ok: false, text });
     } finally {
@@ -164,7 +186,7 @@ function DescriptionField({
       <label className="flex flex-col gap-1 text-sm">
         <span className="font-medium">
           {named
-            ? localize('com_mindstone_ad_label_named', { 0: visibleText(label) })
+            ? localize('com_mindstone_ad_label_named', { 0: visibleText(menuName) })
             : localize('com_mindstone_ad_label')}
         </span>
         {/* A text area, so a pasted line break is shown and flagged, not dropped by the field. */}
@@ -172,6 +194,8 @@ function DescriptionField({
           rows={2}
           className="w-full rounded border border-border-medium bg-surface-secondary p-2"
           value={draft}
+          // Held while a save is on its way: what is typed then would be replaced by the saved value.
+          disabled={busy}
           aria-describedby={check.ok ? hintId : `${invalidId} ${hintId}`}
           aria-invalid={!check.ok || undefined}
           data-testid={`ms-agent-description-text-${agent.id}`}
@@ -238,6 +262,25 @@ export default function AgentDescriptions({
 }) {
   const localize = useLocalize();
   const listed = describedAgents(config, agents);
+  // The names the model menu shows, from the same route: Settings then calls an agent
+  // what the menu calls it. Until they are read, or if they cannot be, its rule is used.
+  const [menuNames, setMenuNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let current = true;
+    Promise.resolve()
+      .then(() => request.get<{ names?: Record<string, string> }>('/api/mindstone-model-names'))
+      .then((info) => {
+        if (current) setMenuNames(record(info?.names) as Record<string, string>);
+      })
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, []);
+  const menuName = (agent: DescribedAgent) => {
+    const read = menuNames[`mindstone/${agent.id}`];
+    return typeof read === 'string' && read ? read : menuAgentName(agent.id, agent.name);
+  };
   return (
     <section
       className="rounded-xl border border-border-medium bg-surface-primary p-4"
@@ -254,6 +297,7 @@ export default function AgentDescriptions({
             key={agent.id}
             agent={agent}
             named={listed.length > 1}
+            menuName={menuName(agent)}
             etag={etag}
             onSaved={onSaved}
           />

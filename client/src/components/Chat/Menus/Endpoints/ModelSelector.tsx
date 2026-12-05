@@ -9,9 +9,9 @@ import {
   renderCustomGroups,
 } from './components';
 import { ModelSelectorProvider, useModelSelectorContext } from './ModelSelectorContext';
-import { mindStoneOnlyModelDescription } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { useShortcutAriaKey, useShortcutHint } from '~/hooks/useKeyboardShortcuts';
 import { ModelSelectorChatProvider } from './ModelSelectorChatContext';
+import { SelectedModelLabel } from './components/SelectedModelLabel';
 import { getSelectedIcon, getDisplayValue } from './utils';
 import { CustomMenu as Menu } from './CustomMenu';
 import DialogManager from './DialogManager';
@@ -65,10 +65,7 @@ function ModelSelectorContent() {
       }),
     [localize, agentsMap, modelSpecs, selectedValues, mappedEndpoints],
   );
-  const selectedDescription = useMemo(
-    () => mindStoneOnlyModelDescription(mappedEndpoints ?? [], selectedValues),
-    [mappedEndpoints, selectedValues],
-  );
+  const endpoints = useMemo(() => mappedEndpoints ?? [], [mappedEndpoints]);
 
   const trigger = (
     <TooltipAnchor
@@ -86,16 +83,11 @@ function ModelSelectorContent() {
               {selectedIcon}
             </div>
           )}
-          <span className="truncate text-left">{selectedDisplayValue}</span>
-          {/* Plain text, where there is room: it gives way before the name does. */}
-          {selectedDescription && (
-            <span
-              className="hidden min-w-0 shrink-[100] truncate text-left text-xs text-text-secondary sm:inline"
-              data-testid="model-selector-description"
-            >
-              {selectedDescription}
-            </span>
-          )}
+          <SelectedModelLabel
+            displayValue={selectedDisplayValue}
+            endpoints={endpoints}
+            selectedValues={selectedValues}
+          />
         </button>
       }
     />
