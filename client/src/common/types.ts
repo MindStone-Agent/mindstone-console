@@ -657,6 +657,9 @@ export type TFinalResData = Omit<TBaseResData, 'conversation'> & {
   conversation: Partial<t.TConversation> & Pick<t.TConversation, 'conversationId'>;
   requestMessage?: t.TMessage;
   responseMessage?: t.TMessage;
+  /** A later turn is generating the conversation's title after the stream
+   *  closed; the client polls gen_title for it. */
+  titlePending?: boolean;
 };
 
 export type TVectorStore = {

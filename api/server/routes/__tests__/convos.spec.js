@@ -201,6 +201,27 @@ describe('Convos Routes', () => {
     expect(moderateText).not.toHaveBeenCalled();
   });
 
+  /** Issue #94: a title owed to a later turn is cached by addTitle under
+   *  `${userId}-${conversationId}`; the client's poll reads it back here. */
+  describe('GET /gen_title/:conversationId', () => {
+    it('returns and clears the title cached under the user and conversation id', async () => {
+      const store = new Map([['test-user-123-convo-owed', 'Owed Title']]);
+      const cache = {
+        get: jest.fn(async (key) => store.get(key)),
+        delete: jest.fn(async (key) => store.delete(key)),
+      };
+      const getLogStores = require('~/cache/getLogStores');
+      getLogStores.mockReturnValueOnce(cache);
+
+      const response = await request(app).get('/api/convos/gen_title/convo-owed');
+
+      expect(getLogStores).toHaveBeenCalledWith('GEN_TITLE');
+      expect(response.status).toBe(200);
+      expect(response.body).toEqual({ title: 'Owed Title' });
+      expect(cache.delete).toHaveBeenCalledWith('test-user-123-convo-owed');
+    });
+  });
+
   describe('GET /:conversationId', () => {
     it('returns an ordinary owned conversation', async () => {
       getConvo.mockResolvedValue({ conversationId: 'ordinary', title: 'Ordinary' });

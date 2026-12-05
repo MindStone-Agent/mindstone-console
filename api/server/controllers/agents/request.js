@@ -3145,7 +3145,12 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
               }),
               {
                 cancel: () => titleAbortController.abort(),
-                text: owedTitle?.text ?? (text || getAttachmentTitleText(req.body.files)),
+                // An edit of the first message titles from its new text, also when its title is owed on.
+                text:
+                  (owedTitle && parentMessageId === Constants.NO_PARENT
+                    ? text || getAttachmentTitleText(req.body.files)
+                    : '') ||
+                  (owedTitle?.text ?? (text || getAttachmentTitleText(req.body.files))),
               },
             );
           }
@@ -3189,6 +3194,10 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
               }),
             },
             ...(pendingSteers.length > 0 && { pendingSteers }),
+            // This turn requests an owed title after the stream closes, so no
+            // `title` event can carry it: tell the client to poll gen_title for
+            // it, as it does for a new conversation's first turn.
+            ...(owedTitle != null && { titlePending: true }),
           };
 
           logger.debug(
@@ -3247,9 +3256,15 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
           // Built from the first user message only (`immediate` leaves out this
           // turn's reply, which may answer a later message), and saved only while
           // the conversation is still untitled, so a rename is never overwritten.
+          // A claimant that is itself the first message (an edit-and-resubmit of
+          // it) is the first message now, so it titles from its own text.
           const claim = owedTitle;
+          const ownFirstMessageText =
+            parentMessageId === Constants.NO_PARENT
+              ? text || getAttachmentTitleText(req.body.files)
+              : '';
           trailingWritePromise = addTitle(req, {
-            text: claim.text,
+            text: ownFirstMessageText || claim.text,
             conversationId,
             client,
             immediate: true,

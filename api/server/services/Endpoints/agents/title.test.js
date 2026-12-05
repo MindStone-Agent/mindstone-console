@@ -366,6 +366,13 @@ describe('agents addTitle', () => {
 
       expect(mockGetConvo).toHaveBeenCalledWith('user-1', 'cid-retitle');
       expect(client.titleConvo).toHaveBeenCalledTimes(1);
+      // The key GET /api/convos/gen_title/:conversationId reads, so the open
+      // page's poll picks the title up live.
+      expect(mockCache.set).toHaveBeenCalledWith(
+        'user-1-cid-retitle',
+        'Retitled',
+        expect.any(Number),
+      );
       expect(mockSaveConvo).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({ conversationId: 'cid-retitle', title: 'Retitled' }),
