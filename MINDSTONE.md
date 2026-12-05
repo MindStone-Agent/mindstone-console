@@ -30,7 +30,7 @@ This repository is **MindStone Console**, the web interface for [MindStone-Agent
 | Sidebar (#53) | A MindStone section in the left sidebar, for admins, links to each MindStone page (`MindStoneSection.tsx`). |
 | Skills (MindStone-Agent #104, #83) | A `/mindstone/skills` page: draft a skill from a built-in one or from scratch, review it, install it (advanced settings), and uninstall an installed skill. |
 | Memory (#53, #90) | A `/mindstone/memory` page: the embedding model, automatic recall and the memory store's status, with a link to change the setup. |
-| Model providers (MindStone-Agent #126, #98) | A `/mindstone/providers` page: the providers, a live Test for each, API keys for hosted providers, and enterprise endpoints to add or remove. Adding, testing and removing need advanced settings. |
+| Model providers (MindStone-Agent #126, #98) | A `/mindstone/providers` page: the providers, a live Test for each, API keys for hosted providers, and enterprise endpoints to add or remove. Setting a key, adding, testing and removing need advanced settings. |
 | Models (#92) | A `/mindstone/models` page: the default model, each agent's model, the vision model and conversation length, each saved as a patch of one config section. The session reload size sits under Advanced and needs advanced settings. |
 | MCP servers (#68) | A `/mindstone/mcp` page: add an HTTPS tool server, look at its tools with the text the agent would be told, and allow them one at a time. Every change needs advanced settings. |
 | Documents (#91) | A `/mindstone/documents` page: add `.md` and `.txt` files to the shared knowledge base `documents`, see its documents and index state, and remove an uploaded one (`KbDocuments.tsx`, also used for a persona's knowledge bases). |
