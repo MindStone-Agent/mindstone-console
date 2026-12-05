@@ -298,6 +298,20 @@ describe('MindStone Skill Builder page', () => {
       );
     });
 
+    it('shows hidden characters in the name on the button that confirms', async () => {
+      // U+202E turns the text after it around: unescaped, the button would read as another skill.
+      lists([installed('reversed', 'Tri\u202Eage'), installed('weekly-report', 'Weekly report')]);
+      renderPage();
+      const question = await ask('reversed');
+      const confirm = within(question).getByRole('button', {
+        name: 'com_mindstone_skill_uninstall_confirm_named Tri\\u{202E}age',
+      });
+      expect(confirm).toHaveTextContent(
+        /^com_mindstone_skill_uninstall_confirm_named Tri\\u\{202E\}age$/,
+      );
+      expect(confirm.textContent).not.toContain('\u202E');
+    });
+
     it('says what uninstalling means for a built-in, a skill with a draft and one without', async () => {
       lists([
         installed('integration-builder', 'Integration Builder'),

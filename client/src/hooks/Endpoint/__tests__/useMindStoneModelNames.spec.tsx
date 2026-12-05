@@ -5,7 +5,7 @@
  */
 import React from 'react';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, focusManager, useQuery } from '@tanstack/react-query';
 import useMindStoneModelNames, {
   refreshModelsWhenAgentsChange,
   useMindStoneModelDescriptions,
@@ -235,14 +235,18 @@ describe('useMindStoneModelNames and useMindStoneModelDescriptions', () => {
       expect(refreshes()).toBe(0);
     });
 
-    it('leaves the models alone when an empty answer comes between two with the same agents', async () => {
+    it('reads the models again, once, when the same agents come back after empty answers', async () => {
       const { refreshes } = await open();
       await poll({ names: {} });
       expect(refreshes()).toBe(0);
       await poll({});
       expect(refreshes()).toBe(0);
+      // The gateway is back: the models may hold the default list from while it was not.
       await poll({ names: NAMES });
-      expect(refreshes()).toBe(0);
+      expect(refreshes()).toBe(1);
+      await poll({ names: NAMES });
+      await tick(60_000);
+      expect(refreshes()).toBe(1);
     });
 
     it('reads the models again, once, when other agents follow an empty answer', async () => {
@@ -281,7 +285,7 @@ describe('useMindStoneModelNames and useMindStoneModelDescriptions', () => {
       await poll({ names: { 'gpt-4o': 'GPT' } });
       expect(refreshes()).toBe(0);
       await poll({ names: NAMES });
-      expect(refreshes()).toBe(0);
+      expect(refreshes()).toBe(1);
     });
 
     it('keeps a separate memory for each query client', () => {
@@ -300,6 +304,170 @@ describe('useMindStoneModelNames and useMindStoneModelDescriptions', () => {
       refreshModelsWhenAgentsChange(two.client, NAMES);
       expect(two.refreshes()).toBe(1);
       expect(one.refreshes()).toBe(1);
+    });
+  });
+
+  describe('when the agents change and the model menu is using the models', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => {
+      focusManager.setFocused(undefined);
+      jest.useRealTimers();
+    });
+
+    const tick = (ms: number) =>
+      act(async () => {
+        await jest.advanceTimersByTimeAsync(ms);
+      });
+
+    const LISTED = { MindStone: ['mindstone/default', 'mindstone/analyst'] };
+    const LISTED_THIRD = { MindStone: [...LISTED.MindStone, 'mindstone/third'] };
+    /** What the server lists while it can't read the gateway. */
+    const LISTED_DEFAULT = { MindStone: ['mindstone/default'] };
+    const WITH_THIRD = { ...NAMES, 'mindstone/third': 'Third' };
+
+    /**
+     * A page that read its models once and keeps using them, as the model menu does, beside
+     * the names, after the first read of the names. `readModels` is every later read.
+     */
+    async function open() {
+      const readModels = jest.fn();
+      const { result } = renderHook(
+        () => {
+          // The list is read while rendering, as a component that shows it reads it.
+          const { data } = useQuery(['models'], readModels, {
+            initialData: LISTED,
+            staleTime: Infinity,
+            refetchOnMount: false,
+            refetchOnWindowFocus: false,
+            refetchOnReconnect: false,
+          });
+          useMindStoneModelNames(true);
+          return data;
+        },
+        { wrapper: wrapper() },
+      );
+      await tick(0);
+      expect(mockGet).toHaveBeenCalledTimes(1);
+      expect(readModels).not.toHaveBeenCalled();
+      return { readModels, listed: () => result.current };
+    }
+
+    /** The names answer this from now on, and one more read of them happens. */
+    async function poll(names: Record<string, string>) {
+      mockGet.mockResolvedValue({ names });
+      const asked = mockGet.mock.calls.length;
+      await tick(10_000);
+      expect(mockGet).toHaveBeenCalledTimes(asked + 1);
+      // What a read of the models gave reaches the component a moment later.
+      await tick(1);
+    }
+
+    it('reads the models once when an agent is added, and the menu gets the new list', async () => {
+      const { readModels, listed } = await open();
+      readModels.mockResolvedValue(LISTED_THIRD);
+      await poll(WITH_THIRD);
+      expect(readModels).toHaveBeenCalledTimes(1);
+      expect(listed()).toEqual(LISTED_THIRD);
+      await tick(60_000);
+      expect(mockGet.mock.calls.length).toBeGreaterThanOrEqual(7);
+      expect(readModels).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads no models while the names give the same agents', async () => {
+      const { readModels, listed } = await open();
+      await tick(60_000);
+      expect(mockGet.mock.calls.length).toBeGreaterThanOrEqual(6);
+      expect(readModels).not.toHaveBeenCalled();
+      expect(listed()).toEqual(LISTED);
+    });
+
+    it('asks again at the next names answer when the models could not be read, then stops', async () => {
+      const { readModels, listed } = await open();
+      readModels.mockRejectedValue(new Error('500'));
+      await poll(WITH_THIRD);
+      expect(readModels).toHaveBeenCalledTimes(1);
+      // Once for each names answer while it fails, and the menu keeps the list it had.
+      await poll(WITH_THIRD);
+      expect(readModels).toHaveBeenCalledTimes(2);
+      expect(listed()).toEqual(LISTED);
+      readModels.mockResolvedValue(LISTED_THIRD);
+      await poll(WITH_THIRD);
+      expect(readModels).toHaveBeenCalledTimes(3);
+      expect(listed()).toEqual(LISTED_THIRD);
+      await tick(60_000);
+      expect(readModels).toHaveBeenCalledTimes(3);
+    });
+
+    it('reads the models once more when the gateway comes back with the same agents', async () => {
+      const { readModels, listed } = await open();
+      // The gateway goes away as an agent is added: the models come as the default list.
+      readModels.mockResolvedValue(LISTED_DEFAULT);
+      await poll(WITH_THIRD);
+      expect(readModels).toHaveBeenCalledTimes(1);
+      expect(listed()).toEqual(LISTED_DEFAULT);
+      await poll({});
+      await poll({});
+      await poll({});
+      expect(readModels).toHaveBeenCalledTimes(1);
+      readModels.mockResolvedValue(LISTED_THIRD);
+      await poll(WITH_THIRD);
+      expect(readModels).toHaveBeenCalledTimes(2);
+      expect(listed()).toEqual(LISTED_THIRD);
+      await tick(60_000);
+      expect(readModels).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks again when the names come back and that read of the models fails', async () => {
+      const { readModels, listed } = await open();
+      await poll({});
+      readModels.mockRejectedValue(new Error('500'));
+      await poll(NAMES);
+      expect(readModels).toHaveBeenCalledTimes(1);
+      readModels.mockResolvedValue(LISTED);
+      await poll(NAMES);
+      expect(readModels).toHaveBeenCalledTimes(2);
+      expect(listed()).toEqual(LISTED);
+      await tick(60_000);
+      expect(readModels).toHaveBeenCalledTimes(2);
+    });
+
+    it('starts no second read of the models while one is in flight', async () => {
+      const { readModels, listed } = await open();
+      let answer: (models: typeof LISTED) => void = () => undefined;
+      readModels.mockImplementation(
+        () => new Promise<typeof LISTED>((resolve) => (answer = resolve)),
+      );
+      await poll(WITH_THIRD);
+      expect(readModels).toHaveBeenCalledTimes(1);
+      await poll(WITH_THIRD);
+      await poll(WITH_THIRD);
+      expect(readModels).toHaveBeenCalledTimes(1);
+      expect(listed()).toEqual(LISTED);
+      await act(async () => answer(LISTED_THIRD));
+      await tick(1);
+      expect(listed()).toEqual(LISTED_THIRD);
+      await tick(60_000);
+      expect(readModels).toHaveBeenCalledTimes(1);
+    });
+
+    it('reads the models once more when the names went empty during a read of them', async () => {
+      const { readModels, listed } = await open();
+      let answer: (models: typeof LISTED) => void = () => undefined;
+      readModels.mockImplementation(
+        () => new Promise<typeof LISTED>((resolve) => (answer = resolve)),
+      );
+      await poll(WITH_THIRD);
+      await poll({});
+      expect(readModels).toHaveBeenCalledTimes(1);
+      await act(async () => answer(LISTED_DEFAULT));
+      await tick(1);
+      expect(listed()).toEqual(LISTED_DEFAULT);
+      readModels.mockResolvedValue(LISTED_THIRD);
+      await poll(WITH_THIRD);
+      expect(readModels).toHaveBeenCalledTimes(2);
+      expect(listed()).toEqual(LISTED_THIRD);
+      await tick(60_000);
+      expect(readModels).toHaveBeenCalledTimes(2);
     });
   });
 });
