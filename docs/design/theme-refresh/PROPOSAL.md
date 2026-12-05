@@ -66,7 +66,7 @@ These are for the component pass.
 
 **Goal:** someone used to Copilot Studio, ChatGPT, Claude.ai or Gemini should find the Console modern and familiar, not dated or amateurish.
 
-**Method:** screenshots of every main page, in light and dark, on desktop and phone, taken from a fresh install of `main` (`before/`). The first proposal previewed an amber accent with a mock stylesheet. After the decision above, `after/` holds the same pages with the blue-green theme as built.
+**Method:** screenshots of every main page, in light and dark, on desktop and phone, taken from a fresh install of `main` (`before/`). The first proposal previewed an amber accent with a mock stylesheet. After the decision above, `after/` holds a selection of the same pages, desktop and phone, with the blue-green theme as built.
 
 ## What we have now
 
@@ -166,6 +166,8 @@ The **MindStone pages** (settings, setup, personas, skills, approvals, memory, p
 |---|---|
 | ![Settings, light](after/light-settings.png) | ![Settings, dark](after/dark-settings.png) |
 | ![Skills, light](after/light-skills.png) | ![Chat, dark](after/dark-chat.png) |
+| ![Settings, phone, light](after/light-phone-settings.png) | ![Settings, phone, dark](after/dark-phone-settings.png) |
+| ![Model picker, phone, dark](after/dark-phone-chat-picker.png) | ![Composer, phone, dark](after/dark-phone-chat-composer.png) |
 
 These show the color layer: the palette, navy dark surfaces, the accent on buttons, links and focus. The structural items need the shared components below: page headers, buttons instead of links, empty states and the stepper.
 
