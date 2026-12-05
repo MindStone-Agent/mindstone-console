@@ -140,14 +140,14 @@ export default function YourSetup({
                 <span className="text-text-secondary">{localize('com_mindstone_ys_not_set')}</span>
               )}
               {choice.manage && (
-                <Link to={choice.manage.to} className="underline">
+                <Link to={choice.manage.to} className="text-link underline hover:text-link-hover">
                   {localize(choice.manage.label)}
                 </Link>
               )}
               {choice.change && choice.skipped && (
                 <Link
                   to={`/mindstone/onboarding?change=${choice.change}&from=settings`}
-                  className="underline"
+                  className="text-link underline hover:text-link-hover"
                   data-testid={`ms-setup-${choice.key}-set-up`}
                 >
                   {localize('com_mindstone_ys_set_up_memory')}
@@ -156,7 +156,7 @@ export default function YourSetup({
               {choice.change && !choice.skipped && (
                 <Link
                   to={`/mindstone/onboarding?change=${choice.change}&from=settings`}
-                  className="underline"
+                  className="text-link underline hover:text-link-hover"
                   data-testid={`ms-setup-${choice.key}-change`}
                   aria-label={
                     choice.key === 'provider'

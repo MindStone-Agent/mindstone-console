@@ -374,7 +374,7 @@ export default function MindStoneMcpView() {
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
         <div className="flex items-center justify-between">
           <h1 className="text-2xl font-semibold">{localize('com_mindstone_mcp_title')}</h1>
-          <Link to="/mindstone" className="text-sm underline">
+          <Link to="/mindstone" className="text-sm text-link underline hover:text-link-hover">
             {localize('com_mindstone_sec_back')}
           </Link>
         </div>

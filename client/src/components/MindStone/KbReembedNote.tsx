@@ -55,7 +55,7 @@ export default function KbReembedNote({
       {reembed.gaveUp && (
         <button
           type="button"
-          className="ml-2 underline"
+          className="ml-2 text-link underline hover:text-link-hover"
           disabled={retry === 'busy'}
           data-testid={`${testId}-retry`}
           onClick={async () => {

@@ -17,7 +17,7 @@ export default function MindStoneDocumentsView() {
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
         <div className="flex items-center justify-between">
           <h1 className="text-2xl font-semibold">{localize('com_mindstone_docs_title')}</h1>
-          <Link to="/mindstone" className="text-sm underline">
+          <Link to="/mindstone" className="text-sm text-link underline hover:text-link-hover">
             {localize('com_mindstone_docs_back')}
           </Link>
         </div>
@@ -26,7 +26,7 @@ export default function MindStoneDocumentsView() {
         </p>
         <p className="text-sm text-text-secondary" data-testid="ms-docs-persona-note">
           {localize('com_mindstone_docs_persona_note')}{' '}
-          <Link to="/mindstone/personas" className="underline">
+          <Link to="/mindstone/personas" className="text-link underline hover:text-link-hover">
             {localize('com_mindstone_docs_personas_link')}
           </Link>
         </p>

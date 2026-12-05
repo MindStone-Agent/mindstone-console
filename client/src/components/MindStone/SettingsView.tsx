@@ -260,7 +260,7 @@ export default function MindStoneSettingsView() {
                         {' '}
                         <Link
                           to={`/mindstone/onboarding?step=${link.step}`}
-                          className="text-sm underline"
+                          className="text-sm text-link underline hover:text-link-hover"
                         >
                           {localize(link.label)}
                         </Link>
@@ -274,28 +274,46 @@ export default function MindStoneSettingsView() {
               to="/mindstone/onboarding"
               className={
                 status.onboarded
-                  ? 'mt-2 inline-block text-sm underline'
+                  ? 'mt-2 inline-block text-sm text-link underline hover:text-link-hover'
                   : 'mt-3 inline-block rounded bg-surface-submit px-4 py-2 text-white'
               }
             >
               {localize(status.onboarded ? 'com_mindstone_onb_rerun' : 'com_mindstone_onb_start')}
             </Link>{' '}
-            <Link to="/mindstone/diagnostics" className="ml-3 mt-2 inline-block text-sm underline">
+            <Link
+              to="/mindstone/diagnostics"
+              className="ml-3 mt-2 inline-block text-sm text-link underline hover:text-link-hover"
+            >
               {localize('com_mindstone_diag_title')}
             </Link>{' '}
-            <Link to="/mindstone/approvals" className="ml-3 mt-2 inline-block text-sm underline">
+            <Link
+              to="/mindstone/approvals"
+              className="ml-3 mt-2 inline-block text-sm text-link underline hover:text-link-hover"
+            >
               {localize('com_mindstone_appr_title')}
             </Link>{' '}
-            <Link to="/mindstone/skills" className="ml-3 mt-2 inline-block text-sm underline">
+            <Link
+              to="/mindstone/skills"
+              className="ml-3 mt-2 inline-block text-sm text-link underline hover:text-link-hover"
+            >
               {localize('com_mindstone_skill_manage')}
             </Link>{' '}
-            <Link to="/mindstone/personas" className="ml-3 mt-2 inline-block text-sm underline">
+            <Link
+              to="/mindstone/personas"
+              className="ml-3 mt-2 inline-block text-sm text-link underline hover:text-link-hover"
+            >
               {localize('com_mindstone_per_title')}
             </Link>{' '}
-            <Link to="/mindstone/documents" className="ml-3 mt-2 inline-block text-sm underline">
+            <Link
+              to="/mindstone/documents"
+              className="ml-3 mt-2 inline-block text-sm text-link underline hover:text-link-hover"
+            >
               {localize('com_mindstone_docs_title')}
             </Link>{' '}
-            <Link to="/mindstone/providers" className="ml-3 mt-2 inline-block text-sm underline">
+            <Link
+              to="/mindstone/providers"
+              className="ml-3 mt-2 inline-block text-sm text-link underline hover:text-link-hover"
+            >
               {localize('com_mindstone_prov_title')}
             </Link>
           </section>
@@ -474,7 +492,10 @@ export default function MindStoneSettingsView() {
               <h2 id="ms-secrets" className="mb-2 text-lg font-medium">
                 {localize('com_mindstone_store_secret')}
               </h2>
-              <Link to="/mindstone/secrets" className="mb-2 inline-block text-sm underline">
+              <Link
+                to="/mindstone/secrets"
+                className="mb-2 inline-block text-sm text-link underline hover:text-link-hover"
+              >
                 {localize('com_mindstone_sec_manage')}
               </Link>
               <p className="mb-2 text-sm text-text-secondary">

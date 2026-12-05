@@ -836,7 +836,11 @@ export default function MindStoneOnboardingView() {
         </h1>
         {changing ? (
           <p className="text-sm">
-            <Link to={back.path} className="underline" data-testid="ms-onb-change-back">
+            <Link
+              to={back.path}
+              className="text-link underline hover:text-link-hover"
+              data-testid="ms-onb-change-back"
+            >
               {localize(back.label)}
             </Link>
           </p>
@@ -1366,7 +1370,7 @@ export default function MindStoneOnboardingView() {
               {canSkipMemory && (
                 <button
                   type="button"
-                  className="text-sm underline disabled:opacity-50"
+                  className="text-sm text-link underline hover:text-link-hover disabled:opacity-50"
                   disabled={busy || pulling}
                   aria-describedby="ms-onb-memory-skip-hint"
                   data-testid="ms-onb-memory-skip"
