@@ -8,6 +8,12 @@ The direction is agreed, with a palette change: **blue-green** instead of amber.
 - **Type:** Inter for headings.
 - **Chat:** unchanged apart from the new colors.
 
+**More color (Clint, same day, after the first build):** blues and greens throughout, not just gray with blue buttons.
+- **Green:** success and error words use the status colors. Secondary actions have a teal-green outline. Done setup steps and checkmarks are green, and the current nav item gets a green accent bar.
+- **Light mode:** a pale blue-green sidebar and page header bands, with the reading surface kept white. Card borders are tinted blue.
+- **Composer:** a brand-blue edge and send button (teal in dark).
+- **Gold:** warnings and pending only.
+
 **Built in two parts:**
 1. **The color layer:** `client/src/theme-blue-green.css`, below.
 2. **Component polish:** page headers, empty states, the setup stepper and gold badges, in a second change.
@@ -25,11 +31,12 @@ The amber accent in the sections further down was the first proposal and is supe
 | `--palette-blue` | `#004EA8` | light primary buttons and links |
 | `--palette-blue-mid` | `#517DB9` | dark strong borders |
 | `--palette-blue-soft` / `-light` | `#8BBEE8` / `#BCDFF9` | dark muted and secondary text |
-| `--palette-teal` | `#007D8A` | dark primary buttons; light accent and focus ring |
-| `--palette-teal-deep` | `#00626C` | button hover; light success text |
+| `--palette-teal` | `#007D8A` | dark primary buttons; light focus ring; dark composer edge |
+| `--palette-teal-deep` | `#00626C` | light accent (secondary buttons, nav bar, current marks); light success text |
 | `--palette-green` | `#00C19F` | dark links and focus ring |
 | `--palette-mint` | `#B6F4E8` | dark link hover |
-| `--palette-gold` | `#F8C838` | small accents only (never text: 1.6:1 on white) |
+| `--palette-gold` | `#F8C838` | dark warnings and pending; never text on white (1.6:1) |
+| light sidebar and header band | `#E4F2F4` | `--surface-primary-alt` in light |
 
 A deployment can restyle the Console by overriding the `--palette-*` tokens in a stylesheet loaded after this one. A server-side theme definition, where one is set, replaces all of this.
 
@@ -51,9 +58,19 @@ A deployment can restyle the Console by overriding the `--palette-*` tokens in a
 | Dark: white on the primary button (teal) / its hover | 4.9 / 7.1 |
 | Dark: text on the selected sidebar item | 8.5 |
 | Dark: focus ring (green) on the page | 7.3 |
+| Light: body / secondary / link text on the sidebar and header band | 14.7 / 7.3 / 6.9 |
+| Light: text on the selected sidebar item; its accent bar | 12.4; 5.2 |
+| Light: secondary button text (teal-deep) at rest / on hover | 7.1 / 5.6 |
+| Light: error / warning text on white | 6.5 / 5.0 |
+| Light: white on the send button | 7.9 |
+| Dark: secondary button text (green) at rest on a card / on hover | 7.2 / 5.0 |
+| Dark: gold warning / red error text on a card | 10.5 / 8.7 |
+| Dark: link and body text on the header band | 6.7 / 13.6 |
+| Dark: white on the send button (teal) | 4.9 |
+
+High contrast keeps its own composer and send button.
 
 **Known, not changed here:**
-- Some MindStone pages hard-code `text-green-600` and `text-red-600` for status words, which were already below AA on dark surfaces.
 - Markdown tables in chat use a fixed grey in dark mode.
 - The first paint before the app loads is near-black.
 
@@ -168,6 +185,8 @@ The **MindStone pages** (settings, setup, personas, skills, approvals, memory, p
 | ![Skills, light](after/light-skills.png) | ![Chat, dark](after/dark-chat.png) |
 | ![Settings, phone, light](after/light-phone-settings.png) | ![Settings, phone, dark](after/dark-phone-settings.png) |
 | ![Model picker, phone, dark](after/dark-phone-chat-picker.png) | ![Composer, phone, dark](after/dark-phone-chat-composer.png) |
+| ![Setup, light](after/light-setup.png) | ![Skills, dark](after/dark-skills.png) |
+| ![Composer, light](after/light-chat-composer.png) | ![Composer, phone, light](after/light-phone-chat-composer.png) |
 
 These show the color layer: the palette, navy dark surfaces, the accent on buttons, links and focus. The structural items need the shared components below: page headers, buttons instead of links, empty states and the stepper.
 
