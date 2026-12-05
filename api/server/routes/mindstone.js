@@ -67,6 +67,9 @@ const ALLOWED = [
   // the folder the drafts live in, not a skill.
   { method: 'DELETE', path: /^skills\/(?!drafts$)[a-z0-9][a-z0-9-]{0,63}$/ },
   { method: 'POST', path: /^skills\/[a-z0-9][a-z0-9-]{0,63}\/install$/ },
+  // Disable and enable an installed skill (MindStone-Agent #287). The gateway decides who may: enable
+  // needs advanced settings, disable doesn't.
+  { method: 'POST', path: /^skills\/[a-z0-9][a-z0-9-]{0,63}\/(disable|enable)$/ },
   { method: 'POST', path: /^onboarding\/complete$/ },
   { method: 'POST', path: /^memory\/check$/ },
   { method: 'POST', path: /^memory\/pull$/ },

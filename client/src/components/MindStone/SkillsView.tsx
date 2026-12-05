@@ -7,15 +7,25 @@
  * agent proposed in chat does; drafting doesn't, and neither does uninstalling
  * (mindstone-console #117): each installed skill has an Uninstall button that
  * says what it does before it does it.
+ *
+ * Every row has its actions (MindStone-Agent #287): View on each; Edit on an
+ * installed skill or a draft (an installed skill is edited as a draft of the
+ * same id, and stays live, unchanged, until that draft is installed); Install
+ * on a draft (advanced settings, and a confirm when it replaces an installed
+ * skill); Disable and Enable on an installed skill (enabling needs advanced
+ * settings, disabling doesn't). Built-ins are view-only: "Build a skill from
+ * this" makes a draft from one. A skill's text is shown as text, never as HTML.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
 import type { SkillDraftFields } from './skillDraft';
+import type { SkillEditing } from './SkillDraftForm';
 import type { TranslationKeys } from '~/hooks';
-import { EMPTY_SKILL_DRAFT, draftBody } from './skillDraft';
+import { EMPTY_SKILL_DRAFT, draftBody, fieldsFromSkill } from './skillDraft';
 import SkillDraftForm from './SkillDraftForm';
 import { visibleText } from './visibleText';
+import UnlockBanner from './UnlockBanner';
 import { useLocalize } from '~/hooks';
 
 type Source = 'installed' | 'draft' | 'builtin';
@@ -27,6 +37,8 @@ type Summary = {
   source: Source;
   /** Installed skills only: false when it is over the prompt budget and only listed by name. */
   inPrompt?: boolean;
+  /** Installed skills only: switched off by an admin, so the agent doesn't use it (MindStone-Agent #287). */
+  disabled?: boolean;
   error?: string;
 };
 type Detail = Summary & {
@@ -35,6 +47,8 @@ type Detail = Summary & {
   outputs?: string[];
   safetyNotes?: string[];
   skillMarkdown: string;
+  /** SKILL.md is only the outline made from the fields (MindStone-Agent #287). */
+  outline?: boolean;
 };
 const BASE = '/api/mindstone/admin';
 const SOURCES: Source[] = ['installed', 'draft', 'builtin'];
@@ -60,7 +74,15 @@ export default function MindStoneSkillsView() {
   const [form, setForm] = useState<SkillDraftFields>(EMPTY_SKILL_DRAFT);
   const [formOpen, setFormOpen] = useState(false);
   const [draftExists, setDraftExists] = useState(false);
-  const [installExists, setInstallExists] = useState(false);
+  // The draft whose install would replace an installed skill, and asks first, by id.
+  const [confirmInstall, setConfirmInstall] = useState<string | null>(null);
+  // What the form is editing (MindStone-Agent #287); null when it builds a new skill.
+  const [editing, setEditing] = useState<SkillEditing | null>(null);
+  const formHeading = useRef<HTMLHeadingElement>(null);
+  // The gateway can't read its list of disabled skills: every installed skill is off until it is fixed.
+  const [disabledListError, setDisabledListError] = useState<string | null>(null);
+  // Set before the state that disables the buttons arrives: one install, disable or enable at a time.
+  const acting = useRef(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   // The installed skill whose row is asking "Uninstall?", by id.
   const [confirmUninstall, setConfirmUninstall] = useState<string | null>(null);
@@ -77,10 +99,13 @@ export default function MindStoneSkillsView() {
   const load = useCallback(async () => {
     try {
       const [list, permissions] = await Promise.all([
-        request.get<{ skills: Summary[] }>(`${BASE}/skills`),
+        request.get<{ skills: Summary[]; disabledListError?: string }>(`${BASE}/skills`),
         request.get<{ permissions: { advancedSettings: boolean } }>(`${BASE}/permissions`),
       ]);
       setSkills(list.skills);
+      setDisabledListError(
+        typeof list.disabledListError === 'string' ? list.disabledListError : null,
+      );
       setAdvanced(permissions.permissions.advancedSettings);
       setLoadError(null);
     } catch (error) {
@@ -117,9 +142,27 @@ export default function MindStoneSkillsView() {
       setConfirmUninstall(null);
     }
   }, [skills, confirmUninstall]);
+  // Likewise a replace question about a draft that has left the list.
+  useEffect(() => {
+    if (
+      confirmInstall !== null &&
+      skills !== null &&
+      !skills.some((entry) => entry.id === confirmInstall && entry.source === 'draft')
+    ) {
+      setConfirmInstall(null);
+    }
+  }, [skills, confirmInstall]);
+
+  // An opened form takes focus, so an Edit far down the list shows where the form is.
+  useEffect(() => {
+    if (formOpen) formHeading.current?.focus();
+  }, [formOpen, editing]);
+
+  /** Whether the list holds a skill of this id from this source. */
+  const has = (id: string, source: Source) =>
+    skills?.some((entry) => entry.id === id && entry.source === source) ?? false;
 
   const open = async (id: string, source: Source) => {
-    setInstallExists(false);
     setConfirmDiscard(false);
     try {
       const result = await request.get<{ skill: Detail }>(
@@ -137,23 +180,76 @@ export default function MindStoneSkillsView() {
 
   const startFrom = (builtin: string) => {
     setForm({ ...EMPTY_SKILL_DRAFT, fromBuiltin: builtin });
+    setEditing(null);
     setFormOpen(true);
     setDraftExists(false);
     setMessage(null);
   };
 
+  /**
+   * Edit (MindStone-Agent #287): the form, filled from the skill. A draft is
+   * edited in place. An installed skill is edited as a draft of the same id;
+   * when one is pending already, that draft is what is edited, so saving never
+   * overwrites a draft the admin hasn't seen.
+   */
+  const startEdit = async (skill: Summary) => {
+    const pending = skill.source === 'draft' || has(skill.id, 'draft');
+    try {
+      const result = await request.get<{ skill: Detail }>(
+        `${BASE}/skills/${encodeURIComponent(skill.id)}?source=${pending ? 'draft' : 'installed'}`,
+      );
+      setForm(fieldsFromSkill(result.skill));
+      setEditing({
+        id: skill.id,
+        label: result.skill.label,
+        replacesActive: has(skill.id, 'installed'),
+      });
+      setFormOpen(true);
+      setDraftExists(false);
+      setMessage(
+        skill.source === 'installed' && pending
+          ? {
+              ok: true,
+              text: localize('com_mindstone_skill_edit_pending_draft', {
+                0: visibleText(skill.label),
+              }),
+            }
+          : null,
+      );
+    } catch (error) {
+      setMessage({
+        ok: false,
+        text: errorBody(error).error ?? localize('com_mindstone_gateway_unreachable'),
+      });
+    }
+  };
+
   const createDraft = async (force = false) => {
     setBusy(true);
+    const edited = editing;
     try {
-      const result = (await request.post(`${BASE}/skills/drafts`, draftBody(form, force))) as {
+      // An edit replaces the draft it was opened from (or makes the draft of an installed skill):
+      // that is what Save means, so it is always sent with force.
+      const result = (await request.post(
+        `${BASE}/skills/drafts`,
+        draftBody(form, force || edited !== null),
+      )) as {
         skill: { id: string };
       };
       setMessage({
         ok: true,
-        text: localize('com_mindstone_skill_drafted', { 0: result.skill.id }),
+        text: edited
+          ? localize(
+              edited.replacesActive
+                ? 'com_mindstone_skill_draft_saved_active'
+                : 'com_mindstone_skill_draft_saved',
+              { 0: result.skill.id },
+            )
+          : localize('com_mindstone_skill_drafted', { 0: result.skill.id }),
       });
       setForm(EMPTY_SKILL_DRAFT);
       setFormOpen(false);
+      setEditing(null);
       setDraftExists(false);
       await load();
       await open(result.skill.id, 'draft');
@@ -167,26 +263,83 @@ export default function MindStoneSkillsView() {
     }
   };
 
-  const install = async (force = false) => {
-    if (!detail) return;
+  /** Installs the draft `id`; `force` replaces an installed skill of that id, after the admin said so. */
+  const install = async (id: string, force = false) => {
+    if (acting.current) return;
+    acting.current = true;
     setBusy(true);
     try {
       await request.post(
-        `${BASE}/skills/${encodeURIComponent(detail.id)}/install`,
+        `${BASE}/skills/${encodeURIComponent(id)}/install`,
         force ? { force: true } : {},
       );
-      setMessage({ ok: true, text: localize('com_mindstone_skill_installed', { 0: detail.id }) });
-      setInstallExists(false);
+      setMessage({ ok: true, text: localize('com_mindstone_skill_installed', { 0: id }) });
+      setConfirmInstall(null);
       await load();
-      await open(detail.id, 'installed');
+      await open(id, 'installed');
     } catch (error) {
       const { error: text, code, status } = errorBody(error);
-      setInstallExists(code === 'skill_exists');
-      setMessage({ ok: false, text: text ?? localize('com_mindstone_not_changed') });
-      // Advanced settings may have run out (they last an hour): read them again, so the page says so.
-      if (status === 403) await load();
+      // Installed meanwhile: ask before replacing it, as for one the list shows.
+      setConfirmInstall(code === 'skill_exists' ? id : null);
+      let shown = text ?? localize('com_mindstone_not_changed');
+      if (code === 'invalid_skill') {
+        shown = localize('com_mindstone_skill_install_invalid', { 0: id, 1: text ?? '' });
+      } else if (code === 'not_found') {
+        shown = localize('com_mindstone_skill_install_no_draft', { 0: id });
+      }
+      setMessage({ ok: false, text: shown });
+      // Advanced settings may have run out (they last an hour), or the draft may be gone: read again.
+      if (status === 403 || code === 'not_found') await load();
     } finally {
       setBusy(false);
+      acting.current = false;
+    }
+  };
+
+  /** A draft row's Install: straight away, or first a question when it would replace an installed skill. */
+  const installFromRow = (skill: Summary) => {
+    if (has(skill.id, 'installed')) {
+      focusNext.current = `cancel-install:${skill.id}`;
+      setConfirmInstall(skill.id);
+      return;
+    }
+    void install(skill.id);
+  };
+
+  /**
+   * Disable or enable an installed skill (MindStone-Agent #287). Disabled, it
+   * stays installed and listed, and the agent doesn't use it from its next
+   * reply. Enabling needs advanced settings; disabling doesn't.
+   */
+  const toggle = async (skill: Summary, enable: boolean) => {
+    if (acting.current) return;
+    acting.current = true;
+    setBusy(true);
+    const name = visibleText(skill.label);
+    try {
+      await request.post(
+        `${BASE}/skills/${encodeURIComponent(skill.id)}/${enable ? 'enable' : 'disable'}`,
+      );
+      setMessage({
+        ok: true,
+        text: localize(enable ? 'com_mindstone_skill_enabled' : 'com_mindstone_skill_disabled', {
+          0: name,
+        }),
+      });
+      await load();
+    } catch (error) {
+      const { error: text, code, status } = errorBody(error);
+      setMessage({
+        ok: false,
+        text:
+          code === 'not_found'
+            ? localize('com_mindstone_skill_toggle_gone', { 0: name })
+            : (text ?? localize('com_mindstone_not_changed')),
+      });
+      if (status === 403 || code === 'not_found') await load();
+    } finally {
+      setBusy(false);
+      acting.current = false;
     }
   };
 
@@ -266,6 +419,7 @@ export default function MindStoneSkillsView() {
   };
   /** Focuses a row's button once, when it is the one `focusNext` names. */
   const takeFocus = (name: string) => (element: HTMLButtonElement | null) => {
+    // (Named `uninstall:<id>`, `cancel:<id>` or `cancel-install:<id>`.)
     if (element && focusNext.current === name) {
       focusNext.current = null;
       element.focus();
@@ -292,13 +446,29 @@ export default function MindStoneSkillsView() {
     setForm({ ...form, ...patch });
     setDraftExists(false);
   };
-  // Installed and in the prompt is Active; installed past the budget says so.
-  const stateOf = (skill: Pick<Summary, 'id' | 'source' | 'inPrompt'>): TranslationKeys => {
+  // Installed and in the prompt is Active; disabled or past the budget says so. A draft says
+  // whether installing it replaces a live skill; an installed skill whether a draft of it waits.
+  const stateOf = (
+    skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'disabled'>,
+  ): TranslationKeys[] => {
+    // The list is read again after every change; what an opened skill said may be older.
     const listed = skills?.find((entry) => entry.id === skill.id && entry.source === skill.source);
-    return skill.source === 'installed' && (skill.inPrompt ?? listed?.inPrompt) === false
-      ? 'com_mindstone_skill_state_over_budget'
-      : state[skill.source];
+    const flags = listed ?? skill;
+    if (skill.source === 'installed') {
+      let main: TranslationKeys = state.installed;
+      if (flags.disabled) main = 'com_mindstone_skill_state_disabled';
+      else if (flags.inPrompt === false) main = 'com_mindstone_skill_state_over_budget';
+      return has(skill.id, 'draft') ? [main, 'com_mindstone_skill_state_draft_pending'] : [main];
+    }
+    if (skill.source === 'draft' && has(skill.id, 'installed')) {
+      return ['com_mindstone_skill_state_draft_replaces'];
+    }
+    return [state[skill.source]];
   };
+  const stateText = (skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'disabled'>) =>
+    stateOf(skill)
+      .map((key) => localize(key))
+      .join(' · ');
   const list = (label: TranslationKeys, items?: string[]) =>
     items && items.length > 0 ? (
       <div className="mb-2 text-sm">
@@ -321,9 +491,15 @@ export default function MindStoneSkillsView() {
           </Link>
         </div>
         <p className="text-sm text-text-secondary">{localize('com_mindstone_skill_intro')}</p>
+        <UnlockBanner onChange={load} disabled={busy} />
         {!advanced && (
           <p className="text-sm text-text-secondary">
             {localize('com_mindstone_skill_need_advanced')}
+          </p>
+        )}
+        {disabledListError && (
+          <p role="alert" className="text-red-600">
+            {localize('com_mindstone_skill_disabled_list_error', { 0: disabledListError })}
           </p>
         )}
         {loadError && (
@@ -361,7 +537,7 @@ export default function MindStoneSkillsView() {
                       className="flex flex-col gap-2 py-2"
                       data-testid={`ms-skill-${source}-${skill.id}`}
                     >
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <button
                           type="button"
                           className="flex-1 rounded px-2 py-1 text-left hover:bg-surface-hover"
@@ -374,41 +550,136 @@ export default function MindStoneSkillsView() {
                         >
                           <span className="text-sm font-medium">{visibleText(skill.label)}</span>{' '}
                           <span className="font-mono text-xs text-text-secondary">{skill.id}</span>{' '}
-                          <span className="text-xs text-text-secondary">
-                            · {localize(stateOf(skill))}
-                          </span>
+                          <span className="text-xs text-text-secondary">· {stateText(skill)}</span>
                           <br />
                           <span className="text-xs text-text-secondary">
                             {skill.error ?? visibleText(skill.description ?? '')}
                           </span>
                         </button>
-                        {source === 'builtin' && !skill.error && (
-                          <button
-                            type="button"
-                            className={secondary}
-                            onClick={() => startFrom(skill.id)}
-                          >
-                            {localize('com_mindstone_skill_start_from')}
-                          </button>
-                        )}
-                        {source === 'installed' && confirmUninstall !== skill.id && (
-                          <button
-                            type="button"
-                            ref={takeFocus(`uninstall:${skill.id}`)}
-                            className={danger}
-                            aria-label={localize('com_mindstone_skill_uninstall_named', {
+                        <div className="flex flex-wrap gap-2">
+                          {!skill.error && (
+                            <button
+                              type="button"
+                              className={secondary}
+                              aria-label={localize('com_mindstone_skill_view_named', {
+                                0: visibleText(skill.label),
+                              })}
+                              disabled={source === 'installed' && uninstallingId === skill.id}
+                              onClick={() => void open(skill.id, source)}
+                            >
+                              {localize('com_mindstone_skill_view')}
+                            </button>
+                          )}
+                          {source !== 'builtin' && !skill.error && (
+                            <button
+                              type="button"
+                              className={secondary}
+                              aria-label={localize('com_mindstone_skill_edit_named', {
+                                0: visibleText(skill.label),
+                              })}
+                              disabled={busy}
+                              onClick={() => void startEdit(skill)}
+                            >
+                              {localize('com_mindstone_skill_edit')}
+                            </button>
+                          )}
+                          {source === 'draft' && !skill.error && confirmInstall !== skill.id && (
+                            <button
+                              type="button"
+                              className={secondary}
+                              aria-label={localize('com_mindstone_skill_install_named', {
+                                0: visibleText(skill.label),
+                              })}
+                              disabled={!advanced || busy}
+                              onClick={() => installFromRow(skill)}
+                            >
+                              {localize('com_mindstone_skill_install')}
+                            </button>
+                          )}
+                          {source === 'installed' && !skill.error && (
+                            <button
+                              type="button"
+                              className={secondary}
+                              aria-label={localize(
+                                skill.disabled
+                                  ? 'com_mindstone_skill_enable_named'
+                                  : 'com_mindstone_skill_disable_named',
+                                { 0: visibleText(skill.label) },
+                              )}
+                              disabled={busy || (skill.disabled === true && !advanced)}
+                              onClick={() => void toggle(skill, skill.disabled === true)}
+                            >
+                              {localize(
+                                skill.disabled
+                                  ? 'com_mindstone_skill_enable'
+                                  : 'com_mindstone_skill_disable',
+                              )}
+                            </button>
+                          )}
+                          {source === 'builtin' && !skill.error && (
+                            <button
+                              type="button"
+                              className={secondary}
+                              onClick={() => startFrom(skill.id)}
+                            >
+                              {localize('com_mindstone_skill_start_from')}
+                            </button>
+                          )}
+                          {source === 'installed' && confirmUninstall !== skill.id && (
+                            <button
+                              type="button"
+                              ref={takeFocus(`uninstall:${skill.id}`)}
+                              className={danger}
+                              aria-label={localize('com_mindstone_skill_uninstall_named', {
+                                0: visibleText(skill.label),
+                              })}
+                              disabled={busy}
+                              onClick={() => {
+                                focusNext.current = `cancel:${skill.id}`;
+                                setConfirmUninstall(skill.id);
+                              }}
+                            >
+                              {localize('com_mindstone_skill_uninstall')}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {source === 'draft' && confirmInstall === skill.id && (
+                        <div
+                          role="group"
+                          aria-label={localize('com_mindstone_skill_install_named', {
+                            0: visibleText(skill.label),
+                          })}
+                          className="flex flex-col gap-2 rounded bg-surface-secondary p-2"
+                        >
+                          <p className="text-sm">
+                            {localize('com_mindstone_skill_confirm_install_replace', {
                               0: visibleText(skill.label),
                             })}
-                            disabled={busy}
-                            onClick={() => {
-                              focusNext.current = `cancel:${skill.id}`;
-                              setConfirmUninstall(skill.id);
-                            }}
-                          >
-                            {localize('com_mindstone_skill_uninstall')}
-                          </button>
-                        )}
-                      </div>
+                          </p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              className={`${primary} min-w-0 max-w-full truncate`}
+                              disabled={!advanced || busy}
+                              onClick={() => void install(skill.id, true)}
+                            >
+                              {localize('com_mindstone_skill_install_replace_confirm', {
+                                0: visibleText(skill.label),
+                              })}
+                            </button>
+                            <button
+                              type="button"
+                              ref={takeFocus(`cancel-install:${skill.id}`)}
+                              className={secondary}
+                              disabled={busy}
+                              onClick={() => setConfirmInstall(null)}
+                            >
+                              {localize('com_mindstone_skill_cancel')}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       {source === 'installed' && confirmUninstall === skill.id && (
                         <div
                           role="group"
@@ -465,8 +736,10 @@ export default function MindStoneSkillsView() {
 
         <section className={card} aria-labelledby="ms-skill-new">
           <div className="flex items-center justify-between">
-            <h2 id="ms-skill-new" className="text-lg font-medium">
-              {localize('com_mindstone_skill_new')}
+            <h2 id="ms-skill-new" ref={formHeading} tabIndex={-1} className="text-lg font-medium">
+              {editing
+                ? localize('com_mindstone_skill_edit_heading', { 0: visibleText(editing.label) })
+                : localize('com_mindstone_skill_new')}
             </h2>
             {!formOpen && (
               <button type="button" className={secondary} onClick={() => startFrom('')}>
@@ -484,8 +757,10 @@ export default function MindStoneSkillsView() {
               onSubmit={(force) => void createDraft(force)}
               onCancel={() => {
                 setFormOpen(false);
+                setEditing(null);
                 setDraftExists(false);
               }}
+              editing={editing ?? undefined}
             />
           )}
         </section>
@@ -496,7 +771,7 @@ export default function MindStoneSkillsView() {
               {visibleText(detail.label)}
             </h2>
             <p className="mb-2 text-xs text-text-secondary">
-              <span className="font-mono">{detail.id}</span> · {localize(stateOf(detail))}
+              <span className="font-mono">{detail.id}</span> · {stateText(detail)}
               {detail.version ? ` · ${detail.version}` : ''}
             </p>
             {detail.description && (
@@ -521,16 +796,16 @@ export default function MindStoneSkillsView() {
                   type="button"
                   className={primary}
                   disabled={!advanced || busy}
-                  onClick={() => void install()}
+                  onClick={() => void install(detail.id)}
                 >
                   {localize('com_mindstone_skill_install')}
                 </button>
-                {installExists && (
+                {confirmInstall === detail.id && (
                   <button
                     type="button"
                     className={secondary}
                     disabled={!advanced || busy}
-                    onClick={() => void install(true)}
+                    onClick={() => void install(detail.id, true)}
                   >
                     {localize('com_mindstone_skill_replace_installed')}
                   </button>

@@ -27,6 +27,42 @@ export const EMPTY_SKILL_DRAFT: SkillDraftFields = {
   instructions: '',
 };
 
+/** What GET /admin/skills/<id> gives back, as far as the form needs it. */
+export type SkillForEditing = {
+  id: string;
+  label: string;
+  description?: string;
+  goal?: string;
+  whenToUse?: string[];
+  outputs?: string[];
+  safetyNotes?: string[];
+  skillMarkdown: string;
+  /** SKILL.md is only the outline the gateway made from the fields (MindStone-Agent #287). */
+  outline?: boolean;
+};
+
+/**
+ * The form, filled from a skill to edit it (MindStone-Agent #287). Each field
+ * comes back as the gateway keeps it; SKILL.md is the instructions, unless it
+ * is only the outline made from the fields: then the instructions stay empty,
+ * so the saved draft gets a new outline from the edited fields instead of an
+ * old one. A gateway that doesn't say (`outline` absent) keeps SKILL.md as
+ * written, so nothing is lost.
+ */
+export function fieldsFromSkill(skill: SkillForEditing): SkillDraftFields {
+  return {
+    fromBuiltin: '',
+    id: skill.id,
+    label: skill.label,
+    description: skill.description ?? '',
+    goal: skill.goal ?? '',
+    whenToUse: (skill.whenToUse ?? []).join('\n'),
+    outputs: (skill.outputs ?? []).join('\n'),
+    safetyNotes: (skill.safetyNotes ?? []).join('\n'),
+    instructions: skill.outline === true ? '' : skill.skillMarkdown,
+  };
+}
+
 /** One entry per non-empty line. */
 function lines(text: string): string[] {
   return text
