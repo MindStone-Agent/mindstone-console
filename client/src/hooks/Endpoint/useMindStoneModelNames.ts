@@ -1,5 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
-import { request } from 'librechat-data-provider';
+import { QueryKeys, request } from 'librechat-data-provider';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 
 /** The Console's gateway endpoint, as named in mindstone/librechat.yaml. */
 export const MINDSTONE_ENDPOINT = 'MindStone';
@@ -115,10 +116,56 @@ type MindStoneModelInfo = {
   descriptions?: Record<string, string>;
 };
 
+/** The agents the names last gave, when they gave any: one memory per page (per query client). */
+const lastAgents = new WeakMap<QueryClient, string>();
+
+/**
+ * An agent added or removed on the gateway shows in the model menu without a
+ * reload: the names are read again every ten seconds, the models only once.
+ * The agent ids (mindstone/<agentId>) of each names answer are compared with
+ * those of the last answer that had any, kept per query client. The first
+ * answer with agents is only remembered. A later one with a different set of
+ * ids is remembered and the models are marked stale, once, so they are read
+ * again. Only the ids count: a renamed agent or a changed description does
+ * nothing here. Names that are empty or missing (a gateway that can't be read
+ * gives none) say nothing about the agents: nothing is done and the remembered
+ * set is kept, so a gateway that comes back with the same agents asks for
+ * nothing, and one that comes back with others asks once. A failed read does
+ * not get here at all.
+ *
+ * The names are not compared with the models list, because the two differ for
+ * good reasons and can stay different: a regular user's models hold only the
+ * agents that user may address while the names hold every agent, and the
+ * models can hold mindstone/ ids that are not agents (a routing default, or
+ * mindstone/default when no agents are configured). A comparison would ask
+ * for the models again for as long as the page is open.
+ */
+export function refreshModelsWhenAgentsChange(
+  queryClient: QueryClient,
+  names: Record<string, string> | undefined,
+): void {
+  const agents = Object.keys(names ?? {})
+    .filter((model) => model.startsWith('mindstone/'))
+    .sort();
+  if (agents.length === 0) return;
+  const seen = JSON.stringify(agents);
+  const last = lastAgents.get(queryClient);
+  if (last === seen) return;
+  lastAgents.set(queryClient, seen);
+  if (last === undefined) return;
+  void queryClient.invalidateQueries([QueryKeys.models]);
+}
+
 function useMindStoneModelInfo(enabled: boolean) {
+  const queryClient = useQueryClient();
   const { data } = useQuery({
     queryKey: ['mindstoneModelNames'],
-    queryFn: () => request.get<MindStoneModelInfo>('/api/mindstone-model-names'),
+    // The check runs here, once for each read of the names, however many components use them.
+    queryFn: async () => {
+      const info = await request.get<MindStoneModelInfo>('/api/mindstone-model-names');
+      refreshModelsWhenAgentsChange(queryClient, info?.names);
+      return info;
+    },
     enabled,
     // With the server's ten seconds: a renamed agent shows within about twenty (#56),
     // in a page that stays open too. The interval waits while the tab is hidden.

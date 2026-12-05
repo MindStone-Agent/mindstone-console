@@ -1,6 +1,7 @@
 import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import SkillsView, { draftBody } from '../SkillsView';
+import english from '~/locales/en/translation.json';
 
 jest.mock('~/hooks', () => {
   // One function, as the real hook keeps it: a new one each render would reload the page every render.
@@ -212,6 +213,8 @@ describe('MindStone Skill Builder page', () => {
 
   describe('uninstalling an installed skill (#117)', () => {
     const UNINSTALL = 'com_mindstone_skill_uninstall';
+    /** The confirmation's own button, which names its skill. */
+    const CONFIRM = /^com_mindstone_skill_uninstall_confirm_named /;
     /** The list the gateway gives, and a different one after an uninstall. */
     function lists(before: unknown[], after: unknown[] = before) {
       let uninstalled = false;
@@ -254,6 +257,45 @@ describe('MindStone Skill Builder page', () => {
         expect(within(screen.getByTestId(id)).queryByText(UNINSTALL)).toBeNull();
       }
       expect(screen.getAllByText(UNINSTALL)).toHaveLength(2);
+    });
+
+    it('names the skill on the button that confirms, and not as the row button is named', async () => {
+      lists(SKILLS);
+      renderPage();
+      const rowName = 'com_mindstone_skill_uninstall_named Weekly report';
+      const row = await screen.findByTestId('ms-skill-installed-weekly-report');
+      expect(within(row).getByRole('button', { name: rowName })).toHaveTextContent(
+        /^com_mindstone_skill_uninstall$/,
+      );
+      const question = await ask('weekly-report');
+      const confirm = within(question).getByRole('button', {
+        name: 'com_mindstone_skill_uninstall_confirm_named Weekly report',
+      });
+      // What it is called is what it shows.
+      expect(confirm).toHaveTextContent(
+        /^com_mindstone_skill_uninstall_confirm_named Weekly report$/,
+      );
+      expect(confirm).not.toHaveAttribute('aria-label');
+      // The row's button is gone, and nothing that can be pressed has its name: a second
+      // click meant for it finds no button of that name to confirm with.
+      expect(screen.queryByRole('button', { name: rowName })).toBeNull();
+      expect(
+        within(question).queryByRole('button', { name: /^com_mindstone_skill_uninstall$/ }),
+      ).toBeNull();
+      // Another row's button keeps its own name.
+      expect(
+        screen.getByRole('button', { name: 'com_mindstone_skill_uninstall_named Big one' }),
+      ).toBeEnabled();
+      expect(mockDelete).not.toHaveBeenCalled();
+      // In English too the two names differ for one skill, and both name it.
+      const named = (key: 'uninstall_named' | 'uninstall_confirm_named') =>
+        english[`com_mindstone_skill_${key}`].replace('{{0}}', 'Weekly report');
+      expect(named('uninstall_confirm_named')).toContain('Weekly report');
+      expect(named('uninstall_named')).toContain('Weekly report');
+      expect(named('uninstall_confirm_named')).not.toBe(named('uninstall_named'));
+      expect(english.com_mindstone_skill_uninstall_confirm_named).not.toBe(
+        english.com_mindstone_skill_uninstall,
+      );
     });
 
     it('says what uninstalling means for a built-in, a skill with a draft and one without', async () => {
@@ -330,7 +372,7 @@ describe('MindStone Skill Builder page', () => {
       renderPage();
       const question = await ask('weekly-report');
       const readsBefore = listReads();
-      const confirm = within(question).getByRole('button', { name: UNINSTALL });
+      const confirm = within(question).getByRole('button', { name: CONFIRM });
       // A double click is one request.
       fireEvent.click(confirm);
       fireEvent.click(confirm);
@@ -356,7 +398,7 @@ describe('MindStone Skill Builder page', () => {
       mockDelete.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
       renderPage();
       const question = await ask('weekly-report');
-      const confirm = within(question).getByRole('button', { name: UNINSTALL });
+      const confirm = within(question).getByRole('button', { name: CONFIRM });
       fireEvent.click(confirm);
       await waitFor(() => expect(confirm).toBeDisabled());
       expect(
@@ -387,7 +429,7 @@ describe('MindStone Skill Builder page', () => {
         SKILLS.filter((skill) => skill.id !== 'big-one'),
       );
       renderPage();
-      fireEvent.click(within(await ask('big-one')).getByRole('button', { name: UNINSTALL }));
+      fireEvent.click(within(await ask('big-one')).getByRole('button', { name: CONFIRM }));
       expect(await screen.findByRole('status')).toHaveTextContent(
         'com_mindstone_skill_uninstalled Big one',
       );
@@ -430,7 +472,7 @@ describe('MindStone Skill Builder page', () => {
         slowListAfter(remove);
         renderPage();
         const question = await ask('weekly-report');
-        fireEvent.click(within(question).getByRole('button', { name: UNINSTALL }));
+        fireEvent.click(within(question).getByRole('button', { name: CONFIRM }));
         const status = await screen.findByRole('status');
         expect(status).toHaveTextContent(text);
         // The message is there while the row still is: the list has not answered yet.
@@ -490,7 +532,7 @@ describe('MindStone Skill Builder page', () => {
       const row = await screen.findByTestId('ms-skill-installed-weekly-report');
       fireEvent.click(within(row).getAllByRole('button')[0]);
       await screen.findByText(/TRIAGE-SKILL-BODY/);
-      fireEvent.click(within(await ask('weekly-report')).getByRole('button', { name: UNINSTALL }));
+      fireEvent.click(within(await ask('weekly-report')).getByRole('button', { name: CONFIRM }));
       await waitFor(() => expect(screen.queryByText(/TRIAGE-SKILL-BODY/)).toBeNull());
     });
 
@@ -506,7 +548,7 @@ describe('MindStone Skill Builder page', () => {
       renderPage();
       const question = await ask('weekly-report');
       const readsBefore = listReads();
-      fireEvent.click(within(question).getByRole('button', { name: UNINSTALL }));
+      fireEvent.click(within(question).getByRole('button', { name: CONFIRM }));
       const status = await screen.findByRole('status');
       expect(status).toHaveTextContent('com_mindstone_skill_uninstall_already Weekly report');
       expect(status).not.toHaveTextContent('no installed skill');
@@ -521,7 +563,7 @@ describe('MindStone Skill Builder page', () => {
       renderPage();
       const question = await ask('weekly-report');
       const readsBefore = listReads();
-      fireEvent.click(within(question).getByRole('button', { name: UNINSTALL }));
+      fireEvent.click(within(question).getByRole('button', { name: CONFIRM }));
       expect(await screen.findByRole('status')).toHaveTextContent(error);
       const row = screen.getByTestId('ms-skill-installed-weekly-report');
       await waitFor(() => expect(within(row).getByText(UNINSTALL)).toBeEnabled());
@@ -532,7 +574,7 @@ describe('MindStone Skill Builder page', () => {
       );
       // A 404 that is not about the skill (no code) is shown as it came, not as "already uninstalled".
       mockDelete.mockRejectedValue(refusal(404, { ok: false, error: 'unknown admin endpoint' }));
-      fireEvent.click(within(await ask('weekly-report')).getByRole('button', { name: UNINSTALL }));
+      fireEvent.click(within(await ask('weekly-report')).getByRole('button', { name: CONFIRM }));
       await waitFor(() =>
         expect(screen.getByRole('status')).toHaveTextContent('unknown admin endpoint'),
       );
@@ -570,7 +612,7 @@ describe('MindStone Skill Builder page', () => {
         await screen.findByText(/TRIAGE-SKILL-BODY/);
         const question = await ask('weekly-report');
         const readsBefore = listReads();
-        fireEvent.click(within(question).getByRole('button', { name: UNINSTALL }));
+        fireEvent.click(within(question).getByRole('button', { name: CONFIRM }));
         const status = await screen.findByRole('status');
         expect(status).toHaveTextContent('com_mindstone_skill_uninstall_unsure Weekly report');
         expect(status).not.toHaveTextContent("couldn't handle");
@@ -593,7 +635,7 @@ describe('MindStone Skill Builder page', () => {
     it('encodes the id in the URL', async () => {
       lists([installed('a/b?c#d', 'Odd')]);
       renderPage();
-      fireEvent.click(within(await ask('a/b?c#d')).getByRole('button', { name: UNINSTALL }));
+      fireEvent.click(within(await ask('a/b?c#d')).getByRole('button', { name: CONFIRM }));
       await waitFor(() => expect(mockDelete).toHaveBeenCalledWith(`${BASE}/skills/a%2Fb%3Fc%23d`));
     });
   });
