@@ -1,5 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
-import { request } from 'librechat-data-provider';
+import { QueryKeys, request } from 'librechat-data-provider';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 
 /** The Console's gateway endpoint, as named in mindstone/librechat.yaml. */
 export const MINDSTONE_ENDPOINT = 'MindStone';
@@ -115,10 +116,100 @@ type MindStoneModelInfo = {
   descriptions?: Record<string, string>;
 };
 
+/** The agents the names last gave, when they gave any: one memory per page (per query client). */
+const lastAgents = new WeakMap<QueryClient, string>();
+/** Set when the names came empty after a set was remembered: the gateway may have been unreadable. */
+const maybeUnreadable = new WeakSet<QueryClient>();
+/** Set while a re-read of the models is in flight. */
+const rereading = new WeakSet<QueryClient>();
+
+/**
+ * An agent added or removed on the gateway shows in the model menu without a
+ * reload: the names are read again every ten seconds, the models only once.
+ * The agent ids (mindstone/<agentId>) of each names answer are compared with
+ * a set remembered per query client. Only the ids count: a renamed agent or a
+ * changed description does nothing here. A failed read of the names does not
+ * get here at all. The rule, for each names answer:
+ *
+ * - Empty or missing names (a gateway that can't be read gives none): if a set
+ *   is remembered, it is noted that the gateway may have been unreadable.
+ *   Nothing else is done.
+ * - Names with agents and nothing remembered: the set is remembered. Nothing
+ *   else is done.
+ * - The same set as remembered, and no note: nothing is done.
+ * - Otherwise (the set changed, or the names came back after being empty) the
+ *   models are marked stale so they are read again. The names coming back
+ *   count because the server answers a models read with a default list while
+ *   it can't read the gateway, and a page that took that list has to read
+ *   again once the gateway is back.
+ *
+ * The new set is remembered, and the note dropped, only after that re-read
+ * answered. If it failed, the old memory and the note stay, so the next names
+ * answer asks again: a failing /api/models is retried at most once per names
+ * answer, which is once every ten seconds, and that is acceptable. A models
+ * query nothing is using is only marked stale, and that counts as answered:
+ * it is read when something uses it. While a re-read is in flight further
+ * names answers start no other. An empty answer during the flight is still
+ * noted and the note outlives that re-read, since the re-read may have got the
+ * default list.
+ *
+ * The names are not compared with the models list, because the two differ for
+ * good reasons and can stay different: a regular user's models hold only the
+ * agents that user may address while the names hold every agent, and the
+ * models can hold mindstone/ ids that are not agents (a routing default, or
+ * mindstone/default when no agents are configured). A comparison would ask
+ * for the models again for as long as the page is open.
+ */
+export function refreshModelsWhenAgentsChange(
+  queryClient: QueryClient,
+  names: Record<string, string> | undefined,
+): void {
+  const agents = Object.keys(names ?? {})
+    .filter((model) => model.startsWith('mindstone/'))
+    .sort();
+  if (agents.length === 0) {
+    if (lastAgents.has(queryClient)) maybeUnreadable.add(queryClient);
+    return;
+  }
+  const seen = JSON.stringify(agents);
+  const last = lastAgents.get(queryClient);
+  if (last === undefined) {
+    lastAgents.set(queryClient, seen);
+    return;
+  }
+  const cameBack = maybeUnreadable.has(queryClient);
+  if (last === seen && !cameBack) return;
+  if (rereading.has(queryClient)) return;
+  rereading.add(queryClient);
+  // The note is taken down for the flight and put back if the re-read fails, so that one
+  // made during the flight is told apart from the one this re-read answers.
+  maybeUnreadable.delete(queryClient);
+  // With throwOnError a failed read of a models query in use rejects here.
+  void queryClient
+    .invalidateQueries([QueryKeys.models], undefined, { throwOnError: true })
+    .then(
+      () => {
+        lastAgents.set(queryClient, seen);
+      },
+      () => {
+        if (cameBack) maybeUnreadable.add(queryClient);
+      },
+    )
+    .finally(() => {
+      rereading.delete(queryClient);
+    });
+}
+
 function useMindStoneModelInfo(enabled: boolean) {
+  const queryClient = useQueryClient();
   const { data } = useQuery({
     queryKey: ['mindstoneModelNames'],
-    queryFn: () => request.get<MindStoneModelInfo>('/api/mindstone-model-names'),
+    // The check runs here, once for each read of the names, however many components use them.
+    queryFn: async () => {
+      const info = await request.get<MindStoneModelInfo>('/api/mindstone-model-names');
+      refreshModelsWhenAgentsChange(queryClient, info?.names);
+      return info;
+    },
     enabled,
     // With the server's ten seconds: a renamed agent shows within about twenty (#56),
     // in a page that stays open too. The interval waits while the tab is hidden.

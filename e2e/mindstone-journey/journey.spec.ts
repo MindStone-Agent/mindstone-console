@@ -1244,6 +1244,8 @@ const J13_PAGES: { id: string; heading: string }[] = [
 ];
 /** A model id as the gateway lists it, which the menu must not show once the Console knows the agent's name. */
 const J13_BARE_MODEL_ID = /\bmindstone\/[\w.-]+/i;
+/** The Memory page's one-line store summary (mindstone-console #84): working, empty, a problem, or not reported. */
+const J13_MEMORY_SUMMARY = /^(Working\. \d+ memory sources are indexed and searchable\.|Nothing is stored yet\.|The memory store reports a problem\.|The gateway hasn't reported the memory store's status yet\.)/;
 /** Setup's placeholder IDENTITY.md title, which the menu shows as "MindStone" until the agent has a name (MindStone-Agent #185). */
 const J13_PLACEHOLDER_TITLE = /Identity Pending/i;
 
@@ -1283,10 +1285,19 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
     await page.getByTestId('mindstone-section').getByTestId('mindstone-nav-memory').click();
     await expect(page.getByRole('heading', { level: 1, name: 'Memory', exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('ms-mem-embedding'), 'the embedding model, as saved').toContainText(embedding, { timeout: 30_000 });
-    const status = page.getByTestId('ms-sys-memory');
+    // The store's state in one plain sentence, shown without a click (mindstone-console #84).
+    const store = page.getByRole('region', { name: 'Memory store' });
+    const summary = store.getByTestId('ms-mem-store-summary');
+    await expect(summary, 'the memory store summary, visible without opening anything').toBeVisible({ timeout: 30_000 });
+    await expect(summary, 'the summary is one of the plain sentences').toHaveText(J13_MEMORY_SUMMARY);
+    // The raw numbers are one click away, under Details (open already when the store reports a problem).
+    const details = store.getByTestId('ms-mem-details');
+    if ((await details.getAttribute('open')) === null) await details.locator('summary').click();
+    await expect(details, 'Details, opened').toHaveAttribute('open', '');
+    const status = details.getByTestId('ms-sys-memory');
     await expect(status, 'the memory store status (search backend and indexed counts)').toBeVisible();
     await shot(page, testInfo, 'n2-memory');
-    note(testInfo, `N2 Memory page: embedding "${embedding}"; status: ${(await status.innerText()).replace(/\s+/g, ' ').slice(0, 300)}`);
+    note(testInfo, `N2 Memory page: embedding "${embedding}"; summary: ${(await summary.innerText()).trim()}; status: ${(await status.innerText()).replace(/\s+/g, ' ').slice(0, 300)}`);
   });
 
   await test.step('N3: the model menu shows agent names, not bare mindstone/<id> options, and the selected model reads as a name', async () => {

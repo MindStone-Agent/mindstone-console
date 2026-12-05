@@ -131,6 +131,58 @@ describe('loadAgent', () => {
     }
   });
 
+  test('an endpoint that sets resendFiles decides it for its ephemeral agents (MindStone-Agent #284)', async () => {
+    const { EPHEMERAL_AGENT_ID } = Constants;
+    mockGetMCPServerTools.mockResolvedValue(null);
+    const config = {
+      endpoints: {
+        custom: [
+          {
+            name: 'MindStone',
+            apiKey: 'k',
+            baseURL: 'http://gateway:19789/v1',
+            models: { default: ['mindstone/default'] },
+            resendFiles: false,
+          },
+          {
+            name: 'TextOnly',
+            apiKey: 'k',
+            baseURL: 'http://text/v1',
+            models: { default: ['t'] },
+            resendFiles: 'text',
+          },
+          { name: 'Other', apiKey: 'k', baseURL: 'http://other/v1', models: { default: ['m'] } },
+        ],
+      },
+    } as unknown as AppConfig;
+    const load = (endpoint: string, model: string, params: Record<string, unknown>) =>
+      loadAgent(
+        {
+          req: { user: { id: 'user123' }, config, body: {} },
+          agent_id: EPHEMERAL_AGENT_ID as string,
+          endpoint,
+          model_parameters: { model, ...params } as unknown as AgentModelParameters,
+        },
+        deps,
+      );
+    const resend = async (endpoint: string, model: string, params: Record<string, unknown>) =>
+      (
+        (await load(endpoint, model, params))?.model_parameters as
+          | Record<string, unknown>
+          | undefined
+      )?.resendFiles;
+    // The conversation said true; the MindStone endpoint's false wins.
+    expect(await resend('MindStone', 'mindstone/default', { resendFiles: true })).toBe(false);
+    expect(await resend('MindStone', 'mindstone/default', {})).toBe(false);
+    // 'text' keeps earlier files on, even when the saved conversation turned them off; the client then
+    // sends again only those read as text.
+    expect(await resend('TextOnly', 't', { resendFiles: false })).toBe(true);
+    expect(await resend('TextOnly', 't', {})).toBe(true);
+    // An endpoint that doesn't set it keeps the conversation's own value.
+    expect(await resend('Other', 'm', { resendFiles: true })).toBe(true);
+    expect(await resend('Other', 'm', {})).toBeUndefined();
+  });
+
   test('should skip cached tools for servers made request-scoped by a config overlay', async () => {
     const { EPHEMERAL_AGENT_ID } = Constants;
 

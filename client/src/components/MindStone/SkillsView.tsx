@@ -428,13 +428,17 @@ export default function MindStoneSkillsView() {
                               ` ${localize('com_mindstone_skill_uninstall_copy_first')}`}
                           </p>
                           <div className="flex gap-2">
+                            {/* Named for its skill, and not as the row's button is: a second click
+                                that lands here after the rows move can't be taken for the first. */}
                             <button
                               type="button"
-                              className={danger}
+                              className={`${danger} min-w-0 max-w-full truncate`}
                               disabled={busy}
                               onClick={() => void uninstall(skill)}
                             >
-                              {localize('com_mindstone_skill_uninstall')}
+                              {localize('com_mindstone_skill_uninstall_confirm_named', {
+                                0: visibleText(skill.label),
+                              })}
                             </button>
                             <button
                               type="button"

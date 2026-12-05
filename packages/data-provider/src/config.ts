@@ -1531,6 +1531,16 @@ export const endpointSchema = baseEndpointSchema.merge(
     iconURL: z.string().optional(),
     modelDisplayLabel: z.string().optional(),
     /**
+     * Whether earlier messages' files are sent again with every request on this endpoint. Unset, the
+     * conversation's own setting applies (on by default). Set, it replaces the conversation's saved
+     * setting for the endpoint's ephemeral agents; a request that names `resendFiles` itself still
+     * decides for that request. `'text'` keeps earlier files on but sends again only those not sent
+     * to the provider as themselves: no images, PDFs or media, but files read as text (their text is
+     * part of the message). An endpoint that keeps its own conversation (MindStone-Agent) needs only
+     * the new turn's attachments, and resending every earlier image makes each request larger.
+     */
+    resendFiles: z.union([z.boolean(), z.literal('text')]).optional(),
+    /**
      * Forces the endpoint to use a provider's native client / request format
      * instead of the default OpenAI-compatible client. Currently supports
      * `anthropic`, for endpoints that speak the Anthropic `/v1/messages` API
@@ -3063,6 +3073,9 @@ export enum KnownEndpoints {
 export enum FetchTokenConfig {
   openrouter = KnownEndpoints.openrouter,
   helicone = KnownEndpoints.helicone,
+  /** The MindStone gateway lists a context size for each model (MindStone-Agent #284), so the
+   *  Console's budget for a MindStone model is the gateway's number, not a 32,000-token guess. */
+  mindstone = 'mindstone',
 }
 
 export const defaultEndpoints: EModelEndpoint[] = [
