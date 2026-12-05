@@ -72,6 +72,7 @@ const mockGet = jest.fn(async (url: string) => {
   if (url.endsWith('/permissions')) return { permissions: { advancedSettings: advanced } };
   throw new Error(`unexpected GET ${url}`);
 });
+const BACKGROUND = ['routing.backgroundDecisionModel', 'routing.backgroundWriterModel'];
 const mockPatch = jest.fn(async (url: string, patch: Json) => {
   if (refuseNext) {
     const refusal = refuseNext;
@@ -81,15 +82,42 @@ const mockPatch = jest.fn(async (url: string, patch: Json) => {
   const section = /config\/([A-Za-z]+)/.exec(url)?.[1] as string;
   const before = store[section];
   const after = merge(before, patch);
+  // The gateway's rule (admin-api.ts SAFE_SETTINGS, #317): setting or changing a background model
+  // needs advanced settings; removing one doesn't.
+  const after2 = new Map<string, string>();
+  leaves(after, section, after2);
+  const needs = changed(section, before, after).filter(
+    (path) => BACKGROUND.includes(path) && after2.get(path) !== undefined,
+  );
+  if (needs.length > 0 && !advanced) {
+    throw {
+      response: {
+        status: 403,
+        data: {
+          ok: false,
+          error: 'these settings need the advanced-settings permission',
+          errors: needs.map((path) => ({ path, error: 'needs the advanced-settings permission' })),
+        },
+      },
+    };
+  }
   store = { ...store, [section]: after };
   etagCount += 1;
   return { ok: true, changed: changed(section, before, after), restartRequired: false };
+});
+const mockPost = jest.fn(async (url: string, body: Json) => {
+  if (url.endsWith('/permissions/advanced') && body.confirm === 'enable advanced settings') {
+    advanced = true;
+    return { ok: true, permissions: { advancedSettings: true } };
+  }
+  throw { response: { status: 400, data: { error: 'the confirmation phrase did not match' } } };
 });
 jest.mock('librechat-data-provider', () => ({
   ...jest.requireActual('librechat-data-provider'),
   request: {
     get: (url: string) => mockGet(url),
     patch: (url: string, body: Json) => mockPatch(url, body),
+    post: (url: string, body: Json) => mockPost(url, body),
   },
 }));
 
@@ -403,5 +431,177 @@ describe('Models page (MindStone-Agent #297)', () => {
     fireEvent.click(screen.getByTestId('ms-models-length-save'));
     await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
     expect(mockPatch.mock.calls[0][1]).toEqual({ minRecentMessages: 8 });
+  });
+});
+
+describe('Models page: the background models (MindStone-Agent #317)', () => {
+  const decision = () =>
+    screen.getByTestId('ms-models-backgroundDecisionModel') as HTMLInputElement;
+  const writer = () => screen.getByTestId('ms-models-backgroundWriterModel') as HTMLInputElement;
+  const saveButton = () => screen.getByTestId('ms-models-background-save');
+
+  it('sets a decision model: refused for advanced settings, asked inline, saved on the retry', async () => {
+    renderPage();
+    await screen.findByTestId('ms-models-backgroundDecisionModel');
+    expect(decision().value).toBe('');
+    expect(saveButton()).toBeDisabled();
+
+    fireEvent.change(decision(), { target: { value: '  ollama/gemma  ' } });
+    fireEvent.click(saveButton());
+
+    const panel = await screen.findByTestId('ms-models-background-advanced');
+    // The gateway's own reason is shown, and nothing was stored.
+    expect(screen.getByTestId('ms-models-background-result')).toHaveTextContent(
+      'com_mindstone_models_not_saved these settings need the advanced-settings permission',
+    );
+    expect((store.routing as Json).backgroundDecisionModel).toBeUndefined();
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(mockPatch).toHaveBeenLastCalledWith('/api/mindstone/admin/config/routing?ifMatch=e1', {
+      backgroundDecisionModel: 'ollama/gemma',
+    });
+
+    const turnOn = within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' });
+    expect(turnOn).toBeDisabled();
+    fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
+      target: { value: '  Enable Advanced   Settings ' },
+    });
+    fireEvent.click(turnOn);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-models-background-result')).toHaveTextContent(
+        'com_mindstone_models_saved:com_mindstone_models_bg_decision',
+      ),
+    );
+    expect(mockPost).toHaveBeenCalledWith('/api/mindstone/admin/permissions/advanced', {
+      enabled: true,
+      confirm: 'enable advanced settings',
+    });
+    expect(mockPatch).toHaveBeenCalledTimes(2);
+    expect(mockPatch).toHaveBeenLastCalledWith('/api/mindstone/admin/config/routing?ifMatch=e1', {
+      backgroundDecisionModel: 'ollama/gemma',
+    });
+    expect((store.routing as Json).backgroundDecisionModel).toBe('ollama/gemma');
+    expect(screen.queryByTestId('ms-models-background-advanced')).toBeNull();
+    expect(decision().value).toBe('ollama/gemma');
+  });
+
+  it('clears a model without asking for advanced settings', async () => {
+    store = {
+      ...store,
+      routing: {
+        ...(store.routing as Json),
+        backgroundDecisionModel: 'ollama/gemma',
+        backgroundWriterModel: 'openai/gpt-x',
+      },
+    };
+    renderPage();
+    await screen.findByTestId('ms-models-backgroundDecisionModel');
+    expect(decision().value).toBe('ollama/gemma');
+    expect(writer().value).toBe('openai/gpt-x');
+
+    fireEvent.change(writer(), { target: { value: '' } });
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-models-background-result')).toHaveTextContent(
+        'com_mindstone_models_saved:com_mindstone_models_bg_writer',
+      ),
+    );
+    expect(mockPatch).toHaveBeenCalledWith('/api/mindstone/admin/config/routing?ifMatch=e1', {
+      backgroundWriterModel: null,
+    });
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('ms-models-background-advanced')).toBeNull();
+    expect((store.routing as Json).backgroundWriterModel).toBeUndefined();
+    expect((store.routing as Json).backgroundDecisionModel).toBe('ollama/gemma');
+  });
+
+  it('checks the provider/model shape and length before saving', async () => {
+    renderPage();
+    await screen.findByTestId('ms-models-backgroundDecisionModel');
+    for (const bad of ['qwen3', 'ollama/', '/qwen3', 'oll ama/qwen3', 'ollama/qwen 3']) {
+      fireEvent.change(decision(), { target: { value: bad } });
+      expect([
+        bad,
+        screen.queryByTestId('ms-models-backgroundDecisionModel-problem')?.textContent,
+      ]).toEqual([bad, 'com_mindstone_models_bg_shape:200']);
+      expect(saveButton()).toBeDisabled();
+      expect(decision()).toHaveAttribute('aria-invalid', 'true');
+    }
+    fireEvent.change(decision(), { target: { value: `ollama/${'q'.repeat(194)}` } });
+    expect(screen.getByTestId('ms-models-backgroundDecisionModel-problem')).toHaveTextContent(
+      'com_mindstone_models_bg_too_long:200',
+    );
+    expect(saveButton()).toBeDisabled();
+    // Exactly 200 characters is accepted.
+    fireEvent.change(decision(), { target: { value: `ollama/${'q'.repeat(193)}` } });
+    expect(screen.queryByTestId('ms-models-backgroundDecisionModel-problem')).toBeNull();
+    expect(saveButton()).toBeEnabled();
+    // A pasted line break is dropped: the value stays on one line.
+    fireEvent.change(writer(), { target: { value: 'ollama/qwen3\nsecond' } });
+    expect(writer().value).toBe('ollama/qwen3second');
+    expect(mockPatch).not.toHaveBeenCalled();
+  });
+
+  it("shows the gateway's reason when it refuses a value for another reason", async () => {
+    refuseNext = {
+      status: 422,
+      data: {
+        error: "the change doesn't validate",
+        errors: [
+          { error: 'routing.backgroundDecisionModel must be a model named as provider/model' },
+        ],
+      },
+    };
+    renderPage();
+    await screen.findByTestId('ms-models-backgroundDecisionModel');
+    fireEvent.change(decision(), { target: { value: 'ollama/qwen3' } });
+    fireEvent.click(saveButton());
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-models-background-result')).toHaveTextContent(
+        "com_mindstone_models_not_saved the change doesn't validate: routing.backgroundDecisionModel must be a model named as provider/model",
+      ),
+    );
+    expect(screen.queryByTestId('ms-models-background-advanced')).toBeNull();
+  });
+
+  it('a grant that fails keeps the prompt, says why, and saves nothing', async () => {
+    renderPage();
+    await screen.findByTestId('ms-models-backgroundDecisionModel');
+    fireEvent.change(decision(), { target: { value: 'ollama/qwen3' } });
+    fireEvent.click(saveButton());
+    const panel = await screen.findByTestId('ms-models-background-advanced');
+    mockPost.mockImplementationOnce(async () => {
+      throw {
+        response: { status: 403, data: { error: 'advanced settings are off on this host' } },
+      };
+    });
+    fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    fireEvent.click(within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' }));
+    expect(await within(panel).findByRole('alert')).toHaveTextContent(
+      'advanced settings are off on this host',
+    );
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect((store.routing as Json).backgroundDecisionModel).toBeUndefined();
+  });
+
+  it('a refused advanced-only setting elsewhere still points at the banner, not the inline prompt', async () => {
+    renderPage();
+    await screen.findByTestId('ms-models-default-select');
+    refuseNext = {
+      status: 403,
+      data: { error: 'these settings need the advanced-settings permission' },
+    };
+    fireEvent.change(screen.getByTestId('ms-models-default-select'), {
+      target: { value: 'ollama/llava' },
+    });
+    fireEvent.click(screen.getByTestId('ms-models-default-save'));
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-models-default-result')).toHaveTextContent(
+        'com_mindstone_models_needs_unlock',
+      ),
+    );
+    expect(screen.queryByTestId('ms-models-background-advanced')).toBeNull();
   });
 });

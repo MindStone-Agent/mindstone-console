@@ -2,6 +2,7 @@
  * The Models page's settings (MindStone-Agent #297): what the gateway stores,
  * read into the page's controls and written back as config patches. Each
  * field is the gateway's own: routing.defaultModel, routing.visionModel,
+ * routing.backgroundDecisionModel and routing.backgroundWriterModel,
  * agents.<id>.defaultModel, contextManagement (sliding_window or
  * auto_compact) and routing.pi.resumeCap.maxEntries. The defaults are the
  * gateway's (mindstone-core context/policy.ts and the resume cap's 800), so
@@ -32,6 +33,8 @@ export type ModelConfig = {
   routing?: {
     defaultModel?: string;
     visionModel?: string;
+    backgroundDecisionModel?: string;
+    backgroundWriterModel?: string;
     pi?: { resumeCap?: { maxEntries?: number } };
   };
   agents?: Record<string, AgentConfig | undefined>;
@@ -141,6 +144,48 @@ export function lengthPatch(settings: LengthSettings, config: ModelConfig | null
     }
   }
   return patch as ContextConfig;
+}
+
+/** The background models (MindStone-Agent #317): the decision model and the writer. */
+export type BackgroundKey = 'backgroundDecisionModel' | 'backgroundWriterModel';
+export type BackgroundModels = Record<BackgroundKey, string>;
+export const BACKGROUND_KEYS: BackgroundKey[] = [
+  'backgroundDecisionModel',
+  'backgroundWriterModel',
+];
+export const BACKGROUND_MODEL_MAX = 200;
+/** The gateway's own check (mindstone-core wizard/config.ts): provider/model, no spaces. */
+const BACKGROUND_MODEL = /^[^/\s]+\/\S+$/;
+
+export function readBackground(config: ModelConfig | null): BackgroundModels {
+  return {
+    backgroundDecisionModel: config?.routing?.backgroundDecisionModel ?? '',
+    backgroundWriterModel: config?.routing?.backgroundWriterModel ?? '',
+  };
+}
+
+/** Why a typed background model won't be accepted; empty is fine (it clears the setting). */
+export function backgroundModelProblem(value: string): 'too_long' | 'shape' | undefined {
+  const text = value.trim();
+  if (text === '') return undefined;
+  if (text.length > BACKGROUND_MODEL_MAX) return 'too_long';
+  return BACKGROUND_MODEL.test(text) ? undefined : 'shape';
+}
+
+/** The routing patch for the background models: each changed one, or null to clear it. */
+export function backgroundPatch(
+  config: ModelConfig | null,
+  typed: BackgroundModels,
+): Partial<Record<BackgroundKey, string | null>> {
+  const stored = readBackground(config);
+  const patch: Partial<Record<BackgroundKey, string | null>> = {};
+  for (const key of BACKGROUND_KEYS) {
+    const next = typed[key].trim();
+    if (next !== stored[key]) {
+      patch[key] = next === '' ? null : next;
+    }
+  }
+  return patch;
 }
 
 /** The agents patch: a chosen model, or null to use the default (the key is removed). */

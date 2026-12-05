@@ -7,6 +7,7 @@
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import MindStoneOnboardingView from '../OnboardingView';
+import english from '~/locales/en/translation.json';
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
@@ -172,6 +173,17 @@ describe('memory step', () => {
     const recall = screen.getByRole('checkbox', { name: 'com_mindstone_onb_auto_recall' });
     expect(recall).toBeChecked();
     expect(recall).toHaveAccessibleDescription('com_mindstone_onb_auto_recall_hint');
+  });
+
+  it('says in plain words that chats go to the embedding model with recall off too (MindStone-Agent #317)', () => {
+    const strings = english as Record<string, string>;
+    // The gateway indexes and embeds each turn after the reply whatever automatic recall says.
+    expect(strings.com_mindstone_onb_auto_recall_hint).toMatch(
+      /whether recall is on or off, each chat turn's text is sent to this embedding model/i,
+    );
+    // The note that said chats aren't embedded again with recall off is gone: they are.
+    expect(strings).not.toHaveProperty('com_mindstone_onb_memory_reembed_off');
+    expect(strings.com_mindstone_onb_memory_reembed).not.toMatch(/recall off/i);
   });
 
   it('keeps recall off on a rerun where the owner turned it off, and saves it off', async () => {
