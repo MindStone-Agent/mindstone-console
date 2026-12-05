@@ -48,6 +48,7 @@ import {
 } from '~/data-provider';
 import useFocusRegeneratedResponse from '~/hooks/Chat/useFocusRegeneratedResponse';
 import { shouldResetSubagentAtomsOnConversationChange } from './cleanup';
+import useRestoreStoppedComposer from '~/hooks/Chat/stoppedComposer';
 import useAttachmentHandler from '~/hooks/SSE/useAttachmentHandler';
 import useContentHandler from '~/hooks/SSE/useContentHandler';
 import useStepHandler from '~/hooks/SSE/useStepHandler';
@@ -429,6 +430,8 @@ export default function useEventHandlers({
     [],
   );
 
+  const { isInterruptArmed, restoreStoppedComposer } = useRestoreStoppedComposer(runIndex);
+
   const lastAnnouncementTimeRef = useRef(Date.now());
   const { conversationId: paramId } = useParams();
   const { token } = useAuthContext();
@@ -484,9 +487,17 @@ export default function useEventHandlers({
    *    - id → undefined (route teardown / navigate away) */
   const lastConversationIdRef = useRef<string | null | undefined>(paramId);
   const preserveSubagentAtomsForNewConvoIdRef = useRef<string | null>(null);
+  /** The Stop fallback's move off /c/new (useChatHelpers.stopGenerating) marks
+   *  the saved id the same way, through the navigation's state (#100). */
+  const preserveFromNavigation = (location.state as { preserveSubagentAtomsFor?: unknown } | null)
+    ?.preserveSubagentAtomsFor;
   useEffect(() => {
     const previous = lastConversationIdRef.current;
-    const preserveNewConversationId = preserveSubagentAtomsForNewConvoIdRef.current;
+    const preserveNewConversationId =
+      preserveSubagentAtomsForNewConvoIdRef.current ??
+      (typeof preserveFromNavigation === 'string' && preserveFromNavigation === paramId
+        ? preserveFromNavigation
+        : null);
     lastConversationIdRef.current = paramId;
     preserveSubagentAtomsForNewConvoIdRef.current = null;
     if (
@@ -498,7 +509,7 @@ export default function useEventHandlers({
        *  them when the conversation changes. */
       resetPtcAtoms();
     }
-  }, [paramId, resetSubagentAtoms, resetPtcAtoms]);
+  }, [paramId, resetSubagentAtoms, resetPtcAtoms, preserveFromNavigation]);
 
   /** Final cleanup on component unmount. `useStepHandler` keeps the
    *  set of known atom keys in a ref; when the hook unmounts (user
@@ -818,9 +829,24 @@ export default function useEventHandlers({
           setIsSubmitting(false);
 
           const currentConvoId = submissionConvo.conversationId;
-          const isInitialNewConvo = isInitialNewConversationSubmission(submission);
+          /** A regenerate or edit of a saved chat's first turn keeps the root
+           * parent but is still that saved chat (#100). */
           const isExistingConvo =
-            currentConvoId && currentConvoId !== Constants.NEW_CONVO && !isInitialNewConvo;
+            currentConvoId != null &&
+            currentConvoId !== '' &&
+            !startedAsNewConversation(submission);
+          /** Whether this Stop was an interrupt-and-send: read before the
+           * run-end signal below lets the drain consume the arm. */
+          /** The arm is keyed like the queue (useSteering's queueKey): the real
+           * id once the composer has one, else NEW_CONVO. The stream's
+           * submission can carry the optimistic id of a new chat whose composer
+           * still says 'new', so check both keys. */
+          const interruptArmed =
+            isInterruptArmed(String(Constants.NEW_CONVO)) ||
+            (currentConvoId != null &&
+              currentConvoId !== '' &&
+              currentConvoId !== Constants.NEW_CONVO &&
+              isInterruptArmed(currentConvoId));
           if (isExistingConvo) {
             const abortMessages = getExistingConversationAbortMessages({
               messages,
@@ -833,8 +859,7 @@ export default function useEventHandlers({
               [QueryKeys.messages, currentConvoId],
               abortMessages,
             );
-            setDraft({ id: currentConvoId, value: requestMessage?.text });
-            restorePendingQuotes(currentConvoId, requestMessage?.quotes);
+            restoreStoppedComposer(currentConvoId, submission, interruptArmed);
             return;
           }
 
@@ -845,11 +870,7 @@ export default function useEventHandlers({
           }
           setMessages([]);
           queryClient.setQueryData<TMessage[]>([QueryKeys.messages, Constants.NEW_CONVO], []);
-          setDraft({
-            id: getConversationDraftId(runIndex, Constants.NEW_CONVO),
-            value: requestMessage?.text,
-          });
-          restorePendingQuotes(String(Constants.NEW_CONVO), requestMessage?.quotes);
+          restoreStoppedComposer(String(Constants.NEW_CONVO), submission, interruptArmed);
           if (location.pathname !== `/c/${Constants.NEW_CONVO}`) {
             navigate(`/c/${Constants.NEW_CONVO}`, { replace: true });
           }
@@ -1074,6 +1095,8 @@ export default function useEventHandlers({
       attachmentHandler,
       setSubmissionStart,
       restorePendingQuotes,
+      isInterruptArmed,
+      restoreStoppedComposer,
     ],
   );
 

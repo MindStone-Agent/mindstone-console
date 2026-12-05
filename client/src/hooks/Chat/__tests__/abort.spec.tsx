@@ -15,6 +15,13 @@ import store from '~/store';
 const mockAbortMutateAsync = jest.fn();
 const mockConvertSteersToQueued = jest.fn();
 
+/** stopGenerating moves a saved first turn off /c/new (#100); these harnesses
+ *  render without a router. */
+jest.mock('react-router-dom', () => ({
+  ...jest.requireActual('react-router-dom'),
+  useNavigate: () => jest.fn(),
+}));
+
 jest.mock('~/data-provider', () => ({
   useGetStartupConfig: () => ({ data: undefined }),
   useAbortStreamMutation: () => ({ mutateAsync: mockAbortMutateAsync }),
