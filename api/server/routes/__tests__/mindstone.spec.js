@@ -11,8 +11,10 @@
  * grants at platform level. In the single-tenant compose nobody has a
  * tenantId, so it makes no difference there.
  */
+const http = require('http');
 const express = require('express');
 const request = require('supertest');
+const mongoSanitize = require('express-mongo-sanitize');
 
 jest.mock('@librechat/data-schemas', () => ({
   logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() },
@@ -48,6 +50,7 @@ const MANAGE = 'manage:configs';
 
 const CALLERS = {
   none: undefined,
+  user: { id: 'u-user', capabilities: [] },
   adminOnly: { id: 'u-admin-only', capabilities: [ADMIN] },
   readOnly: { id: 'u-read', capabilities: [ADMIN, READ] },
   manage: { id: 'u-manage', capabilities: [ADMIN, READ, MANAGE] },
@@ -115,6 +118,22 @@ const ENDPOINTS = [
   { method: 'get', path: 'personas/analyst/knowledgebases/notes/sources', write: false },
   { method: 'post', path: 'personas/analyst/knowledgebases/notes/sources', write: true },
   { method: 'post', path: 'personas/analyst/knowledgebases/notes/ingest', write: true },
+  // Remove an uploaded document (#279).
+  {
+    method: 'delete',
+    path: 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab',
+    write: true,
+  },
+  // The agent's own documents (#279): the one shared knowledge base the Documents page manages.
+  { method: 'get', path: 'knowledgebases/documents/sources', write: false },
+  { method: 'post', path: 'knowledgebases/documents/sources', write: true },
+  {
+    method: 'delete',
+    path: 'knowledgebases/documents/sources/doc-0k3j5x9ab-0123456789ab',
+    write: true,
+  },
+  // A shared knowledge base whose folder is named "documents" is still re-embedded by its own rule.
+  { method: 'post', path: 'knowledgebases/documents/reembed', write: true },
   { method: 'post', path: 'knowledgebases/g1/reembed', write: true },
   { method: 'post', path: 'knowledgebases/HR_Hand.book/reembed', write: true },
   // Any folder name the list shows (MindStone-Agent #166): spaces, # ? % and an accent, encoded.
@@ -136,7 +155,12 @@ function expectedStatus(caller, endpoint) {
   if (caller === 'none') {
     return 401;
   }
-  if (caller === 'adminOnly' || caller === 'noAdminAccess' || caller === 'tenant') {
+  if (
+    caller === 'user' ||
+    caller === 'adminOnly' ||
+    caller === 'noAdminAccess' ||
+    caller === 'tenant'
+  ) {
     return 403;
   }
   if (caller === 'readOnly') {
@@ -156,6 +180,8 @@ function gatewayAnswer(status, body, headers = {}) {
 describe('MindStone admin proxy', () => {
   let app;
   let fetchMock;
+  /** How much of the last request's body had been read when its answer was finished. */
+  let bodyAtAnswer;
   const savedEnv = {};
   const ENV = {
     MINDSTONE_GATEWAY_URL: 'http://gateway.test:19790/v1',
@@ -170,8 +196,13 @@ describe('MindStone admin proxy', () => {
     }
     const router = require('../mindstone');
     app = express();
-    app.use(express.json());
-    app.use((req, _res, next) => {
+    // As the server mounts it: the app-wide parser and its limit, except for a document upload.
+    app.use(router.exceptKbDocumentUpload(express.json({ limit: '3mb' })));
+    app.use((req, res, next) => {
+      // `complete` is true once the whole body has come off the socket; `parsed` once a parser set req.body.
+      res.on('finish', () => {
+        bodyAtAnswer = { complete: req.complete, parsed: req.body !== undefined };
+      });
       const caller = req.get('x-test-caller');
       if (caller && CALLERS[caller]) {
         req.user = CALLERS[caller];
@@ -512,6 +543,514 @@ describe('MindStone admin proxy', () => {
       expect([path, response.status]).toEqual([path, 404]);
     }
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  describe('a knowledge-base document upload and its larger body (#279)', () => {
+    const SOURCES = '/api/mindstone/admin/personas/analyst/knowledgebases/notes/sources';
+    const MIB = 1024 * 1024;
+    const document = (bytes) => ({
+      kind: 'document',
+      title: 'handbook.md',
+      content: 'a'.repeat(bytes),
+    });
+
+    // One listening server on 127.0.0.1 for these: a refusal is answered before the body has all
+    // arrived, and a server that closes on its first answer resets the upload under the client.
+    let server;
+    beforeAll(
+      () =>
+        new Promise((resolve) => {
+          server = app.listen(0, '127.0.0.1', resolve);
+        }),
+    );
+    const agent = new http.Agent({ keepAlive: true });
+    afterAll(() => {
+      agent.destroy();
+      return new Promise((resolve) => server.close(resolve));
+    });
+
+    /**
+     * A POST the way a browser sends it: on a kept-alive connection, so an answer that comes before
+     * the whole body has arrived (401, 403, 413) is read while the server discards the rest.
+     */
+    function post(path, caller, body) {
+      const text = typeof body === 'string' ? body : JSON.stringify(body);
+      return new Promise((resolve, reject) => {
+        const req = http.request(
+          {
+            host: '127.0.0.1',
+            port: server.address().port,
+            path,
+            method: 'POST',
+            agent,
+            headers: {
+              'content-type': 'application/json',
+              'content-length': Buffer.byteLength(text),
+              ...(caller === 'none' ? {} : { 'x-test-caller': caller }),
+            },
+          },
+          (res) => {
+            const chunks = [];
+            res.on('data', (chunk) => chunks.push(chunk));
+            res.on('end', () => {
+              const answer = Buffer.concat(chunks).toString('utf8');
+              let json;
+              try {
+                json = JSON.parse(answer);
+              } catch {
+                json = undefined;
+              }
+              resolve({ status: res.statusCode, body: json });
+            });
+          },
+        );
+        req.on('error', reject);
+        req.end(text);
+      });
+    }
+
+    // Removing a document: DELETE only, on the gateway's own id shape, exactly.
+    it.each([
+      ['delete', 'personas/analyst/knowledgebases/notes/sources'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/notes'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/notes.md'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789a'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789abc'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9a-0123456789ab'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/doc-0K3J5X9AB-0123456789ab'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789AB'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ag'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/xdoc-0k3j5x9ab-0123456789ab'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab.md'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab/x'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab/'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab%0A'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab%00'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/..'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/%2E%2E'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/..%2F..%2Fconfig'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab%2F..'],
+      ['delete', 'personas/analyst/knowledgebases/notes/sources/..%2Fdoc-0k3j5x9ab-0123456789ab'],
+      ['delete', 'personas/analyst/knowledgebases/Notes/sources/doc-0k3j5x9ab-0123456789ab'],
+      ['delete', 'personas/an%2Fyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab'],
+      ['delete', 'personas/analyst/knowledgebases/notes/ingest/doc-0k3j5x9ab-0123456789ab'],
+      ['delete', 'knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab'],
+      ['delete', 'x/personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab'],
+      ['delete', 'personas/analyst/knowledgebases/notes'],
+      ['delete', 'personas/analyst'],
+      ['get', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab'],
+      ['post', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab'],
+      ['patch', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab'],
+      ['put', 'personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab'],
+    ])('refuses %s %s without asking the gateway', async (method, path) => {
+      const response = await call('manage', { method, path });
+      expect(response.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('removes a document with a DELETE to the same path on the gateway', async () => {
+      const response = await request(server)
+        .delete(`${SOURCES}/doc-0k3j5x9ab-0123456789ab`)
+        .set('x-test-caller', 'manage');
+      expect(response.status).toBe(200);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe(
+        'http://gateway.test:19790/admin/personas/analyst/knowledgebases/notes/sources/doc-0k3j5x9ab-0123456789ab',
+      );
+      expect(init.method).toBe('DELETE');
+    });
+
+    it('forwards a body of about 6 MiB intact', async () => {
+      const body = document(6 * MIB);
+      const response = await post(SOURCES, 'manage', body);
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe(
+        'http://gateway.test:19790/admin/personas/analyst/knowledgebases/notes/sources',
+      );
+      expect(init.body.length).toBe(JSON.stringify(body).length);
+      expect(init.body === JSON.stringify(body)).toBe(true);
+    });
+
+    it('takes its limit from the one constant, the gateway request limit', () => {
+      expect(require('../mindstone').KB_DOCUMENT_BODY_BYTES).toBe(12582912);
+    });
+
+    it('refuses a body over the limit with a JSON error, and never calls the gateway', async () => {
+      const response = await post(SOURCES, 'manage', document(12 * MIB));
+      expect(response.status).toBe(413);
+      expect(response.body).toEqual({
+        ok: false,
+        error:
+          'This file is too large to send in one request. Files with many special characters take more room.',
+        code: 'request_too_large',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('answers a body that is not JSON with fixed words, never the body', async () => {
+      const response = await post(
+        SOURCES,
+        'manage',
+        '{"kind":"document","title":"<script>x</script>"',
+      );
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({
+        ok: false,
+        error: 'the request body is not valid JSON',
+        code: 'invalid_json',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['none', 401],
+      ['user', 403],
+      ['adminOnly', 403],
+      ['readOnly', 403],
+      ['noAdminAccess', 403],
+      ['tenant', 403],
+    ])(
+      'refuses a large body from the caller "%s" with %i, without reading it',
+      async (caller, status) => {
+        bodyAtAnswer = undefined;
+        const response = await post(SOURCES, caller, document(6 * MIB));
+        // Refused on who is asking, before the body was read: none of it parsed, most of it not yet arrived.
+        expect([response.status, bodyAtAnswer]).toEqual([
+          status,
+          { complete: false, parsed: false },
+        ]);
+        expect(fetchMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it('reads a large body from an admin who may change the config', async () => {
+      // The same record does show a body that was read.
+      bodyAtAnswer = undefined;
+      const accepted = await post(SOURCES, 'manage', document(6 * MIB));
+      expect([accepted.status, bodyAtAnswer]).toEqual([200, { complete: true, parsed: true }]);
+    });
+
+    it('keeps the app-wide limit on every other route, and on other spellings of this one', async () => {
+      const others = [
+        'personas/analyst/knowledgebases/notes/ingest',
+        'personas/analyst/knowledgebases',
+        'secrets/telegram-token',
+        // Reaches the same rule decoded, but the larger limit is for the exact path only.
+        'personas/analyst/knowledgebases/notes/%73ources',
+        'personas/analyst/knowledgebases/notes/sources/',
+      ];
+      for (const path of others) {
+        const response = await post(`/api/mindstone/admin/${path}`, 'manage', document(4 * MIB));
+        expect([path, response.status]).toEqual([path, 413]);
+      }
+      const small = await post(
+        '/api/mindstone/admin/personas/analyst/knowledgebases/notes/%73ources',
+        'manage',
+        document(1024),
+      );
+      expect(small.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("the agent's own documents, the Documents page (#279)", () => {
+    const SOURCES = '/api/mindstone/admin/knowledgebases/documents/sources';
+    const DOC = 'doc-0k3j5x9ab-0123456789ab';
+    const MIB = 1024 * 1024;
+    const document = (bytes) => ({
+      kind: 'document',
+      title: 'handbook.md',
+      content: 'a'.repeat(bytes),
+    });
+
+    // A listening server, as for a persona's upload above: a refusal comes before the body has all arrived.
+    let server;
+    beforeAll(
+      () =>
+        new Promise((resolve) => {
+          server = app.listen(0, '127.0.0.1', resolve);
+        }),
+    );
+    const agent = new http.Agent({ keepAlive: true });
+    afterAll(() => {
+      agent.destroy();
+      return new Promise((resolve) => server.close(resolve));
+    });
+
+    function post(path, caller, body) {
+      const text = JSON.stringify(body);
+      return new Promise((resolve, reject) => {
+        const req = http.request(
+          {
+            host: '127.0.0.1',
+            port: server.address().port,
+            path,
+            method: 'POST',
+            agent,
+            headers: {
+              'content-type': 'application/json',
+              'content-length': Buffer.byteLength(text),
+              ...(caller === 'none' ? {} : { 'x-test-caller': caller }),
+            },
+          },
+          (res) => {
+            res.on('data', () => undefined);
+            res.on('end', () => resolve({ status: res.statusCode }));
+          },
+        );
+        req.on('error', reject);
+        req.end(text);
+      });
+    }
+
+    // Only the one knowledge base, by its literal id, in these three forms.
+    it.each([
+      // Another id.
+      ['get', 'knowledgebases/other/sources'],
+      ['post', 'knowledgebases/other/sources'],
+      ['delete', `knowledgebases/other/sources/${DOC}`],
+      ['get', 'knowledgebases/Documents/sources'],
+      ['get', 'knowledgebases/documents2/sources'],
+      ['get', 'knowledgebases/xdocuments/sources'],
+      ['get', 'knowledgebases/documents.md/sources'],
+      ['get', 'knowledgebases/sources'],
+      ['get', 'knowledgebases//sources'],
+      // Traversal, plain and encoded.
+      ['get', 'knowledgebases/../sources'],
+      ['get', 'knowledgebases/%2E%2E/sources'],
+      ['get', 'knowledgebases/documents/../sources'],
+      ['get', 'knowledgebases/documents%2F..%2Fother/sources'],
+      ['get', 'knowledgebases/documents/sources%2F..%2F..%2Fconfig'],
+      ['post', 'knowledgebases/documents/sources%2F..'],
+      ['get', 'knowledgebases/documents/sources%00'],
+      ['get', 'knowledgebases/documents/sources%0A'],
+      ['delete', 'knowledgebases/documents/sources/..'],
+      ['delete', 'knowledgebases/documents/sources/%2E%2E'],
+      ['delete', 'knowledgebases/documents/sources/..%2F..%2Fconfig'],
+      ['delete', `knowledgebases/documents/sources/${DOC}%2F..`],
+      ['delete', `knowledgebases/documents/sources/..%2F${DOC}`],
+      // Extra segments, before and after.
+      ['get', 'knowledgebases/documents'],
+      ['get', 'knowledgebases/documents/sources/x'],
+      ['get', `knowledgebases/documents/sources/${DOC}`],
+      ['post', 'knowledgebases/documents/sources/x'],
+      ['post', `knowledgebases/documents/sources/${DOC}`],
+      ['get', 'x/knowledgebases/documents/sources'],
+      ['get', 'personas/knowledgebases/documents/sources'],
+      ['delete', `knowledgebases/documents/sources/${DOC}/x`],
+      ['delete', `x/knowledgebases/documents/sources/${DOC}`],
+      // Other methods.
+      ['put', 'knowledgebases/documents/sources'],
+      ['patch', 'knowledgebases/documents/sources'],
+      ['delete', 'knowledgebases/documents/sources'],
+      ['delete', 'knowledgebases/documents'],
+      ['put', `knowledgebases/documents/sources/${DOC}`],
+      ['patch', `knowledgebases/documents/sources/${DOC}`],
+      ['get', 'knowledgebases/documents/reembed'],
+      ['post', 'knowledgebases/documents/ingest'],
+      // A document id in any other shape.
+      ['delete', 'knowledgebases/documents/sources/notes'],
+      ['delete', 'knowledgebases/documents/sources/notes.md'],
+      ['delete', 'knowledgebases/documents/sources/doc-0k3j5x9ab-0123456789a'],
+      ['delete', 'knowledgebases/documents/sources/doc-0k3j5x9ab-0123456789abc'],
+      ['delete', 'knowledgebases/documents/sources/doc-0k3j5x9a-0123456789ab'],
+      ['delete', 'knowledgebases/documents/sources/doc-0K3J5X9AB-0123456789ab'],
+      ['delete', 'knowledgebases/documents/sources/doc-0k3j5x9ab-0123456789ag'],
+      ['delete', `knowledgebases/documents/sources/x${DOC}`],
+      ['delete', `knowledgebases/documents/sources/${DOC}.md`],
+      ['delete', `knowledgebases/documents/sources/${DOC}%0A`],
+      ['delete', `knowledgebases/documents/sources/${DOC}%00`],
+    ])('refuses %s %s without asking the gateway', async (method, path) => {
+      const response = await call('manage', { method, path });
+      expect(response.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('reads, adds and removes on the same paths on the gateway', async () => {
+      const read = await call('readOnly', {
+        method: 'get',
+        path: 'knowledgebases/documents/sources',
+      });
+      expect(read.status).toBe(200);
+      const add = await request(app)
+        .post(SOURCES)
+        .set('x-test-caller', 'manage')
+        .send({ kind: 'document', title: 'handbook.md', content: '# Handbook' });
+      expect(add.status).toBe(200);
+      const remove = await request(app).delete(`${SOURCES}/${DOC}`).set('x-test-caller', 'manage');
+      expect(remove.status).toBe(200);
+      expect(fetchMock.mock.calls.map(([url, init]) => [init.method, url])).toEqual([
+        ['GET', 'http://gateway.test:19790/admin/knowledgebases/documents/sources'],
+        ['POST', 'http://gateway.test:19790/admin/knowledgebases/documents/sources'],
+        ['DELETE', `http://gateway.test:19790/admin/knowledgebases/documents/sources/${DOC}`],
+      ]);
+      expect(fetchMock.mock.calls[1][1].body).toBe(
+        JSON.stringify({ kind: 'document', title: 'handbook.md', content: '# Handbook' }),
+      );
+    });
+
+    it('forwards a body of about 6 MiB intact', async () => {
+      const body = document(6 * MIB);
+      const response = await post(SOURCES, 'manage', body);
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe('http://gateway.test:19790/admin/knowledgebases/documents/sources');
+      expect(init.body === JSON.stringify(body)).toBe(true);
+    });
+
+    it('refuses a body over the limit, and never calls the gateway', async () => {
+      const response = await post(SOURCES, 'manage', document(12 * MIB));
+      expect(response.status).toBe(413);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['none', 401],
+      ['user', 403],
+      ['adminOnly', 403],
+      ['readOnly', 403],
+      ['noAdminAccess', 403],
+      ['tenant', 403],
+    ])(
+      'refuses a large body from the caller "%s" with %i, without reading it',
+      async (caller, status) => {
+        bodyAtAnswer = undefined;
+        const response = await post(SOURCES, caller, document(6 * MIB));
+        // Refused on who is asking, before the body was read: none of it parsed, most of it not yet arrived.
+        expect([response.status, bodyAtAnswer]).toEqual([
+          status,
+          { complete: false, parsed: false },
+        ]);
+        expect(fetchMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it('reads a large body from an admin who may change the config', async () => {
+      // The same record does show a body that was read.
+      bodyAtAnswer = undefined;
+      const accepted = await post(SOURCES, 'manage', document(6 * MIB));
+      expect([accepted.status, bodyAtAnswer]).toEqual([200, { complete: true, parsed: true }]);
+    });
+
+    it('keeps the app-wide limit on the paths next to it, and on other spellings of it', async () => {
+      const others = [
+        'knowledgebases/documents/reembed',
+        'knowledgebases/other/sources',
+        'knowledgebases/other/reembed',
+        `knowledgebases/documents/sources/${DOC}`,
+        'knowledgebases/documents/%73ources',
+        'knowledgebases/Documents/sources',
+        'knowledgebases/documents/sources/',
+      ];
+      for (const path of others) {
+        const response = await post(`/api/mindstone/admin/${path}`, 'manage', document(4 * MIB));
+        expect([path, response.status]).toEqual([path, 413]);
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('keys that start with $ or hold a dot, in an upload path body (#279)', () => {
+    const PERSONA_SOURCES = '/api/mindstone/admin/personas/analyst/knowledgebases/notes/sources';
+    const SHARED_SOURCES = '/api/mindstone/admin/knowledgebases/documents/sources';
+    const INGEST = '/api/mindstone/admin/personas/analyst/knowledgebases/notes/ingest';
+
+    // As the server mounts them (server/index.js): the parser that skips an upload, then the sanitizer.
+    let sanitized;
+    beforeAll(() => {
+      const router = require('../mindstone');
+      sanitized = express();
+      sanitized.use(router.exceptKbDocumentUpload(express.json({ limit: '3mb' })));
+      sanitized.use((req, _res, next) => {
+        Object.defineProperty(req, 'query', {
+          ...Object.getOwnPropertyDescriptor(req, 'query'),
+          value: req.query,
+          writable: true,
+        });
+        next();
+      });
+      sanitized.use(mongoSanitize());
+      sanitized.use((req, _res, next) => {
+        req.user = CALLERS.manage;
+        next();
+      });
+      sanitized.use('/api/mindstone', router);
+    });
+
+    const forwarded = async (path, body) => {
+      fetchMock.mockClear();
+      const response = await request(sanitized).post(path).send(body);
+      expect([path, response.status]).toEqual([path, 200]);
+      return JSON.parse(fetchMock.mock.calls[0][1].body);
+    };
+
+    it('drops them on the two upload paths as on the path next to them', async () => {
+      const body = {
+        kind: 'text',
+        name: 'facts',
+        text: 'A fact.',
+        $where: 1,
+        'a.b': 2,
+        nested: { $gt: 1, kept: true },
+      };
+      const clean = { kind: 'text', name: 'facts', text: 'A fact.', nested: { kept: true } };
+      // The neighbour gets the app-wide parser and the sanitizer after it.
+      expect(await forwarded(INGEST, body)).toEqual(clean);
+      expect(await forwarded(PERSONA_SOURCES, body)).toEqual(clean);
+      expect(await forwarded(SHARED_SOURCES, body)).toEqual(clean);
+    });
+
+    // The sanitizer walks the body by recursion: about 5,000 levels is more stack than it has.
+    it.each([
+      ['a persona knowledge base', PERSONA_SOURCES],
+      ["the agent's own documents", SHARED_SOURCES],
+    ])(
+      'answers a body nested too deep to walk with a 400, on the upload path of %s',
+      async (_name, path) => {
+        fetchMock.mockClear();
+        const response = await request(sanitized)
+          .post(path)
+          .set('content-type', 'application/json')
+          .send('['.repeat(20000) + ']'.repeat(20000));
+        expect(response.status).toBe(400);
+        expect(response.body).toEqual({
+          ok: false,
+          error: 'The request body could not be read.',
+          code: 'bad_request',
+        });
+        expect(fetchMock).not.toHaveBeenCalled();
+        // The process is still serving: the next request on the same app is answered.
+        expect(await forwarded(path, { kind: 'text', name: 'facts', text: 'A fact.' })).toEqual({
+          kind: 'text',
+          name: 'facts',
+          text: 'A fact.',
+        });
+      },
+    );
+
+    it('still takes a body nested ten levels deep, and forwards it as sent', async () => {
+      let nested = { kept: true };
+      for (let level = 0; level < 10; level += 1) {
+        nested = { level, inner: nested, list: [[nested]] };
+      }
+      const body = { kind: 'text', name: 'facts', text: 'A fact.', nested };
+      expect(await forwarded(PERSONA_SOURCES, body)).toEqual(body);
+      expect(await forwarded(SHARED_SOURCES, body)).toEqual(body);
+    });
+
+    it('leaves a document whose title and text hold $ and dots as it was sent', async () => {
+      const body = {
+        kind: 'document',
+        title: '$prices.v2.md',
+        content: 'Cost: $5.00 {"$gt": 1} a.b.c',
+      };
+      expect(await forwarded(PERSONA_SOURCES, body)).toEqual(body);
+      expect(await forwarded(SHARED_SOURCES, body)).toEqual(body);
+    });
   });
 
   it('uninstalls one skill by id, and still discards a draft at its own path (#117)', async () => {

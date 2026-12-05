@@ -2,13 +2,16 @@
  * A persona's own knowledge bases (MindStone-Agent #125): searched only while
  * this persona answers, never under another. Create one, add markdown text
  * or a URL (a URL needs advanced settings: the gateway host fetches it), then
- * ingest it. Nothing added is used until it is ingested.
+ * ingest it. Pasted text and URLs are used once they are ingested; files added
+ * through KbDocuments (#279) are indexed by the gateway itself.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { request } from 'librechat-data-provider';
+import type { Loaded, SourcesResponse } from './KbDocuments';
 import type { KnowledgebaseSummary } from './personaForms';
 import KbReembedNote from './KbReembedNote';
 import { visibleText } from './visibleText';
+import KbDocuments from './KbDocuments';
 import { useLocalize } from '~/hooks';
 
 const BASE = '/api/mindstone/admin';
@@ -32,10 +35,25 @@ export default function PrivateKnowledgebases({
   const personaPath = `${BASE}/personas/${encodeURIComponent(personaId)}/knowledgebases`;
   const [knowledgebases, setKnowledgebases] = useState<KnowledgebaseSummary[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
-  /** The open KB's sources, with the KB they belong to (a slow answer for another KB is ignored). */
-  const [sources, setSources] = useState<{ kbId: string; list: Sources } | null>(null);
-  /** Only the latest sources request may set the list: an older, slower answer is dropped. */
-  const sourcesRequest = useRef(0);
+  /**
+   * The open KB's sources, with the KB they belong to. KbDocuments reads them, once, and hands each
+   * answer here: it is mounted for the open KB only, so an answer for another KB never arrives.
+   */
+  const [sources, setSources] = useState<{
+    kbId: string;
+    list: Sources;
+    /** The answer lists documents, so the file names in `text` are shown by KbDocuments instead. */
+    documents: boolean;
+    /**
+     * KbDocuments shows an index state over at least one uploaded file: the list's own line would
+     * repeat or contradict it. Pasted text and URLs wait for Ingest, and only that line says so.
+     */
+    indexShown: boolean;
+  } | null>(null);
+  /** True while files are being sent: the open knowledge base stays open until they are. */
+  const [uploading, setUploading] = useState(false);
+  /** Raised after a source is added or an ingest ends, so KbDocuments reads the open KB again. */
+  const [reloadKey, setReloadKey] = useState(0);
   const [newKb, setNewKb] = useState({ id: '', name: '' });
   const [text, setText] = useState({ name: '', text: '' });
   const [url, setUrl] = useState({ name: '', url: '' });
@@ -54,23 +72,18 @@ export default function PrivateKnowledgebases({
     }
   }, [personaPath, localize]);
 
-  const loadSources = useCallback(
-    async (kbId: string) => {
-      try {
-        const ticket = ++sourcesRequest.current;
-        const result = await request.get<{ sources: Sources }>(
-          `${personaPath}/${encodeURIComponent(kbId)}/sources`,
-        );
-        if (ticket === sourcesRequest.current) setSources({ kbId, list: result.sources });
-      } catch (error) {
-        setMessage({
-          ok: false,
-          text: errorText(error) ?? localize('com_mindstone_gateway_unreachable'),
-        });
-      }
-    },
-    [personaPath, localize],
-  );
+  const showSources = (kbId: string, answer: SourcesResponse, shown: Loaded) => {
+    const list = answer.sources as Partial<Sources> | undefined;
+    setSources({
+      kbId,
+      list: {
+        text: Array.isArray(list?.text) ? list.text : [],
+        urls: Array.isArray(list?.urls) ? list.urls : [],
+      },
+      documents: shown.documents !== undefined,
+      indexShown: shown.index !== undefined && (shown.documents ?? []).some((doc) => doc.uploaded),
+    });
+  };
 
   useEffect(() => {
     void load();
@@ -120,8 +133,8 @@ export default function PrivateKnowledgebases({
       await load();
       setText({ name: '', text: '' });
       setUrl({ name: '', url: '' });
+      setSources(null);
       setOpen(id);
-      await loadSources(id);
     }
   };
 
@@ -132,7 +145,8 @@ export default function PrivateKnowledgebases({
     );
     if (ok) {
       reset();
-      await Promise.all([loadSources(kbId), load()]);
+      setReloadKey((key) => key + 1);
+      await load();
     }
   };
 
@@ -156,6 +170,7 @@ export default function PrivateKnowledgebases({
         ok: true,
         text: localize('com_mindstone_pkb_ingested', { 0: String(entries) }),
       });
+      setReloadKey((key) => key + 1);
       await load();
     }
   };
@@ -181,11 +196,14 @@ export default function PrivateKnowledgebases({
               <span>
                 <span className="font-medium">{visibleText(kb.name)}</span>{' '}
                 <span className="font-mono text-xs text-text-secondary">{visibleText(kb.id)}</span>{' '}
-                <span className="text-xs text-text-secondary">
-                  {kb.indexed
-                    ? localize('com_mindstone_pkb_indexed', { 0: String(kb.entryCount) })
-                    : localize('com_mindstone_pkb_not_indexed')}
-                </span>
+                {/* Open, with uploaded files and their index state shown below: that line says it. */}
+                {!(open === kb.id && sources?.kbId === kb.id && sources.indexShown) && (
+                  <span className="text-xs text-text-secondary">
+                    {kb.indexed
+                      ? localize('com_mindstone_pkb_indexed', { 0: String(kb.entryCount) })
+                      : localize('com_mindstone_pkb_not_indexed')}
+                  </span>
+                )}
                 {kb.reembed && (
                   <KbReembedNote
                     reembed={kb.reembed}
@@ -199,6 +217,7 @@ export default function PrivateKnowledgebases({
                 <button
                   type="button"
                   className={secondary}
+                  disabled={uploading}
                   aria-label={localize(
                     open === kb.id
                       ? 'com_mindstone_pkb_close_named'
@@ -212,7 +231,6 @@ export default function PrivateKnowledgebases({
                     setUrl({ name: '', url: '' });
                     setOpen(next);
                     setSources(null);
-                    if (next) void loadSources(next);
                   }}
                 >
                   {localize(
@@ -239,23 +257,34 @@ export default function PrivateKnowledgebases({
             </div>
             {open === kb.id && (
               <div className="mt-2 flex flex-col gap-2">
+                <KbDocuments
+                  base={`personas/${encodeURIComponent(personaId)}/knowledgebases/${encodeURIComponent(kb.id)}`}
+                  name={kb.id}
+                  hideWithoutDocuments
+                  reloadKey={reloadKey}
+                  onBusy={setUploading}
+                  onLoaded={(answer, shown) => showSources(kb.id, answer, shown)}
+                  onChanged={() => void load()}
+                />
                 {sources && sources.kbId === kb.id && (
                   <ul className="text-xs">
-                    {sources.list.text.map((name) => (
-                      <li key={`t-${name}`} className="font-mono">
-                        {`${visibleText(name)}.md`}
-                      </li>
-                    ))}
+                    {!sources.documents &&
+                      sources.list.text.map((name) => (
+                        <li key={`t-${name}`} className="font-mono">
+                          {`${visibleText(name)}.md`}
+                        </li>
+                      ))}
                     {sources.list.urls.map((source) => (
                       <li key={`u-${source.id}`} className="font-mono">
                         {visibleText(source.id)}: {visibleText(source.url)}
                       </li>
                     ))}
-                    {sources.list.text.length + sources.list.urls.length === 0 && (
-                      <li className="text-text-secondary">
-                        {localize('com_mindstone_pkb_no_sources')}
-                      </li>
-                    )}
+                    {!sources.documents &&
+                      sources.list.text.length + sources.list.urls.length === 0 && (
+                        <li className="text-text-secondary">
+                          {localize('com_mindstone_pkb_no_sources')}
+                        </li>
+                      )}
                   </ul>
                 )}
                 <div className="flex flex-col gap-1">
@@ -279,7 +308,7 @@ export default function PrivateKnowledgebases({
                   <button
                     type="button"
                     className={secondary}
-                    disabled={busy || !text.name.trim() || !text.text.trim()}
+                    disabled={busy || uploading || !text.name.trim() || !text.text.trim()}
                     data-testid={`ms-pkb-${kb.id}-add-text`}
                     onClick={() =>
                       void addSource(
@@ -314,7 +343,7 @@ export default function PrivateKnowledgebases({
                   <button
                     type="button"
                     className={secondary}
-                    disabled={busy || !advanced || !url.name.trim() || !url.url.trim()}
+                    disabled={busy || uploading || !advanced || !url.name.trim() || !url.url.trim()}
                     onClick={() =>
                       void addSource(
                         kb.id,
@@ -357,7 +386,7 @@ export default function PrivateKnowledgebases({
         <button
           type="button"
           className={secondary}
-          disabled={busy || !newKb.id.trim()}
+          disabled={busy || uploading || !newKb.id.trim()}
           data-testid="ms-pkb-create"
           onClick={() => void createKb()}
         >
