@@ -21,14 +21,18 @@ See [Install everything (Docker)](https://github.com/MindStone-Agent/MindStone-A
 ## What it does
 
 - **Chat** with MindStone agents over the gateway's OpenAI-compatible API. Each agent appears as a model (`mindstone/<agentId>`), and each Console conversation gets its own MindStone session.
-- **Admin settings** at `/mindstone`, for admins only:
-  - **guided onboarding:** a model provider, the model, a persona, memory (tested with a live embed check), an optional chat-app connector and a few words about you; the first chat then opens with the agent answering;
-  - **settings:** edit config section by section, with secrets masked;
-  - **stored secrets:** list and delete. Values are never shown, and the gateway's own credentials are protected;
-  - **approvals:** approve or reject actions the agent proposes;
-  - **diagnostics:** the gateway's doctor report and logs;
-  - **restart** the gateway;
-  - an **advanced-settings permission**, a short-lived confirmation for sensitive changes.
+- **Setup** at `/mindstone/onboarding`: a guided setup with a model provider, the model, a persona, memory, an optional chat-app connector and a few words about you. The memory step needs an embedding test that passes before you can continue. Its embedding options are Ollama (local, with a model download), OpenAI or an OpenAI-compatible endpoint (both use the key and address set in the gateway's environment; in MindStone-Agent's Docker stack, its `gateway.env`), or a registered Azure OpenAI or enterprise endpoint from Model providers. The first chat then opens with the agent answering. Until setup is finished, admins see a **Set up MindStone** banner on the chat page that leads here. It is not in the sidebar. Later, **Your setup** on the MindStone settings page has a **Change** link that opens one step at a time.
+- **Admin pages**, for admins only. The **MindStone** section of the left sidebar links to each one:
+  - **Personas:** list, build and edit personas (a role with its own voice, skills, workflows and knowledge bases), and choose the active one.
+  - **Skills:** draft a skill from a built-in one or from scratch, review it, then install it. Installing needs advanced settings; uninstalling doesn't.
+  - **Documents:** add files the agent can use in its answers. It takes `.md` and `.txt` files only; PDF and Word files are refused.
+  - **Memory:** shows how memory is set up (the embedding model and automatic recall) and whether the memory store is working, with a link to change the setup.
+  - **Approvals:** approve or reject what the agent proposes: personas, skills, workflows, knowledge bases, memory writes, network access for the sandbox, and replies and changes that a connector holds.
+  - **Model providers:** the model services the agent can use. Set an API key for a hosted provider, test one, and add or remove your organization's own endpoints. All of these need advanced settings.
+  - **Models:** the default model, a model for each agent, the vision model (it describes images for a model that can't see them), and what happens when a conversation gets long (drop old messages or summarize them).
+  - **MCP servers:** add an outside tool server (HTTPS only), look at its tools, and allow them one at a time. Every change here needs advanced settings.
+  - **MindStone settings** (`/mindstone`): your setup choices with links to change them, what the agent knows about you, the system status, config editing section by section (secrets masked), stored secrets, diagnostics (the doctor report and logs), restarting the gateway, and the **advanced-settings permission**: type `enable advanced settings` to allow sensitive changes for one hour.
+- **Admins and users.** A Console admin is the agent's owner. Memory and recall, the Documents page, tools (the sandbox and MCP servers) and delegation apply to admins' chats only. The first account created is the admin; accounts created after it are regular users. They chat with the agents (an admin can limit which ones with `routing.nonOwnerAgents` in the gateway config) and never see the owner's memory or documents.
 - **Credentials stay on the server.** The browser only ever talks to the Console's own server, which checks your session and admin role and then calls the gateway. The gateway token and the admin credential never reach the browser.
 
 The goal is full admin control from the UI, matching everything the `mindstone` CLI can do. Progress is tracked in [#6](https://github.com/MindStone-Agent/mindstone-console/issues/6).
@@ -130,7 +134,7 @@ Sign-up from the page is off. The first account you create is the admin; later o
 
 - Open <http://localhost:3080> and sign in.
 - Chat with the agent from the model menu. The gateway lists each agent as `mindstone/<agentId>`, plus its default model.
-- Admin settings are at <http://localhost:3080/mindstone>: onboarding, settings, secrets, approvals, doctor and logs, and restarting the gateway.
+- The admin pages are in the **MindStone** section of the left sidebar, for admins only. [What it does](#what-it-does) lists them. MindStone settings is at <http://localhost:3080/mindstone>.
 - **First-time setup:** until setup is finished, an admin sees a **Set up MindStone** banner on the chat page. The same setup is at <http://localhost:3080/mindstone/onboarding>. Its first step asks you to type `enable advanced settings`; capitals and extra spaces don't matter.
 
 **Check:** a chat message gets a real answer, and `/mindstone` shows the status panel without errors.
@@ -139,6 +143,10 @@ If chat fails:
 - **`501` or `routing_error`:** the gateway's model route isn't set up. Run `mindstone doctor` on the gateway host.
 - **`401`:** `MINDSTONE_GATEWAY_TOKEN` doesn't match the gateway.
 - **A connection error:** `MINDSTONE_GATEWAY_URL` isn't reachable from the container (see step 2).
+- **`[The model did not answer: the model returned no text]`:** the model finished without writing anything. With `(stop reason: length)` before the closing bracket, it is often a reasoning model that ran out of room. The **Test** on the Model providers page reports the same failure, in words that also say when a reasoning model ran out of room.
+- **`Stopped before any reply`:** you pressed Stop before the reply's first word.
+- **`(Waiting for your approval on the Approvals page.)`** at the end of a reply: MindStone adds this line, not the model, when the agent recorded a proposal. Open Approvals to decide.
+- **The agent says it has no tools:** a fresh install gives it none. Turn on the sandbox or add an MCP server (see [Things to try after setup](#things-to-try-after-setup)).
 
 ### Reaching it from another machine
 
@@ -155,6 +163,19 @@ cd mindstone && docker compose up -d --build
 
 Update MindStone-Agent at the same time: the Console and the gateway's admin API move together.
 
+## Things to try after setup
+
+Sign in as the admin for these: the agent uses documents, tools and delegation only in an admin's chats.
+
+- **Ask about a document.** On the Documents page, add a `.md` or `.txt` file and wait until it says Ready. Start a new chat and ask about something in it. The agent is told which file each passage came from, so it can name the file.
+- **Send a screenshot.** On the Models page, choose a vision model if the answering model can't read images. Then attach an image in a chat and ask about it. The vision model list shows only models recorded as reading images, so it can be empty.
+- **Use the sandbox and approve a domain.** The sandbox gives the agent a shell in a separate container. It ships in the Docker stack (path A) and is off until an admin turns it on in MindStone settings, which needs advanced settings. With no approved domains it reaches nothing outside the stack. When the agent asks to reach a domain, the request appears on the Approvals page. See [SANDBOX.md](https://github.com/MindStone-Agent/MindStone-Agent/blob/main/docs/operations/SANDBOX.md).
+- **Delegate to another agent.** The agent can hand a task to another configured agent. A fresh install has only one agent, so there is no delegate tool until you add a second agent or set `routing.delegation.agents` in the gateway config. See [DELEGATION.md](https://github.com/MindStone-Agent/MindStone-Agent/blob/main/docs/operations/DELEGATION.md).
+
+## Known issues
+
+- Interrupt-and-send on a chat's first message while the model is still starting may leave the message queued. If Send now isn't available, reload the page and send it again.
+
 ## Built on LibreChat
 
 MindStone Console is a fork of [LibreChat](https://github.com/danny-avila/LibreChat) (MIT), kept close to upstream so upstream fixes can be merged in. The chat experience comes from LibreChat:
@@ -165,7 +186,7 @@ MindStone Console is a fork of [LibreChat](https://github.com/danny-avila/LibreC
 - a UI in more than 30 languages;
 - light, dark and high-contrast themes.
 
-The Console turns off the LibreChat features that MindStone handles itself, or that would bypass it: other model providers, LibreChat agents, presets, memories and model parameters. Some LibreChat menus (Skills, Prompts, MCP settings and Tools) are still visible; hiding them is tracked in [#6](https://github.com/MindStone-Agent/mindstone-console/issues/6). Conversation search needs Meilisearch, which this deployment doesn't include. The agent, its memory, tools and model routing all live in MindStone-Agent. [MINDSTONE.md](MINDSTONE.md) lists every MindStone change and explains how the fork is kept.
+The Console turns off the LibreChat features that MindStone handles itself, or that would bypass it: other model providers, LibreChat agents, presets, memories and model parameters. LibreChat's own Skills, MCP, Run Code, Web Search and File Search are hidden too; MindStone's Skills and MCP servers pages replace the first two. LibreChat's Prompts menu is still visible; hiding what's left is tracked in [#6](https://github.com/MindStone-Agent/mindstone-console/issues/6). Conversation search needs Meilisearch: MindStone-Agent's Docker stack (path A) runs it, and this repo's `mindstone/` compose file (path B) doesn't, so search is off there. The agent, its memory, tools and model routing all live in MindStone-Agent. [MINDSTONE.md](MINDSTONE.md) lists the MindStone changes and explains how the fork is kept.
 
 ## License
 
