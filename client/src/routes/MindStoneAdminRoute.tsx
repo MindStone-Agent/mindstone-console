@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { SystemRoles } from 'librechat-data-provider';
 import type { ReactNode } from 'react';
+import MindStoneMobileHeader from '~/components/MindStone/MobileHeader';
 import { useAuthContext, useLocalize } from '~/hooks';
 import { useGetStartupConfig } from '~/data-provider';
 import { getAppTitle } from '~/utils';
@@ -51,8 +52,13 @@ export default function MindStoneAdminRoute({ children }: { children: ReactNode 
   if (!user) {
     return null;
   }
-  if (user.role !== SystemRoles.ADMIN) {
-    return <AdminsOnly />;
-  }
-  return <>{children}</>;
+  /** The phone's top bar (punch list #7) sits above the page, which keeps its own scroll. */
+  return (
+    <div className="flex h-full flex-col">
+      <MindStoneMobileHeader />
+      <div className="min-h-0 flex-1">
+        {user.role === SystemRoles.ADMIN ? children : <AdminsOnly />}
+      </div>
+    </div>
+  );
 }

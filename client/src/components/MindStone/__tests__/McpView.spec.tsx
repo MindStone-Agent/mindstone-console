@@ -12,6 +12,7 @@ const mockGet = jest.fn();
 const mockPost = jest.fn();
 const mockDelete = jest.fn();
 jest.mock('librechat-data-provider', () => ({
+  ...jest.requireActual('librechat-data-provider'),
   request: {
     get: (...args: unknown[]) => mockGet(...args),
     post: (...args: unknown[]) => mockPost(...args),
@@ -958,6 +959,41 @@ describe('the MCP servers page', () => {
     expect(within(form).getByRole('button', { name: 'com_mindstone_mcp_add' })).toBeDisabled();
     fireEvent.submit(form);
     expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('unlocks from the banner at the top, after a confirm, and the page reads its permissions again (punch list #3)', async () => {
+    advanced = false;
+    servers = [{ ...DOCS, tools: [ECHO] }];
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/permissions/advanced`) {
+        advanced = true;
+        return {
+          permissions: {
+            advancedSettings: true,
+            expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+          },
+        };
+      }
+      throw new Error(`unexpected POST ${url}`);
+    });
+    renderPage();
+    const row = await screen.findByTestId('ms-mcp-server-docs');
+    const banner = await screen.findByTestId('ms-unlock-banner');
+    expect(banner).toHaveAttribute('data-state', 'locked');
+    for (const button of within(row).getAllByRole('button')) {
+      expect(button).toBeDisabled();
+    }
+    fireEvent.click(within(banner).getByTestId('ms-unlock-open'));
+    fireEvent.click(await screen.findByTestId('ms-unlock-confirm'));
+    await waitFor(() => expect(banner).toHaveAttribute('data-state', 'unlocked'));
+    expect(mockPost).toHaveBeenCalledWith(`${BASE}/permissions/advanced`, {
+      enabled: true,
+      confirm: 'enable advanced settings',
+    });
+    await waitFor(() => expect(screen.queryByTestId('ms-mcp-need-advanced')).toBeNull());
+    for (const button of within(row).getAllByRole('button')) {
+      expect(button).toBeEnabled();
+    }
   });
 
   it('turns Allow off when advanced settings go away after the tools were listed', async () => {

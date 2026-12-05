@@ -16,6 +16,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { ArchivedChatsModal } from '~/components/Nav/SettingsTabs/General/ArchivedChatsModal';
+import { PendingApprovalsBadge } from '~/components/MindStone/pendingApprovals';
 import { useGetStartupConfig, useGetUserBalance } from '~/data-provider';
 import useSidebarToggle from '~/hooks/Nav/useSidebarToggle';
 import { useAuthContext } from '~/hooks/AuthContext';
@@ -192,7 +193,8 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
             data-testid="nav-mindstone"
           >
             <Gem className="icon-md" aria-hidden="true" />
-            {localize('com_mindstone_nav')}
+            <span className="flex-1">{localize('com_mindstone_nav')}</span>
+            <PendingApprovalsBadge />
           </Menu.MenuItem>
         )}
         <DropdownMenuSeparator />

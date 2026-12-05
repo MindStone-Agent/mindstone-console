@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
+import UnlockBanner from './UnlockBanner';
 import { useLocalize } from '~/hooks';
 
 type Secret = {
@@ -96,6 +97,7 @@ export default function MindStoneSecretsView() {
             {localize('com_mindstone_sec_back')}
           </Link>
         </div>
+        <UnlockBanner onChange={load} disabled={busy} />
         <p className="text-sm text-text-secondary">{localize('com_mindstone_sec_intro')}</p>
         <details className="text-sm text-text-secondary" data-testid="ms-sec-config-help">
           <summary className="cursor-pointer select-none">
