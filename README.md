@@ -31,7 +31,11 @@ See [Install everything (Docker)](https://github.com/MindStone-Agent/MindStone-A
   - **Model providers:** the model services the agent can use. Set an API key for a hosted provider, test one, and add or remove your organization's own endpoints. All of these need advanced settings.
   - **Models:** the default model, a model for each agent, the vision model (it describes images for a model that can't see them), and what happens when a conversation gets long (drop old messages or summarize them).
   - **MCP servers:** add an outside tool server (HTTPS only), look at its tools, and allow them one at a time. Every change here needs advanced settings.
-  - **MindStone settings** (`/mindstone`): your setup choices with links to change them, what the agent knows about you, the system status, config editing section by section (secrets masked), stored secrets, diagnostics (the doctor report and logs), restarting the gateway, and the **advanced-settings permission**: type `enable advanced settings` to allow sensitive changes for one hour.
+  - **MindStone settings** (`/mindstone`), in two parts:
+    - **Overview:** where setup stands, with links to the other pages, your setup choices with links to change them, what the agent knows about you, and the agents' descriptions.
+    - **Advanced:** the **advanced-settings permission** (type `enable advanced settings` to allow sensitive changes for one hour). Below it, behind "Show configuration, system details, secrets and restart", are the system status, config editing section by section (secrets masked), stored secrets and restarting the gateway.
+
+    Diagnostics (the doctor report and logs) has its own page, linked from the Overview.
 - **Admins and users.** A Console admin is the agent's owner. Memory and recall, the Documents page, tools (the sandbox and MCP servers) and delegation apply to admins' chats only. The first account created is the admin; accounts created after it are regular users. They chat with the agents (an admin can limit which ones with `routing.nonOwnerAgents` in the gateway config) and never see the owner's memory or documents.
 - **Credentials stay on the server.** The browser only ever talks to the Console's own server, which checks your session and admin role and then calls the gateway. The gateway token and the admin credential never reach the browser.
 

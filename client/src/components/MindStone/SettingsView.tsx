@@ -84,6 +84,12 @@ export default function MindStoneSettingsView() {
     errors?: FieldError[];
   } | null>(null);
   const [restartNeeded, setRestartNeeded] = useState(false);
+  // The disclosure with the system details, configuration, secrets and restart (#286): closed by
+  // default, opened when a change needs a restart, so the restart control is in view.
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  useEffect(() => {
+    if (restartNeeded) setAdvancedOpen(true);
+  }, [restartNeeded]);
   const [secretName, setSecretName] = useState('');
   const [secretValue, setSecretValue] = useState('');
   const [secretResult, setSecretResult] = useState<string | null>(null);
@@ -223,6 +229,12 @@ export default function MindStoneSettingsView() {
           </p>
         )}
 
+        {/* Overview (MindStone-Agent #286): where setup stands, the choices it made, and the pages. */}
+        {status && (
+          <h2 id="ms-overview" className="text-xl font-semibold">
+            {localize('com_mindstone_overview')}
+          </h2>
+        )}
         {status && (
           <section className={card} aria-labelledby="ms-onboarding">
             <h2 id="ms-onboarding" className="mb-2 text-lg font-medium">
@@ -302,114 +314,15 @@ export default function MindStoneSettingsView() {
           />
         )}
 
-        {status && (
-          <section className={card} aria-labelledby="ms-system">
-            <h2 id="ms-system" className="mb-2 text-lg font-medium">
-              {localize('com_mindstone_system_status')}
-            </h2>
-            <SystemStatus system={status.system} />
-          </section>
-        )}
-
-        {config && (
-          <section className={card} aria-labelledby="ms-config">
-            <h2 id="ms-config" className="mb-2 text-lg font-medium">
-              {localize('com_mindstone_configuration')}
-            </h2>
-            <label className="mb-2 flex items-center gap-2">
-              {localize('com_mindstone_section')}
-              <select
-                className="rounded border border-border-medium bg-surface-secondary p-1"
-                value={section}
-                onChange={(e) => setSection(e.target.value)}
-                aria-label={localize('com_mindstone_config_section')}
-              >
-                {SECTIONS.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="mb-2 text-sm text-text-secondary">
-              {localize('com_mindstone_secrets_hint', { 0: '{ "set": true }' })}
-            </p>
-            <textarea
-              className="h-72 w-full rounded border border-border-medium bg-surface-secondary p-2 font-mono text-sm"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              aria-label={localize('com_mindstone_section_json', { 0: section })}
-              spellCheck={false}
-            />
-            {draftError && <p className="text-sm text-red-500">{draftError}</p>}
-            <button
-              type="button"
-              className="mt-2 rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50"
-              onClick={() => void save()}
-              disabled={Boolean(draftError)}
-            >
-              {localize('com_mindstone_save_section', { 0: section })}
-            </button>
-            {saveResult && (
-              <div
-                role="status"
-                className={saveResult.ok ? 'mt-2 text-green-600' : 'mt-2 text-red-500'}
-              >
-                {saveResult.text}
-                {saveResult.errors && (
-                  <ul className="list-disc pl-5">
-                    {saveResult.errors.map((e, i) => (
-                      <li key={i}>{e.path ? `${e.path}: ${e.error}` : e.error}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-          </section>
-        )}
-
-        <section className={card} aria-labelledby="ms-secrets">
-          <h2 id="ms-secrets" className="mb-2 text-lg font-medium">
-            {localize('com_mindstone_store_secret')}
-          </h2>
-          <Link to="/mindstone/secrets" className="mb-2 inline-block text-sm underline">
-            {localize('com_mindstone_sec_manage')}
-          </Link>
-          <p className="mb-2 text-sm text-text-secondary">
-            {localize('com_mindstone_store_secret_hint')}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <input
-              className="rounded border border-border-medium bg-surface-secondary p-2"
-              placeholder={localize('com_mindstone_secret_name_placeholder')}
-              value={secretName}
-              onChange={(e) => setSecretName(e.target.value)}
-              aria-label={localize('com_mindstone_secret_name')}
-            />
-            <input
-              className="flex-1 rounded border border-border-medium bg-surface-secondary p-2"
-              type="password"
-              placeholder={localize('com_mindstone_secret_value_placeholder')}
-              value={secretValue}
-              onChange={(e) => setSecretValue(e.target.value)}
-              aria-label={localize('com_mindstone_secret_value')}
-              autoComplete="off"
-            />
-            <button
-              type="button"
-              className="rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50"
-              disabled={!secretName || !secretValue}
-              onClick={() => void storeSecret()}
-            >
-              {localize('com_mindstone_store')}
-            </button>
-          </div>
-          {secretResult && (
-            <p role="status" className="mt-2 text-sm">
-              {secretResult}
-            </p>
-          )}
-        </section>
+        {/* Advanced (MindStone-Agent #286): what an administrator tunes. The access card stays in view;
+            the system details, raw configuration, secrets and restart are behind a disclosure, opened
+            when a change needs a restart. */}
+        <h2 id="ms-advanced-area" className="mt-4 text-xl font-semibold">
+          {localize('com_mindstone_advanced_area')}
+        </h2>
+        <p className="-mt-2 text-sm text-text-secondary">
+          {localize('com_mindstone_advanced_area_hint')}
+        </p>
 
         {permissions && (
           <section className={card} aria-labelledby="ms-advanced">
@@ -481,7 +394,128 @@ export default function MindStoneSettingsView() {
           </section>
         )}
 
-        <RestartGateway needed={restartNeeded} />
+        <details
+          className={card}
+          open={advancedOpen}
+          onToggle={(e) => setAdvancedOpen(e.currentTarget.open)}
+          data-testid="ms-advanced-details"
+        >
+          <summary className="cursor-pointer text-base font-medium">
+            {localize('com_mindstone_advanced_details')}
+          </summary>
+          <div className="mt-4 flex flex-col gap-4">
+            {status && (
+              <section className={card} aria-labelledby="ms-system">
+                <h2 id="ms-system" className="mb-2 text-lg font-medium">
+                  {localize('com_mindstone_system_status')}
+                </h2>
+                <SystemStatus system={status.system} />
+              </section>
+            )}
+
+            {config && (
+              <section className={card} aria-labelledby="ms-config">
+                <h2 id="ms-config" className="mb-2 text-lg font-medium">
+                  {localize('com_mindstone_configuration')}
+                </h2>
+                <label className="mb-2 flex items-center gap-2">
+                  {localize('com_mindstone_section')}
+                  <select
+                    className="rounded border border-border-medium bg-surface-secondary p-1"
+                    value={section}
+                    onChange={(e) => setSection(e.target.value)}
+                    aria-label={localize('com_mindstone_config_section')}
+                  >
+                    {SECTIONS.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="mb-2 text-sm text-text-secondary">
+                  {localize('com_mindstone_secrets_hint', { 0: '{ "set": true }' })}
+                </p>
+                <textarea
+                  className="h-72 w-full rounded border border-border-medium bg-surface-secondary p-2 font-mono text-sm"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  aria-label={localize('com_mindstone_section_json', { 0: section })}
+                  spellCheck={false}
+                />
+                {draftError && <p className="text-sm text-red-500">{draftError}</p>}
+                <button
+                  type="button"
+                  className="mt-2 rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50"
+                  onClick={() => void save()}
+                  disabled={Boolean(draftError)}
+                >
+                  {localize('com_mindstone_save_section', { 0: section })}
+                </button>
+                {saveResult && (
+                  <div
+                    role="status"
+                    className={saveResult.ok ? 'mt-2 text-green-600' : 'mt-2 text-red-500'}
+                  >
+                    {saveResult.text}
+                    {saveResult.errors && (
+                      <ul className="list-disc pl-5">
+                        {saveResult.errors.map((e, i) => (
+                          <li key={i}>{e.path ? `${e.path}: ${e.error}` : e.error}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </section>
+            )}
+
+            <section className={card} aria-labelledby="ms-secrets">
+              <h2 id="ms-secrets" className="mb-2 text-lg font-medium">
+                {localize('com_mindstone_store_secret')}
+              </h2>
+              <Link to="/mindstone/secrets" className="mb-2 inline-block text-sm underline">
+                {localize('com_mindstone_sec_manage')}
+              </Link>
+              <p className="mb-2 text-sm text-text-secondary">
+                {localize('com_mindstone_store_secret_hint')}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  className="rounded border border-border-medium bg-surface-secondary p-2"
+                  placeholder={localize('com_mindstone_secret_name_placeholder')}
+                  value={secretName}
+                  onChange={(e) => setSecretName(e.target.value)}
+                  aria-label={localize('com_mindstone_secret_name')}
+                />
+                <input
+                  className="flex-1 rounded border border-border-medium bg-surface-secondary p-2"
+                  type="password"
+                  placeholder={localize('com_mindstone_secret_value_placeholder')}
+                  value={secretValue}
+                  onChange={(e) => setSecretValue(e.target.value)}
+                  aria-label={localize('com_mindstone_secret_value')}
+                  autoComplete="off"
+                />
+                <button
+                  type="button"
+                  className="rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50"
+                  disabled={!secretName || !secretValue}
+                  onClick={() => void storeSecret()}
+                >
+                  {localize('com_mindstone_store')}
+                </button>
+              </div>
+              {secretResult && (
+                <p role="status" className="mt-2 text-sm">
+                  {secretResult}
+                </p>
+              )}
+            </section>
+
+            <RestartGateway needed={restartNeeded} />
+          </div>
+        </details>
       </div>
     </div>
   );
