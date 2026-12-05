@@ -1,0 +1,44 @@
+/* Visual-refresh MOCK (not the implementation): token overrides plus a few class tweaks, injected into
+   a running Console to preview the direction. Values are RGB channel triples, as style.css uses. */
+:root {
+  /* Accent from the MindStone logo (amber). White text on amber-700 is 5.0:1; amber-700 links on white 5.0:1. */
+  --surface-submit: 180 83 9;
+  --surface-submit-hover: 146 64 14;
+  --ring-primary: 217 119 6;
+  /* Lighter hairlines; cards lean on a soft shadow instead of a heavy border. */
+  --border-medium: 229 229 229;
+  --border-light: 240 240 240;
+}
+.dark {
+  /* Cards lift above the page (lighter), instead of sinking below it. */
+  --surface-primary: 40 40 40;
+  --surface-submit: 180 83 9;
+  --surface-submit-hover: 146 64 14;
+  --border-medium: 58 58 58;
+  --border-light: 48 48 48;
+}
+
+/* Headings: semibold with a little tightening, as modern product UIs do. */
+h1, h2 { letter-spacing: -0.015em; }
+h1.text-2xl { font-weight: 600; }
+
+/* MindStone admin cards: radius 12, soft shadow, roomier padding. */
+.rounded-xl.border.border-border-medium {
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 1px 3px rgb(0 0 0 / 0.04);
+  padding: 20px 22px;
+}
+.dark .rounded-xl.border.border-border-medium { box-shadow: none; }
+
+/* Text links on admin pages: accent, no underline until hover (buttons are a later, per-component step). */
+.mx-auto a.underline { text-decoration: none; color: rgb(180 83 9); font-weight: 500; }
+.mx-auto a.underline:hover { text-decoration: underline; }
+.dark .mx-auto a.underline { color: rgb(245 158 11); }
+
+/* Secondary buttons on admin pages: same height and radius as primary, quiet fill. */
+.mx-auto button.rounded.border.border-border-medium {
+  border-radius: 8px;
+  padding: 6px 14px;
+  background: rgb(var(--surface-primary-alt, 250 250 250));
+}
+.mx-auto button.rounded.bg-surface-submit { border-radius: 8px; padding: 7px 16px; font-weight: 500; }
