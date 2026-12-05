@@ -34,6 +34,8 @@ const field = 'w-full rounded border border-border-medium bg-surface-secondary p
 const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50';
 
 type Result = { ok: boolean; text: string };
+type SectionKey = 'default' | 'agents' | 'vision' | 'length' | 'resume';
+const SECTIONS: SectionKey[] = ['default', 'agents', 'vision', 'length', 'resume'];
 type Refusal = {
   response?: {
     status?: number;
@@ -121,6 +123,7 @@ function Percent({
   );
 }
 
+/** A whole number. What is typed stays as typed until it is a number in range, so clearing the field to retype works. */
 function Count({
   id,
   label,
@@ -138,6 +141,10 @@ function Count({
   step?: number;
   onChange: (value: number) => void;
 }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => {
+    setText((current) => (Number(current) === value && current !== '' ? current : String(value)));
+  }, [value]);
   return (
     <label className="flex flex-col gap-1 text-sm" htmlFor={id}>
       {label}
@@ -148,11 +155,20 @@ function Count({
         min={min}
         max={max}
         step={step ?? 1}
-        value={value}
+        value={text}
         onChange={(event) => {
+          setText(event.target.value);
           const next = Number(event.target.value);
-          if (Number.isFinite(next)) onChange(Math.min(Math.max(Math.round(next), min), max));
+          if (
+            event.target.value.trim() !== '' &&
+            Number.isInteger(next) &&
+            next >= min &&
+            next <= max
+          ) {
+            onChange(next);
+          }
         }}
+        onBlur={() => setText(String(value))}
       />
     </label>
   );
@@ -179,7 +195,7 @@ export default function MindStoneModelsView() {
   const [advanced, setAdvanced] = useState(false);
   const [loadError, setLoadError] = useState<TranslationKeys | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [results, setResults] = useState<Record<string, Result | null>>({});
+  const [results, setResults] = useState<Partial<Record<SectionKey, Result | null>>>({});
 
   const [defaultModel, setDefaultModel] = useState('');
   const [agentChoices, setAgentChoices] = useState<Record<string, string>>({});
@@ -187,17 +203,27 @@ export default function MindStoneModelsView() {
   const [length, setLength] = useState<LengthSettings>(readLength(null));
   const [resumeCap, setResumeCap] = useState(readResumeCap(null));
 
-  const showConfig = useCallback((next: ModelConfig, nextEtag: string | null) => {
-    setConfig(next);
-    setEtag(nextEtag);
-    setDefaultModel(next.routing?.defaultModel ?? '');
-    setVisionModel(next.routing?.visionModel ?? '');
-    setAgentChoices(
-      Object.fromEntries(agentIds(next).map((id) => [id, next.agents?.[id]?.defaultModel ?? ''])),
-    );
-    setLength(readLength(next));
-    setResumeCap(readResumeCap(next));
+  /** Each section's controls, from the stored config. */
+  const resetSection = useCallback((section: SectionKey, next: ModelConfig) => {
+    if (section === 'default') setDefaultModel(next.routing?.defaultModel ?? '');
+    if (section === 'vision') setVisionModel(next.routing?.visionModel ?? '');
+    if (section === 'agents') {
+      setAgentChoices(
+        Object.fromEntries(agentIds(next).map((id) => [id, next.agents?.[id]?.defaultModel ?? ''])),
+      );
+    }
+    if (section === 'length') setLength(readLength(next));
+    if (section === 'resume') setResumeCap(readResumeCap(next));
   }, []);
+
+  const showConfig = useCallback(
+    (next: ModelConfig, nextEtag: string | null, sections: SectionKey[] = SECTIONS) => {
+      setConfig(next);
+      setEtag(nextEtag);
+      sections.forEach((section) => resetSection(section, next));
+    },
+    [resetSection],
+  );
 
   const readPermissions = useCallback(async () => {
     const result = await request.get<{ permissions: { advancedSettings: boolean } }>(
@@ -232,7 +258,7 @@ export default function MindStoneModelsView() {
   const readsImages = useMemo(() => imageModels(list).map((model) => model.id), [list]);
   const agents = agentIds(config);
 
-  const save = async (key: string, section: string, patch: Record<string, unknown>) => {
+  const save = async (key: SectionKey, section: string, patch: Record<string, unknown>) => {
     setBusy(key);
     setResults((previous) => ({ ...previous, [key]: null }));
     try {
@@ -254,7 +280,8 @@ export default function MindStoneModelsView() {
             )}`;
       setResults((previous) => ({ ...previous, [key]: { ok: true, text } }));
       const current = await request.get<{ config: ModelConfig; etag?: string }>(`${BASE}/config`);
-      showConfig(current.config ?? {}, current.etag ?? null);
+      // Only the saved section takes the stored values; edits not yet saved elsewhere stay.
+      showConfig(current.config ?? {}, current.etag ?? null, [key]);
     } catch (error) {
       const response = (error as Refusal)?.response;
       let text = localize('com_mindstone_models_not_saved');
@@ -277,7 +304,10 @@ export default function MindStoneModelsView() {
   const setLengthField = <K extends keyof LengthSettings>(name: K, value: LengthSettings[K]) =>
     setLength((previous) => ({ ...previous, [name]: value }));
   const problem = lengthProblem(length);
-  const lengthChanged = JSON.stringify(length) !== JSON.stringify(readLength(config));
+  const pendingLength = lengthPatch(length, config);
+  const lengthChanged =
+    JSON.stringify(length) !== JSON.stringify(readLength(config)) &&
+    Object.keys(pendingLength).length > 0;
   const pendingAgents = agentsPatch(config, agentChoices);
 
   return (
@@ -528,7 +558,7 @@ export default function MindStoneModelsView() {
                 className={`${primary} mt-3`}
                 data-testid="ms-models-length-save"
                 disabled={busy !== null || problem !== undefined || !lengthChanged}
-                onClick={() => void save('length', 'contextManagement', lengthPatch(length))}
+                onClick={() => void save('length', 'contextManagement', pendingLength)}
               >
                 {localize('com_mindstone_models_save')}
               </button>

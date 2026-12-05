@@ -110,29 +110,37 @@ export function readResumeCap(config: ModelConfig | null): number {
   return numberOr(config?.routing?.pi?.resumeCap?.maxEntries, RESUME_CAP_DEFAULT);
 }
 
-/** Why the length settings can't be saved, if they can't: the gateway refuses a target at or above the start. */
+/**
+ * Why the length settings shouldn't be saved as they are: with the target at or
+ * above the start, the gateway would quietly lower the target to one below the
+ * start, which isn't what the sliders show.
+ */
 export function lengthProblem(settings: LengthSettings): 'floor_above_ceiling' | undefined {
   return settings.mode === 'sliding_window' && settings.floorPercent >= settings.ceilingPercent
     ? 'floor_above_ceiling'
     : undefined;
 }
 
-/** The contextManagement patch: the mode and that mode's own fields. */
-export function lengthPatch(settings: LengthSettings): ContextConfig {
-  if (settings.mode === 'auto_compact') {
-    return {
-      mode: 'auto_compact',
-      checkpointWarningPercent: settings.checkpointWarningPercent,
-      compactTargetPercent: settings.compactTargetPercent,
-      keepRecentTokens: settings.keepRecentTokens,
-    };
+const MODE_FIELDS: Record<LengthMode, Array<keyof LengthSettings>> = {
+  sliding_window: ['mode', 'ceilingPercent', 'floorPercent', 'minRecentMessages'],
+  auto_compact: ['mode', 'checkpointWarningPercent', 'compactTargetPercent', 'keepRecentTokens'],
+};
+
+/**
+ * The contextManagement patch: of the chosen mode's fields, those the admin
+ * changed and those already stored. A default nobody touched stays unset, so
+ * it follows the gateway's default.
+ */
+export function lengthPatch(settings: LengthSettings, config: ModelConfig | null): ContextConfig {
+  const stored = (config?.contextManagement ?? {}) as Record<string, unknown>;
+  const shown = readLength(config);
+  const patch: Record<string, unknown> = {};
+  for (const key of MODE_FIELDS[settings.mode]) {
+    if (stored[key] !== undefined || settings[key] !== shown[key]) {
+      patch[key] = settings[key];
+    }
   }
-  return {
-    mode: 'sliding_window',
-    ceilingPercent: settings.ceilingPercent,
-    floorPercent: settings.floorPercent,
-    minRecentMessages: settings.minRecentMessages,
-  };
+  return patch as ContextConfig;
 }
 
 /** The agents patch: a chosen model, or null to use the default (the key is removed). */

@@ -235,8 +235,8 @@ describe('Models page (MindStone-Agent #297)', () => {
     fireEvent.change(min, { target: { value: '30' } });
     fireEvent.click(screen.getByTestId('ms-models-length-save'));
     await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    // Only what was changed is written: the mode was never touched, so it stays unset.
     expect(store.contextManagement).toEqual({
-      mode: 'sliding_window',
       ceilingPercent: 90,
       floorPercent: 60,
       minRecentMessages: 30,
@@ -248,7 +248,7 @@ describe('Models page (MindStone-Agent #297)', () => {
     );
   });
 
-  it("won't save a target at or above the start, which the gateway refuses", async () => {
+  it("won't save a target at or above the start, which the gateway would lower to one below it", async () => {
     renderPage();
     const target = await screen.findByLabelText('com_mindstone_models_window_target');
     fireEvent.change(target, { target: { value: '95' } });
@@ -276,12 +276,8 @@ describe('Models page (MindStone-Agent #297)', () => {
     fireEvent.change(keep, { target: { value: '30000' } });
     fireEvent.click(screen.getByTestId('ms-models-length-save'));
     await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
-    expect(store.contextManagement).toEqual({
-      mode: 'auto_compact',
-      checkpointWarningPercent: 85,
-      compactTargetPercent: 92,
-      keepRecentTokens: 30000,
-    });
+    // The untouched defaults (85 %, 92 %) aren't pinned in the config.
+    expect(store.contextManagement).toEqual({ mode: 'auto_compact', keepRecentTokens: 30000 });
     await waitFor(() =>
       expect(screen.getByTestId('ms-models-length-result')).toHaveTextContent(
         'com_mindstone_models_length_mode',
@@ -359,5 +355,53 @@ describe('Models page (MindStone-Agent #297)', () => {
     await screen.findByTestId('ms-models-default-select');
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(mockGet).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps a stored value in the patch, so it is written as shown', async () => {
+    store = { ...store, contextManagement: { mode: 'sliding_window', floorPercent: 65 } };
+    renderPage();
+    const start = await screen.findByLabelText('com_mindstone_models_window_start');
+    fireEvent.change(start, { target: { value: '95' } });
+    fireEvent.click(screen.getByTestId('ms-models-length-save'));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    expect(mockPatch.mock.calls[0][1]).toEqual({
+      mode: 'sliding_window',
+      ceilingPercent: 95,
+      floorPercent: 65,
+    });
+  });
+
+  it("saving one section keeps another section's unsaved edits", async () => {
+    renderPage();
+    const vision = await screen.findByTestId('ms-models-vision-select');
+    fireEvent.change(vision, { target: { value: 'ollama/llava' } });
+    fireEvent.change(screen.getByTestId('ms-models-default-select'), {
+      target: { value: 'ollama/gemma' },
+    });
+    fireEvent.click(screen.getByTestId('ms-models-default-save'));
+    await waitFor(() => expect((store.routing as Json).defaultModel).toBe('ollama/gemma'));
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-models-default-result')).toHaveTextContent(
+        'com_mindstone_models_saved',
+      ),
+    );
+    expect((screen.getByTestId('ms-models-vision-select') as HTMLSelectElement).value).toBe(
+      'ollama/llava',
+    );
+    expect(screen.getByTestId('ms-models-vision-save')).toBeEnabled();
+  });
+
+  it('lets a number field be cleared and retyped', async () => {
+    renderPage();
+    const min = (await screen.findByLabelText(
+      'com_mindstone_models_window_min',
+    )) as HTMLInputElement;
+    fireEvent.change(min, { target: { value: '' } });
+    expect(min.value).toBe('');
+    fireEvent.change(min, { target: { value: '8' } });
+    expect(min.value).toBe('8');
+    fireEvent.click(screen.getByTestId('ms-models-length-save'));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    expect(mockPatch.mock.calls[0][1]).toEqual({ minRecentMessages: 8 });
   });
 });
