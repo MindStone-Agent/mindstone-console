@@ -10,17 +10,21 @@ export type { MCPRuntimeRequestBody } from './types';
  * An explicit null parent means a known root turn and becomes the root sentinel.
  * An omitted parent stays omitted so protocols without parent-message identity
  * fail closed for configurations that require that BODY placeholder.
+ * `userParentMessageId` is the client's parent for the turn's user message, kept only when
+ * the client sent one.
  */
 export function createMCPRuntimeRequestBody({
   messageId,
   conversationId,
   parentMessageId,
+  userParentMessageId,
   codeEnvironmentMode,
   codeWorkspaces,
 }: {
   messageId: string;
   conversationId: string;
   parentMessageId?: string | null;
+  userParentMessageId?: string | null;
   codeEnvironmentMode?: MCPRuntimeRequestBody['codeEnvironmentMode'];
   codeWorkspaces?: MCPRuntimeRequestBody['codeWorkspaces'];
 }): MCPRuntimeRequestBody {
@@ -32,6 +36,8 @@ export function createMCPRuntimeRequestBody({
     ...(parentMessageId !== undefined && {
       parentMessageId: parentMessageId ?? Constants.NO_PARENT,
     }),
+    ...(typeof userParentMessageId === 'string' &&
+      userParentMessageId.length > 0 && { userParentMessageId }),
   };
 }
 
