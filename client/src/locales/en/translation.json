@@ -510,6 +510,7 @@
   "com_info_image_resized": "Image resized: {{0}} MB to {{1}} MB ({{2}}% smaller)",
   "com_nav_2fa": "Two-Factor Authentication (2FA)",
   "com_nav_about_branch": "Branch",
+  "com_nav_about_base": "Based on LibreChat",
   "com_nav_about_build_date": "Built",
   "com_nav_about_commit": "Commit",
   "com_nav_about_diagnostics_copy": "Copy diagnostics",

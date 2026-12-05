@@ -32,6 +32,7 @@ export default defineConfig({
       values: {
         __IS_DEV__: process.env.NODE_ENV === 'development',
         __LIBRECHAT_VERSION__: rootPkg.version,
+        __LIBRECHAT_BASE_VERSION__: rootPkg.librechatVersion ?? '',
       },
     }),
   ],
