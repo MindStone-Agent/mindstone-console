@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useSetAtom } from 'jotai';
+import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Constants, QueryKeys, isAssistantsEndpoint } from 'librechat-data-provider';
 import { useRecoilState, useRecoilValue, useSetRecoilState, useRecoilCallback } from 'recoil';
@@ -34,6 +35,7 @@ export default function useChatHelpers(index = 0, paramId?: string) {
   const [filesLoading, setFilesLoading] = useState(false);
 
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   /** `mutateAsync` is bound once per observer; the mutation result object is
    * fresh every render and would defeat the context value memo below. */
   const { mutateAsync: abortStream } = useAbortStreamMutation();
@@ -358,6 +360,23 @@ export default function useChatHelpers(index = 0, paramId?: string) {
               applySavedAbortTurn(currentMessages, submissionAtAbort, savedTurn),
               submissionAtAbort,
             );
+            /** A new chat's first turn the server saved (Stop after `created`):
+             * the page's route is still /c/new while the chip, the interrupt arm
+             * and the run end are keyed by the saved conversation, so the drain
+             * (keyed by the route) would park the run end and leave the chip.
+             * Move the route to the saved conversation, as the abort FINAL's
+             * handler does for a first turn that ends (#100). */
+            const savedConvoId = response?.aborted ?? conversationId;
+            if (
+              savedTurn != null &&
+              queryParam === Constants.NEW_CONVO &&
+              savedConvoId !== Constants.NEW_CONVO &&
+              savedConvoId !== '' &&
+              submissionAtAbort != null &&
+              startedAsNewConversation(submissionAtAbort)
+            ) {
+              navigate(`/c/${savedConvoId}`, { replace: true });
+            }
           }
           if (stoppedMessages != null && stoppedMessages !== currentMessages) {
             setMessages(stoppedMessages);
@@ -429,6 +448,8 @@ export default function useChatHelpers(index = 0, paramId?: string) {
     setMessages,
     isInterruptArmed,
     restoreStoppedComposer,
+    queryParam,
+    navigate,
   ]);
 
   const handleStopGenerating = useCallback(

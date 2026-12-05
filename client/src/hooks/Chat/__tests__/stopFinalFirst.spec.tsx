@@ -3,7 +3,7 @@ import { RecoilRoot, useRecoilCallback } from 'recoil';
 import { Constants, QueryKeys } from 'librechat-data-provider';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import type { TConversation, TMessage, TSubmission } from 'librechat-data-provider';
 import type { QueuedMessage, RunEnd } from '~/store/families';
 import { getDraft, getConversationDraftId } from '~/utils/drafts';
@@ -118,11 +118,15 @@ type Mount = {
   interrupt?: QueuedMessage;
   /** Where the interrupt arm is keyed (defaults to the composer's conversation). */
   armKey?: string;
+  /** The conversation atom when it already holds the server id (`created`
+   *  handled) while the route is still the one in `conversationId`. */
+  atomConversationId?: string;
   stagedQuotes?: string[];
 };
 
 function mount(options: Mount) {
   const { conversationId, cacheKey, messages, submission, interrupt } = options;
+  const atomId = options.atomConversationId ?? conversationId;
   let resolveAbort: ((body: unknown) => void) | undefined;
   mockAbortMutateAsync.mockReturnValue(
     new Promise((resolve) => {
@@ -189,21 +193,21 @@ function mount(options: Mount) {
         initializeState={({ set }) => {
           set(store.conversationKeysAtom, [INDEX]);
           set(store.conversationByIndex(INDEX), {
-            conversationId,
+            conversationId: atomId,
             endpoint: 'agents',
             model: 'gpt-4o',
             agent_id: 'agent-1',
           } as unknown as TConversation);
           set(store.submissionByIndex(INDEX), submission);
-          set(store.activeGenerationCreatedAtByConvoId(conversationId), 41);
-          set(store.activeGenerationProtocolVersionByConvoId(conversationId), 2);
+          set(store.activeGenerationCreatedAtByConvoId(atomId), 41);
+          set(store.activeGenerationProtocolVersionByConvoId(atomId), 2);
           if (options.stagedQuotes) {
             set(store.pendingQuotesByConvoId(conversationId), options.stagedQuotes);
           }
           if (interrupt) {
-            set(store.queuedMessagesByConvoId(conversationId), [interrupt]);
+            set(store.queuedMessagesByConvoId(atomId), [interrupt]);
             set(store.drainAfterAbortByIndex(INDEX), {
-              conversationId: options.armKey ?? conversationId,
+              conversationId: options.armKey ?? atomId,
               generationCreatedAt: 41,
             });
           }
@@ -227,8 +231,10 @@ function mount(options: Mount) {
   );
   const hook = renderHook(
     () => {
-      const helpers = useChatHelpers(INDEX, conversationId);
-      useQueueDrain(INDEX, conversationId, helpers.ask);
+      /** Like ChatView: the route param keys both the helpers and the drain. */
+      const routeId = useParams().conversationId ?? conversationId;
+      const helpers = useChatHelpers(INDEX, routeId);
+      useQueueDrain(INDEX, routeId, helpers.ask);
       const events = useEventHandlers({
         setMessages: helpers.setMessages,
         getMessages: helpers.getMessages,
@@ -444,6 +450,48 @@ describe('early abort with the FINAL handled before the abort response (#100)', 
       expect(getDraft(getConversationDraftId(INDEX, NEW)) ?? '').toBe('');
     },
   );
+
+  it("drains a new chat's interrupt after a saved first-turn Stop (created handled, route still /c/new)", async () => {
+    const X = 'server-chat-x';
+    const savedUser = { ...firstUser, conversationId: X } as TMessage;
+    const savedPlaceholder = { ...firstPlaceholder, conversationId: X } as TMessage;
+    const { result, read, resolveAbort, queryClient } = mount({
+      conversationId: NEW,
+      atomConversationId: X,
+      cacheKey: NEW,
+      messages: [savedUser, savedPlaceholder],
+      submission: firstSubmission,
+      interrupt: interruptItem,
+    });
+    queryClient.setQueryData([QueryKeys.messages, X], [savedUser, savedPlaceholder]);
+    let stopPromise: Promise<void> | undefined;
+    act(() => {
+      stopPromise = result.current.helpers.stopGenerating();
+    });
+    await act(async () => {
+      resolveAbort({
+        success: true,
+        aborted: X,
+        generationProtocolVersion: 2,
+        savedTurn: {
+          requestMessage: { messageId: 'first-user', parentMessageId: NO_PARENT, createdAt: 'c1' },
+          responseMessage: {
+            messageId: 'saved-first-reply',
+            parentMessageId: 'first-user',
+            createdAt: 'c2',
+          },
+        },
+      });
+      await stopPromise;
+    });
+    await waitFor(() => expect(read.submission?.()?.userMessage.text).toBe(interruptItem.text));
+    const sent = read.submission?.() as TSubmission & { expectedPredecessorCreatedAt?: number };
+    expect(refusal()).toBeUndefined();
+    expect(read.path).toBe(`/c/${X}`);
+    expect(sent.conversation?.conversationId).toBe(X);
+    expect(sent.userMessage.parentMessageId).toBe('saved-first-reply');
+    expect(sent.expectedPredecessorCreatedAt).toBe(41);
+  });
 
   it('decides interrupt-and-send from the arm held at Stop, not one the drain already consumed', async () => {
     const { result, read, resolveAbort } = mount({
