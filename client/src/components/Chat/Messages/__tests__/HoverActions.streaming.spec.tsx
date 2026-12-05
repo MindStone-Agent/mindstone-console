@@ -423,3 +423,56 @@ describe('streaming hover actions', () => {
     }
   });
 });
+
+/**
+ * #93: Stop before the first token leaves a saved assistant row with no content.
+ * The structured row labels it instead of rendering a blank bubble, and leaves
+ * a stop after some output (and a finished reply) exactly as before.
+ */
+describe('stopped before any reply', () => {
+  const stoppedRow = (content: TMessage['content']) =>
+    ({
+      ...canonicalStructuredAssistantMessage,
+      text: '',
+      unfinished: true,
+      error: false,
+      content,
+    }) as TMessage;
+
+  it('labels an aborted row with no content', () => {
+    renderStreamingRow(true, false, 1, undefined, stoppedRow([]));
+
+    expect(screen.getByTestId('stopped-before-reply')).toHaveTextContent(
+      'com_ui_stopped_before_reply',
+    );
+    expect(screen.getByTestId('hover-buttons')).toBeInTheDocument();
+  });
+
+  it('keeps the partial text of a stop after some output, without the label', () => {
+    renderStreamingRow(
+      true,
+      false,
+      1,
+      undefined,
+      stoppedRow([{ type: 'text', text: 'Partial answer' }] as TMessage['content']),
+    );
+
+    expect(screen.getByTestId('structured-message-content')).toHaveTextContent('Partial answer');
+    expect(screen.queryByTestId('stopped-before-reply')).toBeNull();
+  });
+
+  it('leaves a finished reply unchanged', () => {
+    renderStreamingRow(true, false, 1, undefined, canonicalStructuredAssistantMessage);
+
+    expect(screen.getByTestId('structured-message-content')).toHaveTextContent(
+      'Streaming structured response',
+    );
+    expect(screen.queryByTestId('stopped-before-reply')).toBeNull();
+  });
+
+  it('shows no label while the response is still generating', () => {
+    renderStreamingRow(true, true, 1, undefined, stoppedRow([]));
+
+    expect(screen.queryByTestId('stopped-before-reply')).toBeNull();
+  });
+});

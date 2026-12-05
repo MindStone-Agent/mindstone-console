@@ -4,6 +4,9 @@ import { useRecoilValue } from 'recoil';
 import { Constants } from 'librechat-data-provider';
 import type { TMessage, TMessageContentParts } from 'librechat-data-provider';
 import type { TMessageProps, TMessageIcon, TMessageChatContext } from '~/common';
+import StoppedBeforeReply, {
+  isStoppedBeforeReply,
+} from '~/components/Chat/Messages/Content/StoppedBeforeReply';
 import {
   areMessageFieldsEqual,
   cn,
@@ -244,6 +247,9 @@ const ContentRender = memo(function ContentRender({
         msg.finish_reason === Constants.TOOL_CALL_LIMIT_FINISH_REASON && (
           <ToolCallLimitNotice message={msg} />
         )}
+      {/** Stop before the first token leaves a saved, empty assistant row (#93):
+       *   label it instead of showing a blank bubble. */}
+      {isStoppedBeforeReply(msg, isSubmitting) && <StoppedBeforeReply />}
     </MessageRow>
   );
 }, areContentRenderPropsEqual);
