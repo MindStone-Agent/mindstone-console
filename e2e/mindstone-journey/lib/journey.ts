@@ -760,7 +760,7 @@ type SessionEntry = {
 const { sessionLines, recallEvidence, controlEvidence, isInvariantMarkdown } = require('./recall-evidence.js') as {
   sessionLines: (text: string, conversationId: string) => SessionEntry[];
   recallEvidence: (entries: SessionEntry[], token: string, chunks?: Record<string, { text: string; updatedAt?: string }>) => RecallEvidence;
-  controlEvidence: (entries: SessionEntry[], token: string) => ControlEvidence;
+  controlEvidence: (entries: SessionEntry[], token: string, toolCalls?: string[]) => ControlEvidence;
   isInvariantMarkdown: (text: string) => boolean;
 };
 
@@ -875,7 +875,18 @@ export type RecallEvidence = {
   reasons: string[];
 };
 
-export type ControlEvidence = { entries: number; assistantAt: number; recallEvents: number; withToken: number; outline: string[]; reasons: string[] };
+export type ControlEvidence = {
+  entries: number;
+  assistantAt: number;
+  recallEvents: number;
+  withToken: number;
+  /** The memory tools the turn called (null: the Pi session record couldn't be read). */
+  memoryToolCalls: string[] | null;
+  /** The reply names the token and the turn called a memory tool: the agent looked it up. */
+  answeredByMemoryTool: boolean;
+  outline: string[];
+  reasons: string[];
+};
 
 /** The gateway's data dir (<checkout>/.runtime/mindstone); J5 and J9 read its records. */
 function dataDir(): string {
@@ -1110,9 +1121,45 @@ export function recallForConversation(conversationId: string, token: string): Re
   return indexError ? { ...evidence, indexError } : evidence;
 }
 
-/** J9's negative control: with automatic recall off, the conversation has no recall event and no token (lib/recall-evidence.js). */
+/**
+ * The tool names a Console conversation's turns called, from the Pi session
+ * file its latest reply points to (`toolCall` blocks). Undefined when there
+ * is no reply, no session file, or it can't be read.
+ */
+export function toolCallsForConversation(conversationId: string): string[] | undefined {
+  const assistants = conversationEntries(conversationId).filter((e) => e.role === 'assistant') as Array<SessionEntry & TranscriptLine>;
+  const pi = assistants[assistants.length - 1]?.metadata?.providerDiagnostics?.piSession;
+  const sessionFile = pi?.sessionFile ? stackFiles.hostPath(pi.sessionFile) : undefined;
+  if (!sessionFile || !fs.existsSync(sessionFile)) return undefined;
+  const names: string[] = [];
+  const visit = (value: unknown, depth: number) => {
+    if (!value || typeof value !== 'object' || depth > 8) return;
+    const record = value as Record<string, unknown>;
+    if (record.type === 'toolCall' && typeof record.name === 'string') names.push(record.name);
+    for (const child of Object.values(record)) visit(child, depth + 1);
+  };
+  try {
+    for (const line of fs.readFileSync(sessionFile, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        visit(JSON.parse(line), 0);
+      } catch {
+        // not JSON
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return names;
+}
+
+/**
+ * J9's negative control: with automatic recall off, the conversation has no
+ * recall event, no reply hitCount, and the token only in a reply whose turn
+ * called a memory tool (lib/recall-evidence.js).
+ */
 export function controlForConversation(conversationId: string, token: string): ControlEvidence {
-  return controlEvidence(conversationEntries(conversationId), token);
+  return controlEvidence(conversationEntries(conversationId), token, toolCallsForConversation(conversationId));
 }
 
 /** Text files under `dir` (recursively), or `dir` itself if it's a file. */

@@ -121,11 +121,18 @@ const proofCases = [
 ];
 
 const controlCases = [
-  { name: 'control holds: a reply without the token, no recall event', text: [user(CHAT3, ask, 'r3'), assistant(CHAT3, "I don't know your dog's name yet.", 'r3')], ok: true },
-  { name: 'control: a recall event with recall off', text: [user(CHAT3, ask, 'r3'), recall(CHAT3, 'r3', [hit]), assistant(CHAT3, 'No idea.', 'r3')], ok: false, reason: /still has 1 memory_recall_injected/ },
-  { name: 'control: the reply still names the token', text: [user(CHAT3, ask, 'r3'), assistant(CHAT3, TOKEN, 'r3')], ok: false, reason: /token is still in the control/ },
-  { name: 'control: the token reached the chat another way (a tool)', text: [user(CHAT3, ask, 'r3'), entry(CHAT3, 'tool', TOKEN, 'r3'), assistant(CHAT3, 'No idea.', 'r3')], ok: false, reason: /token is still in the control/ },
-  { name: 'control: no reply', text: [user(CHAT3, ask, 'r3')], ok: false, reason: /no reply/ },
+  { name: 'control holds: a reply without the token, no recall event', text: [user(CHAT3, ask, 'r3'), assistant(CHAT3, "I don't know your dog's name yet.", 'r3')], tools: [], ok: true },
+  { name: 'control holds: no token and the tool calls unreadable', text: [user(CHAT3, ask, 'r3'), assistant(CHAT3, 'No idea.', 'r3')], tools: undefined, ok: true },
+  { name: 'control: a recall event with recall off', text: [user(CHAT3, ask, 'r3'), recall(CHAT3, 'r3', [hit]), assistant(CHAT3, 'No idea.', 'r3')], tools: [], ok: false, reason: /still has 1 memory_recall_injected/ },
+  { name: 'control: a reply hitCount with recall off', text: [user(CHAT3, ask, 'r3'), assistant(CHAT3, 'No idea.', 'r3', { hitCount: 2 })], tools: [], ok: false, reason: /memoryRecall\.hitCount above 0/ },
+  { name: 'control: the reply names the token with no memory tool call', text: [user(CHAT3, ask, 'r3'), assistant(CHAT3, TOKEN, 'r3')], tools: [], ok: false, reason: /no mindstone_memory_search or mindstone_memory_read call/ },
+  { name: 'control: the reply names the token after another tool only', text: [user(CHAT3, ask, 'r3'), assistant(CHAT3, TOKEN, 'r3')], tools: ['read', 'bash'], ok: false, reason: /no mindstone_memory_search or mindstone_memory_read call/ },
+  { name: 'control: the reply names the token and the tool calls are unreadable', text: [user(CHAT3, ask, 'r3'), assistant(CHAT3, TOKEN, 'r3')], tools: undefined, ok: false, reason: /couldn't be read/ },
+  { name: 'control holds: the token came through mindstone_memory_search', text: [user(CHAT3, ask, 'r3'), assistant(CHAT3, `Your dog is ${TOKEN}.`, 'r3')], tools: ['mindstone_memory_search'], ok: true, viaTool: true },
+  { name: 'control holds: the token came through mindstone_memory_read', text: [user(CHAT3, ask, 'r3'), assistant(CHAT3, TOKEN, 'r3')], tools: ['mindstone_memory_search', 'mindstone_memory_read'], ok: true, viaTool: true },
+  { name: 'control: the token reached the chat another way (a tool entry), even with a memory tool call', text: [user(CHAT3, ask, 'r3'), entry(CHAT3, 'tool', TOKEN, 'r3'), assistant(CHAT3, 'No idea.', 'r3')], tools: ['mindstone_memory_search'], ok: false, reason: /token is still in the control/ },
+  { name: 'control: a recall event, even with a memory tool call', text: [user(CHAT3, ask, 'r3'), recall(CHAT3, 'r3', [hit]), assistant(CHAT3, TOKEN, 'r3')], tools: ['mindstone_memory_search'], ok: false, reason: /still has 1 memory_recall_injected/ },
+  { name: 'control: no reply', text: [user(CHAT3, ask, 'r3')], tools: [], ok: false, reason: /no reply/ },
 ];
 
 const invariantCases = [
@@ -159,10 +166,11 @@ for (const c of proofCases) {
   report(c.name, problems);
 }
 for (const c of controlCases) {
-  const got = controlEvidence(sessionLines(c.text.join('\n'), CHAT3), TOKEN);
+  const got = controlEvidence(sessionLines(c.text.join('\n'), CHAT3), TOKEN, c.tools);
   const ok = got.reasons.length === 0;
   const problems = [];
   if (ok !== c.ok) problems.push(`expected ${c.ok ? 'holds' : 'broken'}, got ${ok ? 'holds' : `broken (${got.reasons.join('; ')})`}`);
+  if (c.ok && Boolean(c.viaTool) !== got.answeredByMemoryTool) problems.push(`expected answeredByMemoryTool ${Boolean(c.viaTool)}, got ${got.answeredByMemoryTool}`);
   if (!c.ok && c.reason && !got.reasons.some((r) => c.reason.test(r))) problems.push(`no reason matching ${c.reason}: ${got.reasons.join('; ')}`);
   report(c.name, problems);
 }

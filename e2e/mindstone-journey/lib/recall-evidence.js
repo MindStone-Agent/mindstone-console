@@ -145,28 +145,59 @@ function recallEvidence(entries, token, chunkRows) {
   };
 }
 
+/** The agent's on-demand memory tools (MindStone-Agent #120): a token they return is an answer the agent looked up, not recall. */
+const MEMORY_TOOLS = ['mindstone_memory_search', 'mindstone_memory_read'];
+
 /**
  * The negative control (J9's chat 3, with automatic recall turned off): the
- * conversation has a reply, no recall event anywhere, and the token in no
- * entry, the reply included. Returns `reasons`, empty when the control holds.
+ * conversation has a reply, no recall event anywhere, no
+ * metadata.memoryRecall.hitCount on any reply, and the token in no entry but
+ * the reply. The reply may name the token only when the turn called one of
+ * the memory tools (`toolCalls`: the tool names the turn's Pi session
+ * records; undefined when that record couldn't be read). Owner turns have
+ * those tools whether or not automatic recall is on (MindStone-Agent #120),
+ * so a token found through them is the agent searching, not recall. Returns
+ * `reasons`, empty when the control holds.
  */
-function controlEvidence(entries, token) {
+function controlEvidence(entries, token, toolCalls) {
   const list = Array.isArray(entries) ? entries : [];
   const want = lower(token);
   const reasons = [];
   const assistantAt = lastAssistantAt(list);
   const recallEvents = list.filter(isRecallEvent).length;
   const withToken = want ? list.map((e, i) => (entryText(e).includes(want) ? i : -1)).filter((i) => i >= 0) : [];
+  const elsewhere = withToken.filter((i) => i !== assistantAt);
+  const replyHasToken = assistantAt >= 0 && withToken.includes(assistantAt);
+  const called = Array.isArray(toolCalls) ? toolCalls.filter((name) => MEMORY_TOOLS.includes(name)) : undefined;
+  const hitCounts = list.filter((e) => e?.role === 'assistant' && Number(e?.metadata?.memoryRecall?.hitCount) > 0).length;
   if (!list.length) reasons.push('the gateway transcript has no entries for the control conversation');
   else if (assistantAt < 0) reasons.push('the gateway transcript has no reply in the control conversation');
   if (recallEvents) reasons.push(`with automatic recall off, the control conversation still has ${recallEvents} ${RECALL_EVENT} event(s)`);
-  if (withToken.length) {
+  if (hitCounts) reasons.push(`with automatic recall off, ${hitCounts} reply(ies) in the control conversation carry metadata.memoryRecall.hitCount above 0`);
+  if (elsewhere.length) {
     reasons.push(
-      `with automatic recall off, the token is still in the control conversation (${withToken.map((i) => outlineOf(list)[i]).join('; ')}): ` +
-        'something other than automatic recall supplies it (a memory tool, the prompt files, or the model)',
+      `with automatic recall off, the token is still in the control conversation (${elsewhere.map((i) => outlineOf(list)[i]).join('; ')}): ` +
+        'something other than automatic recall supplies it (the prompt files, or the model)',
     );
   }
-  return { entries: list.length, assistantAt, recallEvents, withToken: withToken.length, outline: outlineOf(list), reasons };
+  if (replyHasToken && called === undefined) {
+    reasons.push("with automatic recall off, the reply names the token, and the turn's tool calls couldn't be read, so a memory tool call can't be shown");
+  } else if (replyHasToken && called.length === 0) {
+    reasons.push(
+      `with automatic recall off, the token is still in the control conversation (${outlineOf(list)[assistantAt]}) with no ${MEMORY_TOOLS.join(' or ')} call in the turn: ` +
+        'something other than automatic recall or the memory tools supplies it',
+    );
+  }
+  return {
+    entries: list.length,
+    assistantAt,
+    recallEvents,
+    withToken: withToken.length,
+    memoryToolCalls: called ?? null,
+    answeredByMemoryTool: replyHasToken && Array.isArray(called) && called.length > 0,
+    outline: outlineOf(list),
+    reasons,
+  };
 }
 
 /**
@@ -188,4 +219,4 @@ function isInvariantMarkdown(text) {
     .some((line) => /^\s*invariant:\s*\S/.test(line));
 }
 
-module.exports = { RECALL_EVENT, sessionLines, recallEvidence, controlEvidence, isInvariantMarkdown };
+module.exports = { RECALL_EVENT, MEMORY_TOOLS, sessionLines, recallEvidence, controlEvidence, isInvariantMarkdown };
