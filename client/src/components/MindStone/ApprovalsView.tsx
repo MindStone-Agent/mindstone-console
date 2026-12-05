@@ -872,7 +872,13 @@ export default function MindStoneApprovalsView() {
             {confirming === 'approve' && detail.status === 'pending' && (
               <div className="mt-3 flex flex-col gap-2">
                 <p className="text-sm">
-                  {localize(CONFIRM_APPROVE[detail.kind] ?? 'com_mindstone_appr_confirm_send')}
+                  {detail.kind === 'sandbox_egress'
+                    ? localize('com_mindstone_appr_confirm_egress', {
+                        0: detail.egress
+                          ? visibleText(detail.egress.domain)
+                          : localize('com_mindstone_appr_egress_this_domain'),
+                      })
+                    : localize(CONFIRM_APPROVE[detail.kind] ?? 'com_mindstone_appr_confirm_send')}
                 </p>
                 <div className="flex gap-2">
                   <button

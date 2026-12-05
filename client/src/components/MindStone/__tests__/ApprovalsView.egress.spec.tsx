@@ -3,7 +3,9 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import ApprovalsView from '../ApprovalsView';
 
 jest.mock('~/hooks', () => ({
-  useLocalize: () => (key: string) => key,
+  // The key, and its values when it has any, so a test can see what was put in.
+  useLocalize: () => (key: string, values?: Record<string, string>) =>
+    values ? `${key}|${Object.values(values).join('|')}` : key,
 }));
 
 const mockGet = jest.fn();
@@ -66,6 +68,18 @@ describe('MindStone approvals: a domain the agent asks its sandbox to reach (Min
       'install the report packages',
     );
     expect(within(card).getByText('com_mindstone_appr_egress_note')).toBeInTheDocument();
+  });
+
+  it('says on the confirm step what approving opens: this exact host, in every owner conversation, until removed', async () => {
+    await openIt();
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_appr_approve' }));
+    expect(
+      await screen.findByText('com_mindstone_appr_confirm_egress|pypi.org'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('com_mindstone_appr_confirm_send')).toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'com_mindstone_appr_confirm_approve' }),
+    ).toBeInTheDocument();
   });
 
   it('shows a reason with markdown, a link or HTML as plain text', async () => {
