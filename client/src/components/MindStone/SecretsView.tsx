@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
+import UnlockBanner from './UnlockBanner';
 import { useLocalize } from '~/hooks';
 
 type Secret = {
@@ -18,6 +19,9 @@ type Secret = {
   usedBy: string[];
   gatewayCredential: boolean;
 };
+
+/** Config syntax, not prose: shown as code, the same in every language. */
+const TOKEN_FILE_EXAMPLE = 'tokenFile: "secrets/<name>"';
 
 const BASE = '/api/mindstone/admin';
 
@@ -93,7 +97,19 @@ export default function MindStoneSecretsView() {
             {localize('com_mindstone_sec_back')}
           </Link>
         </div>
+        <UnlockBanner onChange={load} disabled={busy} />
         <p className="text-sm text-text-secondary">{localize('com_mindstone_sec_intro')}</p>
+        <details className="text-sm text-text-secondary" data-testid="ms-sec-config-help">
+          <summary className="cursor-pointer select-none">
+            {localize('com_mindstone_sec_config_help_summary')}
+          </summary>
+          <p className="mt-1">
+            {localize('com_mindstone_sec_config_help')}{' '}
+            <code className="rounded bg-surface-secondary px-1 font-mono text-xs">
+              {TOKEN_FILE_EXAMPLE}
+            </code>
+          </p>
+        </details>
         {!advanced && (
           <p className="text-sm text-text-secondary">
             {localize('com_mindstone_sec_need_advanced')}

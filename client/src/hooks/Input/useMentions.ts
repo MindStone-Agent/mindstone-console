@@ -17,6 +17,7 @@ import useMindStoneModelNames, {
   MINDSTONE_ENDPOINT,
   mentionModelLabel,
   withMindStoneMenuModels,
+  useMindStoneModelDescriptions,
 } from '~/hooks/Endpoint/useMindStoneModelNames';
 import {
   useGetPresetsQuery,
@@ -76,7 +77,10 @@ export default function useMentions({
   // The mention list offers what the model menu offers: MindStone's agents, not the provider ids they run on (#63).
   const modelsConfig = useMemo(() => withMindStoneMenuModels(fetchedModels), [fetchedModels]);
   // And by the same names: an agent's, not its id.
-  const mindStoneNames = useMindStoneModelNames(Array.isArray(fetchedModels?.[MINDSTONE_ENDPOINT]));
+  const hasMindStone = Array.isArray(fetchedModels?.[MINDSTONE_ENDPOINT]);
+  const mindStoneNames = useMindStoneModelNames(hasMindStone);
+  // With its description beside the name, where the list already shows one for other rows.
+  const mindStoneDescriptions = useMindStoneModelDescriptions(hasMindStone);
   const { data: startupConfig, isLoading: isLoadingStartup } = useGetStartupConfig();
   const { data: endpointsConfig, isLoading: isLoadingEndpoints } = useGetEndpointsQuery();
   const { data: endpoints = [] } = useGetEndpointsQuery({
@@ -192,7 +196,7 @@ export default function useMentions({
 
       const models = (modelsConfig?.[endpoint] ?? []).map((model) => ({
         value: endpoint,
-        ...mentionModelLabel(endpoint, model, mindStoneNames),
+        ...mentionModelLabel(endpoint, model, mindStoneNames, mindStoneDescriptions),
         type: 'model' as const,
         icon: EndpointIcon({
           conversation: { endpoint, model },
@@ -275,6 +279,7 @@ export default function useMentions({
     assistantMap,
     modelsConfig,
     mindStoneNames,
+    mindStoneDescriptions,
     validEndpoints,
     validEndpointSet,
     endpointsConfig,
@@ -299,6 +304,7 @@ export default function useMentions({
     agentsList,
     modelsConfig,
     mindStoneNames,
+    mindStoneDescriptions,
     endpointsConfig,
     assistantListMap,
   };

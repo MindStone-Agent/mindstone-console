@@ -28,6 +28,15 @@ interface:
     create: false
   # Settings > About would show upstream build fields, all empty in this image.
   buildInfo: false
+  # Upstream settings MindStone doesn't use: Settings > Langfuse and Data controls >
+  # Agent API Keys (there are no LibreChat agents to call). Set langfuseConnection to
+  # true, or remoteAgents.use, to bring them back.
+  langfuseConnection: false
+  remoteAgents:
+    use: false
+    create: false
+    share: false
+    public: false
 # Summaries (MindStone-Agent #275): when a conversation outgrows its context budget, the Console
 # summarizes its older turns. That request (every turn but the newest ones, then "write me a
 # checkpoint") goes to the gateway's summary model, which answers it from the model alone and stores

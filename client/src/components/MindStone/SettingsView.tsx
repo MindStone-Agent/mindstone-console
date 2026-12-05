@@ -12,6 +12,7 @@ import type { StatusSteps } from './steps';
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
 import SystemStatus, { type SystemStatusData } from './SystemStatus';
 import { useAuthContext, useLocalize } from '~/hooks';
+import AgentDescriptions from './AgentDescriptions';
 import RestartGateway from './RestartGateway';
 import { linkableStep } from './steps';
 import YourSetup from './YourSetup';
@@ -291,6 +292,15 @@ export default function MindStoneSettingsView() {
         {status && <YourSetup config={config} steps={status.steps} />}
 
         {status && <AboutYou advanced={permissions?.advancedSettings === true} />}
+
+        {status && config && (
+          <AgentDescriptions
+            config={config}
+            etag={etag}
+            agents={status.system?.agents}
+            onSaved={load}
+          />
+        )}
 
         {status && (
           <section className={card} aria-labelledby="ms-system">

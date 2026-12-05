@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
 import type { FormEvent } from 'react';
+import UnlockBanner from './UnlockBanner';
 import { useLocalize } from '~/hooks';
 
 export type McpAllowedTool = {
@@ -377,6 +378,7 @@ export default function MindStoneMcpView() {
             {localize('com_mindstone_sec_back')}
           </Link>
         </div>
+        <UnlockBanner onChange={() => load(true)} disabled={working} />
         <p className="text-sm text-text-secondary">{localize('com_mindstone_mcp_intro')}</p>
         <p className="text-sm text-text-secondary">{localize('com_mindstone_mcp_trust')}</p>
         {loaded && !advanced && (

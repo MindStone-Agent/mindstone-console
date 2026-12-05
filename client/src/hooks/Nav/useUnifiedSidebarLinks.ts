@@ -1,13 +1,14 @@
 import { useMemo } from 'react';
 import { useRecoilValue } from 'recoil';
+import { BarChart3, MessagesSquare } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { BarChart3, Brain, MessagesSquare } from 'lucide-react';
 import { useUserKeyQuery } from 'librechat-data-provider/react-query';
 import { getConfigDefaults, getEndpointField, SystemRoles } from 'librechat-data-provider';
 import type { TEndpointsConfig } from 'librechat-data-provider';
 import type { NavLink } from '~/common';
 import { useGetEndpointsQuery, useGetStartupConfig, useInsightsAccessQuery } from '~/data-provider';
 import ConversationsSection from '~/components/UnifiedSidebar/ConversationsSection';
+import { MindStoneRailIcon } from '~/components/MindStone/pendingApprovals';
 import MindStoneSection from '~/components/MindStone/MindStoneSection';
 import useSideNavLinks from '~/hooks/Nav/useSideNavLinks';
 import { useAuthContext } from '~/hooks';
@@ -15,11 +16,11 @@ import store from '~/store';
 
 const defaultInterface = getConfigDefaults().interface;
 
-/** The MindStone section, for admins (#53). */
+/** The MindStone section, for admins (#53), with the waiting approvals on its icon (#15). */
 export const mindStoneLink: NavLink = {
   title: 'com_mindstone_nav',
   label: '',
-  icon: Brain,
+  icon: MindStoneRailIcon,
   id: 'mindstone',
   Component: MindStoneSection,
 };

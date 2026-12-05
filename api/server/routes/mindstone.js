@@ -63,6 +63,9 @@ const ALLOWED = [
   { method: 'GET', path: /^skills\/[a-z0-9][a-z0-9-]{0,63}$/ },
   { method: 'POST', path: /^skills\/drafts$/ },
   { method: 'DELETE', path: /^skills\/drafts\/[a-z0-9][a-z0-9-]{0,63}$/ },
+  // Uninstall (#117): one skill id, the same shape GET takes. "drafts" alone is refused here: it is
+  // the folder the drafts live in, not a skill.
+  { method: 'DELETE', path: /^skills\/(?!drafts$)[a-z0-9][a-z0-9-]{0,63}$/ },
   { method: 'POST', path: /^skills\/[a-z0-9][a-z0-9-]{0,63}\/install$/ },
   { method: 'POST', path: /^onboarding\/complete$/ },
   { method: 'POST', path: /^memory\/check$/ },

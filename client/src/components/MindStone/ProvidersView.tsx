@@ -13,6 +13,7 @@ import { request } from 'librechat-data-provider';
 import type { EnterpriseKind, ProviderTest } from './EnterpriseEndpointForm';
 import EnterpriseEndpointForm, { TestResult, testProvider } from './EnterpriseEndpointForm';
 import HostedProviderKeys from './HostedProviderKeys';
+import UnlockBanner from './UnlockBanner';
 import { useLocalize } from '~/hooks';
 
 type Registered = {
@@ -105,6 +106,7 @@ export default function MindStoneProvidersView() {
             {localize('com_mindstone_sec_back')}
           </Link>
         </div>
+        <UnlockBanner onChange={load} disabled={busy} />
         <p className="text-sm text-text-secondary">{localize('com_mindstone_prov_intro')}</p>
         <p className="text-sm">
           {/* A local provider (Ollama, LM Studio, a compatible server) is added with setup's own step (#140). */}

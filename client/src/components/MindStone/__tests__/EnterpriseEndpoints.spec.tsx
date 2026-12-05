@@ -16,6 +16,7 @@ const mockPost = jest.fn();
 const mockPatch = jest.fn();
 const mockDelete = jest.fn();
 jest.mock('librechat-data-provider', () => ({
+  ...jest.requireActual('librechat-data-provider'),
   request: {
     get: (...args: unknown[]) => mockGet(...args),
     post: (...args: unknown[]) => mockPost(...args),

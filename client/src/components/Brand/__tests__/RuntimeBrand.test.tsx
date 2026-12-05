@@ -1,4 +1,6 @@
-import { render } from '@testing-library/react';
+import { render as rtlRender } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactElement } from 'react';
 import RuntimeBrand, { RUNTIME_BRAND_THEME } from '../RuntimeBrand';
 
 const mockTheme = {
@@ -12,6 +14,9 @@ let mockStartupConfig: Record<string, unknown> | undefined;
 
 jest.mock('@librechat/client', () => ({ useTheme: () => mockTheme }));
 jest.mock('~/data-provider', () => ({ useGetStartupConfig: () => ({ data: mockStartupConfig }) }));
+
+const render = (ui: ReactElement) =>
+  rtlRender(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
 
 beforeEach(() => {
   jest.clearAllMocks();

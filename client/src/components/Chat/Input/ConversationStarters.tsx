@@ -9,7 +9,8 @@ import { useChatContext, useAgentsMapContext, useAssistantsMapContext } from '~/
 import { getIconEndpoint, getEntity, getModelSpec } from '~/utils';
 import { useSubmitMessage } from '~/hooks';
 
-const ConversationStarters = () => {
+/** The starters the conversation's agent, assistant or model spec defines, if any. */
+export function useConversationStarterList(): string[] {
   const { conversation } = useChatContext();
   const agentsMap = useAgentsMapContext();
   const assistantMap = useAssistantsMapContext();
@@ -61,6 +62,11 @@ const ConversationStarters = () => {
     return documentsMap.get(entity?.id ?? '')?.conversation_starters ?? [];
   }, [documentsMap, isAgent, entity, modelSpec]);
 
+  return conversation_starters;
+}
+
+const ConversationStarters = () => {
+  const conversation_starters = useConversationStarterList();
   const { submitMessage } = useSubmitMessage();
   const sendConversationStarter = useCallback(
     (text: string) => submitMessage({ text }),

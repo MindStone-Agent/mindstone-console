@@ -18,6 +18,7 @@ import {
   useLocalize,
 } from '~/hooks';
 import { ChatContext, AddedChatContext, ChatFormProvider, useFileMapContext } from '~/Providers';
+import MindStoneStarterPrompts from '~/components/MindStone/StarterPrompts';
 import MindStoneSetupBanner from '~/components/MindStone/SetupBanner';
 import ApprovalProvider from './Messages/Content/ApprovalContext';
 import ConversationStarters from './Input/ConversationStarters';
@@ -201,6 +202,7 @@ function ChatView({ index = 0, project }: { index?: number; project?: TChatProje
                         )}
                       >
                         {isLandingPage && <ConversationStarters />}
+                        {isLandingPage && <MindStoneStarterPrompts />}
                         {isSubagentThreadReadOnly ? (
                           <div
                             className="mx-auto w-full max-w-3xl px-4 py-3 text-center text-sm text-text-secondary xl:max-w-4xl"

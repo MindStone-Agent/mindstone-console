@@ -17,6 +17,7 @@ import {
 import { ChatContext, ChatFormProvider, ActivePanelProvider } from '~/Providers';
 import { MobileHeader, MobileBottomBar, MobileShortcutTargets } from './mobile';
 import useUnifiedSidebarLinks from '~/hooks/Nav/useUnifiedSidebarLinks';
+import MindStonePanelSync from '~/components/MindStone/PanelSync';
 import useSidebarToggle from '~/hooks/Nav/useSidebarToggle';
 import useSidebarState from '~/hooks/Nav/useSidebarState';
 import { useChatHelpers, useLocalize } from '~/hooks';
@@ -206,6 +207,7 @@ function UnifiedSidebar() {
       >
         <SidebarChatProvider>
           <ActivePanelProvider>
+            <MindStonePanelSync links={links} />
             <MobileHeader
               links={links}
               expanded={expanded}
@@ -234,6 +236,7 @@ function UnifiedSidebar() {
   return (
     <SidebarChatProvider>
       <ActivePanelProvider>
+        <MindStonePanelSync links={links} />
         <aside
           className="relative flex h-full flex-shrink-0 overflow-hidden"
           style={{

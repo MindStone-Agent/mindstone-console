@@ -46,6 +46,7 @@ function MentionContent({
     agentsList,
     modelsConfig,
     mindStoneNames,
+    mindStoneDescriptions,
     endpointsConfig,
     assistantListMap,
   } = useMentions({ assistantMap: assistantsMap || {}, includeAssistants });
@@ -110,7 +111,7 @@ function MentionContent({
     } else if (mention.type === 'endpoint') {
       const models = (modelsConfig?.[mention.value || ''] ?? []).map((model) => ({
         value: mention.value,
-        ...mentionModelLabel(mention.value, model, mindStoneNames),
+        ...mentionModelLabel(mention.value, model, mindStoneNames, mindStoneDescriptions),
         type: 'model',
       }));
 

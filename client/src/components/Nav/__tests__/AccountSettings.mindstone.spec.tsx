@@ -38,6 +38,11 @@ jest.mock('~/components/Nav/SettingsTabs/General/ArchivedChatsModal', () => ({
   ArchivedChatsModal: () => null,
 }));
 jest.mock('~/store', () => ({ showShortcutsDialog: {} }));
+let mockPending = 0;
+jest.mock('~/components/MindStone/pendingApprovals', () => ({
+  PendingApprovalsBadge: () =>
+    mockPending > 0 ? <span data-testid="ms-pending-approvals">{mockPending}</span> : null,
+}));
 
 function renderMenu() {
   render(
@@ -53,6 +58,7 @@ function renderMenu() {
 
 describe('AccountSettings MindStone link', () => {
   beforeEach(() => {
+    mockPending = 0;
     mockSmallScreen = false;
     mockAfterSlide = undefined;
     mockSetSidebarOpen.mockClear();
@@ -83,5 +89,14 @@ describe('AccountSettings MindStone link', () => {
     renderMenu();
     expect(await screen.findByTestId('nav-settings')).toBeInTheDocument();
     expect(screen.queryByTestId('nav-mindstone')).toBeNull();
+  });
+
+  it('shows the waiting approvals on the MindStone item (punch list #15)', async () => {
+    mockRole = SystemRoles.ADMIN;
+    mockPending = 3;
+    renderMenu();
+    const item = await screen.findByTestId('nav-mindstone');
+    expect(item).toHaveTextContent('com_mindstone_nav');
+    expect(item.querySelector('[data-testid="ms-pending-approvals"]')).toHaveTextContent('3');
   });
 });
