@@ -1,12 +1,15 @@
 import React from 'react';
-import { RecoilRoot, useRecoilValue } from 'recoil';
-import { QueryKeys } from 'librechat-data-provider';
+import { Constants, QueryKeys } from 'librechat-data-provider';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { RecoilRoot, useRecoilCallback, useRecoilValue } from 'recoil';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { TConversation, TMessage, TSubmission } from 'librechat-data-provider';
+import type { QueuedMessage, RunEnd } from '~/store/families';
 import { isStoppedBeforeReply } from '~/components/Chat/Messages/Content/StoppedBeforeReply';
+import { getDraft, getConversationDraftId } from '~/utils/drafts';
 import useChatHelpers from '../useChatHelpers';
+import useQueueDrain from '../useQueueDrain';
 import store from '~/store';
 
 /**
@@ -23,6 +26,7 @@ jest.mock('~/data-provider', () => ({
   useGetStartupConfig: () => ({ data: undefined }),
   useAbortStreamMutation: () => ({ mutateAsync: mockAbortMutateAsync }),
   startupConfigKey: (authenticated: boolean) => ['startupConfig', authenticated],
+  useMarkFilesUsageMutation: () => ({ mutate: jest.fn() }),
   supportsGenerationProtocolV2: (value: unknown) =>
     value != null &&
     typeof value === 'object' &&
@@ -485,5 +489,323 @@ describe('stop, then send without a reload (#100)', () => {
     await waitFor(() => expect(seenAtRunEnd.length).toBeGreaterThan(0));
     // The drain asks off the cache, so the saved reply must be there once it is signalled.
     expect(seenAtRunEnd[0]).toBe(SAVED_REPLY_ID);
+  });
+});
+
+/**
+ * Early abort (#100), wired the way the page is: the real `stopGenerating`,
+ * the real queue drain (`useQueueDrain`) and the real `ask`. Covers the first
+ * turn of a new chat, a regenerate of a saved chat's first reply, what is put
+ * back in the composer, and the order of the cache write vs the drain signal.
+ */
+describe('early abort, then the drain or a send (#100)', () => {
+  const NEW = String(Constants.NEW_CONVO);
+  const RESOLVED = 'resolved-new-chat';
+
+  type MountOptions = {
+    conversationId: string;
+    cacheKey: string;
+    messages: TMessage[];
+    submission: TSubmission;
+    abortBody: Record<string, unknown>;
+    interrupt?: QueuedMessage;
+    stagedQuotes?: string[];
+  };
+
+  function mount(options: MountOptions) {
+    const { conversationId, cacheKey, messages, submission, abortBody, interrupt } = options;
+    mockAbortMutateAsync.mockResolvedValue(abortBody);
+    const queryClient = new QueryClient();
+    queryClient.setQueryData<TMessage[]>([QueryKeys.messages, cacheKey], messages);
+    const read: {
+      runEnd?: () => RunEnd | null;
+      submission?: () => TSubmission | null;
+      stoppedText?: (id: string) => string | undefined;
+      quotes?: (id: string) => string[];
+    } = {};
+    /** Order of the cache write vs the drain signal, from the moment of each write. */
+    const cacheWrites: Array<{ key: unknown; runEndSet: boolean }> = [];
+    function Reader() {
+      read.runEnd = useRecoilCallback(
+        ({ snapshot }) =>
+          () =>
+            snapshot.getLoadable(store.runEndByIndex(INDEX)).getValue(),
+        [],
+      );
+      read.submission = useRecoilCallback(
+        ({ snapshot }) =>
+          () =>
+            snapshot.getLoadable(store.submissionByIndex(INDEX)).getValue(),
+        [],
+      );
+      read.stoppedText = useRecoilCallback(
+        ({ snapshot }) =>
+          (id: string) =>
+            snapshot.getLoadable(store.stoppedComposerTextByConvoId(id)).getValue(),
+        [],
+      );
+      read.quotes = useRecoilCallback(
+        ({ snapshot }) =>
+          (id: string) =>
+            snapshot.getLoadable(store.pendingQuotesByConvoId(id)).getValue(),
+        [],
+      );
+      return null;
+    }
+    const originalSet = queryClient.setQueryData.bind(queryClient);
+    jest.spyOn(queryClient, 'setQueryData').mockImplementation(((
+      key: unknown,
+      updater: unknown,
+    ) => {
+      if (Array.isArray(key) && key[0] === QueryKeys.messages) {
+        cacheWrites.push({ key: key[1], runEndSet: read.runEnd?.() != null });
+      }
+      return originalSet(key as never, updater as never);
+    }) as typeof queryClient.setQueryData);
+
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <RecoilRoot
+          initializeState={({ set }) => {
+            set(store.conversationKeysAtom, [INDEX]);
+            set(store.conversationByIndex(INDEX), {
+              conversationId,
+              endpoint: 'agents',
+              model: 'gpt-4o',
+              agent_id: 'agent-1',
+            } as unknown as TConversation);
+            set(store.submissionByIndex(INDEX), submission);
+            set(store.activeGenerationCreatedAtByConvoId(conversationId), 41);
+            set(store.activeGenerationProtocolVersionByConvoId(conversationId), 2);
+            if (options.stagedQuotes) {
+              set(store.pendingQuotesByConvoId(conversationId), options.stagedQuotes);
+            }
+            if (interrupt) {
+              set(store.queuedMessagesByConvoId(conversationId), [interrupt]);
+              set(store.drainAfterAbortByIndex(INDEX), { conversationId, generationCreatedAt: 41 });
+            }
+          }}
+        >
+          <MemoryRouter initialEntries={[`/c/${conversationId}`]}>
+            <Routes>
+              <Route
+                path="/c/:conversationId"
+                element={
+                  <>
+                    <Reader />
+                    {children}
+                  </>
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        </RecoilRoot>
+      </QueryClientProvider>
+    );
+    const hook = renderHook(
+      () => {
+        const helpers = useChatHelpers(INDEX, conversationId);
+        useQueueDrain(INDEX, conversationId, helpers.ask);
+        return helpers;
+      },
+      { wrapper },
+    );
+    const cached = (key = cacheKey) =>
+      queryClient.getQueryData<TMessage[]>([QueryKeys.messages, key]) ?? [];
+    return { ...hook, read, cached, cacheWrites };
+  }
+
+  const interruptItem: QueuedMessage = {
+    id: 'queued-1',
+    text: 'Reply with just the word ready.',
+    createdAt: 1,
+  };
+
+  beforeEach(() => {
+    mockAbortMutateAsync.mockReset();
+    mockLoggerWarn.mockReset();
+    localStorage.clear();
+    jest.spyOn(console, 'log').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  /** A new chat's first turn: the composer is on /c/new and the run's rows sit
+   *  under NEW_CONVO with the preliminary reply; the server saved nothing. */
+  const firstUser = {
+    messageId: 'first-user',
+    parentMessageId: NO_PARENT,
+    conversationId: RESOLVED,
+    isCreatedByUser: true,
+    text: 'Write three sentences about tides.',
+  } as unknown as TMessage;
+  const firstPlaceholder = {
+    messageId: 'first-user_',
+    parentMessageId: 'first-user',
+    conversationId: RESOLVED,
+    isCreatedByUser: false,
+    unfinished: false,
+    text: '',
+    content: [],
+  } as unknown as TMessage;
+  const firstSubmission = {
+    userMessage: {
+      messageId: 'first-user',
+      parentMessageId: NO_PARENT,
+      text: 'Write three sentences about tides.',
+      quotes: ['an excerpt'],
+    },
+    initialResponse: { messageId: 'first-user_', parentMessageId: 'first-user' },
+    messages: [],
+    conversation: { conversationId: NEW },
+  } as unknown as TSubmission;
+  const earlyAbortNew = {
+    success: true,
+    aborted: RESOLVED,
+    generationProtocolVersion: 2,
+    earlyAbort: true,
+  };
+
+  it("sends the interrupting message as a new chat's first message after a first-turn early abort", async () => {
+    const { result, read, cached } = mount({
+      conversationId: NEW,
+      cacheKey: NEW,
+      messages: [firstUser, firstPlaceholder],
+      submission: firstSubmission,
+      abortBody: earlyAbortNew,
+      interrupt: interruptItem,
+    });
+    await act(async () => {
+      await result.current.stopGenerating();
+    });
+
+    await waitFor(() => expect(read.submission?.()?.userMessage.text).toBe(interruptItem.text));
+    const sent = read.submission?.() as TSubmission & { expectedPredecessorCreatedAt?: number };
+    expect(refusal()).toBeUndefined();
+    expect(sent.userMessage.parentMessageId).toBe(NO_PARENT);
+    expect(sent.conversation?.conversationId ?? NEW).toBe(NEW);
+    // The aborted run left nothing on the server; it is no predecessor of the new chat.
+    expect(sent.expectedPredecessorCreatedAt).toBeUndefined();
+    expect(cached().map((msg) => msg.messageId)).not.toContain('first-user');
+    // Interrupt-and-send: the queued message is the user's intent, so the stopped
+    // question is not put back in the composer or the draft store.
+    expect(read.stoppedText?.(NEW)).toBeUndefined();
+    expect(getDraft(getConversationDraftId(INDEX, NEW)) ?? '').toBe('');
+  });
+
+  it('puts a first turn stopped with Stop back in the empty composer, the draft and the quotes', async () => {
+    const { result, read, cached } = mount({
+      conversationId: NEW,
+      cacheKey: NEW,
+      messages: [firstUser, firstPlaceholder],
+      submission: firstSubmission,
+      abortBody: earlyAbortNew,
+    });
+    await act(async () => {
+      await result.current.stopGenerating();
+    });
+    expect(cached()).toEqual([]);
+    expect(read.stoppedText?.(NEW)).toBe('Write three sentences about tides.');
+    expect(getDraft(getConversationDraftId(INDEX, NEW))).toBe('Write three sentences about tides.');
+    expect(read.quotes?.(NEW)).toEqual(['an excerpt']);
+  });
+
+  it('merges the stopped quotes with quotes staged during the run (existing chat)', async () => {
+    const { result, read } = mount({
+      conversationId: CONVO,
+      cacheKey: CONVO,
+      messages: [priorUser, priorReply, userRow, placeholder([])],
+      submission: {
+        ...runSubmission,
+        userMessage: { ...runSubmission.userMessage, quotes: ['old excerpt'] },
+      } as TSubmission,
+      abortBody: { ...earlyAbortNew, aborted: CONVO },
+      stagedQuotes: ['staged excerpt'],
+    });
+    await act(async () => {
+      await result.current.stopGenerating();
+    });
+    expect(read.stoppedText?.(CONVO)).toBe('Say hello');
+    expect(getDraft(getConversationDraftId(INDEX, CONVO))).toBe('Say hello');
+    expect(read.quotes?.(CONVO)).toEqual(['staged excerpt', 'old excerpt']);
+  });
+
+  it("treats a regenerate of a saved chat's first reply as an existing chat, restores nothing, and the next send works", async () => {
+    const regenPlaceholder = {
+      messageId: 'prior-reply_',
+      parentMessageId: priorUser.messageId,
+      conversationId: CONVO,
+      isCreatedByUser: false,
+      unfinished: false,
+      text: '',
+      content: [],
+    } as unknown as TMessage;
+    const regenSubmission = {
+      isRegenerate: true,
+      userMessage: { ...priorUser, quotes: ['saved excerpt'] },
+      initialResponse: { messageId: 'prior-reply_', parentMessageId: priorUser.messageId },
+      messages: [priorUser],
+      regenerateMessages: [priorUser, priorReply],
+      conversation: { conversationId: CONVO },
+    } as unknown as TSubmission;
+    const { result, read, cached } = mount({
+      conversationId: CONVO,
+      cacheKey: CONVO,
+      messages: [priorUser, regenPlaceholder],
+      submission: regenSubmission,
+      abortBody: { ...earlyAbortNew, aborted: CONVO },
+    });
+    await act(async () => {
+      await result.current.stopGenerating();
+    });
+    await waitFor(() => expect(read.submission?.()).toBeNull());
+    // Still the saved chat, back to its saved rows (not reset to a new chat).
+    expect(cached().map((msg) => msg.messageId)).toEqual([
+      priorUser.messageId,
+      priorReply.messageId,
+    ]);
+    expect(read.stoppedText?.(CONVO)).toBeUndefined();
+    expect(getDraft(getConversationDraftId(INDEX, CONVO)) ?? '').toBe('');
+    expect(read.quotes?.(CONVO)).toEqual([]);
+
+    act(() => {
+      result.current.ask({ text: 'Next question' });
+    });
+    expect(refusal()).toBeUndefined();
+    expect(read.submission?.()?.userMessage.parentMessageId).toBe(priorReply.messageId);
+  });
+
+  it('writes the dropped rows before it signals the interrupt-and-send drain', async () => {
+    const { result, cacheWrites } = mount({
+      conversationId: CONVO,
+      cacheKey: CONVO,
+      messages: [priorUser, priorReply, userRow, placeholder([])],
+      submission: runSubmission,
+      abortBody: { ...earlyAbortNew, aborted: CONVO },
+      interrupt: interruptItem,
+    });
+    await act(async () => {
+      await result.current.stopGenerating();
+    });
+    const firstWrite = cacheWrites.find((write) => write.key === CONVO);
+    expect(firstWrite).toEqual({ key: CONVO, runEndSet: false });
+  });
+
+  it('writes the saved rows before it signals the interrupt-and-send drain', async () => {
+    const { result, cacheWrites } = mount({
+      conversationId: CONVO,
+      cacheKey: CONVO,
+      messages: [priorUser, priorReply, userRow, placeholder([])],
+      submission: runSubmission,
+      abortBody: { success: true, aborted: CONVO, generationProtocolVersion: 2, savedTurn },
+      interrupt: interruptItem,
+    });
+    await act(async () => {
+      await result.current.stopGenerating();
+    });
+    const firstWrite = cacheWrites.find((write) => write.key === CONVO);
+    expect(firstWrite).toEqual({ key: CONVO, runEndSet: false });
   });
 });

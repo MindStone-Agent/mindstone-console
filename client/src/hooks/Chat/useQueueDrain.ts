@@ -358,7 +358,9 @@ export default function useQueueDrain(
                 afterIds: remainder.map((item) => item.id),
               },
               expectedPredecessorCreatedAt:
-                end.generationCreatedAt ?? next.expectedPredecessorCreatedAt,
+                end.noPredecessor === true
+                  ? undefined
+                  : (end.generationCreatedAt ?? next.expectedPredecessorCreatedAt),
             }
           : null;
       },

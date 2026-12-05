@@ -37,6 +37,7 @@ import {
   PendingToolApprovalButton,
   PendingToolApprovalPanel,
 } from '~/components/Chat/approval/Review';
+import useStoppedTextRestore from '~/hooks/Input/useStoppedTextRestore';
 import PendingManualSkillsChips from './PendingManualSkillsChips';
 import usePastedTextEdit from '~/hooks/Files/usePastedTextEdit';
 import useAskAnswerMode from '~/hooks/Input/useAskAnswerMode';
@@ -294,6 +295,7 @@ const ChatForm = memo(function ChatForm({
   });
 
   const pastedTextEdit = usePastedTextEdit({ index, files, setFiles, textAreaRef });
+  useStoppedTextRestore({ conversationId, textAreaRef, setValue: methods.setValue });
 
   /** Provenance, not the filename, decides which chips are pastes: a user can deliberately
    * upload a `pasted-text.txt`. Restored provenance comes from the files draft; marks made

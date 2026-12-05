@@ -3,7 +3,7 @@ import { useSetAtom } from 'jotai';
 import { useQueryClient } from '@tanstack/react-query';
 import { Constants, QueryKeys, isAssistantsEndpoint } from 'librechat-data-provider';
 import { useRecoilState, useRecoilValue, useSetRecoilState, useRecoilCallback } from 'recoil';
-import type { TMessage } from 'librechat-data-provider';
+import type { TMessage, TSubmission } from 'librechat-data-provider';
 import {
   useAbortCleanup,
   isSavedAbortTurn,
@@ -12,14 +12,20 @@ import {
   markStoppedBeforeReply,
 } from './abort';
 import {
+  setDraft,
+  getConversationDraftId,
+  resolveAbortSteerTarget,
+  removeConvoFromAllQueries,
+} from '~/utils';
+import {
   useGetStartupConfig,
   useAbortStreamMutation,
   supportsGenerationProtocolV2,
 } from '~/data-provider';
 import { useLatestMessage, useLatestMessageId } from '~/hooks/Messages/useLatestMessage';
 import { siblingIdxFamily, siblingKey } from '~/components/Chat/Messages/Thread/state';
+import { startedAsNewConversation } from '~/hooks/SSE/useEventHandlers';
 import useChatFunctions from '~/hooks/Chat/useChatFunctions';
-import { resolveAbortSteerTarget, setDraft } from '~/utils';
 import useSteerConvert from '~/hooks/Chat/useSteerConvert';
 import useNewConvo from '~/hooks/useNewConvo';
 import { getMessageCacheIds } from './cache';
@@ -56,16 +62,47 @@ export default function useChatHelpers(index = 0, paramId?: string) {
     [index],
   );
 
-  /** An early abort puts the stopped message back in the composer; re-queue its
-   *  quoted excerpts with it, as the abort FINAL's handler does. */
-  const restorePendingQuotes = useRecoilCallback(
-    ({ set }) =>
-      (convoId: string, quotes?: string[]) => {
+  /**
+   * An early abort drops a turn the server never saved. For a plain send, put
+   * its text back: in the draft store and in the live composer (which applies
+   * it only while empty), and merge its quoted excerpts with any staged since.
+   * Nothing is restored for a regenerate, continue or edit (their user message
+   * is an already-saved question), nor for interrupt-and-send, whose queued
+   * message is what the user wants sent instead (#100).
+   */
+  const restoreStoppedComposer = useRecoilCallback(
+    ({ snapshot, set }) =>
+      (
+        convoId: string,
+        submission: TSubmission,
+        generationCreatedAt: number,
+        armedConversationId: string,
+      ) => {
+        if (
+          submission.isRegenerate === true ||
+          submission.isContinued === true ||
+          submission.isEdited === true
+        ) {
+          return;
+        }
+        const armed = snapshot.getLoadable(store.drainAfterAbortByIndex(index)).getValue();
+        if (
+          armed !== false &&
+          armed.conversationId === armedConversationId &&
+          armed.generationCreatedAt === generationCreatedAt
+        ) {
+          return;
+        }
+        const { text, quotes } = submission.userMessage;
+        if (typeof text === 'string' && text.length > 0) {
+          setDraft({ id: getConversationDraftId(index, convoId), value: text });
+          set(store.stoppedComposerTextByConvoId(convoId), text);
+        }
         if (Array.isArray(quotes) && quotes.length > 0) {
-          set(store.pendingQuotesByConvoId(convoId), quotes);
+          set(store.pendingQuotesByConvoId(convoId), (prev) => [...new Set([...prev, ...quotes])]);
         }
       },
-    [],
+    [index],
   );
 
   /**
@@ -79,7 +116,12 @@ export default function useChatHelpers(index = 0, paramId?: string) {
    */
   const signalInterruptDrain = useRecoilCallback(
     ({ snapshot, set }) =>
-      (convoId: string, generationCreatedAt: number, armedConversationId = convoId) => {
+      (
+        convoId: string,
+        generationCreatedAt: number,
+        armedConversationId = convoId,
+        options?: { noPredecessor?: boolean },
+      ) => {
         const armed = snapshot.getLoadable(store.drainAfterAbortByIndex(index)).getValue();
         const runEnd = snapshot.getLoadable(store.runEndByIndex(index)).getValue();
         const matchesArm =
@@ -96,6 +138,7 @@ export default function useChatHelpers(index = 0, paramId?: string) {
           outcome: 'aborted',
           endedAt: Date.now(),
           generationCreatedAt,
+          ...(options?.noPredecessor === true && { noPredecessor: true }),
         });
       },
     [index],
@@ -312,21 +355,49 @@ export default function useChatHelpers(index = 0, paramId?: string) {
         // refuses the preliminary reply as a parent, #100), and label a reply that
         // never got a token (#93).
         const currentSubmission = captureSubmission();
+        let earlyAbortFirstTurn = false;
         if (currentSubmission == null || currentSubmission === submissionAtAbort) {
           const currentMessages = getMessages();
           /** Early abort: nothing was saved, so drop the unsaved turn the way
-           * the FINAL's handler does. A first turn (no conversation exists yet)
-           * stays with that handler, which also leaves the conversation. */
-          const earlyAbortExisting =
-            response?.earlyAbort === true &&
-            submissionAtAbort != null &&
-            submissionAtAbort.userMessage?.parentMessageId !== Constants.NO_PARENT;
+           * the FINAL's handler does. */
+          const earlyAbort = response?.earlyAbort === true && submissionAtAbort != null;
           let stoppedMessages: TMessage[] | undefined;
-          if (earlyAbortExisting) {
+          if (earlyAbort && startedAsNewConversation(submissionAtAbort)) {
+            /** A first turn: no conversation exists on the server. Return the
+             * page to the new-chat state, as the FINAL's handler does, so a
+             * queued interrupt drains as the new chat's first message. */
+            earlyAbortFirstTurn = true;
+            const resolvedId = response?.aborted;
+            if (resolvedId && resolvedId !== Constants.NEW_CONVO) {
+              removeConvoFromAllQueries(queryClient, resolvedId);
+              queryClient.removeQueries({ queryKey: [QueryKeys.conversation, resolvedId] });
+              queryClient.removeQueries({ queryKey: [QueryKeys.messages, resolvedId] });
+              if (window.location.pathname === `/c/${resolvedId}`) {
+                window.history.replaceState(
+                  window.history.state,
+                  '',
+                  `/c/${Constants.NEW_CONVO}${window.location.search}`,
+                );
+              }
+            }
+            queryClient.setQueryData<TMessage[]>([QueryKeys.messages, Constants.NEW_CONVO], []);
+            if (conversationId !== Constants.NEW_CONVO) {
+              queryClient.setQueryData<TMessage[]>([QueryKeys.messages, conversationId], []);
+            }
+            restoreStoppedComposer(
+              String(Constants.NEW_CONVO),
+              submissionAtAbort,
+              activeGenerationCreatedAt,
+              conversationId,
+            );
+          } else if (earlyAbort) {
             stoppedMessages = dropEarlyAbortedTurn(currentMessages, submissionAtAbort);
-            const { text, quotes } = submissionAtAbort.userMessage;
-            setDraft({ id: conversationId, value: text });
-            restorePendingQuotes(conversationId, quotes);
+            restoreStoppedComposer(
+              conversationId,
+              submissionAtAbort,
+              activeGenerationCreatedAt,
+              conversationId,
+            );
           } else {
             const savedTurn = isSavedAbortTurn(response?.savedTurn)
               ? response.savedTurn
@@ -340,7 +411,11 @@ export default function useChatHelpers(index = 0, paramId?: string) {
             setMessages(stoppedMessages);
           }
         }
-        signalInterruptDrain(chipConvoId, activeGenerationCreatedAt, conversationId);
+        /** The interrupting message of an early-aborted first turn starts a new
+         * conversation, so it must not name the aborted run as its predecessor. */
+        signalInterruptDrain(chipConvoId, activeGenerationCreatedAt, conversationId, {
+          noPredecessor: earlyAbortFirstTurn,
+        });
         // The SSE will receive a `done` event with `aborted: true` and clean up
         // We still clear submissions as a fallback
         clearSubmissionsUnlessReplaced(submissionAtAbort);
@@ -400,7 +475,7 @@ export default function useChatHelpers(index = 0, paramId?: string) {
     clearInterruptDrain,
     getMessages,
     setMessages,
-    restorePendingQuotes,
+    restoreStoppedComposer,
   ]);
 
   const handleStopGenerating = useCallback(
