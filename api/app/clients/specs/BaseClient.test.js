@@ -2679,8 +2679,31 @@ describe('BaseClient', () => {
         user: 'user-1',
       };
 
+      /** A PDF the user chose to have read as text: its text is part of its message. */
+      const pdfAsText = {
+        file_id: 'pdf-text-file',
+        filename: 'scan.pdf',
+        filepath: '/uploads/scan.pdf',
+        source: 'local',
+        type: 'application/pdf',
+        user: 'user-1',
+        text: 'PDF TEXT',
+        llmDeliveryPath: 'text',
+        metadata: { destinationChosen: true },
+      };
+      /** A legacy file-search PDF: no stored path, embedded for a tool, never sent as itself. */
+      const embeddedPdf = {
+        file_id: 'embedded-pdf',
+        filename: 'kb.pdf',
+        filepath: '/uploads/kb.pdf',
+        source: 'local',
+        type: 'application/pdf',
+        user: 'user-1',
+        embedded: true,
+      };
+
       const replay = async (resendFiles) => {
-        getFiles.mockResolvedValueOnce([textFile, imageFile, pdfFile]);
+        getFiles.mockResolvedValueOnce([textFile, imageFile, pdfFile, pdfAsText, embeddedPdf]);
         TestClient.options.req.config = {
           endpoints: {
             [EModelEndpoint.custom]: [
@@ -2705,19 +2728,32 @@ describe('BaseClient', () => {
           },
           { messageId: 'msg-image', text: 'What is this?', files: [{ file_id: 'image-file' }] },
           { messageId: 'msg-pdf', text: 'Read this.', files: [{ file_id: 'pdf-file' }] },
+          { messageId: 'msg-pdf-text', text: 'And this.', files: [{ file_id: 'pdf-text-file' }] },
+          { messageId: 'msg-kb', text: 'Search it.', files: [{ file_id: 'embedded-pdf' }] },
         ]);
       };
 
-      test("sends a text file's text again and no earlier image or PDF", async () => {
-        const [textMessage, imageMessage, pdfMessage] = await replay('text');
+      test("sends a text file's text again and no earlier file sent to the provider as itself", async () => {
+        const [textMessage, imageMessage, pdfMessage, pdfTextMessage, kbMessage] =
+          await replay('text');
 
         expect(textMessage.fileContext).toBe('FILE BODY');
         expect(textMessage.files).toEqual([expect.objectContaining({ file_id: 'text-file' })]);
         expect(imageMessage.files).toBeUndefined();
         expect(pdfMessage.files).toBeUndefined();
         const processed = TestClient.processAttachments.mock.calls.flatMap(([, files]) => files);
-        expect(processed.map((file) => file.file_id)).toEqual(['text-file']);
-        expect([...TestClient.authorizedHistoricalReplayFiles.keys()]).toEqual(['text-file']);
+        expect(pdfTextMessage.fileContext).toBe('PDF TEXT');
+        expect(kbMessage.files).toEqual([expect.objectContaining({ file_id: 'embedded-pdf' })]);
+        expect(processed.map((file) => file.file_id)).toEqual([
+          'text-file',
+          'pdf-text-file',
+          'embedded-pdf',
+        ]);
+        expect([...TestClient.authorizedHistoricalReplayFiles.keys()]).toEqual([
+          'text-file',
+          'pdf-text-file',
+          'embedded-pdf',
+        ]);
       });
 
       test('sends every earlier file again when the endpoint does not say text', async () => {
@@ -2728,6 +2764,8 @@ describe('BaseClient', () => {
           'text-file',
           'image-file',
           'pdf-file',
+          'pdf-text-file',
+          'embedded-pdf',
         ]);
       });
     });

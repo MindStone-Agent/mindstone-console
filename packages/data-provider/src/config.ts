@@ -1532,10 +1532,12 @@ export const endpointSchema = baseEndpointSchema.merge(
     modelDisplayLabel: z.string().optional(),
     /**
      * Whether earlier messages' files are sent again with every request on this endpoint. Unset, the
-     * conversation's own setting applies (on by default). Set, it applies to every conversation on the
-     * endpoint. `'text'` sends again only the files read as text (their text is part of the message),
-     * never images, PDFs or media: an endpoint that keeps its own conversation (MindStone-Agent) needs
-     * only the new turn's attachments, and resending every earlier image makes each request larger.
+     * conversation's own setting applies (on by default). Set, it replaces the conversation's saved
+     * setting for the endpoint's ephemeral agents; a request that names `resendFiles` itself still
+     * decides for that request. `'text'` keeps earlier files on but sends again only those not sent
+     * to the provider as themselves: no images, PDFs or media, but files read as text (their text is
+     * part of the message). An endpoint that keeps its own conversation (MindStone-Agent) needs only
+     * the new turn's attachments, and resending every earlier image makes each request larger.
      */
     resendFiles: z.union([z.boolean(), z.literal('text')]).optional(),
     /**

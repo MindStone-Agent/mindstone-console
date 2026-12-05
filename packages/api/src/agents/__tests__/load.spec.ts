@@ -173,7 +173,7 @@ describe('loadAgent', () => {
     expect((await load('MindStone', 'mindstone/default', {}))?.model_parameters.resendFiles).toBe(
       false,
     );
-    // 'text' keeps earlier files on, even when the conversation turned them off; the client then
+    // 'text' keeps earlier files on, even when the saved conversation turned them off; the client then
     // sends again only those read as text.
     expect(
       (await load('TextOnly', 't', { resendFiles: false }))?.model_parameters.resendFiles,

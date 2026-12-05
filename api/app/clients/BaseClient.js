@@ -1814,7 +1814,9 @@ class BaseClient {
    * (MindStone-Agent #284) gets no file sent to the provider as itself (images, PDFs, media):
    * that endpoint keeps its own conversation and needs only the new turn's. Files read as text
    * are still sent: their text goes in front of the message, and a message has to read the same
-   * every time it is sent. A file with no stored path is judged by its type's default.
+   * every time it is sent. A file with no stored path is judged as `processAttachments` judges
+   * it: a legacy tool file (embedded, or with a code-environment or file-search ref) is kept, and
+   * any other by its type's default.
    * @param {MongoFile[]} files
    * @returns {MongoFile[]}
    */
@@ -1826,10 +1828,22 @@ class BaseClient {
       if ((file?.source ?? FileSources.local) === FileSources.text) {
         return true;
       }
-      const deliveryPath =
-        this.getAttachmentDeliveryPath(file) ??
-        resolveDefaultLLMDeliveryPath(typeof file?.type === 'string' ? file.type : '');
-      return deliveryPath !== 'provider';
+      const storedPath = this.getAttachmentDeliveryPath(file);
+      if (storedPath != null) {
+        return storedPath !== 'provider';
+      }
+      if (
+        file?.embedded === true ||
+        file?.metadata?.codeEnvRef != null ||
+        file?.metadata?.codeEnvRefs != null ||
+        file?.metadata?.fileIdentifier != null
+      ) {
+        return true;
+      }
+      return (
+        resolveDefaultLLMDeliveryPath(typeof file?.type === 'string' ? file.type : '') !==
+        'provider'
+      );
     });
   }
 
