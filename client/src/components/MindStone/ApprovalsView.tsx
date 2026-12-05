@@ -28,6 +28,7 @@ import {
   plainSummary,
 } from './approvalLabels';
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
+import { reportPendingApprovals } from './pendingApprovals';
 import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
@@ -487,6 +488,9 @@ export default function MindStoneApprovalsView() {
       if (read !== listRead.current) return;
       setActions(result.actions);
       setCounts(result.status);
+      if (typeof result.status?.pending === 'number') {
+        reportPendingApprovals(result.status.pending);
+      }
       setLoadError(null);
     } catch (error) {
       if (read !== listRead.current) return;
