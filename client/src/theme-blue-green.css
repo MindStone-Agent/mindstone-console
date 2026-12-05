@@ -109,7 +109,12 @@ html {
   --status-success: var(--palette-green);
   --status-success-subtle: 10 52 60; /* #0A343C */
   --status-success-border: var(--palette-teal);
-  --status-warning: var(--palette-gold); /* gold on navy: warnings, pending */
+  /* Warnings and pending in dark: gold text and border on navy, never an orange or brown fill.
+     The fill is the card navy with a faint gold tint; gold text on it is 9.5:1. */
+  --status-warning: var(--palette-gold);
+  --status-warning-subtle: 24 40 58; /* #18283A */
+  --status-warning-border: var(--palette-gold);
+  --status-warning-strong: var(--palette-gold);
 }
 
 /* style.css pins the dark page to #171717 / #212121; the blue-green page is navy ink. */

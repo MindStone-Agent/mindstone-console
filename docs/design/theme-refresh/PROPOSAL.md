@@ -65,6 +65,7 @@ A deployment can restyle the Console by overriding the `--palette-*` tokens in a
 | Light: white on the send button | 7.9 |
 | Dark: secondary button text (green) at rest on a card / on hover | 7.2 / 5.0 |
 | Dark: gold warning / red error text on a card | 10.5 / 8.7 |
+| Dark: gold text on a warning callout (navy, faint gold tint, gold border) | 9.5 |
 | Dark: link and body text on the header band | 6.7 / 13.6 |
 | Dark: white on the send button (teal) | 4.9 |
 
