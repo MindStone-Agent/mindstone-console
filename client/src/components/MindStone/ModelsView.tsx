@@ -1,0 +1,604 @@
+/**
+ * The Models page (MindStone-Agent #297): the default model, each agent's
+ * model, the vision model and how long conversations get before older
+ * messages are dropped or summarized, as controls instead of raw config.
+ * Every save is a patch of one config section through the admin proxy
+ * (PATCH config/<section>, with the etag read with the config), so the
+ * gateway applies its own checks. The session reload size is the one setting
+ * here that needs advanced settings, so it sits under Advanced with the
+ * unlock banner.
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { request } from 'librechat-data-provider';
+import type { LengthMode, LengthSettings, ModelConfig, ModelsList } from './modelSettings';
+import type { TranslationKeys } from '~/hooks';
+import {
+  agentIds,
+  readLength,
+  imageModels,
+  lengthPatch,
+  agentsPatch,
+  usableModels,
+  lengthProblem,
+  PERCENT_RANGE,
+  readResumeCap,
+} from './modelSettings';
+import { visibleText } from './visibleText';
+import UnlockBanner from './UnlockBanner';
+import { useLocalize } from '~/hooks';
+
+const BASE = '/api/mindstone/admin';
+const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
+const field = 'w-full rounded border border-border-medium bg-surface-secondary p-2';
+const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50';
+
+type Result = { ok: boolean; text: string };
+type SectionKey = 'default' | 'agents' | 'vision' | 'length' | 'resume';
+const SECTIONS: SectionKey[] = ['default', 'agents', 'vision', 'length', 'resume'];
+type Refusal = {
+  response?: {
+    status?: number;
+    data?: { error?: unknown; errors?: Array<{ path?: string; error?: string }> };
+  };
+};
+
+/** What a changed config path is called on this page. */
+const PATH_LABELS: Record<string, TranslationKeys> = {
+  'routing.defaultModel': 'com_mindstone_models_default',
+  'routing.visionModel': 'com_mindstone_models_vision',
+  'contextManagement.mode': 'com_mindstone_models_length_mode',
+  'contextManagement.ceilingPercent': 'com_mindstone_models_window_start',
+  'contextManagement.floorPercent': 'com_mindstone_models_window_target',
+  'contextManagement.minRecentMessages': 'com_mindstone_models_window_min',
+  'contextManagement.checkpointWarningPercent': 'com_mindstone_models_compact_warning',
+  'contextManagement.compactTargetPercent': 'com_mindstone_models_compact_target',
+  'contextManagement.keepRecentTokens': 'com_mindstone_models_compact_keep',
+  'routing.pi.resumeCap.maxEntries': 'com_mindstone_models_resume_cap',
+};
+
+function useChangeLabel() {
+  const localize = useLocalize();
+  return useCallback(
+    (path: string) => {
+      const agent = /^agents\.([^.]+)\.defaultModel$/.exec(path);
+      if (agent) return localize('com_mindstone_models_agent_named', { 0: visibleText(agent[1]) });
+      const key = PATH_LABELS[path];
+      return key ? localize(key) : visibleText(path);
+    },
+    [localize],
+  );
+}
+
+/** A model the config names that isn't in the registered list stays selectable, and says so. */
+function ModelOptions({ ids, current }: { ids: string[]; current: string }) {
+  const localize = useLocalize();
+  return (
+    <>
+      {current !== '' && !ids.includes(current) && (
+        <option value={current}>
+          {localize('com_mindstone_models_not_listed', { 0: visibleText(current) })}
+        </option>
+      )}
+      {ids.map((id) => (
+        <option key={id} value={id}>
+          {visibleText(id)}
+        </option>
+      ))}
+    </>
+  );
+}
+
+function Percent({
+  id,
+  label,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="flex flex-col gap-1 text-sm" htmlFor={id}>
+      <span className="flex justify-between">
+        <span>{label}</span>
+        <span className="font-mono" aria-hidden="true">
+          {value}%
+        </span>
+      </span>
+      <input
+        id={id}
+        type="range"
+        aria-label={label}
+        aria-valuetext={`${value}%`}
+        min={PERCENT_RANGE.min}
+        max={PERCENT_RANGE.max}
+        step={1}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+      />
+    </label>
+  );
+}
+
+/** A whole number. What is typed stays as typed until it is a number in range, so clearing the field to retype works. */
+function Count({
+  id,
+  label,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onChange: (value: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => {
+    setText((current) => (Number(current) === value && current !== '' ? current : String(value)));
+  }, [value]);
+  return (
+    <label className="flex flex-col gap-1 text-sm" htmlFor={id}>
+      {label}
+      <input
+        id={id}
+        type="number"
+        className={field}
+        min={min}
+        max={max}
+        step={step ?? 1}
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+          const next = Number(event.target.value);
+          if (
+            event.target.value.trim() !== '' &&
+            Number.isInteger(next) &&
+            next >= min &&
+            next <= max
+          ) {
+            onChange(next);
+          }
+        }}
+        onBlur={() => setText(String(value))}
+      />
+    </label>
+  );
+}
+
+function SaveLine({ result, testId }: { result: Result | null; testId: string }) {
+  return (
+    <p
+      role="status"
+      data-testid={testId}
+      className={result?.ok ? 'text-sm text-green-600' : 'text-sm text-red-600'}
+    >
+      {result?.text ?? ''}
+    </p>
+  );
+}
+
+export default function MindStoneModelsView() {
+  const localize = useLocalize();
+  const changeLabel = useChangeLabel();
+  const [list, setList] = useState<ModelsList | null>(null);
+  const [config, setConfig] = useState<ModelConfig | null>(null);
+  const [etag, setEtag] = useState<string | null>(null);
+  const [advanced, setAdvanced] = useState(false);
+  const [loadError, setLoadError] = useState<TranslationKeys | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [results, setResults] = useState<Partial<Record<SectionKey, Result | null>>>({});
+
+  const [defaultModel, setDefaultModel] = useState('');
+  const [agentChoices, setAgentChoices] = useState<Record<string, string>>({});
+  const [visionModel, setVisionModel] = useState('');
+  const [length, setLength] = useState<LengthSettings>(readLength(null));
+  const [resumeCap, setResumeCap] = useState(readResumeCap(null));
+
+  /** Each section's controls, from the stored config. */
+  const resetSection = useCallback((section: SectionKey, next: ModelConfig) => {
+    if (section === 'default') setDefaultModel(next.routing?.defaultModel ?? '');
+    if (section === 'vision') setVisionModel(next.routing?.visionModel ?? '');
+    if (section === 'agents') {
+      setAgentChoices(
+        Object.fromEntries(agentIds(next).map((id) => [id, next.agents?.[id]?.defaultModel ?? ''])),
+      );
+    }
+    if (section === 'length') setLength(readLength(next));
+    if (section === 'resume') setResumeCap(readResumeCap(next));
+  }, []);
+
+  const showConfig = useCallback(
+    (next: ModelConfig, nextEtag: string | null, sections: SectionKey[] = SECTIONS) => {
+      setConfig(next);
+      setEtag(nextEtag);
+      sections.forEach((section) => resetSection(section, next));
+    },
+    [resetSection],
+  );
+
+  const readPermissions = useCallback(async () => {
+    const result = await request.get<{ permissions: { advancedSettings: boolean } }>(
+      `${BASE}/permissions`,
+    );
+    setAdvanced(result.permissions.advancedSettings);
+  }, []);
+
+  const load = useCallback(async () => {
+    try {
+      const [models, current] = await Promise.all([
+        request.get<ModelsList>(`${BASE}/models`),
+        request.get<{ config: ModelConfig; etag?: string }>(`${BASE}/config`),
+        readPermissions(),
+      ]);
+      setList(models);
+      showConfig(current.config ?? {}, current.etag ?? null);
+      setLoadError(null);
+    } catch (error) {
+      const status = (error as Refusal)?.response?.status;
+      setLoadError(
+        status === 403 ? 'com_mindstone_admin_only' : 'com_mindstone_gateway_unreachable',
+      );
+    }
+  }, [readPermissions, showConfig]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const usable = useMemo(() => usableModels(list).map((model) => model.id), [list]);
+  const readsImages = useMemo(() => imageModels(list).map((model) => model.id), [list]);
+  const agents = agentIds(config);
+
+  const save = async (key: SectionKey, section: string, patch: Record<string, unknown>) => {
+    setBusy(key);
+    setResults((previous) => ({ ...previous, [key]: null }));
+    try {
+      const query = etag ? `?ifMatch=${encodeURIComponent(etag)}` : '';
+      const answer = (await request.patch(`${BASE}/config/${section}${query}`, patch)) as {
+        changed?: string[];
+        restartRequired?: boolean;
+      };
+      const changed = answer?.changed ?? [];
+      const text =
+        changed.length === 0
+          ? localize('com_mindstone_models_nothing_changed')
+          : `${localize('com_mindstone_models_saved', {
+              0: changed.map(changeLabel).join(', '),
+            })} ${localize(
+              answer?.restartRequired
+                ? 'com_mindstone_models_restart'
+                : 'com_mindstone_models_no_restart',
+            )}`;
+      setResults((previous) => ({ ...previous, [key]: { ok: true, text } }));
+      const current = await request.get<{ config: ModelConfig; etag?: string }>(`${BASE}/config`);
+      // Only the saved section takes the stored values; edits not yet saved elsewhere stay.
+      showConfig(current.config ?? {}, current.etag ?? null, [key]);
+    } catch (error) {
+      const response = (error as Refusal)?.response;
+      let text = localize('com_mindstone_models_not_saved');
+      if (response?.status === 412) {
+        text = localize('com_mindstone_stale_save');
+      } else if (response?.status === 403) {
+        text = localize('com_mindstone_models_needs_unlock');
+      } else if (typeof response?.data?.error === 'string') {
+        const details = (response.data.errors ?? [])
+          .map((item) => item.error)
+          .filter((item): item is string => typeof item === 'string');
+        text = `${text} ${visibleText([response.data.error, ...details].join(': '))}`;
+      }
+      setResults((previous) => ({ ...previous, [key]: { ok: false, text } }));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const setLengthField = <K extends keyof LengthSettings>(name: K, value: LengthSettings[K]) =>
+    setLength((previous) => ({ ...previous, [name]: value }));
+  const problem = lengthProblem(length);
+  const pendingLength = lengthPatch(length, config);
+  const lengthChanged =
+    JSON.stringify(length) !== JSON.stringify(readLength(config)) &&
+    Object.keys(pendingLength).length > 0;
+  const pendingAgents = agentsPatch(config, agentChoices);
+
+  return (
+    <div className="h-full overflow-y-auto p-6 text-text-primary">
+      <div className="mx-auto flex max-w-3xl flex-col gap-4">
+        <div className="flex items-center justify-between">
+          <h1 className="text-2xl font-semibold">{localize('com_mindstone_models_title')}</h1>
+          <Link to="/mindstone" className="text-sm underline">
+            {localize('com_mindstone_sec_back')}
+          </Link>
+        </div>
+        <p className="text-sm text-text-secondary">{localize('com_mindstone_models_intro')}</p>
+        {loadError && (
+          <p role="alert" className="text-red-600" data-testid="ms-models-error">
+            {localize(loadError)}
+          </p>
+        )}
+        {!loadError && !config && (
+          <p className="text-text-secondary">{localize('com_mindstone_loading')}</p>
+        )}
+
+        {config && (
+          <>
+            {usable.length === 0 && (
+              <p className="text-sm text-text-secondary" data-testid="ms-models-none">
+                {list?.error
+                  ? localize('com_mindstone_models_list_error', { 0: visibleText(list.error) })
+                  : localize('com_mindstone_models_no_models')}{' '}
+                <Link to="/mindstone/providers" className="underline">
+                  {localize('com_mindstone_prov_title')}
+                </Link>
+              </p>
+            )}
+
+            <section className={card} aria-labelledby="ms-models-default">
+              <h2 id="ms-models-default" className="mb-1 text-lg font-medium">
+                {localize('com_mindstone_models_default')}
+              </h2>
+              <p className="mb-2 text-sm text-text-secondary">
+                {localize('com_mindstone_models_default_hint')}
+              </p>
+              <select
+                className={field}
+                aria-label={localize('com_mindstone_models_default')}
+                data-testid="ms-models-default-select"
+                value={defaultModel}
+                onChange={(event) => setDefaultModel(event.target.value)}
+              >
+                <option value="">{localize('com_mindstone_models_pick')}</option>
+                <ModelOptions ids={usable} current={config.routing?.defaultModel ?? ''} />
+              </select>
+              <div className="mt-2 flex items-center gap-3">
+                <button
+                  type="button"
+                  className={primary}
+                  data-testid="ms-models-default-save"
+                  disabled={
+                    busy !== null ||
+                    defaultModel === '' ||
+                    defaultModel === (config.routing?.defaultModel ?? '')
+                  }
+                  onClick={() => void save('default', 'routing', { defaultModel })}
+                >
+                  {localize('com_mindstone_models_save')}
+                </button>
+              </div>
+              <SaveLine result={results.default ?? null} testId="ms-models-default-result" />
+            </section>
+
+            {agents.length > 0 && (
+              <section className={card} aria-labelledby="ms-models-agents">
+                <h2 id="ms-models-agents" className="mb-1 text-lg font-medium">
+                  {localize('com_mindstone_models_agents')}
+                </h2>
+                <p className="mb-2 text-sm text-text-secondary">
+                  {localize('com_mindstone_models_agents_hint')}
+                </p>
+                <ul className="flex flex-col gap-2">
+                  {agents.map((id) => (
+                    <li key={id}>
+                      <label className="flex flex-col gap-1 text-sm">
+                        <span className="font-mono">{visibleText(id)}</span>
+                        <select
+                          className={field}
+                          data-testid={`ms-models-agent-${id}`}
+                          value={agentChoices[id] ?? ''}
+                          onChange={(event) =>
+                            setAgentChoices((previous) => ({
+                              ...previous,
+                              [id]: event.target.value,
+                            }))
+                          }
+                        >
+                          <option value="">
+                            {localize('com_mindstone_models_use_default', {
+                              0: visibleText(
+                                config.routing?.defaultModel ||
+                                  localize('com_mindstone_models_unset'),
+                              ),
+                            })}
+                          </option>
+                          <ModelOptions
+                            ids={usable}
+                            current={config.agents?.[id]?.defaultModel ?? ''}
+                          />
+                        </select>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  type="button"
+                  className={`${primary} mt-2`}
+                  data-testid="ms-models-agents-save"
+                  disabled={busy !== null || Object.keys(pendingAgents).length === 0}
+                  onClick={() => void save('agents', 'agents', pendingAgents)}
+                >
+                  {localize('com_mindstone_models_save')}
+                </button>
+                <SaveLine result={results.agents ?? null} testId="ms-models-agents-result" />
+              </section>
+            )}
+
+            <section className={card} aria-labelledby="ms-models-vision">
+              <h2 id="ms-models-vision" className="mb-1 text-lg font-medium">
+                {localize('com_mindstone_models_vision')}
+              </h2>
+              <p className="mb-2 text-sm text-text-secondary">
+                {localize('com_mindstone_models_vision_hint')}
+              </p>
+              <select
+                className={field}
+                aria-label={localize('com_mindstone_models_vision')}
+                data-testid="ms-models-vision-select"
+                value={visionModel}
+                onChange={(event) => setVisionModel(event.target.value)}
+              >
+                <option value="">{localize('com_mindstone_models_vision_none')}</option>
+                <ModelOptions ids={readsImages} current={config.routing?.visionModel ?? ''} />
+              </select>
+              {readsImages.length === 0 && (
+                <p
+                  className="mt-1 text-sm text-text-secondary"
+                  data-testid="ms-models-vision-empty"
+                >
+                  {localize('com_mindstone_models_vision_empty')}
+                </p>
+              )}
+              <button
+                type="button"
+                className={`${primary} mt-2`}
+                data-testid="ms-models-vision-save"
+                disabled={busy !== null || visionModel === (config.routing?.visionModel ?? '')}
+                onClick={() =>
+                  void save('vision', 'routing', {
+                    visionModel: visionModel === '' ? null : visionModel,
+                  })
+                }
+              >
+                {localize('com_mindstone_models_save')}
+              </button>
+              <SaveLine result={results.vision ?? null} testId="ms-models-vision-result" />
+            </section>
+
+            <section className={card} aria-labelledby="ms-models-length">
+              <h2 id="ms-models-length" className="mb-1 text-lg font-medium">
+                {localize('com_mindstone_models_length')}
+              </h2>
+              <p className="mb-2 text-sm text-text-secondary">
+                {localize('com_mindstone_models_length_hint')}
+              </p>
+              <fieldset className="mb-3 flex flex-col gap-1 text-sm">
+                <legend className="sr-only">{localize('com_mindstone_models_length_mode')}</legend>
+                {(
+                  [
+                    ['sliding_window', 'com_mindstone_models_mode_window'],
+                    ['auto_compact', 'com_mindstone_models_mode_compact'],
+                  ] as Array<[LengthMode, TranslationKeys]>
+                ).map(([mode, label]) => (
+                  <label key={mode} className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name="ms-models-length-mode"
+                      value={mode}
+                      data-testid={`ms-models-mode-${mode}`}
+                      checked={length.mode === mode}
+                      onChange={() => setLengthField('mode', mode)}
+                    />
+                    {localize(label)}
+                  </label>
+                ))}
+              </fieldset>
+              {length.mode === 'sliding_window' ? (
+                <div className="flex flex-col gap-3" data-testid="ms-models-window">
+                  <Percent
+                    id="ms-models-window-start"
+                    label={localize('com_mindstone_models_window_start')}
+                    value={length.ceilingPercent}
+                    onChange={(value) => setLengthField('ceilingPercent', value)}
+                  />
+                  <Percent
+                    id="ms-models-window-target"
+                    label={localize('com_mindstone_models_window_target')}
+                    value={length.floorPercent}
+                    onChange={(value) => setLengthField('floorPercent', value)}
+                  />
+                  <Count
+                    id="ms-models-window-min"
+                    label={localize('com_mindstone_models_window_min')}
+                    value={length.minRecentMessages}
+                    min={1}
+                    max={10_000}
+                    onChange={(value) => setLengthField('minRecentMessages', value)}
+                  />
+                  {problem && (
+                    <p className="text-sm text-red-600" data-testid="ms-models-length-problem">
+                      {localize('com_mindstone_models_window_order')}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-3" data-testid="ms-models-compact">
+                  <Percent
+                    id="ms-models-compact-warning"
+                    label={localize('com_mindstone_models_compact_warning')}
+                    value={length.checkpointWarningPercent}
+                    onChange={(value) => setLengthField('checkpointWarningPercent', value)}
+                  />
+                  <Percent
+                    id="ms-models-compact-target"
+                    label={localize('com_mindstone_models_compact_target')}
+                    value={length.compactTargetPercent}
+                    onChange={(value) => setLengthField('compactTargetPercent', value)}
+                  />
+                  <Count
+                    id="ms-models-compact-keep"
+                    label={localize('com_mindstone_models_compact_keep')}
+                    value={length.keepRecentTokens}
+                    min={1}
+                    max={10_000_000}
+                    step={1000}
+                    onChange={(value) => setLengthField('keepRecentTokens', value)}
+                  />
+                </div>
+              )}
+              <button
+                type="button"
+                className={`${primary} mt-3`}
+                data-testid="ms-models-length-save"
+                disabled={busy !== null || problem !== undefined || !lengthChanged}
+                onClick={() => void save('length', 'contextManagement', pendingLength)}
+              >
+                {localize('com_mindstone_models_save')}
+              </button>
+              <SaveLine result={results.length ?? null} testId="ms-models-length-result" />
+            </section>
+
+            <details className={card} data-testid="ms-models-advanced">
+              <summary className="cursor-pointer select-none text-lg font-medium">
+                {localize('com_mindstone_models_advanced')}
+              </summary>
+              <div className="mt-3 flex flex-col gap-3">
+                <UnlockBanner onChange={readPermissions} disabled={busy !== null} />
+                <Count
+                  id="ms-models-resume-cap"
+                  label={localize('com_mindstone_models_resume_cap')}
+                  value={resumeCap}
+                  min={1}
+                  max={100_000}
+                  onChange={setResumeCap}
+                />
+                <p className="text-sm text-text-secondary">
+                  {localize('com_mindstone_models_resume_cap_hint')}
+                </p>
+                <button
+                  type="button"
+                  className={primary}
+                  data-testid="ms-models-resume-save"
+                  disabled={busy !== null || !advanced || resumeCap === readResumeCap(config)}
+                  onClick={() =>
+                    void save('resume', 'routing', { pi: { resumeCap: { maxEntries: resumeCap } } })
+                  }
+                >
+                  {localize('com_mindstone_models_save')}
+                </button>
+                <SaveLine result={results.resume ?? null} testId="ms-models-resume-result" />
+              </div>
+            </details>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
