@@ -30,7 +30,7 @@ const DONE = { done: true, detail: 'done' };
 const NOT_DONE = { done: false, detail: 'not done' };
 const CHECK_OK = { ok: true, providerId: 'ollama', model: 'nomic-embed-text', dimensions: 768 };
 
-let steps: Record<string, { done: boolean; detail: string }>;
+let steps: Record<string, { done: boolean; detail: string; skipped?: boolean }>;
 let advancedSettings: boolean;
 let onboarded: boolean;
 let statusFails: boolean;
@@ -1040,6 +1040,21 @@ describe('skipping memory for now', () => {
     await screen.findByRole('heading', { name: 'com_mindstone_onb_memory_title' });
     expect(screen.queryByRole('button', { name: 'com_mindstone_onb_memory_skip' })).toBeNull();
     expect(screen.queryByText('com_mindstone_onb_memory_skip_hint')).toBeNull();
+  });
+
+  it('is not offered when the gateway host sets the embedder', async () => {
+    steps.memory = { done: true, detail: 'embedder set on the gateway host' };
+    renderAt('memory');
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_memory_title' });
+    expect(screen.queryByRole('button', { name: 'com_mindstone_onb_memory_skip' })).toBeNull();
+    expect(screen.queryByText('com_mindstone_onb_memory_skip_hint')).toBeNull();
+  });
+
+  it('is still offered when the memory step is done because it was skipped', async () => {
+    steps.memory = { done: true, detail: 'memory skipped', skipped: true };
+    renderAt('memory');
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_memory_title' });
+    expect(button('com_mindstone_onb_memory_skip')).toBeInTheDocument();
   });
 
   it('a later Test and Save after a skip clears it', async () => {

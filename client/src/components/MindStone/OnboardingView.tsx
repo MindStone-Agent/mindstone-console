@@ -822,6 +822,11 @@ export default function MindStoneOnboardingView() {
     (!chosenConnector.app || appToken !== '' || keepsApp) &&
     senderIds(owners).length > 0 &&
     !wildcard;
+  // Skip is offered in guided setup only, and only while no embedder is saved in the config or
+  // set on the gateway host (the gateway marks the memory step done, not skipped, for that one).
+  const memoryStep = status?.steps?.memory;
+  const hostEmbedder = memoryStep?.done === true && memoryStep.skipped !== true;
+  const canSkipMemory = !changing && !config?.memory?.embeddingProvider && !hostEmbedder;
 
   return (
     <div className="h-full overflow-y-auto">
@@ -1357,8 +1362,8 @@ export default function MindStoneOnboardingView() {
               >
                 {localize(saveLabel)}
               </button>
-              {/* Guided setup only, and only while no embedding provider is saved. */}
-              {!changing && !config?.memory?.embeddingProvider && (
+              {/* Guided setup only, and only while no embedder is saved or set on the gateway host. */}
+              {canSkipMemory && (
                 <button
                   type="button"
                   className="text-sm underline disabled:opacity-50"
@@ -1371,7 +1376,7 @@ export default function MindStoneOnboardingView() {
                 </button>
               )}
             </div>
-            {!changing && !config?.memory?.embeddingProvider && (
+            {canSkipMemory && (
               <p id="ms-onb-memory-skip-hint" className="mt-2 text-sm text-text-secondary">
                 {localize('com_mindstone_onb_memory_skip_hint')}
               </p>
