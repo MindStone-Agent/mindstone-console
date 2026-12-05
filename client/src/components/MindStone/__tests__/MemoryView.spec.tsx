@@ -94,3 +94,48 @@ describe('MindStone Memory page (#53)', () => {
     expect(await screen.findByTestId('ms-mem-error')).toHaveTextContent('com_mindstone_admin_only');
   });
 });
+
+describe('MindStone Memory page: plain summary, numbers under Details (punch list #10)', () => {
+  afterEach(() => mockGet.mockReset());
+
+  it('says the store is working and keeps the index numbers in a closed Details', async () => {
+    respond({
+      onboarded: true,
+      steps: {},
+      system: {
+        memory: {
+          sqlite: {
+            present: true,
+            vectorBackend: 'js-cosine',
+            sqliteVec: { available: false },
+            sources: 340,
+            chunks: 368,
+            embeddedChunks: 368,
+            duplicateTextChunks: 70,
+          },
+        },
+      },
+    });
+    renderPage();
+    expect(await screen.findByTestId('ms-mem-store-summary')).toHaveTextContent(
+      'com_mindstone_mem_store_working {"0":"340"}',
+    );
+    const details = screen.getByTestId('ms-mem-details');
+    expect(details).not.toHaveAttribute('open');
+    expect(details).toHaveTextContent('js-cosine');
+    expect(details).toHaveTextContent('com_mindstone_sys_sqlite_vec_note');
+  });
+
+  it('opens Details when the store reports a problem', async () => {
+    respond({
+      onboarded: true,
+      steps: {},
+      system: { memory: { sqlite: { present: true, error: 'database is locked' } } },
+    });
+    renderPage();
+    expect(await screen.findByTestId('ms-mem-store-summary')).toHaveTextContent(
+      'com_mindstone_mem_store_problem',
+    );
+    expect(screen.getByTestId('ms-mem-details')).toHaveAttribute('open');
+  });
+});

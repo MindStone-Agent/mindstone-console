@@ -51,6 +51,22 @@ describe('settings registry', () => {
     }
   });
 
+  describe('Revoke all provider API keys visibility (MindStone punch list #17)', () => {
+    const revokeEntry = registry.find((entry) => entry.id === 'revokeKeys');
+
+    it('is hidden when no endpoint takes keys from the user', () => {
+      expect(revokeEntry?.show?.({ ...settingsContext, hasUserProvidedEndpoints: false })).toBe(
+        false,
+      );
+    });
+
+    it('shows where an endpoint takes keys from the user', () => {
+      expect(revokeEntry?.show?.({ ...settingsContext, hasUserProvidedEndpoints: true })).toBe(
+        true,
+      );
+    });
+  });
+
   describe('Langfuse connection visibility', () => {
     const langfuseEntry = registry.find((entry) => entry.id === 'langfuseConnection');
 
