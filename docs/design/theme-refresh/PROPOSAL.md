@@ -190,6 +190,7 @@ The **MindStone pages** (settings, setup, personas, skills, approvals, memory, p
 | ![Model picker, phone, dark](after/dark-phone-chat-picker.png) | ![Composer, phone, dark](after/dark-phone-chat-composer.png) |
 | ![Setup, light](after/light-setup.png) | ![Skills, dark](after/dark-skills.png) |
 | ![Composer, light](after/light-chat-composer.png) | ![Composer, phone, light](after/light-phone-chat-composer.png) |
+| ![Skills, phone, dark](after/dark-phone-skills.png) | |
 
 These show the color layer: the palette, navy dark surfaces, the accent on buttons, links and focus. The structural items need the shared components below: page headers, buttons instead of links, empty states and the stepper.
 
