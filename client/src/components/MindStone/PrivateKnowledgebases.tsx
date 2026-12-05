@@ -9,6 +9,7 @@ import { request } from 'librechat-data-provider';
 import type { KnowledgebaseSummary } from './personaForms';
 import KbReembedNote from './KbReembedNote';
 import { visibleText } from './visibleText';
+import KbDocuments from './KbDocuments';
 import { useLocalize } from '~/hooks';
 
 const BASE = '/api/mindstone/admin';
@@ -19,6 +20,8 @@ function errorText(error: unknown): string | undefined {
 }
 
 type Sources = { text: string[]; urls: Array<{ id: string; url: string }> };
+/** A gateway that takes document uploads (#279) answers with `documents` too: KbDocuments lists those. */
+type SourcesAnswer = { sources: Sources & { documents?: unknown }; documents?: unknown };
 
 export default function PrivateKnowledgebases({
   personaId,
@@ -33,7 +36,14 @@ export default function PrivateKnowledgebases({
   const [knowledgebases, setKnowledgebases] = useState<KnowledgebaseSummary[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   /** The open KB's sources, with the KB they belong to (a slow answer for another KB is ignored). */
-  const [sources, setSources] = useState<{ kbId: string; list: Sources } | null>(null);
+  const [sources, setSources] = useState<{
+    kbId: string;
+    list: Sources;
+    /** The answer lists documents, so the file names in `text` are shown by KbDocuments instead. */
+    documents: boolean;
+  } | null>(null);
+  /** True while files are being sent: the open knowledge base stays open until they are. */
+  const [uploading, setUploading] = useState(false);
   /** Only the latest sources request may set the list: an older, slower answer is dropped. */
   const sourcesRequest = useRef(0);
   const [newKb, setNewKb] = useState({ id: '', name: '' });
@@ -58,10 +68,15 @@ export default function PrivateKnowledgebases({
     async (kbId: string) => {
       try {
         const ticket = ++sourcesRequest.current;
-        const result = await request.get<{ sources: Sources }>(
+        const result = await request.get<SourcesAnswer>(
           `${personaPath}/${encodeURIComponent(kbId)}/sources`,
         );
-        if (ticket === sourcesRequest.current) setSources({ kbId, list: result.sources });
+        if (ticket === sourcesRequest.current)
+          setSources({
+            kbId,
+            list: result.sources,
+            documents: Array.isArray(result.documents ?? result.sources.documents),
+          });
       } catch (error) {
         setMessage({
           ok: false,
@@ -199,6 +214,7 @@ export default function PrivateKnowledgebases({
                 <button
                   type="button"
                   className={secondary}
+                  disabled={uploading}
                   aria-label={localize(
                     open === kb.id
                       ? 'com_mindstone_pkb_close_named'
@@ -239,23 +255,35 @@ export default function PrivateKnowledgebases({
             </div>
             {open === kb.id && (
               <div className="mt-2 flex flex-col gap-2">
+                <KbDocuments
+                  base={`personas/${encodeURIComponent(personaId)}/knowledgebases/${encodeURIComponent(kb.id)}`}
+                  name={kb.id}
+                  hideWithoutDocuments
+                  onBusy={setUploading}
+                  onChanged={() => {
+                    void load();
+                    void loadSources(kb.id);
+                  }}
+                />
                 {sources && sources.kbId === kb.id && (
                   <ul className="text-xs">
-                    {sources.list.text.map((name) => (
-                      <li key={`t-${name}`} className="font-mono">
-                        {`${visibleText(name)}.md`}
-                      </li>
-                    ))}
+                    {!sources.documents &&
+                      sources.list.text.map((name) => (
+                        <li key={`t-${name}`} className="font-mono">
+                          {`${visibleText(name)}.md`}
+                        </li>
+                      ))}
                     {sources.list.urls.map((source) => (
                       <li key={`u-${source.id}`} className="font-mono">
                         {visibleText(source.id)}: {visibleText(source.url)}
                       </li>
                     ))}
-                    {sources.list.text.length + sources.list.urls.length === 0 && (
-                      <li className="text-text-secondary">
-                        {localize('com_mindstone_pkb_no_sources')}
-                      </li>
-                    )}
+                    {!sources.documents &&
+                      sources.list.text.length + sources.list.urls.length === 0 && (
+                        <li className="text-text-secondary">
+                          {localize('com_mindstone_pkb_no_sources')}
+                        </li>
+                      )}
                   </ul>
                 )}
                 <div className="flex flex-col gap-1">
@@ -357,7 +385,7 @@ export default function PrivateKnowledgebases({
         <button
           type="button"
           className={secondary}
-          disabled={busy || !newKb.id.trim()}
+          disabled={busy || uploading || !newKb.id.trim()}
           data-testid="ms-pkb-create"
           onClick={() => void createKb()}
         >

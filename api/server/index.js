@@ -332,7 +332,8 @@ const startServer = async () => {
   app.use('/api/agents/chat', agentStartupIngressMiddleware);
   app.use(metricsMiddleware);
   app.use(noIndex);
-  app.use(express.json({ limit: '3mb' }));
+  /* One MindStone route, a knowledge-base document upload, reads its own larger body after its auth checks (routes/mindstone.js). */
+  app.use(routes.mindstone.exceptKbDocumentUpload(express.json({ limit: '3mb' })));
   app.use(express.urlencoded({ extended: true, limit: '3mb' }));
   app.use(handleJsonParseError);
 
