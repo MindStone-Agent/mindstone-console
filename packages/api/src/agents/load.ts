@@ -162,6 +162,13 @@ export async function loadEphemeralAgent(
     }
   }
 
+  // An endpoint that sets resendFiles decides it for every conversation on it (MindStone-Agent #284).
+  const endpointResendFiles = (endpointConfig as { resendFiles?: unknown } | undefined)
+    ?.resendFiles;
+  if (typeof endpointResendFiles === 'boolean') {
+    (safeModelParameters as Record<string, unknown>).resendFiles = endpointResendFiles;
+  }
+
   const sender = getEphemeralSender({
     modelLabel: (model_parameters as AgentModelParameters & { modelLabel?: string })?.modelLabel,
     specLabel: modelSpec?.label,

@@ -131,6 +131,48 @@ describe('loadAgent', () => {
     }
   });
 
+  test('an endpoint that sets resendFiles decides it for its ephemeral agents (MindStone-Agent #284)', async () => {
+    const { EPHEMERAL_AGENT_ID } = Constants;
+    mockGetMCPServerTools.mockResolvedValue(null);
+    const config = {
+      endpoints: {
+        custom: [
+          {
+            name: 'MindStone',
+            apiKey: 'k',
+            baseURL: 'http://gateway:19789/v1',
+            models: { default: ['mindstone/default'] },
+            resendFiles: false,
+          },
+          { name: 'Other', apiKey: 'k', baseURL: 'http://other/v1', models: { default: ['m'] } },
+        ],
+      },
+    } as unknown as AppConfig;
+    const load = (endpoint: string, model: string, params: Record<string, unknown>) =>
+      loadAgent(
+        {
+          req: { user: { id: 'user123' }, config, body: {} },
+          agent_id: EPHEMERAL_AGENT_ID as string,
+          endpoint,
+          model_parameters: { model, ...params } as unknown as AgentModelParameters,
+        },
+        deps,
+      );
+    // The conversation said true; the MindStone endpoint's false wins.
+    expect(
+      (await load('MindStone', 'mindstone/default', { resendFiles: true }))?.model_parameters
+        .resendFiles,
+    ).toBe(false);
+    expect((await load('MindStone', 'mindstone/default', {}))?.model_parameters.resendFiles).toBe(
+      false,
+    );
+    // An endpoint that doesn't set it keeps the conversation's own value.
+    expect((await load('Other', 'm', { resendFiles: true }))?.model_parameters.resendFiles).toBe(
+      true,
+    );
+    expect((await load('Other', 'm', {}))?.model_parameters.resendFiles).toBeUndefined();
+  });
+
   test('should skip cached tools for servers made request-scoped by a config overlay', async () => {
     const { EPHEMERAL_AGENT_ID } = Constants;
 

@@ -1531,6 +1531,13 @@ export const endpointSchema = baseEndpointSchema.merge(
     iconURL: z.string().optional(),
     modelDisplayLabel: z.string().optional(),
     /**
+     * Whether earlier messages' files are sent again with every request on this endpoint. Unset, the
+     * conversation's own setting applies (on by default). Set, it applies to every conversation on the
+     * endpoint: an endpoint that keeps its own conversation (MindStone-Agent) needs only the new turn's
+     * files, and resending every earlier image makes each request larger.
+     */
+    resendFiles: z.boolean().optional(),
+    /**
      * Forces the endpoint to use a provider's native client / request format
      * instead of the default OpenAI-compatible client. Currently supports
      * `anthropic`, for endpoints that speak the Anthropic `/v1/messages` API

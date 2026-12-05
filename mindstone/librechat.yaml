@@ -57,6 +57,11 @@ endpoints:
       # behind the reply and pass the gateway's 12 s limit, leaving "New Chat".
       titleTiming: 'final'
       modelDisplayLabel: 'MindStone'
+      # The gateway keeps the whole conversation and uses only the new turn, so earlier messages' files
+      # are not sent again (MindStone-Agent #284). Resent, every earlier image went with every request,
+      # and a chat with about ten screenshots passed the gateway's 32 MiB limit. A new turn, a
+      # regenerate and an edit of a user message still carry their own files.
+      resendFiles: false
       headers:
         x-mindstone-user-id: '{{LIBRECHAT_USER_ID}}'
         x-mindstone-user-role: '{{LIBRECHAT_USER_ROLE}}'
