@@ -37,6 +37,7 @@ describe('MindStone sidebar section (#53)', () => {
       expect.arrayContaining([
         '/mindstone/personas',
         '/mindstone/skills',
+        '/mindstone/documents',
         '/mindstone/memory',
         '/mindstone/approvals',
         '/mindstone',
@@ -48,6 +49,21 @@ describe('MindStone sidebar section (#53)', () => {
     renderAt('/c/new');
     fireEvent.click(screen.getByTestId('mindstone-nav-personas'));
     expect(screen.getByTestId('where')).toHaveTextContent('/mindstone/personas');
+  });
+
+  it('lists Documents with Personas and Skills, and goes there on a click (#279)', () => {
+    renderAt('/c/new');
+    const links = screen.getAllByRole('link');
+    expect(links.slice(0, 3).map((a) => a.getAttribute('href'))).toEqual([
+      '/mindstone/personas',
+      '/mindstone/skills',
+      '/mindstone/documents',
+    ]);
+    const documents = screen.getByTestId('mindstone-nav-documents');
+    expect(documents).toHaveTextContent('com_mindstone_docs_title');
+    fireEvent.click(documents);
+    expect(screen.getByTestId('where')).toHaveTextContent('/mindstone/documents');
+    expect(documents).toHaveAttribute('aria-current', 'page');
   });
 
   it('marks the page you are on', () => {

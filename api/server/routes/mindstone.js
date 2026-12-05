@@ -13,6 +13,7 @@
  * tenant.
  */
 const express = require('express');
+const mongoSanitize = require('express-mongo-sanitize');
 const { logger, SystemCapabilities } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
@@ -93,9 +94,22 @@ const ALLOWED = [
     method: 'POST',
     path: /^personas\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\/knowledgebases\/[a-z0-9][a-z0-9-]{0,39}\/sources$/,
   },
+  // Remove one uploaded document (#279). The id is the gateway's own, in its exact shape.
+  {
+    method: 'DELETE',
+    path: /^personas\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\/knowledgebases\/[a-z0-9][a-z0-9-]{0,39}\/sources\/doc-[0-9a-z]{9}-[0-9a-f]{12}$/,
+  },
   {
     method: 'POST',
     path: /^personas\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\/knowledgebases\/[a-z0-9][a-z0-9-]{0,39}\/ingest$/,
+  },
+  // The agent's own documents, the Documents page (#279): one shared knowledge base, whose id is the
+  // word "documents" and nothing else. List, add one, remove one by the gateway's own id.
+  { method: 'GET', path: /^knowledgebases\/documents\/sources$/ },
+  { method: 'POST', path: /^knowledgebases\/documents\/sources$/ },
+  {
+    method: 'DELETE',
+    path: /^knowledgebases\/documents\/sources\/doc-[0-9a-z]{9}-[0-9a-f]{12}$/,
   },
   // Try again after a give-up (MindStone-Agent #158): clears a KB's re-embed state.
   // A shared KB's id is its folder's name, any name the list shows (MindStone-Agent #166):
@@ -131,6 +145,91 @@ const APPROVE_PATH = /^approvals\/[A-Za-z0-9-]+\/approve$/;
  * after 5 minutes with nothing) nor a proxy in between stops waiting.
  */
 const LONG_WAIT = { paths: new Set(['memory/pull']), heartbeatMs: 10_000 };
+
+/**
+ * A knowledge-base document is uploaded as JSON (#279): POST .../sources with the file's text in the
+ * body. One request may be as large as the gateway accepts, its limits.maxRequestBytes (12582912):
+ * keep the two numbers the same. Every other route keeps the app-wide JSON limit.
+ *
+ * Uploads are not counted or queued here. One accepted upload can hold about four times its size in
+ * memory while it is handled (the bytes as they arrive, the parsed text, and the JSON sent on to the
+ * gateway), and only an admin with the manage capability can send one: the body is read after that
+ * check.
+ */
+const KB_DOCUMENT_BODY_BYTES = 12 * 1024 * 1024;
+/** The POST paths that take a body that large, as the allowlist spells them. One line adds another. */
+const KB_DOCUMENT_UPLOAD_PATHS = [
+  /^personas\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\/knowledgebases\/[a-z0-9][a-z0-9-]{0,39}\/sources$/,
+  /^knowledgebases\/documents\/sources$/,
+];
+/** Where this router is mounted (server/index.js): the app-wide parser sees the whole path. */
+const ADMIN_MOUNT = '/api/mindstone/admin/';
+const parseKbDocument = express.json({ limit: KB_DOCUMENT_BODY_BYTES });
+
+/** True for a POST to one of KB_DOCUMENT_UPLOAD_PATHS; `path` is the part after /admin/. */
+function isKbDocumentUpload(method, path) {
+  return method === 'POST' && KB_DOCUMENT_UPLOAD_PATHS.some((pattern) => pattern.test(path));
+}
+
+/**
+ * Wraps the app-wide JSON parser so it leaves a document upload alone. The app-wide parser runs
+ * before anyone is signed in; the upload's body is read here instead, by readKbDocument, after the
+ * session and capability checks. Only the exact path is left alone: an encoded or differently cased
+ * spelling of it gets the app-wide parser and its limit.
+ */
+function exceptKbDocumentUpload(parser) {
+  return (req, res, next) =>
+    req.path.startsWith(ADMIN_MOUNT) &&
+    isKbDocumentUpload(req.method, req.path.slice(ADMIN_MOUNT.length))
+      ? next()
+      : parser(req, res, next);
+}
+
+/**
+ * Reads a document upload's body, up to KB_DOCUMENT_BODY_BYTES; a body already read is left as it is.
+ * The app-wide sanitizer (server/index.js) ran before this, when there was no body yet, so the body
+ * gets the same pass here: keys that start with $ or hold a dot are dropped. Values are never
+ * changed, so a document's title and text arrive as they were sent.
+ */
+function readKbDocument(req, res, next) {
+  const segments = req.params.path;
+  const path = Array.isArray(segments) ? segments.join('/') : (segments ?? '');
+  if (!isKbDocumentUpload(req.method, path)) {
+    return next();
+  }
+  return parseKbDocument(req, res, (error) => {
+    if (!error) {
+      if (req.body) {
+        try {
+          req.body = mongoSanitize.sanitize(req.body);
+        } catch {
+          // The sanitizer walks the body by recursion and runs out of stack on one nested thousands
+          // of levels deep. A throw here is outside Express's error handling, so it is answered here.
+          return res.status(400).json({
+            ok: false,
+            error: 'The request body could not be read.',
+            code: 'bad_request',
+          });
+        }
+      }
+      return next();
+    }
+    // Fixed words only: a parse error can quote the body.
+    if (error.type === 'entity.too.large') {
+      // A file under the document limit can still be over this one: quotes, backslashes, line ends
+      // and control characters each take more than one byte as JSON.
+      return res.status(413).json({
+        ok: false,
+        error:
+          'This file is too large to send in one request. Files with many special characters take more room.',
+        code: 'request_too_large',
+      });
+    }
+    return res
+      .status(400)
+      .json({ ok: false, error: 'the request body is not valid JSON', code: 'invalid_json' });
+  });
+}
 
 /** Gateway base URL: MINDSTONE_GATEWAY_URL is the OpenAI base (…/v1); the admin API sits at the root. */
 function gatewayBase() {
@@ -281,7 +380,7 @@ router.get(['/files/:id', '/files/:id/:name'], requireRead, async (req, res) => 
 });
 
 // Express 5 path syntax: a named wildcard, whose value is an array of segments.
-router.all('/admin/*path', requireForMethod, async (req, res) => {
+router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) => {
   // Nothing here may be cached: the config is masked, but it is still the config.
   res.set('Cache-Control', 'no-store');
   const segments = req.params.path;
@@ -459,3 +558,5 @@ router.all('/admin/*path', requireForMethod, async (req, res) => {
 
 module.exports = router;
 module.exports.LONG_WAIT = LONG_WAIT;
+module.exports.exceptKbDocumentUpload = exceptKbDocumentUpload;
+module.exports.KB_DOCUMENT_BODY_BYTES = KB_DOCUMENT_BODY_BYTES;

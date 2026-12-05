@@ -11,6 +11,7 @@ import {
 import MindStoneDiagnosticsView from '~/components/MindStone/DiagnosticsView';
 import MindStoneOnboardingView from '~/components/MindStone/OnboardingView';
 import MindStoneApprovalsView from '~/components/MindStone/ApprovalsView';
+import MindStoneDocumentsView from '~/components/MindStone/DocumentsView';
 import MindStoneProvidersView from '~/components/MindStone/ProvidersView';
 import MindStoneSettingsView from '~/components/MindStone/SettingsView';
 import MindStonePersonasView from '~/components/MindStone/PersonasView';
@@ -236,6 +237,15 @@ export const router = createBrowserRouter(
               element: (
                 <MindStoneAdminRoute>
                   <MindStonePersonasView />
+                </MindStoneAdminRoute>
+              ),
+            },
+            {
+              /** MindStone documents: the files the agent can use (#279). The server route enforces admin. */
+              path: 'mindstone/documents',
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneDocumentsView />
                 </MindStoneAdminRoute>
               ),
             },
