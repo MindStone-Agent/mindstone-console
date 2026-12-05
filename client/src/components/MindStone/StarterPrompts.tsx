@@ -2,11 +2,13 @@
  * Starter prompts on the welcome screen (punch list #18): a few chips that show
  * what the agent can do (memory, a skill, writing, and for an admin, whose chats
  * get the allowed web tools, a search). A chip puts its text in the composer
- * for the person to finish or send; nothing is sent until they do.
+ * for the person to finish or send; nothing is sent until they do. When the
+ * conversation's model spec brings its own starters, those show instead.
  */
 import { useCallback } from 'react';
 import { SystemRoles } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
+import { useConversationStarterList } from '~/components/Chat/Input/ConversationStarters';
 import { useAuthContext } from '~/hooks/AuthContext';
 import { useChatFormContext } from '~/Providers';
 import { mainTextareaId } from '~/common';
@@ -39,6 +41,8 @@ export default function MindStoneStarterPrompts() {
   const { user } = useAuthContext();
   const { setValue } = useChatFormContext();
   const isAdmin = user?.role === SystemRoles.ADMIN;
+  /** A model spec (or agent) with its own starters shows those instead: one set, not two. */
+  const ownStarters = useConversationStarterList();
 
   const fill = useCallback(
     (text: string) => {
@@ -56,7 +60,7 @@ export default function MindStoneStarterPrompts() {
     [setValue],
   );
 
-  if (!user) {
+  if (!user || ownStarters.length > 0) {
     return null;
   }
 

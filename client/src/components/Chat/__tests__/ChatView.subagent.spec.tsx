@@ -64,6 +64,8 @@ jest.mock('~/data-provider', () => ({
 jest.mock('../Input/ConversationStarters', () => () => null);
 /** MindStone's setup banner has its own spec (MindStone/__tests__/SetupBanner.spec.tsx). */
 jest.mock('~/components/MindStone/SetupBanner', () => () => null);
+/** And its starter prompts (MindStone/__tests__/StarterPrompts.spec.tsx). */
+jest.mock('~/components/MindStone/StarterPrompts', () => () => null);
 jest.mock('../Messages/MessagesView', () => () => <div data-testid="messages" />);
 jest.mock('../Presentation', () => ({ children }: { children: React.ReactNode }) => (
   <>{children}</>

@@ -6,6 +6,10 @@ jest.mock('~/hooks/AuthContext', () => ({
   useAuthContext: () => ({ user: mockRole ? { id: 'u1', role: mockRole } : undefined }),
 }));
 jest.mock('~/hooks', () => ({ useLocalize: () => (key: string) => key }));
+let mockOwnStarters: string[] = [];
+jest.mock('~/components/Chat/Input/ConversationStarters', () => ({
+  useConversationStarterList: () => mockOwnStarters,
+}));
 const mockSetValue = jest.fn();
 const mockSubmit = jest.fn();
 jest.mock('~/Providers', () => ({
@@ -13,7 +17,10 @@ jest.mock('~/Providers', () => ({
 }));
 
 describe('welcome-screen starter prompts (punch list #18)', () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockOwnStarters = [];
+  });
 
   it('offers an admin four starters, web search included', () => {
     mockRole = 'ADMIN';
@@ -61,6 +68,13 @@ describe('welcome-screen starter prompts (punch list #18)', () => {
 
   it('shows nothing before the user is known', () => {
     mockRole = undefined;
+    const { container } = render(<MindStoneStarterPrompts />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("gives way to the model spec's own starters, so there is one set", () => {
+    mockRole = 'ADMIN';
+    mockOwnStarters = ['Plan my week'];
     const { container } = render(<MindStoneStarterPrompts />);
     expect(container).toBeEmptyDOMElement();
   });

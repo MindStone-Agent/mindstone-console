@@ -3197,6 +3197,8 @@
   "com_mindstone_unlock_until": "Unlocked until {{0}}",
   "com_mindstone_unlock_on": "Changes are unlocked.",
   "com_mindstone_unlock_lock_now": "Lock now",
+  "com_mindstone_unlock_unknown": "Couldn't check whether changes are unlocked.",
+  "com_mindstone_unlock_retry": "Retry",
   "com_mindstone_unlock_dialog_title": "Unlock changes for one hour?",
   "com_mindstone_unlock_dialog_body": "Unlocking turns on advanced settings for every admin. It allows the changes that alter what the agent can do or reach: adding, testing and removing model providers and their keys, adding MCP servers and allowing their tools, installing skills, changing the sandbox, and deleting stored secrets.",
   "com_mindstone_unlock_dialog_expiry": "It locks again by itself after one hour. You can lock it sooner from this banner or the settings page.",

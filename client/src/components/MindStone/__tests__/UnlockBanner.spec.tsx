@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import UnlockBanner, { untilTime } from '../UnlockBanner';
+import UnlockBanner, { RECHECK_MS, untilTime } from '../UnlockBanner';
 
 const mockLocalize = (key: string, values?: Record<string, string>) =>
   values ? `${key}:${Object.values(values).join('|')}` : key;
@@ -120,12 +120,47 @@ describe('UnlockBanner (punch list #3)', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 
-  it('shows nothing when the permissions cannot be read', async () => {
-    mockGet.mockRejectedValue(new Error('down'));
-    const { container } = render(<UnlockBanner />);
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(container).toBeEmptyDOMElement();
+  it('asks slowly when the gateway still says unlocked after the end by this clock', async () => {
+    jest.useFakeTimers();
+    // This browser's clock is ahead: the grant ended a minute ago here, but not on the gateway.
+    const past = new Date(Date.now() - 60_000).toISOString();
+    // A fresh answer each time, as from the network.
+    mockGet.mockImplementation(async () => ({
+      permissions: { advancedSettings: true, expiresAt: past },
+    }));
+    const onChange = jest.fn();
+    render(<UnlockBanner onChange={onChange} />);
+    /** Steps the clock in small slices, letting each read's promise settle in between. */
+    const run = async (ms: number) => {
+      for (let step = 0; step < ms / 100; step++) {
+        await act(async () => {
+          jest.advanceTimersByTime(100);
+          for (let tick = 0; tick < 5; tick++) {
+            await Promise.resolve();
+          }
+        });
+      }
+    };
+    await run(2_000);
+    expect(screen.getByTestId('ms-unlock-banner')).toHaveAttribute('data-state', 'unlocked');
+    expect(mockGet.mock.calls.length).toBeLessThanOrEqual(2);
+    await run(RECHECK_MS);
+    expect(mockGet.mock.calls.length).toBeLessThanOrEqual(3);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId('ms-unlock-banner')).toHaveAttribute('data-state', 'unlocked');
+  });
+
+  it("says when it couldn't read the permissions, and retries on request", async () => {
+    mockGet.mockRejectedValueOnce(new Error('down'));
+    mockGet.mockResolvedValue({ permissions: { advancedSettings: false } });
+    render(<UnlockBanner />);
+    const banner = await screen.findByTestId('ms-unlock-banner');
+    expect(banner).toHaveAttribute('data-state', 'unknown');
+    expect(banner).toHaveTextContent('com_mindstone_unlock_unknown');
+    fireEvent.click(screen.getByTestId('ms-unlock-retry'));
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-unlock-banner')).toHaveAttribute('data-state', 'locked'),
+    );
+    expect(mockGet).toHaveBeenCalledTimes(2);
   });
 });

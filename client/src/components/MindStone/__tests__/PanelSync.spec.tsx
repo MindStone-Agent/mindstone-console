@@ -44,6 +44,23 @@ describe('MindStone panel follows the MindStone pages (punch list #12)', () => {
     expect(panel.active).toBe('mindstone');
   });
 
+  it('goes back to the chats after a reload on a MindStone page', () => {
+    // The MindStone panel was the open one when the page reloaded.
+    localStorage.setItem('side:active-panel', 'mindstone');
+    renderAt('/mindstone/approvals');
+    expect(panel.active).toBe('mindstone');
+    act(() => navigate('/c/new'));
+    expect(panel.active).toBe('conversations');
+  });
+
+  it('keeps the MindStone panel when the admin opened it from a chat page', () => {
+    renderAt('/c/new');
+    act(() => panel.setActive('mindstone'));
+    act(() => navigate('/mindstone/personas'));
+    act(() => navigate('/c/new'));
+    expect(panel.active).toBe('mindstone');
+  });
+
   it('keeps a panel the admin picks while on a MindStone page', () => {
     renderAt('/mindstone/providers');
     act(() => panel.setActive('conversations'));

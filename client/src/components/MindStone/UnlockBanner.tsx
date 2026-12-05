@@ -20,6 +20,12 @@ type Grant = { advancedSettings: boolean; expiresAt?: string };
 const BASE = '/api/mindstone/admin';
 /** setTimeout's ceiling; a grant lasts an hour, so this only guards a bad clock. */
 const MAX_TIMER_MS = 2_147_483_647;
+/**
+ * How long to wait before asking again when the gateway still says unlocked
+ * after the grant's end by this browser's clock, which can run ahead of the
+ * gateway's. The gateway decides; this only keeps the asking slow.
+ */
+export const RECHECK_MS = 30_000;
 
 function errorText(error: unknown): string | undefined {
   const data = (error as { response?: { data?: { error?: unknown } } })?.response?.data;
@@ -49,12 +55,18 @@ export default function UnlockBanner({
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
-  const read = useCallback(async () => {
+  const [readFailed, setReadFailed] = useState(false);
+
+  const read = useCallback(async (): Promise<Grant | null> => {
     try {
       const result = await request.get<{ permissions: Grant }>(`${BASE}/permissions`);
       setGrant(result.permissions);
+      setReadFailed(false);
+      return result.permissions;
     } catch {
       setGrant(null);
+      setReadFailed(true);
+      return null;
     }
   }, []);
 
@@ -62,7 +74,12 @@ export default function UnlockBanner({
     void read();
   }, [read]);
 
-  /** The grant ends by itself: read again when it does, so the page locks with it. */
+  /**
+   * The grant ends by itself: read again when it does, and refresh the page
+   * once the gateway says it's locked. If this browser's clock is ahead, the
+   * end has passed here while the gateway still says unlocked, so the next
+   * read waits RECHECK_MS instead of following straight on.
+   */
   useEffect(() => {
     if (!grant?.advancedSettings || !grant.expiresAt) {
       return;
@@ -72,10 +89,13 @@ export default function UnlockBanner({
       return;
     }
     const timer = setTimeout(
-      () => {
-        void read().then(() => onChangeRef.current?.());
+      async () => {
+        const next = await read();
+        if (next && !next.advancedSettings) {
+          await onChangeRef.current?.();
+        }
       },
-      Math.min(Math.max(left + 1000, 0), MAX_TIMER_MS),
+      left > 0 ? Math.min(left + 1000, MAX_TIMER_MS) : RECHECK_MS,
     );
     return () => clearTimeout(timer);
   }, [grant, read]);
@@ -104,7 +124,25 @@ export default function UnlockBanner({
   };
 
   if (!grant) {
-    return null;
+    return readFailed ? (
+      <div
+        role="region"
+        aria-label={localize('com_mindstone_unlock_region')}
+        data-testid="ms-unlock-banner"
+        data-state="unknown"
+        className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border-medium px-4 py-3 text-sm text-text-secondary"
+      >
+        <p className="min-w-0 flex-1">{localize('com_mindstone_unlock_unknown')}</p>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => void read()}
+          data-testid="ms-unlock-retry"
+        >
+          {localize('com_mindstone_unlock_retry')}
+        </Button>
+      </div>
+    ) : null;
   }
 
   const unlocked = grant.advancedSettings;
