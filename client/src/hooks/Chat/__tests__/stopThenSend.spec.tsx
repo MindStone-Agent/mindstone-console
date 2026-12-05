@@ -335,6 +335,94 @@ describe('stop, then send without a reload (#100)', () => {
     });
   });
 
+  /** The body the abort route returned live when Stop landed before the run's
+   *  `created` event (nothing saved), now with the explicit flag. */
+  const earlyAbortBody = {
+    success: true,
+    aborted: CONVO,
+    generationProtocolVersion: 2,
+    earlyAbort: true,
+  };
+
+  it('drops the unsaved turn after an early abort and parents the follow-up on the last saved reply', async () => {
+    const { cached, observed, accepted } = await stopThenAsk(
+      [priorUser, priorReply, userRow, placeholder([])],
+      earlyAbortBody,
+    );
+
+    expect(refusal()).toBeUndefined();
+    expect(accepted).not.toBe(false);
+    expect(observed.submission?.userMessage.parentMessageId).toBe(priorReply.messageId);
+    expect(observed.submission?.userMessage.text).toBe('Follow-up');
+    // What a reload shows: the server saved neither row, so neither stays.
+    const ids = cached().map((msg) => msg.messageId);
+    expect(ids.slice(0, 2)).toEqual([priorUser.messageId, priorReply.messageId]);
+    expect(ids).not.toContain(SERVER_USER_ID);
+    expect(ids).not.toContain(`${SERVER_USER_ID}_`);
+    // No "Stopped before any reply" row is left behind for a turn that was dropped.
+    expect(cached().some((msg) => isStoppedBeforeReply(msg, false))).toBe(false);
+  });
+
+  it('has dropped the unsaved turn when an early abort signals the interrupt-and-send drain', async () => {
+    mockAbortMutateAsync.mockResolvedValue(earlyAbortBody);
+    const queryClient = new QueryClient();
+    queryClient.setQueryData<TMessage[]>(
+      [QueryKeys.messages, CONVO],
+      [priorUser, priorReply, userRow, placeholder([])],
+    );
+    const seenAtRunEnd: Array<string | undefined> = [];
+    function RunEndProbe() {
+      const runEnd = useRecoilValue(store.runEndByIndex(INDEX));
+      if (runEnd != null) {
+        const rows = queryClient.getQueryData<TMessage[]>([QueryKeys.messages, CONVO]) ?? [];
+        seenAtRunEnd.push(rows.at(-1)?.messageId);
+      }
+      return null;
+    }
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <RecoilRoot
+          initializeState={({ set }) => {
+            set(store.conversationKeysAtom, [INDEX]);
+            set(store.conversationByIndex(INDEX), {
+              conversationId: CONVO,
+              endpoint: 'agents',
+            } as unknown as TConversation);
+            set(store.submissionByIndex(INDEX), runSubmission);
+            set(store.activeGenerationCreatedAtByConvoId(CONVO), 41);
+            set(store.activeGenerationProtocolVersionByConvoId(CONVO), 2);
+            set(store.drainAfterAbortByIndex(INDEX), {
+              conversationId: CONVO,
+              generationCreatedAt: 41,
+            });
+          }}
+        >
+          <MemoryRouter initialEntries={[`/c/${CONVO}`]}>
+            <RunEndProbe />
+            {children}
+          </MemoryRouter>
+        </RecoilRoot>
+      </QueryClientProvider>
+    );
+    const { result } = renderHook(() => useChatHelpers(INDEX, CONVO), { wrapper });
+    await act(async () => {
+      await result.current.stopGenerating();
+    });
+    await waitFor(() => expect(seenAtRunEnd.length).toBeGreaterThan(0));
+    expect(seenAtRunEnd[0]).toBe(priorReply.messageId);
+  });
+
+  it('keeps the normal (saved) path when the abort response is not an early abort', async () => {
+    const { cached } = await stopThenAsk([priorUser, priorReply, userRow, placeholder([])], {
+      success: true,
+      aborted: CONVO,
+      generationProtocolVersion: 2,
+      savedTurn,
+    });
+    expect(cached().some((msg) => msg.messageId === SERVER_USER_ID)).toBe(true);
+    expect(cached().find((msg) => msg.messageId === SAVED_REPLY_ID)?.unfinished).toBe(true);
+  });
+
   it('still refuses when the abort response names no saved turn (older server)', async () => {
     const { accepted } = await stopThenAsk([priorUser, priorReply, userRow, placeholder([])], {
       success: true,

@@ -156,6 +156,46 @@ export function applySavedAbortTurn(
 }
 
 /**
+ * Stop before the run's `created` event (#100, early abort): the server saved
+ * neither the user message nor a reply, and says so with `earlyAbort`. The
+ * abort FINAL's handler drops the turn, but the post-abort clear can close the
+ * SSE before that frame lands, leaving the run's unsaved user row and its
+ * preliminary `${userId}_` reply in the page. A typed follow-up or an
+ * interrupt-and-send drain would then parent on that reply and be refused.
+ * Put the history back to what the server holds, as the FINAL's handler and
+ * a reload would show it: the pre-run messages, or for a regenerate the
+ * pre-regenerate set (else the current rows without this run's unsaved reply).
+ * Returns the same array when nothing changes.
+ */
+export function dropEarlyAbortedTurn(
+  messages: TMessage[] | undefined,
+  submission: TSubmission | null,
+): TMessage[] | undefined {
+  if (submission?.userMessage == null) {
+    return messages;
+  }
+  let next: TMessage[];
+  if (submission.isRegenerate === true) {
+    if (submission.regenerateMessages?.length) {
+      next = [...submission.regenerateMessages];
+    } else {
+      const current = messages ?? [];
+      const { preRunIds, parentIds } = getRunRowIds(current, submission);
+      next = current.filter(
+        (msg) => !(isRunResponse(msg, preRunIds, parentIds) && msg.createdAt == null),
+      );
+    }
+  } else {
+    next = [...(submission.messages ?? [])];
+  }
+  const unchanged =
+    messages != null &&
+    messages.length === next.length &&
+    messages.every((msg, i) => msg === next[i]);
+  return unchanged ? messages : next;
+}
+
+/**
  * Identity-guarded post-abort cleanup: the abort HTTP response can resolve
  * AFTER the aborted run's final SSE already fired the interrupt drain and
  * started the NEXT submission — clearing unconditionally at that point tears

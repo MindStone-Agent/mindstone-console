@@ -35,6 +35,9 @@ export interface AbortStreamResponse {
     requestMessage: AbortSavedRow;
     responseMessage: AbortSavedRow;
   };
+  /** Stopped before the run's `created` event: the server saved neither the
+   * user message nor a reply (the abort FINAL's `earlyAbort`). */
+  earlyAbort?: boolean;
 }
 
 export interface AbortSavedRow {

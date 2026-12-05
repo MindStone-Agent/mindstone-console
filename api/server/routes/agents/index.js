@@ -1048,6 +1048,12 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
           }),
         ...(!abortResult.persistenceFailed &&
           savedAbortTurn != null && { savedTurn: savedAbortTurn }),
+        /** Stopped before the run's `created` event: nothing was saved, and the
+         * abort FINAL says so with the same flag. The client can close its SSE
+         * before that frame lands, so the response carries it too, and the page
+         * drops the unsaved turn instead of parenting the next message on it. */
+        ...(!abortResult.persistenceFailed &&
+          abortResult.finalEvent?.earlyAbort === true && { earlyAbort: true }),
       });
     }
 
