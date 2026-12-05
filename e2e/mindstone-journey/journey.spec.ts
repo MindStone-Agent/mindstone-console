@@ -1225,7 +1225,7 @@ test('J9 memory recall across chats: a fact told in one chat is recalled in a fr
     let controlVerdict = 'no recall event, no token';
     if (controlEvidence.reasons.length) controlVerdict = `BROKEN: ${controlEvidence.reasons.join('; ')}`;
     else if (controlEvidence.answeredByMemoryTool) {
-      controlVerdict = `no recall event; the token came through a memory tool call (${controlEvidence.memoryToolCalls?.join(', ')})`;
+      controlVerdict = `no recall event; the reply names the token and the turn called a memory tool (${controlEvidence.memoryToolCalls?.join(', ')})`;
     }
     note(testInfo, `negative control, chat 3 ${control.conversationId} with recall off: ${controlVerdict}; reply "${control.text.slice(0, 120)}"`);
     expect(controlEvidence.reasons, `the gateway transcript for chat 3 (${control.conversationId}), with recall off`).toEqual([]);

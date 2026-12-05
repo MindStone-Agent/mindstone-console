@@ -145,7 +145,7 @@ function recallEvidence(entries, token, chunkRows) {
   };
 }
 
-/** The agent's on-demand memory tools (MindStone-Agent #120): a token they return is an answer the agent looked up, not recall. */
+/** The agent's on-demand memory tools (MindStone-Agent #120). With recall off, a reply may name the token only in a turn that called one. */
 const MEMORY_TOOLS = ['mindstone_memory_search', 'mindstone_memory_read'];
 
 /**

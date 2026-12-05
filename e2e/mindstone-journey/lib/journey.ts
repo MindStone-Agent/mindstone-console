@@ -882,7 +882,7 @@ export type ControlEvidence = {
   withToken: number;
   /** The memory tools the turn called (null: the Pi session record couldn't be read). */
   memoryToolCalls: string[] | null;
-  /** The reply names the token and the turn called a memory tool: the agent looked it up. */
+  /** The reply names the token and the turn called a memory tool (a call, not proof the token came from it). */
   answeredByMemoryTool: boolean;
   outline: string[];
   reasons: string[];
@@ -1129,7 +1129,12 @@ export function recallForConversation(conversationId: string, token: string): Re
 export function toolCallsForConversation(conversationId: string): string[] | undefined {
   const assistants = conversationEntries(conversationId).filter((e) => e.role === 'assistant') as Array<SessionEntry & TranscriptLine>;
   const pi = assistants[assistants.length - 1]?.metadata?.providerDiagnostics?.piSession;
-  const sessionFile = pi?.sessionFile ? stackFiles.hostPath(pi.sessionFile) : undefined;
+  let sessionFile: string | undefined;
+  try {
+    sessionFile = pi?.sessionFile ? stackFiles.hostPath(pi.sessionFile) : undefined;
+  } catch {
+    return undefined;
+  }
   if (!sessionFile || !fs.existsSync(sessionFile)) return undefined;
   const names: string[] = [];
   const visit = (value: unknown, depth: number) => {
@@ -1159,7 +1164,10 @@ export function toolCallsForConversation(conversationId: string): string[] | und
  * called a memory tool (lib/recall-evidence.js).
  */
 export function controlForConversation(conversationId: string, token: string): ControlEvidence {
-  return controlEvidence(conversationEntries(conversationId), token, toolCallsForConversation(conversationId));
+  const entries = conversationEntries(conversationId);
+  // The tool calls matter only when a reply names the token; a clean control never needs the session record.
+  const replyNamesToken = entries.some((e) => e.role === 'assistant' && (e.text ?? '').toLowerCase().includes(token.toLowerCase()));
+  return controlEvidence(entries, token, replyNamesToken ? toolCallsForConversation(conversationId) : []);
 }
 
 /** Text files under `dir` (recursively), or `dir` itself if it's a file. */
