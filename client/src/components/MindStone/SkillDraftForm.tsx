@@ -2,7 +2,9 @@
  * The Skill Builder's draft form (MindStone-Agent #104), shared by the Skills
  * page and the persona editor's skill picker (MindStone-Agent #125): start
  * from a built-in or from scratch, and ask the gateway for a draft. The parent
- * holds the fields and does the request.
+ * holds the fields and does the request. With `editing` (MindStone-Agent #287)
+ * it edits an existing draft, or makes a draft from an installed skill: the id
+ * can't change, and the form says plainly what saving does and what stays live.
  */
 import type { SkillDraftFields } from './skillDraft';
 import type { TranslationKeys } from '~/hooks';
@@ -10,6 +12,24 @@ import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
 
 export type BuiltinSkill = { id: string; label: string };
+
+/** What the form is editing: the id, and whether an installed skill of that id is live meanwhile. */
+export type SkillEditing = {
+  id: string;
+  label: string;
+  /** An installed skill of this id exists: installing the draft replaces it. */
+  replacesActive: boolean;
+  /** That installed skill is disabled (MindStone-Agent #287): it isn't live, and a replacement stays disabled. */
+  activeDisabled?: boolean;
+};
+
+/** What the form says it is editing, and what stays live meanwhile. */
+function editNote(editing: SkillEditing): TranslationKeys {
+  if (!editing.replacesActive) return 'com_mindstone_skill_edit_draft_note';
+  return editing.activeDisabled
+    ? 'com_mindstone_skill_edit_installed_disabled_note'
+    : 'com_mindstone_skill_edit_installed_note';
+}
 
 export default function SkillDraftForm({
   form,
@@ -19,6 +39,7 @@ export default function SkillDraftForm({
   onEdit,
   onSubmit,
   onCancel,
+  editing,
 }: {
   form: SkillDraftFields;
   builtins: BuiltinSkill[];
@@ -28,6 +49,8 @@ export default function SkillDraftForm({
   onEdit: (patch: Partial<SkillDraftFields>) => void;
   onSubmit: (force: boolean) => void;
   onCancel: () => void;
+  /** Editing a skill rather than building one. */
+  editing?: SkillEditing;
 }) {
   const localize = useLocalize();
   const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50';
@@ -38,6 +61,7 @@ export default function SkillDraftForm({
     label: TranslationKeys,
     rows?: number,
     hint?: TranslationKeys,
+    readOnly = false,
   ) => (
     <label className="flex flex-col gap-1 text-sm">
       {localize(label)}
@@ -50,14 +74,20 @@ export default function SkillDraftForm({
         />
       ) : (
         <input
-          className={input}
+          className={readOnly ? `${input} opacity-70` : input}
           value={form[key]}
+          readOnly={readOnly}
+          aria-readonly={readOnly || undefined}
           onChange={(event) => onEdit({ [key]: event.target.value })}
         />
       )}
       {hint && <span className="text-xs text-text-secondary">{localize(hint)}</span>}
     </label>
   );
+
+  let idHint: TranslationKeys = 'com_mindstone_skill_field_id_hint';
+  if (editing) idHint = 'com_mindstone_skill_field_id_fixed';
+  else if (form.fromBuiltin) idHint = 'com_mindstone_skill_field_optional';
 
   return (
     <form
@@ -67,31 +97,31 @@ export default function SkillDraftForm({
         onSubmit(false);
       }}
     >
-      <label className="flex flex-col gap-1 text-sm">
-        {localize('com_mindstone_skill_from')}
-        <select
-          className={input}
-          value={form.fromBuiltin}
-          onChange={(event) => onEdit({ fromBuiltin: event.target.value })}
-        >
-          <option value="">{localize('com_mindstone_skill_from_scratch')}</option>
-          {builtins.map((skill) => (
-            <option key={skill.id} value={skill.id}>
-              {localize('com_mindstone_skill_from_builtin', {
-                0: visibleText(skill.label),
-              })}
-            </option>
-          ))}
-        </select>
-      </label>
-      {field(
-        'id',
-        'com_mindstone_skill_field_id',
-        undefined,
-        form.fromBuiltin
-          ? 'com_mindstone_skill_field_optional'
-          : 'com_mindstone_skill_field_id_hint',
+      {editing && (
+        <p role="note" className="rounded bg-surface-secondary p-2 text-sm">
+          {localize(editNote(editing), { 0: visibleText(editing.label) })}
+        </p>
       )}
+      {!editing && (
+        <label className="flex flex-col gap-1 text-sm">
+          {localize('com_mindstone_skill_from')}
+          <select
+            className={input}
+            value={form.fromBuiltin}
+            onChange={(event) => onEdit({ fromBuiltin: event.target.value })}
+          >
+            <option value="">{localize('com_mindstone_skill_from_scratch')}</option>
+            {builtins.map((skill) => (
+              <option key={skill.id} value={skill.id}>
+                {localize('com_mindstone_skill_from_builtin', {
+                  0: visibleText(skill.label),
+                })}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {field('id', 'com_mindstone_skill_field_id', undefined, idHint, Boolean(editing))}
       {field(
         'label',
         'com_mindstone_skill_field_label',
@@ -135,9 +165,11 @@ export default function SkillDraftForm({
       )}
       <div className="flex gap-2">
         <button type="submit" className={primary} disabled={busy}>
-          {localize('com_mindstone_skill_create_draft')}
+          {localize(
+            editing ? 'com_mindstone_skill_save_draft' : 'com_mindstone_skill_create_draft',
+          )}
         </button>
-        {draftExists && (
+        {draftExists && !editing && (
           <button
             type="button"
             className={secondary}

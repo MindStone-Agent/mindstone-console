@@ -2,6 +2,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import SkillsView, { draftBody } from '../SkillsView';
 import english from '~/locales/en/translation.json';
+import { fieldsFromSkill } from '../skillDraft';
 
 jest.mock('~/hooks', () => {
   // One function, as the real hook keeps it: a new one each render would reload the page every render.
@@ -22,7 +23,20 @@ jest.mock('librechat-data-provider', () => ({
   },
 }));
 
+// The banner has its own tests (McpView); here it stands for "the admin unlocked advanced
+// settings": its button runs the page's reload, as the real banner does after a grant.
+jest.mock('../UnlockBanner', () => ({
+  __esModule: true,
+  default: ({ onChange }: { onChange?: () => void }) => (
+    <button type="button" data-testid="ms-unlock-banner" onClick={() => void onChange?.()} />
+  ),
+}));
+
 const BASE = '/api/mindstone/admin';
+/** A row's first button, its name: it opens the skill. */
+async function rowName(testId: string) {
+  return within(await screen.findByTestId(testId)).getAllByRole('button')[0];
+}
 const SKILLS = [
   {
     id: 'weekly-report',
@@ -124,7 +138,7 @@ describe('MindStone Skill Builder page', () => {
   it('opens a draft for review with its SKILL.md; Install needs advanced settings', async () => {
     gateway(false);
     renderPage();
-    fireEvent.click(within(await screen.findByTestId('ms-skill-draft-triage')).getByRole('button'));
+    fireEvent.click(await rowName('ms-skill-draft-triage'));
     expect(await screen.findByText(/TRIAGE-SKILL-BODY/)).toBeInTheDocument();
     expect(mockGet).toHaveBeenCalledWith(`${BASE}/skills/triage?source=draft`);
     expect(screen.getByText('An empty inbox')).toBeInTheDocument();
@@ -136,7 +150,7 @@ describe('MindStone Skill Builder page', () => {
   it('installs a draft, and replaces an installed one only on a second click', async () => {
     gateway(true);
     renderPage();
-    fireEvent.click(within(await screen.findByTestId('ms-skill-draft-triage')).getByRole('button'));
+    fireEvent.click(await rowName('ms-skill-draft-triage'));
     await screen.findByText(/TRIAGE-SKILL-BODY/);
     mockPost.mockRejectedValueOnce(
       refusal(409, {
@@ -159,7 +173,7 @@ describe('MindStone Skill Builder page', () => {
   it('shows the gateway refusal when installing without advanced settings', async () => {
     gateway(true);
     renderPage();
-    fireEvent.click(within(await screen.findByTestId('ms-skill-draft-triage')).getByRole('button'));
+    fireEvent.click(await rowName('ms-skill-draft-triage'));
     await screen.findByText(/TRIAGE-SKILL-BODY/);
     mockPost.mockRejectedValueOnce(
       refusal(403, { error: 'installing a skill needs the advanced-settings permission' }),
@@ -186,7 +200,7 @@ describe('MindStone Skill Builder page', () => {
       skillMarkdown: '# Triage\n\nTRIAGE-SKILL-BODY' + ' '.repeat(50) + 'FAR-RIGHT',
     });
     renderPage();
-    fireEvent.click(within(await screen.findByTestId('ms-skill-draft-triage')).getByRole('button'));
+    fireEvent.click(await rowName('ms-skill-draft-triage'));
     const body = await screen.findByText(/TRIAGE-SKILL-BODY/);
     expect(body).toHaveClass('break-words');
     expect(body.textContent).toContain('\\u{00A0}');
@@ -197,7 +211,7 @@ describe('MindStone Skill Builder page', () => {
   it('discards a draft only after confirming', async () => {
     gateway(true);
     renderPage();
-    fireEvent.click(within(await screen.findByTestId('ms-skill-draft-triage')).getByRole('button'));
+    fireEvent.click(await rowName('ms-skill-draft-triage'));
     await screen.findByText(/TRIAGE-SKILL-BODY/);
     fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_discard' }));
     expect(mockDelete).not.toHaveBeenCalled();
@@ -654,6 +668,596 @@ describe('MindStone Skill Builder page', () => {
     });
   });
 
+  describe('row actions: View, Edit, Install and Disable (MindStone-Agent #287)', () => {
+    const INSTALLED = {
+      id: 'weekly-report',
+      label: 'Weekly report',
+      description: 'Writes the report',
+      goal: 'A report every Friday',
+      whenToUse: ['on Fridays', 'when asked for the week'],
+      outputs: ['a summary'],
+      safetyNotes: ['no names'],
+      source: 'installed',
+      skillMarkdown: '# Weekly report\n\nWEEKLY-BODY <img src=x onerror="alert(1)"> **bold**\n',
+      outline: false,
+    };
+    /**
+     * A gateway that keeps state: the list, the permission, and each skill's detail by
+     * `<id>?source=<source>`. Disable and enable change the list as the gateway would.
+     */
+    function world(options: {
+      skills?: Record<string, unknown>[];
+      advanced?: boolean;
+      details?: Record<string, Record<string, unknown>>;
+    }) {
+      const state = {
+        skills: (options.skills ?? SKILLS).map((skill) => ({ ...skill })),
+        advanced: options.advanced ?? true,
+      };
+      mockGet.mockImplementation((url: string) => {
+        if (url === `${BASE}/skills`) return Promise.resolve({ skills: state.skills });
+        if (url === `${BASE}/permissions`)
+          return Promise.resolve({ permissions: { advancedSettings: state.advanced } });
+        const key = url.slice(`${BASE}/skills/`.length);
+        const detail = options.details?.[key];
+        return detail
+          ? Promise.resolve({ skill: detail })
+          : Promise.reject(new Error(`unexpected ${url}`));
+      });
+      return state;
+    }
+    const row = (testId: string) => screen.findByTestId(testId);
+    const named = (container: HTMLElement, name: string) =>
+      within(container).getByRole('button', { name });
+    const statusText = async () => (await screen.findByRole('status')).textContent ?? '';
+
+    it('offers View, Edit, Install and Disable where each applies; built-ins are view-only', async () => {
+      world({ advanced: true });
+      renderPage();
+      const installed = await row('ms-skill-installed-weekly-report');
+      for (const name of [
+        'com_mindstone_skill_view_named Weekly report',
+        'com_mindstone_skill_edit_named Weekly report',
+        'com_mindstone_skill_disable_named Weekly report',
+        'com_mindstone_skill_uninstall_named Weekly report',
+      ]) {
+        expect(named(installed, name)).toBeEnabled();
+      }
+      expect(within(installed).queryByText('com_mindstone_skill_install')).toBeNull();
+      const draft = await row('ms-skill-draft-triage');
+      for (const name of [
+        'com_mindstone_skill_view_named Triage',
+        'com_mindstone_skill_edit_named Triage',
+        'com_mindstone_skill_install_named Triage',
+      ]) {
+        expect(named(draft, name)).toBeEnabled();
+      }
+      expect(within(draft).queryByText('com_mindstone_skill_disable')).toBeNull();
+      expect(within(draft).queryByText('com_mindstone_skill_uninstall')).toBeNull();
+      const builtin = await row('ms-skill-builtin-integration-builder');
+      expect(named(builtin, 'com_mindstone_skill_view_named Integration Builder')).toBeEnabled();
+      expect(named(builtin, 'com_mindstone_skill_start_from')).toBeEnabled();
+      for (const text of [
+        'com_mindstone_skill_edit',
+        'com_mindstone_skill_install',
+        'com_mindstone_skill_disable',
+        'com_mindstone_skill_enable',
+        'com_mindstone_skill_uninstall',
+      ]) {
+        expect(within(builtin).queryByText(text)).toBeNull();
+      }
+      // A skill that doesn't load has nothing to view, edit or install.
+      const broken = await row('ms-skill-draft-broken');
+      expect(within(broken).getAllByRole('button')).toHaveLength(1);
+    });
+
+    it('View shows every field and SKILL.md as text, never as HTML, and nothing to edit', async () => {
+      world({ details: { 'weekly-report?source=installed': INSTALLED } });
+      renderPage();
+      fireEvent.click(
+        named(
+          await row('ms-skill-installed-weekly-report'),
+          'com_mindstone_skill_view_named Weekly report',
+        ),
+      );
+      const body = await screen.findByText(/WEEKLY-BODY/);
+      expect(mockGet).toHaveBeenCalledWith(`${BASE}/skills/weekly-report?source=installed`);
+      expect(body.tagName).toBe('PRE');
+      expect(body.textContent).toContain('<img src=x onerror="alert(1)"> **bold**');
+      expect(document.querySelector('img')).toBeNull();
+      expect(document.querySelector('strong')).toBeNull();
+      for (const text of ['A report every Friday', 'on Fridays', 'a summary', 'no names']) {
+        expect(screen.getByText(text)).toBeInTheDocument();
+      }
+      expect(screen.queryByRole('textbox')).toBeNull();
+      // A built-in opens the same way, from its own source.
+      world({
+        details: {
+          'integration-builder?source=builtin': {
+            ...INSTALLED,
+            id: 'integration-builder',
+            label: 'Integration Builder',
+            source: 'builtin',
+            skillMarkdown: 'BUILTIN-BODY',
+          },
+        },
+      });
+      fireEvent.click(
+        named(
+          await row('ms-skill-builtin-integration-builder'),
+          'com_mindstone_skill_view_named Integration Builder',
+        ),
+      );
+      expect(await screen.findByText('BUILTIN-BODY')).toBeInTheDocument();
+      expect(mockGet).toHaveBeenCalledWith(`${BASE}/skills/integration-builder?source=builtin`);
+    });
+
+    it('Edit of a draft fills every field, keeps the id, and saves the draft with force', async () => {
+      world({
+        details: {
+          'triage?source=draft': {
+            ...DRAFT,
+            outputs: ['a tidy inbox'],
+            skillMarkdown: '# Triage\n\nOWN-INSTRUCTIONS\n',
+            outline: false,
+          },
+        },
+      });
+      renderPage();
+      fireEvent.click(
+        named(await row('ms-skill-draft-triage'), 'com_mindstone_skill_edit_named Triage'),
+      );
+      const field = (key: string) =>
+        screen.getByLabelText(new RegExp(`^com_mindstone_skill_field_${key}`)) as
+          | HTMLInputElement
+          | HTMLTextAreaElement;
+      await waitFor(() => expect(field('label').value).toBe('Triage'));
+      expect(screen.getByText('com_mindstone_skill_edit_heading Triage')).toBeInTheDocument();
+      expect(screen.getByRole('note')).toHaveTextContent('com_mindstone_skill_edit_draft_note');
+      expect(field('id').value).toBe('triage');
+      expect(field('id')).toHaveAttribute('readonly');
+      expect(field('description').value).toBe('Sorts the inbox');
+      expect(field('goal').value).toBe('An empty inbox');
+      expect(field('when').value).toBe('when mail piles up');
+      expect(field('outputs').value).toBe('a tidy inbox');
+      expect(field('safety').value).toBe('never delete mail');
+      expect(field('instructions').value).toBe('# Triage\n\nOWN-INSTRUCTIONS\n');
+      // A built-in source can't be picked while editing.
+      expect(screen.queryByLabelText(/^com_mindstone_skill_from$/)).toBeNull();
+      fireEvent.change(field('goal'), { target: { value: 'Inbox zero' } });
+      mockPost.mockResolvedValueOnce({ ok: true, skill: { id: 'triage', source: 'draft' } });
+      fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_save_draft' }));
+      await waitFor(() =>
+        expect(mockPost).toHaveBeenCalledWith(`${BASE}/skills/drafts`, {
+          id: 'triage',
+          label: 'Triage',
+          description: 'Sorts the inbox',
+          goal: 'Inbox zero',
+          whenToUse: ['when mail piles up'],
+          outputs: ['a tidy inbox'],
+          safetyNotes: ['never delete mail'],
+          instructions: '# Triage\n\nOWN-INSTRUCTIONS\n',
+          force: true,
+        }),
+      );
+      expect(await statusText()).toContain('com_mindstone_skill_draft_saved triage');
+      expect(mockPost).toHaveBeenCalledTimes(1);
+    });
+
+    it('Edit leaves out instructions that were only the outline, so the draft gets a new one', async () => {
+      world({
+        details: {
+          'triage?source=draft': { ...DRAFT, skillMarkdown: '# Triage\n', outline: true },
+        },
+      });
+      renderPage();
+      fireEvent.click(
+        named(await row('ms-skill-draft-triage'), 'com_mindstone_skill_edit_named Triage'),
+      );
+      const instructions = (await screen.findByLabelText(
+        /^com_mindstone_skill_field_instructions/,
+      )) as HTMLTextAreaElement;
+      expect(instructions.value).toBe('');
+      mockPost.mockResolvedValueOnce({ ok: true, skill: { id: 'triage', source: 'draft' } });
+      fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_save_draft' }));
+      await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+      expect(mockPost.mock.calls[0][1]).not.toHaveProperty('instructions');
+      expect(mockPost.mock.calls[0][1]).toMatchObject({ id: 'triage', force: true });
+    });
+
+    it('Edit of an installed skill saves a draft of the same id, and says the active one stays live', async () => {
+      world({
+        details: {
+          'weekly-report?source=installed': INSTALLED,
+          // What the page opens after saving: the new draft.
+          'weekly-report?source=draft': { ...INSTALLED, source: 'draft' },
+        },
+      });
+      renderPage();
+      fireEvent.click(
+        named(
+          await row('ms-skill-installed-weekly-report'),
+          'com_mindstone_skill_edit_named Weekly report',
+        ),
+      );
+      expect(await screen.findByRole('note')).toHaveTextContent(
+        'com_mindstone_skill_edit_installed_note Weekly report',
+      );
+      mockPost.mockResolvedValueOnce({ ok: true, skill: { id: 'weekly-report', source: 'draft' } });
+      fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_save_draft' }));
+      await waitFor(() =>
+        expect(mockPost).toHaveBeenCalledWith(`${BASE}/skills/drafts`, {
+          id: 'weekly-report',
+          label: 'Weekly report',
+          description: 'Writes the report',
+          goal: 'A report every Friday',
+          whenToUse: ['on Fridays', 'when asked for the week'],
+          outputs: ['a summary'],
+          safetyNotes: ['no names'],
+          instructions: INSTALLED.skillMarkdown,
+          force: true,
+        }),
+      );
+      expect(await statusText()).toContain('com_mindstone_skill_draft_saved_active weekly-report');
+      // Saving never installs.
+      expect(mockPost).toHaveBeenCalledTimes(1);
+    });
+
+    it('shows which version is live, and edits a pending draft rather than overwrite it', async () => {
+      world({
+        skills: [
+          { id: 'weekly-report', label: 'Weekly report', source: 'installed', inPrompt: true },
+          { id: 'weekly-report', label: 'Weekly report', source: 'draft' },
+        ],
+        details: {
+          'weekly-report?source=draft': { ...INSTALLED, source: 'draft', goal: 'PENDING-GOAL' },
+        },
+      });
+      renderPage();
+      const installed = await row('ms-skill-installed-weekly-report');
+      expect(installed).toHaveTextContent(
+        'com_mindstone_skill_state_active · com_mindstone_skill_state_draft_pending',
+      );
+      expect(await row('ms-skill-draft-weekly-report')).toHaveTextContent(
+        'com_mindstone_skill_state_draft_replaces',
+      );
+      fireEvent.click(named(installed, 'com_mindstone_skill_edit_named Weekly report'));
+      await waitFor(() =>
+        expect(
+          (screen.getByLabelText(/^com_mindstone_skill_field_goal/) as HTMLTextAreaElement).value,
+        ).toBe('PENDING-GOAL'),
+      );
+      expect(mockGet).toHaveBeenCalledWith(`${BASE}/skills/weekly-report?source=draft`);
+      expect(mockGet).not.toHaveBeenCalledWith(`${BASE}/skills/weekly-report?source=installed`);
+      expect(await statusText()).toContain('com_mindstone_skill_edit_pending_draft Weekly report');
+      expect(screen.getByRole('note')).toHaveTextContent('com_mindstone_skill_edit_installed_note');
+    });
+
+    it('Install from a draft row: a 403, then installed after advanced settings are unlocked', async () => {
+      const state = world({
+        details: { 'triage?source=installed': { ...DRAFT, source: 'installed' } },
+      });
+      renderPage();
+      const draft = await row('ms-skill-draft-triage');
+      mockPost.mockImplementationOnce(() => {
+        // Advanced settings ran out on the gateway since the page read them.
+        state.advanced = false;
+        return Promise.reject(
+          refusal(403, { error: 'installing a skill needs the advanced-settings permission' }),
+        );
+      });
+      fireEvent.click(named(draft, 'com_mindstone_skill_install_named Triage'));
+      expect(await statusText()).toContain('advanced-settings permission');
+      expect(mockPost).toHaveBeenLastCalledWith(`${BASE}/skills/triage/install`, {});
+      // The page read the permission again, and says installing needs it.
+      await waitFor(() =>
+        expect(named(draft, 'com_mindstone_skill_install_named Triage')).toBeDisabled(),
+      );
+      expect(screen.getByText('com_mindstone_skill_need_advanced')).toBeInTheDocument();
+      // The admin unlocks advanced settings with the banner, and the page reads them again.
+      state.advanced = true;
+      fireEvent.click(screen.getByTestId('ms-unlock-banner'));
+      await waitFor(() =>
+        expect(named(draft, 'com_mindstone_skill_install_named Triage')).toBeEnabled(),
+      );
+      mockPost.mockResolvedValueOnce({ ok: true, skill: { id: 'triage', source: 'installed' } });
+      fireEvent.click(named(draft, 'com_mindstone_skill_install_named Triage'));
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent(
+          'com_mindstone_skill_installed triage',
+        ),
+      );
+      expect(mockPost).toHaveBeenCalledTimes(2);
+      expect(mockPost).toHaveBeenLastCalledWith(`${BASE}/skills/triage/install`, {});
+    });
+
+    it('asks before an install replaces an installed skill, then sends force', async () => {
+      world({
+        skills: [
+          { id: 'weekly-report', label: 'Weekly report', source: 'installed', inPrompt: true },
+          { id: 'weekly-report', label: 'Weekly report', source: 'draft' },
+        ],
+        details: { 'weekly-report?source=installed': INSTALLED },
+      });
+      renderPage();
+      const draft = await row('ms-skill-draft-weekly-report');
+      fireEvent.click(named(draft, 'com_mindstone_skill_install_named Weekly report'));
+      const question = within(draft).getByRole('group');
+      expect(question).toHaveTextContent(
+        'com_mindstone_skill_confirm_install_replace Weekly report',
+      );
+      expect(mockPost).not.toHaveBeenCalled();
+      // Cancel sends nothing.
+      fireEvent.click(within(question).getByRole('button', { name: 'com_mindstone_skill_cancel' }));
+      expect(within(draft).queryByRole('group')).toBeNull();
+      expect(mockPost).not.toHaveBeenCalled();
+      fireEvent.click(named(draft, 'com_mindstone_skill_install_named Weekly report'));
+      mockPost.mockResolvedValueOnce({
+        ok: true,
+        skill: { id: 'weekly-report', source: 'installed' },
+      });
+      fireEvent.click(
+        within(within(draft).getByRole('group')).getByRole('button', {
+          name: 'com_mindstone_skill_install_replace_confirm Weekly report',
+        }),
+      );
+      await waitFor(() =>
+        expect(mockPost).toHaveBeenCalledWith(`${BASE}/skills/weekly-report/install`, {
+          force: true,
+        }),
+      );
+      expect(mockPost).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      [
+        'a draft that does not load (422)',
+        refusal(422, { error: 'Cannot install triage: SKILL.md missing', code: 'invalid_skill' }),
+        'com_mindstone_skill_install_invalid triage Cannot install triage: SKILL.md missing',
+      ],
+      [
+        'a draft that is gone (404)',
+        refusal(404, { error: 'Cannot install triage: no draft', code: 'not_found' }),
+        'com_mindstone_skill_install_no_draft triage',
+      ],
+    ])('says in plain words why %s was not installed', async (_name, failure, text) => {
+      world({});
+      renderPage();
+      mockPost.mockRejectedValueOnce(failure);
+      fireEvent.click(
+        named(await row('ms-skill-draft-triage'), 'com_mindstone_skill_install_named Triage'),
+      );
+      expect(await statusText()).toContain(text);
+      expect(screen.getByRole('status')).toHaveClass('text-red-600');
+    });
+
+    it('a 409 from an install it did not expect turns into the replace question', async () => {
+      world({});
+      renderPage();
+      const draft = await row('ms-skill-draft-triage');
+      mockPost.mockRejectedValueOnce(
+        refusal(409, { error: 'skill "triage" is already installed', code: 'skill_exists' }),
+      );
+      fireEvent.click(named(draft, 'com_mindstone_skill_install_named Triage'));
+      expect(await statusText()).toContain('already installed');
+      expect(within(draft).getByRole('group')).toHaveTextContent(
+        'com_mindstone_skill_confirm_install_replace Triage',
+      );
+    });
+
+    it('Disable needs no advanced settings, the row then says Disabled, and Enable needs them', async () => {
+      const state = world({ advanced: false });
+      mockPost.mockImplementation((url: string) => {
+        const match = /\/skills\/([^/]+)\/(disable|enable)$/.exec(url);
+        if (match) {
+          state.skills = state.skills.map((skill) =>
+            skill.id === match[1] && skill.source === 'installed'
+              ? { ...skill, disabled: match[2] === 'disable', inPrompt: match[2] === 'enable' }
+              : skill,
+          );
+          return Promise.resolve({ ok: true, id: match[1], disabled: match[2] === 'disable' });
+        }
+        return Promise.reject(new Error(`unexpected ${url}`));
+      });
+      renderPage();
+      const installed = await row('ms-skill-installed-weekly-report');
+      expect(installed).toHaveTextContent('com_mindstone_skill_state_active');
+      fireEvent.click(named(installed, 'com_mindstone_skill_disable_named Weekly report'));
+      await waitFor(() =>
+        expect(mockPost).toHaveBeenCalledWith(`${BASE}/skills/weekly-report/disable`),
+      );
+      expect(await statusText()).toContain('com_mindstone_skill_disabled Weekly report');
+      await waitFor(() =>
+        expect(installed).toHaveTextContent('com_mindstone_skill_state_disabled'),
+      );
+      expect(installed).not.toHaveTextContent('com_mindstone_skill_state_active');
+      // Still installed and still removable; enabling waits for advanced settings.
+      expect(named(installed, 'com_mindstone_skill_uninstall_named Weekly report')).toBeEnabled();
+      const enable = named(installed, 'com_mindstone_skill_enable_named Weekly report');
+      expect(enable).toBeDisabled();
+      state.advanced = true;
+      fireEvent.click(screen.getByTestId('ms-unlock-banner'));
+      await waitFor(() =>
+        expect(named(installed, 'com_mindstone_skill_enable_named Weekly report')).toBeEnabled(),
+      );
+      fireEvent.click(named(installed, 'com_mindstone_skill_enable_named Weekly report'));
+      await waitFor(() =>
+        expect(mockPost).toHaveBeenCalledWith(`${BASE}/skills/weekly-report/enable`),
+      );
+      expect(await statusText()).toContain('com_mindstone_skill_enabled Weekly report');
+      await waitFor(() => expect(installed).toHaveTextContent('com_mindstone_skill_state_active'));
+      expect(mockPost).toHaveBeenCalledTimes(2);
+    });
+
+    it("shows the gateway's refusal of an enable, and reads the permission again", async () => {
+      world({
+        skills: [
+          {
+            id: 'weekly-report',
+            label: 'Weekly report',
+            source: 'installed',
+            inPrompt: false,
+            disabled: true,
+          },
+        ],
+      });
+      mockPost.mockRejectedValueOnce(
+        refusal(403, {
+          error: 'enabling a skill needs the advanced-settings permission',
+          code: 'advanced',
+        }),
+      );
+      renderPage();
+      const installed = await row('ms-skill-installed-weekly-report');
+      const reads = () =>
+        mockGet.mock.calls.filter(([url]) => url === `${BASE}/permissions`).length;
+      const before = reads();
+      fireEvent.click(named(installed, 'com_mindstone_skill_enable_named Weekly report'));
+      expect(await statusText()).toContain('advanced-settings permission');
+      await waitFor(() => expect(reads()).toBe(before + 1));
+    });
+
+    describe('when the installed skill is disabled, nothing says it is live', () => {
+      const DISABLED = {
+        id: 'weekly-report',
+        label: 'Weekly report',
+        source: 'installed',
+        inPrompt: false,
+        disabled: true,
+      };
+      const PENDING = { id: 'weekly-report', label: 'Weekly report', source: 'draft' };
+
+      it('labels the rows: Disabled with a draft pending, and a draft that keeps it disabled', async () => {
+        world({ skills: [DISABLED, PENDING] });
+        renderPage();
+        const installed = await row('ms-skill-installed-weekly-report');
+        expect(installed).toHaveTextContent(
+          'com_mindstone_skill_state_disabled · com_mindstone_skill_state_draft_pending',
+        );
+        expect(installed).not.toHaveTextContent('com_mindstone_skill_state_active');
+        const draft = await row('ms-skill-draft-weekly-report');
+        expect(draft).toHaveTextContent('com_mindstone_skill_state_draft_replaces_disabled');
+        expect(draft).not.toHaveTextContent(/com_mindstone_skill_state_draft_replaces(?!_)/);
+      });
+
+      it.each([
+        ['with no draft pending', [DISABLED], 'installed'],
+        ['editing the pending draft', [DISABLED, PENDING], 'draft'],
+      ])(
+        'Edit says the installed skill is disabled and stays so (%s)',
+        async (_n, skills, from) => {
+          world({
+            skills,
+            details: {
+              [`weekly-report?source=${from}`]: { ...INSTALLED, source: from },
+              'weekly-report?source=draft': { ...INSTALLED, source: 'draft' },
+            },
+          });
+          renderPage();
+          fireEvent.click(
+            named(
+              await row('ms-skill-installed-weekly-report'),
+              'com_mindstone_skill_edit_named Weekly report',
+            ),
+          );
+          const note = await screen.findByRole('note');
+          expect(note).toHaveTextContent(
+            'com_mindstone_skill_edit_installed_disabled_note Weekly report',
+          );
+          expect(note).not.toHaveTextContent(/com_mindstone_skill_edit_installed_note/);
+          mockPost.mockResolvedValueOnce({
+            ok: true,
+            skill: { id: 'weekly-report', source: 'draft' },
+          });
+          fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_save_draft' }));
+          await waitFor(() =>
+            expect(screen.getByRole('status')).toHaveTextContent(
+              'com_mindstone_skill_draft_saved_disabled weekly-report',
+            ),
+          );
+          expect(screen.getByRole('status')).not.toHaveTextContent('draft_saved_active');
+          expect(mockPost.mock.calls[0][1]).toMatchObject({ id: 'weekly-report', force: true });
+        },
+      );
+
+      it('Install asks in words that keep it disabled, and says it stays disabled', async () => {
+        world({
+          skills: [DISABLED, PENDING],
+          details: { 'weekly-report?source=installed': { ...INSTALLED, disabled: true } },
+        });
+        renderPage();
+        const draft = await row('ms-skill-draft-weekly-report');
+        fireEvent.click(named(draft, 'com_mindstone_skill_install_named Weekly report'));
+        const question = within(draft).getByRole('group');
+        expect(question).toHaveTextContent(
+          'com_mindstone_skill_confirm_install_replace_disabled Weekly report',
+        );
+        expect(question).not.toHaveTextContent(/com_mindstone_skill_confirm_install_replace(?!_)/);
+        mockPost.mockResolvedValueOnce({
+          ok: true,
+          skill: { id: 'weekly-report', source: 'installed' },
+        });
+        fireEvent.click(
+          within(question).getByRole('button', {
+            name: 'com_mindstone_skill_install_replace_confirm Weekly report',
+          }),
+        );
+        await waitFor(() =>
+          expect(screen.getByRole('status')).toHaveTextContent(
+            'com_mindstone_skill_installed_disabled weekly-report',
+          ),
+        );
+        expect(mockPost).toHaveBeenCalledWith(`${BASE}/skills/weekly-report/install`, {
+          force: true,
+        });
+      });
+
+      it('an install over an enabled skill still says it is active', async () => {
+        world({
+          skills: [{ ...DISABLED, disabled: undefined, inPrompt: true }, PENDING],
+          details: { 'weekly-report?source=installed': INSTALLED },
+        });
+        renderPage();
+        const draft = await row('ms-skill-draft-weekly-report');
+        fireEvent.click(named(draft, 'com_mindstone_skill_install_named Weekly report'));
+        mockPost.mockResolvedValueOnce({
+          ok: true,
+          skill: { id: 'weekly-report', source: 'installed' },
+        });
+        fireEvent.click(
+          within(within(draft).getByRole('group')).getByRole('button', {
+            name: 'com_mindstone_skill_install_replace_confirm Weekly report',
+          }),
+        );
+        await waitFor(() =>
+          expect(screen.getByRole('status')).toHaveTextContent(
+            /com_mindstone_skill_installed weekly-report$/,
+          ),
+        );
+      });
+    });
+
+    it('says when the gateway cannot read its list of disabled skills', async () => {
+      mockGet.mockImplementation((url: string) => {
+        if (url === `${BASE}/skills`)
+          return Promise.resolve({
+            skills: SKILLS.map((skill) =>
+              skill.source === 'installed' ? { ...skill, disabled: true, inPrompt: false } : skill,
+            ),
+            disabledListError: 'disabled.json is a link',
+          });
+        return Promise.resolve({ permissions: { advancedSettings: true } });
+      });
+      renderPage();
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'com_mindstone_skill_disabled_list_error disabled.json is a link',
+      );
+      expect(await row('ms-skill-installed-weekly-report')).toHaveTextContent(
+        'com_mindstone_skill_state_disabled',
+      );
+    });
+  });
+
   it('drafts a skill from scratch, then opens the draft for review', async () => {
     gateway(true);
     renderPage();
@@ -784,5 +1388,37 @@ describe('draftBody', () => {
         false,
       ),
     ).toEqual({ fromBuiltin: 'integration-builder' });
+  });
+});
+
+describe('fieldsFromSkill (MindStone-Agent #287)', () => {
+  const skill = {
+    id: 'triage',
+    label: 'Triage',
+    description: 'Sorts the inbox',
+    goal: 'An empty inbox',
+    whenToUse: ['a', 'b'],
+    outputs: [],
+    safetyNotes: ['c'],
+    skillMarkdown: '# Own\n',
+  };
+
+  it('round-trips every field through the form and back into the draft body', () => {
+    expect(draftBody(fieldsFromSkill(skill), true)).toEqual({
+      id: 'triage',
+      label: 'Triage',
+      description: 'Sorts the inbox',
+      goal: 'An empty inbox',
+      whenToUse: ['a', 'b'],
+      safetyNotes: ['c'],
+      instructions: '# Own\n',
+      force: true,
+    });
+  });
+
+  it('keeps SKILL.md as the instructions unless the gateway says it is only the outline', () => {
+    expect(fieldsFromSkill({ ...skill, outline: true }).instructions).toBe('');
+    expect(fieldsFromSkill({ ...skill, outline: false }).instructions).toBe('# Own\n');
+    expect(fieldsFromSkill(skill).instructions).toBe('# Own\n');
   });
 });
