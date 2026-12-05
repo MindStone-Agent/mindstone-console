@@ -63,6 +63,12 @@ describe('MindStone settings page: Overview, then Advanced', () => {
     const access = await screen.findByTestId('ms-advanced-state');
     expect(details.contains(access)).toBe(false);
     expect(section('ms-advanced')).not.toBeNull();
+    // Document order: the Advanced heading, the access card, then the disclosure.
+    const advanced = screen.getByRole('heading', { name: 'com_mindstone_advanced_area' });
+    expect(
+      advanced.compareDocumentPosition(access) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(access.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('puts the system details, the raw configuration and the secrets behind the disclosure, closed by default', async () => {
