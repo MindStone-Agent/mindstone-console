@@ -88,6 +88,31 @@ describe('MindStone Memory page (#53)', () => {
     );
   });
 
+  it('says memory was skipped, and offers to set it up from this page', async () => {
+    respond(
+      {
+        onboarded: true,
+        steps: {
+          access: done,
+          provider: done,
+          model: done,
+          persona: done,
+          memory: { done: true, detail: 'memory skipped', skipped: true },
+        },
+        system: {},
+      },
+      { memory: { vectorStore: 'sqlite-vec', skipped: true } },
+    );
+    renderPage();
+    expect(await screen.findByTestId('ms-mem-skipped')).toHaveTextContent(
+      'com_mindstone_ys_memory_skipped',
+    );
+    expect(screen.queryByTestId('ms-mem-embedding')).toBeNull();
+    const change = screen.getByTestId('ms-mem-change');
+    expect(change).toHaveTextContent('com_mindstone_ys_set_up_memory');
+    expect(change.getAttribute('href')).toBe('/mindstone/onboarding?change=memory&from=memory');
+  });
+
   it('tells a non-admin the page is for admins', async () => {
     mockGet.mockRejectedValue({ response: { status: 403, data: {} } });
     renderPage();

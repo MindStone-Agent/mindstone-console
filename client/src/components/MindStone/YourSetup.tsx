@@ -3,7 +3,8 @@
  * makes, as it is saved now, with a link that changes just that one
  * (onboarding ?change=<step>&from=settings: the same controls and requests as
  * setup). Values come from the config Settings already reads; they are shown
- * as text, with any non-printing character visible.
+ * as text, with any non-printing character visible. A skipped memory step
+ * says so, with a link to set memory up.
  */
 import { Link } from 'react-router-dom';
 import type { ChangeableStep, StatusSteps } from './steps';
@@ -21,6 +22,8 @@ export type SetupChoice = {
   change?: ChangeableStep;
   /** Another page that manages it. */
   manage?: { to: string; label: TranslationKeys };
+  /** Memory only: setup's memory step was skipped (recall by words only). */
+  skipped?: boolean;
 };
 
 type Config = Record<string, unknown>;
@@ -39,18 +42,21 @@ const text = (value: unknown) =>
 export function setupChoices(
   config: Config | null,
   steps: StatusSteps | undefined,
-  words: { on: string; off: string; recall: string; none: string; host: string },
+  words: { on: string; off: string; recall: string; none: string; host: string; skipped: string },
 ): SetupChoice[] {
   const routing = section(config, 'routing');
   const onboarding = section(config, 'onboarding');
   const memory = section(config, 'memory');
   const channels = section(config, 'channels');
   const profile = (onboarding.profile ?? {}) as Record<string, unknown>;
+  // The gateway says when the memory step was skipped: it counts only while no embedder is configured.
+  const memorySkipped = steps?.memory?.done === true && steps.memory.skipped === true;
   // Set in the config, or on the gateway host (MINDSTONE_EMBEDDING_PROVIDER) when the memory step is done.
   const embedding =
     text(memory.embeddingProvider) ?? (steps?.memory?.done ? words.host : undefined);
   // The gateway treats an unset autoRecall as on.
   const recall = `${words.recall} ${memory.autoRecall === false ? words.off : words.on}`;
+  const memoryValue = embedding ? `${embedding}; ${recall}` : undefined;
   // As the gateway runs them: a connector section is on unless it says enabled: false.
   const connectors = Object.entries(channels)
     .filter(
@@ -81,8 +87,9 @@ export function setupChoices(
     {
       key: 'memory',
       label: 'com_mindstone_ys_memory',
-      value: embedding ? `${embedding}; ${recall}` : undefined,
+      value: memorySkipped ? words.skipped : memoryValue,
       change: changeableStep('memory', steps),
+      ...(memorySkipped ? { skipped: true } : {}),
     },
     {
       key: 'connectors',
@@ -107,6 +114,7 @@ export default function YourSetup({
     recall: localize('com_mindstone_ys_recall'),
     none: localize('com_mindstone_ys_none'),
     host: localize('com_mindstone_ys_host'),
+    skipped: localize('com_mindstone_ys_memory_skipped'),
   });
   return (
     <section
@@ -122,21 +130,30 @@ export default function YourSetup({
           <div key={choice.key} className="contents" data-testid={`ms-setup-${choice.key}`}>
             <dt className="font-medium">{localize(choice.label)}</dt>
             <dd className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              {choice.value !== undefined ? (
+              {choice.skipped && (
+                <span data-testid={`ms-setup-${choice.key}-skipped`}>{choice.value}</span>
+              )}
+              {!choice.skipped && choice.value !== undefined && (
                 <span className="break-all font-mono">{visibleText(choice.value)}</span>
-              ) : (
-                choice.key !== 'provider' && (
-                  <span className="text-text-secondary">
-                    {localize('com_mindstone_ys_not_set')}
-                  </span>
-                )
+              )}
+              {!choice.skipped && choice.value === undefined && choice.key !== 'provider' && (
+                <span className="text-text-secondary">{localize('com_mindstone_ys_not_set')}</span>
               )}
               {choice.manage && (
                 <Link to={choice.manage.to} className="underline">
                   {localize(choice.manage.label)}
                 </Link>
               )}
-              {choice.change && (
+              {choice.change && choice.skipped && (
+                <Link
+                  to={`/mindstone/onboarding?change=${choice.change}&from=settings`}
+                  className="underline"
+                  data-testid={`ms-setup-${choice.key}-set-up`}
+                >
+                  {localize('com_mindstone_ys_set_up_memory')}
+                </Link>
+              )}
+              {choice.change && !choice.skipped && (
                 <Link
                   to={`/mindstone/onboarding?change=${choice.change}&from=settings`}
                   className="underline"
