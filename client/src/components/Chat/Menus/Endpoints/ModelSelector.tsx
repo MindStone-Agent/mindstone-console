@@ -11,6 +11,7 @@ import {
 import { ModelSelectorProvider, useModelSelectorContext } from './ModelSelectorContext';
 import { useShortcutAriaKey, useShortcutHint } from '~/hooks/useKeyboardShortcuts';
 import { ModelSelectorChatProvider } from './ModelSelectorChatContext';
+import { SelectedModelLabel } from './components/SelectedModelLabel';
 import { getSelectedIcon, getDisplayValue } from './utils';
 import { CustomMenu as Menu } from './CustomMenu';
 import DialogManager from './DialogManager';
@@ -64,6 +65,7 @@ function ModelSelectorContent() {
       }),
     [localize, agentsMap, modelSpecs, selectedValues, mappedEndpoints],
   );
+  const endpoints = useMemo(() => mappedEndpoints ?? [], [mappedEndpoints]);
 
   const trigger = (
     <TooltipAnchor
@@ -81,7 +83,11 @@ function ModelSelectorContent() {
               {selectedIcon}
             </div>
           )}
-          <span className="truncate text-left">{selectedDisplayValue}</span>
+          <SelectedModelLabel
+            displayValue={selectedDisplayValue}
+            endpoints={endpoints}
+            selectedValues={selectedValues}
+          />
         </button>
       }
     />

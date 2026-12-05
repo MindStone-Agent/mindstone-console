@@ -22,6 +22,8 @@ import type { Endpoint } from '~/common';
 import useMindStoneModelNames, {
   MINDSTONE_ENDPOINT,
   withMindStoneMenuModels,
+  mindStoneMenuDescriptions,
+  useMindStoneModelDescriptions,
 } from './useMindStoneModelNames';
 import { resolveProviderIcon } from './useProviderIcon';
 import { useGetEndpointsQuery } from '~/data-provider';
@@ -73,9 +75,9 @@ export const useEndpoints = ({
   startupConfig: TStartupConfig | undefined;
 }) => {
   const modelsQuery = useGetModelsQuery();
-  const mindStoneModelNames = useMindStoneModelNames(
-    (modelsQuery.data?.[MINDSTONE_ENDPOINT]?.length ?? 0) > 0,
-  );
+  const hasMindStoneModels = (modelsQuery.data?.[MINDSTONE_ENDPOINT]?.length ?? 0) > 0;
+  const mindStoneModelNames = useMindStoneModelNames(hasMindStoneModels);
+  const mindStoneModelDescriptions = useMindStoneModelDescriptions(hasMindStoneModels);
   const { data: endpoints = [] } = useGetEndpointsQuery({ select: mapEndpoints });
   const interfaceConfig = startupConfig?.interface ?? defaultInterface;
   const includedEndpoints = useMemo(
@@ -217,6 +219,10 @@ export const useEndpoints = ({
         if (isMindStone && mindStoneModelNames) {
           result.modelNames = mindStoneModelNames;
         }
+        const descriptions = mindStoneMenuDescriptions(ep, mindStoneModelDescriptions);
+        if (descriptions) {
+          result.modelDescriptions = descriptions;
+        }
       }
 
       acc.push(result);
@@ -230,6 +236,7 @@ export const useEndpoints = ({
     filteredEndpoints,
     modelsQuery.data,
     mindStoneModelNames,
+    mindStoneModelDescriptions,
   ]);
 
   return {

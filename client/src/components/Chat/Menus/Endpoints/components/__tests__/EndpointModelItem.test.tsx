@@ -92,4 +92,62 @@ describe('EndpointModelItem', () => {
     const menuItem = screen.getByRole('menuitem');
     expect(menuItem).not.toHaveAttribute('aria-selected');
   });
+
+  describe('a model description (MindStone agents)', () => {
+    const mindstone: Endpoint = {
+      value: 'MindStone',
+      label: 'MindStone',
+      hasModels: true,
+      icon: null,
+      models: [{ name: 'mindstone/default' }, { name: 'mindstone/analyst' }],
+      modelNames: { 'mindstone/default': 'Juniper', 'mindstone/analyst': 'Threat Analyst' },
+      modelDescriptions: { 'mindstone/default': 'Answers questions about the plant.' },
+    };
+    beforeEach(() => {
+      mockSelectedValues = { endpoint: 'openai', model: 'gpt-x', modelSpec: '' };
+    });
+
+    it('shows the description under the name of a MindStone agent that has one', () => {
+      renderItem({ modelId: 'mindstone/default', endpoint: mindstone });
+      expect(screen.getByText('Juniper')).toBeInTheDocument();
+      const description = screen.getByTestId('model-description');
+      expect(description).toHaveTextContent('Answers questions about the plant.');
+      // One line, cut by CSS; the text itself is whole and is not hidden from a screen reader.
+      expect(description).toHaveClass('truncate');
+      expect(description).not.toHaveAttribute('aria-hidden');
+      expect(screen.getByRole('menuitem')).toHaveTextContent(
+        'JuniperAnswers questions about the plant.',
+      );
+    });
+
+    it('shows nothing extra for an agent without one', () => {
+      renderItem({ modelId: 'mindstone/analyst', endpoint: mindstone });
+      expect(screen.getByText('Threat Analyst')).toBeInTheDocument();
+      expect(screen.queryByTestId('model-description')).toBeNull();
+      expect(screen.getByRole('menuitem').textContent).toBe('Threat Analyst');
+    });
+
+    it("shows nothing for another endpoint's model", () => {
+      renderItem();
+      expect(screen.queryByTestId('model-description')).toBeNull();
+      expect(screen.getByRole('menuitem').textContent).toBe('claude-opus-4-6');
+    });
+
+    it('shows markup characters as the text they are', () => {
+      const text = '<img src=x onerror="alert(1)"> <b>bold</b> & more';
+      const { container } = renderItem({
+        modelId: 'mindstone/default',
+        endpoint: { ...mindstone, modelDescriptions: { 'mindstone/default': text } },
+      });
+      expect(screen.getByTestId('model-description').textContent).toBe(text);
+      expect(container.querySelector('img')).toBeNull();
+      expect(container.querySelector('b')).toBeNull();
+    });
+
+    it('keeps a one-line row to one line and still gives the description to a screen reader', () => {
+      renderItem({ modelId: 'mindstone/default', endpoint: mindstone, singleLine: true });
+      expect(screen.queryByTestId('model-description')).toBeNull();
+      expect(screen.getByRole('menuitem')).toHaveTextContent('Answers questions about the plant.');
+    });
+  });
 });

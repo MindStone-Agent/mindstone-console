@@ -4,8 +4,17 @@
  * agent's name instead. Any signed-in user may read the names (everyone picks
  * a model), so this reads only the agents' ids and names from the gateway's
  * admin status, with the Console's own credentials, and returns nothing else.
- * Names are kept for a minute; a gateway that can't be read gives no names
+ * Names are kept for ten seconds; a gateway that can't be read gives no names
  * (the menu then shows the ids), never an error.
+ *
+ * An agent may also carry a one-line description, shown under its name in the
+ * menu. It is returned beside the names, for the agents that have one, from
+ * the same read and the same cache. The gateway checks it when it is set: one
+ * line of plain text, at most 160 characters. It is checked again here, by the
+ * same rule the Settings card applies before it saves, and a description that
+ * fails is left out whole, never repaired and shown: the menu then shows the
+ * agent's name alone. Names keep their own handling (hidden characters taken
+ * out, cut to 80).
  */
 const express = require('express');
 const { logger } = require('@librechat/data-schemas');
@@ -13,13 +22,24 @@ const { requireJwtAuth } = require('~/server/middleware');
 
 const router = express.Router();
 
-const CACHE_MS = 60_000;
+/** How long names are kept: an agent renamed on the gateway shows under its new name within this, plus the browser's own wait. */
+const CACHE_MS = 10_000;
 /** A failed read is remembered too, so a down gateway isn't asked on every request. */
 const FAILURE_CACHE_MS = 30_000;
 const NAME_MAX = 80;
-let cached = { at: 0, names: null, ttl: CACHE_MS };
+/** The gateway's limit for an agent's description. */
+const DESCRIPTION_MAX = 160;
+const NOTHING = { names: {}, descriptions: {} };
+let cached = { at: 0, value: null, ttl: CACHE_MS };
 /** One gateway read at a time, shared by the requests that arrive while it runs. */
 let pending = null;
+
+/**
+ * What a description may not hold, as on the gateway and in the Settings card: control,
+ * format and surrogate characters, line and paragraph separators, blank fillers, and a
+ * run of five or more combining marks.
+ */
+const NOT_PLAIN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u034F\u115F\u1160\u3164\uFFA0\u2800]|\p{M}{5,}/u;
 
 /** Control, bidi and zero-width characters out: a name can't disguise itself in the menu. */
 // eslint-disable-next-line no-control-regex -- stripping control characters is the point
@@ -31,8 +51,8 @@ function gatewayBase() {
   return url.replace(/\/+$/, '').replace(/\/v1$/, '');
 }
 
-/** The title setup gives an agent before its identity has a name of its own. */
-const PLACEHOLDER_TITLE = /^mindstone agent identity pending$/i;
+/** The titles setup gives an agent before its identity has a name of its own: "MindStone Agent" on a fresh install, "MindStone Agent Identity Pending" before that. */
+const PLACEHOLDER_TITLE = /^mindstone agent(?: identity pending)?$/i;
 
 /** An agent without a name of its own reads as MindStone, not as its id or setup's placeholder. */
 function fallbackName(id) {
@@ -70,11 +90,33 @@ function namesFromStatus(body) {
   return names;
 }
 
+/**
+ * { "mindstone/<agentId>": description } for the agents that have one that passes the rule:
+ * text, one line, nothing hidden, within the gateway's limit once trimmed. One that fails is
+ * dropped, not stripped or cut. An agent the names skip is skipped here.
+ */
+function descriptionsFromStatus(body) {
+  const agents = body?.system?.agents;
+  const descriptions = {};
+  if (!Array.isArray(agents)) return descriptions;
+  for (const agent of agents) {
+    const id = agent?.agentId;
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_.-]+$/.test(id)) continue;
+    // Checked as it came, before trimming: a line break at either end fails too.
+    if (typeof agent.description !== 'string' || NOT_PLAIN.test(agent.description)) continue;
+    const text = agent.description.trim();
+    // Counted in characters, as the gateway counts them: an emoji is one.
+    if (!text || [...text].length > DESCRIPTION_MAX) continue;
+    descriptions[`mindstone/${id}`] = text;
+  }
+  return descriptions;
+}
+
 async function readNames() {
   const base = gatewayBase();
   const token = process.env.MINDSTONE_GATEWAY_TOKEN;
   const adminToken = process.env.MINDSTONE_ADMIN_TOKEN;
-  if (!base || !token || !adminToken) return {};
+  if (!base || !token || !adminToken) return NOTHING;
   const response = await fetch(`${base}/admin/status`, {
     headers: {
       authorization: `Bearer ${token}`,
@@ -86,25 +128,26 @@ async function readNames() {
     signal: AbortSignal.timeout(5_000),
   });
   if (!response.ok) throw new Error(`gateway status ${response.status}`);
-  return namesFromStatus(await response.json());
+  const body = await response.json();
+  return { names: namesFromStatus(body), descriptions: descriptionsFromStatus(body) };
 }
 
-/** The names, from the cache or one shared gateway read; never throws. */
+/** The names and descriptions, from the cache or one shared gateway read; never throws. */
 function currentNames() {
-  if (cached.names && Date.now() - cached.at < cached.ttl) return Promise.resolve(cached.names);
+  if (cached.value && Date.now() - cached.at < cached.ttl) return Promise.resolve(cached.value);
   if (!pending) {
     pending = readNames()
-      .then((names) => {
-        cached = { at: Date.now(), names, ttl: CACHE_MS };
-        return names;
+      .then((value) => {
+        cached = { at: Date.now(), value, ttl: CACHE_MS };
+        return value;
       })
       .catch((error) => {
         logger.warn(
           '[mindstone] could not read agent names for the model menu:',
           error?.message ?? error,
         );
-        cached = { at: Date.now(), names: {}, ttl: FAILURE_CACHE_MS };
-        return {};
+        cached = { at: Date.now(), value: NOTHING, ttl: FAILURE_CACHE_MS };
+        return NOTHING;
       })
       .finally(() => {
         pending = null;
@@ -115,12 +158,14 @@ function currentNames() {
 
 router.get('/', requireJwtAuth, async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
-  return res.json({ names: await currentNames() });
+  const { names, descriptions } = await currentNames();
+  return res.json({ names, descriptions });
 });
 
 router.namesFromStatus = namesFromStatus;
+router.descriptionsFromStatus = descriptionsFromStatus;
 router.resetCache = () => {
-  cached = { at: 0, names: null, ttl: CACHE_MS };
+  cached = { at: 0, value: null, ttl: CACHE_MS };
   pending = null;
 };
 

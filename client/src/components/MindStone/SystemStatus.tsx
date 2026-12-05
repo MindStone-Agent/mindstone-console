@@ -29,6 +29,8 @@ export type SystemStatusData = {
   agents?: Array<{
     agentId: string;
     name?: string;
+    /** One line shown under the agent's name in the model menu; absent when not set. */
+    description?: string;
     identityExists?: boolean;
     userExists?: boolean;
     error?: string;
