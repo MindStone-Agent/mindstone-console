@@ -3145,7 +3145,12 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
               }),
               {
                 cancel: () => titleAbortController.abort(),
-                text: owedTitle?.text ?? (text || getAttachmentTitleText(req.body.files)),
+                // An edit of the first message titles from its new text, also when its title is owed on.
+                text:
+                  (owedTitle && parentMessageId === Constants.NO_PARENT
+                    ? text || getAttachmentTitleText(req.body.files)
+                    : '') ||
+                  (owedTitle?.text ?? (text || getAttachmentTitleText(req.body.files))),
               },
             );
           }
