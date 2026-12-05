@@ -122,7 +122,8 @@ afterEach(() => {
 const BRAND_ENV = {
   REACT_APP_THEME_ACCENT_PRIMARY: '1 2 3',
   BRAND_LOGO_URL: 'https://cdn.example/logo.svg',
-  BRAND_FAVICON_URL: '/assets/brand.ico',
+  /** A file the server serves (client/public/assets is served at "/"). */
+  BRAND_FAVICON_URL: '/favicon-32x32.png',
 };
 
 async function getConfigWithBrandEnv(user) {
@@ -140,7 +141,7 @@ async function getConfigWithBrandEnv(user) {
 const EXPECTED_BRAND = {
   brandTheme: { 'rgb-accent-primary': '1 2 3' },
   logoUrl: 'https://cdn.example/logo.svg',
-  faviconUrl: '/assets/brand.ico',
+  faviconUrl: '/favicon-32x32.png',
 };
 
 describe('GET /api/config', () => {
@@ -282,6 +283,20 @@ describe('GET /api/config', () => {
 
     it('serves the runtime brand before sign-in, so the sign-in page is branded', async () => {
       expect(await getConfigWithBrandEnv(null)).toMatchObject(EXPECTED_BRAND);
+    });
+
+    it('leaves out a brand image path the server has no file for, so nothing 404s', async () => {
+      mockGetAppConfig.mockResolvedValue(baseAppConfig);
+      process.env.BRAND_LOGO_URL = '/assets/not-shipped/logo.svg';
+      process.env.BRAND_FAVICON_URL = '/assets/not-shipped/favicon.png';
+      try {
+        const response = await request(createApp(null)).get('/api/config');
+        expect(response.body).not.toHaveProperty('logoUrl');
+        expect(response.body).not.toHaveProperty('faviconUrl');
+      } finally {
+        delete process.env.BRAND_LOGO_URL;
+        delete process.env.BRAND_FAVICON_URL;
+      }
     });
 
     it('should include shared env var fields', async () => {
@@ -552,6 +567,18 @@ describe('GET /api/config', () => {
       expect(mockHasConfigCapability).not.toHaveBeenCalled();
     });
 
+    it('hides the Langfuse connection when interface.langfuseConnection is false', async () => {
+      mockGetAppConfig.mockResolvedValue({
+        ...baseAppConfig,
+        interfaceConfig: { ...baseAppConfig.interfaceConfig, langfuseConnection: false },
+      });
+      mockHasCapability.mockResolvedValue(true);
+      mockHasConfigCapability.mockResolvedValue(true);
+      const response = await request(createApp(mockUser)).get('/api/config');
+      expect(response.body.langfuseConnectionAccess).toBe(false);
+      expect(mockHasConfigCapability).not.toHaveBeenCalled();
+    });
+
     it('advertises Langfuse connection access from capabilities rather than the user role', async () => {
       mockGetAppConfig.mockResolvedValue(baseAppConfig);
       process.env.TENANT_ISOLATION_STRICT = 'true';
@@ -624,6 +651,17 @@ describe('GET /api/config', () => {
 
       expect(response.body.langfuseConnectionAccess).toBe(false);
       expect(mockHasCapability).not.toHaveBeenCalled();
+    });
+
+    it('hides the help link unless HELP_AND_FAQ_URL is set', async () => {
+      delete process.env.HELP_AND_FAQ_URL;
+      mockGetAppConfig.mockResolvedValue(baseAppConfig);
+      const unset = await request(createApp(mockUser)).get('/api/config');
+      expect(unset.body.helpAndFaqURL).toBe('/');
+
+      process.env.HELP_AND_FAQ_URL = 'https://help.example.test';
+      const set = await request(createApp(mockUser)).get('/api/config');
+      expect(set.body.helpAndFaqURL).toBe('https://help.example.test');
     });
 
     it('should include post-login informational fields', async () => {

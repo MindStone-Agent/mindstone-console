@@ -214,15 +214,16 @@ describe('MindStone approvals: a persona proposal (MindStone-Agent #105)', () =>
           boundaries: ['No\u200Bthing hidden.'],
         },
       }),
-      'persona proposal from console: Wr\\u{202E}en (wren)',
+      'Wr\\u{202E}en (wren)',
     );
     const fields = within(section).getByTestId('ms-appr-persona');
     expect(fields.textContent).toContain('Wr\\u{202E}en');
     expect(fields.textContent).toContain('No\\u{200B}thing hidden.');
     // Newlines and tabs are text, not hidden characters.
     expect(fields.textContent).toContain('Line one\n\tindented');
+    // The row and heading drop the gateway's "persona proposal from <channel>: " opening.
     expect(within(section).getByRole('heading', { level: 2 })).toHaveTextContent(
-      'persona proposal from console: Wr\\u{202E}en (wren)',
+      /^Wr\\u\{202E\}en \(wren\)$/,
     );
     mockPost.mockResolvedValue({ ok: true, result: { kind: 'persona_create', personaId: 'wren' } });
     fireEvent.click(within(section).getByRole('button', { name: 'com_mindstone_appr_approve' }));

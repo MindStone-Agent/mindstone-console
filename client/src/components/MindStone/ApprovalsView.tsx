@@ -17,22 +17,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
+import type { ApprovalKind, ApprovalStatus } from './approvalLabels';
 import type { TranslationKeys } from '~/hooks';
+import {
+  KIND_LABELS,
+  STATUS_CLASSES,
+  STATUS_LABELS,
+  sourceLabel,
+  plainSummary,
+} from './approvalLabels';
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
 import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
+import { cn } from '~/utils';
 
 type Summary = {
   id: string;
-  status: 'pending' | 'approved' | 'rejected';
-  kind:
-    | 'connector_send'
-    | 'connector_mutation'
-    | 'memory_write'
-    | 'persona_create'
-    | 'skill_install'
-    | 'workflow_create'
-    | 'persona_kb_create';
+  status: ApprovalStatus;
+  kind: ApprovalKind;
   connectorId: string;
   summary: string;
   createdAt?: string;
@@ -134,7 +136,32 @@ function payloadText(detail: Detail): string {
 /** A persona's or a skill's summary carries text the agent wrote, so it is shown the same way. */
 /** Every kind's summary with non-printing characters shown: a memory path or mutation text is the agent's too (#125 review). */
 function summaryText(action: Summary): string {
-  return visibleText(action.summary);
+  return visibleText(plainSummary(action.summary, action.connectorId));
+}
+
+/** The card's kind and source in words, and its status as a pill (punch list #5). */
+function CardLabels({ action }: { action: Summary }) {
+  const localize = useLocalize();
+  const source = sourceLabel(action.connectorId, action.kind);
+  const kind = KIND_LABELS[action.kind];
+  return (
+    <span className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+      <span
+        className={cn(
+          'rounded-full border px-2 py-0.5 font-medium',
+          STATUS_CLASSES[action.status] ?? STATUS_CLASSES.pending,
+        )}
+        data-testid="ms-appr-status"
+      >
+        {STATUS_LABELS[action.status] ? localize(STATUS_LABELS[action.status]) : action.status}
+      </span>
+      <span className="font-medium text-text-primary">
+        {kind ? localize(kind) : visibleText(action.kind)}
+      </span>
+      <span aria-hidden="true">·</span>
+      <span>{'key' in source ? localize(source.key) : visibleText(source.raw)}</span>
+    </span>
+  );
 }
 
 /** More than two blank lines in a row are shown as a marker, so text can't hide below them. */
@@ -711,19 +738,15 @@ export default function MindStoneApprovalsView() {
                 <li key={action.id}>
                   <button
                     type="button"
-                    className="w-full rounded px-2 py-1 text-left hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
+                    className="w-full rounded px-2 py-2 text-left hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
                     aria-current={detail?.id === action.id}
                     // One decision at a time: while it is in flight the list
                     // is locked, so its answer always lands on its own card.
                     disabled={busy}
                     onClick={() => void open(action.id)}
                   >
-                    <span className="font-mono text-xs">{action.id.slice(0, 8)}</span>{' '}
-                    <span className="text-xs text-text-secondary">
-                      [{action.status}] {action.kind} · {action.connectorId}
-                    </span>
-                    <br />
-                    <span className="text-sm">{summaryText(action)}</span>
+                    <CardLabels action={action} />
+                    <span className="mt-0.5 block text-sm">{summaryText(action)}</span>
                   </button>
                 </li>
               ))}
@@ -736,11 +759,14 @@ export default function MindStoneApprovalsView() {
             <h2 id="ms-appr-detail" className="mb-1 text-lg font-medium">
               {summaryText(detail)}
             </h2>
-            <p className="mb-2 text-xs text-text-secondary">
-              {detail.kind} · {detail.connectorId} · {detail.status}
-              {detail.createdAt ? ` · ${detail.createdAt}` : ''}
-              {detail.decidedBy ? ` · ${detail.decidedBy}` : ''}
-            </p>
+            <div className="mb-2 flex flex-col gap-1">
+              <CardLabels action={detail} />
+              <p className="text-xs text-text-secondary" data-testid="ms-appr-detail-meta">
+                {localize('com_mindstone_appr_card_id', { 0: detail.id })}
+                {detail.createdAt ? ` · ${detail.createdAt}` : ''}
+                {detail.decidedBy ? ` · ${detail.decidedBy}` : ''}
+              </p>
+            </div>
             {detail.memory && (
               <p className="mb-1 text-sm">
                 {localize('com_mindstone_appr_memory_path', { 0: visibleText(detail.memory.path) })}

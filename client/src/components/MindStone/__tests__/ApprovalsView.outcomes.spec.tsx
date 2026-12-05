@@ -243,6 +243,8 @@ describe('MindStone approvals: outcomes, hints and list reads (MindStone-Agent #
       slow.resolve(undefined);
     });
     const listText = screen.getByRole('region', { name: /com_mindstone_appr_list/ }).textContent;
-    expect(listText).toContain('[approved] skill_install');
+    expect(listText).toContain(
+      'com_mindstone_appr_status_approvedcom_mindstone_appr_kind_skill_install',
+    );
   });
 });

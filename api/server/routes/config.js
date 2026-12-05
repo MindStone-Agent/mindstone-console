@@ -14,6 +14,7 @@ const {
   getEndpointsDropParamsMap,
   resolveCodeEnvironmentDecisionVersion,
   resolveCodeEnvironmentMoveVersion,
+  createBrandAssetFilter,
 } = require('@librechat/api');
 const { EModelEndpoint, defaultSocialLogins } = require('librechat-data-provider');
 const { logger, getTenantId, SystemCapabilities } = require('@librechat/data-schemas');
@@ -22,8 +23,14 @@ const { getLdapConfig } = require('~/server/services/Config/ldap');
 const { getRumConfig } = require('~/server/services/Config/rum');
 const { getAppConfig } = require('~/server/services/Config/app');
 const { getBrandConfig } = require('~/server/services/Config/brand');
+const paths = require('~/config/paths');
 
 const router = express.Router();
+/** A brand image path is sent only when one of the roots served at "/" has the file. */
+const withServedBrandAssets = createBrandAssetFilter({
+  roots: [paths.dist, paths.fonts, paths.assets],
+  warn: (message) => logger.warn(message),
+});
 const emailLoginEnabled =
   process.env.ALLOW_EMAIL_LOGIN === undefined || isEnabled(process.env.ALLOW_EMAIL_LOGIN);
 const passwordResetEnabled = isEnabled(process.env.ALLOW_PASSWORD_RESET);
@@ -103,7 +110,7 @@ function buildPreLoginPayload() {
   };
 
   // Runtime brand colors, logo and favicon: pre-login, so the sign-in page is branded too
-  Object.assign(payload, getBrandConfig());
+  Object.assign(payload, withServedBrandAssets(getBrandConfig()));
 
   const minPasswordLength = parseInt(process.env.MIN_PASSWORD_LENGTH, 10);
   if (minPasswordLength && !isNaN(minPasswordLength)) {
@@ -148,7 +155,8 @@ function buildPostLoginPayload() {
       isBirthday() ||
       isEnabled(process.env.SHOW_BIRTHDAY_ICON) ||
       process.env.SHOW_BIRTHDAY_ICON === '',
-    helpAndFaqURL: process.env.HELP_AND_FAQ_URL || 'https://librechat.ai',
+    /** MindStone: no help link unless one is configured ("/" hides the menu item). */
+    helpAndFaqURL: process.env.HELP_AND_FAQ_URL || '/',
     sharedLinksEnabled,
     publicSharedLinksEnabled,
     openidReuseTokens,
@@ -265,7 +273,8 @@ router.get('/', async function (req, res) {
     const balanceConfig = getBalanceConfig(appConfig);
     const cloudFront = buildCloudFrontStartupConfig();
     const langfuseFanoutEnabled = isLangfuseFanoutEnabled();
-    const langfuseConnectionAvailable = isLangfuseConnectionAvailable();
+    const langfuseConnectionAvailable =
+      isLangfuseConnectionAvailable() && appConfig?.interfaceConfig?.langfuseConnection !== false;
     let langfuseConnectionAccess = false;
 
     if (langfuseConnectionAvailable) {

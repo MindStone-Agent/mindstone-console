@@ -4,6 +4,7 @@
  */
 import { ThemeProvider } from '@librechat/client';
 import { render, act } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import RuntimeBrand from '../RuntimeBrand';
 
 let mockStartupConfig: Record<string, unknown> | undefined;
@@ -13,9 +14,11 @@ const accent = () => document.documentElement.style.getPropertyValue('--accent-p
 
 function mount() {
   return render(
-    <ThemeProvider>
-      <RuntimeBrand />
-    </ThemeProvider>,
+    <QueryClientProvider client={new QueryClient()}>
+      <ThemeProvider>
+        <RuntimeBrand />
+      </ThemeProvider>
+    </QueryClientProvider>,
   );
 }
 

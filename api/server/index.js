@@ -44,6 +44,7 @@ const {
   loadToolApprovalHooks,
   maybeInjectQueryDevtoolsBootstrap,
   injectConfiguredFooterBootstrap,
+  injectAppTitle,
   preAuthTenantMiddleware,
   requestContextMiddleware,
   registerShutdownTask,
@@ -294,6 +295,8 @@ const startServer = async () => {
     customFooter: process.env.CUSTOM_FOOTER,
     interfaceConfig: appConfig?.interfaceConfig,
   });
+
+  indexHTML = injectAppTitle(indexHTML, process.env.APP_TITLE);
 
   const cspPolicy = createCspPolicy();
   const shellCache = shellCacheHeaders(cspPolicy != null);

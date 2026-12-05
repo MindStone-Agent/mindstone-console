@@ -126,13 +126,16 @@ function TokenUsageIndicator({
     canResolveLangfuseSession,
   );
 
-  /** Hide until the branch has data — keeps a fresh, message-less chat clean and
-   *  lets the indicator animate into view once the first tokens land. */
-  if (view.usedTokens <= 0) {
+  const hasMax = view.maxTokens != null && view.maxTokens > 0;
+
+  /** Hide until the ring has something to draw — keeps a fresh chat clean and
+   *  lets the indicator animate into view once usage shows. An empty ring (no
+   *  known context size, or under 1% of it) reads as a stuck spinner (MindStone
+   *  punch list #22), so it waits too, unless a compaction is running. */
+  const ringIsEmpty = !hasMax || view.percent < 1;
+  if (view.usedTokens <= 0 || (ringIsEmpty && !compaction.isCompacting)) {
     return null;
   }
-
-  const hasMax = view.maxTokens != null && view.maxTokens > 0;
   const usageAriaLabel = hasMax
     ? localize('com_ui_context_usage_label', {
         0: formatTokens(view.usedTokens),

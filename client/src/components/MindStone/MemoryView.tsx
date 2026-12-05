@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
 import type { SystemStatusData } from './SystemStatus';
+import type { TranslationKeys } from '~/hooks';
 import type { StatusSteps } from './steps';
 import { MemoryStatus } from './SystemStatus';
 import { visibleText } from './visibleText';
@@ -18,6 +19,19 @@ type Status = { onboarded: boolean; steps: StatusSteps; system?: SystemStatusDat
 
 const BASE = '/api/mindstone/admin';
 const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
+
+type Sqlite = NonNullable<NonNullable<SystemStatusData['memory']>['sqlite']>;
+
+/**
+ * The memory store in one plain sentence (punch list #10). The index's own
+ * numbers (search backend, chunks, duplicates) stay under Details.
+ */
+function storeSummary(sqlite: Sqlite | undefined): { key: TranslationKeys; count?: number } {
+  if (!sqlite) return { key: 'com_mindstone_mem_store_unknown' };
+  if (sqlite.error) return { key: 'com_mindstone_mem_store_problem' };
+  if (sqlite.present === false) return { key: 'com_mindstone_mem_store_empty' };
+  return { key: 'com_mindstone_mem_store_working', count: sqlite.sources ?? 0 };
+}
 
 export default function MindStoneMemoryView() {
   const localize = useLocalize();
@@ -59,6 +73,8 @@ export default function MindStoneMemoryView() {
         host: localize('com_mindstone_ys_host'),
       }).find((choice) => choice.key === 'memory')
     : undefined;
+
+  const store = storeSummary(status?.system?.memory?.sqlite);
 
   return (
     <div className="h-full overflow-y-auto">
@@ -108,8 +124,24 @@ export default function MindStoneMemoryView() {
               </p>
             </section>
 
-            <section className={card} data-testid="ms-mem-status">
-              <MemoryStatus memory={status.system?.memory} />
+            <section className={card} aria-labelledby="ms-mem-store" data-testid="ms-mem-status">
+              <h2 id="ms-mem-store" className="mb-1 text-lg font-medium">
+                {localize('com_mindstone_mem_store')}
+              </h2>
+              <p className="text-sm" data-testid="ms-mem-store-summary">
+                {localize(store.key, { 0: String(store.count ?? 0) })}
+              </p>
+              {/* A problem opens the details, so it is never hidden behind a click. */}
+              <details
+                className="mt-2 text-sm"
+                open={Boolean(status.system?.memory?.sqlite?.error)}
+                data-testid="ms-mem-details"
+              >
+                <summary className="cursor-pointer select-none text-text-secondary">
+                  {localize('com_mindstone_mem_details')}
+                </summary>
+                <MemoryStatus memory={status.system?.memory} />
+              </details>
             </section>
           </>
         )}

@@ -673,6 +673,8 @@ export const registry: SettingEntry[] = [
     tab: DATA,
     section: 'apiKeys',
     labelKey: 'com_ui_settings_label_revoke_keys',
+    /** Only where an endpoint takes keys from the user; otherwise there is nothing to revoke. */
+    show: (ctx) => ctx.hasUserProvidedEndpoints,
     Component: RevokeKeys,
   },
   // Langfuse

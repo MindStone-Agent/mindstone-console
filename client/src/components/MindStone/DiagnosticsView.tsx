@@ -23,6 +23,8 @@ type Logs = { available: boolean; path: string; lines: string[]; note?: string }
 
 const BASE = '/api/mindstone/admin';
 const LINE_COUNTS = [50, 80, 200, 500];
+/** A command, not prose: shown as code, the same in every language. */
+const DOCKER_LOG_COMMAND = 'docker compose logs gateway';
 const SEVERITY_MARK = { pass: '✓', warn: '!', fail: '✗', info: 'i' } as const;
 const SEVERITY_CLASS = {
   pass: 'text-green-600',
@@ -44,6 +46,8 @@ export default function MindStoneDiagnosticsView() {
   const [logs, setLogs] = useState<Logs | null>(null);
   const [lineCount, setLineCount] = useState(80);
   const [logsError, setLogsError] = useState<string | null>(null);
+  /** Who runs the gateway, read only when there is no managed log, to say where the log is. */
+  const [supervisor, setSupervisor] = useState<string | null | undefined>(undefined);
 
   const runDoctor = async () => {
     setDoctorBusy(true);
@@ -70,6 +74,17 @@ export default function MindStoneDiagnosticsView() {
   useEffect(() => {
     void loadLogs();
   }, [loadLogs]);
+
+  const noManagedLog = logs !== null && !logs.available;
+  useEffect(() => {
+    if (!noManagedLog || supervisor !== undefined) {
+      return;
+    }
+    request
+      .get<{ supervisor?: string | null }>(`${BASE}/status`)
+      .then((status) => setSupervisor(status.supervisor ?? null))
+      .catch(() => setSupervisor(null));
+  }, [noManagedLog, supervisor]);
 
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
   const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50';
@@ -164,8 +179,19 @@ export default function MindStoneDiagnosticsView() {
               {logsError}
             </p>
           )}
-          {logs && !logs.available && (
-            <p className="text-sm text-text-secondary">{logs.note ?? logs.path}</p>
+          {logs && !logs.available && supervisor !== undefined && (
+            <p className="text-sm text-text-secondary" data-testid="ms-diag-no-log">
+              {supervisor === 'docker' ? (
+                <>
+                  {localize('com_mindstone_diag_logs_docker')}{' '}
+                  <code className="rounded bg-surface-secondary px-1 font-mono text-xs">
+                    {DOCKER_LOG_COMMAND}
+                  </code>
+                </>
+              ) : (
+                localize('com_mindstone_diag_logs_none')
+              )}
+            </p>
           )}
           {logs?.available && (
             <>
