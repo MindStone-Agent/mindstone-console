@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import KbDocuments, { BATCH_MAX, POLL_MAX, POLL_MS } from '../KbDocuments';
+import KbDocuments, { BATCH_MAX, POLL_MAX, POLL_MS, POLL_STALE_MS } from '../KbDocuments';
 import PrivateKnowledgebases from '../PrivateKnowledgebases';
 import english from '~/locales/en/translation.json';
 
@@ -418,6 +418,40 @@ describe('knowledge-base documents (#279)', () => {
     expect(screen.queryByTestId(`ms-kbdocs-doc-${UPLOADED.id}`)).not.toBeInTheDocument();
   });
 
+  it('leaves the focus where the user put it when a removal ends, unless it is in here or nowhere', async () => {
+    const removal = async (during: (elsewhere: HTMLElement) => void) => {
+      mockGet.mockResolvedValue(answer({ documents: [UPLOADED] }));
+      let finish: (value: unknown) => void = () => undefined;
+      mockDelete.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+      const view = render(
+        <div>
+          <input data-testid="elsewhere" />
+          <KbDocuments base={BASE} name="notes" />
+        </div>,
+      );
+      fireEvent.click(await screen.findByTestId(`ms-kbdocs-remove-${UPLOADED.id}`));
+      fireEvent.click(screen.getByTestId(`ms-kbdocs-confirm-${UPLOADED.id}`));
+      // While the gateway works on the removal.
+      during(screen.getByTestId('elsewhere'));
+      mockGet.mockResolvedValue(answer());
+      await act(async () => finish({ ok: true, index: { state: 'ready', entryCount: 0 } }));
+      await act(async () => {});
+      expect(screen.queryByTestId(`ms-kbdocs-doc-${UPLOADED.id}`)).not.toBeInTheDocument();
+      return view;
+    };
+    // The user went on to a field outside the component: it keeps the focus.
+    const outside = await removal((elsewhere) => elsewhere.focus());
+    expect(document.activeElement).toBe(screen.getByTestId('elsewhere'));
+    outside.unmount();
+    // The focus is on nothing: it goes to Add documents.
+    const nowhere = await removal(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(document.activeElement).toBe(screen.getByTestId('ms-kbdocs-add'));
+    nowhere.unmount();
+    // The focus is still inside the component, on the answer just given: it goes to Add documents.
+    await removal(() => screen.getByTestId(`ms-kbdocs-confirm-${UPLOADED.id}`).focus());
+    expect(document.activeElement).toBe(screen.getByTestId('ms-kbdocs-add'));
+  });
+
   it("shows the gateway's words when a removal is refused, and keeps the document", async () => {
     await mount(answer({ documents: [UPLOADED] }));
     mockDelete.mockRejectedValue(refusal(409, 'This file was not uploaded here.', 'not_uploaded'));
@@ -554,6 +588,54 @@ describe('knowledge-base documents (#279)', () => {
       expect(mockGet).toHaveBeenCalledTimes(3);
     });
 
+    it('polls again after an upload is answered, although an earlier poll never was', async () => {
+      await mountIndexing();
+      // The first poll is never answered, and the next tick waits for it.
+      mockGet.mockImplementationOnce(() => new Promise(() => undefined));
+      await tick(2);
+      expect(mockGet).toHaveBeenCalledTimes(2);
+      // An upload is answered, and the read at the end of the batch still says indexing.
+      mockGet.mockResolvedValueOnce(answer({ index: { state: 'indexing', entryCount: 0 } }));
+      mockPost.mockResolvedValue(added('a.md'));
+      pick([file('a.md')]);
+      for (let turn = 0; turn < 40 && mockGet.mock.calls.length < 3; turn += 1) {
+        await act(async () => {
+          jest.advanceTimersByTime(10);
+        });
+      }
+      expect(mockGet).toHaveBeenCalledTimes(3);
+      await act(async () => {});
+      expect(screen.getByTestId('ms-kbdocs-index')).toHaveTextContent(
+        'com_mindstone_kbdoc_indexing',
+      );
+      // From here every read is answered: ready.
+      mockGet.mockResolvedValue(
+        answer({ documents: [added('a.md').document], index: { state: 'ready', entryCount: 4 } }),
+      );
+      await tick(3);
+      expect(screen.getByTestId('ms-kbdocs-index')).toHaveTextContent(
+        'com_mindstone_kbdoc_ready:4',
+      );
+    });
+
+    it('stops waiting for a poll that has not answered in half a minute', async () => {
+      await mountIndexing();
+      mockGet.mockImplementationOnce(() => new Promise(() => undefined));
+      mockGet.mockResolvedValue(answer({ index: { state: 'ready', entryCount: 7 } }));
+      // Asked at 3 s and never answered: until 30 s have passed since, no other poll goes out.
+      const held = POLL_STALE_MS / POLL_MS;
+      await tick(held);
+      expect(mockGet).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('ms-kbdocs-index')).toHaveTextContent(
+        'com_mindstone_kbdoc_indexing',
+      );
+      await tick();
+      expect(mockGet).toHaveBeenCalledTimes(3);
+      expect(screen.getByTestId('ms-kbdocs-index')).toHaveTextContent(
+        'com_mindstone_kbdoc_ready:7',
+      );
+    });
+
     it('drops a read that was asked before an upload answered, and reads again after', async () => {
       jest.useFakeTimers();
       const onChanged = jest.fn();
@@ -682,6 +764,26 @@ describe('knowledge-base documents (#279)', () => {
       'dot.: com_mindstone_kbdoc_refused_type:.md',
     );
     expect(mockPost).toHaveBeenCalledTimes(1);
+  });
+
+  it('says above the upload zone that files are indexed by themselves, in an editor only', async () => {
+    const inEditor = await mount(answer(), { hideWithoutDocuments: true });
+    const line = screen.getByTestId('ms-kbdocs-auto-indexed');
+    expect(line).toHaveTextContent('com_mindstone_kbdoc_auto_indexed');
+    expect(
+      line.compareDocumentPosition(screen.getByTestId('ms-kbdocs-zone')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    inEditor.unmount();
+    // No upload zone, no promise of one: a gateway that lists documents but states no limits.
+    const noZone = await mount(answer({ limits: undefined }));
+    expect(screen.queryByTestId('ms-kbdocs-zone')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-kbdocs-auto-indexed')).not.toBeInTheDocument();
+    noZone.unmount();
+    // The Documents page says it in its own words.
+    await mount(answer(), { ownPage: true });
+    expect(screen.getByTestId('ms-kbdocs-zone')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-kbdocs-auto-indexed')).not.toBeInTheDocument();
   });
 
   it('an older gateway, with no documents or limits: no upload zone, and nothing at all when asked to hide', async () => {
@@ -929,6 +1031,126 @@ describe("a persona's knowledge bases with documents (#279)", () => {
     expect(sourcesReads()).toBe(3);
   });
 
+  /**
+   * The journey's private knowledge base step (e2e/mindstone-journey/journey.spec.ts): created, a
+   * pasted text added, ingested. Each text it looks for inside the knowledge base's element.
+   */
+  it.each([
+    ['a gateway that lists documents', true],
+    ['an older gateway', false],
+  ])(
+    'keeps "not ingested yet" and "ingested" on a knowledge base whose only source is pasted text, on %s',
+    async (_name, lists) => {
+      const row = (over: Answer) => ({ id: 'jkb', name: 'jkb', ...over });
+      let list: Answer[] = [];
+      let sources: Answer = lists
+        ? answer({ exists: true, index: { state: 'ready', entryCount: 0 } })
+        : { sources: { text: [], urls: [] } };
+      mockGet.mockImplementation((url: string) => {
+        if (url === `${ADMIN}/personas/atlas/knowledgebases`)
+          return Promise.resolve({ knowledgebases: list });
+        if (url === `${ADMIN}/personas/atlas/knowledgebases/jkb/sources`)
+          return Promise.resolve(sources);
+        return Promise.reject(new Error(`unexpected GET ${url}`));
+      });
+      mockPost.mockImplementation((url: string) => {
+        if (url === `${ADMIN}/personas/atlas/knowledgebases`) {
+          list = [row({ indexed: false, entryCount: 0, sourceCount: 0 })];
+          return Promise.resolve({ ok: true });
+        }
+        if (url.endsWith('/sources')) {
+          list = [row({ indexed: false, entryCount: 0, sourceCount: 1 })];
+          sources = lists
+            ? {
+                ...sources,
+                sources: { text: ['harbour'], urls: [] },
+                // A pasted text, as the gateway lists it: not an uploaded file.
+                documents: [{ id: 'harbour.md', title: 'harbour.md', uploaded: false }],
+              }
+            : { sources: { text: ['harbour'], urls: [] } };
+          return Promise.resolve({ ok: true });
+        }
+        list = [row({ indexed: true, entryCount: 2, sourceCount: 1 })];
+        if (lists) {
+          sources = { ...sources, index: { state: 'ready', entryCount: 2 } };
+        }
+        return Promise.resolve({ ok: true, knowledgebase: { id: 'jkb', entryCount: 2 } });
+      });
+      const settle = async () => {
+        await act(async () => {});
+        await act(async () => {});
+      };
+      render(<PrivateKnowledgebases personaId="atlas" advanced={false} />);
+      await settle();
+      fireEvent.change(screen.getByTestId('ms-pkb-new-id'), { target: { value: 'jkb' } });
+      fireEvent.click(screen.getByTestId('ms-pkb-create'));
+      const kb = await screen.findByTestId('ms-pkb-jkb');
+      await settle();
+      // Created, and open: not ingested, and nothing to ingest.
+      expect(kb).toHaveTextContent('com_mindstone_pkb_not_indexed');
+      const ingest = screen.getByTestId('ms-pkb-jkb-ingest');
+      expect(ingest).toBeDisabled();
+      fireEvent.change(screen.getByTestId('ms-pkb-jkb-text-name'), {
+        target: { value: 'harbour' },
+      });
+      fireEvent.change(screen.getByTestId('ms-pkb-jkb-text'), { target: { value: 'A fact.' } });
+      fireEvent.click(screen.getByTestId('ms-pkb-jkb-add-text'));
+      expect(await screen.findByText('com_mindstone_pkb_source_added')).toBeInTheDocument();
+      await settle();
+      // The source is listed, once, and still waits for an ingest.
+      expect(kb.textContent?.split('harbour.md')).toHaveLength(2);
+      expect(kb).toHaveTextContent('com_mindstone_pkb_not_indexed');
+      expect(ingest).toBeEnabled();
+      fireEvent.click(ingest);
+      expect(await screen.findByText('com_mindstone_pkb_ingested:2')).toBeInTheDocument();
+      await settle();
+      // The editor's own line says it is ingested, in the knowledge base's element.
+      expect(kb).toHaveTextContent('com_mindstone_pkb_indexed:2');
+      expect(kb).not.toHaveTextContent('com_mindstone_pkb_not_indexed');
+      expect(kb.textContent?.split('harbour.md')).toHaveLength(2);
+    },
+  );
+
+  it('on an older gateway, says so when a later read of the sources fails, until one succeeds', async () => {
+    let fail = false;
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${ADMIN}/personas/atlas/knowledgebases`)
+        return Promise.resolve({ knowledgebases: [KB] });
+      if (url !== `${ADMIN}/personas/atlas/knowledgebases/notes/sources`)
+        return Promise.reject(new Error(`unexpected GET ${url}`));
+      return fail
+        ? Promise.reject(refusal(502, 'The gateway is not answering.', 'gateway_unreachable'))
+        : Promise.resolve({ sources: { text: ['one'], urls: [] } });
+    });
+    mockPost.mockResolvedValue({ ok: true });
+    await open();
+    expect(await screen.findByText('one.md')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    const addText = async (name: string) => {
+      fireEvent.change(screen.getByTestId('ms-pkb-notes-text-name'), { target: { value: name } });
+      fireEvent.change(screen.getByTestId('ms-pkb-notes-text'), { target: { value: 'x' } });
+      fireEvent.click(screen.getByTestId('ms-pkb-notes-add-text'));
+      await waitFor(() => expect(screen.getByTestId('ms-pkb-notes-text-name')).toHaveValue(''));
+      await act(async () => {});
+      await act(async () => {});
+    };
+    // The text is added, and the read that would list it fails.
+    fail = true;
+    await addText('two');
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent('The gateway is not answering.');
+    expect(alerts[0]).toHaveAttribute('data-testid', 'ms-kbdocs-alert');
+    expect(alerts[0]).toHaveClass('text-sm', 'text-red-600');
+    // Still an older gateway: nothing else of the component is shown.
+    expect(screen.queryByTestId('ms-kbdocs')).not.toBeInTheDocument();
+    // The next read is answered, and the alert goes.
+    fail = false;
+    await addText('three');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-kbdocs')).not.toBeInTheDocument();
+  });
+
   it('does not say "not ingested yet" beside the index state of an open knowledge base that holds a document', async () => {
     const NOT_INGESTED = { ...KB, indexed: false, entryCount: 0 };
     const kbList = (sources: Answer) =>
@@ -970,17 +1192,16 @@ describe("a persona's knowledge bases with documents (#279)", () => {
 describe('the words on these pages (#279)', () => {
   const words = english as Record<string, string>;
 
-  it('say that files are indexed by themselves, and that text and URLs wait for an ingest', () => {
+  it('promise files only beside the upload zone: the intro and the created message do not', () => {
     expect(words.com_mindstone_pkb_intro).toBe(
-      'Searched only while this persona answers, never under another persona. Files you add are indexed automatically. Pasted text and URLs are used after you ingest.',
+      'Searched only while this persona answers, never under another persona. Add sources, then ingest to use them.',
     );
-    expect(words.com_mindstone_pkb_created).toBe(
-      'Created {{0}}. Add files, or add a source and ingest.',
-    );
+    expect(words.com_mindstone_pkb_created).toBe('Created {{0}}. Add a source, then ingest.');
+    expect(words.com_mindstone_kbdoc_auto_indexed).toBe('Files you add are indexed automatically.');
   });
 
-  it('do not call a pasted text or a fetched URL "added on the host"', () => {
-    expect(words.com_mindstone_kbdoc_not_from_page).toBe('not added from this page');
+  it('do not call a pasted text "added on the host" or "not added from this page"', () => {
+    expect(words.com_mindstone_kbdoc_not_from_page).toBe('not an uploaded file');
     expect(words.com_mindstone_kbdoc_on_host).toBeUndefined();
   });
 

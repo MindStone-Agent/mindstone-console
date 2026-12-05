@@ -197,7 +197,17 @@ function readKbDocument(req, res, next) {
   return parseKbDocument(req, res, (error) => {
     if (!error) {
       if (req.body) {
-        req.body = mongoSanitize.sanitize(req.body);
+        try {
+          req.body = mongoSanitize.sanitize(req.body);
+        } catch {
+          // The sanitizer walks the body by recursion and runs out of stack on one nested thousands
+          // of levels deep. A throw here is outside Express's error handling, so it is answered here.
+          return res.status(400).json({
+            ok: false,
+            error: 'The request body could not be read.',
+            code: 'bad_request',
+          });
+        }
       }
       return next();
     }

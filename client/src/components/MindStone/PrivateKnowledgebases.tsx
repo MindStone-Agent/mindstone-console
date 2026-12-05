@@ -44,7 +44,10 @@ export default function PrivateKnowledgebases({
     list: Sources;
     /** The answer lists documents, so the file names in `text` are shown by KbDocuments instead. */
     documents: boolean;
-    /** KbDocuments shows an index state over at least one document: the list's own line would repeat or contradict it. */
+    /**
+     * KbDocuments shows an index state over at least one uploaded file: the list's own line would
+     * repeat or contradict it. Pasted text and URLs wait for Ingest, and only that line says so.
+     */
     indexShown: boolean;
   } | null>(null);
   /** True while files are being sent: the open knowledge base stays open until they are. */
@@ -78,7 +81,7 @@ export default function PrivateKnowledgebases({
         urls: Array.isArray(list?.urls) ? list.urls : [],
       },
       documents: shown.documents !== undefined,
-      indexShown: shown.index !== undefined && (shown.documents?.length ?? 0) > 0,
+      indexShown: shown.index !== undefined && (shown.documents ?? []).some((doc) => doc.uploaded),
     });
   };
 
@@ -193,7 +196,7 @@ export default function PrivateKnowledgebases({
               <span>
                 <span className="font-medium">{visibleText(kb.name)}</span>{' '}
                 <span className="font-mono text-xs text-text-secondary">{visibleText(kb.id)}</span>{' '}
-                {/* Open, with documents and their index state shown below: that line says it. */}
+                {/* Open, with uploaded files and their index state shown below: that line says it. */}
                 {!(open === kb.id && sources?.kbId === kb.id && sources.indexShown) && (
                   <span className="text-xs text-text-secondary">
                     {kb.indexed

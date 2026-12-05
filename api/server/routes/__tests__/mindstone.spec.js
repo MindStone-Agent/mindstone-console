@@ -683,26 +683,29 @@ describe('MindStone admin proxy', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it('refuses a large body from anyone but an admin who may change the config, without reading it', async () => {
-      for (const [caller, status] of [
-        ['none', 401],
-        ['user', 403],
-        ['adminOnly', 403],
-        ['readOnly', 403],
-        ['noAdminAccess', 403],
-        ['tenant', 403],
-      ]) {
+    it.each([
+      ['none', 401],
+      ['user', 403],
+      ['adminOnly', 403],
+      ['readOnly', 403],
+      ['noAdminAccess', 403],
+      ['tenant', 403],
+    ])(
+      'refuses a large body from the caller "%s" with %i, without reading it',
+      async (caller, status) => {
         bodyAtAnswer = undefined;
         const response = await post(SOURCES, caller, document(6 * MIB));
         // Refused on who is asking, before the body was read: none of it parsed, most of it not yet arrived.
-        expect([caller, response.status, bodyAtAnswer]).toEqual([
-          caller,
+        expect([response.status, bodyAtAnswer]).toEqual([
           status,
           { complete: false, parsed: false },
         ]);
-      }
-      expect(fetchMock).not.toHaveBeenCalled();
-      // The same record does show a body that was read: the admin who may send one.
+        expect(fetchMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it('reads a large body from an admin who may change the config', async () => {
+      // The same record does show a body that was read.
       bodyAtAnswer = undefined;
       const accepted = await post(SOURCES, 'manage', document(6 * MIB));
       expect([accepted.status, bodyAtAnswer]).toEqual([200, { complete: true, parsed: true }]);
@@ -883,26 +886,29 @@ describe('MindStone admin proxy', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    it('refuses a large body from anyone but an admin who may change the config, without reading it', async () => {
-      for (const [caller, status] of [
-        ['none', 401],
-        ['user', 403],
-        ['adminOnly', 403],
-        ['readOnly', 403],
-        ['noAdminAccess', 403],
-        ['tenant', 403],
-      ]) {
+    it.each([
+      ['none', 401],
+      ['user', 403],
+      ['adminOnly', 403],
+      ['readOnly', 403],
+      ['noAdminAccess', 403],
+      ['tenant', 403],
+    ])(
+      'refuses a large body from the caller "%s" with %i, without reading it',
+      async (caller, status) => {
         bodyAtAnswer = undefined;
         const response = await post(SOURCES, caller, document(6 * MIB));
         // Refused on who is asking, before the body was read: none of it parsed, most of it not yet arrived.
-        expect([caller, response.status, bodyAtAnswer]).toEqual([
-          caller,
+        expect([response.status, bodyAtAnswer]).toEqual([
           status,
           { complete: false, parsed: false },
         ]);
-      }
-      expect(fetchMock).not.toHaveBeenCalled();
-      // The same record does show a body that was read: the admin who may send one.
+        expect(fetchMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it('reads a large body from an admin who may change the config', async () => {
+      // The same record does show a body that was read.
       bodyAtAnswer = undefined;
       const accepted = await post(SOURCES, 'manage', document(6 * MIB));
       expect([accepted.status, bodyAtAnswer]).toEqual([200, { complete: true, parsed: true }]);
@@ -974,6 +980,44 @@ describe('MindStone admin proxy', () => {
       expect(await forwarded(INGEST, body)).toEqual(clean);
       expect(await forwarded(PERSONA_SOURCES, body)).toEqual(clean);
       expect(await forwarded(SHARED_SOURCES, body)).toEqual(clean);
+    });
+
+    // The sanitizer walks the body by recursion: about 5,000 levels is more stack than it has.
+    it.each([
+      ['a persona knowledge base', PERSONA_SOURCES],
+      ["the agent's own documents", SHARED_SOURCES],
+    ])(
+      'answers a body nested too deep to walk with a 400, on the upload path of %s',
+      async (_name, path) => {
+        fetchMock.mockClear();
+        const response = await request(sanitized)
+          .post(path)
+          .set('content-type', 'application/json')
+          .send('['.repeat(20000) + ']'.repeat(20000));
+        expect(response.status).toBe(400);
+        expect(response.body).toEqual({
+          ok: false,
+          error: 'The request body could not be read.',
+          code: 'bad_request',
+        });
+        expect(fetchMock).not.toHaveBeenCalled();
+        // The process is still serving: the next request on the same app is answered.
+        expect(await forwarded(path, { kind: 'text', name: 'facts', text: 'A fact.' })).toEqual({
+          kind: 'text',
+          name: 'facts',
+          text: 'A fact.',
+        });
+      },
+    );
+
+    it('still takes a body nested ten levels deep, and forwards it as sent', async () => {
+      let nested = { kept: true };
+      for (let level = 0; level < 10; level += 1) {
+        nested = { level, inner: nested, list: [[nested]] };
+      }
+      const body = { kind: 'text', name: 'facts', text: 'A fact.', nested };
+      expect(await forwarded(PERSONA_SOURCES, body)).toEqual(body);
+      expect(await forwarded(SHARED_SOURCES, body)).toEqual(body);
     });
 
     it('leaves a document whose title and text hold $ and dots as it was sent', async () => {

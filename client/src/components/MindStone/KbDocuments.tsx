@@ -18,6 +18,8 @@ export const BATCH_MAX = 20;
 /** How often the index state is asked for while it says indexing, and for how long. */
 export const POLL_MS = 3000;
 export const POLL_MAX = 100;
+/** A poll that has not answered after this long no longer holds the next one back. */
+export const POLL_STALE_MS = 30_000;
 /** How much of a gateway message is shown. */
 const MESSAGE_MAX = 300;
 
@@ -185,6 +187,7 @@ export default function KbDocuments({
   const mounted = useRef(true);
   const cancelled = useRef(false);
   const addButton = useRef<HTMLButtonElement>(null);
+  const root = useRef<HTMLDivElement>(null);
   /** Where the focus goes next: back to a document's Remove button, or to Add documents. */
   const [refocus, setRefocus] = useState<{ remove: string } | 'add' | null>(null);
   /**
@@ -192,8 +195,11 @@ export default function KbDocuments({
    * that is answered counts as later than any read asked before it.
    */
   const ticket = useRef(0);
-  /** A poll is out: the next one waits for it, or a slow gateway would never be heard. */
-  const polling = useRef(false);
+  /**
+   * When the poll that is out was asked, 0 for none. The next one waits for it, or a slow gateway
+   * would never be heard; one that has not answered in POLL_STALE_MS is waited for no longer.
+   */
+  const polling = useRef(0);
   const wasIndexing = useRef(false);
   const changed = useRef(onChanged);
   changed.current = onChanged;
@@ -234,6 +240,10 @@ export default function KbDocuments({
           changed.current?.();
         }
         wasIndexing.current = indexing;
+        if (!quiet) {
+          // What an earlier read could not say, this one has.
+          setAlert('');
+        }
         setLoaded(next);
         loadedChanged.current?.(answer ?? {}, next);
       } catch (error) {
@@ -287,12 +297,15 @@ export default function KbDocuments({
         setStillIndexing(true);
         return;
       }
-      if (polling.current) {
+      const asked = Date.now();
+      if (polling.current && asked - polling.current < POLL_STALE_MS) {
         return;
       }
-      polling.current = true;
+      polling.current = asked;
       void load(true).finally(() => {
-        polling.current = false;
+        if (polling.current === asked) {
+          polling.current = 0;
+        }
       });
     }, POLL_MS);
     return () => clearInterval(timer);
@@ -303,6 +316,8 @@ export default function KbDocuments({
     const next = readAnswer({ index }).index ?? { state: 'indexing' as const };
     // A read asked before this answer does not know the change: it is dropped when it lands.
     ticket.current += 1;
+    // Nor is it waited for: the wait for the index starts over with a poll of its own.
+    polling.current = 0;
     wasIndexing.current = next.state === 'indexing';
     setLoaded((now) =>
       now ? { ...now, index: next, documents: change(now.documents ?? []) } : now,
@@ -482,7 +497,12 @@ export default function KbDocuments({
 
   useEffect(() => {
     if (refocus === 'add' && !running && !removing) {
-      addButton.current?.focus();
+      // Only when the focus was left with nothing, or is still in here: a user who has gone on to
+      // another control keeps their place.
+      const active = document.activeElement;
+      if (!active || active === document.body || root.current?.contains(active)) {
+        addButton.current?.focus();
+      }
       setRefocus(null);
     }
   }, [refocus, running, removing]);
@@ -502,7 +522,12 @@ export default function KbDocuments({
     ) : null;
   }
   if (!loaded.documents && hideWithoutDocuments) {
-    return null;
+    // Nothing of this component is shown, but a read that failed is still said.
+    return alert ? (
+      <p role="alert" className="text-sm text-red-600" data-testid="ms-kbdocs-alert">
+        {visibleText(alert)}
+      </p>
+    ) : null;
   }
 
   const secondary = 'rounded border border-border-medium px-2 py-1 text-sm disabled:opacity-50';
@@ -518,8 +543,13 @@ export default function KbDocuments({
   };
 
   return (
-    <div className="flex flex-col gap-2" data-testid="ms-kbdocs">
+    <div ref={root} className="flex flex-col gap-2" data-testid="ms-kbdocs">
       {heading && <h5 className="text-sm font-medium">{heading}</h5>}
+      {limits && !ownPage && (
+        <p className="text-xs text-text-secondary" data-testid="ms-kbdocs-auto-indexed">
+          {localize('com_mindstone_kbdoc_auto_indexed')}
+        </p>
+      )}
       {limits ? (
         <div
           className={`flex flex-col gap-1 rounded border border-dashed p-2 ${

@@ -2257,7 +2257,8 @@ test('J10 persona builder in the Console: a skill and a private KB, saved not ac
       const ingested = await uiResponse(page, { method: 'POST', path: `${base}/${KB}/ingest`, timeoutMs: J10_INGEST_TIMEOUT_MS }, () => ingest.click());
       const said = ((await pkbs.getByRole('status').allTextContents()).join(' | ') || '').trim();
       expect(ingested.status, `POST ${base}/${KB}/ingest (the page says: "${said}")`).toBeLessThan(300);
-      await expect(pkbs.getByRole('status')).toContainText(/Ingested: [1-9]\d* entries/);
+      // The documents list in an open knowledge base has status lines of its own: pick the editor's message.
+      await expect(pkbs.getByRole('status').filter({ hasText: 'Ingested:' })).toContainText(/Ingested: [1-9]\d* entries/);
       await expect(kb, 'the KB is listed as ingested').toContainText(/ingested, [1-9]\d* entries/);
       await shot(page, testInfo, 'ingested');
     });
