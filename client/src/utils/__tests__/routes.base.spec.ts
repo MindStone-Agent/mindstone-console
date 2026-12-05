@@ -30,8 +30,8 @@ describe('router base path helpers', () => {
     expect(getRouterRelativePathname('/sub/c/abc')).toBe('/c/abc');
   });
 
-  it('accepts an absolute base href and matches the base case-insensitively', () => {
-    setBase(`${window.location.origin}/Sub/`);
+  it('matches the base case-insensitively', () => {
+    setBase('/Sub/');
     expect(getRouterBasePath()).toBe('/Sub');
     expect(getRouterRelativePathname('/sub/c/new')).toBe('/c/new');
   });

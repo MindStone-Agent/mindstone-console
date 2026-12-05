@@ -501,8 +501,14 @@ describe('early abort with the FINAL handled before the abort response (#100)', 
         interrupt: interruptItem,
       });
       queryClient.setQueryData([QueryKeys.messages, X], [savedUser, savedPlaceholder]);
-      // useResumableSSE stamped the saved id into the address bar (replaceState).
-      window.history.replaceState(null, '', `${base}/c/${X}?endpoint=agents`);
+      /** At the root useResumableSSE stamps the saved id into the address bar
+       *  (replaceState). Under a base it does not (it is not base-aware), so the
+       *  address bar is still `${base}/c/new`. */
+      window.history.replaceState(
+        null,
+        '',
+        base === '' ? `/c/${X}?endpoint=agents` : `${base}/c/${NEW}?endpoint=agents`,
+      );
       mockResetSubagentAtoms.mockClear();
       mockResetPtcAtoms.mockClear();
       let stopPromise: Promise<void> | undefined;
@@ -561,7 +567,8 @@ describe('early abort with the FINAL handled before the abort response (#100)', 
         submission: firstSubmission,
       });
       queryClient.setQueryData([QueryKeys.messages, X], [savedUser, savedPlaceholder]);
-      window.history.replaceState(null, '', `${base}/c/${X}`);
+      // Reachable state: the saved id at the root, still /c/new under a base.
+      window.history.replaceState(null, '', base === '' ? `/c/${X}` : `${base}/c/${NEW}`);
       mockResetSubagentAtoms.mockClear();
       let stopPromise: Promise<void> | undefined;
       act(() => {
@@ -604,10 +611,17 @@ describe('early abort with the FINAL handled before the abort response (#100)', 
     ['at the root', ''],
     ['under a /sub base path', '/sub'],
   ])(
-    'puts the address bar back on the new chat after a first-turn early abort (%s)',
+    'leaves the address bar on the new chat after a first-turn early abort (%s)',
     async (_label, base) => {
       setBase(base);
-      window.history.replaceState(null, '', `${base}/c/${RESOLVED}?endpoint=agents`);
+      /** At the root the address bar holds the stamped stream id, which this
+       *  branch puts back to /c/new. Under a base no stamp happens, so it stays
+       *  on `${base}/c/new` and the branch has nothing to undo. */
+      window.history.replaceState(
+        null,
+        '',
+        base === '' ? `/c/${RESOLVED}?endpoint=agents` : `${base}/c/${NEW}?endpoint=agents`,
+      );
       const { result, resolveAbort } = mount({
         conversationId: NEW,
         cacheKey: NEW,

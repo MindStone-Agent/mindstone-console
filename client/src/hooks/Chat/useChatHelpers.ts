@@ -377,7 +377,10 @@ export default function useChatHelpers(index = 0, paramId?: string) {
              * that history entry), and with the stopped run's live subagent/PTC
              * state kept through the move (see `preserveSubagentAtomsFor`). */
             const savedConvoId = response?.aborted ?? conversationId;
-            /** Relative to the router's base (a subdirectory deploy). */
+            /** Relative to the router's base (a subdirectory deploy). Under a
+             * base useResumableSSE does not stamp the saved id into the address
+             * bar (it is not base-aware), so the `/c/new` alternative is the one
+             * that matches there. */
             const livePath = getRouterRelativePathname();
             if (
               savedTurn != null &&
