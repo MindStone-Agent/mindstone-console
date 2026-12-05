@@ -2,8 +2,20 @@ const { isEnabled } = require('@librechat/api');
 const { logger } = require('@librechat/data-schemas');
 const { CacheKeys } = require('librechat-data-provider');
 const getLogStores = require('~/cache/getLogStores');
-const { saveConvo } = require('~/models');
-const { resolveConversationTitle } = require('../titlePolicy');
+const { saveConvo, getConvo } = require('~/models');
+const { resolveConversationTitle, SAFE_CONVERSATION_TITLE } = require('../titlePolicy');
+
+/**
+ * True while the conversation still carries no title of its own (unset or the
+ * default). A missing conversation is not untitled: there is nothing to title.
+ * @param {string} userId
+ * @param {string} conversationId
+ * @returns {Promise<boolean>}
+ */
+const isConversationUntitled = async (userId, conversationId) => {
+  const convo = await getConvo(userId, conversationId);
+  return convo != null && (!convo.title || convo.title === SAFE_CONVERSATION_TITLE);
+};
 
 /**
  * Add title to conversation in a way that avoids memory retention.
@@ -32,6 +44,10 @@ const { resolveConversationTitle } = require('../titlePolicy');
  * @param {(params: { conversationId: string, title: string }) => Promise<void>|void} [params.onTitleGenerated]
  *   Called after the title is cached and before persistence waits for the
  *   conversation row. Used by live streams to push the title immediately.
+ * @param {boolean} [params.onlyIfUntitled] - For a title requested again on a later
+ *   turn of an existing conversation: skip generation unless the conversation is
+ *   still untitled, and check again right before caching and saving, so a chat the
+ *   user renamed meanwhile (or one already titled) is left alone.
  */
 const addTitle = async (
   req,
@@ -45,6 +61,7 @@ const addTitle = async (
     signal,
     discardSignal,
     onTitleGenerated,
+    onlyIfUntitled = false,
   },
 ) => {
   const { TITLE_CONVO = true } = process.env ?? {};
@@ -72,6 +89,11 @@ const addTitle = async (
   /** @type {NodeJS.Timeout} */
   let timeoutId;
   try {
+    if (onlyIfUntitled && !(await isConversationUntitled(req.user.id, convoId))) {
+      logger.debug(`[${key}] Conversation already titled; skipping title generation`);
+      return;
+    }
+
     const timeoutPromise = new Promise((_, reject) => {
       timeoutId = setTimeout(() => reject(new Error('Title generation timeout')), 45000);
     }).catch((error) => {
@@ -121,6 +143,12 @@ const addTitle = async (
 
     const title = resolveConversationTitle(req, generatedTitle);
     if (title == null) {
+      return;
+    }
+
+    // Generation can take a while; the user may have renamed the chat meanwhile.
+    if (onlyIfUntitled && !(await isConversationUntitled(req.user.id, convoId))) {
+      logger.debug(`[${key}] Conversation titled while generating; discarding title`);
       return;
     }
 

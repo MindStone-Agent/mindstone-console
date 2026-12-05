@@ -5984,6 +5984,299 @@ describe('ResumableAgentController resume metadata', () => {
       );
     });
 
+    /** Issue #94: a title model that is slow or never answers kept the finished
+     *  turn's provider drain open, so Regenerate (or a quick follow-up) on the
+     *  same conversation waited for the drain until the handoff gave up and the
+     *  regenerated reply stayed blank. */
+    describe('a newer generation on the same conversation', () => {
+      /** A title model that never answers on its own: it settles only on abort. */
+      const createHangingTitle = () => {
+        const state = { signal: undefined };
+        const addTitle = jest.fn(
+          (_req, options) =>
+            new Promise((resolve) => {
+              state.signal = options?.signal;
+              options?.signal?.addEventListener('abort', () => resolve(), { once: true });
+            }),
+        );
+        return { addTitle, state };
+      };
+
+      /** The replacement is a distinct epoch, so its own drain cannot be mistaken
+       *  for the finished turn's. `onCreate` observes state at handoff time. */
+      const mockReplacementJob = (onCreate = () => {}) => {
+        mockGenerationJobManager.createJob.mockImplementationOnce(async () => {
+          onCreate();
+          return {
+            createdAt: 2000,
+            metadata: {
+              checkpointNamespace: '2000',
+              providerExecutionId: 'provider-segment-2',
+              providerDrained: true,
+            },
+            readyPromise: Promise.resolve(),
+            abortController: new AbortController(),
+            emitter: { on: jest.fn() },
+          };
+        });
+      };
+
+      /** A Regenerate of the first reply by default; `body` turns it into a
+       *  follow-up, `reqFlags` into a background (trigger) turn. */
+      const runFollowUpTurn = async ({
+        conversationId,
+        userId = 'user-123',
+        addTitle = jest.fn(async () => {}),
+        body = {},
+        reqFlags = {},
+      }) => {
+        let signalFinished;
+        const finished = new Promise((resolve) => {
+          signalFinished = resolve;
+        });
+        mockGenerationJobManager.finishTerminalJob.mockImplementation(async () => signalFinished());
+        const client = {
+          options: {},
+          savedMessageIds: new Set(),
+          skipSaveUserMessage: false,
+          sendMessage: jest.fn(async (_text, options) => {
+            options.onStart(
+              {
+                messageId: body.messageId ?? 'user-msg',
+                parentMessageId: body.parentMessageId ?? Constants.NO_PARENT,
+                conversationId,
+                text: body.text ?? 'First message',
+              },
+              'response-msg-2',
+            );
+            return {
+              messageId: 'response-msg-2',
+              parentMessageId: body.messageId ?? 'user-msg',
+              conversationId,
+              content: [{ type: 'text', text: 'Another answer' }],
+              databasePromise: Promise.resolve({ conversation: { conversationId } }),
+            };
+          }),
+        };
+        const req = {
+          user: { id: userId },
+          body: {
+            text: 'First message',
+            messageId: 'user-msg',
+            parentMessageId: Constants.NO_PARENT,
+            overrideParentMessageId: 'user-msg',
+            isRegenerate: true,
+            conversationId,
+            endpointOption: { endpoint: 'agents', modelOptions: { model: 'gpt-4.1' } },
+            ...body,
+          },
+          config: {},
+          ...reqFlags,
+        };
+        await AgentController(
+          req,
+          createResumableResponse(),
+          jest.fn(),
+          jest.fn().mockResolvedValue({ client }),
+          addTitle,
+        );
+        await finished;
+        await nextTick();
+        await nextTick();
+      };
+
+      const followUpBody = {
+        text: 'A different second question',
+        messageId: 'user-msg-2',
+        parentMessageId: 'response-msg',
+        overrideParentMessageId: undefined,
+        isRegenerate: undefined,
+      };
+
+      /** Issue #94 review S1: only a first turn asks for a title, so a cancelled
+       *  title must be requested again by the turn that cancelled it. */
+      it.each([
+        ['a Regenerate', {}],
+        ['a quick follow-up', followUpBody],
+      ])(
+        'requests the cancelled title once in %s, from the first user message',
+        async (_label, body) => {
+          resolveTitleTiming.mockReturnValueOnce('final');
+          const { addTitle, state } = createHangingTitle();
+          await runFirstTurn({ addTitle });
+          const firstConversationId = mockGenerationJobManager.createJob.mock.calls[0][0];
+
+          const retitle = jest.fn(async () => {});
+          mockReplacementJob();
+          await runFollowUpTurn({ conversationId: firstConversationId, addTitle: retitle, body });
+
+          expect(state.signal.aborted).toBe(true);
+          expect(retitle).toHaveBeenCalledTimes(1);
+          expect(retitle).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({
+              text: 'First message',
+              conversationId: firstConversationId,
+              immediate: true,
+              onlyIfUntitled: true,
+            }),
+          );
+        },
+      );
+
+      it('requests an owed title at most once across later turns', async () => {
+        const { addTitle } = createHangingTitle();
+        await runFirstTurn({ addTitle });
+        const firstConversationId = mockGenerationJobManager.createJob.mock.calls[0][0];
+
+        // B cancels A's title and requests it; its request is still pending.
+        const retitleB = createHangingTitle();
+        mockReplacementJob();
+        await runFollowUpTurn({ conversationId: firstConversationId, addTitle: retitleB.addTitle });
+        expect(retitleB.addTitle).toHaveBeenCalledTimes(1);
+
+        // C cancels B's pending request and takes it over: still one live request.
+        let resolveC;
+        const retitleC = jest.fn(
+          () =>
+            new Promise((resolve) => {
+              resolveC = resolve;
+            }),
+        );
+        mockReplacementJob();
+        await runFollowUpTurn({
+          conversationId: firstConversationId,
+          addTitle: retitleC,
+          body: followUpBody,
+        });
+        expect(retitleB.state.signal.aborted).toBe(true);
+        expect(retitleC).toHaveBeenCalledTimes(1);
+
+        // C's request runs to the end, so the debt is settled.
+        resolveC();
+        await nextTick();
+        await nextTick();
+
+        const retitleD = jest.fn(async () => {});
+        mockReplacementJob();
+        await runFollowUpTurn({
+          conversationId: firstConversationId,
+          addTitle: retitleD,
+          body: { ...followUpBody, messageId: 'user-msg-3', parentMessageId: 'response-msg-2' },
+        });
+        expect(retitleD).not.toHaveBeenCalled();
+      });
+
+      /** Issue #94 review S2: a background continuation must not kill the title. */
+      it('leaves the title alone when an agent trigger continuation lands on the conversation', async () => {
+        const { addTitle, state } = createHangingTitle();
+        await runFirstTurn({ addTitle });
+        const firstConversationId = mockGenerationJobManager.createJob.mock.calls[0][0];
+
+        const triggerTitle = jest.fn(async () => {});
+        mockReplacementJob();
+        await runFollowUpTurn({
+          conversationId: firstConversationId,
+          addTitle: triggerTitle,
+          body: followUpBody,
+          reqFlags: { _isAgentTrigger: true },
+        });
+
+        expect(mockGenerationJobManager.createJob).toHaveBeenCalledTimes(2);
+        expect(state.signal.aborted).toBe(false);
+        expect(triggerTitle).not.toHaveBeenCalled();
+
+        // The user's own next turn still cancels and re-requests it.
+        const retitle = jest.fn(async () => {});
+        mockReplacementJob();
+        await runFollowUpTurn({ conversationId: firstConversationId, addTitle: retitle });
+        expect(state.signal.aborted).toBe(true);
+        expect(retitle).toHaveBeenCalledTimes(1);
+      });
+
+      it.each(['immediate', 'final'])(
+        'cancels the finished turn %s title before the replacement handoff, so its drain is recorded',
+        async (timing) => {
+          if (timing === 'final') {
+            resolveTitleTiming.mockReturnValueOnce('final');
+          }
+          const { addTitle, state } = createHangingTitle();
+
+          await runFirstTurn({ addTitle });
+
+          const firstConversationId = mockGenerationJobManager.createJob.mock.calls[0][0];
+          expect(addTitle).toHaveBeenCalledTimes(1);
+          expect(state.signal.aborted).toBe(false);
+          // The hanging title still holds the finished turn's drain open.
+          expect(mockGenerationJobManager.markProviderExecutionDrained).not.toHaveBeenCalled();
+
+          let titleAbortedWhenReplacing;
+          mockReplacementJob(() => {
+            titleAbortedWhenReplacing = state.signal.aborted;
+          });
+
+          await runFollowUpTurn({ conversationId: firstConversationId });
+
+          expect(titleAbortedWhenReplacing).toBe(true);
+          expect(mockGenerationJobManager.markProviderExecutionDrained).toHaveBeenCalledWith(
+            firstConversationId,
+            1000,
+            'provider-segment-1',
+          );
+        },
+      );
+
+      it('does not cancel the title for a different user on the same conversation id', async () => {
+        const { addTitle, state } = createHangingTitle();
+
+        await runFirstTurn({ addTitle });
+        const firstConversationId = mockGenerationJobManager.createJob.mock.calls[0][0];
+
+        mockReplacementJob();
+        await runFollowUpTurn({ conversationId: firstConversationId, userId: 'someone-else' });
+
+        // The other user's request did reach job creation (the handoff point).
+        expect(mockGenerationJobManager.createJob).toHaveBeenCalledTimes(2);
+        expect(state.signal.aborted).toBe(false);
+        expect(mockGenerationJobManager.markProviderExecutionDrained).not.toHaveBeenCalledWith(
+          firstConversationId,
+          1000,
+          'provider-segment-1',
+        );
+
+        // Clean up: the owner's own next generation releases it.
+        mockReplacementJob();
+        await runFollowUpTurn({ conversationId: firstConversationId });
+        expect(state.signal.aborted).toBe(true);
+      });
+
+      it('keeps the title and its drain wait when no newer generation arrives', async () => {
+        let resolveTitle;
+        let titleSignal;
+        const addTitle = jest.fn(
+          (_req, options) =>
+            new Promise((resolve) => {
+              titleSignal = options?.signal;
+              resolveTitle = resolve;
+            }),
+        );
+
+        await runFirstTurn({ addTitle });
+
+        expect(mockGenerationJobManager.markProviderExecutionDrained).not.toHaveBeenCalled();
+        resolveTitle();
+        await nextTick();
+        await nextTick();
+
+        expect(titleSignal.aborted).toBe(false);
+        expect(mockGenerationJobManager.markProviderExecutionDrained).toHaveBeenCalledWith(
+          expect.any(String),
+          1000,
+          'provider-segment-1',
+        );
+      });
+    });
+
     it('cancels an in-flight immediate title when the turn ends preempt-incomplete', async () => {
       const { addTitle, getTitleSignal } = await runFirstTurn({ run: preemptIncompleteRun });
 
