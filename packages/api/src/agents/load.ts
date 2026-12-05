@@ -167,6 +167,9 @@ export async function loadEphemeralAgent(
     ?.resendFiles;
   if (typeof endpointResendFiles === 'boolean') {
     (safeModelParameters as Record<string, unknown>).resendFiles = endpointResendFiles;
+  } else if (endpointResendFiles === 'text') {
+    // Earlier files stay on; the client then sends again only those read as text.
+    (safeModelParameters as Record<string, unknown>).resendFiles = true;
   }
 
   const sender = getEphemeralSender({

@@ -2648,6 +2648,90 @@ describe('BaseClient', () => {
       TestClient.checkVisionRequest = jest.fn();
     });
 
+    describe('an endpoint set to resend only text files (MindStone-Agent #284)', () => {
+      const textFile = {
+        file_id: 'text-file',
+        filename: 'notes.txt',
+        filepath: '/uploads/notes.txt',
+        source: 'local',
+        type: 'text/plain',
+        user: 'user-1',
+        text: 'FILE BODY',
+      };
+      const imageFile = {
+        file_id: 'image-file',
+        filename: 'shot.png',
+        filepath: '/images/shot.png',
+        source: 'local',
+        type: 'image/png',
+        user: 'user-1',
+        width: 10,
+        height: 10,
+        llmDeliveryPath: 'provider',
+      };
+      /** Uploaded before delivery paths were stored: judged by its type. */
+      const pdfFile = {
+        file_id: 'pdf-file',
+        filename: 'paper.pdf',
+        filepath: '/uploads/paper.pdf',
+        source: 'local',
+        type: 'application/pdf',
+        user: 'user-1',
+      };
+
+      const replay = async (resendFiles) => {
+        getFiles.mockResolvedValueOnce([textFile, imageFile, pdfFile]);
+        TestClient.options.req.config = {
+          endpoints: {
+            [EModelEndpoint.custom]: [
+              { name: 'MindStone', apiKey: 'key', baseURL: 'http://gateway/v1', resendFiles },
+            ],
+          },
+        };
+        TestClient.options.agent = {
+          endpoint: 'MindStone',
+          provider: EModelEndpoint.openAI,
+          fileConsumers: { executeCode: false, fileSearch: false },
+        };
+        TestClient.options.agent.deliveryRouting = resolveTurnDeliveryRouting({
+          agent: TestClient.options.agent,
+          config: TestClient.options.req.config,
+        });
+        return TestClient.addPreviousAttachments([
+          {
+            messageId: 'msg-text',
+            text: 'Summarize this file.',
+            files: [{ file_id: 'text-file' }],
+          },
+          { messageId: 'msg-image', text: 'What is this?', files: [{ file_id: 'image-file' }] },
+          { messageId: 'msg-pdf', text: 'Read this.', files: [{ file_id: 'pdf-file' }] },
+        ]);
+      };
+
+      test("sends a text file's text again and no earlier image or PDF", async () => {
+        const [textMessage, imageMessage, pdfMessage] = await replay('text');
+
+        expect(textMessage.fileContext).toBe('FILE BODY');
+        expect(textMessage.files).toEqual([expect.objectContaining({ file_id: 'text-file' })]);
+        expect(imageMessage.files).toBeUndefined();
+        expect(pdfMessage.files).toBeUndefined();
+        const processed = TestClient.processAttachments.mock.calls.flatMap(([, files]) => files);
+        expect(processed.map((file) => file.file_id)).toEqual(['text-file']);
+        expect([...TestClient.authorizedHistoricalReplayFiles.keys()]).toEqual(['text-file']);
+      });
+
+      test('sends every earlier file again when the endpoint does not say text', async () => {
+        await replay(undefined);
+
+        const processed = TestClient.processAttachments.mock.calls.flatMap(([, files]) => files);
+        expect(processed.map((file) => file.file_id)).toEqual([
+          'text-file',
+          'image-file',
+          'pdf-file',
+        ]);
+      });
+    });
+
     describe('tool-routed files on a later turn', () => {
       const routedCsv = {
         file_id: 'csv-file',

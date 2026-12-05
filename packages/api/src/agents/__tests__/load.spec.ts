@@ -144,6 +144,13 @@ describe('loadAgent', () => {
             models: { default: ['mindstone/default'] },
             resendFiles: false,
           },
+          {
+            name: 'TextOnly',
+            apiKey: 'k',
+            baseURL: 'http://text/v1',
+            models: { default: ['t'] },
+            resendFiles: 'text',
+          },
           { name: 'Other', apiKey: 'k', baseURL: 'http://other/v1', models: { default: ['m'] } },
         ],
       },
@@ -166,6 +173,12 @@ describe('loadAgent', () => {
     expect((await load('MindStone', 'mindstone/default', {}))?.model_parameters.resendFiles).toBe(
       false,
     );
+    // 'text' keeps earlier files on, even when the conversation turned them off; the client then
+    // sends again only those read as text.
+    expect(
+      (await load('TextOnly', 't', { resendFiles: false }))?.model_parameters.resendFiles,
+    ).toBe(true);
+    expect((await load('TextOnly', 't', {}))?.model_parameters.resendFiles).toBe(true);
     // An endpoint that doesn't set it keeps the conversation's own value.
     expect((await load('Other', 'm', { resendFiles: true }))?.model_parameters.resendFiles).toBe(
       true,

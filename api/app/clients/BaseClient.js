@@ -24,6 +24,7 @@ const {
   withBalanceReservations,
   findCheckpointSummaryPart,
   getSummaryPartText,
+  getCustomEndpointConfig,
 } = require('@librechat/api');
 const {
   Constants,
@@ -42,6 +43,7 @@ const {
   HITL_MESSAGE_FILTER_FIELDS,
   stripReasoningLabelMetadata,
   resolveTurnLLMDeliveryPath,
+  resolveDefaultLLMDeliveryPath,
   resolveUseResponsesApi,
 } = require('librechat-data-provider');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
@@ -1807,6 +1809,44 @@ class BaseClient {
     });
   }
 
+  /**
+   * Earlier messages' files to send again. An endpoint whose config sets `resendFiles: 'text'`
+   * (MindStone-Agent #284) gets no file sent to the provider as itself (images, PDFs, media):
+   * that endpoint keeps its own conversation and needs only the new turn's. Files read as text
+   * are still sent: their text goes in front of the message, and a message has to read the same
+   * every time it is sent. A file with no stored path is judged by its type's default.
+   * @param {MongoFile[]} files
+   * @returns {MongoFile[]}
+   */
+  filterReplayedFiles(files) {
+    if (!Array.isArray(files) || files.length === 0 || this.getEndpointResendFiles() !== 'text') {
+      return files;
+    }
+    return files.filter((file) => {
+      if ((file?.source ?? FileSources.local) === FileSources.text) {
+        return true;
+      }
+      const deliveryPath =
+        this.getAttachmentDeliveryPath(file) ??
+        resolveDefaultLLMDeliveryPath(typeof file?.type === 'string' ? file.type : '');
+      return deliveryPath !== 'provider';
+    });
+  }
+
+  /** The `resendFiles` set in this client's custom endpoint config, if any. */
+  getEndpointResendFiles() {
+    const endpoint = this.options.agent?.endpoint ?? this.options.endpoint;
+    const appConfig = this.options.req?.config;
+    if (!endpoint || !appConfig) {
+      return undefined;
+    }
+    try {
+      return getCustomEndpointConfig({ endpoint, appConfig })?.resendFiles;
+    } catch {
+      return undefined;
+    }
+  }
+
   getAttachmentDeliveryPath(file, fileConsumers = this.options.agent?.fileConsumers) {
     return resolveTurnLLMDeliveryPath(this.options.agent?.deliveryRouting, file, fileConsumers);
   }
@@ -1937,8 +1977,10 @@ class BaseClient {
     const historicalFileState = collectModelBoundHistoricalFileIdState(_messages);
     this.modelBoundHistoricalFileIdsOverflowed ||= historicalFileState.overflowed;
     const authorizedFilesById = new Map();
-    const files = this.resolveTurnAttachments(
-      await getOwnerHistoricalFiles(historicalFileState.fileIds, this.options.req?.user),
+    const files = this.filterReplayedFiles(
+      this.resolveTurnAttachments(
+        await getOwnerHistoricalFiles(historicalFileState.fileIds, this.options.req?.user),
+      ),
     );
     const nonSteerReplayFileIds = collectModelBoundHistoricalFileIdState(
       _messages.map((message) => ({
