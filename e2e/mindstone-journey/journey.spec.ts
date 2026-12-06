@@ -2680,6 +2680,39 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
     }
   });
 
+  await test.step('U7: the admin prices the most used model in the price table; the report costs it, then the price is removed', async () => {
+    await navigate(page, '/mindstone/usage');
+    await expect(page.getByRole('heading', { level: 1, name: 'Usage', exact: true })).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('ms-usage-range').selectOption('all');
+    const table = page.getByTestId('ms-prices-table');
+    await expect(table).toBeVisible({ timeout: 30_000 });
+    // The first row is the most used unpriced model (unpriced first, then by calls).
+    const firstModel = ((await table.locator('tbody tr').first().locator('td').first().textContent()) ?? '').trim();
+    expect(firstModel, 'the price table lists a model the agent used').toMatch(/^[^/\s]+\/\S+$/);
+    const before = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
+    expect(before.json.totals?.pricing, 'no prices are set on a fresh install').toBe('unpriced');
+    await page.getByTestId(`ms-prices-edit-${firstModel}`).click();
+    const form = page.getByTestId('ms-prices-form');
+    await form.getByLabel('Input', { exact: true }).fill('1');
+    await form.getByLabel('Output', { exact: true }).fill('2');
+    await form.getByLabel('Where the price is from (a price page, a contract)').fill('UAT journey price');
+    await page.getByTestId('ms-prices-save').click();
+    await expect(page.getByTestId('ms-prices-result')).toContainText(`Saved the price for ${firstModel}`, { timeout: 30_000 });
+    const after = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
+    expect(['priced', 'partial'], `with ${firstModel} priced, the gateway's totals are priced or partial`).toContain(after.json.totals?.pricing);
+    expect(after.json.totals?.cost ?? 0, 'and they have a cost').toBeGreaterThan(0);
+    // The page's Cost follows: a dollar figure now, not Unpriced.
+    await expect(page.getByTestId('ms-usage-cost')).toContainText('$', { timeout: 30_000 });
+    await shot(page, testInfo, 'priced');
+    evidence.u7 = { model: firstModel, before: before.json.totals?.pricing, after: after.json.totals, pageCost: await page.getByTestId('ms-usage-cost').textContent() };
+    // Put it back: the price removed, the model unpriced again.
+    await page.getByTestId(`ms-prices-edit-${firstModel}`).click();
+    await page.getByTestId('ms-prices-remove').click();
+    await expect(page.getByTestId('ms-prices-result')).toContainText(`Removed the price for ${firstModel}`, { timeout: 30_000 });
+    const restored = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
+    expect(restored.json.totals?.pricing, 'with the price removed, unpriced again').toBe('unpriced');
+  });
+
   await attachText(testInfo, 'evidence.json', JSON.stringify(evidence, null, 2));
   note(testInfo, `J14: ${JSON.stringify(evidence).slice(0, 600)}`);
 });
