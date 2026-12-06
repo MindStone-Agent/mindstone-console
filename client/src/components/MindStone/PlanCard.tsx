@@ -101,7 +101,7 @@ export default function PlanCard({
       generation.current += 1;
       setPlan((shown) => (shown?.id === target ? null : shown));
     } catch (failure) {
-      // A 404 means there is no plan to clear any more (emptied, or the tool turned off): the card goes.
+      // A 404 means there was nothing to clear (the gateway clears whatever there is, the tool on or off): the card goes.
       if ((failure as { response?: { status?: number } })?.response?.status === 404) {
         generation.current += 1;
         setPlan((shown) => (shown?.id === target ? null : shown));
