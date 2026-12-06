@@ -189,7 +189,9 @@ export function localUpdateCommand(
     return updateCommand({ ...latest, consoleVersion: null }, installer, repo);
   }
   const ps1 = installer === 'ps1';
-  const run = ps1 ? 'powershell -ExecutionPolicy Bypass -File .\\install-stack.ps1' : './install-stack.sh';
+  const run = ps1
+    ? 'powershell -ExecutionPolicy Bypass -File .\\install-stack.ps1'
+    : './install-stack.sh';
   if (localSource === 'msa' && latest.consoleVersion) {
     return `${run} ${ps1 ? '-ConsoleRef' : '--console-ref'} v${latest.consoleVersion}`;
   }
