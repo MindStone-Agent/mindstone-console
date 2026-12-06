@@ -6,8 +6,8 @@
 import { join } from 'path';
 import { readFileSync } from 'fs';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import PlanTool, { planToolOn } from '../PlanTool';
 import english from '~/locales/en/translation.json';
+import PlanTool, { planToolOn } from '../PlanTool';
 
 jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string) => key,

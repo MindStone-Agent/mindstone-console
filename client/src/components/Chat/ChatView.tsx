@@ -21,8 +21,8 @@ import { ChatContext, AddedChatContext, ChatFormProvider, useFileMapContext } fr
 import MindStoneStarterPrompts from '~/components/MindStone/StarterPrompts';
 import MindStoneUpdateBanner from '~/components/MindStone/UpdateBanner';
 import MindStoneSetupBanner from '~/components/MindStone/SetupBanner';
-import MindStonePlanCard from '~/components/MindStone/PlanCard';
 import ApprovalProvider from './Messages/Content/ApprovalContext';
+import MindStonePlanCard from '~/components/MindStone/PlanCard';
 import ConversationStarters from './Input/ConversationStarters';
 import { pendingApprovalActionFamily } from './approval/state';
 import { useGetMessagesByConvoId } from '~/data-provider';
