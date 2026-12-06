@@ -6,8 +6,22 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.0-beta] - 2026-12-06
+
+Tested with **MindStone-Agent 0.3.0-beta** (the stack journey: a fresh install with `install-stack.sh` and the end-to-end checks J1 to J14, with settings parity and the usage report).
+
+### Added
+- **Usage and cost** (MindStone-Agent #323): **My usage** for every user (their own calls, models, chats and cost) and **Usage** for admins (everyone's, grouped by user, model, task, week or month, with drill-down and CSV). Counts and costs only, never message text.
+- **The price editor** (MindStone-Agent #323): admins set model prices on the Usage page, saved through the price table's own route, with the gateway's validation reasons shown.
+- **Export Word and Export PDF** of the usage report (MindStone-Agent #323), passed through as the gateway's own files.
+- **Updates** (MindStone-Agent #322): an Updates card and an admin banner when a newer release is out, and **Update** from the Console through the host updater, with a confirmation, live status and withdraw.
+- **The web tools card** in Settings (MindStone-Agent #342): turn the agent's web search and web fetch on or off.
+
 ### Changed
 - **Container images are published to GitHub Container Registry only, under MindStone names:** `ghcr.io/mindstone-agent/mindstone-console` and `mindstone-console-api` for releases. The development builds are `mindstone-console-dev`, `-dev-branch` and `-dev-staging`, each with an `-api` image. Docker Hub is used only when its credentials are set as repository secrets, so a release no longer fails without them. A release tag's images can also be built from the Actions tab, by running "Docker Images Build on Tag" with the tag's name.
+
+### Testing
+- The end-to-end journey: a hyphenated code-fence language no longer fails the on-screen check, and the screen-check self-test can fail.
 
 ## [0.1.0-beta] - 2026-12-06
 
@@ -38,5 +52,6 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.1.0-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.0-beta...HEAD
+[0.2.0-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.1.0-beta...v0.2.0-beta
 [0.1.0-beta]: https://github.com/MindStone-Agent/mindstone-console/releases/tag/v0.1.0-beta
