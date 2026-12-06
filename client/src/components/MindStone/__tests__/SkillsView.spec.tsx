@@ -1365,7 +1365,8 @@ describe('MindStone Skill Builder page', () => {
       inPrompt: true,
     };
     mockGet.mockImplementation((url: string) => {
-      if (url === `${BASE}/skills`) return Promise.resolve({ skills: [...SKILLS, installedBuiltin] });
+      if (url === `${BASE}/skills`)
+        return Promise.resolve({ skills: [...SKILLS, installedBuiltin] });
       if (url === `${BASE}/permissions`)
         return Promise.resolve({ permissions: { advancedSettings: true } });
       if (url.startsWith(`${BASE}/skills/`)) return Promise.resolve({ skill: DRAFT });
@@ -1375,14 +1376,19 @@ describe('MindStone Skill Builder page', () => {
     const row = await screen.findByTestId('ms-skill-builtin-integration-builder');
     fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_skill_start_from' }));
     mockPost.mockRejectedValueOnce(
-      refusal(409, { error: 'Skill "integration-builder" is already installed at skills/integration-builder; send force to replace it' }),
+      refusal(409, {
+        error:
+          'Skill "integration-builder" is already installed at skills/integration-builder; send force to replace it',
+      }),
     );
     fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_create_draft' }));
     const status = await screen.findByRole('status');
     expect(status).toHaveTextContent('com_mindstone_skill_id_installed integration-builder');
     expect(status).not.toHaveTextContent('send force');
     // The way forward the message names is there.
-    expect(screen.getByRole('button', { name: 'com_mindstone_skill_replace_draft' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'com_mindstone_skill_replace_draft' }),
+    ).toBeInTheDocument();
   });
 
   it('drops the Replace offer once the form changes', async () => {

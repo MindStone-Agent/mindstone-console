@@ -275,7 +275,8 @@ export default function MindStoneSkillsView() {
       // The id taken by an installed skill (the default qa, MindStone-Agent #360, when building from the built-in
       // with no id): say what to do in the page's words, not the gateway's ("send force").
       const wantedId = (form.id.trim() || form.fromBuiltin).trim();
-      const takenByInstalled = status === 409 && !edited && wantedId !== '' && installedOf(wantedId) !== undefined;
+      const takenByInstalled =
+        status === 409 && !edited && wantedId !== '' && installedOf(wantedId) !== undefined;
       setMessage({
         ok: false,
         text: takenByInstalled

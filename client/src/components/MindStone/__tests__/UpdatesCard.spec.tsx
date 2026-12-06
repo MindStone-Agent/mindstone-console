@@ -174,7 +174,9 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
     );
     expect(screen.queryByText('com_mindstone_updates_no_updater')).not.toBeInTheDocument();
     // The install folder: -Dir on Windows, so a non-default install isn't installed again in the default folder.
-    expect(screen.getByTestId('ms-updates-dir')).toHaveTextContent('com_mindstone_updates_dir_windows');
+    expect(screen.getByTestId('ms-updates-dir')).toHaveTextContent(
+      'com_mindstone_updates_dir_windows',
+    );
   });
 
   it('the command fetches the installer from the repo the gateway checks, and only an owner/name repo', () => {
