@@ -17,7 +17,7 @@ const { screenMatch, screenNeedles } = require('./screen-match.js');
 // lib/journey.ts's screenText, copied for the offline test (keep in step).
 const screenText = (text) =>
   text
-    .replace(/```[a-z]*\n?/gi, ' ')
+    .replace(/```[a-z0-9_+-]*\n?/gi, ' ')
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, ' ')
     .replace(/[*_`#>|~]/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -133,6 +133,15 @@ const cases = [
   console.log(`  ${ok ? 'ok  ' : 'FAIL'} screenNeedles keeps line starts, drops rules and fences, dedupes (${JSON.stringify(got)})`);
 }
 
+// A fence whose language has a hyphen (J8's mindstone-persona-proposal): the fence line is dropped
+// whole. The Console labels that block "mindstone", so "-persona-proposal" is never on screen.
+{
+  const got = screenNeedles('Here it is:\n```mindstone-persona-proposal\n{"id":"x"}\n```', screenText);
+  const ok = JSON.stringify(got) === JSON.stringify(['Here it is:', '{"id":"x"}']);
+  if (!ok) process.exitCode = 1;
+  console.log(`  ${ok ? 'ok  ' : 'FAIL'} screenNeedles drops a fence whose language has a hyphen (${JSON.stringify(got)})`);
+}
+
 const browser = await chromium.launch();
 let failures = 0;
 try {
@@ -148,4 +157,5 @@ try {
   await browser.close();
 }
 console.log(`screen-check self-test: ${cases.length - failures} of ${cases.length} controls behaved`);
-process.exit(failures ? 1 : 0);
+// A failed screenNeedles check above set process.exitCode; exit with it, never over it.
+process.exit(failures || process.exitCode ? 1 : 0);
