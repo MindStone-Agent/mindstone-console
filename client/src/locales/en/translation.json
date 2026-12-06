@@ -3249,7 +3249,7 @@
   "com_mindstone_updates_withdraw": "Withdraw",
   "com_mindstone_updates_withdraw_failed": "The request couldn't be withdrawn.",
   "com_mindstone_updates_pending": "Update to {{0}} requested by {{1}} at {{2}}. The host updater picks it up within a minute.",
-  "com_mindstone_updates_starting": "The host updater has taken the request for {{0}} and is getting ready. This page follows it.",
+  "com_mindstone_updates_starting": "The request for {{0}} is no longer waiting: checking what the host updater is doing with it.",
   "com_mindstone_updates_no_updater": "To update from this page instead, install the host updater: run the installer with --with-updater.",
   "com_mindstone_updates_run_running": "Updating to {{0}}: installing and checking that it comes up. This page follows it.",
   "com_mindstone_updates_run_rolling_back": "The update to {{0}} didn't come up healthy: going back to the previous version.",

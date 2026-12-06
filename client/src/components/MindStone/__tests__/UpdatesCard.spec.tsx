@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import UpdatesCard, { isRunFor, POLL_MS, updateCommand } from '../UpdatesCard';
+import UpdatesCard, { isRunFor, PICKUP_GRACE_MS, POLL_MS, updateCommand } from '../UpdatesCard';
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
@@ -423,6 +423,45 @@ describe('UpdatesCard: updating from the Console (MindStone-Agent #322 part C)',
     });
     expect(await screen.findByTestId('ms-updates-starting')).toBeInTheDocument();
     expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+  });
+
+  it('a request withdrawn elsewhere (no run follows) stops being followed after the pickup grace', async () => {
+    jest.useFakeTimers();
+    const previous = {
+      state: 'succeeded',
+      version: '0.2.0-beta',
+      startedAt: '2026-12-05T20:00:00Z',
+      finishedAt: '2026-12-05T20:01:00Z',
+    };
+    mockGet
+      .mockResolvedValueOnce(
+        withUpdater({
+          status: previous,
+          pending: {
+            version: '0.3.0-beta',
+            requestedBy: 'other-admin',
+            at: '2026-12-06T02:00:00.500Z',
+          },
+        }),
+      )
+      .mockResolvedValue(withUpdater({ status: previous }));
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-pending')).toBeInTheDocument();
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    expect(await screen.findByTestId('ms-updates-starting')).toBeInTheDocument();
+    await act(async () => {
+      jest.advanceTimersByTime(PICKUP_GRACE_MS + POLL_MS);
+    });
+    // No run showed up: it was withdrawn. Back to normal, Update offered, no more reads.
+    expect(await screen.findByTestId('ms-updates-update')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-starting')).not.toBeInTheDocument();
+    const calls = mockGet.mock.calls.length;
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS * 3);
+    });
+    expect(mockGet.mock.calls.length).toBe(calls);
   });
 
   it('isRunFor: the same version, started no earlier than the request (a second of slack)', () => {

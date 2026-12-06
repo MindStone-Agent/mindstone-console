@@ -54,8 +54,13 @@ export type UpdatesView = {
 const BUSY_STATES = new Set(['running', 'rolling_back']);
 /** How often the card re-reads the status while a request waits or an update runs. */
 export const POLL_MS = 5_000;
-/** How long the card follows a request it made before giving up on seeing its run (the updater runs every minute). */
-export const FOLLOW_MS = 15 * 60_000;
+/**
+ * How long the card waits, once a request is no longer waiting, for a run of it to show up. The updater
+ * says "running" as soon as it takes a request (MindStone-Agent, the updater's early status), so a run
+ * appears within moments; none by then means the request was withdrawn (another tab or admin), and the
+ * card stops following. While the run is under way the card follows it by its own status.
+ */
+export const PICKUP_GRACE_MS = 60_000;
 
 type Requested = { version: string; at: string; until: number };
 
@@ -177,7 +182,7 @@ export default function UpdatesCard({ className }: { className: string }) {
   const runState = updater?.status?.state;
   const busyRun = runState !== undefined && BUSY_STATES.has(runState);
   // Any waiting request is followed, whichever tab or admin made it (a reload included), with no deadline
-  // while it waits. The deadline starts when the updater takes it: FOLLOW_MS from then.
+  // while it waits. Once it stops waiting, a run of it must show up within PICKUP_GRACE_MS.
   const pendingVersion = pending?.version;
   const pendingAt = pending?.at;
   useEffect(() => {
@@ -193,7 +198,7 @@ export default function UpdatesCard({ className }: { className: string }) {
     } else {
       setRequested((previous) =>
         previous && previous.until === Infinity
-          ? { ...previous, until: Date.now() + FOLLOW_MS }
+          ? { ...previous, until: Date.now() + PICKUP_GRACE_MS }
           : previous,
       );
     }
@@ -206,6 +211,18 @@ export default function UpdatesCard({ className }: { className: string }) {
   useEffect(() => {
     if (followDone) setRequested(null);
   }, [followDone]);
+  // The deadline is checked when the card renders; make sure it renders at the deadline itself, so it
+  // never waits on a poll whose answer happens to change nothing.
+  const [, setDeadlineTick] = useState(0);
+  const until = requested?.until;
+  useEffect(() => {
+    if (until === undefined || !Number.isFinite(until)) return;
+    const timer = setTimeout(
+      () => setDeadlineTick((tick) => tick + 1),
+      Math.max(0, until - Date.now()) + 50,
+    );
+    return () => clearTimeout(timer);
+  }, [until]);
   const following = requested !== null && !followDone;
   const underWay = Boolean(pending) || busyRun || following;
 
@@ -227,7 +244,7 @@ export default function UpdatesCard({ className }: { className: string }) {
         version,
         at: waiting?.at ?? new Date().toISOString(),
         // Still waiting: no deadline until the updater takes it (the effect above starts it then).
-        until: waiting ? Infinity : Date.now() + FOLLOW_MS,
+        until: waiting ? Infinity : Date.now() + PICKUP_GRACE_MS,
       });
       setConfirming(false);
     } catch (error) {
