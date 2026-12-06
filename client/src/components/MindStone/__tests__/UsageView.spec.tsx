@@ -52,7 +52,7 @@ const mockGet = jest.fn(async (url: string) => {
   if (url === `${BASE}/scope`) return { scope };
   // The price table's reads (admins only): no models priced.
   if (url === `${BASE}/models`) return { ok: true, models: [] };
-  if (url === '/api/mindstone/admin/config') return { config: { usage: {} }, etag: '"e1"' };
+  if (url === '/api/mindstone/admin/usage/prices') return { ok: true, prices: [], etag: '"e1"' };
   const parsed = new URL(url, 'http://x');
   if (parsed.pathname === `${BASE}/summary`) {
     const groupBy = parsed.searchParams.get('groupBy');
@@ -198,7 +198,7 @@ describe('a user who is not an admin', () => {
     expect(screen.queryByTestId('ms-usage-view-user')).not.toBeInTheDocument();
     expect(requested.some((url) => /[?&]user=/.test(url))).toBe(false);
     expect(screen.queryByTestId('ms-prices')).not.toBeInTheDocument();
-    expect(requested).not.toContain('/api/mindstone/admin/config');
+    expect(requested).not.toContain('/api/mindstone/admin/usage/prices');
   });
 });
 

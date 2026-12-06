@@ -85,6 +85,8 @@ const ENDPOINTS = [
   { method: 'post', path: 'updates/check', write: true },
   { method: 'post', path: 'updates/apply', write: true },
   { method: 'delete', path: 'updates/request', write: true },
+  { method: 'get', path: 'usage/prices', write: false },
+  { method: 'put', path: 'usage/prices', write: true },
   { method: 'get', path: 'doctor', write: false },
   { method: 'get', path: 'logs', write: false },
   { method: 'get', path: 'approvals', write: false },
@@ -397,6 +399,12 @@ describe('MindStone admin proxy', () => {
       ['get', 'updates/request'],
       ['post', 'updates/applyx'],
       ['delete', 'updates/request/x'],
+      // The price table: GET and PUT usage/prices only; no other usage route through the admin proxy.
+      ['post', 'usage/prices'],
+      ['patch', 'usage/prices'],
+      ['delete', 'usage/prices'],
+      ['get', 'usage/summary'],
+      ['put', 'usage/prices/x'],
       // Diagnostics: GET doctor and logs only.
       ['get', 'doctorx'],
       ['get', 'doctor/x'],

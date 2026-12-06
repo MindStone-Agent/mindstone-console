@@ -1,9 +1,11 @@
 /**
  * The price table on the admin Usage page (MindStone-Agent #323). Every model the ledger has seen, the
  * unpriced first, and each priced model's price, source and date. An admin prices a model, changes or
- * removes a price; the whole table is saved with PATCH config/usage against the config as it was read
- * (If-Match), so a change made elsewhere in the meantime is refused rather than overwritten. Costs are
- * worked out when the report is read, so a new price costs past calls too: the report reloads after.
+ * removes a price; the whole table is saved with PUT on the table's own route against the table as it
+ * was read (its etag as If-Match), so a change made elsewhere in the meantime is refused, never
+ * overwritten. The table is read there unmasked: a price source is a citation, and the gateway refuses
+ * one that holds a credential. Costs are worked out when the report is read, so a new price costs past
+ * calls too: the report reloads after.
  *
  * Saving a price needs no advanced-settings permission (the gateway's rule).
  */
@@ -15,7 +17,8 @@ import { draftFor, draftToPrice, priceRows, withPrice, withoutPrice } from './pr
 import { USAGE_BASE, count, money } from './usageReport';
 import { useLocalize } from '~/hooks';
 
-const CONFIG_URL = '/api/mindstone/admin/config';
+/** The price table's own route: read and saved whole, unmasked (MindStone-Agent #323). */
+const PRICES_URL = '/api/mindstone/admin/usage/prices';
 const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
 const input =
   'w-full rounded border border-border-medium bg-surface-primary px-2 py-1 text-sm text-text-primary';
@@ -59,14 +62,13 @@ export default function UsagePrices({ onSaved }: { onSaved: () => void }) {
 
   const load = useCallback(async () => {
     try {
-      const [models, config] = await Promise.all([
+      const [models, table] = await Promise.all([
         request.get<{ models?: SeenModel[] }>(`${USAGE_BASE}/models`),
-        request.get<{ config?: { usage?: { prices?: UsagePrice[] } }; etag?: string }>(CONFIG_URL),
+        request.get<{ prices?: UsagePrice[]; etag?: string }>(PRICES_URL),
       ]);
       setSeen(Array.isArray(models?.models) ? models.models : []);
-      const table = config?.config?.usage?.prices;
-      setPrices(Array.isArray(table) ? table : []);
-      setEtag(config?.etag);
+      setPrices(Array.isArray(table?.prices) ? table.prices : []);
+      setEtag(table?.etag);
       setLoadError(null);
     } catch (error) {
       setLoadError(errorText(error) ?? '');
@@ -83,7 +85,7 @@ export default function UsagePrices({ onSaved }: { onSaved: () => void }) {
     setResult(null);
     try {
       const query = etag ? `?ifMatch=${encodeURIComponent(etag)}` : '';
-      await request.patch(`${CONFIG_URL}/usage${query}`, { prices: next });
+      await request.put(`${PRICES_URL}${query}`, { prices: next });
       setEditing(null);
       setResult({ ok: true, text: done });
       await load();

@@ -1,7 +1,8 @@
 /**
  * The price table on the admin Usage page (MindStone-Agent #323), against a stand-in for the gateway:
- * GET /admin/usage/models (models seen), GET /admin/config (the price table and its etag), and
- * PATCH /admin/config/usage, which takes the whole table and refuses a stale etag with 412.
+ * GET /admin/usage/models (models seen), and the table's own route, GET /admin/usage/prices (the table,
+ * unmasked, and its etag) and PUT /admin/usage/prices, which takes the whole table and refuses a stale
+ * etag with 412.
  */
 import { join } from 'path';
 import { readFileSync } from 'fs';
@@ -35,10 +36,10 @@ const mockGet = jest.fn(async (url: string) => {
       ],
     };
   }
-  if (url === '/api/mindstone/admin/config') return { config: { usage: { prices: stored } }, etag };
+  if (url === '/api/mindstone/admin/usage/prices') return { ok: true, prices: stored, etag };
   throw new Error(`unexpected GET ${url}`);
 });
-const mockPatch = jest.fn(async (url: string, body: { prices: Price[] }) => {
+const mockPut = jest.fn(async (url: string, body: { prices: Price[] }) => {
   patches.push({ url, body });
   if (staleOnce) {
     staleOnce = false;
@@ -54,7 +55,7 @@ jest.mock('librechat-data-provider', () => ({
   ...jest.requireActual('librechat-data-provider'),
   request: {
     get: (url: string) => mockGet(url),
-    patch: (url: string, body: { prices: Price[] }) => mockPatch(url, body),
+    put: (url: string, body: { prices: Price[] }) => mockPut(url, body),
   },
 }));
 
@@ -112,7 +113,7 @@ it('prices an unpriced model: the whole table is saved against the etag it was r
   fireEvent.click(within(form).getByLabelText('com_mindstone_prices_reference_label'));
   fireEvent.click(screen.getByTestId('ms-prices-save'));
   await waitFor(() => expect(patches).toHaveLength(1));
-  expect(patches[0].url).toBe('/api/mindstone/admin/config/usage?ifMatch=%22e1%22');
+  expect(patches[0].url).toBe('/api/mindstone/admin/usage/prices?ifMatch=%22e1%22');
   expect(patches[0].body.prices).toEqual([
     GPT,
     {
@@ -156,11 +157,13 @@ it('a table changed elsewhere is refused (412), read again, and the next save us
   );
   expect(onSaved).not.toHaveBeenCalled();
   await waitFor(() =>
-    expect(mockGet.mock.calls.filter(([u]) => u === '/api/mindstone/admin/config').length).toBe(2),
+    expect(
+      mockGet.mock.calls.filter(([u]) => u === '/api/mindstone/admin/usage/prices').length,
+    ).toBe(2),
   );
   fireEvent.click(screen.getByTestId('ms-prices-save'));
   await waitFor(() => expect(patches).toHaveLength(2));
-  expect(patches[1].url).toBe('/api/mindstone/admin/config/usage?ifMatch=%22e2%22');
+  expect(patches[1].url).toBe('/api/mindstone/admin/usage/prices?ifMatch=%22e2%22');
   expect(patches[1].body.prices).toEqual([{ ...GPT, output: 12 }]);
 });
 
