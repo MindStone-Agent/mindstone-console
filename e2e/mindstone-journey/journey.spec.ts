@@ -2043,7 +2043,7 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
           await expect(page.getByTestId('ms-plan-tool-result')).toContainText('The plan tool is on.', { timeout: 30_000 });
         }
         await toggle.click();
-        await expect(page.getByTestId('ms-plan-tool-result')).toContainText('The plan tool is off. No chat keeps or shows a plan.', { timeout: 30_000 });
+        await expect(page.getByTestId('ms-plan-tool-result')).toContainText('The plan tool is off: no chat writes a plan', { timeout: 30_000 });
         expect((await todoOf())?.enabled, 'off on Settings is off in the gateway config').toBe(false);
         await toggle.click();
         await expect(page.getByTestId('ms-plan-tool-result')).toContainText('The plan tool is on.', { timeout: 30_000 });
@@ -2064,7 +2064,7 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
       await navigate(page, '/c/new');
       await ensureMindStoneModel(page, testInfo);
       const request =
-        'Use your todo tool to write a plan for this, then do it and mark each step done: a one-line tagline, a two-sentence blurb, and a short tweet for a coffee shop called Northbeam.';
+        'Use your todo tool to write a plan for this, then do it and mark each step done, and leave the plan in place (don\'t clear it): a one-line tagline, a two-sentence blurb, and a short tweet for a made-up neighborhood coffee shop.';
       const reply = await sendAndWaitForReply(page, request);
       await attachText(testInfo, 'plan-chat.txt', `> ${request}\n\n< ${reply.text}`);
       expectAnswer(reply, 'the multi-step request');
