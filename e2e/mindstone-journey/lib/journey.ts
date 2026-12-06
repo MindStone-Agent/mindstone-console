@@ -658,6 +658,34 @@ export async function probeGatewayAdmin(route: string): Promise<{ route: string;
   return { route, status: response.status, error: String(body?.error ?? '') };
 }
 
+/**
+ * A gateway admin route's JSON, read from node as a given caller: J14 (the usage report, MindStone-Agent
+ * #323) reads the gateway's own totals as the admin (`role: 'admin'`, every user's usage) and as a
+ * non-admin (`role: 'user'` with their id, held to their own), to check the page against. Times out
+ * like probeGatewayAdmin.
+ */
+export async function gatewayJson<T = unknown>(
+  route: string,
+  caller: { userId: string; role: 'admin' | 'user' },
+): Promise<{ status: number; json: T }> {
+  const base = process.env.UAT_GATEWAY_URL;
+  if (!base) throw new Error('UAT_GATEWAY_URL is not set (run through run-journey.sh)');
+  const headers = Object.fromEntries([
+    headerFromFile('UAT_GATEWAY_AUTH_HEADER_FILE'),
+    headerFromFile('UAT_GATEWAY_ADMIN_HEADER_FILE'),
+    ['x-mindstone-user-id', caller.userId],
+    ['x-mindstone-user-role', caller.role],
+  ]);
+  const response = await stall.nodeFetch(`${base}${route}`, { headers, timeoutMs: API_TIMEOUT_MS }).catch(stallRecorded);
+  let json: unknown;
+  try {
+    json = JSON.parse(response.text);
+  } catch {
+    json = response.text;
+  }
+  return { status: response.status, json: json as T };
+}
+
 type TranscriptLine = {
   role?: string;
   text?: string;
