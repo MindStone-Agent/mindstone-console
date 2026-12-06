@@ -2716,17 +2716,18 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
       // Whatever happened above, the UAT price must not be left in the config: put the table back through
       // the admin API (only the entry U7 wrote), and a failure to do so fails the gate, as J10's and J12's do.
       try {
-        const current = await consoleApi<{ config?: { usage?: { prices?: Array<{ model?: string; source?: string }> } }; etag?: string }>(
+        // The price table's own route (MindStone-Agent #323), read and saved whole with its etag.
+        const current = await consoleApi<{ prices?: Array<{ model?: string; source?: string }>; etag?: string }>(
           page,
           'GET',
-          '/api/mindstone/admin/config',
+          '/api/mindstone/admin/usage/prices',
         );
-        const prices = current.json?.config?.usage?.prices ?? [];
+        const prices = current.json?.prices ?? [];
         if (prices.some((entry) => entry.model === firstModel && entry.source === 'UAT journey price')) {
           const left = prices.filter((entry) => !(entry.model === firstModel && entry.source === 'UAT journey price'));
           const query = current.json?.etag ? `?ifMatch=${encodeURIComponent(current.json.etag)}` : '';
-          const put = await consoleApi(page, 'PATCH', `/api/mindstone/admin/config/usage${query}`, { prices: left });
-          if (put.status !== 200) recordRestoreFailure('J14', `the UAT price for ${firstModel} could not be removed (PATCH ${put.status})`);
+          const put = await consoleApi(page, 'PUT', `/api/mindstone/admin/usage/prices${query}`, { prices: left });
+          if (put.status !== 200) recordRestoreFailure('J14', `the UAT price for ${firstModel} could not be removed (PUT ${put.status})`);
         }
       } catch (error) {
         recordRestoreFailure('J14', `the UAT price for ${firstModel} could not be checked: ${(error as Error).message}`);
