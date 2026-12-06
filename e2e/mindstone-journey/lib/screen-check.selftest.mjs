@@ -13,7 +13,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('@playwright/test');
-const { screenMatch, screenNeedles } = require('./screen-match.js');
+const { screenMatch, screenNeedles, screenDiagnose } = require('./screen-match.js');
 // lib/journey.ts's screenText, copied for the offline test (keep in step).
 const screenText = (text) =>
   text
@@ -155,10 +155,34 @@ let needleFailures = 0;
   console.log(`  ${ok ? 'ok  ' : 'FAIL'} screenNeedles keeps inline triple-backtick text (${JSON.stringify(got)})`);
 }
 
+// screenDiagnose (what the page showed when the check gave up): each needle is shown, hidden or absent, and the row's
+// presence is reported, so a flaky on-screen failure names its cause.
+const diagnoses = [
+  {
+    name: 'diagnosis: a needle in a hidden body of the row is "hidden", the other "shown"',
+    html: `<div id="a1" role="group" class="message-render"><div class="agent-turn"><div data-testid="message-body"><p>The shop: The Stoop</p></div><div data-testid="message-body" class="hide"><p>Tagline: Good coffee</p></div></div></div>`,
+    arg: { needles: ['The shop: The Stoop', 'Tagline: Good coffee'], role: 'assistant', messageId: 'a1' },
+    check: (d) => d.rowExists === true && d.needles[0].state === 'shown' && d.needles[1].state === 'hidden',
+  },
+  {
+    name: 'diagnosis: no row with the stored id, and a needle nowhere, is reported as such',
+    html: row('tmp-1', 'agent-turn', 'Something else entirely.'),
+    arg: { needles: ['The shop: The Stoop'], role: 'assistant', messageId: 'a1' },
+    check: (d) => d.rowExists === false && d.needles[0].state === 'absent' && d.rowIds.includes('tmp-1') && d.lastTurns[0].includes('Something else'),
+  },
+];
+
 const browser = await chromium.launch();
 let failures = 0;
 try {
   const page = await browser.newPage();
+  for (const c of diagnoses) {
+    await page.setContent(`<style>.hide * { display: none !important; } .hide { display: none !important; }</style>${c.html}`);
+    const got = await page.evaluate(screenDiagnose, c.arg);
+    const ok = c.check(got);
+    if (!ok) failures += 1;
+    console.log(`  ${ok ? 'ok  ' : 'FAIL'} ${c.name}${ok ? '' : ` (got ${JSON.stringify(got)})`}`);
+  }
   for (const c of cases) {
     await page.setContent(`<style>.hide * { display: none !important; }</style>${c.html}`);
     const got = await page.evaluate(screenMatch, c.arg);
@@ -169,7 +193,7 @@ try {
 } finally {
   await browser.close();
 }
-const total = cases.length + needleControls;
+const total = cases.length + diagnoses.length + needleControls;
 const bad = failures + needleFailures;
 console.log(`screen-check self-test: ${total - bad} of ${total} controls behaved`);
 process.exit(bad ? 1 : 0);

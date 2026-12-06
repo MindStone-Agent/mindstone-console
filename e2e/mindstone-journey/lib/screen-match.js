@@ -63,4 +63,42 @@ function screenNeedles(text, screenText) {
   return out;
 }
 
-module.exports = { screenMatch, screenNeedles };
+/**
+ * Why screenMatch found nothing (in-page, self-contained like screenMatch): taken the moment the check gives up,
+ * before anything else in the test changes the page (J12's finally opens another chat, so the snapshot Playwright
+ * saves afterwards shows that chat, not the failure). Reports the address, whether the stored reply's row exists,
+ * each needle as 'shown' (in a visible body of the row, or of an assistant turn when there is no row), 'hidden' (in
+ * the DOM, in a body that isn't visible: a collapsed block) or 'absent', and the last assistant turns' visible text.
+ */
+function screenDiagnose({ needle, needles, role, messageId }) {
+  const flat = (s) =>
+    String(s)
+      .replace(/[*_`#>|~]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const visible = (el) => (el.checkVisibility ? el.checkVisibility() : el.offsetParent !== null);
+  const wanted = (Array.isArray(needles) && needles.length ? needles : [needle]).filter((n) => typeof n === 'string' && n);
+  const turnClass = role === 'user' ? 'user-turn' : 'agent-turn';
+  const row = messageId ? document.getElementById(messageId) : null;
+  const scope = row ?? document;
+  const bodies = Array.from(scope.querySelectorAll(`.${turnClass} [data-testid="message-body"]`));
+  const shownText = bodies.filter(visible).map((el) => flat(el.innerText));
+  const allText = bodies.map((el) => flat(el.textContent));
+  const needleState = wanted.map((n) => ({
+    needle: n.length > 80 ? `${n.slice(0, 80)}…` : n,
+    state: shownText.some((s) => s.includes(n)) ? 'shown' : allText.some((s) => s.includes(n)) ? 'hidden' : 'absent',
+  }));
+  const turns = Array.from(document.querySelectorAll(`.${turnClass}`));
+  return {
+    url: location.pathname,
+    rowExists: Boolean(row),
+    rowIds: Array.from(document.querySelectorAll('.message-render[id]')).map((el) => el.id).slice(-6),
+    needles: needleState,
+    lastTurns: turns.slice(-3).map((turn) => {
+      const text = flat(turn.innerText);
+      return text.length > 160 ? `${text.slice(0, 160)}…` : text;
+    }),
+  };
+}
+
+module.exports = { screenMatch, screenNeedles, screenDiagnose };
