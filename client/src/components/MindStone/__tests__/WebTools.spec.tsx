@@ -24,6 +24,7 @@ let advanced: boolean;
 /** The config's etag in the stand-in gateway; the page's is '"e1"'. */
 let gatewayEtag: string;
 let secretFails: boolean;
+let patchTimesOut: boolean;
 const secrets: Record<string, string> = {};
 
 const mockGet = jest.fn(async (url: string) => {
@@ -57,6 +58,14 @@ function merge(target: unknown, patch: unknown): unknown {
 }
 const mockPatch = jest.fn(async (url: string, patch: Json) => {
   if (!url.startsWith(`${BASE}/config/tools`)) throw new Error(`unexpected PATCH ${url}`);
+  if (patchTimesOut) {
+    throw {
+      response: {
+        status: 504,
+        data: { error: "the MindStone gateway didn't answer in time; it may still finish" },
+      },
+    };
+  }
   const ifMatch = new URL(url, 'http://x').searchParams.get('ifMatch');
   if (ifMatch !== null && ifMatch !== gatewayEtag) {
     throw { response: { status: 412, data: { ok: false, error: 'the config changed' } } };
@@ -133,6 +142,7 @@ beforeEach(() => {
   config = {};
   gatewayEtag = '"e1"';
   secretFails = false;
+  patchTimesOut = false;
   for (const key of Object.keys(secrets)) delete secrets[key];
   mockGet.mockClear();
   mockPost.mockClear();
@@ -374,6 +384,17 @@ it('a key stored, then the config save refused: says only that the key was store
   expect(config).toEqual({
     tools: { web: { search: { provider: 'brave', tokenFile: BRAVE_TOKEN_FILE } } },
   });
+});
+
+it('a key stored, then no answer in time (504): no claim that the settings were not changed', async () => {
+  patchTimesOut = true;
+  renderCard(true);
+  fireEvent.change(screen.getByTestId('ms-web-provider-select'), { target: { value: 'brave' } });
+  fireEvent.change(screen.getByTestId('ms-web-brave-key'), { target: { value: 'KEY' } });
+  fireEvent.click(screen.getByTestId('ms-web-provider-save'));
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('it may still finish'));
+  expect(secrets['web-search-brave']).toBe('KEY');
+  expect(screen.getByRole('alert')).not.toHaveTextContent('com_mindstone_web_key_stored_only');
 });
 
 it('a refusal with no key stored adds no note', async () => {

@@ -152,7 +152,9 @@ export default function WebTools({
       await onSaved();
     } catch (error) {
       failed(error, false);
-      if (keyStored) {
+      // Only after a refusal (4xx): a 502, a 504 or a dropped connection may still have saved.
+      const refusedStatus = statusOf(error);
+      if (keyStored && refusedStatus !== undefined && refusedStatus >= 400 && refusedStatus < 500) {
         // Only what this save did: the key went to the secrets endpoint, and the settings weren't
         // changed by it. Whether searches use that key depends on a config this card may not have.
         const note = localize('com_mindstone_web_key_stored_only');
