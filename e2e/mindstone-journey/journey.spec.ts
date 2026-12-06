@@ -791,7 +791,9 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
     await navigate(page, '/mindstone');
     const state = page.getByTestId('ms-advanced-state');
     await expect(state).toBeVisible();
-    await expect(page.getByTestId('ms-sys-skills')).toBeVisible();
+    // The row sits in a collapsed status section (attached, not visible): wait for its text, not its visibility,
+    // as the after-install check does with toContainText.
+    await expect(page.getByTestId('ms-sys-skills')).toContainText(/\b\d+ installed\b/);
     installedBefore = await installedCount();
     note(testInfo, `installed before: ${installedBefore}`);
     if ((await state.textContent())?.trim() === 'Off.') {
