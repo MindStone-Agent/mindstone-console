@@ -64,7 +64,7 @@ export default function UpdatesCard({ className }: { className: string }) {
         setUnavailable(true);
         return;
       }
-      setLoadError(localize('com_mindstone_updates_load_failed'));
+      setLoadError(errorText(error) ?? localize('com_mindstone_updates_load_failed'));
     }
   }, [localize]);
 
