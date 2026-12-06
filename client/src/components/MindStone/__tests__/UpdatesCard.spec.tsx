@@ -360,6 +360,71 @@ describe('UpdatesCard: updating from the Console (MindStone-Agent #322 part C)',
     expect(mockGet.mock.calls.length).toBe(calls);
   });
 
+  it('a card opened while a request waits (a reload, another admin) follows it through the gap too', async () => {
+    jest.useFakeTimers();
+    const previous = {
+      state: 'succeeded',
+      version: '0.2.0-beta',
+      startedAt: '2026-12-05T20:00:00Z',
+      finishedAt: '2026-12-05T20:01:00Z',
+    };
+    mockGet
+      .mockResolvedValueOnce(
+        withUpdater({
+          status: previous,
+          pending: {
+            version: '0.3.0-beta',
+            requestedBy: 'other-admin',
+            at: '2026-12-06T02:00:00.500Z',
+          },
+        }),
+      )
+      .mockResolvedValue(withUpdater({ status: previous }));
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-pending')).toBeInTheDocument();
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    expect(await screen.findByTestId('ms-updates-starting')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+    const calls = mockGet.mock.calls.length;
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS * 2);
+    });
+    // Still following.
+    expect(mockGet.mock.calls.length).toBeGreaterThan(calls);
+  });
+
+  it('a request that waits longer than the follow time is still followed when the updater takes it', async () => {
+    jest.useFakeTimers();
+    const previous = {
+      state: 'succeeded',
+      version: '0.2.0-beta',
+      startedAt: '2026-12-05T20:00:00Z',
+      finishedAt: '2026-12-05T20:01:00Z',
+    };
+    const waiting = withUpdater({
+      status: previous,
+      pending: { version: '0.3.0-beta', requestedBy: 'u1', at: '2026-12-06T02:00:00.500Z' },
+    });
+    let pickedUp = false;
+    mockGet.mockImplementation(async () =>
+      pickedUp ? withUpdater({ status: previous }) : waiting,
+    );
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-pending')).toBeInTheDocument();
+    // Twenty minutes of waiting (the updater late: a stale lock, a timer that isn't running).
+    await act(async () => {
+      jest.advanceTimersByTime(20 * 60_000);
+    });
+    pickedUp = true;
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    expect(await screen.findByTestId('ms-updates-starting')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+  });
+
   it('isRunFor: the same version, started no earlier than the request (a second of slack)', () => {
     const at = '2026-12-06T02:00:00.500Z';
     expect(

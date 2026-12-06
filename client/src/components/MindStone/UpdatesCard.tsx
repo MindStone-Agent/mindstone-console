@@ -176,7 +176,29 @@ export default function UpdatesCard({ className }: { className: string }) {
   const pending = updater?.pending ?? null;
   const runState = updater?.status?.state;
   const busyRun = runState !== undefined && BUSY_STATES.has(runState);
-  // Our request's run has ended (or we've waited long enough): stop following it.
+  // Any waiting request is followed, whichever tab or admin made it (a reload included), with no deadline
+  // while it waits. The deadline starts when the updater takes it: FOLLOW_MS from then.
+  const pendingVersion = pending?.version;
+  const pendingAt = pending?.at;
+  useEffect(() => {
+    if (pendingVersion !== undefined && pendingAt !== undefined) {
+      setRequested((previous) =>
+        previous &&
+        previous.version === pendingVersion &&
+        previous.at === pendingAt &&
+        previous.until === Infinity
+          ? previous
+          : { version: pendingVersion, at: pendingAt, until: Infinity },
+      );
+    } else {
+      setRequested((previous) =>
+        previous && previous.until === Infinity
+          ? { ...previous, until: Date.now() + FOLLOW_MS }
+          : previous,
+      );
+    }
+  }, [pendingVersion, pendingAt]);
+  // Our request's run has ended (or we've waited long enough since the pickup): stop following it.
   const followDone =
     requested !== null &&
     (Date.now() > requested.until ||
@@ -200,10 +222,12 @@ export default function UpdatesCard({ className }: { className: string }) {
     try {
       const next = (await request.post(`${UPDATES_URL}/apply`, { version })) as UpdatesView;
       setView(next);
+      const waiting = next?.updater?.pending;
       setRequested({
         version,
-        at: next?.updater?.pending?.at ?? new Date().toISOString(),
-        until: Date.now() + FOLLOW_MS,
+        at: waiting?.at ?? new Date().toISOString(),
+        // Still waiting: no deadline until the updater takes it (the effect above starts it then).
+        until: waiting ? Infinity : Date.now() + FOLLOW_MS,
       });
       setConfirming(false);
     } catch (error) {
