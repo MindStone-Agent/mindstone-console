@@ -37,8 +37,8 @@ jobs:
     uses: ./.github/workflows/docker-publish.yml
     with:
       images: >-
-        [{"target":"api-build","file":"Dockerfile.multi","image_name":"lc-dev-api"},
-         {"target":"node","file":"Dockerfile","image_name":"lc-dev"}]
+        [{"target":"api-build","file":"Dockerfile.multi","image_name":"mindstone-console-dev-branch-api"},
+         {"target":"node","file":"Dockerfile","image_name":"mindstone-console-dev-branch"}]
       tag_suffixes: |
         ${{ github.sha }}
         latest

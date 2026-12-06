@@ -4,6 +4,14 @@ on:
   push:
     tags:
       - 'v*'
+  # Builds an existing release tag's code with this workflow as it is now, e.g. a tag whose own
+  # copy of this file can no longer publish. The tag is checked out; nothing is re-tagged.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing release tag, e.g. v0.1.0-beta
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -27,7 +35,7 @@ jobs:
       - name: Validate release tag
         id: release-tag
         env:
-          REF_NAME: ${{ github.ref_name }}
+          REF_NAME: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
           TAG_REGEX='^v[0-9]+[.][0-9]+[.][0-9]+(-(rc|beta|alpha)([.]?[0-9]+)?)?$'
@@ -66,10 +74,11 @@ jobs:
     uses: ./.github/workflows/docker-publish.yml
     with:
       images: >-
-        [{"target":"api-build","file":"Dockerfile.multi","image_name":"librechat-api"},
-         {"target":"node","file":"Dockerfile","image_name":"librechat"}]
+        [{"target":"api-build","file":"Dockerfile.multi","image_name":"mindstone-console-api"},
+         {"target":"node","file":"Dockerfile","image_name":"mindstone-console"}]
       tag_suffixes: ${{ needs.resolve-tags.outputs.tag_suffixes }}
-      build_branch: ${{ github.ref_name }}
+      checkout_ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || '' }}
+      build_branch: ${{ inputs.tag || github.ref_name }}
     secrets:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
