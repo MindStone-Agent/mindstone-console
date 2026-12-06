@@ -131,6 +131,16 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
     expect(screen.queryByText(/unknown admin endpoint/)).toBeNull();
   });
 
+  it("shows the proxy's own words for a load error other than 404", async () => {
+    mockGet.mockRejectedValue({
+      response: { status: 503, data: { error: 'MINDSTONE_GATEWAY_URL must be set' } },
+    });
+    render(<UpdatesCard className="card" />);
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('MINDSTONE_GATEWAY_URL must be set'),
+    );
+  });
+
   it('says so when the updates cannot be loaded', async () => {
     mockGet.mockRejectedValue(new Error('network'));
     render(<UpdatesCard className="card" />);
