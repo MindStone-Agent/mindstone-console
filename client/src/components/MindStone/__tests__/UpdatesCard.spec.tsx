@@ -121,6 +121,16 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
     );
   });
 
+  it('shows no card for a gateway without release checks (404)', async () => {
+    mockGet.mockRejectedValue({
+      response: { status: 404, data: { error: 'unknown admin endpoint' } },
+    });
+    const { container } = render(<UpdatesCard className="card" />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await waitFor(() => expect(container.querySelector('[data-testid="ms-updates"]')).toBeNull());
+    expect(screen.queryByText(/unknown admin endpoint/)).toBeNull();
+  });
+
   it('says so when the updates cannot be loaded', async () => {
     mockGet.mockRejectedValue(new Error('network'));
     render(<UpdatesCard className="card" />);

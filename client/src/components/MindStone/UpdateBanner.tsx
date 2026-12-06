@@ -57,6 +57,8 @@ export default function MindStoneUpdateBanner() {
       if (read(SETUP_DONE_KEY) !== '1') {
         const status = await request.get<{ onboarded?: unknown }>(STATUS_URL);
         if (status?.onboarded !== true) return;
+        // Remember it for the tab, as the setup banner does, so neither asks again.
+        write(SETUP_DONE_KEY, '1');
       }
       if (active) setUpdate({ latest, current: view.current?.version ?? '' });
     })().catch(() => {
@@ -100,7 +102,7 @@ export default function MindStoneUpdateBanner() {
         <button
           type="button"
           className="rounded p-1 text-text-secondary hover:bg-surface-hover"
-          aria-label={localize('com_mindstone_setup_banner_dismiss')}
+          aria-label={localize('com_mindstone_update_banner_dismiss')}
           onClick={dismiss}
         >
           <X className="h-4 w-4" aria-hidden="true" />

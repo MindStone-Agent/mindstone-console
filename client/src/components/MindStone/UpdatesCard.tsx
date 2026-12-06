@@ -50,6 +50,8 @@ export default function UpdatesCard({ className }: { className: string }) {
   const localize = useLocalize();
   const [view, setView] = useState<UpdatesView | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  /** A gateway without release checks (before MindStone-Agent #322) answers 404: no card then. */
+  const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
 
@@ -58,7 +60,11 @@ export default function UpdatesCard({ className }: { className: string }) {
       setView(await request.get<UpdatesView>(UPDATES_URL));
       setLoadError(null);
     } catch (error) {
-      setLoadError(errorText(error) ?? localize('com_mindstone_updates_load_failed'));
+      if ((error as { response?: { status?: number } })?.response?.status === 404) {
+        setUnavailable(true);
+        return;
+      }
+      setLoadError(localize('com_mindstone_updates_load_failed'));
     }
   }, [localize]);
 
@@ -84,6 +90,8 @@ export default function UpdatesCard({ className }: { className: string }) {
       setBusy(false);
     }
   };
+
+  if (unavailable) return null;
 
   const checksOff = view?.check?.check === false;
   const latest = view?.latest ?? null;

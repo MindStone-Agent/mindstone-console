@@ -1,5 +1,5 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import MindStoneUpdateBanner, { UPDATE_BANNER_DISMISSED_KEY } from '../UpdateBanner';
 import { SETUP_DONE_KEY } from '../SetupBanner';
 
@@ -29,6 +29,9 @@ function serve(answers: Record<string, unknown>) {
     url in answers ? Promise.resolve(answers[url]) : Promise.reject(new Error(`unexpected ${url}`)),
   );
 }
+
+/** Let every pending request and state update settle. */
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
 function renderBanner() {
   return render(
@@ -69,6 +72,8 @@ describe('MindStoneUpdateBanner (MindStone-Agent #322)', () => {
     renderBanner();
     expect(await screen.findByTestId('mindstone-update-banner')).toBeInTheDocument();
     expect(mockGet).toHaveBeenCalledWith('/api/mindstone/admin/status');
+    // Remembered for the tab, so neither banner asks the status again.
+    expect(sessionStorage.getItem(SETUP_DONE_KEY)).toBe('1');
   });
 
   it('stays hidden while setup is not done, so it never sits on the setup banner', async () => {
@@ -78,20 +83,24 @@ describe('MindStoneUpdateBanner (MindStone-Agent #322)', () => {
     });
     renderBanner();
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith('/api/mindstone/admin/status'));
+    await settle();
     expect(screen.queryByTestId('mindstone-update-banner')).toBeNull();
+    expect(sessionStorage.getItem(SETUP_DONE_KEY)).toBeNull();
   });
 
   it('stays hidden, and asks nothing else, when there is no update', async () => {
     serve({ '/api/mindstone/admin/updates': updates(false) });
     renderBanner();
-    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+    await settle();
+    expect(mockGet).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId('mindstone-update-banner')).toBeNull();
   });
 
   it('stays hidden, without an error, when the call fails', async () => {
     serve({});
     renderBanner();
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await settle();
+    expect(mockGet).toHaveBeenCalled();
     expect(screen.queryByTestId('mindstone-update-banner')).toBeNull();
   });
 
@@ -99,7 +108,7 @@ describe('MindStoneUpdateBanner (MindStone-Agent #322)', () => {
     mockRole = 'USER';
     serve({ '/api/mindstone/admin/updates': updates(true) });
     renderBanner();
-    await new Promise((r) => setTimeout(r, 20));
+    await settle();
     expect(mockGet).not.toHaveBeenCalled();
     expect(screen.queryByTestId('mindstone-update-banner')).toBeNull();
   });
@@ -109,13 +118,14 @@ describe('MindStoneUpdateBanner (MindStone-Agent #322)', () => {
     serve({ '/api/mindstone/admin/updates': updates(true) });
     const first = renderBanner();
     fireEvent.click(
-      await screen.findByRole('button', { name: 'com_mindstone_setup_banner_dismiss' }),
+      await screen.findByRole('button', { name: 'com_mindstone_update_banner_dismiss' }),
     );
     expect(screen.queryByTestId('mindstone-update-banner')).toBeNull();
     expect(sessionStorage.getItem(UPDATE_BANNER_DISMISSED_KEY)).toBe('0.3.0-beta');
     first.unmount();
     renderBanner();
-    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+    await settle();
+    expect(mockGet).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId('mindstone-update-banner')).toBeNull();
     serve({ '/api/mindstone/admin/updates': updates(true, '0.4.0-beta') });
     renderBanner();

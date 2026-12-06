@@ -3230,6 +3230,7 @@
   "com_mindstone_update_banner": "MindStone {{0}} is available.",
   "com_mindstone_update_banner_current": "You have {{0}}.",
   "com_mindstone_update_banner_action": "See what's new",
+  "com_mindstone_update_banner_dismiss": "Dismiss the update notice",
   "com_mindstone_updates": "Updates",
   "com_mindstone_updates_current": "This install: MindStone-Agent {{0}}, Console {{1}}.",
   "com_mindstone_updates_unknown": "unknown",
