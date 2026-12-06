@@ -81,7 +81,7 @@ export default function PlanCard({
             : null,
         );
       } catch {
-        // No plan (404), the tool off, or the gateway unreachable: nothing to show.
+        // The gateway unreachable, or a 404 from an older Console server: nothing to show.
         if (!signal.cancelled) setPlan(null);
       }
     },

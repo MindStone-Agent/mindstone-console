@@ -19,6 +19,7 @@ jest.mock('~/server/middleware', () => ({
     req.user ? next() : res.status(401).json({ message: 'Unauthorized' }),
 }));
 
+const { logger } = require('@librechat/data-schemas');
 const router = require('../mindstonePlan');
 
 let gateway;
@@ -29,8 +30,12 @@ let answer;
 beforeAll(async () => {
   gateway = http.createServer((req, res) => {
     seen.push({ method: req.method, url: req.url, headers: req.headers });
-    const { status = 200, body = '{"ok":true,"items":[],"counts":{}}' } = answer(req);
-    res.writeHead(status, { 'content-type': 'application/json' });
+    const {
+      status = 200,
+      body = '{"ok":true,"items":[],"counts":{}}',
+      type = 'application/json',
+    } = answer(req);
+    res.writeHead(status, { 'content-type': type });
     res.end(body);
   });
   await new Promise((resolve) => gateway.listen(0, '127.0.0.1', resolve));
@@ -40,6 +45,7 @@ beforeAll(async () => {
 afterAll(() => new Promise((resolve) => gateway.close(resolve)));
 
 beforeEach(() => {
+  jest.clearAllMocks();
   seen = [];
   answer = () => ({});
   process.env.MINDSTONE_GATEWAY_URL = gatewayUrl;
@@ -110,13 +116,15 @@ it('a read the gateway answers 404 is an empty plan, so the browser logs no fail
   );
   expect(res.status).toBe(200);
   expect(res.body).toEqual({ ok: true, items: [] });
-  // A 404 that isn't JSON (a gateway without the route) reads the same.
-  answer = () => ({ status: 404, body: 'Not Found' });
+  expect(logger.warn).not.toHaveBeenCalled();
+  // A 404 that isn't JSON (likely a gateway URL pointing at another server) reads the same, and is logged.
+  answer = () => ({ status: 404, body: 'Not Found', type: 'text/plain' });
   const plain = await request(app({ id: 'u-1', role: 'USER' })).get(
     '/api/mindstone-plan/conversations/conv-1',
   );
   expect(plain.status).toBe(200);
   expect(plain.body).toEqual({ ok: true, items: [] });
+  expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('404 without JSON'));
 });
 
 it('a DELETE the gateway answers 404 passes through as it is', async () => {
