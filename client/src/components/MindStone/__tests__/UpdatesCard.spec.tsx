@@ -32,6 +32,7 @@ const newer = {
   },
   updateAvailable: true,
   error: null,
+  installer: 'sh',
 };
 
 describe('UpdatesCard (MindStone-Agent #322)', () => {
@@ -50,7 +51,7 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
       'com_mindstone_updates_current:0.2.0-beta|0.1.0-beta',
     );
     expect(screen.getByTestId('ms-updates-command')).toHaveTextContent(
-      'install-stack.sh --ref v0.3.0-beta --console-ref v0.2.0-beta',
+      'curl -fsSL https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.sh | bash -s -- --ref v0.3.0-beta --console-ref v0.2.0-beta',
     );
     // The release notes are untrusted: shown as text, never as markup.
     expect(
@@ -153,9 +154,45 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
   });
 
   it('leaves the Console ref out when the notes name none', () => {
-    expect(updateCommand({ ...newer.latest, consoleVersion: null })).toBe(
-      'install-stack.sh --ref v0.3.0-beta',
+    expect(updateCommand({ ...newer.latest, consoleVersion: null }, 'sh')).toBe(
+      'curl -fsSL https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.sh | bash -s -- --ref v0.3.0-beta',
     );
+    expect(updateCommand({ ...newer.latest, consoleVersion: null }, 'ps1')).toBe(
+      '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.ps1))) -Ref v0.3.0-beta',
+    );
+  });
+
+  it('a Windows install (MindStone-Agent #357) is shown the PowerShell command, and that the updater is not there yet', async () => {
+    mockGet.mockResolvedValue({ ...newer, installer: 'ps1' });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-command')).toHaveTextContent(
+      '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.ps1))) -Ref v0.3.0-beta -ConsoleRef v0.2.0-beta',
+    );
+    expect(screen.getByTestId('ms-updates-command')).not.toHaveTextContent('install-stack.sh');
+    expect(screen.getByTestId('ms-updates-no-updater')).toHaveTextContent(
+      'com_mindstone_updates_no_updater_windows',
+    );
+    expect(screen.queryByText('com_mindstone_updates_no_updater')).not.toBeInTheDocument();
+  });
+
+  it('the command fetches the installer from the repo the gateway checks, and only an owner/name repo', () => {
+    expect(updateCommand(newer.latest, 'sh', 'acme/fork-agent')).toContain(
+      'https://raw.githubusercontent.com/acme/fork-agent/v0.3.0-beta/install-stack.sh',
+    );
+    expect(updateCommand(newer.latest, 'ps1', 'acme/fork; rm -rf /')).toContain(
+      'https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.ps1',
+    );
+  });
+
+  it('when the gateway cannot tell the installer, no command: a pointer to the README with the release', async () => {
+    const { installer: _installer, ...unknown } = newer;
+    mockGet.mockResolvedValue(unknown);
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-readme')).toHaveTextContent(
+      'com_mindstone_updates_readme:v0.3.0-beta',
+    );
+    expect(screen.queryByTestId('ms-updates-command')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-no-updater')).not.toBeInTheDocument();
   });
 });
 
