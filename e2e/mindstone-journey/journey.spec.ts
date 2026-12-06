@@ -2680,6 +2680,63 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
     }
   });
 
+  await test.step('U7: the admin prices the most used model in the price table; the report costs it, then the price is removed', async () => {
+    await navigate(page, '/mindstone/usage');
+    await expect(page.getByRole('heading', { level: 1, name: 'Usage', exact: true })).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('ms-usage-range').selectOption('all');
+    const table = page.getByTestId('ms-prices-table');
+    await expect(table).toBeVisible({ timeout: 30_000 });
+    // The first row is the most used unpriced model (unpriced first, then by calls).
+    const firstModel = ((await table.locator('tbody tr').first().locator('td').first().textContent()) ?? '').trim();
+    expect(firstModel, 'the price table lists a model the agent used').toMatch(/^[^/\s]+\/\S+$/);
+    const before = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
+    expect(before.json.totals?.pricing, 'no prices are set on a fresh install').toBe('unpriced');
+    try {
+    await page.getByTestId(`ms-prices-edit-${firstModel}`).click();
+    const form = page.getByTestId('ms-prices-form');
+    await form.getByLabel('Input', { exact: true }).fill('1');
+    await form.getByLabel('Output', { exact: true }).fill('2');
+    await form.getByLabel('Where the price is from (a price page, a contract)').fill('UAT journey price');
+    await page.getByTestId('ms-prices-save').click();
+    await expect(page.getByTestId('ms-prices-result')).toContainText(`Saved the price for ${firstModel}`, { timeout: 30_000 });
+    const after = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
+    expect(['priced', 'partial'], `with ${firstModel} priced, the gateway's totals are priced or partial`).toContain(after.json.totals?.pricing);
+    expect(after.json.totals?.cost ?? 0, 'and they have a cost').toBeGreaterThan(0);
+    // The page's Cost follows: a dollar figure now, not Unpriced.
+    await expect(page.getByTestId('ms-usage-cost')).toContainText('$', { timeout: 30_000 });
+    await shot(page, testInfo, 'priced');
+    evidence.u7 = { model: firstModel, before: before.json.totals?.pricing, after: after.json.totals, pageCost: await page.getByTestId('ms-usage-cost').textContent() };
+    // Put it back: the price removed, the model unpriced again.
+    await page.getByTestId(`ms-prices-edit-${firstModel}`).click();
+    await page.getByTestId('ms-prices-remove').click();
+    await expect(page.getByTestId('ms-prices-result')).toContainText(`Removed the price for ${firstModel}`, { timeout: 30_000 });
+    const restored = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
+    expect(restored.json.totals?.pricing, 'with the price removed, unpriced again').toBe('unpriced');
+    } finally {
+      // Whatever happened above, the UAT price must not be left in the config: put the table back through
+      // the admin API (only the entry U7 wrote), and a failure to do so fails the gate, as J10's and J12's do.
+      try {
+        // The price table's own route (MindStone-Agent #323), read and saved whole with its etag.
+        const current = await consoleApi<{ prices?: Array<{ model?: string; source?: string }>; etag?: string }>(
+          page,
+          'GET',
+          '/api/mindstone/admin/usage/prices',
+        );
+        // A table that can't be read can't be checked: say so, never pass it as clean.
+        if (current.status !== 200) throw new Error(`GET usage/prices answered ${current.status}`);
+        const prices = current.json?.prices ?? [];
+        if (prices.some((entry) => entry.model === firstModel && entry.source === 'UAT journey price')) {
+          const left = prices.filter((entry) => !(entry.model === firstModel && entry.source === 'UAT journey price'));
+          const query = current.json?.etag ? `?ifMatch=${encodeURIComponent(current.json.etag)}` : '';
+          const put = await consoleApi(page, 'PUT', `/api/mindstone/admin/usage/prices${query}`, { prices: left });
+          if (put.status !== 200) recordRestoreFailure('J14', `the UAT price for ${firstModel} could not be removed (PUT ${put.status})`);
+        }
+      } catch (error) {
+        recordRestoreFailure('J14', `the UAT price for ${firstModel} could not be checked: ${(error as Error).message}`);
+      }
+    }
+  });
+
   await attachText(testInfo, 'evidence.json', JSON.stringify(evidence, null, 2));
   note(testInfo, `J14: ${JSON.stringify(evidence).slice(0, 600)}`);
 });
