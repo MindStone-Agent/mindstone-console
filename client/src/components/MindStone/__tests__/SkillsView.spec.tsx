@@ -1394,8 +1394,19 @@ describe('MindStone Skill Builder page', () => {
   it('a taken id that a pending draft also holds keeps the gateway text (the draft is what Replace replaces)', async () => {
     const both = [
       ...SKILLS,
-      { id: 'integration-builder', label: 'Integration Builder', description: 'x', source: 'installed', inPrompt: true },
-      { id: 'integration-builder', label: 'Integration Builder', description: 'x', source: 'draft' },
+      {
+        id: 'integration-builder',
+        label: 'Integration Builder',
+        description: 'x',
+        source: 'installed',
+        inPrompt: true,
+      },
+      {
+        id: 'integration-builder',
+        label: 'Integration Builder',
+        description: 'x',
+        source: 'draft',
+      },
     ];
     mockGet.mockImplementation((url: string) => {
       if (url === `${BASE}/skills`) return Promise.resolve({ skills: both });
@@ -1407,7 +1418,9 @@ describe('MindStone Skill Builder page', () => {
     renderPage();
     const row = await screen.findByTestId('ms-skill-builtin-integration-builder');
     fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_skill_start_from' }));
-    mockPost.mockRejectedValueOnce(refusal(409, { error: 'Draft already exists (use --force to overwrite)' }));
+    mockPost.mockRejectedValueOnce(
+      refusal(409, { error: 'Draft already exists (use --force to overwrite)' }),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_create_draft' }));
     const status = await screen.findByRole('status');
     expect(status).toHaveTextContent('Draft already exists');
