@@ -377,7 +377,9 @@ export default function UsageView() {
               <div className="text-sm text-text-secondary">
                 {localize('com_mindstone_usage_calls')}
               </div>
-              <div className="text-xl font-semibold">{count(totals.calls)}</div>
+              <div className="text-xl font-semibold" data-testid="ms-usage-calls-total">
+                {count(totals.calls)}
+              </div>
               {totals.estimatedCalls > 0 && (
                 <div className="text-xs text-text-secondary">
                   {localize('com_mindstone_usage_estimated', { 0: count(totals.estimatedCalls) })}
