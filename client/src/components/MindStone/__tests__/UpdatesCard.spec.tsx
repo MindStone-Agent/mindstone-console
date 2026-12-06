@@ -451,9 +451,15 @@ describe('UpdatesCard: updating from the Console (MindStone-Agent #322 part C)',
       jest.advanceTimersByTime(POLL_MS);
     });
     expect(await screen.findByTestId('ms-updates-starting')).toBeInTheDocument();
+    // The grace is a minute (the literal, not the code's own constant): still following just before it,
     await act(async () => {
-      // A minute and a poll: the grace is a minute (the literal, not the code's own constant).
-      jest.advanceTimersByTime(60_000 + 5_000);
+      jest.advanceTimersByTime(55_000);
+    });
+    expect(screen.getByTestId('ms-updates-starting')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+    // and back to normal just after it.
+    await act(async () => {
+      jest.advanceTimersByTime(10_000);
     });
     // No run showed up: it was withdrawn. Back to normal, Update offered, no more reads.
     expect(await screen.findByTestId('ms-updates-update')).toBeInTheDocument();
