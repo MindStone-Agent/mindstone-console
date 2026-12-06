@@ -33,6 +33,12 @@ export type UpdatesView = {
   } | null;
   updateAvailable?: boolean;
   error?: string | null;
+  /**
+   * The installer that made this install (MindStone-Agent #357): `sh` (install-stack.sh, macOS and Linux) or `ps1`
+   * (install-stack.ps1, Windows). Absent when the gateway can't tell (a stack started another way, or one installed
+   * before the installers recorded it).
+   */
+  installer?: 'sh' | 'ps1';
   /** The host updater (#322 part C), as the gateway reads its read-only status. */
   updater?: {
     installed?: boolean;
@@ -129,10 +135,23 @@ export function runText(
   }
 }
 
-/** The install command for a release pair; the tags are semver (the gateway only keeps those). */
-export function updateCommand(latest: NonNullable<UpdatesView['latest']>): string {
-  const consoleRef = latest.consoleVersion ? ` --console-ref v${latest.consoleVersion}` : '';
-  return `install-stack.sh --ref ${latest.tag}${consoleRef}`;
+/**
+ * The install command for a release pair, in the installer's own form; the tags are semver (the gateway only keeps
+ * those). Null when the gateway can't tell which installer made the install: the card points at the README instead.
+ */
+export function updateCommand(
+  latest: NonNullable<UpdatesView['latest']>,
+  installer: UpdatesView['installer'],
+): string | null {
+  if (installer === 'ps1') {
+    const consoleRef = latest.consoleVersion ? ` -ConsoleRef v${latest.consoleVersion}` : '';
+    return `install-stack.ps1 -Ref ${latest.tag}${consoleRef}`;
+  }
+  if (installer === 'sh') {
+    const consoleRef = latest.consoleVersion ? ` --console-ref v${latest.consoleVersion}` : '';
+    return `install-stack.sh --ref ${latest.tag}${consoleRef}`;
+  }
+  return null;
 }
 
 export default function UpdatesCard({ className }: { className: string }) {
@@ -288,6 +307,8 @@ export default function UpdatesCard({ className }: { className: string }) {
 
   const checksOff = view?.check?.check === false;
   const latest = view?.latest ?? null;
+  // The installer's own command; none when the gateway can't tell which installer made the install (#357).
+  const command = latest ? updateCommand(latest, view?.installer) : null;
 
   return (
     <section className={className} aria-labelledby="ms-updates" data-testid="ms-updates">
@@ -375,7 +396,7 @@ export default function UpdatesCard({ className }: { className: string }) {
                   </div>
                 </div>
               )}
-              {!updater?.installed && (
+              {!updater?.installed && command && (
                 <>
                   <p className="mt-2 text-text-secondary">
                     {localize('com_mindstone_updates_how')}
@@ -384,12 +405,21 @@ export default function UpdatesCard({ className }: { className: string }) {
                     data-testid="ms-updates-command"
                     className="mt-1 block break-all rounded bg-surface-secondary px-2 py-1 font-mono text-xs"
                   >
-                    {updateCommand(latest)}
+                    {command}
                   </code>
-                  <p className="mt-2 text-text-secondary">
-                    {localize('com_mindstone_updates_no_updater')}
+                  <p className="mt-2 text-text-secondary" data-testid="ms-updates-no-updater">
+                    {localize(
+                      view.installer === 'ps1'
+                        ? 'com_mindstone_updates_no_updater_windows'
+                        : 'com_mindstone_updates_no_updater',
+                    )}
                   </p>
                 </>
+              )}
+              {!updater?.installed && !command && (
+                <p className="mt-2 text-text-secondary" data-testid="ms-updates-readme">
+                  {localize('com_mindstone_updates_readme', { 0: latest.tag })}
+                </p>
               )}
             </div>
           )}

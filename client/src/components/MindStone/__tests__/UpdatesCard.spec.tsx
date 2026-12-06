@@ -32,6 +32,7 @@ const newer = {
   },
   updateAvailable: true,
   error: null,
+  installer: 'sh',
 };
 
 describe('UpdatesCard (MindStone-Agent #322)', () => {
@@ -153,9 +154,36 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
   });
 
   it('leaves the Console ref out when the notes name none', () => {
-    expect(updateCommand({ ...newer.latest, consoleVersion: null })).toBe(
+    expect(updateCommand({ ...newer.latest, consoleVersion: null }, 'sh')).toBe(
       'install-stack.sh --ref v0.3.0-beta',
     );
+    expect(updateCommand({ ...newer.latest, consoleVersion: null }, 'ps1')).toBe(
+      'install-stack.ps1 -Ref v0.3.0-beta',
+    );
+  });
+
+  it('a Windows install (MindStone-Agent #357) is shown the PowerShell command, and that the updater is not there yet', async () => {
+    mockGet.mockResolvedValue({ ...newer, installer: 'ps1' });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-command')).toHaveTextContent(
+      'install-stack.ps1 -Ref v0.3.0-beta -ConsoleRef v0.2.0-beta',
+    );
+    expect(screen.getByTestId('ms-updates-command')).not.toHaveTextContent('install-stack.sh');
+    expect(screen.getByTestId('ms-updates-no-updater')).toHaveTextContent(
+      'com_mindstone_updates_no_updater_windows',
+    );
+    expect(screen.queryByText('com_mindstone_updates_no_updater')).not.toBeInTheDocument();
+  });
+
+  it('when the gateway cannot tell the installer, no command: a pointer to the README with the release', async () => {
+    const { installer: _installer, ...unknown } = newer;
+    mockGet.mockResolvedValue(unknown);
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-readme')).toHaveTextContent(
+      'com_mindstone_updates_readme:v0.3.0-beta',
+    );
+    expect(screen.queryByTestId('ms-updates-command')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-no-updater')).not.toBeInTheDocument();
   });
 });
 
