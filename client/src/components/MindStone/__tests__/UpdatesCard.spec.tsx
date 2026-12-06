@@ -51,7 +51,7 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
       'com_mindstone_updates_current:0.2.0-beta|0.1.0-beta',
     );
     expect(screen.getByTestId('ms-updates-command')).toHaveTextContent(
-      'install-stack.sh --ref v0.3.0-beta --console-ref v0.2.0-beta',
+      'curl -fsSL https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.sh | bash -s -- --ref v0.3.0-beta --console-ref v0.2.0-beta',
     );
     // The release notes are untrusted: shown as text, never as markup.
     expect(
@@ -155,10 +155,10 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
 
   it('leaves the Console ref out when the notes name none', () => {
     expect(updateCommand({ ...newer.latest, consoleVersion: null }, 'sh')).toBe(
-      'install-stack.sh --ref v0.3.0-beta',
+      'curl -fsSL https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.sh | bash -s -- --ref v0.3.0-beta',
     );
     expect(updateCommand({ ...newer.latest, consoleVersion: null }, 'ps1')).toBe(
-      'install-stack.ps1 -Ref v0.3.0-beta',
+      '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.ps1))) -Ref v0.3.0-beta',
     );
   });
 
@@ -166,9 +166,18 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
     mockGet.mockResolvedValue({ ...newer, installer: 'ps1' });
     render(<UpdatesCard className="card" />);
     expect(await screen.findByTestId('ms-updates-command')).toHaveTextContent(
-      'install-stack.ps1 -Ref v0.3.0-beta -ConsoleRef v0.2.0-beta',
+      '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.ps1))) -Ref v0.3.0-beta -ConsoleRef v0.2.0-beta',
     );
     expect(screen.getByTestId('ms-updates-command')).not.toHaveTextContent('install-stack.sh');
+  });
+
+  it('the command fetches the installer from the repo the gateway checks, and only an owner/name repo', () => {
+    expect(updateCommand(newer.latest, 'sh', 'acme/fork-agent')).toContain(
+      'https://raw.githubusercontent.com/acme/fork-agent/v0.3.0-beta/install-stack.sh',
+    );
+    expect(updateCommand(newer.latest, 'ps1', 'acme/fork; rm -rf /')).toContain(
+      'https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.ps1',
+    );
     expect(screen.getByTestId('ms-updates-no-updater')).toHaveTextContent(
       'com_mindstone_updates_no_updater_windows',
     );

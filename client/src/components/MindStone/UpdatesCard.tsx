@@ -135,21 +135,29 @@ export function runText(
   }
 }
 
+const DEFAULT_REPO = 'MindStone-Agent/MindStone-Agent';
+
 /**
- * The install command for a release pair, in the installer's own form; the tags are semver (the gateway only keeps
- * those). Null when the gateway can't tell which installer made the install: the card points at the README instead.
+ * The update command for a release pair, as the installer that made the install is run (it isn't kept in the install
+ * folder, so the command fetches it at the release's own tag): `curl … | bash -s -- --ref …` for install-stack.sh,
+ * `& ([scriptblock]::Create((irm …))) -Ref …` for install-stack.ps1 (MindStone-Agent #357). The tags are semver (the
+ * gateway only keeps those); the repo is the one the gateway checks for releases, when it is an owner/name. Null when
+ * the gateway can't tell which installer made the install: the card points at the README instead.
  */
 export function updateCommand(
   latest: NonNullable<UpdatesView['latest']>,
   installer: UpdatesView['installer'],
+  repo?: string,
 ): string | null {
+  const from = repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? repo : DEFAULT_REPO;
+  const raw = `https://raw.githubusercontent.com/${from}/${latest.tag}`;
   if (installer === 'ps1') {
     const consoleRef = latest.consoleVersion ? ` -ConsoleRef v${latest.consoleVersion}` : '';
-    return `install-stack.ps1 -Ref ${latest.tag}${consoleRef}`;
+    return `& ([scriptblock]::Create((irm ${raw}/install-stack.ps1))) -Ref ${latest.tag}${consoleRef}`;
   }
   if (installer === 'sh') {
     const consoleRef = latest.consoleVersion ? ` --console-ref v${latest.consoleVersion}` : '';
-    return `install-stack.sh --ref ${latest.tag}${consoleRef}`;
+    return `curl -fsSL ${raw}/install-stack.sh | bash -s -- --ref ${latest.tag}${consoleRef}`;
   }
   return null;
 }
@@ -308,7 +316,7 @@ export default function UpdatesCard({ className }: { className: string }) {
   const checksOff = view?.check?.check === false;
   const latest = view?.latest ?? null;
   // The installer's own command; none when the gateway can't tell which installer made the install (#357).
-  const command = latest ? updateCommand(latest, view?.installer) : null;
+  const command = latest ? updateCommand(latest, view?.installer, view?.check?.repo) : null;
 
   return (
     <section className={className} aria-labelledby="ms-updates" data-testid="ms-updates">
