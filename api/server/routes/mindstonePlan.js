@@ -62,7 +62,9 @@ async function relay(req, res, method) {
     if (method === 'GET' && response.status === 404) {
       // The gateway's 404 is JSON. Anything else is likely a gateway URL pointing at another server.
       if (!/json/i.test(response.headers.get('content-type') ?? '')) {
-        logger.warn('[mindstone] plan: the gateway answered 404 without JSON; is MINDSTONE_GATEWAY_URL right?');
+        logger.warn(
+          '[mindstone] plan: the gateway answered 404 without JSON; is MINDSTONE_GATEWAY_URL right?',
+        );
       }
       return res.status(200).json({ ok: true, items: [] });
     }
