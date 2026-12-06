@@ -100,7 +100,13 @@ export default function PlanCard({
       await request.delete(`${BASE}/${encodeURIComponent(target)}`);
       generation.current += 1;
       setPlan((shown) => (shown?.id === target ? null : shown));
-    } catch {
+    } catch (failure) {
+      // A 404 means there is no plan to clear any more (emptied, or the tool turned off): the card goes.
+      if ((failure as { response?: { status?: number } })?.response?.status === 404) {
+        generation.current += 1;
+        setPlan((shown) => (shown?.id === target ? null : shown));
+        return;
+      }
       setError(true);
     } finally {
       setClearing(false);

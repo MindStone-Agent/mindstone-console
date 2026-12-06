@@ -17,6 +17,7 @@ jest.mock('~/hooks', () => ({
 type Item = { text: string; status: string };
 let plans: Record<string, Item[]>;
 let deleteFails: boolean;
+let deleteGone: boolean;
 /** Requests for these ids wait until released. */
 const held = new Map<string, () => void>();
 const hold = (id: string) => new Promise<void>((resolve) => held.set(id, resolve));
@@ -38,6 +39,10 @@ const mockGet = jest.fn(async (url: string) => {
 });
 const mockDelete = jest.fn(async (url: string) => {
   if (deleteFails) throw { response: { status: 502, data: { ok: false } } };
+  if (deleteGone)
+    throw {
+      response: { status: 404, data: { ok: false, error: 'no plan for that conversation' } },
+    };
   if (holdDelete) await hold('delete');
   const id = decodeURIComponent(url.replace('/api/mindstone-plan/conversations/', ''));
   delete plans[id];
@@ -60,6 +65,7 @@ const three: Item[] = [
 beforeEach(() => {
   plans = { c1: three };
   deleteFails = false;
+  deleteGone = false;
   holdIds = new Set();
   holdDelete = false;
   held.clear();
@@ -212,4 +218,11 @@ it('a read already on its way when Clear succeeds does not bring the plan back',
   plans = { c1: three };
   await act(async () => held.get('c1')?.());
   expect(screen.queryByTestId('ms-plan')).toBeNull();
+});
+
+it('Clear on a plan that has gone already (a 404) just hides the card', async () => {
+  deleteGone = true;
+  render(<PlanCard conversationId="c1" isSubmitting={false} />);
+  fireEvent.click(await screen.findByTestId('ms-plan-clear'));
+  await waitFor(() => expect(screen.queryByTestId('ms-plan')).toBeNull());
 });
