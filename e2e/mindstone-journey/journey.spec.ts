@@ -58,6 +58,7 @@ import {
   gatewayDataDir,
   gatewayExcerpt,
   gatewayJson,
+  gatewayPostJson,
   LOGS,
   controlForConversation,
   memoryStoreFilesWith,
@@ -1529,6 +1530,10 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
   let failure: unknown;
   /** Parts this Console/Ollama couldn't exercise: J12 ends PENDING with them once everything else passed. */
   const pendingParts: string[] = [];
+  /** The token of the cat fact the memory step tells (the learned-memory row step looks for its learned memory). */
+  let catToken: string | undefined;
+  /** Whether the cat chat failed (an error or no reply): then there is no save to look for, and the note says so. */
+  let catChatFailed = false;
   /** Set once the embedding model was changed: the model the restore puts back, whose vectors the index must hold again. */
   let restoredModel: { spec: string; dims?: number } | undefined;
   /** The chat that ran under the restored memory setting, whose recall shows whether another model's chunks are left out. */
@@ -1880,6 +1885,8 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
         await navigate(page, '/c/new');
         await ensureMindStoneModel(page, testInfo);
         const told = await sendAndWaitForReply(page, `My cat is called ${token}. Please remember it.`);
+        catToken = token;
+        catChatFailed = failed(told);
         await attachText(testInfo, 'recall-after-change-told.txt', replyLog(told));
         const captured = failed(told) ? { chunks: [], waitedMs: 0 } : await waitForEmbeddedChunk(page, token, RECALL_CAPTURE_WAIT_MS);
         let fact = recallIndexVectors(captured.chunks.map((c) => c.chunkId)).chunks;
@@ -1954,6 +1961,131 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
     const memoryBack = await putBack(['memory']);
     note(testInfo, `memory put back right after it was judged: ${memoryBack.lines.join('; ')}`);
     if (!memoryBack.ok) deferred.push(`the memory setting could not be put back: ${memoryBack.lines.join('; ')}`);
+
+    // The learned-memory row is shown only when the model saved the cat fact (memory_save is its call): when it
+    // can't be shown, that is a note and a label for the reader, never J12's verdict (PENDING or FAIL).
+    const learnedRowSkipped = (why: string) => {
+      note(testInfo, `learned-memory row not shown: ${why}`);
+      testInfo.annotations.push({ type: 'skipped', description: `learned-memory row: ${why}` });
+    };
+    // What I learned (MindStone-Agent #188): the cat fact's learned memory, if the agent saved it, shows how it has been
+    // used. Times used depends on the model, so the step sets three settings itself (evergreen, then a half-life twice,
+    // through the gateway's admin API as the admin who owns the memory) to give the row a known field and more history
+    // entries than it shows inline, then puts the settings back exactly. Not saved (memory_save
+    // is the model's call), or a gateway without weighting: a note and a 'skipped' label, never faked, and J12's verdict is unchanged.
+    await test.step("What I learned: the cat fact's learned memory shows how it has been used; Show history opens", async () => {
+      if (!catToken) {
+        learnedRowSkipped(
+          'the learned-memory row: the cat fact was not told (automatic recall was off), so there is no learned memory to show',
+        );
+        return;
+      }
+      const token = catToken;
+      type LearnedItemJ12 = { id: string; memoryId?: string; excerpt?: string; weights?: unknown };
+      const list = await consoleApi<{ items?: LearnedItemJ12[] }>(
+        page,
+        'GET',
+        '/api/mindstone/admin/memory/learned?limit=100',
+      );
+      expect(list.status, 'GET memory/learned through the Console').toBe(200);
+      const item = (list.json?.items ?? []).find((i) => (i.excerpt ?? '').includes(token));
+      if (!item) {
+        learnedRowSkipped(
+          catChatFailed
+            ? `the learned-memory row: the cat chat failed (an error or no reply), so there was nothing for the agent to save`
+            : `the learned-memory row: the agent did not save the cat fact (no learned memory holds ${token}); memory_save is the model's call`,
+        );
+        return;
+      }
+      if (!item.memoryId || item.weights === undefined) {
+        learnedRowSkipped(
+          'the learned-memory row: the gateway sends no weights on learned items (a gateway without experiential weighting)',
+        );
+        return;
+      }
+      const me = await consoleApi<{ id?: string; _id?: string }>(page, 'GET', '/api/user');
+      const adminId = String(me.json?.id ?? me.json?._id ?? '');
+      expect(adminId, "the admin's Console user id").not.toBe('');
+      // The settings as they were, put back exactly (a restore that fails is a restore failure, like every other).
+      const memoryId = item.memoryId;
+      const before = (item.weights ?? {}) as { evergreen?: unknown; half_life_days?: unknown };
+      const priorEvergreen = before.evergreen === true;
+      const priorHalfLife =
+        typeof before.half_life_days === 'number' ? before.half_life_days : null;
+      const asOwner = { userId: adminId, role: 'admin' as const };
+      const settings = (body: Record<string, unknown>) =>
+        gatewayPostJson<{ ok?: boolean; error?: string }>(
+          '/admin/memory/settings',
+          { memoryId, ...body },
+          asOwner,
+        );
+      try {
+        // Three settings, three history entries: more than the row shows inline, so Show history is there to open.
+        for (const body of [{ evergreen: true }, { halfLifeDays: 90 }, { halfLifeDays: 60 }]) {
+          const set = await settings(body);
+          expect(
+            set.status,
+            `POST /admin/memory/settings ${JSON.stringify(body)} as the admin who owns the memory (${set.json?.error ?? ''})`,
+          ).toBe(200);
+        }
+        await navigate(page, '/mindstone/memory');
+        const row = page.getByTestId(`ms-learn-row-${item.id}`);
+        await expect(row, "What I learned shows the cat fact's row").toBeVisible({
+          timeout: 30_000,
+        });
+        await expect(
+          row.getByTestId('ms-weights-hits'),
+          'the row shows how many times the memory was used',
+        ).toContainText('Times used', { timeout: 30_000 });
+        await expect(
+          row.getByTestId('ms-weights-evergreen'),
+          'the row shows the setting just made',
+        ).toContainText('Marked long-lasting');
+        await row.scrollIntoViewIfNeeded();
+        await shot(page, testInfo, 'learned-row');
+        await row.getByTestId('ms-weights-show-history').click();
+        const history = row.getByTestId('ms-weights-history');
+        await expect(history, "Show history opens the memory's history").toBeVisible({
+          timeout: 30_000,
+        });
+        const entries = await history.getByTestId('ms-weights-change').count();
+        expect(
+          entries,
+          'the history holds at least one change (the settings just made)',
+        ).toBeGreaterThan(0);
+        await shot(page, testInfo, 'learned-row-history');
+        proof.learnedRow = { learnedId: item.id, memoryId, historyEntries: entries };
+        await saveProof();
+      } finally {
+        // Put back exactly what was there, catching every error so the step's own failure (if any) is never masked.
+        try {
+          const back = await settings({ evergreen: priorEvergreen, halfLifeDays: priorHalfLife });
+          if (back.status !== 200) {
+            recordRestoreFailure(
+              'J12',
+              `the learned memory's settings could not be put back (POST ${back.status} ${back.json?.error ?? ''})`,
+            );
+          } else {
+            const read = await gatewayJson<{
+              weights?: { evergreen?: unknown; half_life_days?: unknown };
+            }>(`/admin/memory/weights?id=${encodeURIComponent(memoryId)}`, asOwner);
+            const now = read.json?.weights ?? {};
+            const halfNow = typeof now.half_life_days === 'number' ? now.half_life_days : null;
+            if ((now.evergreen === true) !== priorEvergreen || halfNow !== priorHalfLife) {
+              recordRestoreFailure(
+                'J12',
+                `the learned memory's settings read back as evergreen ${String(now.evergreen)}, half-life ${String(halfNow)}, not ${String(priorEvergreen)}, ${String(priorHalfLife)}`,
+              );
+            }
+          }
+        } catch (error) {
+          recordRestoreFailure(
+            'J12',
+            `the learned memory's settings could not be put back (${error instanceof Error ? error.message : String(error)})`,
+          );
+        }
+      }
+    });
 
     await test.step('About you: USER.md edited and saved on Settings, kept after a reload; a save with a stale etag is refused', async () => {
       const text = page.getByTestId('ms-about-text');

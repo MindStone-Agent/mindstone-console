@@ -1,7 +1,9 @@
 /**
- * Learning from conversations on the Memory page (MindStone-Agent #317): the
- * switch for memory.learning.enabled, and "What I learned", the memories the
- * agent kept from the owner's chats, each with an Undo.
+ * Learning from conversations on the Memory page (MindStone-Agent #317): first, always, that the agent
+ * saves what the owner tells it (memory_save, no decision model needed); then the optional learning on
+ * its own, whose switch writes memory.learning.enabled (an off switch for that background learning only;
+ * it also needs memory.implicitLearning.enabled and a decision model); and "What I learned", the
+ * memories kept from the owner's chats, each with an Undo.
  *
  * The switch saves at once through PATCH config/memory (with the etag read just
  * before). Turning it off is free; turning it back on from off needs advanced
@@ -16,11 +18,14 @@
  * with the gateway's words; any other failure, a 409 included (it can mean the
  * memory is still live but an undone copy already exists), keeps the row with
  * the gateway's reason.
+ *
+ * Each row also says how the memory has been used (MemoryWeights, MindStone-Agent #188), read only.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
+import MemoryWeights, { type MemoryWeightFields, type WeightChange } from './MemoryWeights';
 import AdvancedRetry, { refusalReason, unlocksWithAdvanced } from './AdvancedRetry';
 import { CONFIRMATION } from './confirmation';
 import { visibleText } from './visibleText';
@@ -40,11 +45,15 @@ export type LearnedMemory = {
   excerpt: string;
   created?: string | null;
   conversationId?: string | null;
+  /** Experiential weighting (MindStone-Agent #188); absent from an older gateway. */
+  memoryId?: string;
+  weights?: MemoryWeightFields;
+  recentWeightChanges?: WeightChange[];
 };
 
 type LearnedPage = { ok?: boolean; items?: LearnedMemory[]; next?: string };
 type MemoryConfig = {
-  memory?: { learning?: { enabled?: boolean } };
+  memory?: { learning?: { enabled?: boolean }; implicitLearning?: { enabled?: boolean } };
   routing?: { backgroundDecisionModel?: string };
 };
 type Result = { ok: boolean; text: string };
@@ -117,6 +126,11 @@ function LearnedRow({
       >
         {visibleText(item.excerpt)}
       </p>
+      <MemoryWeights
+        memoryId={item.memoryId}
+        weights={item.weights}
+        recentWeightChanges={item.recentWeightChanges}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -149,6 +163,9 @@ export default function MemoryLearning({
   const localize = useLocalize();
   const learningOn = config?.memory?.learning?.enabled !== false;
   const decisionModel = config?.routing?.backgroundDecisionModel ?? '';
+  // Learning on its own is also opt-in on the gateway (memory.implicitLearning.enabled, off by default, no
+  // Console control yet): with it off, the switch below being on doesn't mean anything is learned on its own.
+  const implicitOn = config?.memory?.implicitLearning?.enabled === true;
 
   const [saving, setSaving] = useState(false);
   const [switchResult, setSwitchResult] = useState<Result | null>(null);
@@ -275,6 +292,10 @@ export default function MemoryLearning({
         <h2 id="ms-learn-title" className="mb-1 text-lg font-medium">
           {localize('com_mindstone_learn_title')}
         </h2>
+        {/* The agent's own saves (memory_save) need no decision model and are on by default: always said first. */}
+        <p className="mb-2 text-sm" data-testid="ms-learn-saves">
+          {localize('com_mindstone_learn_saves')}
+        </p>
         <p className="mb-2 text-sm text-text-secondary">{localize('com_mindstone_learn_hint')}</p>
         <label className="flex items-center gap-2 text-sm">
           <input
@@ -291,6 +312,11 @@ export default function MemoryLearning({
         <p id="ms-learn-switch-hint" className="mt-1 text-sm text-text-secondary">
           {localize('com_mindstone_learn_switch_hint')}
         </p>
+        {learningOn && !implicitOn && (
+          <p className="mt-2 text-sm" data-testid="ms-learn-not-opted-in">
+            {localize('com_mindstone_learn_not_opted_in')}
+          </p>
+        )}
         {learningOn && decisionModel === '' && (
           <p className="mt-2 text-sm" data-testid="ms-learn-no-model">
             {localize('com_mindstone_learn_no_model')}{' '}
