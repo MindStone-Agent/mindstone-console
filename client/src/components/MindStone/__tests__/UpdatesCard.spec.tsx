@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import UpdatesCard, { POLL_MS, updateCommand } from '../UpdatesCard';
+import UpdatesCard, { isRunFor, POLL_MS, updateCommand } from '../UpdatesCard';
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
@@ -289,6 +289,104 @@ describe('UpdatesCard: updating from the Console (MindStone-Agent #322 part C)',
     });
     // No more reads once it has finished.
     expect(mockGet.mock.calls.length).toBe(calls);
+  });
+
+  it('keeps following its own request through the gap between pickup and "running", without offering Update again', async () => {
+    jest.useFakeTimers();
+    const asked = '2026-12-06T02:00:00.500Z';
+    const previous = {
+      state: 'succeeded',
+      version: '0.2.0-beta',
+      startedAt: '2026-12-05T20:00:00Z',
+      finishedAt: '2026-12-05T20:01:00Z',
+    };
+    mockGet
+      .mockResolvedValueOnce(withUpdater({ status: previous }))
+      // The updater took the request out of the gateway but hasn't written "running" yet.
+      .mockResolvedValueOnce(withUpdater({ status: previous }))
+      .mockResolvedValueOnce(
+        withUpdater({
+          status: { state: 'running', version: '0.3.0-beta', startedAt: '2026-12-06T02:00:40Z' },
+        }),
+      )
+      .mockResolvedValue({
+        ...withUpdater({
+          status: {
+            state: 'succeeded',
+            version: '0.3.0-beta',
+            startedAt: '2026-12-06T02:00:40Z',
+            finishedAt: '2026-12-06T02:03:00Z',
+          },
+        }),
+        updateAvailable: false,
+      });
+    mockPost.mockResolvedValue(
+      withUpdater({
+        status: previous,
+        pending: { version: '0.3.0-beta', requestedBy: 'u1', at: asked },
+      }),
+    );
+    render(<UpdatesCard className="card" />);
+    fireEvent.click(await screen.findByTestId('ms-updates-update'));
+    fireEvent.click(screen.getByTestId('ms-updates-confirm-yes'));
+    expect(await screen.findByTestId('ms-updates-pending')).toBeInTheDocument();
+    // The gap: nothing pending, the previous run's status. Still following, and no Update.
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    expect(await screen.findByTestId('ms-updates-starting')).toHaveTextContent(
+      'com_mindstone_updates_starting:0.3.0-beta',
+    );
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    expect(await screen.findByTestId('ms-updates-run')).toHaveTextContent(
+      'com_mindstone_updates_run_running:0.3.0-beta',
+    );
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-updates-run')).toHaveTextContent(
+        'com_mindstone_updates_run_succeeded:0.3.0-beta',
+      ),
+    );
+    const calls = mockGet.mock.calls.length;
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS * 3);
+    });
+    // Its run has ended: no more reads.
+    expect(mockGet.mock.calls.length).toBe(calls);
+  });
+
+  it('isRunFor: the same version, started no earlier than the request (a second of slack)', () => {
+    const at = '2026-12-06T02:00:00.500Z';
+    expect(
+      isRunFor(
+        { state: 'running', version: '0.3.0-beta', startedAt: '2026-12-06T02:00:00Z' },
+        { version: '0.3.0-beta', at },
+      ),
+    ).toBe(true);
+    expect(
+      isRunFor(
+        { state: 'refused', version: '0.3.0-beta', finishedAt: '2026-12-06T02:01:00Z' },
+        { version: '0.3.0-beta', at },
+      ),
+    ).toBe(true);
+    expect(
+      isRunFor(
+        { state: 'succeeded', version: '0.3.0-beta', startedAt: '2026-12-06T01:00:00Z' },
+        { version: '0.3.0-beta', at },
+      ),
+    ).toBe(false);
+    expect(
+      isRunFor(
+        { state: 'succeeded', version: '0.2.0-beta', startedAt: '2026-12-06T02:05:00Z' },
+        { version: '0.3.0-beta', at },
+      ),
+    ).toBe(false);
+    expect(isRunFor(null, { version: '0.3.0-beta', at })).toBe(false);
   });
 
   it('a rolled-back update says so, in the updater’s own words', async () => {

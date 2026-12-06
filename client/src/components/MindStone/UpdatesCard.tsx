@@ -54,6 +54,25 @@ export type UpdatesView = {
 const BUSY_STATES = new Set(['running', 'rolling_back']);
 /** How often the card re-reads the status while a request waits or an update runs. */
 export const POLL_MS = 5_000;
+/** How long the card follows a request it made before giving up on seeing its run (the updater runs every minute). */
+export const FOLLOW_MS = 15 * 60_000;
+
+type Requested = { version: string; at: string; until: number };
+
+/**
+ * Whether the updater's status is the run for a request made at `at`: the same version, started (or, for
+ * a request it refused, finished) no earlier than the request. A second's slack: the updater writes whole
+ * seconds, the gateway milliseconds.
+ */
+export function isRunFor(
+  status: NonNullable<NonNullable<UpdatesView['updater']>['status']> | null | undefined,
+  requested: Pick<Requested, 'version' | 'at'>,
+): boolean {
+  if (!status || status.version !== requested.version) return false;
+  const when = Date.parse(status.startedAt ?? status.finishedAt ?? '');
+  const asked = Date.parse(requested.at);
+  return Number.isFinite(when) && Number.isFinite(asked) && when >= asked - 1000;
+}
 
 function errorText(error: unknown): string | undefined {
   const data = (error as { response?: { data?: { error?: unknown } } })?.response?.data;
@@ -122,6 +141,12 @@ export default function UpdatesCard({ className }: { className: string }) {
   const [confirming, setConfirming] = useState(false);
   const [applying, setApplying] = useState(false);
   const [applyError, setApplyError] = useState<string | null>(null);
+  /**
+   * The request this card made, followed until its run has ended. The updater takes the request out of the
+   * gateway before it writes "running", so for a few seconds nothing is pending and the status is still the
+   * previous run's: without this the card would stop following and offer Update again.
+   */
+  const [requested, setRequested] = useState<Requested | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -150,7 +175,17 @@ export default function UpdatesCard({ className }: { className: string }) {
   const updater = view?.updater;
   const pending = updater?.pending ?? null;
   const runState = updater?.status?.state;
-  const underWay = Boolean(pending) || (runState !== undefined && BUSY_STATES.has(runState));
+  const busyRun = runState !== undefined && BUSY_STATES.has(runState);
+  // Our request's run has ended (or we've waited long enough): stop following it.
+  const followDone =
+    requested !== null &&
+    (Date.now() > requested.until ||
+      (!pending && !busyRun && isRunFor(updater?.status, requested)));
+  useEffect(() => {
+    if (followDone) setRequested(null);
+  }, [followDone]);
+  const following = requested !== null && !followDone;
+  const underWay = Boolean(pending) || busyRun || following;
 
   // While a request waits or an update runs, re-read the status so the card follows it to the end.
   useEffect(() => {
@@ -163,7 +198,13 @@ export default function UpdatesCard({ className }: { className: string }) {
     setApplying(true);
     setApplyError(null);
     try {
-      setView((await request.post(`${UPDATES_URL}/apply`, { version })) as UpdatesView);
+      const next = (await request.post(`${UPDATES_URL}/apply`, { version })) as UpdatesView;
+      setView(next);
+      setRequested({
+        version,
+        at: next?.updater?.pending?.at ?? new Date().toISOString(),
+        until: Date.now() + FOLLOW_MS,
+      });
       setConfirming(false);
     } catch (error) {
       setApplyError(errorText(error) ?? localize('com_mindstone_updates_apply_failed'));
@@ -177,6 +218,8 @@ export default function UpdatesCard({ className }: { className: string }) {
     setApplyError(null);
     try {
       await request.delete(`${UPDATES_URL}/request`);
+      // Withdrawn before the updater took it: nothing to follow.
+      setRequested(null);
     } catch (error) {
       // 404: the updater picked it up in the meantime; the reload shows what it is doing.
       if ((error as { response?: { status?: number } })?.response?.status !== 404) {
@@ -329,15 +372,22 @@ export default function UpdatesCard({ className }: { className: string }) {
               </button>
             </div>
           )}
-          {!pending && updater?.status?.state && (
-            <p
-              role="status"
-              data-testid="ms-updates-run"
-              className={runClass(updater.status.state)}
-            >
-              {runText(updater.status, localize)}
+          {!pending && following && requested && !isRunFor(updater?.status, requested) && (
+            <p role="status" data-testid="ms-updates-starting">
+              {localize('com_mindstone_updates_starting', { 0: requested.version })}
             </p>
           )}
+          {!pending &&
+            updater?.status?.state &&
+            !(following && requested && !isRunFor(updater.status, requested)) && (
+              <p
+                role="status"
+                data-testid="ms-updates-run"
+                className={runClass(updater.status.state)}
+              >
+                {runText(updater.status, localize)}
+              </p>
+            )}
           {applyError && (
             <p role="alert" className="text-status-error" data-testid="ms-updates-apply-error">
               {applyError}
