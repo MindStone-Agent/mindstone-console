@@ -2622,6 +2622,45 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
     expect(sum, 'the CSV’s calls, against the gateway after').toBeLessThanOrEqual(after.json.totals!.calls);
   });
 
+  await test.step('U8: the report downloads as Word and as PDF, each a real file whose call total matches the gateway', async () => {
+    // MindStone-Agent #323: the same report as Word and PDF. The page is on the day view over all dates.
+    const callsIn = (text: string) => Number((text ?? '').replace(/,/g, ''));
+    const results: Record<string, unknown> = {};
+    for (const [format, button] of [
+      ['docx', 'ms-usage-export-docx'],
+      ['pdf', 'ms-usage-export-pdf'],
+    ] as const) {
+      const before = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
+      const [download] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), page.getByTestId(button).click()]);
+      const file = path.join(LOGS, `j14-usage-report.${format}`);
+      await download.saveAs(file);
+      const after = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
+      const bytes = fs.readFileSync(file);
+      let calls = NaN;
+      if (format === 'docx') {
+        // A .docx is a zip; the gateway stores its entries uncompressed, so the document's text is in the bytes.
+        expect(bytes.subarray(0, 4).toString('latin1'), 'the Word file is a zip').toBe('PK\u0003\u0004');
+        const text = bytes.toString('utf8');
+        expect(text, 'the zip has the Word document part').toContain('word/document.xml');
+        expect(text, 'the Word report has its title').toContain('Usage and cost report');
+        calls = callsIn(/Model calls: <\/w:t><\/w:r><w:r><w:t xml:space="preserve">([\d,]+)</.exec(text)?.[1] ?? '');
+      } else {
+        const text = bytes.toString('latin1');
+        expect(text.startsWith('%PDF-1.4'), 'the PDF starts as a PDF').toBe(true);
+        expect(text.trimEnd().endsWith('%%EOF'), 'the PDF ends as a PDF').toBe(true);
+        // Its text is drawn from hex strings: read them back.
+        const shown = [...text.matchAll(/<([0-9a-f]+)> Tj/g)].map((m) => Buffer.from(m[1], 'hex').toString('latin1')).join('\n');
+        expect(shown, 'the PDF report has its title').toContain('Usage and cost report');
+        calls = callsIn(/Model calls: ([\d,]+)/.exec(shown)?.[1] ?? '');
+      }
+      results[format] = { bytes: bytes.length, calls, gatewayBefore: before.json.totals?.calls, gatewayAfter: after.json.totals?.calls };
+      expect(calls, `the ${format} report's calls, against the gateway before`).toBeGreaterThanOrEqual(before.json.totals!.calls);
+      expect(calls, `the ${format} report's calls, against the gateway after`).toBeLessThanOrEqual(after.json.totals!.calls);
+    }
+    evidence.u8 = results;
+    await expect(page.getByText('The report is downloaded.')).toBeVisible({ timeout: 30_000 });
+  });
+
   await test.step('U5: a non-admin sees My usage: only their own chats, no user grouping, and the gateway agrees', async () => {
     const stamp = Date.now().toString(36);
     const email = `uat-usage-${stamp}@example.com`;
