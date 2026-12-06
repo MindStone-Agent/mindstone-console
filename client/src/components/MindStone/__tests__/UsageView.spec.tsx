@@ -367,10 +367,13 @@ describe('exports', () => {
   it('names each download for its format, and lets go of its object URL', async () => {
     jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
     const names: string[] = [];
+    // How many object URLs had been let go when each link was clicked: none before its own click.
+    const revokedAtClick: number[] = [];
     const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
       this: HTMLAnchorElement,
     ) {
       names.push(this.download);
+      revokedAtClick.push((URL.revokeObjectURL as jest.Mock).mock.calls.length);
     });
     try {
       renderPage();
@@ -382,6 +385,7 @@ describe('exports', () => {
       jest.runOnlyPendingTimers();
       expect(names[0]).toMatch(/^mindstone-usage-report-\d{4}-\d{2}-\d{2}\.docx$/);
       expect(names[1]).toMatch(/^mindstone-usage-report-\d{4}-\d{2}-\d{2}\.pdf$/);
+      expect(revokedAtClick).toEqual([0, 1]);
       expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
       expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:report');
     } finally {
