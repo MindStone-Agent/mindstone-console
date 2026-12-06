@@ -1,14 +1,16 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import UpdatesCard, { updateCommand } from '../UpdatesCard';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import UpdatesCard, { isRunFor, POLL_MS, updateCommand } from '../UpdatesCard';
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
+const mockDelete = jest.fn();
 
 jest.mock('librechat-data-provider', () => ({
   Constants: { VERSION: '0.1.0-beta' },
   request: {
     get: (...args: unknown[]) => mockGet(...args),
     post: (...args: unknown[]) => mockPost(...args),
+    delete: (...args: unknown[]) => mockDelete(...args),
   },
 }));
 const mockLocalize = (key: string, values?: Record<string, string>) =>
@@ -36,6 +38,7 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
   beforeEach(() => {
     mockGet.mockReset();
     mockPost.mockReset();
+    mockDelete.mockReset();
   });
 
   it('shows both versions, the available update, the install command and the notes as text', async () => {
@@ -153,5 +156,366 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
     expect(updateCommand({ ...newer.latest, consoleVersion: null })).toBe(
       'install-stack.sh --ref v0.3.0-beta',
     );
+  });
+});
+
+describe('UpdatesCard: updating from the Console (MindStone-Agent #322 part C)', () => {
+  const withUpdater = (updater: Record<string, unknown>) => ({
+    ...newer,
+    updater: {
+      installed: true,
+      lastSeen: '2026-12-06T01:00:00Z',
+      status: null,
+      pending: null,
+      ...updater,
+    },
+  });
+
+  beforeEach(() => {
+    mockGet.mockReset();
+    mockPost.mockReset();
+    mockDelete.mockReset();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('without a running updater, shows the installer command and how to add the updater, and no Update', async () => {
+    mockGet.mockResolvedValue({
+      ...newer,
+      updater: { installed: false, lastSeen: null, status: null, pending: null },
+    });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-command')).toBeInTheDocument();
+    expect(screen.getByText('com_mindstone_updates_no_updater')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+  });
+
+  it('with the updater, Update asks first, then requests exactly the newer version', async () => {
+    mockGet.mockResolvedValue(withUpdater({}));
+    mockPost.mockResolvedValue(
+      withUpdater({
+        pending: { version: '0.3.0-beta', requestedBy: 'u1', at: '2026-12-06T01:01:00Z' },
+      }),
+    );
+    render(<UpdatesCard className="card" />);
+    fireEvent.click(await screen.findByTestId('ms-updates-update'));
+    expect(screen.getByTestId('ms-updates-confirm')).toHaveTextContent(
+      'com_mindstone_updates_confirm:0.3.0-beta',
+    );
+    expect(mockPost).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('ms-updates-confirm-yes'));
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith('/api/mindstone/admin/updates/apply', {
+        version: '0.3.0-beta',
+      }),
+    );
+    expect(await screen.findByTestId('ms-updates-pending')).toHaveTextContent('0.3.0-beta|u1');
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+  });
+
+  it('Cancel sends nothing', async () => {
+    mockGet.mockResolvedValue(withUpdater({}));
+    render(<UpdatesCard className="card" />);
+    fireEvent.click(await screen.findByTestId('ms-updates-update'));
+    fireEvent.click(screen.getByText('com_mindstone_updates_confirm_no'));
+    expect(screen.queryByTestId('ms-updates-confirm')).not.toBeInTheDocument();
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it("shows the gateway's own reason when the request is refused (advanced settings off)", async () => {
+    mockGet.mockResolvedValue(withUpdater({}));
+    mockPost.mockRejectedValue({
+      response: {
+        status: 403,
+        data: { ok: false, error: 'updating the server needs the advanced-settings permission' },
+      },
+    });
+    render(<UpdatesCard className="card" />);
+    fireEvent.click(await screen.findByTestId('ms-updates-update'));
+    fireEvent.click(screen.getByTestId('ms-updates-confirm-yes'));
+    expect(await screen.findByTestId('ms-updates-apply-error')).toHaveTextContent(
+      'updating the server needs the advanced-settings permission',
+    );
+  });
+
+  it('a waiting request can be withdrawn', async () => {
+    mockGet
+      .mockResolvedValueOnce(
+        withUpdater({
+          pending: { version: '0.3.0-beta', requestedBy: 'u1', at: '2026-12-06T01:01:00Z' },
+        }),
+      )
+      .mockResolvedValue(withUpdater({}));
+    mockDelete.mockResolvedValue({ ok: true });
+    render(<UpdatesCard className="card" />);
+    fireEvent.click(await screen.findByTestId('ms-updates-withdraw'));
+    await waitFor(() =>
+      expect(mockDelete).toHaveBeenCalledWith('/api/mindstone/admin/updates/request'),
+    );
+    expect(await screen.findByTestId('ms-updates-update')).toBeInTheDocument();
+  });
+
+  it('follows an update while it runs, and stops once it has finished', async () => {
+    jest.useFakeTimers();
+    mockGet
+      .mockResolvedValueOnce(withUpdater({ status: { state: 'running', version: '0.3.0-beta' } }))
+      .mockResolvedValueOnce(withUpdater({ status: { state: 'running', version: '0.3.0-beta' } }))
+      .mockResolvedValue({
+        ...withUpdater({
+          status: { state: 'succeeded', version: '0.3.0-beta', finishedAt: '2026-12-06T01:05:00Z' },
+        }),
+        updateAvailable: false,
+      });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-run')).toHaveTextContent(
+      'com_mindstone_updates_run_running:0.3.0-beta',
+    );
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-updates-run')).toHaveTextContent(
+        'com_mindstone_updates_run_succeeded:0.3.0-beta',
+      ),
+    );
+    const calls = mockGet.mock.calls.length;
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS * 3);
+    });
+    // No more reads once it has finished.
+    expect(mockGet.mock.calls.length).toBe(calls);
+  });
+
+  it('keeps following its own request through the gap between pickup and "running", without offering Update again', async () => {
+    jest.useFakeTimers();
+    const asked = '2026-12-06T02:00:00.500Z';
+    const previous = {
+      state: 'succeeded',
+      version: '0.2.0-beta',
+      startedAt: '2026-12-05T20:00:00Z',
+      finishedAt: '2026-12-05T20:01:00Z',
+    };
+    mockGet
+      .mockResolvedValueOnce(withUpdater({ status: previous }))
+      // The updater took the request out of the gateway but hasn't written "running" yet.
+      .mockResolvedValueOnce(withUpdater({ status: previous }))
+      .mockResolvedValueOnce(
+        withUpdater({
+          status: { state: 'running', version: '0.3.0-beta', startedAt: '2026-12-06T02:00:40Z' },
+        }),
+      )
+      .mockResolvedValue({
+        ...withUpdater({
+          status: {
+            state: 'succeeded',
+            version: '0.3.0-beta',
+            startedAt: '2026-12-06T02:00:40Z',
+            finishedAt: '2026-12-06T02:03:00Z',
+          },
+        }),
+        updateAvailable: false,
+      });
+    mockPost.mockResolvedValue(
+      withUpdater({
+        status: previous,
+        pending: { version: '0.3.0-beta', requestedBy: 'u1', at: asked },
+      }),
+    );
+    render(<UpdatesCard className="card" />);
+    fireEvent.click(await screen.findByTestId('ms-updates-update'));
+    fireEvent.click(screen.getByTestId('ms-updates-confirm-yes'));
+    expect(await screen.findByTestId('ms-updates-pending')).toBeInTheDocument();
+    // The gap: nothing pending, the previous run's status. Still following, and no Update.
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    expect(await screen.findByTestId('ms-updates-starting')).toHaveTextContent(
+      'com_mindstone_updates_starting:0.3.0-beta',
+    );
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    expect(await screen.findByTestId('ms-updates-run')).toHaveTextContent(
+      'com_mindstone_updates_run_running:0.3.0-beta',
+    );
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-updates-run')).toHaveTextContent(
+        'com_mindstone_updates_run_succeeded:0.3.0-beta',
+      ),
+    );
+    const calls = mockGet.mock.calls.length;
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS * 3);
+    });
+    // Its run has ended: no more reads.
+    expect(mockGet.mock.calls.length).toBe(calls);
+  });
+
+  it('a card opened while a request waits (a reload, another admin) follows it through the gap too', async () => {
+    jest.useFakeTimers();
+    const previous = {
+      state: 'succeeded',
+      version: '0.2.0-beta',
+      startedAt: '2026-12-05T20:00:00Z',
+      finishedAt: '2026-12-05T20:01:00Z',
+    };
+    mockGet
+      .mockResolvedValueOnce(
+        withUpdater({
+          status: previous,
+          pending: {
+            version: '0.3.0-beta',
+            requestedBy: 'other-admin',
+            at: '2026-12-06T02:00:00.500Z',
+          },
+        }),
+      )
+      .mockResolvedValue(withUpdater({ status: previous }));
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-pending')).toBeInTheDocument();
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    expect(await screen.findByTestId('ms-updates-starting')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+    const calls = mockGet.mock.calls.length;
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS * 2);
+    });
+    // Still following.
+    expect(mockGet.mock.calls.length).toBeGreaterThan(calls);
+  });
+
+  it('a request that waits longer than the follow time is still followed when the updater takes it', async () => {
+    jest.useFakeTimers();
+    const previous = {
+      state: 'succeeded',
+      version: '0.2.0-beta',
+      startedAt: '2026-12-05T20:00:00Z',
+      finishedAt: '2026-12-05T20:01:00Z',
+    };
+    const waiting = withUpdater({
+      status: previous,
+      pending: { version: '0.3.0-beta', requestedBy: 'u1', at: '2026-12-06T02:00:00.500Z' },
+    });
+    let pickedUp = false;
+    mockGet.mockImplementation(async () =>
+      pickedUp ? withUpdater({ status: previous }) : waiting,
+    );
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-pending')).toBeInTheDocument();
+    // Twenty minutes of waiting (the updater late: a stale lock, a timer that isn't running).
+    await act(async () => {
+      jest.advanceTimersByTime(20 * 60_000);
+    });
+    pickedUp = true;
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    expect(await screen.findByTestId('ms-updates-starting')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+  });
+
+  it('a request withdrawn elsewhere (no run follows) stops being followed after the pickup grace', async () => {
+    jest.useFakeTimers();
+    const previous = {
+      state: 'succeeded',
+      version: '0.2.0-beta',
+      startedAt: '2026-12-05T20:00:00Z',
+      finishedAt: '2026-12-05T20:01:00Z',
+    };
+    mockGet
+      .mockResolvedValueOnce(
+        withUpdater({
+          status: previous,
+          pending: {
+            version: '0.3.0-beta',
+            requestedBy: 'other-admin',
+            at: '2026-12-06T02:00:00.500Z',
+          },
+        }),
+      )
+      .mockResolvedValue(withUpdater({ status: previous }));
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-pending')).toBeInTheDocument();
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS);
+    });
+    expect(await screen.findByTestId('ms-updates-starting')).toBeInTheDocument();
+    // The grace is a minute (the literal, not the code's own constant): still following just before it,
+    await act(async () => {
+      jest.advanceTimersByTime(55_000);
+    });
+    expect(screen.getByTestId('ms-updates-starting')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+    // and back to normal just after it.
+    await act(async () => {
+      jest.advanceTimersByTime(10_000);
+    });
+    // No run showed up: it was withdrawn. Back to normal, Update offered, no more reads.
+    expect(await screen.findByTestId('ms-updates-update')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-starting')).not.toBeInTheDocument();
+    const calls = mockGet.mock.calls.length;
+    await act(async () => {
+      jest.advanceTimersByTime(POLL_MS * 3);
+    });
+    expect(mockGet.mock.calls.length).toBe(calls);
+  });
+
+  it('isRunFor: the same version, started no earlier than the request (a second of slack)', () => {
+    const at = '2026-12-06T02:00:00.500Z';
+    expect(
+      isRunFor(
+        { state: 'running', version: '0.3.0-beta', startedAt: '2026-12-06T02:00:00Z' },
+        { version: '0.3.0-beta', at },
+      ),
+    ).toBe(true);
+    expect(
+      isRunFor(
+        { state: 'refused', version: '0.3.0-beta', finishedAt: '2026-12-06T02:01:00Z' },
+        { version: '0.3.0-beta', at },
+      ),
+    ).toBe(true);
+    expect(
+      isRunFor(
+        { state: 'succeeded', version: '0.3.0-beta', startedAt: '2026-12-06T01:00:00Z' },
+        { version: '0.3.0-beta', at },
+      ),
+    ).toBe(false);
+    expect(
+      isRunFor(
+        { state: 'succeeded', version: '0.2.0-beta', startedAt: '2026-12-06T02:05:00Z' },
+        { version: '0.3.0-beta', at },
+      ),
+    ).toBe(false);
+    expect(isRunFor(null, { version: '0.3.0-beta', at })).toBe(false);
+  });
+
+  it('a rolled-back update says so, in the updater’s own words', async () => {
+    mockGet.mockResolvedValue(
+      withUpdater({
+        status: {
+          state: 'rolled_back',
+          version: '0.3.0-beta',
+          error:
+            'the update to v0.3.0-beta did not come up healthy; rolled back to the previous version',
+        },
+      }),
+    );
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-run')).toHaveTextContent(
+      'com_mindstone_updates_run_rolled_back:0.3.0-beta|the update to v0.3.0-beta did not come up healthy',
+    );
+    // Not under way: Update is offered again.
+    expect(screen.getByTestId('ms-updates-update')).toBeInTheDocument();
   });
 });

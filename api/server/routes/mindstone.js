@@ -59,6 +59,10 @@ const ALLOWED = [
   // Release checks (MindStone-Agent #322): this install's version and the newest release; check now.
   { method: 'GET', path: /^updates$/ },
   { method: 'POST', path: /^updates\/check$/ },
+  // An admin's update from the Console (MindStone-Agent #322 part C): ask the host updater for the newer
+  // release, and withdraw a request it hasn't picked up. The gateway decides who may (advanced settings).
+  { method: 'POST', path: /^updates\/apply$/ },
+  { method: 'DELETE', path: /^updates\/request$/ },
   { method: 'GET', path: /^doctor$/ },
   { method: 'GET', path: /^logs$/ },
   { method: 'GET', path: /^approvals$/ },
