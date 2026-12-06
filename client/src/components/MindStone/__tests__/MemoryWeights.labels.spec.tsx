@@ -99,10 +99,11 @@ it('shows plain labels on a weighted row, and nothing new on a row from an older
     'Automatically:',
     'times used +1',
     '(the agent opened this memory)',
-    'Show history',
   ]) {
     expect([text, weighted.textContent?.includes(text)]).toEqual([text, true]);
   }
+  // Two changes: shown inline, no toggle (it appears only when there are more).
+  expect(within(weighted).queryByTestId('ms-weights-show-history')).toBeNull();
   // No raw field names, no question to the owner.
   expect(weighted.textContent).not.toMatch(/\bhits\b|last_applied|half_life|\?/);
 

@@ -83,10 +83,13 @@ function validChange(value: unknown): WeightChange | undefined {
   if (typeof value.at !== 'string' || typeof value.source !== 'string') return undefined;
   if (value.reason !== undefined && typeof value.reason !== 'string') return undefined;
   if (!isPlainObject(value.changes)) return undefined;
-  const changes: NonNullable<WeightChange['changes']> = {};
+  // A null-prototype map, and never a prototype key: a field named __proto__ can't reach Object.prototype.
+  const changes: NonNullable<WeightChange['changes']> = Object.create(null);
   for (const [field, change] of Object.entries(value.changes)) {
-    if (isPlainObject(change))
+    if (field === '__proto__' || field === 'constructor' || field === 'prototype') continue;
+    if (isPlainObject(change)) {
       changes[field] = change as { delta?: number; total?: number; value?: unknown };
+    }
   }
   return {
     at: value.at,
@@ -135,7 +138,16 @@ function lastRecalledText(
   const when = relativeTime(last.at);
   const rank = last.rank;
   const similarity = last.similarity;
-  if (when === undefined || !isCount(rank) || rank < 1 || !isMeasure(similarity)) return undefined;
+  // A similarity outside 0..1 isn't one the gateway gives: left out.
+  if (
+    when === undefined ||
+    !isCount(rank) ||
+    rank < 1 ||
+    !isMeasure(similarity) ||
+    similarity > 1
+  ) {
+    return undefined;
+  }
   return localize('com_mindstone_weights_last_recalled', {
     0: when,
     1: String(Math.round(rank)),
@@ -271,8 +283,8 @@ function ChangeList({
   );
 }
 
-/** At most this many of the list's changes are shown before "Show history". */
-const SHOWN_CHANGES = 3;
+/** The row shows at most this many of its latest changes; "Show history" appears only when there are more. */
+export const SHOWN_CHANGES = 2;
 
 type MemoryWeightsProps = { memoryId?: unknown; weights?: unknown; recentWeightChanges?: unknown };
 
@@ -280,7 +292,7 @@ type MemoryWeightsProps = { memoryId?: unknown; weights?: unknown; recentWeightC
  * Keeps a row's weights from ever taking the Memory page down: if rendering them throws (a shape no check above
  * foresaw), the row shows the memory without them, quietly (no alert: nothing here asks the owner anything).
  */
-class WeightsErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+export class WeightsErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
 
   static getDerivedStateFromError() {
@@ -296,9 +308,18 @@ class WeightsErrorBoundary extends Component<{ children: ReactNode }, { failed: 
   }
 }
 
+/** What the boundary is keyed on, so it starts over (a failed row tries again) when the row's data changes. */
+function dataSignature(props: MemoryWeightsProps): string {
+  try {
+    return `${String(props.memoryId)}|${JSON.stringify([props.weights, props.recentWeightChanges])}`;
+  } catch {
+    return String(props.memoryId);
+  }
+}
+
 export default function MemoryWeights(props: MemoryWeightsProps) {
   return (
-    <WeightsErrorBoundary>
+    <WeightsErrorBoundary key={dataSignature(props)}>
       <MemoryWeightsView {...props} />
     </WeightsErrorBoundary>
   );
@@ -318,7 +339,10 @@ function MemoryWeightsView({ memoryId, weights, recentWeightChanges }: MemoryWei
   }
   const fields = weights as MemoryWeightFields;
   const lines = weightLines(fields, localize);
-  const listed = validChanges(recentWeightChanges);
+  // Only changes the page can say something about count: they are what's shown, and what decides the toggle.
+  const listed = validChanges(recentWeightChanges).filter(
+    (change) => changeText(change, localize) !== '',
+  );
   const id = typeof memoryId === 'string' && memoryId ? memoryId : undefined;
   const lastRecalled = lastRecalledText(fields.lastRecalled, localize);
 
@@ -332,6 +356,8 @@ function MemoryWeightsView({ memoryId, weights, recentWeightChanges }: MemoryWei
     setExpanded(true);
     setLoading(true);
     setHistoryError(false);
+    // A list from an earlier opening never shows beside this opening's error.
+    setHistory(null);
     try {
       const answer = await request.get<{ recentWeightChanges?: unknown }>(
         `${BASE}/memory/weights?id=${encodeURIComponent(id)}`,
@@ -361,23 +387,28 @@ function MemoryWeightsView({ memoryId, weights, recentWeightChanges }: MemoryWei
           {lastRecalled}
         </p>
       )}
-      {!(expanded && history !== null) && listed.length > 0 && (
+      {!expanded && listed.length > 0 && (
         <ChangeList changes={listed.slice(0, SHOWN_CHANGES)} testId="ms-weights-recent" />
       )}
-      {expanded &&
-        history !== null &&
-        (history.length > 0 ? (
-          <ChangeList changes={history} testId="ms-weights-history" id={historyId} />
-        ) : (
-          <p
-            id={historyId}
-            className="text-xs text-text-secondary"
-            data-testid="ms-weights-history-empty"
-          >
-            {localize('com_mindstone_weights_history_empty')}
-          </p>
-        ))}
-      {id && (
+      {expanded && (
+        // Always there while expanded (loading, error, empty or the list), so aria-controls points at it.
+        <div id={historyId} data-testid="ms-weights-history-region">
+          {history !== null &&
+            (history.length > 0 ? (
+              <ChangeList changes={history} testId="ms-weights-history" />
+            ) : (
+              <p className="text-xs text-text-secondary" data-testid="ms-weights-history-empty">
+                {localize('com_mindstone_weights_history_empty')}
+              </p>
+            ))}
+          {historyError && (
+            <p className="text-xs text-text-secondary" data-testid="ms-weights-history-unavailable">
+              {localize('com_mindstone_weights_history_unavailable')}
+            </p>
+          )}
+        </div>
+      )}
+      {id && listed.length > SHOWN_CHANGES && (
         <button
           type="button"
           className={`${link} self-start`}
@@ -391,11 +422,6 @@ function MemoryWeightsView({ memoryId, weights, recentWeightChanges }: MemoryWei
             expanded ? 'com_mindstone_weights_hide_history' : 'com_mindstone_weights_show_history',
           )}
         </button>
-      )}
-      {expanded && historyError && (
-        <p className="text-xs text-text-secondary" data-testid="ms-weights-history-unavailable">
-          {localize('com_mindstone_weights_history_unavailable')}
-        </p>
       )}
     </div>
   );

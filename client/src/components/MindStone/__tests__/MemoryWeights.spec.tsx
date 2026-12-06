@@ -9,7 +9,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { LearnedMemory } from '../MemoryLearning';
 import english from '~/locales/en/translation.json';
 import MemoryLearning from '../MemoryLearning';
-import MemoryWeights from '../MemoryWeights';
+import MemoryWeights, { WeightsErrorBoundary } from '../MemoryWeights';
 
 jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string, values?: Record<string, string>) =>
@@ -121,11 +121,11 @@ describe('How a learned memory has been used (MindStone-Agent #188)', () => {
     expect(within(fields).queryByTestId('ms-weights-critical')).toBeNull();
   });
 
-  it('lists the latest changes: who, what and why, newest first, at most three before Show history', async () => {
+  it('lists the latest changes: who, what and why, newest first, at most two before Show history', async () => {
     renderList();
     const row = await screen.findByTestId(`ms-learn-row-${ID}`);
     const recent = within(row).getAllByTestId('ms-weights-change');
-    expect(recent).toHaveLength(3);
+    expect(recent).toHaveLength(2);
     expect(recent[0]).toHaveTextContent('com_mindstone_weights_source_agent');
     expect(recent[0]).toHaveTextContent('com_mindstone_weights_change_prevented:+1');
     // last_applied alongside another change isn't said twice.
@@ -133,8 +133,6 @@ describe('How a learned memory has been used (MindStone-Agent #188)', () => {
     expect(recent[1]).toHaveTextContent('com_mindstone_weights_source_auto');
     expect(recent[1]).toHaveTextContent('com_mindstone_weights_change_hits:+1');
     expect(recent[1]).toHaveTextContent('(com_mindstone_weights_reason_memory_read)');
-    expect(recent[2]).toHaveTextContent('com_mindstone_weights_source_owner');
-    expect(recent[2]).toHaveTextContent('com_mindstone_weights_change_evergreen_on');
   });
 
   it("Show history reads the memory's changes from the gateway by its memoryId", async () => {
@@ -150,7 +148,9 @@ describe('How a learned memory has been used (MindStone-Agent #188)', () => {
     // A real toggle: expanded, labelled Hide history, controlling the list; collapsing goes back to the row's own few.
     const toggle = within(row).getByTestId('ms-weights-show-history');
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(toggle).toHaveAttribute('aria-controls', history.getAttribute('id'));
+    const region = within(row).getByTestId('ms-weights-history-region');
+    expect(region).toContainElement(history);
+    expect(toggle).toHaveAttribute('aria-controls', region.getAttribute('id'));
     expect(toggle).toHaveTextContent('com_mindstone_weights_hide_history');
     fireEvent.click(toggle);
     expect(within(row).queryByTestId('ms-weights-history')).toBeNull();
@@ -307,6 +307,115 @@ describe('How a learned memory has been used (MindStone-Agent #188)', () => {
     expect(changes[0]).not.toHaveTextContent('constructor');
     expect(changes[1]).toHaveTextContent('com_mindstone_weights_change_half_life_cleared');
     expect(within(row).queryByRole('alert')).toBeNull();
+  });
+
+  it('with two changes or fewer there is no toggle; with five, two show, Show history shows all five, Hide goes back to two', async () => {
+    const five = Array.from({ length: 5 }, (_, i) => ({
+      at: new Date(Date.UTC(2026, 11, 6 - i, 10)).toISOString(),
+      source: 'auto',
+      changes: { hits: { delta: 1, total: 5 - i } },
+      reason: 'memory_read',
+    }));
+    learned = [
+      {
+        ...BASE_ITEM,
+        memoryId: MEMORY_ID,
+        weights: { hits: 5 },
+        recentWeightChanges: five.slice(0, 2),
+      },
+    ];
+    const first = renderList();
+    let row = await screen.findByTestId(`ms-learn-row-${ID}`);
+    expect(within(row).getAllByTestId('ms-weights-change')).toHaveLength(2);
+    expect(within(row).queryByTestId('ms-weights-show-history')).toBeNull();
+    first.unmount();
+
+    learned = [
+      { ...BASE_ITEM, memoryId: MEMORY_ID, weights: { hits: 5 }, recentWeightChanges: five },
+    ];
+    weightsAnswer = {
+      ok: true,
+      memoryId: MEMORY_ID,
+      weights: { hits: 5 },
+      recentWeightChanges: five,
+    };
+    renderList();
+    row = await screen.findByTestId(`ms-learn-row-${ID}`);
+    expect(within(row).getAllByTestId('ms-weights-change')).toHaveLength(2);
+    const toggle = within(row).getByTestId('ms-weights-show-history');
+    fireEvent.click(toggle);
+    const history = await within(row).findByTestId('ms-weights-history');
+    expect(within(history).getAllByTestId('ms-weights-change')).toHaveLength(5);
+    expect(within(row).queryByTestId('ms-weights-recent')).toBeNull();
+    fireEvent.click(toggle);
+    expect(within(row).queryByTestId('ms-weights-history')).toBeNull();
+    expect(within(row).getAllByTestId('ms-weights-change')).toHaveLength(2);
+  });
+
+  it('a failed reopening shows the error with no stale list beside it, inside the region the toggle controls', async () => {
+    renderList();
+    const row = await screen.findByTestId(`ms-learn-row-${ID}`);
+    const toggle = within(row).getByTestId('ms-weights-show-history');
+    fireEvent.click(toggle);
+    await within(row).findByTestId('ms-weights-history');
+    fireEvent.click(toggle);
+    weightsAnswer = { fail: 500 };
+    fireEvent.click(toggle);
+    const unavailable = await within(row).findByTestId('ms-weights-history-unavailable');
+    expect(within(row).queryByTestId('ms-weights-history')).toBeNull();
+    const region = within(row).getByTestId('ms-weights-history-region');
+    expect(region).toContainElement(unavailable);
+    expect(toggle).toHaveAttribute('aria-controls', region.getAttribute('id'));
+  });
+
+  it('leaves out a similarity outside 0 to 1', () => {
+    render(
+      <MemoryWeights
+        weights={{
+          hits: 1,
+          lastRecalled: { at: new Date().toISOString(), rank: 1, similarity: 1.5, score: 1 },
+        }}
+      />,
+    );
+    expect(screen.queryByTestId('ms-weights-last-recalled')).toBeNull();
+  });
+
+  it('a field named __proto__ in a change never reaches the prototype', () => {
+    render(
+      <MemoryWeights
+        weights={{ hits: 1 }}
+        recentWeightChanges={[
+          JSON.parse(
+            '{"at":"2026-12-06T10:00:00.000Z","source":"auto","changes":{"__proto__":{"delta":1},"hits":{"delta":1}}}',
+          ),
+        ]}
+      />,
+    );
+    expect(screen.getByTestId('ms-weights-change')).toHaveTextContent(
+      'com_mindstone_weights_change_hits:+1',
+    );
+    expect(({} as Record<string, unknown>).delta).toBeUndefined();
+  });
+
+  it('the error boundary keeps a row whose weights throw: the memory is still shown', async () => {
+    const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    function Throws(): JSX.Element {
+      throw new Error('unexpected shape');
+    }
+    const memoryText = 'The memory itself.';
+    render(
+      <ul>
+        <li data-testid="row">
+          <p data-testid="memory-text">{memoryText}</p>
+          <WeightsErrorBoundary>
+            <Throws />
+          </WeightsErrorBoundary>
+        </li>
+      </ul>,
+    );
+    expect(screen.getByTestId('memory-text')).toHaveTextContent('The memory itself.');
+    expect(within(screen.getByTestId('row')).queryByRole('alert')).toBeNull();
+    errorSpy.mockRestore();
   });
 
   it('asks the owner nothing: no buttons but Show history, no inputs, and plain words in English', async () => {

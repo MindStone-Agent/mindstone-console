@@ -7,7 +7,7 @@
  * (off is free; back on from false needs advanced settings).
  */
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { LearnedMemory } from '../MemoryLearning';
 import english from '~/locales/en/translation.json';
 import MemoryLearning from '../MemoryLearning';
@@ -292,6 +292,54 @@ describe('What I learned (MindStone-Agent #317)', () => {
       'limit is a whole number from 1 to 100',
     );
     expect(screen.queryByTestId('ms-learned-empty')).toBeNull();
+  });
+});
+
+describe("the agent's own saves are said first, whatever the decision model", () => {
+  it('shows the always-on line with no decision model, and says the model is only for learning on its own', async () => {
+    renderLearning({ memory: {} });
+    await screen.findByTestId(`ms-learn-row-${ID_1}`);
+    expect(screen.getByTestId('ms-learn-saves')).toHaveTextContent('com_mindstone_learn_saves');
+    expect(screen.getByTestId('ms-learn-no-model')).toHaveTextContent(
+      'com_mindstone_learn_no_model',
+    );
+    const strings = english as Record<string, string>;
+    expect(strings.com_mindstone_learn_saves).toBe(
+      "The agent saves what you tell it to remember. You'll see it below, and you can undo it.",
+    );
+    // Nothing on the card claims learning as a whole needs the model: only learning on its own does.
+    for (const key of Object.keys(strings).filter((k) => /^com_mindstone_learn(ed)?_/.test(k))) {
+      expect([key, /nothing is learned until/i.test(strings[key])]).toEqual([key, false]);
+    }
+    expect(strings.com_mindstone_learn_no_model).toMatch(
+      /^Learning on its own needs a background decision model/,
+    );
+    expect(strings.com_mindstone_learn_no_model).toMatch(
+      /Saving what you tell it works without one\.$/,
+    );
+    expect(strings.com_mindstone_learn_switch).toBe('Also learn on its own from conversations');
+  });
+
+  it('says learning on its own is off while the gateway opt-in is off, and not once it is on', async () => {
+    renderLearning();
+    await screen.findByTestId(`ms-learn-row-${ID_1}`);
+    expect(screen.getByTestId('ms-learn-not-opted-in')).toHaveTextContent(
+      'com_mindstone_learn_not_opted_in',
+    );
+    cleanup();
+    renderLearning({
+      routing: { backgroundDecisionModel: 'ollama/qwen3' },
+      memory: { implicitLearning: { enabled: true } },
+    });
+    await screen.findByTestId(`ms-learn-row-${ID_1}`);
+    expect(screen.queryByTestId('ms-learn-not-opted-in')).toBeNull();
+  });
+
+  it('shows the always-on line with a decision model too, and no model warning', async () => {
+    renderLearning();
+    await screen.findByTestId(`ms-learn-row-${ID_1}`);
+    expect(screen.getByTestId('ms-learn-saves')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-learn-no-model')).toBeNull();
   });
 });
 
