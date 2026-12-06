@@ -25,6 +25,7 @@ import {
   rollUp,
 } from './usageReport';
 import ConversationUsageView from './ConversationUsage';
+import UsagePrices from './UsagePrices';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
 
@@ -544,6 +545,7 @@ export default function UsageView() {
             </button>
           )}
         </section>
+        {isAdmin && <UsagePrices onSaved={() => void load()} />}
       </div>
     </div>
   );

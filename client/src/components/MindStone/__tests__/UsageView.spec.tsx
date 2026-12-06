@@ -50,6 +50,9 @@ const UNPRICED = totals({ calls: 2, totalTokens: 200, unpricedCalls: 2, pricing:
 const mockGet = jest.fn(async (url: string) => {
   requested.push(url);
   if (url === `${BASE}/scope`) return { scope };
+  // The price table's reads (admins only): no models priced.
+  if (url === `${BASE}/models`) return { ok: true, models: [] };
+  if (url === '/api/mindstone/admin/config') return { config: { usage: {} }, etag: '"e1"' };
   const parsed = new URL(url, 'http://x');
   if (parsed.pathname === `${BASE}/summary`) {
     const groupBy = parsed.searchParams.get('groupBy');
@@ -186,7 +189,7 @@ describe('a user who is not an admin', () => {
     scope = 'own';
   });
 
-  it('sees My usage, no user grouping, and never sends a user filter', async () => {
+  it('sees My usage, no user grouping, never sends a user filter, and has no price table', async () => {
     renderPage();
     expect(
       await screen.findByRole('heading', { level: 1, name: 'com_mindstone_usage_my_title' }),
@@ -194,6 +197,8 @@ describe('a user who is not an admin', () => {
     await screen.findByTestId('ms-usage-groups');
     expect(screen.queryByTestId('ms-usage-view-user')).not.toBeInTheDocument();
     expect(requested.some((url) => /[?&]user=/.test(url))).toBe(false);
+    expect(screen.queryByTestId('ms-prices')).not.toBeInTheDocument();
+    expect(requested).not.toContain('/api/mindstone/admin/config');
   });
 });
 
@@ -208,6 +213,7 @@ describe('an admin', () => {
       await screen.findByRole('heading', { level: 1, name: 'com_mindstone_usage_title' }),
     ).toBeInTheDocument();
     expect(await screen.findByTestId('ms-usage-view-user')).toBeInTheDocument();
+    expect(await screen.findByTestId('ms-prices')).toBeInTheDocument();
   });
 
   it('shows the priced part and the unpriced calls, never $0, with the note', async () => {
