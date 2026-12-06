@@ -20,6 +20,8 @@ const BASE = '/api/mindstone-usage';
 let scope: 'all' | 'own';
 /** When set, the Chats summary waits for it: a slow answer, to catch rows left over from the last view. */
 let holdChats: Promise<void> | null = null;
+/** Set once a held Chats answer has been sent back. */
+let chatsAnswered = false;
 const requested: string[] = [];
 
 function totals(over: Record<string, unknown> = {}) {
@@ -71,7 +73,10 @@ const mockGet = jest.fn(async (url: string) => {
       };
     }
     if (groupBy === 'conversation') {
-      if (holdChats) await holdChats;
+      if (holdChats) {
+        await holdChats;
+        chatsAnswered = true;
+      }
       return {
         ok: true,
         scope,
@@ -144,6 +149,7 @@ function renderPage() {
 
 beforeEach(() => {
   holdChats = null;
+  chatsAnswered = false;
   requested.length = 0;
   mockGet.mockClear();
 });
@@ -227,6 +233,24 @@ describe('an admin', () => {
     expect(screen.queryByRole('button', { name: '2026-12-06' })).not.toBeInTheDocument();
     release();
     expect(await screen.findByRole('button', { name: 'conv-1' })).toBeInTheDocument();
+  });
+
+  it('a slow answer for a grouping already left never replaces the newer one', async () => {
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    let release: () => void = () => undefined;
+    holdChats = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fireEvent.click(screen.getByTestId('ms-usage-view-conversation'));
+    fireEvent.click(screen.getByTestId('ms-usage-view-day'));
+    expect(await screen.findByRole('button', { name: '2026-12-06' })).toBeInTheDocument();
+    release();
+    // Wait until the held Chats answer has been sent, then let it land: the day rows must still be shown.
+    await waitFor(() => expect(chatsAnswered).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.getByRole('button', { name: '2026-12-06' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'conv-1' })).not.toBeInTheDocument();
   });
 
   it('opens a chat to its turns and their tool rounds', async () => {
