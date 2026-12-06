@@ -35,7 +35,10 @@ type Summary = {
   description?: string;
   version?: string;
   source: Source;
-  /** Installed skills only: false when it is over the prompt budget and only listed by name. */
+  /**
+   * Installed skills only: false when it is over the prompt budget and only listed by name. With skills on demand
+   * (MindStone-Agent #342 item 5) such a skill is a short catalog entry and can still be loaded.
+   */
   inPrompt?: boolean;
   /** Installed skills only: switched off by an admin, so the agent doesn't use it (MindStone-Agent #287). */
   disabled?: boolean;
@@ -95,15 +98,20 @@ export default function MindStoneSkillsView() {
   const statusLine = useRef<HTMLParagraphElement>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  /** The gateway loads skills on demand (MindStone-Agent #342 item 5): an over-budget skill can still be loaded. */
+  const [loadOnDemand, setLoadOnDemand] = useState(false);
 
   /** Reads the list and the permission; gives back the list it read (null when it failed). */
   const load = useCallback(async (): Promise<Summary[] | null> => {
     try {
       const [list, permissions] = await Promise.all([
-        request.get<{ skills: Summary[]; disabledListError?: string }>(`${BASE}/skills`),
+        request.get<{ skills: Summary[]; disabledListError?: string; loadOnDemand?: boolean }>(
+          `${BASE}/skills`,
+        ),
         request.get<{ permissions: { advancedSettings: boolean } }>(`${BASE}/permissions`),
       ]);
       setSkills(list.skills);
+      setLoadOnDemand(list.loadOnDemand === true);
       setDisabledListError(
         typeof list.disabledListError === 'string' ? list.disabledListError : null,
       );
@@ -473,7 +481,10 @@ export default function MindStoneSkillsView() {
     if (skill.source === 'installed') {
       let main: TranslationKeys = state.installed;
       if (flags.disabled) main = 'com_mindstone_skill_state_disabled';
-      else if (flags.inPrompt === false) main = 'com_mindstone_skill_state_over_budget';
+      else if (flags.inPrompt === false)
+        main = loadOnDemand
+          ? 'com_mindstone_skill_state_over_budget_on_demand'
+          : 'com_mindstone_skill_state_over_budget';
       return has(skill.id, 'draft') ? [main, 'com_mindstone_skill_state_draft_pending'] : [main];
     }
     if (skill.source === 'draft' && has(skill.id, 'installed')) {
