@@ -3331,6 +3331,7 @@
   "com_mindstone_web_brave_key": "Brave Search API key",
   "com_mindstone_web_brave_key_replace": "Brave Search API key (a key is stored; type a new one to replace it)",
   "com_mindstone_web_key_needed": "Type the Brave Search API key first.",
+  "com_mindstone_web_key_stored_only": "The key you typed is stored, so if Brave was already set, searches use the new key now; the rest wasn't changed.",
   "com_mindstone_web_provider_save": "Save search provider",
   "com_mindstone_web_provider_saved": "The search provider is saved.",
   "com_mindstone_web_provider_advanced": "Turn on advanced settings to set a search provider.",

@@ -123,6 +123,7 @@ export default function WebTools({
   const saveProvider = async () => {
     setSaving(true);
     setResult(null);
+    let keyStored = false;
     try {
       if (provider === 'brave') {
         const typed = key.trim();
@@ -135,6 +136,7 @@ export default function WebTools({
           await request.post(`${BASE}/secrets/${encodeURIComponent(BRAVE_SECRET)}`, {
             value: typed,
           });
+        keyStored = Boolean(typed);
         await patchTools({
           web: { search: { provider: 'brave', tokenFile: BRAVE_TOKEN_FILE, url: null } },
         });
@@ -150,6 +152,15 @@ export default function WebTools({
       await onSaved();
     } catch (error) {
       failed(error, false);
+      if (keyStored) {
+        // The key is stored (a stored key named by the config is replaced at once), the config isn't changed.
+        setKey('');
+        setResult((shown) =>
+          shown
+            ? { ...shown, text: `${shown.text} ${localize('com_mindstone_web_key_stored_only')}` }
+            : shown,
+        );
+      }
     } finally {
       setSaving(false);
     }
