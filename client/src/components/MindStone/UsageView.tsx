@@ -14,6 +14,7 @@ import type { GroupBy, UsageFilter, UsageGroup, UsageTotals, View } from './usag
 import type { TranslationKeys } from '~/hooks';
 import {
   PURPOSES,
+  purposeLabelKey,
   costText,
   count,
   downloadCsv,
@@ -128,10 +129,10 @@ export default function UsageView() {
   );
 
   const purposeLabel = useCallback(
-    (purpose: string) =>
-      (PURPOSES as readonly string[]).includes(purpose)
-        ? localize(`com_mindstone_usage_purpose_${purpose}` as TranslationKeys)
-        : purpose,
+    (purpose: string) => {
+      const key = purposeLabelKey(purpose);
+      return key ? localize(key) : purpose;
+    },
     [localize],
   );
 

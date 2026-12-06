@@ -8,6 +8,7 @@
  * built-in prices. A reference price's would-be cost is kept apart from cost and labelled.
  */
 import { request } from 'librechat-data-provider';
+import type { TranslationKeys } from '~/hooks';
 
 export const USAGE_BASE = '/api/mindstone-usage';
 
@@ -130,6 +131,40 @@ export const PURPOSES = [
   'provider_test',
   'skill_builder',
 ] as const;
+
+export type Purpose = (typeof PURPOSES)[number];
+
+/**
+ * Each purpose's label key, written out whole, so every key is in the source as it is (the unused-key
+ * check reads the source; a key built from the purpose's name would look unused).
+ */
+export const PURPOSE_LABELS: Record<Purpose, TranslationKeys> = {
+  chat_reply: 'com_mindstone_usage_purpose_chat_reply',
+  tool_round: 'com_mindstone_usage_purpose_tool_round',
+  delegate_child: 'com_mindstone_usage_purpose_delegate_child',
+  title: 'com_mindstone_usage_purpose_title',
+  summary: 'com_mindstone_usage_purpose_summary',
+  compaction: 'com_mindstone_usage_purpose_compaction',
+  memory_embed: 'com_mindstone_usage_purpose_memory_embed',
+  memory_recall: 'com_mindstone_usage_purpose_memory_recall',
+  kb_embed: 'com_mindstone_usage_purpose_kb_embed',
+  kb_recall: 'com_mindstone_usage_purpose_kb_recall',
+  embed_probe: 'com_mindstone_usage_purpose_embed_probe',
+  memory_decision: 'com_mindstone_usage_purpose_memory_decision',
+  memory_writer: 'com_mindstone_usage_purpose_memory_writer',
+  working_note_decision: 'com_mindstone_usage_purpose_working_note_decision',
+  working_note_writer: 'com_mindstone_usage_purpose_working_note_writer',
+  vision_describe: 'com_mindstone_usage_purpose_vision_describe',
+  provider_test: 'com_mindstone_usage_purpose_provider_test',
+  skill_builder: 'com_mindstone_usage_purpose_skill_builder',
+};
+
+/** A purpose's label key, or null for one this Console doesn't know (shown by its own name). */
+export function purposeLabelKey(purpose: string): TranslationKeys | null {
+  return Object.prototype.hasOwnProperty.call(PURPOSE_LABELS, purpose)
+    ? PURPOSE_LABELS[purpose as Purpose]
+    : null;
+}
 
 /** A query string from a filter and extra parameters; empty values are left out. */
 export function usageQuery(filter: UsageFilter, extra: Record<string, string | undefined> = {}) {

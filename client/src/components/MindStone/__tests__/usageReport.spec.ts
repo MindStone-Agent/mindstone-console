@@ -4,10 +4,13 @@ import {
   costText,
   emptyTotals,
   money,
+  PURPOSES,
+  purposeLabelKey,
   rollUp,
   usageQuery,
   weekOf,
 } from '../usageReport';
+import english from '~/locales/en/translation.json';
 
 const words = {
   unpriced: 'Unpriced',
@@ -115,5 +118,44 @@ describe('the query string', () => {
       usageQuery({ from: '2026-12-01', agent: ' ', model: ' openai/gpt-5 ' }, { groupBy: 'day' }),
     ).toBe('?from=2026-12-01&model=openai%2Fgpt-5&groupBy=day');
     expect(usageQuery({})).toBe('');
+  });
+});
+
+describe('task labels', () => {
+  // Every purpose the gateway records (MindStone-Agent packages/mindstone-core/src/usage/attribution.ts,
+  // USAGE_PURPOSES), written out here so a purpose the gateway adds shows up as a failing test.
+  const GATEWAY_PURPOSES = [
+    'chat_reply',
+    'tool_round',
+    'delegate_child',
+    'title',
+    'summary',
+    'compaction',
+    'memory_embed',
+    'memory_recall',
+    'kb_embed',
+    'kb_recall',
+    'embed_probe',
+    'memory_decision',
+    'memory_writer',
+    'working_note_decision',
+    'working_note_writer',
+    'vision_describe',
+    'provider_test',
+    'skill_builder',
+  ];
+
+  it('every purpose the gateway can record has a label, in the English translations', () => {
+    expect([...PURPOSES].sort()).toEqual([...GATEWAY_PURPOSES].sort());
+    for (const purpose of GATEWAY_PURPOSES) {
+      const key = purposeLabelKey(purpose);
+      expect(key).toBe(`com_mindstone_usage_purpose_${purpose}`);
+      expect(english).toHaveProperty(key as string);
+    }
+  });
+
+  it('a purpose this Console does not know has no label (shown by its own name)', () => {
+    expect(purposeLabelKey('something_new')).toBeNull();
+    expect(purposeLabelKey('toString')).toBeNull();
   });
 });
