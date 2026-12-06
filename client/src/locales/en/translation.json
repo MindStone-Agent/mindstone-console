@@ -3243,6 +3243,8 @@
   "com_mindstone_updates_available": "MindStone-Agent {{0}} is available.",
   "com_mindstone_updates_tested_with": "Tested with Console {{0}}.",
   "com_mindstone_updates_how": "To update, run the installer again on the host with the release's versions:",
+  "com_mindstone_updates_local": "This install is built from local checkouts, so a release command doesn't update it. Pull the new release into your checkout (git pull, or check out the tag {{0}}), then run the installer again from the checkout:",
+  "com_mindstone_updates_local_no_command": "This install is built from local checkouts, so a release command doesn't update it. Pull the new release into your checkout (git pull, or check out the tag {{0}}), then run the installer you used again from the checkout.",
   "com_mindstone_updates_update": "Update to {{0}}",
   "com_mindstone_updates_confirm": "Update MindStone to {{0}}? The host updater backs up the settings and the agent's data, installs the release and restarts the stack, so chats pause for a few minutes. If the new version doesn't come up healthy, it goes back to this one.",
   "com_mindstone_updates_confirm_yes": "Update now",

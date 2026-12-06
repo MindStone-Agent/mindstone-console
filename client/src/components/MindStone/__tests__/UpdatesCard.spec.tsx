@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import UpdatesCard, { isRunFor, POLL_MS, updateCommand } from '../UpdatesCard';
+import UpdatesCard, { isRunFor, localUpdateCommand, POLL_MS, updateCommand } from '../UpdatesCard';
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
@@ -198,6 +198,69 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
     expect(screen.queryByTestId('ms-updates-command')).not.toBeInTheDocument();
     expect(screen.queryByTestId('ms-updates-no-updater')).not.toBeInTheDocument();
     expect(screen.queryByTestId('ms-updates-dir')).not.toBeInTheDocument();
+  });
+});
+
+describe('UpdatesCard: an install built from local checkouts (MindStone-Agent #375)', () => {
+  beforeEach(() => {
+    mockGet.mockReset();
+  });
+
+  it('install-stack.sh: says to pull the release into the checkout and run the installer again, with no ref', async () => {
+    mockGet.mockResolvedValue({ ...newer, localSource: true });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-local')).toHaveTextContent(
+      'com_mindstone_updates_local:v0.3.0-beta',
+    );
+    expect(screen.getByTestId('ms-updates-command')).toHaveTextContent(/^\.\/install-stack\.sh$/);
+    expect(screen.getByTestId('ms-updates-command')).not.toHaveTextContent('--ref');
+    expect(screen.getByTestId('ms-updates-dir')).toHaveTextContent(/^com_mindstone_updates_dir$/);
+    expect(screen.queryByTestId('ms-updates-no-updater')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-readme')).not.toBeInTheDocument();
+  });
+
+  it('install-stack.ps1: the PowerShell command from the checkout, with no -Ref', async () => {
+    mockGet.mockResolvedValue({ ...newer, installer: 'ps1', localSource: true });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-command')).toHaveTextContent(
+      /^powershell -ExecutionPolicy Bypass -File \.\\install-stack\.ps1$/,
+    );
+    expect(screen.getByTestId('ms-updates-command')).not.toHaveTextContent('-Ref');
+    expect(screen.getByTestId('ms-updates-dir')).toHaveTextContent(
+      'com_mindstone_updates_dir_windows',
+    );
+    expect(screen.queryByTestId('ms-updates-no-updater')).not.toBeInTheDocument();
+  });
+
+  it('with the host updater installed, no Update button: the updater does not update a local-checkout install', async () => {
+    mockGet.mockResolvedValue({
+      ...newer,
+      localSource: true,
+      updater: { installed: true, lastSeen: '2026-12-06T01:00:00Z', status: null, pending: null },
+    });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-local')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ms-updates-command')).toHaveTextContent(/^\.\/install-stack\.sh$/);
+  });
+
+  it('an unknown installer: the pull-and-run-again words, with no command', async () => {
+    const { installer: _installer, ...unknown } = newer;
+    mockGet.mockResolvedValue({ ...unknown, localSource: true });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-local')).toHaveTextContent(
+      'com_mindstone_updates_local_no_command:v0.3.0-beta',
+    );
+    expect(screen.queryByTestId('ms-updates-command')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-readme')).not.toBeInTheDocument();
+  });
+
+  it('localSource anything but true is a release install, as before', async () => {
+    mockGet.mockResolvedValue({ ...newer, localSource: 'yes' });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-command')).toHaveTextContent('--ref v0.3.0-beta');
+    expect(screen.queryByTestId('ms-updates-local')).not.toBeInTheDocument();
+    expect(localUpdateCommand(undefined)).toBeNull();
   });
 });
 
