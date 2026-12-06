@@ -776,12 +776,24 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
   const consoleWord = `${['amber', 'cobalt', 'violet', 'saffron'][Date.now() % 4]}-kestrel-${tag}`;
   const chatWord = `${['teal', 'coral', 'umber', 'jade'][Date.now() % 4]}-plover-${tag}`;
   const skills = page.getByRole('heading', { name: 'Skills', exact: true });
+  // The installed count before this test installs anything: the qa skill is installed by default (MindStone-Agent
+  // #342 item 4), and earlier tests may install more, so the count is read, not assumed.
+  let installedBefore = -1;
+  const installedCount = async () => {
+    const text = (await page.getByTestId('ms-sys-skills').textContent()) ?? '';
+    const match = /\b(\d+) installed\b/.exec(text);
+    expect(match, `the skills status row says how many are installed: ${text}`).not.toBeNull();
+    return Number(match![1]);
+  };
 
   await test.step('advanced settings, turned on from the settings page', async () => {
     // "Start a chat" (J4) turned them off; installing a skill needs them.
     await navigate(page, '/mindstone');
     const state = page.getByTestId('ms-advanced-state');
     await expect(state).toBeVisible();
+    await expect(page.getByTestId('ms-sys-skills')).toBeVisible();
+    installedBefore = await installedCount();
+    note(testInfo, `installed before: ${installedBefore}`);
     if ((await state.textContent())?.trim() === 'Off.') {
       await navigate(page, '/mindstone/skills');
       // The notice's test id, not its wording (console #107 reworded it and broke this step).
@@ -811,6 +823,8 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
     await expect(page).toHaveURL(/\/mindstone\/skills$/);
     await expect(skills).toBeVisible();
     await expect(page.getByTestId('ms-skill-builtin-integration-builder')).toBeVisible();
+    // The qa skill is installed on a fresh stack, with nothing done (MindStone-Agent #342 item 4: QA is mandatory).
+    await expect(page.getByTestId('ms-skill-installed-qa'), 'qa is installed by default').toContainText('Active');
     await shot(page, testInfo, 'skills');
   });
 
@@ -865,7 +879,9 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
   await test.step('status shows it active', async () => {
     await navigate(page, '/mindstone');
     const row = page.getByTestId('ms-sys-skills');
-    await expect(row).toContainText(/\b1 installed\b/);
+    // One more than before this test's install (qa, installed by default, is already counted).
+    expect(installedBefore, 'the installed count was read before the install').toBeGreaterThanOrEqual(1);
+    await expect(row).toContainText(new RegExp(`\\b${installedBefore + 1} installed\\b`));
     await shot(page, testInfo, 'status');
     note(testInfo, `status: ${(await row.textContent())?.trim()}`);
   });
