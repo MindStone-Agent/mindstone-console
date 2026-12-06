@@ -63,6 +63,10 @@ const ALLOWED = [
   // release, and withdraw a request it hasn't picked up. The gateway decides who may (advanced settings).
   { method: 'POST', path: /^updates\/apply$/ },
   { method: 'DELETE', path: /^updates\/request$/ },
+  // The usage price table (MindStone-Agent #323): read and saved whole, unmasked, by an admin, with the
+  // table's own etag as ifMatch.
+  { method: 'GET', path: /^usage\/prices$/ },
+  { method: 'PUT', path: /^usage\/prices$/ },
   { method: 'GET', path: /^doctor$/ },
   { method: 'GET', path: /^logs$/ },
   { method: 'GET', path: /^approvals$/ },
