@@ -153,13 +153,9 @@ export default function WebTools({
     } catch (error) {
       failed(error, false);
       if (keyStored) {
-        // The key is stored though the config isn't changed. Searches use it now only if the config
-        // already names this card's secret; the typed key stays, so saving again is one click.
-        const inUse =
-          web.search?.provider === 'brave' && web.search?.tokenFile === BRAVE_TOKEN_FILE;
-        const note = localize(
-          inUse ? 'com_mindstone_web_key_stored_in_use' : 'com_mindstone_web_key_stored_only',
-        );
+        // Only what this save did: the key went to the secrets endpoint, and the settings weren't
+        // changed by it. Whether searches use that key depends on a config this card may not have.
+        const note = localize('com_mindstone_web_key_stored_only');
         setResult((shown) => (shown ? { ...shown, text: `${shown.text} ${note}` } : shown));
       }
     } finally {

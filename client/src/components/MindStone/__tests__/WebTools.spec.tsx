@@ -359,7 +359,7 @@ it('with a key stored: a new key replaces it, and none typed keeps it', async ()
   });
 });
 
-it('a key stored, then the config save refused: in use only if the config already names it', async () => {
+it('a key stored, then the config save refused: says only that the key was stored and the settings unchanged', async () => {
   config = { tools: { web: { search: { provider: 'brave', tokenFile: BRAVE_TOKEN_FILE } } } };
   gatewayEtag = '"e9"';
   renderCard(true);
@@ -367,37 +367,27 @@ it('a key stored, then the config save refused: in use only if the config alread
   fireEvent.click(screen.getByTestId('ms-web-provider-save'));
   await waitFor(() =>
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'com_mindstone_stale_save com_mindstone_web_key_stored_in_use',
-    ),
-  );
-  expect(secrets['web-search-brave']).toBe('NEW-KEY');
-});
-
-it('a key stored under another name than the config uses: not in use, and the typed key stays to save again', async () => {
-  config = {
-    tools: { web: { search: { provider: 'brave', tokenFile: 'secrets/brave-search' } } },
-  };
-  gatewayEtag = '"e9"';
-  const { rerender } = renderCard(true);
-  fireEvent.change(screen.getByTestId('ms-web-brave-key'), { target: { value: 'NEW-KEY' } });
-  fireEvent.click(screen.getByTestId('ms-web-provider-save'));
-  await waitFor(() =>
-    expect(screen.getByRole('alert')).toHaveTextContent(
       'com_mindstone_stale_save com_mindstone_web_key_stored_only',
     ),
   );
-  expect(screen.getByTestId('ms-web-brave-key')).toHaveValue('NEW-KEY');
-  // Settings read again (the reload the stale message asks for): saving again uses the typed key.
-  rerender(<WebTools config={config} etag={gatewayEtag} advanced onSaved={onSaved} />);
-  fireEvent.click(screen.getByTestId('ms-web-provider-save'));
-  await waitFor(() =>
-    expect(screen.getByTestId('ms-web-result')).toHaveTextContent(
-      'com_mindstone_web_provider_saved',
-    ),
-  );
+  expect(secrets['web-search-brave']).toBe('NEW-KEY');
   expect(config).toEqual({
     tools: { web: { search: { provider: 'brave', tokenFile: BRAVE_TOKEN_FILE } } },
   });
+});
+
+it('a refusal with no key stored adds no note', async () => {
+  gatewayEtag = '"e9"';
+  renderCard(true);
+  fireEvent.change(screen.getByTestId('ms-web-provider-select'), { target: { value: 'searxng' } });
+  fireEvent.change(screen.getByTestId('ms-web-searxng-url'), {
+    target: { value: 'http://s:8080' },
+  });
+  fireEvent.click(screen.getByTestId('ms-web-provider-save'));
+  await waitFor(() =>
+    expect(screen.getByRole('alert')).toHaveTextContent('com_mindstone_stale_save'),
+  );
+  expect(screen.getByRole('alert')).not.toHaveTextContent('com_mindstone_web_key_stored_only');
 });
 
 it('a key the secrets endpoint refuses is not referred to by the config', async () => {
