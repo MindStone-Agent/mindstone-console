@@ -275,8 +275,15 @@ export default function MindStoneSkillsView() {
       // The id taken by an installed skill (the default qa, MindStone-Agent #360, when building from the built-in
       // with no id): say what to do in the page's words, not the gateway's ("send force").
       const wantedId = (form.id.trim() || form.fromBuiltin).trim();
+      // Only when an installed skill that loads (it has Edit) holds the id and no draft does: a pending draft of that id
+      // is a different 409 (the gateway checks drafts first), and its own text says so.
+      const installedHolder = wantedId !== '' ? installedOf(wantedId) : undefined;
       const takenByInstalled =
-        status === 409 && !edited && wantedId !== '' && installedOf(wantedId) !== undefined;
+        status === 409 &&
+        !edited &&
+        installedHolder !== undefined &&
+        !installedHolder.error &&
+        !has(wantedId, 'draft');
       setMessage({
         ok: false,
         text: takenByInstalled
