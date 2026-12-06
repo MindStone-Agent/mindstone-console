@@ -2,9 +2,9 @@
  * The conversation plan route (routes/mindstonePlan.js, MindStone-Agent #342 item 3). What it must hold:
  * the gateway is told the signed-in user's own id and role, the same two values the chat endpoint's
  * headers carry, so the gateway rebuilds that user's own conversation key; nothing in the request can
- * name another user. GET and DELETE reach the one gateway route; the gateway's answer (its single 404
- * for someone else's, a missing or an empty conversation) passes through. A stub gateway records what it
- * was sent.
+ * name another user. GET and DELETE reach the one gateway route. The gateway's single 404 (for someone
+ * else's, a missing or an empty conversation) is an empty plan on a read and passes through on a DELETE;
+ * every other answer passes through. A stub gateway records what it was sent.
  */
 const http = require('http');
 const express = require('express');
@@ -103,13 +103,38 @@ it('DELETE clears through the same route', async () => {
   expect(seen[0].url).toBe('/admin/conversations/conv-1/plan');
 });
 
-it('the gateway’s 404 passes through as it is', async () => {
+it('a read the gateway answers 404 is an empty plan, so the browser logs no failed request (#134)', async () => {
   answer = () => ({ status: 404, body: '{"ok":false,"error":"no plan for that conversation"}' });
   const res = await request(app({ id: 'u-1', role: 'USER' })).get(
     '/api/mindstone-plan/conversations/someone-elses',
   );
+  expect(res.status).toBe(200);
+  expect(res.body).toEqual({ ok: true, items: [] });
+  // A 404 that isn't JSON (a gateway without the route) reads the same.
+  answer = () => ({ status: 404, body: 'Not Found' });
+  const plain = await request(app({ id: 'u-1', role: 'USER' })).get(
+    '/api/mindstone-plan/conversations/conv-1',
+  );
+  expect(plain.status).toBe(200);
+  expect(plain.body).toEqual({ ok: true, items: [] });
+});
+
+it('a DELETE the gateway answers 404 passes through as it is', async () => {
+  answer = () => ({ status: 404, body: '{"ok":false,"error":"no plan for that conversation"}' });
+  const res = await request(app({ id: 'u-1', role: 'USER' })).delete(
+    '/api/mindstone-plan/conversations/conv-1',
+  );
   expect(res.status).toBe(404);
   expect(res.body).toEqual({ ok: false, error: 'no plan for that conversation' });
+});
+
+it('another error status from the gateway still passes through on a read', async () => {
+  answer = () => ({ status: 500, body: '{"ok":false,"error":"boom"}' });
+  const res = await request(app({ id: 'u-1', role: 'USER' })).get(
+    '/api/mindstone-plan/conversations/conv-1',
+  );
+  expect(res.status).toBe(500);
+  expect(res.body).toEqual({ ok: false, error: 'boom' });
 });
 
 it('an id is encoded into the path, and a control character is refused here', async () => {

@@ -6,7 +6,9 @@
  * conversation id, exactly as it does for a chat turn. So this route forwards what the chat endpoint's
  * headers carry (mindstone/librechat.yaml: {{LIBRECHAT_USER_ID}} and {{LIBRECHAT_USER_ROLE}}), and a
  * user can only ever name their own conversations. The gateway answers another user's conversation,
- * one that doesn't exist and one with no plan with the same 404, and this route passes that through.
+ * one that doesn't exist and one with no plan with the same 404. For a read, this route answers that 404
+ * as a 200 with an empty plan, so the browser doesn't log a failed request on every chat without one
+ * (#134); nothing more is told, since all three look the same. A DELETE's 404 passes through.
  *
  * GET and DELETE only, one gateway route.
  */
@@ -57,6 +59,9 @@ async function relay(req, res, method) {
       redirect: 'error',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+    if (method === 'GET' && response.status === 404) {
+      return res.status(200).json({ ok: true, items: [] });
+    }
     const body = await response.text();
     let json;
     try {

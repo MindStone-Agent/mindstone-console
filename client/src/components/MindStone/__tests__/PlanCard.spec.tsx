@@ -101,6 +101,25 @@ it('no plan (a 404) shows nothing', async () => {
   expect(container).toBeEmptyDOMElement();
 });
 
+it('an empty plan (what the route answers when there is none) shows nothing', async () => {
+  plans = { c2: [] };
+  const { container } = render(<PlanCard conversationId="c2" isSubmitting={false} />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+  expect(container).toBeEmptyDOMElement();
+});
+
+it('waits for the conversation’s messages to load before reading the plan (#131)', async () => {
+  const { rerender } = render(
+    <PlanCard conversationId="c1" isSubmitting={false} messagesLoaded={false} />,
+  );
+  await act(async () => undefined);
+  expect(mockGet).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('ms-plan')).toBeNull();
+  rerender(<PlanCard conversationId="c1" isSubmitting={false} messagesLoaded />);
+  expect(await screen.findByTestId('ms-plan')).toBeInTheDocument();
+  expect(mockGet).toHaveBeenCalledTimes(1);
+});
+
 it('a new or pending conversation asks nothing', async () => {
   for (const id of ['new', 'PENDING', undefined, null]) {
     const { container, unmount } = render(<PlanCard conversationId={id} isSubmitting={false} />);
