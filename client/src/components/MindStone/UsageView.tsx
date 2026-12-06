@@ -88,16 +88,16 @@ export default function UsageView() {
     {},
   );
   const [view, setView] = useState<View>('day');
-  const [totals, setTotals] = useState<UsageTotals | null>(null);
   /**
    * The rows, with the grouping and filter they were loaded for. Only rows for the grouping and filter
    * on screen are shown: right after a change, the old rows are still in state for a render, and one
    * shown then would be drilled into as the new grouping's (a week's key opened as a chat).
    */
-  const [loaded, setLoaded] = useState<{ for: string; groups: UsageGroup[] }>({
-    for: '',
-    groups: [],
-  });
+  const [loaded, setLoaded] = useState<{
+    for: string;
+    groups: UsageGroup[];
+    totals: UsageTotals | null;
+  }>({ for: '', groups: [], totals: null });
   const [next, setNext] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -115,6 +115,8 @@ export default function UsageView() {
   /** What the rows on screen must have been loaded for. */
   const rowsKey = `${view}|${JSON.stringify(filter)}`;
   const groups = loaded.for === rowsKey ? loaded.groups : [];
+  // The totals too: a previous filter's figures never sit beside this one's rows or an error.
+  const totals = loaded.for === rowsKey ? loaded.totals : null;
 
   const words = useMemo(
     () => ({
@@ -154,8 +156,7 @@ export default function UsageView() {
       if (view === 'week' || view === 'month') {
         const all = await fetchAllDays(filter);
         if (seq !== loadSeq.current) return;
-        setTotals(all.summary.totals);
-        setLoaded({ for: key, groups: rollUp(all.groups, view) });
+        setLoaded({ for: key, groups: rollUp(all.groups, view), totals: all.summary.totals });
         setTruncated(all.truncated);
         setNext(null);
       } else {
@@ -164,8 +165,7 @@ export default function UsageView() {
           limit: 50,
         });
         if (seq !== loadSeq.current) return;
-        setTotals(summary.totals);
-        setLoaded({ for: key, groups: summary.groups ?? [] });
+        setLoaded({ for: key, groups: summary.groups ?? [], totals: summary.totals });
         setNext(summary.next ?? null);
         setTruncated(false);
       }
@@ -194,7 +194,7 @@ export default function UsageView() {
       if (seq !== loadSeq.current) return;
       setLoaded((current) =>
         current.for === rowsKey
-          ? { for: rowsKey, groups: [...current.groups, ...(page.groups ?? [])] }
+          ? { ...current, groups: [...current.groups, ...(page.groups ?? [])] }
           : current,
       );
       setNext(page.next ?? null);
@@ -207,22 +207,36 @@ export default function UsageView() {
 
   /** A group's drill-down: narrow the filter to it and show what is inside. */
   const drill = (group: UsageGroup) => {
+    const key = group.key;
+    // A group with no user, agent or chat can't be named by a filter: it isn't offered as a link.
+    if (key === null) return;
     if (view === 'conversation') {
-      setConversation(group.key);
+      setConversation(key);
       return;
     }
     if (view === 'day' || view === 'week' || view === 'month') {
-      const to = view === 'day' ? group.key : lastDay(group.key, view);
+      // The days the row counted: its own span, held inside the range on screen (the oldest week or month
+      // of a range is usually partial, and must not open wider than the row).
+      let from = key.length === 7 ? `${key}-01` : key;
+      let to = view === 'day' ? key : lastDay(key, view);
+      if (filter.from && filter.from > from) from = filter.from;
+      if (filter.to && filter.to < to) to = filter.to;
       setRange('custom');
-      setCustom({ from: group.key.length === 7 ? `${group.key}-01` : group.key, to });
+      setCustom({ from, to });
       setView('conversation');
       return;
     }
-    setFilters((current) => ({ ...current, [view]: group.key }));
+    setFilters((current) => ({ ...current, [view]: key }));
     setView(view === 'user' ? 'conversation' : 'day');
   };
 
-  const groupLabel = (key: string) => {
+  const groupLabel = (key: string | null) => {
+    if (key === null) {
+      if (view === 'user') return localize('com_mindstone_usage_none_user');
+      if (view === 'agent') return localize('com_mindstone_usage_none_agent');
+      if (view === 'conversation') return localize('com_mindstone_usage_none_chat');
+      return localize('com_mindstone_usage_none');
+    }
     if (view === 'purpose') return purposeLabel(key);
     if (view === 'week') return localize('com_mindstone_usage_week_of', { 0: key });
     return key;
@@ -480,15 +494,21 @@ export default function UsageView() {
               </thead>
               <tbody>
                 {groups.map((group) => (
-                  <tr key={group.key} className="border-t border-border-light">
+                  <tr key={group.key ?? '(none)'} className="border-t border-border-light">
                     <td className="py-1.5">
-                      <button
-                        type="button"
-                        className="break-all text-left text-link underline hover:text-link-hover"
-                        onClick={() => drill(group)}
-                      >
-                        {groupLabel(group.key)}
-                      </button>
+                      {group.key === null ? (
+                        <span className="text-text-secondary" data-testid="ms-usage-none">
+                          {groupLabel(null)}
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="break-all text-left text-link underline hover:text-link-hover"
+                          onClick={() => drill(group)}
+                        >
+                          {groupLabel(group.key)}
+                        </button>
+                      )}
                     </td>
                     <td className="py-1.5 text-right">{count(group.calls)}</td>
                     <td className="py-1.5 text-right">{count(group.totalTokens)}</td>

@@ -22,6 +22,8 @@ let scope: 'all' | 'own';
 let holdChats: Promise<void> | null = null;
 /** Set once a held Chats answer has been sent back. */
 let chatsAnswered = false;
+/** When set, the agent grouping fails. */
+let failAgents = false;
 const requested: string[] = [];
 
 function totals(over: Record<string, unknown> = {}) {
@@ -84,6 +86,20 @@ const mockGet = jest.fn(async (url: string) => {
         totals: all,
         groupBy,
         groups: [{ key: 'conv-1', ...UNPRICED }],
+        next: null,
+      };
+    }
+    if (groupBy === 'agent') {
+      if (failAgents)
+        throw { response: { status: 502, data: { ok: false, error: 'the gateway is down' } } };
+      // A provider Test has no agent: the gateway keeps it as a group whose key is null.
+      return {
+        ok: true,
+        scope,
+        currency: 'USD',
+        totals: all,
+        groupBy,
+        groups: [{ key: null, ...UNPRICED }],
         next: null,
       };
     }
@@ -150,6 +166,7 @@ function renderPage() {
 beforeEach(() => {
   holdChats = null;
   chatsAnswered = false;
+  failAgents = false;
   requested.length = 0;
   mockGet.mockClear();
 });
@@ -251,6 +268,50 @@ describe('an admin', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.getByRole('button', { name: '2026-12-06' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'conv-1' })).not.toBeInTheDocument();
+  });
+
+  it('a group with no agent (a provider Test) is named, and is not a link that would show everything', async () => {
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+    expect(await screen.findByTestId('ms-usage-none')).toHaveTextContent(
+      'com_mindstone_usage_none_agent',
+    );
+    expect(within(screen.getByTestId('ms-usage-groups')).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('a month opens only the days the row counted, inside the range on screen', async () => {
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.change(screen.getByTestId('ms-usage-range'), { target: { value: 'custom' } });
+    fireEvent.change(screen.getByLabelText('com_mindstone_usage_from'), {
+      target: { value: '2026-12-03' },
+    });
+    fireEvent.change(screen.getByLabelText('com_mindstone_usage_to'), {
+      target: { value: '2026-12-05' },
+    });
+    fireEvent.click(screen.getByTestId('ms-usage-view-month'));
+    fireEvent.click(await screen.findByRole('button', { name: '2026-12' }));
+    await waitFor(() =>
+      expect(
+        requested.some(
+          (url) =>
+            url.includes('groupBy=conversation') &&
+            url.includes('from=2026-12-03') &&
+            url.includes('to=2026-12-05'),
+        ),
+      ).toBe(true),
+    );
+    expect(requested.some((url) => url.includes('to=2026-12-31'))).toBe(false);
+  });
+
+  it('a failed load shows the error, never the previous figures beside it', async () => {
+    renderPage();
+    await screen.findByTestId('ms-usage-totals');
+    failAgents = true;
+    fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+    expect(await screen.findByTestId('ms-usage-error')).toHaveTextContent('the gateway is down');
+    expect(screen.queryByTestId('ms-usage-totals')).not.toBeInTheDocument();
   });
 
   it('opens a chat to its turns and their tool rounds', async () => {

@@ -28,7 +28,11 @@ export type UsageTotals = {
   pricing: Pricing;
 };
 
-export type UsageGroup = UsageTotals & { key: string };
+/**
+ * One group's totals. `key` is null for calls with no user, agent or chat (a provider Test, background
+ * work): the gateway keeps them as a group of their own, which no filter can name.
+ */
+export type UsageGroup = UsageTotals & { key: string | null };
 
 export type GroupBy = 'day' | 'user' | 'agent' | 'model' | 'purpose' | 'conversation';
 /** What the page groups by: the gateway's groupings, and weeks and months rolled up from days. */
@@ -121,7 +125,10 @@ export const PURPOSES = [
   'memory_decision',
   'memory_writer',
   'vision_describe',
+  'working_note_decision',
+  'working_note_writer',
   'provider_test',
+  'skill_builder',
 ] as const;
 
 /** A query string from a filter and extra parameters; empty values are left out. */
@@ -278,13 +285,14 @@ export function weekOf(day: string): string {
 export function rollUp(days: UsageGroup[], by: 'week' | 'month'): UsageGroup[] {
   const buckets = new Map<string, UsageGroup>();
   for (const day of days) {
+    if (day.key === null) continue;
     const key = by === 'week' ? weekOf(day.key) : day.key.slice(0, 7);
     const { key: _key, ...totals } = day;
     const current = buckets.get(key) ?? { ...emptyTotals(), key };
     buckets.set(key, { ...addTotals(current, totals), key });
   }
   // Keys are ISO dates or months, so they sort as text; newest first.
-  return [...buckets.values()].sort((a, b) => b.key.localeCompare(a.key));
+  return [...buckets.values()].sort((a, b) => (b.key ?? '').localeCompare(a.key ?? ''));
 }
 
 /** US dollars: cents for a dollar or more, otherwise enough places to show a small call's cost. */
