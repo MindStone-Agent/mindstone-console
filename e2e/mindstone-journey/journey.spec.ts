@@ -2031,6 +2031,72 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
       }
     });
 
+    await test.step('Plan tool (MindStone-Agent #342 item 3): the Settings switch turns it off and on again, with no advanced prompt; config.tools.todo agrees', async () => {
+      const todoOf = async () => ((await readConfig()).config as { tools?: { todo?: { enabled?: boolean } } } | undefined)?.tools?.todo;
+      const startTodo = await todoOf();
+      try {
+        await navigate(page, '/mindstone');
+        const toggle = page.getByTestId('ms-plan-tool-switch');
+        await expect(page.getByTestId('ms-plan-tool')).toBeVisible({ timeout: 30_000 });
+        if (!(await toggle.isChecked())) {
+          await toggle.click();
+          await expect(page.getByTestId('ms-plan-tool-result')).toContainText('The plan tool is on.', { timeout: 30_000 });
+        }
+        await toggle.click();
+        await expect(page.getByTestId('ms-plan-tool-result')).toContainText('The plan tool is off: no chat writes a plan', { timeout: 30_000 });
+        expect((await todoOf())?.enabled, 'off on Settings is off in the gateway config').toBe(false);
+        await toggle.click();
+        await expect(page.getByTestId('ms-plan-tool-result')).toContainText('The plan tool is on.', { timeout: 30_000 });
+        expect((await todoOf())?.enabled, 'on again on Settings is on in the gateway config').toBe(true);
+      } finally {
+        // Put it back as J12 found it (unset is the default, on), and read it back.
+        try {
+          const restored = await patchConfig('tools', { todo: { enabled: startTodo?.enabled ?? null } });
+          if (restored.status !== 200) recordRestoreFailure('J12', `the plan tool's switch could not be put back (PATCH ${restored.status})`);
+          else if ((await todoOf())?.enabled !== startTodo?.enabled) recordRestoreFailure('J12', `the plan tool's switch read back as ${String((await todoOf())?.enabled)}, not ${String(startTodo?.enabled)}`);
+        } catch (error) {
+          recordRestoreFailure('J12', `the plan tool's switch could not be put back (${error instanceof Error ? error.message : String(error)})`);
+        }
+      }
+    });
+
+    await test.step('Plan panel (MindStone-Agent #342 item 3): a multi-step request opens a plan the chat shows; the route agrees; Clear plan removes it', async () => {
+      await navigate(page, '/c/new');
+      await ensureMindStoneModel(page, testInfo);
+      const request =
+        'Use your todo tool to write a plan for this, then do it and mark each step done, and leave the plan in place (don\'t clear it): a one-line tagline, a two-sentence blurb, and a short tweet for a made-up neighborhood coffee shop.';
+      const reply = await sendAndWaitForReply(page, request);
+      await attachText(testInfo, 'plan-chat.txt', `> ${request}\n\n< ${reply.text}`);
+      expectAnswer(reply, 'the multi-step request');
+      if (PROVIDER === 'mock') {
+        // The mock route calls no tools; the plan can't be judged here.
+        note(testInfo, 'plan panel: MOCK provider, not judged');
+        return;
+      }
+      const conversationId = reply.conversationId;
+      expect(conversationId, 'the reply names its conversation').toBeTruthy();
+      // The card appears once the reply finishes (it reads the plan again then).
+      const planCard = page.getByTestId('ms-plan');
+      await expect(planCard, 'the plan card above the message box').toBeVisible({ timeout: 30_000 });
+      const shownCount = await page.getByTestId('ms-plan-items').locator('li').count();
+      expect(shownCount, 'the plan has steps').toBeGreaterThanOrEqual(2);
+      await expect(page.getByTestId('ms-plan-summary')).toContainText(`of ${shownCount} done`);
+      await shot(page, testInfo, 'plan');
+      // What the card shows is the gateway's plan for this user's own conversation.
+      const viaApi = await consoleApi<{ ok?: boolean; items?: Array<{ text: string; status: string }> }>(page, 'GET', `/api/mindstone-plan/conversations/${encodeURIComponent(conversationId!)}`);
+      expect(viaApi.status, `GET the plan (${JSON.stringify(viaApi.json).slice(0, 200)})`).toBe(200);
+      expect(viaApi.json.items?.length, 'the card and the route agree on the steps').toBe(shownCount);
+      note(testInfo, `plan: ${viaApi.json.items?.map((i) => `${i.status}: ${i.text}`).join(' | ')}`);
+      // A conversation that isn't there gets the same 404 as one with no plan.
+      const missing = await consoleApi(page, 'GET', `/api/mindstone-plan/conversations/no-such-${Date.now()}`);
+      expect(missing.status, 'a conversation that does not exist').toBe(404);
+      // Clear plan removes it from the chat and from the gateway.
+      await page.getByTestId('ms-plan-clear').click();
+      await expect(planCard, 'Clear plan removes the card').toBeHidden({ timeout: 15_000 });
+      const after = await consoleApi(page, 'GET', `/api/mindstone-plan/conversations/${encodeURIComponent(conversationId!)}`);
+      expect(after.status, 'the cleared plan is gone from the gateway').toBe(404);
+    });
+
     await test.step('enterprise sign-in placeholders: listed, marked not available, disabled, and refused by the gateway', async () => {
       const kinds = (await consoleApi<J12Kinds>(page, 'GET', '/api/mindstone/admin/models')).json.enterprise ?? [];
       const wanted = kinds.map((k) => ({ kind: k.kind, planned: (k.fields ?? []).filter((f) => f.planned).map((f) => f.label) }));

@@ -19,6 +19,7 @@ import { linkableStep } from './steps';
 import YourSetup from './YourSetup';
 import AboutYou from './AboutYou';
 import WebTools from './WebTools';
+import PlanTool from './PlanTool';
 
 type Status = { onboarded: boolean; steps: StatusSteps; system?: SystemStatusData };
 type Permissions = {
@@ -349,6 +350,9 @@ export default function MindStoneSettingsView() {
             onSaved={load}
           />
         )}
+
+        {/* The plan tool (MindStone-Agent #342 item 3): on for the owner by default; the switch turns it off or on. */}
+        {status && <PlanTool config={config} etag={etag} onSaved={load} />}
 
         {/* Updates (MindStone-Agent #322): versions, the newest release and its notes. */}
         {status && <UpdatesCard className={card} />}

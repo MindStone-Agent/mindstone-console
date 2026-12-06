@@ -22,6 +22,7 @@ import MindStoneStarterPrompts from '~/components/MindStone/StarterPrompts';
 import MindStoneUpdateBanner from '~/components/MindStone/UpdateBanner';
 import MindStoneSetupBanner from '~/components/MindStone/SetupBanner';
 import ApprovalProvider from './Messages/Content/ApprovalContext';
+import MindStonePlanCard from '~/components/MindStone/PlanCard';
 import ConversationStarters from './Input/ConversationStarters';
 import { pendingApprovalActionFamily } from './approval/state';
 import { useGetMessagesByConvoId } from '~/data-provider';
@@ -205,6 +206,13 @@ function ChatView({ index = 0, project }: { index?: number; project?: TChatProje
                       >
                         {isLandingPage && <ConversationStarters />}
                         {isLandingPage && <MindStoneStarterPrompts />}
+                        {!isLandingPage && !isSubagentThreadReadOnly && (
+                          <MindStonePlanCard
+                            key={conversationId ?? 'none'}
+                            conversationId={conversationId}
+                            isSubmitting={isSubmitting}
+                          />
+                        )}
                         {isSubagentThreadReadOnly ? (
                           <div
                             className="mx-auto w-full max-w-3xl px-4 py-3 text-center text-sm text-text-secondary xl:max-w-4xl"
