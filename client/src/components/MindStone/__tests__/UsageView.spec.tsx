@@ -1,0 +1,229 @@
+/**
+ * The usage page (MindStone-Agent #323) against a stand-in for the Console's usage route, which
+ * answers in the gateway's shapes. What it must hold: a non-admin's page is "My usage" with no user
+ * grouping and never sends a user filter; an admin's is "Usage" with one; an unpriced cost reads as
+ * unpriced (never $0) with a note; weeks are rolled up from days; a chat opens to its turns.
+ */
+import { join } from 'path';
+import { readFileSync } from 'fs';
+import { MemoryRouter } from 'react-router-dom';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import english from '~/locales/en/translation.json';
+import UsageView from '../UsageView';
+
+jest.mock('~/hooks', () => ({
+  useLocalize: () => (key: string, values?: Record<string, string>) =>
+    values ? `${key}:${Object.values(values).join('|')}` : key,
+}));
+
+const BASE = '/api/mindstone-usage';
+let scope: 'all' | 'own';
+const requested: string[] = [];
+
+function totals(over: Record<string, unknown> = {}) {
+  return {
+    calls: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cachedTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    totalTokens: 0,
+    estimatedCalls: 0,
+    cost: null,
+    referenceCost: null,
+    unpricedCalls: 0,
+    pricing: 'none',
+    ...over,
+  };
+}
+
+const PRICED = totals({ calls: 3, totalTokens: 300, cost: 1.5, pricing: 'priced' });
+const UNPRICED = totals({ calls: 2, totalTokens: 200, unpricedCalls: 2, pricing: 'unpriced' });
+
+const mockGet = jest.fn(async (url: string) => {
+  requested.push(url);
+  if (url === `${BASE}/scope`) return { scope };
+  const parsed = new URL(url, 'http://x');
+  if (parsed.pathname === `${BASE}/summary`) {
+    const groupBy = parsed.searchParams.get('groupBy');
+    const all = totals({
+      calls: 5,
+      totalTokens: 500,
+      cost: 1.5,
+      unpricedCalls: 2,
+      pricing: 'partial',
+    });
+    if (groupBy === 'day') {
+      return {
+        ok: true,
+        scope,
+        currency: 'USD',
+        totals: all,
+        groupBy,
+        groups: [
+          { key: '2026-12-06', ...PRICED },
+          { key: '2026-12-01', ...UNPRICED },
+        ],
+        next: null,
+      };
+    }
+    if (groupBy === 'conversation') {
+      return {
+        ok: true,
+        scope,
+        currency: 'USD',
+        totals: all,
+        groupBy,
+        groups: [{ key: 'conv-1', ...UNPRICED }],
+        next: null,
+      };
+    }
+    return { ok: true, scope, currency: 'USD', totals: all, groupBy, groups: [], next: null };
+  }
+  if (parsed.pathname === `${BASE}/conversations/conv-1`) {
+    return {
+      ok: true,
+      scope,
+      currency: 'USD',
+      conversationId: 'conv-1',
+      totals: UNPRICED,
+      turns: [
+        {
+          runId: 'run-1',
+          at: '2026-12-01T10:00:00Z',
+          agentId: 'default',
+          totals: UNPRICED,
+          calls: [
+            {
+              id: 'c1',
+              at: '2026-12-01T10:00:00Z',
+              provider: 'ollama',
+              model: 'ollama/qwen3',
+              purpose: 'tool_round',
+              inputTokens: 80,
+              outputTokens: 20,
+              cachedTokens: 0,
+              cacheWriteTokens: 0,
+              reasoningTokens: 0,
+              totalTokens: 100,
+              estimated: false,
+              toolNames: ['web_search'],
+              cost: null,
+              referenceCost: null,
+              pricing: 'unpriced',
+            },
+          ],
+          children: [],
+        },
+      ],
+      other: [],
+    };
+  }
+  throw new Error(`unexpected GET ${url}`);
+});
+
+jest.mock('librechat-data-provider', () => ({
+  ...jest.requireActual('librechat-data-provider'),
+  request: {
+    get: (url: string) => mockGet(url),
+    getResponse: jest.fn(),
+  },
+}));
+
+function renderPage() {
+  return render(
+    <MemoryRouter>
+      <UsageView />
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  requested.length = 0;
+  mockGet.mockClear();
+});
+
+it('every key the page uses is in the English translations', () => {
+  const source = ['../UsageView.tsx', '../ConversationUsage.tsx']
+    .map((file) => readFileSync(join(__dirname, file), 'utf8'))
+    .join('\n');
+  const keys = new Set(source.match(/com_mindstone_[a-z0-9_]+/g));
+  // The purpose labels are built from the purpose names.
+  keys.delete('com_mindstone_usage_purpose_');
+  for (const key of keys) expect(english).toHaveProperty(key);
+});
+
+describe('a user who is not an admin', () => {
+  beforeEach(() => {
+    scope = 'own';
+  });
+
+  it('sees My usage, no user grouping, and never sends a user filter', async () => {
+    renderPage();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'com_mindstone_usage_my_title' }),
+    ).toBeInTheDocument();
+    await screen.findByTestId('ms-usage-groups');
+    expect(screen.queryByTestId('ms-usage-view-user')).not.toBeInTheDocument();
+    expect(requested.some((url) => /[?&]user=/.test(url))).toBe(false);
+  });
+});
+
+describe('an admin', () => {
+  beforeEach(() => {
+    scope = 'all';
+  });
+
+  it('sees Usage, with the user grouping', async () => {
+    renderPage();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'com_mindstone_usage_title' }),
+    ).toBeInTheDocument();
+    expect(await screen.findByTestId('ms-usage-view-user')).toBeInTheDocument();
+  });
+
+  it('shows the priced part and the unpriced calls, never $0, with the note', async () => {
+    renderPage();
+    expect(await screen.findByTestId('ms-usage-cost')).toHaveTextContent(
+      '$1.50 com_mindstone_usage_partial:2',
+    );
+    expect(screen.getByTestId('ms-usage-unpriced-note')).toBeInTheDocument();
+    const rows = within(await screen.findByTestId('ms-usage-groups')).getAllByRole('row');
+    // The unpriced day reads as unpriced.
+    expect(rows[2]).toHaveTextContent('com_mindstone_usage_unpriced');
+    expect(rows[2]).not.toHaveTextContent('$0');
+  });
+
+  it('rolls days up into weeks', async () => {
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.click(screen.getByTestId('ms-usage-view-week'));
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-usage-groups')).toHaveTextContent(
+        'com_mindstone_usage_week_of:2026-11-30',
+      ),
+    );
+    const rows = within(screen.getByTestId('ms-usage-groups')).getAllByRole('row');
+    // Both days fall in the week of Monday 30 November: one row, five calls.
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toHaveTextContent('5');
+  });
+
+  it('opens a chat to its turns and their tool rounds', async () => {
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.click(screen.getByTestId('ms-usage-view-conversation'));
+    fireEvent.click(await screen.findByRole('button', { name: 'conv-1' }));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'com_mindstone_usage_chat_title' }),
+    ).toBeInTheDocument();
+    const turn = await screen.findByRole('button', { expanded: false });
+    fireEvent.click(turn);
+    const calls = await screen.findByTestId('ms-usage-calls');
+    expect(calls).toHaveTextContent('web_search');
+    expect(calls).toHaveTextContent('com_mindstone_usage_unpriced');
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_usage_back' }));
+    expect(await screen.findByTestId('ms-usage-groups')).toBeInTheDocument();
+  });
+});

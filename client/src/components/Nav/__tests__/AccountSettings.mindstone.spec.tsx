@@ -50,6 +50,7 @@ function renderMenu() {
       <Routes>
         <Route path="/c/new" element={<AccountSettings />} />
         <Route path="/mindstone" element={<p data-testid="mindstone-page" />} />
+        <Route path="/mindstone/usage" element={<p data-testid="usage-page" />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -90,6 +91,16 @@ describe('AccountSettings MindStone link', () => {
     expect(await screen.findByTestId('nav-settings')).toBeInTheDocument();
     expect(screen.queryByTestId('nav-mindstone')).toBeNull();
   });
+
+  it.each([SystemRoles.USER, SystemRoles.ADMIN])(
+    'shows every user (%s) a My usage item that opens /mindstone/usage (MindStone-Agent #323)',
+    async (role) => {
+      mockRole = role;
+      renderMenu();
+      fireEvent.click(await screen.findByTestId('nav-usage'));
+      expect(await screen.findByTestId('usage-page')).toBeInTheDocument();
+    },
+  );
 
   it('shows the waiting approvals on the MindStone item (punch list #15)', async () => {
     mockRole = SystemRoles.ADMIN;

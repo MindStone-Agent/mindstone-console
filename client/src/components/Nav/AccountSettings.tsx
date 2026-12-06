@@ -6,6 +6,7 @@ import { SystemRoles } from 'librechat-data-provider';
 import { GearIcon, DropdownMenuSeparator, Avatar, useMediaQuery } from '@librechat/client';
 import {
   Archive,
+  BarChart3,
   ChevronRight,
   CircleHelp,
   Keyboard,
@@ -110,13 +111,14 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
   const isSmallScreen = useMediaQuery('(max-width: 768px)');
   const { setSidebarOpen } = useSidebarToggle();
   /** On a phone the menu sits in the drawer: close it first, as conversation links do. */
-  const openMindStone = () => {
+  const openPage = (to: string) => {
     if (isSmallScreen) {
-      setSidebarOpen(false, () => navigate('/mindstone'));
+      setSidebarOpen(false, () => navigate(to));
       return;
     }
-    navigate('/mindstone');
+    navigate(to);
   };
+  const openMindStone = () => openPage('/mindstone');
 
   return (
     <Menu.MenuProvider placement={collapsed ? 'right-end' : undefined}>
@@ -184,6 +186,15 @@ function AccountSettings({ collapsed = false }: { collapsed?: boolean }) {
         >
           <GearIcon className="icon-md" aria-hidden="true" />
           {localize('com_nav_settings')}
+        </Menu.MenuItem>
+        {/* Everyone's own usage and cost (MindStone-Agent #323); an admin's page shows everyone's. */}
+        <Menu.MenuItem
+          onClick={() => openPage('/mindstone/usage')}
+          className="select-item text-sm"
+          data-testid="nav-usage"
+        >
+          <BarChart3 className="icon-md" aria-hidden="true" />
+          {localize('com_mindstone_usage_my_title')}
         </Menu.MenuItem>
         {/* The page's API is admin-only on the server; the link is only shown to admins. */}
         {user?.role === SystemRoles.ADMIN && (

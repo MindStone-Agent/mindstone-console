@@ -15,6 +15,7 @@ import {
   Wrench,
   FileText,
   Settings,
+  BarChart3,
   CheckSquare,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -32,6 +33,7 @@ export const MINDSTONE_PAGES: { to: string; label: TranslationKeys; icon: Lucide
   { to: '/mindstone/providers', label: 'com_mindstone_prov_title', icon: Server },
   { to: '/mindstone/models', label: 'com_mindstone_models_title', icon: Cpu },
   { to: '/mindstone/mcp', label: 'com_mindstone_mcp_title', icon: Plug },
+  { to: '/mindstone/usage', label: 'com_mindstone_usage_title', icon: BarChart3 },
   { to: '/mindstone', label: 'com_mindstone_settings_title', icon: Settings },
 ];
 
