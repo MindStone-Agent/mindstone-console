@@ -2722,6 +2722,8 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
           'GET',
           '/api/mindstone/admin/usage/prices',
         );
+        // A table that can't be read can't be checked: say so, never pass it as clean.
+        if (current.status !== 200) throw new Error(`GET usage/prices answered ${current.status}`);
         const prices = current.json?.prices ?? [];
         if (prices.some((entry) => entry.model === firstModel && entry.source === 'UAT journey price')) {
           const left = prices.filter((entry) => !(entry.model === firstModel && entry.source === 'UAT journey price'));

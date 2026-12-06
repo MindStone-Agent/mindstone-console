@@ -19,6 +19,7 @@ type Price = Record<string, unknown>;
 let stored: Price[];
 let etag: string;
 let staleOnce: boolean;
+let refusal: { status: number; data: unknown } | null;
 const patches: { url: string; body: { prices: Price[] } }[] = [];
 
 const mockGet = jest.fn(async (url: string) => {
@@ -41,6 +42,7 @@ const mockGet = jest.fn(async (url: string) => {
 });
 const mockPut = jest.fn(async (url: string, body: { prices: Price[] }) => {
   patches.push({ url, body });
+  if (refusal) throw { response: refusal };
   if (staleOnce) {
     staleOnce = false;
     etag = '"e2"';
@@ -72,6 +74,7 @@ beforeEach(() => {
   stored = [GPT];
   etag = '"e1"';
   staleOnce = false;
+  refusal = null;
   patches.length = 0;
   onSaved.mockClear();
 });
@@ -177,4 +180,47 @@ it('removes a price: the model is unpriced again', async () => {
   await waitFor(() =>
     expect(rowOf('openai/gpt-5')).toHaveTextContent('com_mindstone_usage_unpriced'),
   );
+});
+
+it("a refused save shows the gateway's reasons in its own words (422 errors), and nothing is saved", async () => {
+  refusal = {
+    status: 422,
+    data: {
+      ok: false,
+      error: "the price table doesn't validate",
+      errors: [
+        { error: 'usage.prices[0].source: a price source is a citation; remove the credential' },
+      ],
+    },
+  };
+  render(<UsagePrices onSaved={onSaved} />);
+  await screen.findByTestId('ms-prices-table');
+  fireEvent.click(screen.getByTestId('ms-prices-edit-openai/gpt-5'));
+  fireEvent.change(
+    within(screen.getByTestId('ms-prices-form')).getByLabelText('com_mindstone_prices_source'),
+    { target: { value: 'https://x.example/p?api_key=abc' } },
+  );
+  fireEvent.click(screen.getByTestId('ms-prices-save'));
+  const result = await screen.findByTestId('ms-prices-result');
+  expect(result).toHaveTextContent(
+    "com_mindstone_prices_not_saved the price table doesn't validate",
+  );
+  expect(screen.getByTestId('ms-prices-result-details')).toHaveTextContent(
+    'usage.prices[0].source: a price source is a citation; remove the credential',
+  );
+  expect(stored).toEqual([GPT]);
+  expect(onSaved).not.toHaveBeenCalled();
+  expect(screen.getByTestId('ms-prices-form')).toBeInTheDocument();
+});
+
+it('a save the Console refuses for want of permission (403) says so', async () => {
+  refusal = { status: 403, data: { message: 'Forbidden' } };
+  render(<UsagePrices onSaved={onSaved} />);
+  await screen.findByTestId('ms-prices-table');
+  fireEvent.click(screen.getByTestId('ms-prices-edit-openai/gpt-5'));
+  fireEvent.click(screen.getByTestId('ms-prices-save'));
+  expect(await screen.findByTestId('ms-prices-result')).toHaveTextContent(
+    'com_mindstone_prices_forbidden',
+  );
+  expect(screen.queryByTestId('ms-prices-result-details')).not.toBeInTheDocument();
 });

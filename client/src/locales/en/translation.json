@@ -3289,6 +3289,7 @@
   "com_mindstone_prices_saved": "Saved the price for {{0}}. The report now uses it.",
   "com_mindstone_prices_removed": "Removed the price for {{0}}: it's unpriced again.",
   "com_mindstone_prices_not_saved": "The price table wasn't saved.",
+  "com_mindstone_prices_forbidden": "The price wasn't saved: saving prices needs permission to manage the configuration.",
   "com_mindstone_prices_stale": "The price table changed since this page loaded it. It has been read again: check it and save again.",
   "com_mindstone_prices_bad_model": "The model must be named as provider/model.",
   "com_mindstone_prices_bad_input": "Input must be a price from 0 to 1,000,000.",

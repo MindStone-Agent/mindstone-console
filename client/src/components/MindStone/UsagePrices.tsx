@@ -40,6 +40,15 @@ function errorText(error: unknown): string | undefined {
   return typeof data?.error === 'string' ? data.error : undefined;
 }
 
+/** The gateway's reasons for a refused save (a 422's `errors`), each in its own words. */
+function errorDetails(error: unknown): string[] {
+  const errors = (error as { response?: { data?: { errors?: unknown } } })?.response?.data?.errors;
+  if (!Array.isArray(errors)) return [];
+  return errors
+    .map((item) => (item as { error?: unknown })?.error)
+    .filter((item): item is string => typeof item === 'string' && item !== '');
+}
+
 function statusOf(error: unknown): number | undefined {
   return (error as { response?: { status?: number } })?.response?.status;
 }
@@ -58,7 +67,9 @@ export default function UsagePrices({ onSaved }: { onSaved: () => void }) {
   const [editing, setEditing] = useState<PriceDraft | null>(null);
   const [problems, setProblems] = useState<DraftProblem[]>([]);
   const [saving, setSaving] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; text: string; details?: string[] } | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     try {
@@ -92,11 +103,11 @@ export default function UsagePrices({ onSaved }: { onSaved: () => void }) {
       onSaved();
     } catch (error) {
       const status = statusOf(error);
-      const text =
-        status === 412
-          ? localize('com_mindstone_prices_stale')
-          : `${localize('com_mindstone_prices_not_saved')} ${errorText(error) ?? ''}`.trim();
-      setResult({ ok: false, text });
+      let text: string;
+      if (status === 412) text = localize('com_mindstone_prices_stale');
+      else if (status === 403) text = localize('com_mindstone_prices_forbidden');
+      else text = `${localize('com_mindstone_prices_not_saved')} ${errorText(error) ?? ''}`.trim();
+      setResult({ ok: false, text, details: errorDetails(error) });
       // Changed elsewhere: read it again, so the next save is against the table as it is now.
       if (status === 412) void load();
     } finally {
@@ -129,7 +140,7 @@ export default function UsagePrices({ onSaved }: { onSaved: () => void }) {
         </p>
       )}
       {result && (
-        <p
+        <div
           role={result.ok ? 'status' : 'alert'}
           className={
             result.ok ? 'mb-2 text-sm text-status-success' : 'mb-2 text-sm text-status-error'
@@ -137,7 +148,14 @@ export default function UsagePrices({ onSaved }: { onSaved: () => void }) {
           data-testid="ms-prices-result"
         >
           {result.text}
-        </p>
+          {result.details && result.details.length > 0 && (
+            <ul className="list-inside list-disc" data-testid="ms-prices-result-details">
+              {result.details.map((detail, index) => (
+                <li key={index}>{detail}</li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {seen && rows.length === 0 && (
         <p className="text-sm text-text-secondary">{localize('com_mindstone_prices_none')}</p>
