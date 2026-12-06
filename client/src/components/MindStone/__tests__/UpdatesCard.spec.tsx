@@ -169,6 +169,10 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
       '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.ps1))) -Ref v0.3.0-beta -ConsoleRef v0.2.0-beta',
     );
     expect(screen.getByTestId('ms-updates-command')).not.toHaveTextContent('install-stack.sh');
+    expect(screen.getByTestId('ms-updates-no-updater')).toHaveTextContent(
+      'com_mindstone_updates_no_updater_windows',
+    );
+    expect(screen.queryByText('com_mindstone_updates_no_updater')).not.toBeInTheDocument();
   });
 
   it('the command fetches the installer from the repo the gateway checks, and only an owner/name repo', () => {
@@ -178,10 +182,6 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
     expect(updateCommand(newer.latest, 'ps1', 'acme/fork; rm -rf /')).toContain(
       'https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.ps1',
     );
-    expect(screen.getByTestId('ms-updates-no-updater')).toHaveTextContent(
-      'com_mindstone_updates_no_updater_windows',
-    );
-    expect(screen.queryByText('com_mindstone_updates_no_updater')).not.toBeInTheDocument();
   });
 
   it('when the gateway cannot tell the installer, no command: a pointer to the README with the release', async () => {
