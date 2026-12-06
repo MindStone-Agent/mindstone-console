@@ -558,7 +558,7 @@ export async function waitForReplyTo(page: Page, text: string | undefined, timeo
 /** Text as it reads on screen: markdown markers and list bullets gone, whitespace collapsed. */
 export function screenText(text: string): string {
   return text
-    .replace(/```[a-z0-9_+-]*\n?/gi, ' ')
+    .replace(/^[ \t]*```[a-z0-9_+-]*[ \t]*$/gim, ' ')
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, ' ')
     .replace(/[*_`#>|~]/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
