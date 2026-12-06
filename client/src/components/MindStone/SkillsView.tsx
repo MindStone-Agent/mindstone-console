@@ -272,7 +272,16 @@ export default function MindStoneSkillsView() {
       const { error: text, status } = errorBody(error);
       // A draft (or an installed skill) with that id is only replaced on a second, explicit click.
       setDraftExists(status === 409);
-      setMessage({ ok: false, text: text ?? localize('com_mindstone_not_changed') });
+      // The id taken by an installed skill (the default qa, MindStone-Agent #360, when building from the built-in
+      // with no id): say what to do in the page's words, not the gateway's ("send force").
+      const wantedId = (form.id.trim() || form.fromBuiltin).trim();
+      const takenByInstalled = status === 409 && !edited && wantedId !== '' && installedOf(wantedId) !== undefined;
+      setMessage({
+        ok: false,
+        text: takenByInstalled
+          ? localize('com_mindstone_skill_id_installed', { 0: wantedId })
+          : (text ?? localize('com_mindstone_not_changed')),
+      });
     } finally {
       setBusy(false);
     }

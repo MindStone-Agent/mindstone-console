@@ -173,6 +173,8 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
       'com_mindstone_updates_no_updater_windows',
     );
     expect(screen.queryByText('com_mindstone_updates_no_updater')).not.toBeInTheDocument();
+    // The install folder: -Dir on Windows, so a non-default install isn't installed again in the default folder.
+    expect(screen.getByTestId('ms-updates-dir')).toHaveTextContent('com_mindstone_updates_dir_windows');
   });
 
   it('the command fetches the installer from the repo the gateway checks, and only an owner/name repo', () => {
@@ -193,6 +195,7 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
     );
     expect(screen.queryByTestId('ms-updates-command')).not.toBeInTheDocument();
     expect(screen.queryByTestId('ms-updates-no-updater')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-dir')).not.toBeInTheDocument();
   });
 });
 
@@ -225,6 +228,7 @@ describe('UpdatesCard: updating from the Console (MindStone-Agent #322 part C)',
     render(<UpdatesCard className="card" />);
     expect(await screen.findByTestId('ms-updates-command')).toBeInTheDocument();
     expect(screen.getByText('com_mindstone_updates_no_updater')).toBeInTheDocument();
+    expect(screen.getByTestId('ms-updates-dir')).toHaveTextContent(/^com_mindstone_updates_dir$/);
     expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
   });
 
