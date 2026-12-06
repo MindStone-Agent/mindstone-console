@@ -577,9 +577,10 @@ function screenSnippet(text: string): string {
 type ScreenRole = 'assistant' | 'user';
 // Shared with lib/screen-check.selftest.mjs, so the self-test runs the same in-page code.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { screenMatch, screenNeedles } = require('./screen-match.js') as {
+const { screenMatch, screenNeedles, screenDiagnose } = require('./screen-match.js') as {
   screenMatch: (arg: { needle?: string; needles?: string[]; role: ScreenRole; messageId?: string }) => string;
   screenNeedles: (text: string, flatten: (text: string) => string) => string[];
+  screenDiagnose: (arg: { needle?: string; needles?: string[]; role: ScreenRole; messageId?: string }) => unknown;
 };
 
 /**
@@ -603,15 +604,23 @@ export async function expectOnScreen(
   const snippet = needles.length ? needles.join(' | ') : screenSnippet(text);
   const arg = { needle: screenSnippet(text), needles, role: opts.role ?? 'assistant', messageId: opts.messageId };
   let how = '';
-  await expect
-    .poll(
-      async () => {
-        how = await page.evaluate(screenMatch, arg);
-        return how !== '';
-      },
-      { message: `${what} is visible in the message list (${arg.role} turn${arg.messageId ? ` ${arg.messageId}` : ''}): "${snippet}"`, timeout: opts.timeout ?? 30_000 },
-    )
-    .toBe(true);
+  try {
+    await expect
+      .poll(
+        async () => {
+          how = await page.evaluate(screenMatch, arg);
+          return how !== '';
+        },
+        { message: `${what} is visible in the message list (${arg.role} turn${arg.messageId ? ` ${arg.messageId}` : ''}): "${snippet}"`, timeout: opts.timeout ?? 30_000 },
+      )
+      .toBe(true);
+  } catch (error) {
+    // What the page showed when the check gave up, read now: a later finally can change the page before Playwright's
+    // own snapshot (J12's opens another chat). Each needle is shown, hidden (in a body that isn't visible) or absent.
+    const seen = await page.evaluate(screenDiagnose, arg).catch((diagError: Error) => ({ unavailable: diagError.message.split('\n')[0] }));
+    if (error instanceof Error) error.message = `${error.message}\nOn the page when it gave up: ${JSON.stringify(seen)}`;
+    throw error;
+  }
   return how;
 }
 
