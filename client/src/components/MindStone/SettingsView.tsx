@@ -18,6 +18,7 @@ import UpdatesCard from './UpdatesCard';
 import { linkableStep } from './steps';
 import YourSetup from './YourSetup';
 import AboutYou from './AboutYou';
+import WebTools from './WebTools';
 
 type Status = { onboarded: boolean; steps: StatusSteps; system?: SystemStatusData };
 type Permissions = {
@@ -46,6 +47,7 @@ const SECTIONS = [
   'skills',
   'packs',
   'workspace',
+  'tools',
 ];
 
 /** Checklist names; a step the gateway adds later shows its own name. */
@@ -334,6 +336,16 @@ export default function MindStoneSettingsView() {
             config={config}
             etag={etag}
             agents={status.system?.agents}
+            onSaved={load}
+          />
+        )}
+
+        {/* Web tools (MindStone-Agent #342): on for the owner by default; the switch turns them off. */}
+        {status && (
+          <WebTools
+            config={config}
+            etag={etag}
+            advanced={permissions?.advancedSettings === true}
             onSaved={load}
           />
         )}

@@ -1995,6 +1995,42 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
       expect((await readUser()).json.markdown, 'neither refused write changed USER.md').toBe(edited);
     });
 
+    await test.step('Web tools (MindStone-Agent #342): the Settings switch turns them off and on again; config.tools.web agrees', async () => {
+      const webOf = async () => ((await readConfig()).config as { tools?: { web?: { enabled?: boolean } } } | undefined)?.tools?.web;
+      const startWeb = await webOf();
+      try {
+        await navigate(page, '/mindstone');
+        const cardEl = page.getByTestId('ms-web');
+        await expect(cardEl).toBeVisible({ timeout: 30_000 });
+        // A card of its own: never a row of Your setup (the parity table above stays the steps setup has).
+        await expect(yourSetup.getByTestId('ms-web')).toHaveCount(0);
+        const toggle = page.getByTestId('ms-web-switch');
+        if (!(await toggle.isChecked())) {
+          await toggle.click();
+          await expect(page.getByTestId('ms-web-result')).toHaveText('The web tools are on.', { timeout: 30_000 });
+        }
+        await expect(page.getByTestId('ms-web-state')).toContainText('Reading pages: any public site.');
+        await toggle.click();
+        await expect(page.getByTestId('ms-web-result')).toHaveText('The web tools are off. No chat can use them.', { timeout: 30_000 });
+        expect((await webOf())?.enabled, 'off on Settings is off in the gateway config').toBe(false);
+        // Advanced settings are on (the Access step), so turning them on again saves straight away.
+        await toggle.click();
+        await expect(page.getByTestId('ms-web-result')).toHaveText('The web tools are on.', { timeout: 30_000 });
+        expect((await webOf())?.enabled, 'on again on Settings is on in the gateway config').toBe(true);
+        proof.webTools = { start: startWeb ?? null, off: false, on: true };
+      } finally {
+        // Put it back as J12 found it (unset is the default, on), and read it back: a restore that throws
+        // or doesn't land is recorded, never lost.
+        try {
+          const restored = await patchConfig('tools', { web: { enabled: startWeb?.enabled ?? null } });
+          if (restored.status !== 200) recordRestoreFailure('J12', `the web tools' switch could not be put back (PATCH ${restored.status})`);
+          else if ((await webOf())?.enabled !== startWeb?.enabled) recordRestoreFailure('J12', `the web tools' switch read back as ${String((await webOf())?.enabled)}, not ${String(startWeb?.enabled)}`);
+        } catch (error) {
+          recordRestoreFailure('J12', `the web tools' switch could not be put back (${error instanceof Error ? error.message : String(error)})`);
+        }
+      }
+    });
+
     await test.step('enterprise sign-in placeholders: listed, marked not available, disabled, and refused by the gateway', async () => {
       const kinds = (await consoleApi<J12Kinds>(page, 'GET', '/api/mindstone/admin/models')).json.enterprise ?? [];
       const wanted = kinds.map((k) => ({ kind: k.kind, planned: (k.fields ?? []).filter((f) => f.planned).map((f) => f.label) }));
