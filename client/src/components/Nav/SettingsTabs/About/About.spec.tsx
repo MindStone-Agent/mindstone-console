@@ -39,6 +39,10 @@ describe('About', () => {
       render(<About />);
 
       expect(screen.getByText(Constants.VERSION as string)).toBeInTheDocument();
+      // The Console's own version line, not LibreChat's upstream one (built from package.json).
+      expect(Constants.VERSION).toMatch(/^\d+\.\d+\.\d+/);
+      expect(screen.getByText('com_nav_about_base')).toBeInTheDocument();
+      expect(screen.getByText(/^v\d+\.\d+\.\d+/, { selector: 'dd' })).toBeInTheDocument();
       expect(screen.getByText('abcdef1')).toBeInTheDocument();
       expect(screen.getByText('dev')).toBeInTheDocument();
       expect(screen.getByText('2026-04-20 12:00:00 UTC')).toBeInTheDocument();
@@ -80,7 +84,9 @@ describe('About', () => {
       expect(mockCopy).toHaveBeenCalledTimes(1);
       const [blob, options] = mockCopy.mock.calls[0] as [string, { format: string }];
       expect(options).toEqual({ format: 'text/plain' });
-      expect(blob).toContain(`LibreChat version: ${Constants.VERSION}`);
+      expect(blob).toContain(`MindStone Console version: ${Constants.VERSION}`);
+      expect(blob).toMatch(/^MindStone Console version: \d+\.\d+\.\d+/m);
+      expect(blob).toMatch(/^Based on LibreChat: v\d+\.\d+\.\d+/m);
       expect(blob).toContain(`Commit: ${populatedBuildInfo.commit}`);
       expect(blob).toContain(`Branch: ${populatedBuildInfo.branch}`);
       expect(blob).toContain('Build date: 2026-04-20 12:00:00 UTC');

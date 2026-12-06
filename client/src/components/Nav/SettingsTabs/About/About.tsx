@@ -24,10 +24,12 @@ function formatBuildDate(raw: string | null | undefined): string {
 
 function buildDiagnosticsBlob(
   version: string,
+  baseVersion: string,
   buildInfo: TStartupConfig['buildInfo'] | undefined,
 ): string {
   const lines: string[] = [
-    `LibreChat version: ${version}`,
+    `MindStone Console version: ${version}`,
+    `Based on LibreChat: ${baseVersion}`,
     `Commit: ${buildInfo?.commit ?? UNKNOWN_PLACEHOLDER}`,
     `Branch: ${buildInfo?.branch ?? UNKNOWN_PLACEHOLDER}`,
     `Build date: ${formatBuildDate(buildInfo?.buildDate)}`,
@@ -53,10 +55,12 @@ function About() {
 
   const buildInfo = startupConfig?.buildInfo;
   const version: string = Constants.VERSION;
+  /** Empty when the build had no `librechatVersion` in the root package.json. */
+  const baseVersion: string = Constants.LIBRECHAT_BASE_VERSION || UNKNOWN_PLACEHOLDER;
 
   const diagnosticsBlob = useMemo(
-    () => buildDiagnosticsBlob(version, buildInfo),
-    [version, buildInfo],
+    () => buildDiagnosticsBlob(version, baseVersion, buildInfo),
+    [version, baseVersion, buildInfo],
   );
 
   useEffect(
@@ -84,6 +88,7 @@ function About() {
     <div className="flex flex-col text-sm text-text-primary">
       <dl className="flex flex-col divide-y divide-border-light">
         <Row label={localize('com_nav_about_version')} value={version} />
+        <Row label={localize('com_nav_about_base')} value={baseVersion} />
         <Row
           label={localize('com_nav_about_commit')}
           value={buildInfo?.commitShort ?? UNKNOWN_PLACEHOLDER}

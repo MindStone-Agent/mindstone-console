@@ -1,6 +1,7 @@
 {
   "name": "LibreChat",
-  "version": "v0.8.8-rc3",
+  "version": "0.1.0-beta",
+  "librechatVersion": "v0.8.8-rc3",
   "description": "",
   "packageManager": "npm@11.13.0",
   "workspaces": [
