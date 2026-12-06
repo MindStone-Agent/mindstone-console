@@ -14,6 +14,7 @@ import SystemStatus, { type SystemStatusData } from './SystemStatus';
 import { useAuthContext, useLocalize } from '~/hooks';
 import AgentDescriptions from './AgentDescriptions';
 import RestartGateway from './RestartGateway';
+import UpdatesCard from './UpdatesCard';
 import { linkableStep } from './steps';
 import YourSetup from './YourSetup';
 import AboutYou from './AboutYou';
@@ -336,6 +337,9 @@ export default function MindStoneSettingsView() {
             onSaved={load}
           />
         )}
+
+        {/* Updates (MindStone-Agent #322): versions, the newest release and its notes. */}
+        {status && <UpdatesCard className={card} />}
 
         {/* Advanced (MindStone-Agent #286): what an administrator tunes. The access card stays in view;
             the system details, raw configuration, secrets and restart are behind a disclosure, opened
