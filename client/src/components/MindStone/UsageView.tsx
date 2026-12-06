@@ -89,7 +89,15 @@ export default function UsageView() {
   );
   const [view, setView] = useState<View>('day');
   const [totals, setTotals] = useState<UsageTotals | null>(null);
-  const [groups, setGroups] = useState<UsageGroup[]>([]);
+  /**
+   * The rows, with the grouping and filter they were loaded for. Only rows for the grouping and filter
+   * on screen are shown: right after a change, the old rows are still in state for a render, and one
+   * shown then would be drilled into as the new grouping's (a week's key opened as a chat).
+   */
+  const [loaded, setLoaded] = useState<{ for: string; groups: UsageGroup[] }>({
+    for: '',
+    groups: [],
+  });
   const [next, setNext] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -103,6 +111,10 @@ export default function UsageView() {
     const dates = range === 'custom' ? { from: custom.from, to: custom.to } : rangeDates(range);
     return { ...dates, ...filters, user: isAdmin ? filters.user : undefined };
   }, [range, custom, filters, isAdmin]);
+
+  /** What the rows on screen must have been loaded for. */
+  const rowsKey = `${view}|${JSON.stringify(filter)}`;
+  const groups = loaded.for === rowsKey ? loaded.groups : [];
 
   const words = useMemo(
     () => ({
@@ -133,18 +145,17 @@ export default function UsageView() {
   const load = useCallback(async () => {
     if (scope === null) return;
     const seq = ++loadSeq.current;
+    const key = `${view}|${JSON.stringify(filter)}`;
     setLoading(true);
     setError(null);
-    // The rows of the previous grouping or filter go at once: a row left on screen would be drilled into
-    // as the new grouping's (a week's key opened as a chat).
-    setGroups([]);
+    // The old cursor goes with the old rows: it pages the previous grouping, not this one.
     setNext(null);
     try {
       if (view === 'week' || view === 'month') {
         const all = await fetchAllDays(filter);
         if (seq !== loadSeq.current) return;
         setTotals(all.summary.totals);
-        setGroups(rollUp(all.groups, view));
+        setLoaded({ for: key, groups: rollUp(all.groups, view) });
         setTruncated(all.truncated);
         setNext(null);
       } else {
@@ -154,7 +165,7 @@ export default function UsageView() {
         });
         if (seq !== loadSeq.current) return;
         setTotals(summary.totals);
-        setGroups(summary.groups ?? []);
+        setLoaded({ for: key, groups: summary.groups ?? [] });
         setNext(summary.next ?? null);
         setTruncated(false);
       }
@@ -181,7 +192,11 @@ export default function UsageView() {
         cursor: next,
       });
       if (seq !== loadSeq.current) return;
-      setGroups((current) => [...current, ...(page.groups ?? [])]);
+      setLoaded((current) =>
+        current.for === rowsKey
+          ? { for: rowsKey, groups: [...current.groups, ...(page.groups ?? [])] }
+          : current,
+      );
       setNext(page.next ?? null);
     } catch (e) {
       if (seq === loadSeq.current) setError(errorText(e) ?? '');
@@ -497,7 +512,7 @@ export default function UsageView() {
               {localize('com_mindstone_usage_days_truncated')}
             </p>
           )}
-          {next && (
+          {next && loaded.for === rowsKey && (
             <button
               type="button"
               className={cn(secondary, 'mt-3')}
