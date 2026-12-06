@@ -3,8 +3,14 @@
  * release the gateway's last check saw, its notes, and Check now. Admin pages only.
  *
  * The release notes come from GitHub through the gateway and are shown as plain
- * text, never rendered as HTML or Markdown. Installing an update is still done on
- * the host (install-stack.sh with the release's refs) until the host updater lands.
+ * text, never rendered as HTML or Markdown.
+ *
+ * Updating from here (#322 part C): with the host updater running (install-stack.sh
+ * --with-updater), Update asks it for the newer release. The gateway only records
+ * the request; the updater installs it on the host by commit, with a backup, a
+ * health check and rollback, and writes its status, which this card shows and
+ * re-reads every few seconds while a request waits or an update runs. Without the
+ * updater, the card shows the installer command instead.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Constants, request } from 'librechat-data-provider';
@@ -27,7 +33,27 @@ export type UpdatesView = {
   } | null;
   updateAvailable?: boolean;
   error?: string | null;
+  /** The host updater (#322 part C), as the gateway reads its read-only status. */
+  updater?: {
+    installed?: boolean;
+    lastSeen?: string | null;
+    status?: {
+      state?: string;
+      version?: string;
+      requestedBy?: string;
+      startedAt?: string;
+      finishedAt?: string;
+      backup?: string;
+      error?: string;
+    } | null;
+    pending?: { version: string; requestedBy: string; at: string } | null;
+  };
 };
+
+/** Updater states in which an update is under way. */
+const BUSY_STATES = new Set(['running', 'rolling_back']);
+/** How often the card re-reads the status while a request waits or an update runs. */
+export const POLL_MS = 5_000;
 
 function errorText(error: unknown): string | undefined {
   const data = (error as { response?: { data?: { error?: unknown } } })?.response?.data;
@@ -38,6 +64,45 @@ function when(iso: string | null | undefined): string {
   if (!iso) return '';
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+}
+
+/** The colour of the run line: success, under way, or anything else (an error). */
+function runClass(state: string): string {
+  if (state === 'succeeded') return 'text-status-success';
+  if (BUSY_STATES.has(state)) return 'text-text-primary';
+  return 'text-status-error';
+}
+
+/** What the updater's last run says, in words; its error is the updater's own. */
+export function runText(
+  status: NonNullable<NonNullable<UpdatesView['updater']>['status']>,
+  localize: ReturnType<typeof useLocalize>,
+): string {
+  const version = status.version ?? '?';
+  const at = when(status.finishedAt ?? status.startedAt);
+  switch (status.state) {
+    case 'running':
+      return localize('com_mindstone_updates_run_running', { 0: version });
+    case 'rolling_back':
+      return localize('com_mindstone_updates_run_rolling_back', { 0: version });
+    case 'succeeded':
+      return localize('com_mindstone_updates_run_succeeded', { 0: version, 1: at });
+    case 'rolled_back':
+      return localize('com_mindstone_updates_run_rolled_back', {
+        0: version,
+        1: status.error ?? '',
+      });
+    case 'rollback_failed':
+      return localize('com_mindstone_updates_run_rollback_failed', {
+        0: version,
+        1: status.backup ?? '',
+      });
+    default:
+      return localize('com_mindstone_updates_run_other', {
+        0: version,
+        1: status.error ?? status.state ?? '',
+      });
+  }
 }
 
 /** The install command for a release pair; the tags are semver (the gateway only keeps those). */
@@ -54,6 +119,9 @@ export default function UpdatesCard({ className }: { className: string }) {
   const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [checkError, setCheckError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -78,6 +146,47 @@ export default function UpdatesCard({ className }: { className: string }) {
       document.getElementById('ms-updates')?.scrollIntoView?.({ block: 'start' });
     }
   }, [view]);
+
+  const updater = view?.updater;
+  const pending = updater?.pending ?? null;
+  const runState = updater?.status?.state;
+  const underWay = Boolean(pending) || (runState !== undefined && BUSY_STATES.has(runState));
+
+  // While a request waits or an update runs, re-read the status so the card follows it to the end.
+  useEffect(() => {
+    if (!underWay) return;
+    const timer = setInterval(() => void load(), POLL_MS);
+    return () => clearInterval(timer);
+  }, [underWay, load]);
+
+  const applyUpdate = async (version: string) => {
+    setApplying(true);
+    setApplyError(null);
+    try {
+      setView((await request.post(`${UPDATES_URL}/apply`, { version })) as UpdatesView);
+      setConfirming(false);
+    } catch (error) {
+      setApplyError(errorText(error) ?? localize('com_mindstone_updates_apply_failed'));
+    } finally {
+      setApplying(false);
+    }
+  };
+
+  const withdraw = async () => {
+    setApplying(true);
+    setApplyError(null);
+    try {
+      await request.delete(`${UPDATES_URL}/request`);
+    } catch (error) {
+      // 404: the updater picked it up in the meantime; the reload shows what it is doing.
+      if ((error as { response?: { status?: number } })?.response?.status !== 404) {
+        setApplyError(errorText(error) ?? localize('com_mindstone_updates_withdraw_failed'));
+      }
+    } finally {
+      setApplying(false);
+      void load();
+    }
+  };
 
   const checkNow = async () => {
     setBusy(true);
@@ -145,14 +254,94 @@ export default function UpdatesCard({ className }: { className: string }) {
                   {localize('com_mindstone_updates_tested_with', { 0: latest.consoleVersion })}
                 </p>
               )}
-              <p className="mt-2 text-text-secondary">{localize('com_mindstone_updates_how')}</p>
-              <code
-                data-testid="ms-updates-command"
-                className="mt-1 block break-all rounded bg-surface-secondary px-2 py-1 font-mono text-xs"
-              >
-                {updateCommand(latest)}
-              </code>
+              {updater?.installed && !underWay && !confirming && (
+                <button
+                  type="button"
+                  data-testid="ms-updates-update"
+                  className="mt-2 rounded bg-surface-submit px-3 py-1 text-white disabled:opacity-50"
+                  onClick={() => {
+                    setApplyError(null);
+                    setConfirming(true);
+                  }}
+                >
+                  {localize('com_mindstone_updates_update', { 0: latest.version })}
+                </button>
+              )}
+              {updater?.installed && !underWay && confirming && (
+                <div data-testid="ms-updates-confirm" className="mt-2 flex flex-col gap-2">
+                  <p>{localize('com_mindstone_updates_confirm', { 0: latest.version })}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      data-testid="ms-updates-confirm-yes"
+                      className="rounded bg-surface-submit px-3 py-1 text-white disabled:opacity-50"
+                      disabled={applying}
+                      onClick={() => void applyUpdate(latest.version)}
+                    >
+                      {localize('com_mindstone_updates_confirm_yes')}
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded border border-accent-primary px-3 py-1 text-accent-primary hover:bg-surface-hover disabled:opacity-50"
+                      disabled={applying}
+                      onClick={() => setConfirming(false)}
+                    >
+                      {localize('com_mindstone_updates_confirm_no')}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {!updater?.installed && (
+                <>
+                  <p className="mt-2 text-text-secondary">
+                    {localize('com_mindstone_updates_how')}
+                  </p>
+                  <code
+                    data-testid="ms-updates-command"
+                    className="mt-1 block break-all rounded bg-surface-secondary px-2 py-1 font-mono text-xs"
+                  >
+                    {updateCommand(latest)}
+                  </code>
+                  <p className="mt-2 text-text-secondary">
+                    {localize('com_mindstone_updates_no_updater')}
+                  </p>
+                </>
+              )}
             </div>
+          )}
+          {pending && (
+            <div data-testid="ms-updates-pending" className="flex flex-wrap items-center gap-2">
+              <span role="status">
+                {localize('com_mindstone_updates_pending', {
+                  0: pending.version,
+                  1: pending.requestedBy,
+                  2: when(pending.at),
+                })}
+              </span>
+              <button
+                type="button"
+                data-testid="ms-updates-withdraw"
+                className="rounded border border-accent-primary px-3 py-1 text-accent-primary hover:bg-surface-hover disabled:opacity-50"
+                disabled={applying}
+                onClick={() => void withdraw()}
+              >
+                {localize('com_mindstone_updates_withdraw')}
+              </button>
+            </div>
+          )}
+          {!pending && updater?.status?.state && (
+            <p
+              role="status"
+              data-testid="ms-updates-run"
+              className={runClass(updater.status.state)}
+            >
+              {runText(updater.status, localize)}
+            </p>
+          )}
+          {applyError && (
+            <p role="alert" className="text-status-error" data-testid="ms-updates-apply-error">
+              {applyError}
+            </p>
           )}
           {latest && !view.updateAvailable && (
             <p data-testid="ms-updates-current-latest">
