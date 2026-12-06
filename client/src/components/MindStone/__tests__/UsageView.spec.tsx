@@ -369,11 +369,16 @@ describe('exports', () => {
     const names: string[] = [];
     // How many object URLs had been let go when each link was clicked: none before its own click.
     const revokedAtClick: number[] = [];
+    const revokedJustAfter: number[] = [];
     const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
       this: HTMLAnchorElement,
     ) {
       names.push(this.download);
       revokedAtClick.push((URL.revokeObjectURL as jest.Mock).mock.calls.length);
+      // After the download code's synchronous rest, before any timer: a URL let go at once shows here.
+      queueMicrotask(() =>
+        revokedJustAfter.push((URL.revokeObjectURL as jest.Mock).mock.calls.length),
+      );
     });
     try {
       renderPage();
@@ -386,6 +391,7 @@ describe('exports', () => {
       expect(names[0]).toMatch(/^mindstone-usage-report-\d{4}-\d{2}-\d{2}\.docx$/);
       expect(names[1]).toMatch(/^mindstone-usage-report-\d{4}-\d{2}-\d{2}\.pdf$/);
       expect(revokedAtClick).toEqual([0, 1]);
+      expect(revokedJustAfter).toEqual([0, 1]);
       expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
       expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:report');
     } finally {
