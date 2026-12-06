@@ -17,8 +17,14 @@ jest.mock('~/hooks', () => ({
 type Item = { text: string; status: string };
 let plans: Record<string, Item[]>;
 let deleteFails: boolean;
+/** Requests for these ids wait until released. */
+const held = new Map<string, () => void>();
+const hold = (id: string) => new Promise<void>((resolve) => held.set(id, resolve));
+let holdIds: Set<string>;
+let holdDelete: boolean;
 const mockGet = jest.fn(async (url: string) => {
   const id = decodeURIComponent(url.replace('/api/mindstone-plan/conversations/', ''));
+  if (holdIds.has(id)) await hold(id);
   const items = plans[id];
   if (!items)
     throw {
@@ -32,6 +38,7 @@ const mockGet = jest.fn(async (url: string) => {
 });
 const mockDelete = jest.fn(async (url: string) => {
   if (deleteFails) throw { response: { status: 502, data: { ok: false } } };
+  if (holdDelete) await hold('delete');
   const id = decodeURIComponent(url.replace('/api/mindstone-plan/conversations/', ''));
   delete plans[id];
   return { ok: true, cleared: true };
@@ -53,6 +60,9 @@ const three: Item[] = [
 beforeEach(() => {
   plans = { c1: three };
   deleteFails = false;
+  holdIds = new Set();
+  holdDelete = false;
+  held.clear();
   mockGet.mockClear();
   mockDelete.mockClear();
 });
@@ -154,4 +164,38 @@ it('an id is encoded in the path', async () => {
   render(<PlanCard conversationId="a/b?c" isSubmitting={false} />);
   await screen.findByTestId('ms-plan');
   expect(mockGet).toHaveBeenCalledWith('/api/mindstone-plan/conversations/a%2Fb%3Fc');
+});
+
+it('switching conversations never shows the last one’s plan while the new one loads', async () => {
+  plans = { c1: three, c2: [{ text: 'Only step', status: 'pending' }] };
+  const { rerender } = render(<PlanCard conversationId="c1" isSubmitting={false} />);
+  await screen.findByText('Write the agenda', { exact: false });
+  holdIds = new Set(['c2']);
+  rerender(<PlanCard conversationId="c2" isSubmitting={false} />);
+  // c2's answer hasn't come: c1's plan is gone, and there is no Clear to press.
+  expect(screen.queryByTestId('ms-plan')).toBeNull();
+  expect(screen.queryByTestId('ms-plan-clear')).toBeNull();
+  await act(async () => held.get('c2')?.());
+  expect(await screen.findByText('Only step', { exact: false })).toBeInTheDocument();
+});
+
+it('opening another conversation while a reply streams shows nothing of the last one', async () => {
+  const { rerender } = render(<PlanCard conversationId="c1" isSubmitting={false} />);
+  await screen.findByTestId('ms-plan');
+  rerender(<PlanCard conversationId="c2" isSubmitting />);
+  expect(screen.queryByTestId('ms-plan')).toBeNull();
+  expect(mockDelete).not.toHaveBeenCalled();
+});
+
+it('a slow Clear clears only the plan it was pressed on', async () => {
+  plans = { c1: three, c2: [{ text: 'Only step', status: 'pending' }] };
+  const { rerender } = render(<PlanCard conversationId="c1" isSubmitting={false} />);
+  holdDelete = true;
+  fireEvent.click(await screen.findByTestId('ms-plan-clear'));
+  rerender(<PlanCard conversationId="c2" isSubmitting={false} />);
+  await screen.findByText('Only step', { exact: false });
+  await act(async () => held.get('delete')?.());
+  expect(mockDelete).toHaveBeenCalledWith('/api/mindstone-plan/conversations/c1');
+  expect(screen.getByText('Only step', { exact: false })).toBeInTheDocument();
+  expect(plans.c2).toBeDefined();
 });

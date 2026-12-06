@@ -30,7 +30,8 @@ function gatewayBase() {
 async function relay(req, res, method) {
   res.set('Cache-Control', 'private, no-store');
   const id = req.params.id;
-  if (typeof id !== 'string' || !PLAIN.test(id)) {
+  // `.` and `..` would be resolved as path segments on the way to the gateway, reaching another route.
+  if (typeof id !== 'string' || !PLAIN.test(id) || id === '.' || id === '..') {
     return res.status(400).json({ ok: false, error: 'not a conversation id' });
   }
   const base = gatewayBase();

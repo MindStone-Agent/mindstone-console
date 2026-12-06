@@ -3326,7 +3326,7 @@
   "com_mindstone_plan_tool_hint": "On a request with several steps, the agent writes a plan, marks each step done as it goes, and shows the plan above the message box. Edits and regenerated replies take it back.",
   "com_mindstone_plan_tool_switch": "Let the agent keep a plan",
   "com_mindstone_plan_tool_turned_on": "The plan tool is on.",
-  "com_mindstone_plan_tool_turned_off": "The plan tool is off. No chat keeps or shows a plan.",
+  "com_mindstone_plan_tool_turned_off": "The plan tool is off: no chat writes a plan, and saved plans are hidden until it's on again.",
   "com_mindstone_web_title": "Web search and pages",
   "com_mindstone_web_hint": "The agent can read a public web page you give it, and search the web once a search provider is set. Only your own chats (an admin's) get these tools, and they can never reach this stack's own services or your internal network.",
   "com_mindstone_web_switch": "Let the agent use the web",

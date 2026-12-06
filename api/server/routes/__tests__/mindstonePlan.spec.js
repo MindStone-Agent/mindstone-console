@@ -142,3 +142,32 @@ it('a gateway answer that is not JSON is a 502', async () => {
   );
   expect(res.status).toBe(502);
 });
+
+it('`.` and `..` are refused here: resolved as path segments they would reach another gateway route', async () => {
+  // A raw request, so the path reaches Express exactly as sent (a client library would normalise it first).
+  const server = app({ id: 'u-1', role: 'USER' }).listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const raw = (method, path) =>
+    new Promise((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: server.address().port, method, path },
+        (res) => {
+          res.resume();
+          res.on('end', () => resolve(res.statusCode));
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+  try {
+    for (const id of ['%2E%2E', '%2e%2E', '%2E', '.%2E']) {
+      expect(await raw('GET', `/api/mindstone-plan/conversations/${id}`)).toBe(400);
+      expect(await raw('DELETE', `/api/mindstone-plan/conversations/${id}`)).toBe(400);
+    }
+    // Control: an ordinary id through the same raw request reaches the gateway.
+    expect(await raw('GET', '/api/mindstone-plan/conversations/conv-raw')).toBe(200);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  expect(seen.map((r) => r.url)).toEqual(['/admin/conversations/conv-raw/plan']);
+});
