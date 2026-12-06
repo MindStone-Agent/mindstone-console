@@ -2566,6 +2566,11 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
     const first = page.getByTestId('ms-usage-groups').locator('tbody tr').first().getByRole('button');
     await expect(first).toBeVisible({ timeout: 30_000 });
     openedChat = ((await first.textContent()) ?? '').trim();
+    // Most expensive first, in the gateway's own order (cost, then tokens): the page's first chat is the
+    // gateway's first for the same range (All time).
+    const order = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary?groupBy=conversation&sort=cost&limit=5', asAdmin);
+    const firstKey = (order.json.groups ?? []).find((g) => g.key !== null)?.key;
+    expect(openedChat, 'the first chat listed is the gateway’s most expensive').toBe(firstKey);
     await first.click();
     await expect(page.getByRole('heading', { level: 1, name: 'Chat usage', exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId('ms-usage-chat-totals')).toBeVisible({ timeout: 30_000 });
@@ -2591,7 +2596,7 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
     await expect(page.getByTestId('ms-usage-groups')).toBeVisible({ timeout: 30_000 });
   });
 
-  await test.step('U4: the CSV export downloads one line per call', async () => {
+  await test.step('U4: the CSV export downloads the day view, one line per day, whose calls add up', async () => {
     await page.getByTestId('ms-usage-range').selectOption('all');
     await page.getByTestId('ms-usage-view-day').click();
     const before = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
