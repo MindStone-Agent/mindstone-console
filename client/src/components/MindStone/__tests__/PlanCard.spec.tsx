@@ -1,0 +1,157 @@
+/**
+ * The conversation's plan above the message box (MindStone-Agent #342 item 3), against a stand-in for the
+ * plan route: shown only when the conversation has one, read again when a reply finishes (never while one
+ * is streaming, never polled), collapsible, and cleared with "Clear plan". A new conversation asks nothing.
+ */
+import { join } from 'path';
+import { readFileSync } from 'fs';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import PlanCard, { planConversationId } from '../PlanCard';
+import english from '~/locales/en/translation.json';
+
+jest.mock('~/hooks', () => ({
+  useLocalize: () => (key: string, values?: Record<string, string>) =>
+    values ? `${key}:${Object.values(values).join('|')}` : key,
+}));
+
+type Item = { text: string; status: string };
+let plans: Record<string, Item[]>;
+let deleteFails: boolean;
+const mockGet = jest.fn(async (url: string) => {
+  const id = decodeURIComponent(url.replace('/api/mindstone-plan/conversations/', ''));
+  const items = plans[id];
+  if (!items)
+    throw {
+      response: { status: 404, data: { ok: false, error: 'no plan for that conversation' } },
+    };
+  return {
+    ok: true,
+    items,
+    counts: { total: items.length, done: items.filter((i) => i.status === 'done').length },
+  };
+});
+const mockDelete = jest.fn(async (url: string) => {
+  if (deleteFails) throw { response: { status: 502, data: { ok: false } } };
+  const id = decodeURIComponent(url.replace('/api/mindstone-plan/conversations/', ''));
+  delete plans[id];
+  return { ok: true, cleared: true };
+});
+jest.mock('librechat-data-provider', () => ({
+  ...jest.requireActual('librechat-data-provider'),
+  request: {
+    get: (url: string) => mockGet(url),
+    delete: (url: string) => mockDelete(url),
+  },
+}));
+
+const three: Item[] = [
+  { text: 'Write the agenda', status: 'done' },
+  { text: 'Draft likely questions', status: 'in_progress' },
+  { text: 'Summarize Q3', status: 'pending' },
+];
+
+beforeEach(() => {
+  plans = { c1: three };
+  deleteFails = false;
+  mockGet.mockClear();
+  mockDelete.mockClear();
+});
+
+it('every key it uses is in the English translations', () => {
+  const source = readFileSync(join(__dirname, '../PlanCard.tsx'), 'utf8');
+  for (const key of new Set(source.match(/com_mindstone_[a-z0-9_]+/g)))
+    expect(english).toHaveProperty(key);
+});
+
+it('shows the plan with its done count and each step’s status', async () => {
+  render(<PlanCard conversationId="c1" isSubmitting={false} />);
+  expect(await screen.findByTestId('ms-plan')).toBeInTheDocument();
+  expect(screen.getByTestId('ms-plan-summary')).toHaveTextContent('com_mindstone_plan_summary:1|3');
+  const items = screen.getByTestId('ms-plan-items').querySelectorAll('li');
+  expect([...items].map((li) => li.getAttribute('data-status'))).toEqual([
+    'done',
+    'in_progress',
+    'pending',
+  ]);
+  expect(items[1]).toHaveTextContent(
+    'com_mindstone_plan_status_in_progress: Draft likely questions',
+  );
+  expect(mockGet).toHaveBeenCalledWith('/api/mindstone-plan/conversations/c1');
+});
+
+it('no plan (a 404) shows nothing', async () => {
+  const { container } = render(<PlanCard conversationId="other" isSubmitting={false} />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+  expect(container).toBeEmptyDOMElement();
+});
+
+it('a new or pending conversation asks nothing', async () => {
+  for (const id of ['new', 'PENDING', undefined, null]) {
+    const { container, unmount } = render(<PlanCard conversationId={id} isSubmitting={false} />);
+    expect(container).toBeEmptyDOMElement();
+    unmount();
+  }
+  expect(mockGet).not.toHaveBeenCalled();
+  expect(planConversationId('abc')).toBe('abc');
+});
+
+it('reads again when a reply finishes, not while it streams', async () => {
+  plans = {};
+  const { rerender } = render(<PlanCard conversationId="c1" isSubmitting={false} />);
+  await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+  expect(screen.queryByTestId('ms-plan')).toBeNull();
+  rerender(<PlanCard conversationId="c1" isSubmitting />);
+  plans = { c1: three };
+  await act(async () => undefined);
+  expect(mockGet).toHaveBeenCalledTimes(1);
+  rerender(<PlanCard conversationId="c1" isSubmitting={false} />);
+  expect(await screen.findByTestId('ms-plan')).toBeInTheDocument();
+  expect(mockGet).toHaveBeenCalledTimes(2);
+});
+
+it('switching conversation shows that conversation’s plan, or none', async () => {
+  plans = { c1: three, c2: [{ text: 'Only step', status: 'pending' }] };
+  const { rerender } = render(<PlanCard conversationId="c1" isSubmitting={false} />);
+  await screen.findByText('Write the agenda', { exact: false });
+  rerender(<PlanCard conversationId="c2" isSubmitting={false} />);
+  await screen.findByText('Only step', { exact: false });
+  expect(screen.queryByText('Write the agenda', { exact: false })).toBeNull();
+  rerender(<PlanCard conversationId="c3" isSubmitting={false} />);
+  await waitFor(() => expect(screen.queryByTestId('ms-plan')).toBeNull());
+});
+
+it('collapses and expands', async () => {
+  render(<PlanCard conversationId="c1" isSubmitting={false} />);
+  const toggle = await screen.findByTestId('ms-plan-toggle');
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByTestId('ms-plan-items')).toBeNull();
+  fireEvent.click(toggle);
+  expect(screen.getByTestId('ms-plan-items')).toBeInTheDocument();
+});
+
+it('Clear plan removes it', async () => {
+  render(<PlanCard conversationId="c1" isSubmitting={false} />);
+  fireEvent.click(await screen.findByTestId('ms-plan-clear'));
+  await waitFor(() => expect(screen.queryByTestId('ms-plan')).toBeNull());
+  expect(mockDelete).toHaveBeenCalledWith('/api/mindstone-plan/conversations/c1');
+  expect(plans.c1).toBeUndefined();
+});
+
+it('a clear that fails says so and keeps the plan', async () => {
+  deleteFails = true;
+  render(<PlanCard conversationId="c1" isSubmitting={false} />);
+  fireEvent.click(await screen.findByTestId('ms-plan-clear'));
+  await waitFor(() =>
+    expect(screen.getByRole('alert')).toHaveTextContent('com_mindstone_plan_clear_failed'),
+  );
+  expect(screen.getByTestId('ms-plan')).toBeInTheDocument();
+});
+
+it('an id is encoded in the path', async () => {
+  plans = { 'a/b?c': three };
+  render(<PlanCard conversationId="a/b?c" isSubmitting={false} />);
+  await screen.findByTestId('ms-plan');
+  expect(mockGet).toHaveBeenCalledWith('/api/mindstone-plan/conversations/a%2Fb%3Fc');
+});

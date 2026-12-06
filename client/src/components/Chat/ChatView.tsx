@@ -21,6 +21,7 @@ import { ChatContext, AddedChatContext, ChatFormProvider, useFileMapContext } fr
 import MindStoneStarterPrompts from '~/components/MindStone/StarterPrompts';
 import MindStoneUpdateBanner from '~/components/MindStone/UpdateBanner';
 import MindStoneSetupBanner from '~/components/MindStone/SetupBanner';
+import MindStonePlanCard from '~/components/MindStone/PlanCard';
 import ApprovalProvider from './Messages/Content/ApprovalContext';
 import ConversationStarters from './Input/ConversationStarters';
 import { pendingApprovalActionFamily } from './approval/state';
@@ -205,6 +206,12 @@ function ChatView({ index = 0, project }: { index?: number; project?: TChatProje
                       >
                         {isLandingPage && <ConversationStarters />}
                         {isLandingPage && <MindStoneStarterPrompts />}
+                        {!isLandingPage && !isSubagentThreadReadOnly && (
+                          <MindStonePlanCard
+                            conversationId={conversationId}
+                            isSubmitting={isSubmitting}
+                          />
+                        )}
                         {isSubagentThreadReadOnly ? (
                           <div
                             className="mx-auto w-full max-w-3xl px-4 py-3 text-center text-sm text-text-secondary xl:max-w-4xl"
