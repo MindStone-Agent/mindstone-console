@@ -2647,6 +2647,7 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
         // file keeps its readable parts, but not these).
         const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
         expect(end, 'the zip has its end record').toBeGreaterThan(0);
+        expect(end + 22 + bytes.readUInt16LE(end + 20), 'the end record ends the file (nothing cut off or added)').toBe(bytes.length);
         let at = bytes.readUInt32LE(end + 16);
         for (let n = 0; n < bytes.readUInt16LE(end + 10); n += 1) {
           expect(bytes.readUInt32LE(at), 'a central directory entry where the end record says').toBe(0x02014b50);
