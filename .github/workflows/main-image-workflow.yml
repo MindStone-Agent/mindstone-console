@@ -47,8 +47,8 @@ jobs:
     uses: ./.github/workflows/docker-publish.yml
     with:
       images: >-
-        [{"target":"api-build","file":"Dockerfile.multi","image_name":"librechat-api"},
-         {"target":"node","file":"Dockerfile","image_name":"librechat"}]
+        [{"target":"api-build","file":"Dockerfile.multi","image_name":"mindstone-console-api"},
+         {"target":"node","file":"Dockerfile","image_name":"mindstone-console"}]
       tag_suffixes: |
         ${{ needs.resolve-tag.outputs.latest_tag }}
         latest
