@@ -81,6 +81,8 @@ const ENDPOINTS = [
   { method: 'post', path: 'mcp/servers/docs/tools/remove', write: true },
   { method: 'delete', path: 'mcp/servers/docs', write: true },
   { method: 'post', path: 'restart', write: true },
+  { method: 'get', path: 'updates', write: false },
+  { method: 'post', path: 'updates/check', write: true },
   { method: 'get', path: 'doctor', write: false },
   { method: 'get', path: 'logs', write: false },
   { method: 'get', path: 'approvals', write: false },
@@ -378,6 +380,14 @@ describe('MindStone admin proxy', () => {
       ['post', 'restart/now'],
       ['post', 'x/restart'],
       ['delete', 'restart'],
+      // Release checks: GET updates and POST updates/check only.
+      ['post', 'updates'],
+      ['get', 'updates/check'],
+      ['get', 'updates/'],
+      ['get', 'updatesx'],
+      ['post', 'updates/check/now'],
+      ['post', 'x/updates/check'],
+      ['delete', 'updates'],
       // Diagnostics: GET doctor and logs only.
       ['get', 'doctorx'],
       ['get', 'doctor/x'],

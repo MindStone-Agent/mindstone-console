@@ -44,6 +44,8 @@ jest.mock('../Presentation', () => ({
 jest.mock('../Header', () => ({ __esModule: true, default: () => <div /> }));
 /** MindStone's setup banner has its own spec (MindStone/__tests__/SetupBanner.spec.tsx). */
 jest.mock('~/components/MindStone/SetupBanner', () => () => null);
+/** The update banner too (MindStone/__tests__/UpdateBanner.spec.tsx). */
+jest.mock('~/components/MindStone/UpdateBanner', () => () => null);
 /** And its starter prompts (MindStone/__tests__/StarterPrompts.spec.tsx). */
 jest.mock('~/components/MindStone/StarterPrompts', () => () => null);
 jest.mock('../Footer', () => ({
