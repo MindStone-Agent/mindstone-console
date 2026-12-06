@@ -208,6 +208,7 @@ function ChatView({ index = 0, project }: { index?: number; project?: TChatProje
                         {isLandingPage && <MindStoneStarterPrompts />}
                         {!isLandingPage && !isSubagentThreadReadOnly && (
                           <MindStonePlanCard
+                            key={conversationId ?? 'none'}
                             conversationId={conversationId}
                             isSubmitting={isSubmitting}
                           />

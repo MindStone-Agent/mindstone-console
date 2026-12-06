@@ -199,3 +199,17 @@ it('a slow Clear clears only the plan it was pressed on', async () => {
   expect(screen.getByText('Only step', { exact: false })).toBeInTheDocument();
   expect(plans.c2).toBeDefined();
 });
+
+it('a read already on its way when Clear succeeds does not bring the plan back', async () => {
+  const { rerender } = render(<PlanCard conversationId="c1" isSubmitting={false} />);
+  await screen.findByTestId('ms-plan');
+  // A reply finishes: a new read starts and is held (the gateway answered it before the delete).
+  rerender(<PlanCard conversationId="c1" isSubmitting />);
+  holdIds = new Set(['c1']);
+  rerender(<PlanCard conversationId="c1" isSubmitting={false} />);
+  fireEvent.click(screen.getByTestId('ms-plan-clear'));
+  await waitFor(() => expect(screen.queryByTestId('ms-plan')).toBeNull());
+  plans = { c1: three };
+  await act(async () => held.get('c1')?.());
+  expect(screen.queryByTestId('ms-plan')).toBeNull();
+});

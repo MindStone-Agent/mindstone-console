@@ -6,7 +6,7 @@
  * It reads /api/mindstone-plan/conversations/<id>, which reaches only the signed-in user's own
  * conversation. A 404 (no plan, or the tool is off) shows nothing; so does any other failure.
  */
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Constants, request } from 'librechat-data-provider';
 import { useLocalize } from '~/hooks';
 
@@ -42,6 +42,8 @@ export default function PlanCard({
   const [open, setOpen] = useState(true);
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState(false);
+  /** Bumped by each successful Clear: a read that started before it is stale and dropped. */
+  const generation = useRef(0);
   const titleId = useId();
   const itemsId = useId();
 
@@ -51,13 +53,14 @@ export default function PlanCard({
         setPlan(null);
         return;
       }
+      const startedAt = generation.current;
       try {
         const answer = await request.get<{
           ok?: boolean;
           items?: PlanItem[];
           counts?: Plan['counts'];
         }>(`${BASE}/${encodeURIComponent(id)}`);
-        if (signal.cancelled) return;
+        if (signal.cancelled || generation.current !== startedAt) return;
         const items = Array.isArray(answer?.items) ? answer.items : [];
         setPlan(
           items.length
@@ -95,6 +98,7 @@ export default function PlanCard({
     setError(false);
     try {
       await request.delete(`${BASE}/${encodeURIComponent(target)}`);
+      generation.current += 1;
       setPlan((shown) => (shown?.id === target ? null : shown));
     } catch {
       setError(true);
