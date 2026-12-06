@@ -400,7 +400,7 @@ check(out('gate_required_steps 0 0 1') === `${BASE} J12` && out('gate_required_s
 check(!has(out('gate_required_steps 1 1 0'), 'J12'), "gate.sh: J10's and J11's flags don't bring J12 in");
 check(out('gate_demo_steps') === 'S0 S1 S2 S3 S5 C0 C1 C2 C3 C4 J1 J2 J3 J4 J5 J6 J9 J13 X1 X2 X3 X4 X5', 'gate.sh: the DEMO SUBSET is unchanged (J1-J6, J9, J13 and S/C/X), never J12');
 check(has(out('echo "$GATE_DEMO_UNCOUNTED"'), 'J12') && has(out('echo "$GATE_OPTIONAL_STEPS"'), 'J12'), 'gate.sh: J12 is always a known row, and always uncounted by the demo');
-check(out('gate_uncounted 1 1 0') === 'J12' && out('gate_uncounted 1 1 1') === '' && out('gate_uncounted 0 0 1') === 'J10 J11' && out('gate_uncounted 1 1') === 'J12', 'gate.sh: J12 is uncounted by the gate exactly when its flag is off (the default)');
+check(out('gate_uncounted 1 1 0 1') === 'J12' && out('gate_uncounted 1 1 1 1') === '' && out('gate_uncounted 0 0 1 1') === 'J10 J11' && out('gate_uncounted 1 1') === 'J12 J14', 'gate.sh: J12 is uncounted by the gate exactly when its flag is off (the default)');
 
 // --- gate-rows and pw_explained_by with J12 ---
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'uat-settings-parity-gate-'));
@@ -443,13 +443,13 @@ try {
   const results = path.join(dir, 'results.json');
   const glog = path.join(dir, 'gate-rows.log');
   fs.writeFileSync(results, JSON.stringify(all('failed', [at(SPEC, 1300)])));
-  check(rc(`pw_explained_by 1 "${results}" "${glog}" $(gate_uncounted 1 1 0)`) === 0, 'gate.sh: without the J12 flag, exit 1 from J12 alone is excused');
-  check(rc(`pw_explained_by 1 "${results}" "${glog}" $(gate_uncounted 1 1 1)`) === 1, 'gate.sh: with UAT_EXPECT_SETTINGS_PARITY=1, the same exit is not excused');
+  check(rc(`pw_explained_by 1 "${results}" "${glog}" $(gate_uncounted 1 1 0 1)`) === 0, 'gate.sh: without the J12 flag, exit 1 from J12 alone is excused');
+  check(rc(`pw_explained_by 1 "${results}" "${glog}" $(gate_uncounted 1 1 1 1)`) === 1, 'gate.sh: with UAT_EXPECT_SETTINGS_PARITY=1, the same exit is not excused');
   check(rc(`pw_explained_by 1 "${results}" "${glog}" $GATE_DEMO_UNCOUNTED`) === 0, 'gate.sh: the DEMO SUBSET always excuses J12 alone');
   const stalls = path.join(dir, 'stalls.tsv');
   fs.writeFileSync(stalls, 'J4\tSTALL: GET /api/messages\nJ12\tSTALL: PATCH /api/mindstone/admin/config/routing no response in 30s (sent by the page)\n');
   check(
-    out(`stalls_counted "${stalls}" $(gate_uncounted 1 1 0)`) === '1' && out(`stalls_counted "${stalls}" $(gate_uncounted 1 1 1)`) === '2' && out(`stalls_counted "${stalls}" $GATE_DEMO_UNCOUNTED`) === '1',
+    out(`stalls_counted "${stalls}" $(gate_uncounted 1 1 0 1)`) === '1' && out(`stalls_counted "${stalls}" $(gate_uncounted 1 1 1 1)`) === '2' && out(`stalls_counted "${stalls}" $GATE_DEMO_UNCOUNTED`) === '1',
     'gate.sh: a J12 stall counts against the gate only with its flag, never against the demo',
   );
   // A step that could not put back what it changed: listed for both verdicts, whatever its own row.

@@ -29,6 +29,7 @@
  * step with "state changed: review this PENDING test", so a landed (or half
  * landed) feature can't sit unnoticed as PENDING.
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -55,6 +56,8 @@ import {
   formationEvidence,
   gatewayDataDir,
   gatewayExcerpt,
+  gatewayJson,
+  LOGS,
   controlForConversation,
   memoryStoreFilesWith,
   messageText,
@@ -119,6 +122,7 @@ const ISSUES = {
   enterprise: 'MindStone-Agent#126 (enterprise model endpoints)',
   personaBuilder: 'MindStone-Agent#125 (persona builder: admin API #142, Console #36)',
   settingsParity: 'MindStone-Agent#140 (settings parity: every setup choice has a Settings equivalent)',
+  usage: 'MindStone-Agent#323 (usage and cost report)',
 };
 
 /** The phrase as a phone or autocomplete types it: a capital and a trailing space (#18). */
@@ -2466,6 +2470,219 @@ test('J10 persona builder in the Console: a skill and a private KB, saved not ac
 /** The provider step's enterprise choice for Azure (the gateway names it "Azure OpenAI in Microsoft Foundry"), and its form. */
 const AZURE_CHOICE = /^Azure OpenAI\b/;
 const AZURE_FORM = 'ms-ent-form-azure-openai';
+
+/** J14's second user, a non-admin, made in the stack's Console container with LibreChat's own create-user. */
+function createConsoleUser(email: string, name: string, username: string, password: string): string {
+  const dir = process.env.UAT_STACK_DIR;
+  const project = process.env.UAT_STACK_PROJECT;
+  if (!dir || !project) throw new Error('J14 needs the stack install (UAT_STACK_DIR, UAT_STACK_PROJECT)');
+  // The stack's own compose files, named, as lib/stack-files.js does: never a default.
+  const files = ['-f', path.join(dir, 'compose.yml')];
+  if (fs.existsSync(path.join(dir, 'compose.override.yml'))) files.push('-f', path.join(dir, 'compose.override.yml'));
+  return execFileSync(
+    'docker',
+    ['compose', '-p', project, '--project-directory', dir, ...files, 'exec', '-T', 'console', 'npm', 'run', '--silent', 'create-user', '--', email, name, username, '--email-verified=true'],
+    { input: `${password}\n`, encoding: 'utf8', timeout: 120_000 },
+  );
+}
+
+type UsageTotalsJ14 = { calls: number; cost: number | null; pricing: string; unpricedCalls: number };
+type UsageSummaryJ14 = { scope?: string; totals?: UsageTotalsJ14; groups?: { key: string; calls: number }[] };
+
+/** The calls figure the page shows ("1,234"), as a number. */
+async function shownCalls(p: Page): Promise<number> {
+  const text = ((await p.getByTestId('ms-usage-calls-total').textContent()) ?? '').trim();
+  if (!/^[\d,]+$/.test(text)) throw new Error(`no calls figure on the usage page: "${text}"`);
+  return Number(text.replace(/,/g, ''));
+}
+
+/** Every call figure in the page's group table (its second column). */
+async function tableCalls(p: Page): Promise<number[]> {
+  const cells = await p.getByTestId('ms-usage-groups').locator('tbody tr td:nth-child(2)').allTextContents();
+  return cells.map((c) => Number(c.replace(/,/g, '')));
+}
+
+test('J14 usage and cost report: an admin sees everyone’s usage, a user only their own; unpriced shown as unpriced; a chat opens to its turns; CSV', async ({ browser }, testInfo) => {
+  const expectUsage = process.env.UAT_EXPECT_USAGE === '1';
+  testInfo.annotations.push({ type: 'label', description: expectUsage ? 'gated: UAT_EXPECT_USAGE=1' : 'not gated' });
+  requireSetupDone();
+  await ensureSignedIn(page, { stayIfSignedIn: true });
+  await navigate(page, '/c/new');
+
+  // The page and its route: without them (main before #323's Console half) J14 is PENDING, or FAILs with the flag.
+  const scope = await consoleApi<{ scope?: string }>(page, 'GET', '/api/mindstone-usage/scope');
+  // A Console without it answers 404 or its app page: either way, no scope.
+  if (scope.json?.scope !== 'all' && scope.json?.scope !== 'own') {
+    const why = `the Console has no usage report (GET /api/mindstone-usage/scope -> ${scope.status}, no scope)`;
+    if (expectUsage) throw new Error(`${why}, and UAT_EXPECT_USAGE=1 requires it`);
+    test.fixme(true, `PENDING ${ISSUES.usage}: ${why}. Not gated (set UAT_EXPECT_USAGE=1 to require it).`);
+    return;
+  }
+  const evidence: Record<string, unknown> = { adminScope: scope.json?.scope };
+  expect(scope.json?.scope, 'the admin’s usage scope').toBe('all');
+  const me = await consoleApi<{ id?: string; _id?: string }>(page, 'GET', '/api/user');
+  const adminId = String(me.json?.id ?? me.json?._id ?? '');
+  expect(adminId, 'the admin’s Console user id').not.toBe('');
+  const asAdmin = { userId: adminId, role: 'admin' as const };
+
+  await test.step('U1: the admin opens Usage from the account menu; totals match the gateway; unpriced reads as unpriced', async () => {
+    const before = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
+    expect(before.status, 'the gateway’s usage summary').toBe(200);
+    expect(before.json.totals?.calls ?? 0, 'J4 to J12 made model calls, so the ledger has rows').toBeGreaterThan(0);
+    await page.getByTestId('nav-user').click();
+    await page.getByTestId('nav-usage').click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Usage', exact: true })).toBeVisible({ timeout: 30_000 });
+    await page.getByTestId('ms-usage-range').selectOption('all');
+    await expect(page.getByTestId('ms-usage-groups')).toBeVisible({ timeout: 30_000 });
+    const calls = await shownCalls(page);
+    const after = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
+    // Background work (the memory decision and writer) can add calls while the page loads: the figure must lie between two gateway reads.
+    expect(calls, 'the page’s calls, against the gateway read before it').toBeGreaterThanOrEqual(before.json.totals!.calls);
+    expect(calls, 'the page’s calls, against the gateway read after it').toBeLessThanOrEqual(after.json.totals!.calls);
+    const cost = (await page.getByTestId('ms-usage-cost').textContent())?.trim() ?? '';
+    const pricing = after.json.totals!.pricing;
+    evidence.u1 = { gatewayBefore: before.json.totals, gatewayAfter: after.json.totals, pageCalls: calls, pageCost: cost };
+    expect(cost, 'a cost is never shown as $0 for calls nobody priced').not.toMatch(/^\$0(\.0+)?$/);
+    if (pricing === 'unpriced') expect(cost, 'with no prices set, the cost reads Unpriced').toBe('Unpriced');
+    if (pricing === 'partial') expect(cost, 'some calls priced: the figure and the unpriced calls').toMatch(/unpriced calls$/);
+    if (pricing === 'unpriced' || pricing === 'partial') await expect(page.getByTestId('ms-usage-unpriced-note')).toBeVisible();
+    await expect(page.getByTestId('ms-usage-view-user'), 'an admin can group by user').toBeVisible();
+    await shot(page, testInfo, 'admin-usage');
+  });
+
+  await test.step('U2: weeks roll up the days: the week rows add up to the total', async () => {
+    const total = await shownCalls(page);
+    await page.getByTestId('ms-usage-view-week').click();
+    await expect(page.getByTestId('ms-usage-groups')).toContainText('Week of', { timeout: 30_000 });
+    const sum = (await tableCalls(page)).reduce((a, b) => a + b, 0);
+    evidence.u2 = { total, weekSum: sum };
+    expect(sum, 'the week rows’ calls add up to the page total').toBe(total);
+    await shot(page, testInfo, 'weeks');
+  });
+
+  let openedChat = '';
+  await test.step('U3: the most expensive chat opens to its turns and their calls, as the gateway has them', async () => {
+    await page.getByTestId('ms-usage-view-conversation').click();
+    // The first chat that is a link: a group with no chat (a provider Test) is named, not linked.
+    const first = page.getByTestId('ms-usage-groups').locator('tbody button').first();
+    await expect(first).toBeVisible({ timeout: 30_000 });
+    openedChat = ((await first.textContent()) ?? '').trim();
+    // Most expensive first, in the gateway's own order (cost, then tokens): the page's first chat is the
+    // gateway's first for the same range (All time).
+    const order = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary?groupBy=conversation&sort=cost&limit=5', asAdmin);
+    const firstKey = (order.json.groups ?? []).find((g) => g.key !== null)?.key;
+    expect(openedChat, 'the first chat listed is the gateway’s most expensive').toBe(firstKey);
+    await first.click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Chat usage', exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('ms-usage-chat-totals')).toBeVisible({ timeout: 30_000 });
+    const gateway = await gatewayJson<{ turns?: unknown[]; other?: unknown[] }>(
+      `/admin/usage/conversations/${encodeURIComponent(openedChat)}`,
+      asAdmin,
+    );
+    expect(gateway.status, `the gateway’s usage for chat ${openedChat}`).toBe(200);
+    const turns = gateway.json.turns?.length ?? 0;
+    evidence.u3 = { chat: openedChat, gatewayTurns: turns, gatewayOther: gateway.json.other?.length ?? 0 };
+    if (turns > 0) {
+      await expect(page.getByTestId('ms-usage-turns').locator(':scope > li')).toHaveCount(turns);
+      await page.getByTestId('ms-usage-turns').getByRole('button').first().click();
+      const callsTable = page.getByTestId('ms-usage-calls').first();
+      await expect(callsTable).toBeVisible();
+      // Each call row names a task in words and a model; a reply is "Chat reply" or a "Tool round".
+      await expect(callsTable).toContainText(/Chat reply|Tool round|Delegated work/);
+    } else {
+      await expect(page.getByTestId('ms-usage-other')).toBeVisible();
+    }
+    await shot(page, testInfo, 'chat');
+    await page.getByRole('button', { name: 'Back to usage' }).click();
+    await expect(page.getByTestId('ms-usage-groups')).toBeVisible({ timeout: 30_000 });
+  });
+
+  await test.step('U4: the CSV export downloads the day view, one line per day, whose calls add up', async () => {
+    await page.getByTestId('ms-usage-range').selectOption('all');
+    await page.getByTestId('ms-usage-view-day').click();
+    const before = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
+    const [download] = await Promise.all([
+      page.waitForEvent('download', { timeout: 60_000 }),
+      page.getByRole('button', { name: 'Export CSV' }).click(),
+    ]);
+    const file = path.join(LOGS, 'j14-usage.csv');
+    await download.saveAs(file);
+    const after = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
+    const lines = fs.readFileSync(file, 'utf8').split('\n').filter((l) => l.trim() !== '');
+    const header = lines[0] ?? '';
+    // Grouped by day, the export has one line per day; the call count is in each line's calls column.
+    evidence.u4 = { lines: lines.length, header, gatewayBefore: before.json.totals?.calls, gatewayAfter: after.json.totals?.calls };
+    expect(header, 'the CSV header has the cost and pricing columns').toMatch(/cost_usd/);
+    expect(header).toMatch(/pricing/);
+    const columns = header.split(',');
+    const callsAt = columns.indexOf('calls');
+    expect(callsAt, 'a grouped CSV has a calls column').toBeGreaterThanOrEqual(0);
+    const sum = lines.slice(1).reduce((total, line) => total + Number(line.split(',')[callsAt] ?? 0), 0);
+    expect(sum, 'the CSV’s calls, against the gateway before').toBeGreaterThanOrEqual(before.json.totals!.calls);
+    expect(sum, 'the CSV’s calls, against the gateway after').toBeLessThanOrEqual(after.json.totals!.calls);
+  });
+
+  await test.step('U5: a non-admin sees My usage: only their own chats, no user grouping, and the gateway agrees', async () => {
+    const stamp = Date.now().toString(36);
+    const email = `uat-usage-${stamp}@example.com`;
+    const password = `Uat-${stamp}-${Math.random().toString(36).slice(2, 10)}!`;
+    const made = createConsoleUser(email, 'UAT usage user', `uatusage${stamp}`, password);
+    await attachText(testInfo, 'create-user.txt', made.replace(password, '<password>'));
+    const userContext = await browser.newContext({ baseURL: process.env.UAT_CONSOLE_URL });
+    try {
+      const userPage = await userContext.newPage();
+      await navigate(userPage, '/login');
+      await userPage.getByLabel('Email').fill(email);
+      await fillSecret(userPage.getByLabel('Password'), password);
+      await userPage.getByTestId('login-button').click();
+      await userPage.waitForURL(/\/c\//, { timeout: 60_000 });
+      const own = await consoleApi<{ id?: string; _id?: string; role?: string }>(userPage, 'GET', '/api/user');
+      const userId = String(own.json?.id ?? own.json?._id ?? '');
+      expect(own.json?.role, 'the second user is not an admin').not.toBe('ADMIN');
+      const userScope = await consoleApi<{ scope?: string }>(userPage, 'GET', '/api/mindstone-usage/scope');
+      expect(userScope.json?.scope, 'a non-admin’s usage scope').toBe('own');
+
+      // One chat of their own, so they have usage.
+      await ensureMindStoneModel(userPage, testInfo);
+      const reply = await sendAndWaitForReply(userPage, `Say hello to the usage report (${stamp}).`);
+      expectAnswer(reply, 'J14 non-admin chat');
+      const userChat = reply.conversationId;
+
+      const asUser = { userId, role: 'user' as const };
+      const gatewayOwn = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary?groupBy=conversation&limit=500', asUser);
+      expect(gatewayOwn.json.scope, 'the gateway holds a non-admin to their own usage').toBe('own');
+
+      await userPage.getByTestId('nav-user').click();
+      await userPage.getByTestId('nav-usage').click();
+      await expect(userPage.getByRole('heading', { level: 1, name: 'My usage', exact: true })).toBeVisible({ timeout: 30_000 });
+      await expect(userPage.getByTestId('ms-usage-view-user'), 'no grouping by user for a non-admin').toHaveCount(0);
+      await userPage.getByTestId('ms-usage-range').selectOption('all');
+      await userPage.getByTestId('ms-usage-view-conversation').click();
+      await expect(userPage.getByTestId('ms-usage-groups')).toBeVisible({ timeout: 30_000 });
+      const shownChats = (await userPage.getByTestId('ms-usage-groups').locator('tbody tr td:first-child').allTextContents()).map((s) => s.trim());
+      const ownChats = (gatewayOwn.json.groups ?? []).map((g) => g.key);
+      evidence.u5 = { userChat, shownChats, gatewayOwnChats: ownChats, adminChatOpened: openedChat };
+      expect(shownChats, 'the user’s own chat is listed').toContain(userChat);
+      for (const chat of shownChats) expect(ownChats, `every listed chat is the user’s own (${chat})`).toContain(chat);
+      expect(shownChats, 'the admin’s chat is not listed for the user').not.toContain(openedChat);
+      await shot(userPage, testInfo, 'my-usage');
+
+      // The route refuses a non-admin's user filter, and the admin's own usage routes stay closed to them.
+      const otherUser = await consoleApi(userPage, 'GET', `/api/mindstone-usage/summary?user=${encodeURIComponent(adminId)}`);
+      expect(otherUser.status, 'a non-admin naming another user').toBe(403);
+      const adminChat = await consoleApi(userPage, 'GET', `/api/mindstone-usage/conversations/${encodeURIComponent(openedChat)}`);
+      expect(adminChat.status, 'a non-admin opening the admin’s chat usage').toBe(404);
+      const adminProxy = await consoleApi(userPage, 'GET', '/api/mindstone/admin/config');
+      expect(adminProxy.status, 'the MindStone admin proxy for a non-admin').toBe(403);
+      evidence.u6 = { otherUser: otherUser.status, adminChat: adminChat.status, adminProxy: adminProxy.status };
+    } finally {
+      await userContext.close();
+    }
+  });
+
+  await attachText(testInfo, 'evidence.json', JSON.stringify(evidence, null, 2));
+  note(testInfo, `J14: ${JSON.stringify(evidence).slice(0, 600)}`);
+});
 
 test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested and chatted through in the UI', async ({}, testInfo) => {
   testInfo.setTimeout(12 * 60_000);

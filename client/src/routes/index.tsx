@@ -19,6 +19,7 @@ import MindStoneSecretsView from '~/components/MindStone/SecretsView';
 import MindStoneModelsView from '~/components/MindStone/ModelsView';
 import MindStoneSkillsView from '~/components/MindStone/SkillsView';
 import MindStoneMemoryView from '~/components/MindStone/MemoryView';
+import MindStoneUsageView from '~/components/MindStone/UsageView';
 import MindStoneMcpView from '~/components/MindStone/McpView';
 import { OAuthSuccess, OAuthError } from '~/components/OAuth';
 import { AuthContextProvider } from '~/hooks/AuthContext';
@@ -257,6 +258,14 @@ export const router = createBrowserRouter(
                   <MindStoneMemoryView />
                 </MindStoneAdminRoute>
               ),
+            },
+            {
+              /**
+               * Usage and cost (MindStone-Agent #323): every signed-in user, their own usage; an admin,
+               * everyone's. The server route decides which (routes/mindstoneUsage.js).
+               */
+              path: 'mindstone/usage',
+              element: <MindStoneUsageView />,
             },
             {
               /** There is no agent marketplace; old /agents links land on a new chat. */
