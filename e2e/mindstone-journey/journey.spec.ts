@@ -2691,6 +2691,7 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
     expect(firstModel, 'the price table lists a model the agent used').toMatch(/^[^/\s]+\/\S+$/);
     const before = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
     expect(before.json.totals?.pricing, 'no prices are set on a fresh install').toBe('unpriced');
+    try {
     await page.getByTestId(`ms-prices-edit-${firstModel}`).click();
     const form = page.getByTestId('ms-prices-form');
     await form.getByLabel('Input', { exact: true }).fill('1');
@@ -2711,6 +2712,26 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
     await expect(page.getByTestId('ms-prices-result')).toContainText(`Removed the price for ${firstModel}`, { timeout: 30_000 });
     const restored = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
     expect(restored.json.totals?.pricing, 'with the price removed, unpriced again').toBe('unpriced');
+    } finally {
+      // Whatever happened above, the UAT price must not be left in the config: put the table back through
+      // the admin API (only the entry U7 wrote), and a failure to do so fails the gate, as J10's and J12's do.
+      try {
+        const current = await consoleApi<{ config?: { usage?: { prices?: Array<{ model?: string; source?: string }> } }; etag?: string }>(
+          page,
+          'GET',
+          '/api/mindstone/admin/config',
+        );
+        const prices = current.json?.config?.usage?.prices ?? [];
+        if (prices.some((entry) => entry.model === firstModel && entry.source === 'UAT journey price')) {
+          const left = prices.filter((entry) => !(entry.model === firstModel && entry.source === 'UAT journey price'));
+          const query = current.json?.etag ? `?ifMatch=${encodeURIComponent(current.json.etag)}` : '';
+          const put = await consoleApi(page, 'PATCH', `/api/mindstone/admin/config/usage${query}`, { prices: left });
+          if (put.status !== 200) recordRestoreFailure('J14', `the UAT price for ${firstModel} could not be removed (PATCH ${put.status})`);
+        }
+      } catch (error) {
+        recordRestoreFailure('J14', `the UAT price for ${firstModel} could not be checked: ${(error as Error).message}`);
+      }
+    }
   });
 
   await attachText(testInfo, 'evidence.json', JSON.stringify(evidence, null, 2));
