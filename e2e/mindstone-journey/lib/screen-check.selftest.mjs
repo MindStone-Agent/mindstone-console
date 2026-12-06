@@ -17,7 +17,7 @@ const { screenMatch, screenNeedles } = require('./screen-match.js');
 // lib/journey.ts's screenText, copied for the offline test (keep in step).
 const screenText = (text) =>
   text
-    .replace(/```[a-z]*\n?/gi, ' ')
+    .replace(/^[ \t]*```[a-z0-9_+-]*[ \t]*$/gim, ' ')
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, ' ')
     .replace(/[*_`#>|~]/g, '')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
@@ -126,11 +126,33 @@ const cases = [
 ];
 
 // screenNeedles: line starts, rules and fences dropped, duplicates removed.
+let needleControls = 0;
+let needleFailures = 0;
 {
   const got = screenNeedles('Noted.\nNoted.\n\n| a | b |\n|---|---|\n```\n```', screenText);
   const ok = JSON.stringify(got) === JSON.stringify(['Noted.', 'a b']);
-  if (!ok) process.exitCode = 1;
+  needleControls += 1;
+  if (!ok) needleFailures += 1;
   console.log(`  ${ok ? 'ok  ' : 'FAIL'} screenNeedles keeps line starts, drops rules and fences, dedupes (${JSON.stringify(got)})`);
+}
+
+// A fence whose language has a hyphen (J8's mindstone-persona-proposal): the fence line is dropped
+// whole. The Console labels that block "mindstone", so "-persona-proposal" is never on screen.
+{
+  const got = screenNeedles('Here it is:\n```mindstone-persona-proposal\n{"id":"x"}\n```', screenText);
+  const ok = JSON.stringify(got) === JSON.stringify(['Here it is:', '{"id":"x"}']);
+  needleControls += 1;
+  if (!ok) needleFailures += 1;
+  console.log(`  ${ok ? 'ok  ' : 'FAIL'} screenNeedles drops a fence whose language has a hyphen (${JSON.stringify(got)})`);
+}
+
+// Triple backticks inline are a code span on screen: their text stays (only the marks go).
+{
+  const got = screenNeedles('Run ```2024-report``` now', screenText);
+  const ok = JSON.stringify(got) === JSON.stringify(['Run 2024-report now']);
+  needleControls += 1;
+  if (!ok) needleFailures += 1;
+  console.log(`  ${ok ? 'ok  ' : 'FAIL'} screenNeedles keeps inline triple-backtick text (${JSON.stringify(got)})`);
 }
 
 const browser = await chromium.launch();
@@ -147,5 +169,7 @@ try {
 } finally {
   await browser.close();
 }
-console.log(`screen-check self-test: ${cases.length - failures} of ${cases.length} controls behaved`);
-process.exit(failures ? 1 : 0);
+const total = cases.length + needleControls;
+const bad = failures + needleFailures;
+console.log(`screen-check self-test: ${total - bad} of ${total} controls behaved`);
+process.exit(bad ? 1 : 0);
