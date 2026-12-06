@@ -147,7 +147,16 @@ describe('How a learned memory has been used (MindStone-Agent #188)', () => {
     );
     expect(within(history).getAllByTestId('ms-weights-change')).toHaveLength(4);
     expect(history).toHaveTextContent('com_mindstone_weights_change_half_life:90');
-    expect(within(row).queryByTestId('ms-weights-show-history')).toBeNull();
+    // A real toggle: expanded, labelled Hide history, controlling the list; collapsing goes back to the row's own few.
+    const toggle = within(row).getByTestId('ms-weights-show-history');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveAttribute('aria-controls', history.getAttribute('id'));
+    expect(toggle).toHaveTextContent('com_mindstone_weights_hide_history');
+    fireEvent.click(toggle);
+    expect(within(row).queryByTestId('ms-weights-history')).toBeNull();
+    expect(within(row).getByTestId('ms-weights-recent')).toBeInTheDocument();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveTextContent('com_mindstone_weights_show_history');
   });
 
   it('a history the gateway can no longer read (404) says so quietly, never as an alert', async () => {
@@ -161,17 +170,21 @@ describe('How a learned memory has been used (MindStone-Agent #188)', () => {
     expect(within(row).getByTestId('ms-weights-hits')).toBeInTheDocument();
   });
 
-  it('a memory nothing has used yet says so, with any settings it has', async () => {
+  it('a memory nothing has used yet shows its counts as 0, with any settings it has', async () => {
     learned = [
       { ...BASE_ITEM, memoryId: MEMORY_ID, weights: { critical: true }, recentWeightChanges: [] },
     ];
     renderList();
     const row = await screen.findByTestId(`ms-learn-row-${ID}`);
-    const unused = within(row).getByTestId('ms-weights-unused');
-    expect(unused).toHaveTextContent(
-      'com_mindstone_weights_not_used com_mindstone_weights_critical',
+    const fields = within(row).getByTestId('ms-weights-fields');
+    expect(within(fields).getByTestId('ms-weights-hits')).toHaveTextContent(
+      'com_mindstone_weights_hits:0',
     );
-    expect(within(row).queryByTestId('ms-weights-fields')).toBeNull();
+    expect(within(fields).getByTestId('ms-weights-prevented')).toHaveTextContent(
+      'com_mindstone_weights_prevented:0',
+    );
+    expect(within(fields).getByTestId('ms-weights-critical')).toBeInTheDocument();
+    expect(within(fields).queryByTestId('ms-weights-last')).toBeNull();
     expect(within(row).queryByTestId('ms-weights-recent')).toBeNull();
   });
 
@@ -203,15 +216,43 @@ describe('How a learned memory has been used (MindStone-Agent #188)', () => {
         ]}
       />,
     );
-    expect(screen.getByTestId('ms-weights-unused')).toHaveTextContent(
-      /^com_mindstone_weights_not_used$/,
+    // Malformed counts read as 0; the rest is left out.
+    expect(screen.getByTestId('ms-weights-fields')).toHaveTextContent(
+      /^com_mindstone_weights_hits:0com_mindstone_weights_prevented:0$/,
     );
     expect(screen.queryByTestId('ms-weights-recent')).toBeNull();
     // No memoryId: nothing to ask the gateway about.
     expect(screen.queryByTestId('ms-weights-show-history')).toBeNull();
   });
 
-  it('shows a source or reason it does not know as the gateway named it', () => {
+  it('shows the last recall only when it is whole: a time, a rank of at least 1 and a similarity', () => {
+    const at = new Date(Date.now() - 5 * 60_000).toISOString();
+    const { unmount } = render(
+      <MemoryWeights
+        weights={{ hits: 1, lastRecalled: { at, rank: 3, similarity: 0.4567, score: 0.5 } }}
+      />,
+    );
+    expect(screen.getByTestId('ms-weights-last-recalled')).toHaveTextContent(
+      'com_mindstone_weights_last_recalled:5 minutes ago|3|0.46',
+    );
+    unmount();
+    for (const lastRecalled of [
+      { at: 'not a time', rank: 1, similarity: 0.5 },
+      { at, rank: 0, similarity: 0.5 },
+      { at, rank: 1 },
+      { rank: 1, similarity: 0.5 },
+      'yesterday',
+    ]) {
+      const view = render(<MemoryWeights weights={{ hits: 1, lastRecalled }} />);
+      expect([lastRecalled, screen.queryByTestId('ms-weights-last-recalled')]).toEqual([
+        lastRecalled,
+        null,
+      ]);
+      view.unmount();
+    }
+  });
+
+  it('shows a source it does not know under a neutral label, and leaves out a reason it does not know', () => {
     render(
       <MemoryWeights
         memoryId={MEMORY_ID}
@@ -227,8 +268,45 @@ describe('How a learned memory has been used (MindStone-Agent #188)', () => {
       />,
     );
     const change = screen.getByTestId('ms-weights-change');
-    expect(change).toHaveTextContent('later_source');
-    expect(change).toHaveTextContent('(later_reason)');
+    expect(change).toHaveTextContent('com_mindstone_weights_source_other');
+    expect(change).not.toHaveTextContent('later_source');
+    expect(change).not.toHaveTextContent('later_reason');
+  });
+
+  it('a change of an unexpected shape, or one naming a prototype key, never breaks the row', async () => {
+    learned = [
+      {
+        ...BASE_ITEM,
+        memoryId: MEMORY_ID,
+        weights: { hits: 2, last_applied: 'not a time', half_life_days: 1.5, prevented: 2 ** 60 },
+        recentWeightChanges: [
+          { source: 5, reason: {}, at: [], changes: { hits: { delta: 1 } } },
+          { at: USED, source: '__proto__', changes: { hits: { delta: 1 } }, reason: 'constructor' },
+          { at: 'not a time', source: 'toString', changes: { half_life_days: { value: 'soon' } } },
+          { at: USED, source: 'agent', changes: { half_life_days: { value: null } } },
+          Object.create({ at: USED, source: 'agent', changes: { hits: { delta: 1 } } }),
+        ] as unknown as LearnedMemory['recentWeightChanges'],
+      },
+    ];
+    renderList();
+    const row = await screen.findByTestId(`ms-learn-row-${ID}`);
+    expect(within(row).getByTestId('ms-learn-text')).toBeInTheDocument();
+    expect(within(row).getByTestId('ms-weights-hits')).toHaveTextContent(
+      'com_mindstone_weights_hits:2',
+    );
+    // A count past a safe integer is treated as absent (0); an invalid time shows no time; a fractional half-life is left out.
+    expect(within(row).getByTestId('ms-weights-prevented')).toHaveTextContent(
+      'com_mindstone_weights_prevented:0',
+    );
+    expect(within(row).queryByTestId('ms-weights-last')).toBeNull();
+    expect(within(row).queryByTestId('ms-weights-half')).toBeNull();
+    const changes = within(row).getAllByTestId('ms-weights-change');
+    // Kept: the __proto__ one (a neutral label, no reason) and the cleared half-life; dropped: the malformed ones.
+    expect(changes).toHaveLength(2);
+    expect(changes[0]).toHaveTextContent('com_mindstone_weights_source_other');
+    expect(changes[0]).not.toHaveTextContent('constructor');
+    expect(changes[1]).toHaveTextContent('com_mindstone_weights_change_half_life_cleared');
+    expect(within(row).queryByRole('alert')).toBeNull();
   });
 
   it('asks the owner nothing: no buttons but Show history, no inputs, and plain words in English', async () => {

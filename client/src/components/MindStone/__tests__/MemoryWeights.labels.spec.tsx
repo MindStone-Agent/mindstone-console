@@ -53,6 +53,12 @@ it('shows plain labels on a weighted row, and nothing new on a row from an older
         critical: true,
         evergreen: true,
         half_life_days: 90,
+        lastRecalled: {
+          at: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+          rank: 2,
+          similarity: 0.6123,
+          score: 0.71,
+        },
       },
       recentWeightChanges: [
         {
@@ -87,6 +93,7 @@ it('shows plain labels on a weighted row, and nothing new on a row from an older
     'Marked important',
     'Marked long-lasting',
     'Fades by half every 90 days',
+    'Last recalled: 2 hours ago, rank 2, similarity 0.61',
     'The agent:',
     'prevented a mistake +1',
     'Automatically:',
@@ -103,7 +110,7 @@ it('shows plain labels on a weighted row, and nothing new on a row from an older
   expect(within(older).getByTestId('ms-learn-text')).toHaveTextContent('Prefers short answers.');
   for (const key of [
     'com_mindstone_weights_hits',
-    'com_mindstone_weights_not_used',
+    'com_mindstone_weights_prevented',
     'com_mindstone_weights_show_history',
   ]) {
     const label = strings[key]
@@ -113,5 +120,6 @@ it('shows plain labels on a weighted row, and nothing new on a row from an older
     expect([key, older.textContent?.includes(label)]).toEqual([key, false]);
   }
   expect(within(older).queryByTestId('ms-weights')).toBeNull();
+  expect(older.textContent).not.toContain('Last recalled');
   expect(within(older).queryByRole('alert')).toBeNull();
 });

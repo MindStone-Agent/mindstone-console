@@ -31,13 +31,18 @@ const LEARNED_UNDO_PATH = /^memory\/learned\/\d{8}T\d{9}Z-[0-9a-f]{8}\/undo$/;
 /**
  * A memory's id as the gateway's GET /admin/memory/weights takes it (MindStone-Agent #188), in the shapes
  * the gateway gives out: a memory file, learned memory or journal (`memory:`, `learned:` or `journal:` and
- * its path from the data folder, ending .md: segments of letters, digits, dot, dash and underscore that
- * never start with a dot, so no `..` and no dot folder), or a transcript chunk's source
+ * its path from the data folder, ending .md), or a transcript chunk's source
  * (`transcript:<base64url file name>.jsonl:<entry id>`); either with an optional chunk ordinal (`#<n>`).
- * Anything else (a local document's free-form id included) is refused here, before the gateway.
+ * A path's segments are letters, digits, dot, dash and underscore and never start with a dot; they are
+ * separated by `/`, or by `\` (a native Windows install, a gateway run directly on Windows, gives ids with
+ * backslashes; the Docker stack runs the gateway in a Linux container and gives forward slashes). Refused
+ * here, before the gateway: `..` and any dot-prefixed segment, an absolute or drive path (`/x`, `\x`, `C:\x`),
+ * control characters, and anything else, a local document's free-form id included. A memory folder outside
+ * the data folder (ids holding `../`) is not supported by the history view. The gateway's own resolver does
+ * the real containment check.
  */
 const WEIGHTS_MEMORY_ID =
-  /^(?:(?:memory|learned|journal):(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\/){0,8}[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\.md|transcript:[A-Za-z0-9_-]{1,400}\.jsonl:[A-Za-z0-9-]{1,64})(?:#\d{1,6})?$/;
+  /^(?:(?:memory|learned|journal):(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}[\\/]){0,8}[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\.md|transcript:[A-Za-z0-9_-]{1,400}\.jsonl:[A-Za-z0-9-]{1,64})(?:#\d{1,6})?$/;
 
 /** The gateway admin endpoints the Console may reach, and nothing else. */
 const ALLOWED = [

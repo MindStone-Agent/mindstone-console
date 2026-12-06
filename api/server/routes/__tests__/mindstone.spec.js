@@ -1380,6 +1380,9 @@ describe('MindStone admin proxy', () => {
       'journal:journals/2026-12-01.md',
       'transcript:YWdlbnQ6ZGVmYXVsdDptYWlu.jsonl:3f2a9c1e-1b2c-4d5e-8f90-123456789abc',
       'transcript:YWdlbnQ6ZGVmYXVsdDptYWlu.jsonl:12#0',
+      // A native Windows install (a gateway run directly on Windows) gives ids with backslashes.
+      'learned:memory\\learned\\2026\\12\\20261205T140233123Z-1a2b3c4d.md',
+      'memory:memory\\project_alpha.md',
     ];
     for (const id of good) {
       fetchMock.mockClear();
@@ -1409,6 +1412,13 @@ describe('MindStone admin proxy', () => {
       'id=transcript%3Aa%2Fb.jsonl%3A1',
       `id=memory%3Amemory%2F${'a'.repeat(1100)}.md`,
       'id=memory%3Amemory%2Fa.md&id=memory%3Amemory%2Fb.md',
+      // Backslash paths: the same refusals as forward-slash ones.
+      `id=${encodeURIComponent('memory:..\\config.md')}`,
+      `id=${encodeURIComponent('memory:memory\\..\\..\\config.md')}`,
+      `id=${encodeURIComponent('memory:C:\\Users\\x\\a.md')}`,
+      `id=${encodeURIComponent('memory:\\server\\share\\a.md')}`,
+      `id=${encodeURIComponent('memory:memory\\.hidden\\a.md')}`,
+      `id=${encodeURIComponent('memory:memory\\a.md\u0007')}`,
     ]) {
       fetchMock.mockClear();
       const response = await request(app)

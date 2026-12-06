@@ -5,16 +5,17 @@
  * The row's numbers come with the learned list (each item's `weights` and `recentWeightChanges`); "Show
  * history" reads the memory's latest changes again from GET memory/weights?id=<memoryId>. Plain labels:
  * times used (hits), prevented a mistake (prevented), last used (last_applied), marked important
- * (critical), marked long-lasting (evergreen), fades by half every N days (half_life_days). A change
+ * (critical), marked long-lasting (evergreen), fades by half every N days (half_life_days), and "Last recalled: <how
+ * long ago>, rank N, similarity S" from the memory's latest auto-recall (lastRecalled). A change
  * says who made it (the agent, automatically, or the owner's settings), what changed and why.
  *
- * An older gateway sends none of these fields: then nothing here is shown, never an error. A field the
- * gateway left out is left out here too.
+ * An older gateway sends none of these fields: then nothing here is shown, never an error. Once the gateway sends
+ * weights, the two counts always show (an absent count is 0: the gateway writes one only on a use); any other field
+ * the gateway left out is left out here too.
  */
-import { useState } from 'react';
+import { Component, useId, useState, type ReactNode } from 'react';
 import { request } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
-import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
 
 const BASE = '/api/mindstone/admin';
@@ -29,6 +30,8 @@ export type MemoryWeightFields = {
   critical?: boolean;
   evergreen?: boolean;
   half_life_days?: number;
+  /** Its latest auto-recall (MindStone-Agent #188 follow-up): when, its final rank, its similarity and score. */
+  lastRecalled?: { at?: string; rank?: number; similarity?: number; score?: number };
 };
 
 /** One change from the gateway's weight log, as its admin routes show it. */
@@ -40,24 +43,104 @@ export type WeightChange = {
   reason?: string;
 };
 
-const SOURCE_LABELS: Record<string, TranslationKeys> = {
+const SOURCE_LABELS: Readonly<Record<string, TranslationKeys>> = {
   agent: 'com_mindstone_weights_source_agent',
   auto: 'com_mindstone_weights_source_auto',
   owner: 'com_mindstone_weights_source_owner',
 };
 
-const REASON_LABELS: Record<string, TranslationKeys> = {
+const REASON_LABELS: Readonly<Record<string, TranslationKeys>> = {
   memory_read: 'com_mindstone_weights_reason_memory_read',
   decision_used_and_depended: 'com_mindstone_weights_reason_decision',
 };
 
+/** A count as the page shows one: a whole number, 0 or more. Anything else is treated as absent. */
 const isCount = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+
+/** A similarity or score: a finite number, 0 or more. */
+const isMeasure = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
-/** A stored time in the admin's own locale; anything that isn't a time is shown as it came. */
-function shownTime(value: string): string {
+/** A label for a key, from the table's own entries only (never through the prototype: `__proto__`, `toString`). */
+function ownLabel(
+  table: Readonly<Record<string, TranslationKeys>>,
+  key: string,
+): TranslationKeys | undefined {
+  return Object.hasOwn(table, key) ? table[key] : undefined;
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
+/**
+ * A change as the page uses it, or undefined: a plain object whose `at` and `source` are strings, whose `reason` (when
+ * there is one) is a string, and whose `changes` is a plain object of plain objects. Anything else (an older or newer
+ * gateway's shape, or a corrupt log line) is dropped, so it can never break the row.
+ */
+function validChange(value: unknown): WeightChange | undefined {
+  if (!isPlainObject(value)) return undefined;
+  if (typeof value.at !== 'string' || typeof value.source !== 'string') return undefined;
+  if (value.reason !== undefined && typeof value.reason !== 'string') return undefined;
+  if (!isPlainObject(value.changes)) return undefined;
+  const changes: NonNullable<WeightChange['changes']> = {};
+  for (const [field, change] of Object.entries(value.changes)) {
+    if (isPlainObject(change))
+      changes[field] = change as { delta?: number; total?: number; value?: unknown };
+  }
+  return {
+    at: value.at,
+    source: value.source,
+    changes,
+    ...(typeof value.reason === 'string' ? { reason: value.reason } : {}),
+  };
+}
+
+function validChanges(value: unknown): WeightChange[] {
+  return Array.isArray(value)
+    ? value.map(validChange).filter((change): change is WeightChange => change !== undefined)
+    : [];
+}
+
+/** A stored time in the admin's own locale; undefined for anything that isn't a time (then no time is shown). */
+function shownTime(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
   const time = new Date(value);
-  return Number.isNaN(time.getTime()) ? visibleText(value) : time.toLocaleString();
+  return Number.isNaN(time.getTime()) ? undefined : time.toLocaleString();
+}
+
+/** How long ago a time was, in the admin's own locale ("2 hours ago"); undefined for anything that isn't a time. */
+export function relativeTime(value: string, now: number = Date.now()): string | undefined {
+  const at = new Date(value).getTime();
+  if (Number.isNaN(at)) return undefined;
+  const seconds = Math.round((at - now) / 1000);
+  const format = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  const units: Array<[Intl.RelativeTimeFormatUnit, number]> = [
+    ['day', 86_400],
+    ['hour', 3_600],
+    ['minute', 60],
+  ];
+  for (const [unit, size] of units) {
+    if (Math.abs(seconds) >= size) return format.format(Math.round(seconds / size), unit);
+  }
+  return format.format(seconds, 'second');
+}
+
+/** The last-recall line, when the gateway sent a whole one: "Last recalled: <how long ago>, rank N, similarity S". */
+function lastRecalledText(
+  last: MemoryWeightFields['lastRecalled'],
+  localize: ReturnType<typeof useLocalize>,
+): string | undefined {
+  if (!last || typeof last !== 'object' || typeof last.at !== 'string') return undefined;
+  const when = relativeTime(last.at);
+  const rank = last.rank;
+  const similarity = last.similarity;
+  if (when === undefined || !isCount(rank) || rank < 1 || !isMeasure(similarity)) return undefined;
+  return localize('com_mindstone_weights_last_recalled', {
+    0: when,
+    1: String(Math.round(rank)),
+    2: similarity.toFixed(2),
+  });
 }
 
 /** The fields worth a line, in a fixed order; absent or malformed ones are left out. */
@@ -66,23 +149,23 @@ function weightLines(
   localize: ReturnType<typeof useLocalize>,
 ): Array<{ key: string; text: string }> {
   const lines: Array<{ key: string; text: string }> = [];
-  if (isCount(weights.hits)) {
-    lines.push({
-      key: 'hits',
-      text: localize('com_mindstone_weights_hits', { 0: String(weights.hits) }),
-    });
-  }
-  if (isCount(weights.prevented)) {
-    lines.push({
-      key: 'prevented',
-      text: localize('com_mindstone_weights_prevented', { 0: String(weights.prevented) }),
-    });
-  }
-  if (typeof weights.last_applied === 'string' && weights.last_applied.trim()) {
-    lines.push({
-      key: 'last',
-      text: localize('com_mindstone_weights_last_used', { 0: shownTime(weights.last_applied) }),
-    });
+  // The two counts always show once the gateway reports weights: the gateway writes them only on a use, so an
+  // absent (or malformed) count is 0 times so far, and "0" says that more plainly than leaving the line out.
+  lines.push({
+    key: 'hits',
+    text: localize('com_mindstone_weights_hits', {
+      0: String(isCount(weights.hits) ? weights.hits : 0),
+    }),
+  });
+  lines.push({
+    key: 'prevented',
+    text: localize('com_mindstone_weights_prevented', {
+      0: String(isCount(weights.prevented) ? weights.prevented : 0),
+    }),
+  });
+  const lastUsed = shownTime(weights.last_applied);
+  if (lastUsed !== undefined) {
+    lines.push({ key: 'last', text: localize('com_mindstone_weights_last_used', { 0: lastUsed }) });
   }
   if (weights.critical === true) {
     lines.push({ key: 'critical', text: localize('com_mindstone_weights_critical') });
@@ -104,12 +187,14 @@ function changeText(change: WeightChange, localize: ReturnType<typeof useLocaliz
   const parts: string[] = [];
   const fields = change.changes ?? {};
   const signed = (delta: number) => (delta > 0 ? `+${delta}` : String(delta));
+  const isDelta = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value !== 0;
   const hits = fields.hits;
-  if (hits && typeof hits.delta === 'number' && Number.isFinite(hits.delta)) {
+  if (hits && isDelta(hits.delta)) {
     parts.push(localize('com_mindstone_weights_change_hits', { 0: signed(hits.delta) }));
   }
   const prevented = fields.prevented;
-  if (prevented && typeof prevented.delta === 'number' && Number.isFinite(prevented.delta)) {
+  if (prevented && isDelta(prevented.delta)) {
     parts.push(localize('com_mindstone_weights_change_prevented', { 0: signed(prevented.delta) }));
   }
   if (fields.critical && typeof fields.critical.value === 'boolean') {
@@ -131,12 +216,13 @@ function changeText(change: WeightChange, localize: ReturnType<typeof useLocaliz
     );
   }
   if (fields.half_life_days) {
+    // A number of days set it; null set it back to the default; anything else is left out.
     const value = fields.half_life_days.value;
-    parts.push(
-      isCount(value)
-        ? localize('com_mindstone_weights_change_half_life', { 0: String(value) })
-        : localize('com_mindstone_weights_change_half_life_cleared'),
-    );
+    if (isCount(value) && value > 0) {
+      parts.push(localize('com_mindstone_weights_change_half_life', { 0: String(value) }));
+    } else if (value === null) {
+      parts.push(localize('com_mindstone_weights_change_half_life_cleared'));
+    }
   }
   if (parts.length === 0 && fields.last_applied) {
     parts.push(localize('com_mindstone_weights_change_last_used'));
@@ -144,7 +230,15 @@ function changeText(change: WeightChange, localize: ReturnType<typeof useLocaliz
   return parts.join(', ');
 }
 
-function ChangeList({ changes, testId }: { changes: WeightChange[]; testId: string }) {
+function ChangeList({
+  changes,
+  testId,
+  id,
+}: {
+  changes: WeightChange[];
+  testId: string;
+  id?: string;
+}) {
   const localize = useLocalize();
   const rows = changes
     .map((change) => ({ change, what: changeText(change, localize) }))
@@ -153,20 +247,23 @@ function ChangeList({ changes, testId }: { changes: WeightChange[]; testId: stri
     return null;
   }
   return (
-    <ul className="mt-1 flex flex-col gap-0.5 text-xs text-text-secondary" data-testid={testId}>
+    <ul
+      id={id}
+      className="mt-1 flex flex-col gap-0.5 text-xs text-text-secondary"
+      data-testid={testId}
+    >
       {rows.map(({ change, what }, index) => {
-        const source = change.source ? SOURCE_LABELS[change.source] : undefined;
-        const reason = change.reason ? REASON_LABELS[change.reason] : undefined;
+        const when = shownTime(change.at);
+        // A source this page doesn't know is shown under a neutral label; a reason it doesn't know is left out.
+        const source =
+          ownLabel(SOURCE_LABELS, change.source ?? '') ?? 'com_mindstone_weights_source_other';
+        const reason = change.reason ? ownLabel(REASON_LABELS, change.reason) : undefined;
         return (
           <li key={`${change.at ?? ''}-${index}`} data-testid="ms-weights-change">
-            {change.at && <span>{shownTime(change.at)}: </span>}
-            {change.source && (
-              <span>{source ? localize(source) : visibleText(change.source)}: </span>
-            )}
+            {when !== undefined && <span>{when}: </span>}
+            <span>{localize(source)}: </span>
             <span>{what}</span>
-            {change.reason && (
-              <span> ({reason ? localize(reason) : visibleText(change.reason)})</span>
-            )}
+            {reason && <span> ({localize(reason)})</span>}
           </li>
         );
       })}
@@ -177,53 +274,69 @@ function ChangeList({ changes, testId }: { changes: WeightChange[]; testId: stri
 /** At most this many of the list's changes are shown before "Show history". */
 const SHOWN_CHANGES = 3;
 
-export default function MemoryWeights({
-  memoryId,
-  weights,
-  recentWeightChanges,
-}: {
-  memoryId?: unknown;
-  weights?: unknown;
-  recentWeightChanges?: unknown;
-}) {
+type MemoryWeightsProps = { memoryId?: unknown; weights?: unknown; recentWeightChanges?: unknown };
+
+/**
+ * Keeps a row's weights from ever taking the Memory page down: if rendering them throws (a shape no check above
+ * foresaw), the row shows the memory without them, quietly (no alert: nothing here asks the owner anything).
+ */
+class WeightsErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error) {
+    console.error("[mindstone] a memory's weights could not be shown:", error);
+  }
+
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+export default function MemoryWeights(props: MemoryWeightsProps) {
+  return (
+    <WeightsErrorBoundary>
+      <MemoryWeightsView {...props} />
+    </WeightsErrorBoundary>
+  );
+}
+
+function MemoryWeightsView({ memoryId, weights, recentWeightChanges }: MemoryWeightsProps) {
   const localize = useLocalize();
+  const historyId = useId();
   const [history, setHistory] = useState<WeightChange[] | null>(null);
+  const [expanded, setExpanded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [historyError, setHistoryError] = useState(false);
 
   // An older gateway: no weights on the item, so nothing at all is shown.
-  if (!weights || typeof weights !== 'object' || Array.isArray(weights)) {
+  if (!isPlainObject(weights)) {
     return null;
   }
   const fields = weights as MemoryWeightFields;
   const lines = weightLines(fields, localize);
-  const listed = Array.isArray(recentWeightChanges)
-    ? (recentWeightChanges as WeightChange[]).filter(
-        (change) => change && typeof change === 'object',
-      )
-    : [];
+  const listed = validChanges(recentWeightChanges);
   const id = typeof memoryId === 'string' && memoryId ? memoryId : undefined;
-  // A memory nothing has used yet has none of the three (the gateway writes them only on a use).
-  const everUsed =
-    isCount(fields.hits) ||
-    isCount(fields.prevented) ||
-    (typeof fields.last_applied === 'string' && fields.last_applied.trim() !== '');
+  const lastRecalled = lastRecalledText(fields.lastRecalled, localize);
 
-  const showHistory = async () => {
+  /** Show history reads the latest changes again; Hide history goes back to the row's own few. */
+  const toggleHistory = async () => {
     if (!id) return;
+    if (expanded) {
+      setExpanded(false);
+      return;
+    }
+    setExpanded(true);
     setLoading(true);
     setHistoryError(false);
     try {
       const answer = await request.get<{ recentWeightChanges?: unknown }>(
         `${BASE}/memory/weights?id=${encodeURIComponent(id)}`,
       );
-      setHistory(
-        Array.isArray(answer?.recentWeightChanges)
-          ? (answer.recentWeightChanges as WeightChange[]).filter(
-              (change) => change && typeof change === 'object',
-            )
-          : [],
-      );
+      setHistory(validChanges(answer?.recentWeightChanges));
     } catch {
       setHistoryError(true);
     } finally {
@@ -233,46 +346,53 @@ export default function MemoryWeights({
 
   return (
     <div className="flex flex-col gap-0.5" data-testid="ms-weights">
-      {!everUsed ? (
-        <p className="text-xs text-text-secondary" data-testid="ms-weights-unused">
-          {localize('com_mindstone_weights_not_used')}
-          {lines.length > 0 && ` ${lines.map((line) => line.text).join(' · ')}`}
-        </p>
-      ) : (
-        <p
-          className="flex flex-wrap gap-x-3 text-xs text-text-secondary"
-          data-testid="ms-weights-fields"
-        >
-          {lines.map((line) => (
-            <span key={line.key} data-testid={`ms-weights-${line.key}`}>
-              {line.text}
-            </span>
-          ))}
+      <p
+        className="flex flex-wrap gap-x-3 text-xs text-text-secondary"
+        data-testid="ms-weights-fields"
+      >
+        {lines.map((line) => (
+          <span key={line.key} data-testid={`ms-weights-${line.key}`}>
+            {line.text}
+          </span>
+        ))}
+      </p>
+      {lastRecalled && (
+        <p className="text-xs text-text-secondary" data-testid="ms-weights-last-recalled">
+          {lastRecalled}
         </p>
       )}
-      {history === null && listed.length > 0 && (
+      {!(expanded && history !== null) && listed.length > 0 && (
         <ChangeList changes={listed.slice(0, SHOWN_CHANGES)} testId="ms-weights-recent" />
       )}
-      {history !== null &&
+      {expanded &&
+        history !== null &&
         (history.length > 0 ? (
-          <ChangeList changes={history} testId="ms-weights-history" />
+          <ChangeList changes={history} testId="ms-weights-history" id={historyId} />
         ) : (
-          <p className="text-xs text-text-secondary" data-testid="ms-weights-history-empty">
+          <p
+            id={historyId}
+            className="text-xs text-text-secondary"
+            data-testid="ms-weights-history-empty"
+          >
             {localize('com_mindstone_weights_history_empty')}
           </p>
         ))}
-      {id && history === null && (
+      {id && (
         <button
           type="button"
           className={`${link} self-start`}
           disabled={loading}
-          onClick={() => void showHistory()}
+          aria-expanded={expanded}
+          aria-controls={historyId}
+          onClick={() => void toggleHistory()}
           data-testid="ms-weights-show-history"
         >
-          {localize('com_mindstone_weights_show_history')}
+          {localize(
+            expanded ? 'com_mindstone_weights_hide_history' : 'com_mindstone_weights_show_history',
+          )}
         </button>
       )}
-      {historyError && (
+      {expanded && historyError && (
         <p className="text-xs text-text-secondary" data-testid="ms-weights-history-unavailable">
           {localize('com_mindstone_weights_history_unavailable')}
         </p>
