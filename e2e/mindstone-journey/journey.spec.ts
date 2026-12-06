@@ -2105,14 +2105,16 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
       expect(viaApi.status, `GET the plan (${JSON.stringify(viaApi.json).slice(0, 200)})`).toBe(200);
       expect(viaApi.json.items?.length, 'the card and the route agree on the steps').toBe(shownCount);
       note(testInfo, `plan: ${viaApi.json.items?.map((i) => `${i.status}: ${i.text}`).join(' | ')}`);
-      // A conversation that isn't there gets the same 404 as one with no plan.
-      const missing = await consoleApi(page, 'GET', `/api/mindstone-plan/conversations/no-such-${Date.now()}`);
-      expect(missing.status, 'a conversation that does not exist').toBe(404);
+      // A conversation that isn't there reads the same as one with no plan: an empty plan (#134).
+      const missing = await consoleApi<{ ok?: boolean; items?: unknown[] }>(page, 'GET', `/api/mindstone-plan/conversations/no-such-${Date.now()}`);
+      expect(missing.status, 'a conversation that does not exist').toBe(200);
+      expect(missing.json.items, 'a conversation that does not exist has an empty plan').toEqual([]);
       // Clear plan removes it from the chat and from the gateway.
       await page.getByTestId('ms-plan-clear').click();
       await expect(planCard, 'Clear plan removes the card').toBeHidden({ timeout: 15_000 });
-      const after = await consoleApi(page, 'GET', `/api/mindstone-plan/conversations/${encodeURIComponent(conversationId!)}`);
-      expect(after.status, 'the cleared plan is gone from the gateway').toBe(404);
+      const after = await consoleApi<{ ok?: boolean; items?: unknown[] }>(page, 'GET', `/api/mindstone-plan/conversations/${encodeURIComponent(conversationId!)}`);
+      expect(after.status, 'the cleared plan is gone from the gateway').toBe(200);
+      expect(after.json.items, 'the cleared plan is gone from the gateway').toEqual([]);
     });
 
     await test.step('enterprise sign-in placeholders: listed, marked not available, disabled, and refused by the gateway', async () => {

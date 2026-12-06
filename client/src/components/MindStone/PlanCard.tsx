@@ -4,7 +4,10 @@
  * reply finishes), never polled. Collapsible; "Clear plan" removes it.
  *
  * It reads /api/mindstone-plan/conversations/<id>, which reaches only the signed-in user's own
- * conversation. A 404 (no plan, or the tool is off) shows nothing; so does any other failure.
+ * conversation. An empty plan shows nothing; so does any failure.
+ *
+ * On opening a conversation it waits for the conversation's messages to load first (#131): read at the
+ * same time, it took a connection the messages needed and held back the page's largest paint.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Constants, request } from 'librechat-data-provider';
@@ -32,9 +35,12 @@ export function planConversationId(id: string | undefined | null): string | unde
 export default function PlanCard({
   conversationId,
   isSubmitting,
+  messagesLoaded = true,
 }: {
   conversationId: string | undefined | null;
   isSubmitting: boolean;
+  /** False while the conversation's messages are still loading: the plan is read after them. */
+  messagesLoaded?: boolean;
 }) {
   const localize = useLocalize();
   const id = planConversationId(conversationId);
@@ -75,22 +81,22 @@ export default function PlanCard({
             : null,
         );
       } catch {
-        // No plan (404), the tool off, or the gateway unreachable: nothing to show.
+        // The gateway unreachable, or a 404 from an older Console server: nothing to show.
         if (!signal.cancelled) setPlan(null);
       }
     },
     [id],
   );
 
-  // On opening a conversation, and again when a reply finishes.
+  // On opening a conversation (once its messages have loaded), and again when a reply finishes.
   useEffect(() => {
-    if (isSubmitting) return;
+    if (isSubmitting || !messagesLoaded) return;
     const signal = { cancelled: false };
     void load(signal);
     return () => {
       signal.cancelled = true;
     };
-  }, [id, isSubmitting, load]);
+  }, [id, isSubmitting, messagesLoaded, load]);
 
   /** Clears the plan on screen: its own conversation's, whichever is open when the answer comes. */
   const clear = async (target: string) => {

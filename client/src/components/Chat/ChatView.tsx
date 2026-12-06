@@ -211,6 +211,7 @@ function ChatView({ index = 0, project }: { index?: number; project?: TChatProje
                             key={conversationId ?? 'none'}
                             conversationId={conversationId}
                             isSubmitting={isSubmitting}
+                            messagesLoaded={!isLoading}
                           />
                         )}
                         {isSubagentThreadReadOnly ? (
