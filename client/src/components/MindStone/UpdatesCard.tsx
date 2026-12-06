@@ -40,11 +40,12 @@ export type UpdatesView = {
    */
   installer?: 'sh' | 'ps1';
   /**
-   * True when the install was built from local checkouts (MindStone-Agent #375): the installer ignores a ref then, so
-   * the card says to pull the new release into the checkout and run the installer again, with no release command and
-   * no Update button (the host updater doesn't update such an install).
+   * Which half of the install was built from a local checkout (MindStone-Agent #375): `both` (as in one repository
+   * with the Console in console/), `msa` (the Console cloned at its ref) or `console` (MindStone-Agent from GitHub).
+   * A half from a checkout ignores its ref and a half from GitHub doesn't, so each case gets its own command, and no
+   * Update button: the host updater doesn't update such an install.
    */
-  localSource?: boolean;
+  localSource?: 'both' | 'msa' | 'console';
   /** The host updater (#322 part C), as the gateway reads its read-only status. */
   updater?: {
     installed?: boolean;
@@ -169,14 +170,38 @@ export function updateCommand(
 }
 
 /**
- * How a local-checkout install runs its installer again (MindStone-Agent #375), from the checkout: with no flags it
- * builds from the checkouts saved in `.env`. Null when the installer is unknown.
+ * The update command for an install built partly or wholly from local checkouts (MindStone-Agent #375), after the
+ * checkouts are pulled. The installer reuses the checkouts saved in `.env`, and for a half from GitHub the ref saved
+ * there unless one is given:
+ * - `both`: run the installer again from the MindStone-Agent checkout, with no ref;
+ * - `msa`: the same, with the Console's release as its ref (the Console is cloned at it);
+ * - `console`: MindStone-Agent from GitHub at the release, the installer fetched at its tag, with no Console ref.
+ * Null when the installer is unknown.
  */
-export function localUpdateCommand(installer: UpdatesView['installer']): string | null {
-  if (installer === 'ps1') return 'powershell -ExecutionPolicy Bypass -File .\\install-stack.ps1';
-  if (installer === 'sh') return './install-stack.sh';
-  return null;
+export function localUpdateCommand(
+  latest: NonNullable<UpdatesView['latest']>,
+  installer: UpdatesView['installer'],
+  localSource: NonNullable<UpdatesView['localSource']>,
+  repo?: string,
+): string | null {
+  if (installer !== 'sh' && installer !== 'ps1') return null;
+  if (localSource === 'console') {
+    return updateCommand({ ...latest, consoleVersion: null }, installer, repo);
+  }
+  const ps1 = installer === 'ps1';
+  const run = ps1 ? 'powershell -ExecutionPolicy Bypass -File .\\install-stack.ps1' : './install-stack.sh';
+  if (localSource === 'msa' && latest.consoleVersion) {
+    return `${run} ${ps1 ? '-ConsoleRef' : '--console-ref'} v${latest.consoleVersion}`;
+  }
+  return run;
 }
+
+const LOCAL_SOURCES = ['both', 'msa', 'console'] as const;
+const LOCAL_TEXT = {
+  both: 'com_mindstone_updates_local_both',
+  msa: 'com_mindstone_updates_local_msa',
+  console: 'com_mindstone_updates_local_console',
+} as const;
 
 export default function UpdatesCard({ className }: { className: string }) {
   const localize = useLocalize();
@@ -333,9 +358,13 @@ export default function UpdatesCard({ className }: { className: string }) {
   const latest = view?.latest ?? null;
   // The installer's own command; none when the gateway can't tell which installer made the install (#357).
   const command = latest ? updateCommand(latest, view?.installer, view?.check?.repo) : null;
-  /** Built from local checkouts (#375): neither the release command nor the host updater updates it. */
-  const local = view?.localSource === true;
-  const localCommand = local ? localUpdateCommand(view?.installer) : null;
+  /** Built partly or wholly from local checkouts (#375): its own command, and the host updater doesn't update it. */
+  const localSource = LOCAL_SOURCES.find((kind) => kind === view?.localSource);
+  const local = localSource !== undefined;
+  const localCommand =
+    latest && localSource
+      ? localUpdateCommand(latest, view?.installer, localSource, view?.check?.repo)
+      : null;
 
   return (
     <section className={className} aria-labelledby="ms-updates" data-testid="ms-updates">
@@ -427,10 +456,15 @@ export default function UpdatesCard({ className }: { className: string }) {
                 <>
                   <p className="mt-2 text-text-secondary" data-testid="ms-updates-local">
                     {localize(
-                      localCommand
-                        ? 'com_mindstone_updates_local'
+                      localCommand && localSource
+                        ? LOCAL_TEXT[localSource]
                         : 'com_mindstone_updates_local_no_command',
-                      { 0: latest.tag },
+                      {
+                        0: latest.tag,
+                        1: latest.consoleVersion
+                          ? `v${latest.consoleVersion}`
+                          : localize('com_mindstone_updates_local_console_release'),
+                      },
                     )}
                   </p>
                   {localCommand && (
