@@ -33,6 +33,19 @@ export type UpdatesView = {
   } | null;
   updateAvailable?: boolean;
   error?: string | null;
+  /**
+   * The installer that made this install (MindStone-Agent #357): `sh` (install-stack.sh, macOS and Linux) or `ps1`
+   * (install-stack.ps1, Windows). Absent when the gateway can't tell (a stack started another way, or one installed
+   * before the installers recorded it).
+   */
+  installer?: 'sh' | 'ps1';
+  /**
+   * Which half of the install was built from a local checkout (MindStone-Agent #375): `both` (as in one repository
+   * with the Console in console/), `msa` (the Console cloned at its ref) or `console` (MindStone-Agent from GitHub).
+   * A half from a checkout ignores its ref and a half from GitHub doesn't, so each case gets its own command, and no
+   * Update button: the host updater doesn't update such an install.
+   */
+  localSource?: 'both' | 'msa' | 'console';
   /** The host updater (#322 part C), as the gateway reads its read-only status. */
   updater?: {
     installed?: boolean;
@@ -129,11 +142,68 @@ export function runText(
   }
 }
 
-/** The install command for a release pair; the tags are semver (the gateway only keeps those). */
-export function updateCommand(latest: NonNullable<UpdatesView['latest']>): string {
-  const consoleRef = latest.consoleVersion ? ` --console-ref v${latest.consoleVersion}` : '';
-  return `install-stack.sh --ref ${latest.tag}${consoleRef}`;
+const DEFAULT_REPO = 'MindStone-Agent/MindStone-Agent';
+
+/**
+ * The update command for a release pair, as the installer that made the install is run (it isn't kept in the install
+ * folder, so the command fetches it at the release's own tag): `curl … | bash -s -- --ref …` for install-stack.sh,
+ * `& ([scriptblock]::Create((irm …))) -Ref …` for install-stack.ps1 (MindStone-Agent #357). The tags are semver (the
+ * gateway only keeps those); the repo is the one the gateway checks for releases, when it is an owner/name. Null when
+ * the gateway can't tell which installer made the install: the card points at the README instead.
+ */
+export function updateCommand(
+  latest: NonNullable<UpdatesView['latest']>,
+  installer: UpdatesView['installer'],
+  repo?: string,
+): string | null {
+  const from = repo && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo) ? repo : DEFAULT_REPO;
+  const raw = `https://raw.githubusercontent.com/${from}/${latest.tag}`;
+  if (installer === 'ps1') {
+    const consoleRef = latest.consoleVersion ? ` -ConsoleRef v${latest.consoleVersion}` : '';
+    return `& ([scriptblock]::Create((irm ${raw}/install-stack.ps1))) -Ref ${latest.tag}${consoleRef}`;
+  }
+  if (installer === 'sh') {
+    const consoleRef = latest.consoleVersion ? ` --console-ref v${latest.consoleVersion}` : '';
+    return `curl -fsSL ${raw}/install-stack.sh | bash -s -- --ref ${latest.tag}${consoleRef}`;
+  }
+  return null;
 }
+
+/**
+ * The update command for an install built partly or wholly from local checkouts (MindStone-Agent #375), after the
+ * checkouts are pulled. The installer reuses the checkouts saved in `.env`, and for a half from GitHub the ref saved
+ * there unless one is given:
+ * - `both`: run the installer again from the MindStone-Agent checkout, with no ref;
+ * - `msa`: the same, with the Console's release as its ref (the Console is cloned at it);
+ * - `console`: MindStone-Agent from GitHub at the release, the installer fetched at its tag, with no Console ref.
+ * Null when the installer is unknown.
+ */
+export function localUpdateCommand(
+  latest: NonNullable<UpdatesView['latest']>,
+  installer: UpdatesView['installer'],
+  localSource: NonNullable<UpdatesView['localSource']>,
+  repo?: string,
+): string | null {
+  if (installer !== 'sh' && installer !== 'ps1') return null;
+  if (localSource === 'console') {
+    return updateCommand({ ...latest, consoleVersion: null }, installer, repo);
+  }
+  const ps1 = installer === 'ps1';
+  const run = ps1
+    ? 'powershell -ExecutionPolicy Bypass -File .\\install-stack.ps1'
+    : './install-stack.sh';
+  if (localSource === 'msa' && latest.consoleVersion) {
+    return `${run} ${ps1 ? '-ConsoleRef' : '--console-ref'} v${latest.consoleVersion}`;
+  }
+  return run;
+}
+
+const LOCAL_SOURCES = ['both', 'msa', 'console'] as const;
+const LOCAL_TEXT = {
+  both: 'com_mindstone_updates_local_both',
+  msa: 'com_mindstone_updates_local_msa',
+  console: 'com_mindstone_updates_local_console',
+} as const;
 
 export default function UpdatesCard({ className }: { className: string }) {
   const localize = useLocalize();
@@ -288,6 +358,15 @@ export default function UpdatesCard({ className }: { className: string }) {
 
   const checksOff = view?.check?.check === false;
   const latest = view?.latest ?? null;
+  // The installer's own command; none when the gateway can't tell which installer made the install (#357).
+  const command = latest ? updateCommand(latest, view?.installer, view?.check?.repo) : null;
+  /** Built partly or wholly from local checkouts (#375): its own command, and the host updater doesn't update it. */
+  const localSource = LOCAL_SOURCES.find((kind) => kind === view?.localSource);
+  const local = localSource !== undefined;
+  const localCommand =
+    latest && localSource
+      ? localUpdateCommand(latest, view?.installer, localSource, view?.check?.repo)
+      : null;
 
   return (
     <section className={className} aria-labelledby="ms-updates" data-testid="ms-updates">
@@ -338,7 +417,7 @@ export default function UpdatesCard({ className }: { className: string }) {
                   {localize('com_mindstone_updates_tested_with', { 0: latest.consoleVersion })}
                 </p>
               )}
-              {updater?.installed && !underWay && !confirming && (
+              {updater?.installed && !local && !underWay && !confirming && (
                 <button
                   type="button"
                   data-testid="ms-updates-update"
@@ -351,7 +430,7 @@ export default function UpdatesCard({ className }: { className: string }) {
                   {localize('com_mindstone_updates_update', { 0: latest.version })}
                 </button>
               )}
-              {updater?.installed && !underWay && confirming && (
+              {updater?.installed && !local && !underWay && confirming && (
                 <div data-testid="ms-updates-confirm" className="mt-2 flex flex-col gap-2">
                   <p>{localize('com_mindstone_updates_confirm', { 0: latest.version })}</p>
                   <div className="flex flex-wrap gap-2">
@@ -375,7 +454,41 @@ export default function UpdatesCard({ className }: { className: string }) {
                   </div>
                 </div>
               )}
-              {!updater?.installed && (
+              {local && (
+                <>
+                  <p className="mt-2 text-text-secondary" data-testid="ms-updates-local">
+                    {localize(
+                      localCommand && localSource
+                        ? LOCAL_TEXT[localSource]
+                        : 'com_mindstone_updates_local_no_command',
+                      {
+                        0: latest.tag,
+                        1: latest.consoleVersion
+                          ? `v${latest.consoleVersion}`
+                          : localize('com_mindstone_updates_local_console_release'),
+                      },
+                    )}
+                  </p>
+                  {localCommand && (
+                    <>
+                      <code
+                        data-testid="ms-updates-command"
+                        className="mt-1 block break-all rounded bg-surface-secondary px-2 py-1 font-mono text-xs"
+                      >
+                        {localCommand}
+                      </code>
+                      <p className="mt-1 text-xs text-text-secondary" data-testid="ms-updates-dir">
+                        {localize(
+                          view.installer === 'ps1'
+                            ? 'com_mindstone_updates_dir_windows'
+                            : 'com_mindstone_updates_dir',
+                        )}
+                      </p>
+                    </>
+                  )}
+                </>
+              )}
+              {!local && !updater?.installed && command && (
                 <>
                   <p className="mt-2 text-text-secondary">
                     {localize('com_mindstone_updates_how')}
@@ -384,12 +497,28 @@ export default function UpdatesCard({ className }: { className: string }) {
                     data-testid="ms-updates-command"
                     className="mt-1 block break-all rounded bg-surface-secondary px-2 py-1 font-mono text-xs"
                   >
-                    {updateCommand(latest)}
+                    {command}
                   </code>
-                  <p className="mt-2 text-text-secondary">
-                    {localize('com_mindstone_updates_no_updater')}
+                  <p className="mt-1 text-xs text-text-secondary" data-testid="ms-updates-dir">
+                    {localize(
+                      view.installer === 'ps1'
+                        ? 'com_mindstone_updates_dir_windows'
+                        : 'com_mindstone_updates_dir',
+                    )}
+                  </p>
+                  <p className="mt-2 text-text-secondary" data-testid="ms-updates-no-updater">
+                    {localize(
+                      view.installer === 'ps1'
+                        ? 'com_mindstone_updates_no_updater_windows'
+                        : 'com_mindstone_updates_no_updater',
+                    )}
                   </p>
                 </>
+              )}
+              {!local && !updater?.installed && !command && (
+                <p className="mt-2 text-text-secondary" data-testid="ms-updates-readme">
+                  {localize('com_mindstone_updates_readme', { 0: latest.tag })}
+                </p>
               )}
             </div>
           )}

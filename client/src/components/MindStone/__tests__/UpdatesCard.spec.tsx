@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import UpdatesCard, { isRunFor, POLL_MS, updateCommand } from '../UpdatesCard';
+import UpdatesCard, { isRunFor, localUpdateCommand, POLL_MS, updateCommand } from '../UpdatesCard';
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
@@ -32,6 +32,7 @@ const newer = {
   },
   updateAvailable: true,
   error: null,
+  installer: 'sh',
 };
 
 describe('UpdatesCard (MindStone-Agent #322)', () => {
@@ -50,7 +51,7 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
       'com_mindstone_updates_current:0.2.0-beta|0.1.0-beta',
     );
     expect(screen.getByTestId('ms-updates-command')).toHaveTextContent(
-      'install-stack.sh --ref v0.3.0-beta --console-ref v0.2.0-beta',
+      'curl -fsSL https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.sh | bash -s -- --ref v0.3.0-beta --console-ref v0.2.0-beta',
     );
     // The release notes are untrusted: shown as text, never as markup.
     expect(
@@ -153,9 +154,146 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
   });
 
   it('leaves the Console ref out when the notes name none', () => {
-    expect(updateCommand({ ...newer.latest, consoleVersion: null })).toBe(
-      'install-stack.sh --ref v0.3.0-beta',
+    expect(updateCommand({ ...newer.latest, consoleVersion: null }, 'sh')).toBe(
+      'curl -fsSL https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.sh | bash -s -- --ref v0.3.0-beta',
     );
+    expect(updateCommand({ ...newer.latest, consoleVersion: null }, 'ps1')).toBe(
+      '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.ps1))) -Ref v0.3.0-beta',
+    );
+  });
+
+  it('a Windows install (MindStone-Agent #357) is shown the PowerShell command, and that the updater is not there yet', async () => {
+    mockGet.mockResolvedValue({ ...newer, installer: 'ps1' });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-command')).toHaveTextContent(
+      '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.ps1))) -Ref v0.3.0-beta -ConsoleRef v0.2.0-beta',
+    );
+    expect(screen.getByTestId('ms-updates-command')).not.toHaveTextContent('install-stack.sh');
+    expect(screen.getByTestId('ms-updates-no-updater')).toHaveTextContent(
+      'com_mindstone_updates_no_updater_windows',
+    );
+    expect(screen.queryByText('com_mindstone_updates_no_updater')).not.toBeInTheDocument();
+    // The install folder: -Dir on Windows, so a non-default install isn't installed again in the default folder.
+    expect(screen.getByTestId('ms-updates-dir')).toHaveTextContent(
+      'com_mindstone_updates_dir_windows',
+    );
+  });
+
+  it('the command fetches the installer from the repo the gateway checks, and only an owner/name repo', () => {
+    expect(updateCommand(newer.latest, 'sh', 'acme/fork-agent')).toContain(
+      'https://raw.githubusercontent.com/acme/fork-agent/v0.3.0-beta/install-stack.sh',
+    );
+    expect(updateCommand(newer.latest, 'ps1', 'acme/fork; rm -rf /')).toContain(
+      'https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.ps1',
+    );
+  });
+
+  it('when the gateway cannot tell the installer, no command: a pointer to the README with the release', async () => {
+    const { installer: _installer, ...unknown } = newer;
+    mockGet.mockResolvedValue(unknown);
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-readme')).toHaveTextContent(
+      'com_mindstone_updates_readme:v0.3.0-beta',
+    );
+    expect(screen.queryByTestId('ms-updates-command')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-no-updater')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-dir')).not.toBeInTheDocument();
+  });
+});
+
+describe('UpdatesCard: an install built from local checkouts (MindStone-Agent #375)', () => {
+  beforeEach(() => {
+    mockGet.mockReset();
+  });
+
+  it('both halves local (one repository, or two checkouts): pull, then run the installer again with no ref', async () => {
+    mockGet.mockResolvedValue({ ...newer, localSource: 'both' });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-local')).toHaveTextContent(
+      'com_mindstone_updates_local_both:v0.3.0-beta|v0.2.0-beta',
+    );
+    expect(screen.getByTestId('ms-updates-command')).toHaveTextContent(/^\.\/install-stack\.sh$/);
+    expect(screen.getByTestId('ms-updates-dir')).toHaveTextContent(/^com_mindstone_updates_dir$/);
+    expect(screen.queryByTestId('ms-updates-no-updater')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-readme')).not.toBeInTheDocument();
+  });
+
+  it('install-stack.ps1, both local: the PowerShell command from the checkout, with no -Ref', async () => {
+    mockGet.mockResolvedValue({ ...newer, installer: 'ps1', localSource: 'both' });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-command')).toHaveTextContent(
+      /^powershell -ExecutionPolicy Bypass -File \.\\install-stack\.ps1$/,
+    );
+    expect(screen.getByTestId('ms-updates-dir')).toHaveTextContent(
+      'com_mindstone_updates_dir_windows',
+    );
+  });
+
+  it('only MindStone-Agent local: the re-run takes the Console release as its ref, since the Console is cloned at it', async () => {
+    mockGet.mockResolvedValue({ ...newer, localSource: 'msa' });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-local')).toHaveTextContent(
+      'com_mindstone_updates_local_msa:v0.3.0-beta|v0.2.0-beta',
+    );
+    expect(screen.getByTestId('ms-updates-command')).toHaveTextContent(
+      /^\.\/install-stack\.sh --console-ref v0\.2\.0-beta$/,
+    );
+    expect(localUpdateCommand(newer.latest, 'ps1', 'msa')).toBe(
+      'powershell -ExecutionPolicy Bypass -File .\\install-stack.ps1 -ConsoleRef v0.2.0-beta',
+    );
+    expect(localUpdateCommand({ ...newer.latest, consoleVersion: null }, 'sh', 'msa')).toBe(
+      './install-stack.sh',
+    );
+  });
+
+  it('only the Console local: MindStone-Agent from GitHub at the release, with no Console ref', async () => {
+    mockGet.mockResolvedValue({ ...newer, localSource: 'console' });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-local')).toHaveTextContent(
+      'com_mindstone_updates_local_console:v0.3.0-beta|v0.2.0-beta',
+    );
+    expect(screen.getByTestId('ms-updates-command')).toHaveTextContent(
+      /^curl -fsSL https:\/\/raw\.githubusercontent\.com\/MindStone-Agent\/MindStone-Agent\/v0\.3\.0-beta\/install-stack\.sh \| bash -s -- --ref v0\.3\.0-beta$/,
+    );
+    expect(localUpdateCommand(newer.latest, 'ps1', 'console')).toBe(
+      '& ([scriptblock]::Create((irm https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.ps1))) -Ref v0.3.0-beta',
+    );
+  });
+
+  it('with the host updater installed, no Update button: the updater does not update a local-checkout install', async () => {
+    mockGet.mockResolvedValue({
+      ...newer,
+      localSource: 'both',
+      updater: { installed: true, lastSeen: '2026-12-06T01:00:00Z', status: null, pending: null },
+    });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-local')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ms-updates-command')).toHaveTextContent(/^\.\/install-stack\.sh$/);
+  });
+
+  it('an unknown installer: the pull-and-run-again words, with no command; no Console version names none', async () => {
+    const { installer: _installer, ...unknown } = newer;
+    mockGet.mockResolvedValue({
+      ...unknown,
+      latest: { ...newer.latest, consoleVersion: null },
+      localSource: 'msa',
+    });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-local')).toHaveTextContent(
+      'com_mindstone_updates_local_no_command:v0.3.0-beta|com_mindstone_updates_local_console_release',
+    );
+    expect(screen.queryByTestId('ms-updates-command')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-updates-readme')).not.toBeInTheDocument();
+  });
+
+  it('localSource anything else is a release install, as before', async () => {
+    mockGet.mockResolvedValue({ ...newer, localSource: true });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-command')).toHaveTextContent('--ref v0.3.0-beta');
+    expect(screen.getByTestId('ms-updates-command')).toHaveTextContent('--console-ref v0.2.0-beta');
+    expect(screen.queryByTestId('ms-updates-local')).not.toBeInTheDocument();
+    expect(localUpdateCommand(newer.latest, undefined, 'both')).toBeNull();
   });
 });
 
@@ -188,6 +326,7 @@ describe('UpdatesCard: updating from the Console (MindStone-Agent #322 part C)',
     render(<UpdatesCard className="card" />);
     expect(await screen.findByTestId('ms-updates-command')).toBeInTheDocument();
     expect(screen.getByText('com_mindstone_updates_no_updater')).toBeInTheDocument();
+    expect(screen.getByTestId('ms-updates-dir')).toHaveTextContent(/^com_mindstone_updates_dir$/);
     expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
   });
 

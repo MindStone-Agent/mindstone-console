@@ -51,6 +51,7 @@ const SKILLS = [
     description: 'Too long',
     source: 'installed',
     inPrompt: false,
+    overBudget: true,
   },
   { id: 'triage', label: 'Triage', description: 'Sorts the inbox', source: 'draft' },
   {
@@ -78,9 +79,13 @@ const DRAFT = {
   skillMarkdown: '# Triage\n\nTRIAGE-SKILL-BODY',
 };
 
-function gateway(advanced: boolean, detail: Record<string, unknown> = DRAFT) {
+function gateway(
+  advanced: boolean,
+  detail: Record<string, unknown> = DRAFT,
+  extra: Record<string, unknown> = {},
+) {
   mockGet.mockImplementation((url: string) => {
-    if (url === `${BASE}/skills`) return Promise.resolve({ skills: SKILLS });
+    if (url === `${BASE}/skills`) return Promise.resolve({ skills: SKILLS, ...extra });
     if (url === `${BASE}/permissions`)
       return Promise.resolve({ permissions: { advancedSettings: advanced } });
     if (url.startsWith(`${BASE}/skills/`)) return Promise.resolve({ skill: detail });
@@ -105,6 +110,34 @@ describe('MindStone Skill Builder page', () => {
     mockDelete.mockReset();
   });
 
+  it('with skills on demand, an over-budget skill says it can still be loaded (MindStone-Agent #342 item 5)', async () => {
+    gateway(false, DRAFT, { loadOnDemand: true });
+    renderPage();
+    const big = await screen.findByTestId('ms-skill-installed-big-one');
+    expect(big).toHaveTextContent('com_mindstone_skill_state_over_budget_on_demand');
+    expect(big).not.toHaveTextContent('com_mindstone_skill_state_active');
+    expect(screen.getByTestId('ms-skill-installed-weekly-report')).toHaveTextContent(
+      'com_mindstone_skill_state_active',
+    );
+  });
+
+  it('a skill the persona list leaves out is not called loadable, even with skills on demand', async () => {
+    // inPrompt false without overBudget: left out by the active persona's list, so skill_load refuses it.
+    const skills = SKILLS.map((skill) =>
+      skill.id === 'big-one' ? { ...skill, overBudget: undefined } : skill,
+    );
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${BASE}/skills`) return Promise.resolve({ skills, loadOnDemand: true });
+      if (url === `${BASE}/permissions`)
+        return Promise.resolve({ permissions: { advancedSettings: false } });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    renderPage();
+    const big = await screen.findByTestId('ms-skill-installed-big-one');
+    expect(big).toHaveTextContent('com_mindstone_skill_state_over_budget');
+    expect(big).not.toHaveTextContent('com_mindstone_skill_state_over_budget_on_demand');
+  });
+
   it('lists installed skills as active, drafts as not active, and the built-ins', async () => {
     gateway(false);
     renderPage();
@@ -120,6 +153,8 @@ describe('MindStone Skill Builder page', () => {
     const big = screen.getByTestId('ms-skill-installed-big-one');
     expect(big).toHaveTextContent('com_mindstone_skill_state_over_budget');
     expect(big).not.toHaveTextContent('com_mindstone_skill_state_active');
+    // Without skills on demand, the old wording: it is not the on-demand one.
+    expect(big).not.toHaveTextContent('com_mindstone_skill_state_over_budget_on_demand');
     expect(screen.getByText('com_mindstone_skill_installed_list 2')).toBeInTheDocument();
     expect(screen.getByText('com_mindstone_skill_draft_list 2')).toBeInTheDocument();
     // A broken skill shows its error and can't be opened.
@@ -1318,6 +1353,78 @@ describe('MindStone Skill Builder page', () => {
         force: true,
       }),
     );
+  });
+
+  it('building from a built-in that is already installed explains the taken id in plain words (MindStone-Agent #360)', async () => {
+    // The default qa case: the built-in is also installed, and the draft keeps its id.
+    const installedBuiltin = {
+      id: 'integration-builder',
+      label: 'Integration Builder',
+      description: 'Builds integrations',
+      source: 'installed',
+      inPrompt: true,
+    };
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${BASE}/skills`)
+        return Promise.resolve({ skills: [...SKILLS, installedBuiltin] });
+      if (url === `${BASE}/permissions`)
+        return Promise.resolve({ permissions: { advancedSettings: true } });
+      if (url.startsWith(`${BASE}/skills/`)) return Promise.resolve({ skill: DRAFT });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    renderPage();
+    const row = await screen.findByTestId('ms-skill-builtin-integration-builder');
+    fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_skill_start_from' }));
+    mockPost.mockRejectedValueOnce(
+      refusal(409, {
+        error:
+          'Skill "integration-builder" is already installed at skills/integration-builder; send force to replace it',
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_create_draft' }));
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('com_mindstone_skill_id_installed integration-builder');
+    expect(status).not.toHaveTextContent('send force');
+    // The way forward the message names is there.
+    expect(
+      screen.getByRole('button', { name: 'com_mindstone_skill_replace_draft' }),
+    ).toBeInTheDocument();
+  });
+
+  it('a taken id that a pending draft also holds keeps the gateway text (the draft is what Replace replaces)', async () => {
+    const both = [
+      ...SKILLS,
+      {
+        id: 'integration-builder',
+        label: 'Integration Builder',
+        description: 'x',
+        source: 'installed',
+        inPrompt: true,
+      },
+      {
+        id: 'integration-builder',
+        label: 'Integration Builder',
+        description: 'x',
+        source: 'draft',
+      },
+    ];
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${BASE}/skills`) return Promise.resolve({ skills: both });
+      if (url === `${BASE}/permissions`)
+        return Promise.resolve({ permissions: { advancedSettings: true } });
+      if (url.startsWith(`${BASE}/skills/`)) return Promise.resolve({ skill: DRAFT });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    renderPage();
+    const row = await screen.findByTestId('ms-skill-builtin-integration-builder');
+    fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_skill_start_from' }));
+    mockPost.mockRejectedValueOnce(
+      refusal(409, { error: 'Draft already exists (use --force to overwrite)' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_create_draft' }));
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('Draft already exists');
+    expect(status).not.toHaveTextContent('com_mindstone_skill_id_installed');
   });
 
   it('drops the Replace offer once the form changes', async () => {

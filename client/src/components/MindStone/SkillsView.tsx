@@ -35,8 +35,16 @@ type Summary = {
   description?: string;
   version?: string;
   source: Source;
-  /** Installed skills only: false when it is over the prompt budget and only listed by name. */
+  /**
+   * Installed skills only: false when it is over the prompt budget and only listed by name. With skills on demand
+   * (MindStone-Agent #342 item 5) such a skill is a short catalog entry and can still be loaded.
+   */
   inPrompt?: boolean;
+  /**
+   * Installed skills only: past the prompt budget (MindStone-Agent #342 item 5), as opposed to left out by the
+   * active persona's list or disabled. With skills on demand, only such a skill can still be loaded.
+   */
+  overBudget?: boolean;
   /** Installed skills only: switched off by an admin, so the agent doesn't use it (MindStone-Agent #287). */
   disabled?: boolean;
   error?: string;
@@ -95,15 +103,20 @@ export default function MindStoneSkillsView() {
   const statusLine = useRef<HTMLParagraphElement>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  /** The gateway loads skills on demand (MindStone-Agent #342 item 5): an over-budget skill can still be loaded. */
+  const [loadOnDemand, setLoadOnDemand] = useState(false);
 
   /** Reads the list and the permission; gives back the list it read (null when it failed). */
   const load = useCallback(async (): Promise<Summary[] | null> => {
     try {
       const [list, permissions] = await Promise.all([
-        request.get<{ skills: Summary[]; disabledListError?: string }>(`${BASE}/skills`),
+        request.get<{ skills: Summary[]; disabledListError?: string; loadOnDemand?: boolean }>(
+          `${BASE}/skills`,
+        ),
         request.get<{ permissions: { advancedSettings: boolean } }>(`${BASE}/permissions`),
       ]);
       setSkills(list.skills);
+      setLoadOnDemand(list.loadOnDemand === true);
       setDisabledListError(
         typeof list.disabledListError === 'string' ? list.disabledListError : null,
       );
@@ -259,7 +272,24 @@ export default function MindStoneSkillsView() {
       const { error: text, status } = errorBody(error);
       // A draft (or an installed skill) with that id is only replaced on a second, explicit click.
       setDraftExists(status === 409);
-      setMessage({ ok: false, text: text ?? localize('com_mindstone_not_changed') });
+      // The id taken by an installed skill (the default qa, MindStone-Agent #360, when building from the built-in
+      // with no id): say what to do in the page's words, not the gateway's ("send force").
+      const wantedId = (form.id.trim() || form.fromBuiltin).trim();
+      // Only when an installed skill that loads (it has Edit) holds the id and no draft does: a pending draft of that id
+      // is a different 409 (the gateway checks drafts first), and its own text says so.
+      const installedHolder = wantedId !== '' ? installedOf(wantedId) : undefined;
+      const takenByInstalled =
+        status === 409 &&
+        !edited &&
+        installedHolder !== undefined &&
+        !installedHolder.error &&
+        !has(wantedId, 'draft');
+      setMessage({
+        ok: false,
+        text: takenByInstalled
+          ? localize('com_mindstone_skill_id_installed', { 0: wantedId })
+          : (text ?? localize('com_mindstone_not_changed')),
+      });
     } finally {
       setBusy(false);
     }
@@ -465,7 +495,7 @@ export default function MindStoneSkillsView() {
   // Installed and in the prompt is Active; disabled or past the budget says so. A draft says
   // whether installing it replaces a live skill; an installed skill whether a draft of it waits.
   const stateOf = (
-    skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'disabled'>,
+    skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'overBudget' | 'disabled'>,
   ): TranslationKeys[] => {
     // The list is read again after every change; what an opened skill said may be older.
     const listed = skills?.find((entry) => entry.id === skill.id && entry.source === skill.source);
@@ -473,7 +503,11 @@ export default function MindStoneSkillsView() {
     if (skill.source === 'installed') {
       let main: TranslationKeys = state.installed;
       if (flags.disabled) main = 'com_mindstone_skill_state_disabled';
-      else if (flags.inPrompt === false) main = 'com_mindstone_skill_state_over_budget';
+      else if (flags.inPrompt === false)
+        main =
+          loadOnDemand && flags.overBudget === true
+            ? 'com_mindstone_skill_state_over_budget_on_demand'
+            : 'com_mindstone_skill_state_over_budget';
       return has(skill.id, 'draft') ? [main, 'com_mindstone_skill_state_draft_pending'] : [main];
     }
     if (skill.source === 'draft' && has(skill.id, 'installed')) {
@@ -485,7 +519,9 @@ export default function MindStoneSkillsView() {
     }
     return [state[skill.source]];
   };
-  const stateText = (skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'disabled'>) =>
+  const stateText = (
+    skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'overBudget' | 'disabled'>,
+  ) =>
     stateOf(skill)
       .map((key) => localize(key))
       .join(' · ');
