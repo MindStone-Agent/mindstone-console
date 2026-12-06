@@ -51,6 +51,7 @@ const SKILLS = [
     description: 'Too long',
     source: 'installed',
     inPrompt: false,
+    overBudget: true,
   },
   { id: 'triage', label: 'Triage', description: 'Sorts the inbox', source: 'draft' },
   {
@@ -78,9 +79,13 @@ const DRAFT = {
   skillMarkdown: '# Triage\n\nTRIAGE-SKILL-BODY',
 };
 
-function gateway(advanced: boolean, detail: Record<string, unknown> = DRAFT) {
+function gateway(
+  advanced: boolean,
+  detail: Record<string, unknown> = DRAFT,
+  extra: Record<string, unknown> = {},
+) {
   mockGet.mockImplementation((url: string) => {
-    if (url === `${BASE}/skills`) return Promise.resolve({ skills: SKILLS });
+    if (url === `${BASE}/skills`) return Promise.resolve({ skills: SKILLS, ...extra });
     if (url === `${BASE}/permissions`)
       return Promise.resolve({ permissions: { advancedSettings: advanced } });
     if (url.startsWith(`${BASE}/skills/`)) return Promise.resolve({ skill: detail });
@@ -105,6 +110,34 @@ describe('MindStone Skill Builder page', () => {
     mockDelete.mockReset();
   });
 
+  it('with skills on demand, an over-budget skill says it can still be loaded (MindStone-Agent #342 item 5)', async () => {
+    gateway(false, DRAFT, { loadOnDemand: true });
+    renderPage();
+    const big = await screen.findByTestId('ms-skill-installed-big-one');
+    expect(big).toHaveTextContent('com_mindstone_skill_state_over_budget_on_demand');
+    expect(big).not.toHaveTextContent('com_mindstone_skill_state_active');
+    expect(screen.getByTestId('ms-skill-installed-weekly-report')).toHaveTextContent(
+      'com_mindstone_skill_state_active',
+    );
+  });
+
+  it('a skill the persona list leaves out is not called loadable, even with skills on demand', async () => {
+    // inPrompt false without overBudget: left out by the active persona's list, so skill_load refuses it.
+    const skills = SKILLS.map((skill) =>
+      skill.id === 'big-one' ? { ...skill, overBudget: undefined } : skill,
+    );
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${BASE}/skills`) return Promise.resolve({ skills, loadOnDemand: true });
+      if (url === `${BASE}/permissions`)
+        return Promise.resolve({ permissions: { advancedSettings: false } });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    renderPage();
+    const big = await screen.findByTestId('ms-skill-installed-big-one');
+    expect(big).toHaveTextContent('com_mindstone_skill_state_over_budget');
+    expect(big).not.toHaveTextContent('com_mindstone_skill_state_over_budget_on_demand');
+  });
+
   it('lists installed skills as active, drafts as not active, and the built-ins', async () => {
     gateway(false);
     renderPage();
@@ -120,6 +153,8 @@ describe('MindStone Skill Builder page', () => {
     const big = screen.getByTestId('ms-skill-installed-big-one');
     expect(big).toHaveTextContent('com_mindstone_skill_state_over_budget');
     expect(big).not.toHaveTextContent('com_mindstone_skill_state_active');
+    // Without skills on demand, the old wording: it is not the on-demand one.
+    expect(big).not.toHaveTextContent('com_mindstone_skill_state_over_budget_on_demand');
     expect(screen.getByText('com_mindstone_skill_installed_list 2')).toBeInTheDocument();
     expect(screen.getByText('com_mindstone_skill_draft_list 2')).toBeInTheDocument();
     // A broken skill shows its error and can't be opened.

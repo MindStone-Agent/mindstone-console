@@ -10,6 +10,7 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 - **The plan beside the chat** (MindStone-Agent #342 item 3): a Plan card above the message box shows the agent's plan for the open conversation (each step's status and "N of M done"), read again when a reply finishes; it collapses and **Clear plan** removes it. Each user reaches only their own conversations' plans (`/api/mindstone-plan/conversations/:id`). Settings has **Plans for longer requests**, a switch for the plan tool that needs no advanced settings. Needs MindStone-Agent with the todo tool.
 
 ### Changed
+- **Skills page, with skills on demand** (MindStone-Agent #342 item 5): an installed skill past the prompt budget now reads "Installed, past the prompt budget: the agent sees a short entry for it and can still load it when a request matches", from the gateway's `loadOnDemand` field; without skills on demand, the old wording stays.
 - **The journey's J7 reads the installed-skill count instead of assuming 1**, and checks that the `qa` skill is installed and active on a fresh stack (MindStone-Agent #342 item 4 installs it by default). Pairs with MindStone-Agent #360.
 
 ## [0.2.0-beta] - 2026-12-06
