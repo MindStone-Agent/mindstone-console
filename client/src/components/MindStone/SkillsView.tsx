@@ -40,6 +40,11 @@ type Summary = {
    * (MindStone-Agent #342 item 5) such a skill is a short catalog entry and can still be loaded.
    */
   inPrompt?: boolean;
+  /**
+   * Installed skills only: past the prompt budget (MindStone-Agent #342 item 5), as opposed to left out by the
+   * active persona's list or disabled. With skills on demand, only such a skill can still be loaded.
+   */
+  overBudget?: boolean;
   /** Installed skills only: switched off by an admin, so the agent doesn't use it (MindStone-Agent #287). */
   disabled?: boolean;
   error?: string;
@@ -473,7 +478,7 @@ export default function MindStoneSkillsView() {
   // Installed and in the prompt is Active; disabled or past the budget says so. A draft says
   // whether installing it replaces a live skill; an installed skill whether a draft of it waits.
   const stateOf = (
-    skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'disabled'>,
+    skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'overBudget' | 'disabled'>,
   ): TranslationKeys[] => {
     // The list is read again after every change; what an opened skill said may be older.
     const listed = skills?.find((entry) => entry.id === skill.id && entry.source === skill.source);
@@ -482,9 +487,10 @@ export default function MindStoneSkillsView() {
       let main: TranslationKeys = state.installed;
       if (flags.disabled) main = 'com_mindstone_skill_state_disabled';
       else if (flags.inPrompt === false)
-        main = loadOnDemand
-          ? 'com_mindstone_skill_state_over_budget_on_demand'
-          : 'com_mindstone_skill_state_over_budget';
+        main =
+          loadOnDemand && flags.overBudget === true
+            ? 'com_mindstone_skill_state_over_budget_on_demand'
+            : 'com_mindstone_skill_state_over_budget';
       return has(skill.id, 'draft') ? [main, 'com_mindstone_skill_state_draft_pending'] : [main];
     }
     if (skill.source === 'draft' && has(skill.id, 'installed')) {
@@ -496,7 +502,7 @@ export default function MindStoneSkillsView() {
     }
     return [state[skill.source]];
   };
-  const stateText = (skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'disabled'>) =>
+  const stateText = (skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'overBudget' | 'disabled'>) =>
     stateOf(skill)
       .map((key) => localize(key))
       .join(' · ');

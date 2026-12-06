@@ -51,6 +51,7 @@ const SKILLS = [
     description: 'Too long',
     source: 'installed',
     inPrompt: false,
+    overBudget: true,
   },
   { id: 'triage', label: 'Triage', description: 'Sorts the inbox', source: 'draft' },
   {
@@ -118,6 +119,23 @@ describe('MindStone Skill Builder page', () => {
     expect(screen.getByTestId('ms-skill-installed-weekly-report')).toHaveTextContent(
       'com_mindstone_skill_state_active',
     );
+  });
+
+  it('a skill the persona list leaves out is not called loadable, even with skills on demand', async () => {
+    // inPrompt false without overBudget: left out by the active persona's list, so skill_load refuses it.
+    const skills = SKILLS.map((skill) =>
+      skill.id === 'big-one' ? { ...skill, overBudget: undefined } : skill,
+    );
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${BASE}/skills`) return Promise.resolve({ skills, loadOnDemand: true });
+      if (url === `${BASE}/permissions`)
+        return Promise.resolve({ permissions: { advancedSettings: false } });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    renderPage();
+    const big = await screen.findByTestId('ms-skill-installed-big-one');
+    expect(big).toHaveTextContent('com_mindstone_skill_state_over_budget');
+    expect(big).not.toHaveTextContent('com_mindstone_skill_state_over_budget_on_demand');
   });
 
   it('lists installed skills as active, drafts as not active, and the built-ins', async () => {
