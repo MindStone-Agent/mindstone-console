@@ -280,6 +280,25 @@ describe('what the browser gets back', () => {
     expect(refused.body).toEqual({ ok: false, error: 'groupBy is one of day, week' });
   });
 
+  it('a gateway error carrying a document type is never passed through as a document', async () => {
+    answer = () => ({ status: 500, type: 'application/pdf', body: '%PDF-1.4 broken' });
+    const res = await request(app(CALLERS.admin)).get('/api/mindstone-usage/export.pdf');
+    expect(res.status).toBe(502);
+    expect(res.headers['content-type']).toMatch(/^application\/json/);
+  });
+
+  it.each([
+    ['user', 'user'],
+    ['readOnly', 'user'],
+    ['admin', 'admin'],
+  ])('a document export by %s is forwarded as %s, with their own id', async (name, role) => {
+    answer = () => ({ type: 'application/pdf', body: Buffer.from('%PDF-1.4') });
+    await request(app(CALLERS[name])).get('/api/mindstone-usage/export.pdf');
+    expect(seen[0].url).toBe('/admin/usage/export.pdf');
+    expect(seen[0].headers['x-mindstone-user-role']).toBe(role);
+    expect(seen[0].headers['x-mindstone-user-id']).toBe(CALLERS[name].id);
+  });
+
   it('a non-admin’s document of another user is 403, and the gateway is not asked', async () => {
     const res = await request(app(CALLERS.user)).get(
       '/api/mindstone-usage/export.pdf?user=u-admin',

@@ -202,10 +202,6 @@ export function fetchConversation(id: string, filter: UsageFilter = {}) {
   );
 }
 
-/**
- * Downloads the CSV export for a filter (and grouping), through the app's signed-in request so
- * the route sees who asks. Returns the gateway's row count and whether it stopped at its limit.
- */
 /** A blob's text: Blob.text where there is one, else a FileReader (older engines). */
 function blobText(blob: Blob): Promise<string> {
   if (typeof blob.text === 'function') return blob.text();

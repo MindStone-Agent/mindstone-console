@@ -32,6 +32,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { expect, test } from '@playwright/test';
 import type { BrowserContext, Page, Request, TestInfo } from '@playwright/test';
 import {
@@ -2642,12 +2643,35 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
         expect(bytes.subarray(0, 4).toString('latin1'), 'the Word file is a zip').toBe('PK\u0003\u0004');
         const text = bytes.toString('utf8');
         expect(text, 'the zip has the Word document part').toContain('word/document.xml');
+        // Every entry whole: read the central directory and check each stored entry's CRC (a text-mangled
+        // file keeps its readable parts, but not these).
+        const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+        expect(end, 'the zip has its end record').toBeGreaterThan(0);
+        let at = bytes.readUInt32LE(end + 16);
+        for (let n = 0; n < bytes.readUInt16LE(end + 10); n += 1) {
+          expect(bytes.readUInt32LE(at), 'a central directory entry where the end record says').toBe(0x02014b50);
+          const size = bytes.readUInt32LE(at + 20);
+          const nameLength = bytes.readUInt16LE(at + 28);
+          const local = bytes.readUInt32LE(at + 42);
+          const start = local + 30 + bytes.readUInt16LE(local + 26) + bytes.readUInt16LE(local + 28);
+          const name = bytes.subarray(at + 46, at + 46 + nameLength).toString('utf8');
+          expect(zlib.crc32(bytes.subarray(start, start + size)) >>> 0, `the zip entry ${name} is whole`).toBe(bytes.readUInt32LE(at + 16));
+          at += 46 + nameLength + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
+        }
         expect(text, 'the Word report has its title').toContain('Usage and cost report');
         calls = callsIn(/Model calls: <\/w:t><\/w:r><w:r><w:t xml:space="preserve">([\d,]+)</.exec(text)?.[1] ?? '');
       } else {
         const text = bytes.toString('latin1');
         expect(text.startsWith('%PDF-1.4'), 'the PDF starts as a PDF').toBe(true);
         expect(text.trimEnd().endsWith('%%EOF'), 'the PDF ends as a PDF').toBe(true);
+        // Every byte where the PDF says: startxref points at the xref table, and each object where the table says.
+        const startxref = Number(/startxref\n(\d+)\n%%EOF/.exec(text)?.[1]);
+        expect(text.slice(startxref, startxref + 4), 'startxref points at the xref table').toBe('xref');
+        const entries = (/xref\n0 \d+\n([\s\S]*?)trailer/.exec(text.slice(startxref))?.[1] ?? '').trim().split('\n').slice(1);
+        expect(entries.length, 'the xref table lists the objects').toBeGreaterThan(0);
+        entries.forEach((entry, i) => {
+          expect(text.startsWith(`${i + 1} 0 obj`, Number(entry.slice(0, 10))), `object ${i + 1} is where the xref says`).toBe(true);
+        });
         // Its text is drawn from hex strings: read them back.
         const shown = [...text.matchAll(/<([0-9a-f]+)> Tj/g)].map((m) => Buffer.from(m[1], 'hex').toString('latin1')).join('\n');
         expect(shown, 'the PDF report has its title').toContain('Usage and cost report');

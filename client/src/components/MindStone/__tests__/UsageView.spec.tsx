@@ -364,6 +364,45 @@ describe('exports', () => {
     expect(await screen.findByText('com_mindstone_usage_report_done')).toBeInTheDocument();
   });
 
+  it('names each download for its format, and lets go of its object URL', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
+    const names: string[] = [];
+    const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      names.push(this.download);
+    });
+    try {
+      renderPage();
+      await screen.findByTestId('ms-usage-groups');
+      for (const id of ['ms-usage-export-docx', 'ms-usage-export-pdf']) {
+        fireEvent.click(screen.getByTestId(id));
+        await waitFor(() => expect(names).toHaveLength(id.endsWith('docx') ? 1 : 2));
+      }
+      jest.runOnlyPendingTimers();
+      expect(names[0]).toMatch(/^mindstone-usage-report-\d{4}-\d{2}-\d{2}\.docx$/);
+      expect(names[1]).toMatch(/^mindstone-usage-report-\d{4}-\d{2}-\d{2}\.pdf$/);
+      expect(URL.revokeObjectURL).toHaveBeenCalledTimes(2);
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:report');
+    } finally {
+      click.mockRestore();
+      jest.useRealTimers();
+    }
+  });
+
+  it('a report refused with no words of its own says the report failed', async () => {
+    request.getResponse.mockRejectedValueOnce({
+      response: {
+        status: 502,
+        data: new Blob(['<html>bad gateway</html>'], { type: 'text/html' }),
+      },
+    });
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.click(screen.getByTestId('ms-usage-export-pdf'));
+    expect(await screen.findByText('com_mindstone_usage_report_failed')).toBeInTheDocument();
+  });
+
   it('the CSV still takes no week grouping: one line per call', async () => {
     renderPage();
     await screen.findByTestId('ms-usage-groups');
