@@ -2563,7 +2563,8 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
   let openedChat = '';
   await test.step('U3: the most expensive chat opens to its turns and their calls, as the gateway has them', async () => {
     await page.getByTestId('ms-usage-view-conversation').click();
-    const first = page.getByTestId('ms-usage-groups').locator('tbody tr').first().getByRole('button');
+    // The first chat that is a link: a group with no chat (a provider Test) is named, not linked.
+    const first = page.getByTestId('ms-usage-groups').locator('tbody button').first();
     await expect(first).toBeVisible({ timeout: 30_000 });
     openedChat = ((await first.textContent()) ?? '').trim();
     // Most expensive first, in the gateway's own order (cost, then tokens): the page's first chat is the
