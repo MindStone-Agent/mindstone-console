@@ -206,18 +206,55 @@ export function fetchConversation(id: string, filter: UsageFilter = {}) {
  * Downloads the CSV export for a filter (and grouping), through the app's signed-in request so
  * the route sees who asks. Returns the gateway's row count and whether it stopped at its limit.
  */
-export async function downloadCsv(
+/** A blob's text: Blob.text where there is one, else a FileReader (older engines). */
+function blobText(blob: Blob): Promise<string> {
+  if (typeof blob.text === 'function') return blob.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+
+/** The export formats: the gateway's CSV, and the report as Word or PDF (MindStone-Agent #323). */
+export type ExportFormat = 'csv' | 'docx' | 'pdf';
+
+/**
+ * Downloads an export through the signed-in request. The CSV takes the ledger's groupings (none for
+ * one line per call); the Word and PDF report take the page's view, weeks and months included.
+ */
+export async function downloadExport(
+  format: ExportFormat,
   filter: UsageFilter,
-  groupBy?: GroupBy,
+  groupBy?: View,
 ): Promise<{ rows: number | null; truncated: boolean }> {
-  const response = await request.getResponse<Blob>(
-    `${USAGE_BASE}/export.csv${usageQuery(filter, { groupBy })}`,
-    { responseType: 'blob' },
-  );
+  let response: Awaited<ReturnType<typeof request.getResponse<Blob>>>;
+  try {
+    response = await request.getResponse<Blob>(
+      `${USAGE_BASE}/export.${format}${usageQuery(filter, { groupBy })}`,
+      { responseType: 'blob' },
+    );
+  } catch (error) {
+    // Asked for as a blob, a refusal's JSON comes back as a blob too: read it, so the page can show
+    // the gateway's own words.
+    const failed = error as { response?: { data?: unknown } };
+    const data = failed?.response?.data;
+    if (failed?.response && typeof Blob !== 'undefined' && data instanceof Blob) {
+      try {
+        failed.response.data = JSON.parse(await blobText(data));
+      } catch {
+        // not JSON: leave it, and the page says the export failed
+      }
+    }
+    throw error;
+  }
   const url = URL.createObjectURL(response.data);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `mindstone-usage-${new Date().toISOString().slice(0, 10)}.csv`;
+  const day = new Date().toISOString().slice(0, 10);
+  link.download =
+    format === 'csv' ? `mindstone-usage-${day}.csv` : `mindstone-usage-report-${day}.${format}`;
   document.body.appendChild(link);
   link.click();
   link.remove();

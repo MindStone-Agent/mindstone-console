@@ -331,3 +331,69 @@ describe('an admin', () => {
     expect(await screen.findByTestId('ms-usage-groups')).toBeInTheDocument();
   });
 });
+
+describe('exports', () => {
+  const { request } = jest.requireMock('librechat-data-provider') as {
+    request: { getResponse: jest.Mock };
+  };
+  beforeEach(() => {
+    scope = 'all';
+    request.getResponse.mockReset();
+    request.getResponse.mockResolvedValue({
+      data: new Blob(['x']),
+      headers: { 'x-mindstone-usage-rows': '9' },
+    });
+    URL.createObjectURL = jest.fn(() => 'blob:report');
+    URL.revokeObjectURL = jest.fn();
+  });
+
+  it.each([
+    ['docx', 'ms-usage-export-docx'],
+    ['pdf', 'ms-usage-export-pdf'],
+  ])('the report as %s, grouped as the page is: weeks too', async (format, testId) => {
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.click(screen.getByTestId('ms-usage-view-week'));
+    fireEvent.click(screen.getByTestId(testId));
+    await waitFor(() => expect(request.getResponse).toHaveBeenCalledTimes(1));
+    const [url, options] = request.getResponse.mock.calls[0];
+    const parsed = new URL(url, 'http://x');
+    expect(parsed.pathname).toBe(`${BASE}/export.${format}`);
+    expect(parsed.searchParams.get('groupBy')).toBe('week');
+    expect(options).toEqual({ responseType: 'blob' });
+    expect(await screen.findByText('com_mindstone_usage_report_done')).toBeInTheDocument();
+  });
+
+  it('the CSV still takes no week grouping: one line per call', async () => {
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.click(screen.getByTestId('ms-usage-view-week'));
+    fireEvent.click(screen.getByText('com_mindstone_usage_export_csv'));
+    await waitFor(() => expect(request.getResponse).toHaveBeenCalledTimes(1));
+    const parsed = new URL(request.getResponse.mock.calls[0][0], 'http://x');
+    expect(parsed.pathname).toBe(`${BASE}/export.csv`);
+    expect(parsed.searchParams.get('groupBy')).toBeNull();
+  });
+
+  it("a cut-short report says so, and a refused one shows the gateway's words", async () => {
+    request.getResponse.mockResolvedValueOnce({
+      data: new Blob(['x']),
+      headers: { 'x-mindstone-usage-truncated': 'true' },
+    });
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.click(screen.getByTestId('ms-usage-export-pdf'));
+    expect(await screen.findByText('com_mindstone_usage_report_truncated')).toBeInTheDocument();
+    request.getResponse.mockRejectedValueOnce({
+      // Asked for as a blob, the refusal's JSON arrives as a blob.
+      response: {
+        status: 400,
+        data: new Blob([JSON.stringify({ ok: false, error: 'groupBy is one of day, week' })], {
+          type: 'application/json',
+        }),
+      },
+    });
+    fireEvent.click(screen.getByTestId('ms-usage-export-docx'));
+    expect(await screen.findByText('groupBy is one of day, week')).toBeInTheDocument();
+  });
+});

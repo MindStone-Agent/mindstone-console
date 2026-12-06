@@ -10,7 +10,8 @@
  * error, is forwarded as `user`, with their own id. A non-admin's `user` filter is refused here too,
  * before the gateway is asked.
  *
- * Read-only: GET only, four gateway routes, and only the report's own filters reach the gateway.
+ * Read-only: GET only, six gateway routes, and only the report's own filters reach the gateway.
+ * The report as Word or PDF passes through as the bytes the gateway made, only for its own routes.
  * The report holds counts and metadata, never message text (the gateway's ledger stores none).
  */
 const express = require('express');
@@ -37,7 +38,12 @@ const QUERY_KEYS = [
 /** A filter value or a conversation id: some text, one line, nothing hidden. The gateway checks the rest. */
 // eslint-disable-next-line no-control-regex -- refusing control characters is the point
 const PLAIN = /^[^\u0000-\u001F\u007F]{1,256}$/;
-/** Response headers the CSV export carries through. */
+/** The report as a document: each route's one content type, passed through as bytes when it is 200. */
+const DOCUMENTS = {
+  'usage/export.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'usage/export.pdf': 'application/pdf',
+};
+/** Response headers the CSV and document exports carry through. */
 const CSV_HEADERS = [
   'content-disposition',
   'x-mindstone-usage-rows',
@@ -118,8 +124,17 @@ async function relay(req, res, gatewayPath) {
       redirect: 'error',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    const body = await response.text();
+    const raw = Buffer.from(await response.arrayBuffer());
     const type = response.headers.get('content-type') ?? '';
+    if (response.status === 200 && DOCUMENTS[gatewayPath] && type === DOCUMENTS[gatewayPath]) {
+      res.type(type);
+      for (const name of CSV_HEADERS) {
+        const value = response.headers.get(name);
+        if (value) res.set(name, value);
+      }
+      return res.status(200).send(raw);
+    }
+    const body = raw.toString('utf8');
     if (type.startsWith('text/csv')) {
       res.type('text/csv; charset=utf-8');
       for (const name of CSV_HEADERS) {
@@ -153,6 +168,8 @@ router.get('/scope', async (req, res) => {
 router.get('/summary', (req, res) => relay(req, res, 'usage/summary'));
 router.get('/models', (req, res) => relay(req, res, 'usage/models'));
 router.get('/export.csv', (req, res) => relay(req, res, 'usage/export.csv'));
+router.get('/export.docx', (req, res) => relay(req, res, 'usage/export.docx'));
+router.get('/export.pdf', (req, res) => relay(req, res, 'usage/export.pdf'));
 router.get('/conversations/:id', (req, res) => {
   const id = req.params.id;
   if (typeof id !== 'string' || !PLAIN.test(id)) {
