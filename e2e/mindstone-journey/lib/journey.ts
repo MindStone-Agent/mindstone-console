@@ -210,7 +210,7 @@ const stall = require('./stall.js') as {
     cap: number,
   ) => Promise<{ status: number; text: string }>;
   pollBefore: <T>(timeoutMs: number, poll: (deadline: number, started: number) => Promise<T | undefined>) => Promise<{ value?: T; timedOut?: true; cut?: string }>;
-  nodeFetch: (url: string, init: { method?: string; headers?: Record<string, string>; timeoutMs?: number }) => Promise<{ status: number; text: string }>;
+  nodeFetch: (url: string, init: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number }) => Promise<{ status: number; text: string }>;
   gotoOrStall: (page: Page, url: string, options?: Parameters<Page['goto']>[1], defaultTimeoutMs?: number) => ReturnType<Page['goto']>;
   responseOrStall: (page: Page, request: { method: string; path: string; timeoutMs?: number }, action: () => Promise<unknown>) => Promise<{ status: number }>;
 };
@@ -677,6 +677,42 @@ export async function gatewayJson<T = unknown>(
     ['x-mindstone-user-role', caller.role],
   ]);
   const response = await stall.nodeFetch(`${base}${route}`, { headers, timeoutMs: API_TIMEOUT_MS }).catch(stallRecorded);
+  let json: unknown;
+  try {
+    json = JSON.parse(response.text);
+  } catch {
+    json = response.text;
+  }
+  return { status: response.status, json: json as T };
+}
+
+/**
+ * POST JSON to a gateway admin route from node as a given caller, the way gatewayJson reads one: the learned-memory row
+ * step sets a weighting setting on the admin's own learned memory (POST /admin/memory/settings, MindStone-Agent #188)
+ * directly, so the Console's proxy needs no route just for the journey. Times out like probeGatewayAdmin.
+ */
+export async function gatewayPostJson<T = unknown>(
+  route: string,
+  body: unknown,
+  caller: { userId: string; role: 'admin' | 'user' },
+): Promise<{ status: number; json: T }> {
+  const base = process.env.UAT_GATEWAY_URL;
+  if (!base) throw new Error('UAT_GATEWAY_URL is not set (run through run-journey.sh)');
+  const headers = Object.fromEntries([
+    headerFromFile('UAT_GATEWAY_AUTH_HEADER_FILE'),
+    headerFromFile('UAT_GATEWAY_ADMIN_HEADER_FILE'),
+    ['x-mindstone-user-id', caller.userId],
+    ['x-mindstone-user-role', caller.role],
+    ['content-type', 'application/json'],
+  ]);
+  const response = await stall
+    .nodeFetch(`${base}${route}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      timeoutMs: API_TIMEOUT_MS,
+    })
+    .catch(stallRecorded);
   let json: unknown;
   try {
     json = JSON.parse(response.text);

@@ -58,6 +58,7 @@ import {
   gatewayDataDir,
   gatewayExcerpt,
   gatewayJson,
+  gatewayPostJson,
   LOGS,
   controlForConversation,
   memoryStoreFilesWith,
@@ -1511,6 +1512,8 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
   let failure: unknown;
   /** Parts this Console/Ollama couldn't exercise: J12 ends PENDING with them once everything else passed. */
   const pendingParts: string[] = [];
+  /** The token of the cat fact the memory step tells (the learned-memory row step looks for its learned memory). */
+  let catToken: string | undefined;
   /** Set once the embedding model was changed: the model the restore puts back, whose vectors the index must hold again. */
   let restoredModel: { spec: string; dims?: number } | undefined;
   /** The chat that ran under the restored memory setting, whose recall shows whether another model's chunks are left out. */
@@ -1862,6 +1865,7 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
         await navigate(page, '/c/new');
         await ensureMindStoneModel(page, testInfo);
         const told = await sendAndWaitForReply(page, `My cat is called ${token}. Please remember it.`);
+        catToken = token;
         await attachText(testInfo, 'recall-after-change-told.txt', replyLog(told));
         const captured = failed(told) ? { chunks: [], waitedMs: 0 } : await waitForEmbeddedChunk(page, token, RECALL_CAPTURE_WAIT_MS);
         let fact = recallIndexVectors(captured.chunks.map((c) => c.chunkId)).chunks;
@@ -1936,6 +1940,100 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
     const memoryBack = await putBack(['memory']);
     note(testInfo, `memory put back right after it was judged: ${memoryBack.lines.join('; ')}`);
     if (!memoryBack.ok) deferred.push(`the memory setting could not be put back: ${memoryBack.lines.join('; ')}`);
+
+    // The learned-memory row is shown only when the model saved the cat fact (memory_save is its call): when it
+    // can't be shown, that is a note and a label for the reader, never J12's verdict (PENDING or FAIL).
+    const learnedRowSkipped = (why: string) => {
+      note(testInfo, `learned-memory row not shown: ${why}`);
+      testInfo.annotations.push({ type: 'skipped', description: `learned-memory row: ${why}` });
+    };
+    // What I learned (MindStone-Agent #188): the cat fact's learned memory, if the agent saved it, shows how it has been
+    // used. Times used depends on the model, so the step sets one setting itself (evergreen, through the gateway's admin
+    // API as the admin who owns the memory) to give the row a known field and a known history entry. Not saved (memory_save
+    // is the model's call), or a gateway without weighting: a note and a 'skipped' label, never faked, and J12's verdict is unchanged.
+    await test.step("What I learned: the cat fact's learned memory shows how it has been used; Show history opens", async () => {
+      if (!catToken) {
+        learnedRowSkipped(
+          'the learned-memory row: the cat fact was not told (automatic recall was off), so there is no learned memory to show',
+        );
+        return;
+      }
+      const token = catToken;
+      type LearnedItemJ12 = { id: string; memoryId?: string; excerpt?: string; weights?: unknown };
+      const list = await consoleApi<{ items?: LearnedItemJ12[] }>(
+        page,
+        'GET',
+        '/api/mindstone/admin/memory/learned?limit=100',
+      );
+      expect(list.status, 'GET memory/learned through the Console').toBe(200);
+      const item = (list.json?.items ?? []).find((i) => (i.excerpt ?? '').includes(token));
+      if (!item) {
+        learnedRowSkipped(
+          `the learned-memory row: the agent did not save the cat fact (no learned memory holds ${token}); memory_save is the model's call`,
+        );
+        return;
+      }
+      if (!item.memoryId || item.weights === undefined) {
+        learnedRowSkipped(
+          'the learned-memory row: the gateway sends no weights on learned items (a gateway without experiential weighting)',
+        );
+        return;
+      }
+      const me = await consoleApi<{ id?: string; _id?: string }>(page, 'GET', '/api/user');
+      const adminId = String(me.json?.id ?? me.json?._id ?? '');
+      expect(adminId, "the admin's Console user id").not.toBe('');
+      const set = await gatewayPostJson<{ ok?: boolean; error?: string }>(
+        '/admin/memory/settings',
+        { memoryId: item.memoryId, evergreen: true },
+        { userId: adminId, role: 'admin' },
+      );
+      expect(
+        set.status,
+        `POST /admin/memory/settings as the admin who owns the memory (${set.json?.error ?? ''})`,
+      ).toBe(200);
+      try {
+        await navigate(page, '/mindstone/memory');
+        const row = page.getByTestId(`ms-learn-row-${item.id}`);
+        await expect(row, "What I learned shows the cat fact's row").toBeVisible({
+          timeout: 30_000,
+        });
+        await expect(
+          row.getByTestId('ms-weights-hits'),
+          'the row shows how many times the memory was used',
+        ).toContainText('Times used', { timeout: 30_000 });
+        await expect(
+          row.getByTestId('ms-weights-evergreen'),
+          'the row shows the setting just made',
+        ).toContainText('Marked long-lasting');
+        await row.scrollIntoViewIfNeeded();
+        await shot(page, testInfo, 'learned-row');
+        await row.getByTestId('ms-weights-show-history').click();
+        const history = row.getByTestId('ms-weights-history');
+        await expect(history, "Show history opens the memory's history").toBeVisible({
+          timeout: 30_000,
+        });
+        const entries = await history.getByTestId('ms-weights-change').count();
+        expect(
+          entries,
+          'the history holds at least one change (the setting just made)',
+        ).toBeGreaterThan(0);
+        await shot(page, testInfo, 'learned-row-history');
+        proof.learnedRow = { learnedId: item.id, memoryId: item.memoryId, historyEntries: entries };
+        await saveProof();
+      } finally {
+        // Put the setting back: the step changed it only to show a known field.
+        const back = await gatewayPostJson<{ error?: string }>(
+          '/admin/memory/settings',
+          { memoryId: item.memoryId, evergreen: false },
+          { userId: adminId, role: 'admin' },
+        );
+        if (back.status !== 200)
+          note(
+            testInfo,
+            `the learned memory's evergreen could not be put back (${back.status} ${back.json?.error ?? ''})`,
+          );
+      }
+    });
 
     await test.step('About you: USER.md edited and saved on Settings, kept after a reload; a save with a stale etag is refused', async () => {
       const text = page.getByTestId('ms-about-text');

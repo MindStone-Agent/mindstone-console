@@ -154,9 +154,17 @@ async function pollBefore(timeoutMs, poll, pauseMs = 1_500) {
 }
 
 /** A request from node: { status, text }, or a StallError when no complete response came within timeoutMs. */
-async function nodeFetch(url, { method = 'GET', headers = {}, timeoutMs = apiTimeoutMs() } = {}) {
+async function nodeFetch(
+  url,
+  { method = 'GET', headers = {}, body, timeoutMs = apiTimeoutMs() } = {},
+) {
   try {
-    const response = await fetch(url, { method, headers, signal: AbortSignal.timeout(timeoutMs) });
+    const response = await fetch(url, {
+      method,
+      headers,
+      ...(body === undefined ? {} : { body }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
     const text = await response.text();
     return { status: response.status, text };
   } catch (error) {
