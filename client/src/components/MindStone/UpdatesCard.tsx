@@ -415,6 +415,13 @@ export default function UpdatesCard({ className }: { className: string }) {
                   >
                     {command}
                   </code>
+                  <p className="mt-1 text-xs text-text-secondary" data-testid="ms-updates-dir">
+                    {localize(
+                      view.installer === 'ps1'
+                        ? 'com_mindstone_updates_dir_windows'
+                        : 'com_mindstone_updates_dir',
+                    )}
+                  </p>
                   <p className="mt-2 text-text-secondary" data-testid="ms-updates-no-updater">
                     {localize(
                       view.installer === 'ps1'

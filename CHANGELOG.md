@@ -14,6 +14,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 - **Skills page, with skills on demand** (MindStone-Agent #342 item 5): an installed skill past the prompt budget now reads "Installed, past the prompt budget: the agent sees a short entry for it and can still load it when a request matches", from the gateway's `loadOnDemand` field; without skills on demand, the old wording stays.
 - **The journey's J7 reads the installed-skill count instead of assuming 1**, and checks that the `qa` skill is installed and active on a fresh stack (MindStone-Agent #342 item 4 installs it by default). Pairs with MindStone-Agent #360.
 
+### Fixed
+- **Skills: a taken id in plain words** (#133): building from a built-in that's already installed (the default `qa`) no longer shows the gateway's "send force to replace it"; it says to give the copy another id, use Edit on the installed one, or replace it. **Updates card:** a line under the command says to add `--dir` (`-Dir` on Windows) for an install outside the default folder.
+
 ## [0.2.0-beta] - 2026-12-06
 
 Tested with **MindStone-Agent 0.3.0-beta** (the stack journey: a fresh install with `install-stack.sh` and the end-to-end checks J1 to J14, with settings parity and the usage report).
