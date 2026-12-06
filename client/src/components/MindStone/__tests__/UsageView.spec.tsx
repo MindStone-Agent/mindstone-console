@@ -18,6 +18,8 @@ jest.mock('~/hooks', () => ({
 
 const BASE = '/api/mindstone-usage';
 let scope: 'all' | 'own';
+/** When set, the Chats summary waits for it: a slow answer, to catch rows left over from the last view. */
+let holdChats: Promise<void> | null = null;
 const requested: string[] = [];
 
 function totals(over: Record<string, unknown> = {}) {
@@ -69,6 +71,7 @@ const mockGet = jest.fn(async (url: string) => {
       };
     }
     if (groupBy === 'conversation') {
+      if (holdChats) await holdChats;
       return {
         ok: true,
         scope,
@@ -140,6 +143,7 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  holdChats = null;
   requested.length = 0;
   mockGet.mockClear();
 });
@@ -208,6 +212,21 @@ describe('an admin', () => {
     // Both days fall in the week of Monday 30 November: one row, five calls.
     expect(rows).toHaveLength(2);
     expect(rows[1]).toHaveTextContent('5');
+  });
+
+  it('a new grouping clears the old rows at once, so a stale row can never be opened as the new one', async () => {
+    renderPage();
+    expect(await screen.findByTestId('ms-usage-groups')).toHaveTextContent('2026-12-06');
+    let release: () => void = () => undefined;
+    holdChats = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fireEvent.click(screen.getByTestId('ms-usage-view-conversation'));
+    // While Chats loads, the day rows are gone: nothing on screen can be opened as a chat.
+    await waitFor(() => expect(screen.queryByTestId('ms-usage-groups')).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: '2026-12-06' })).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByRole('button', { name: 'conv-1' })).toBeInTheDocument();
   });
 
   it('opens a chat to its turns and their tool rounds', async () => {

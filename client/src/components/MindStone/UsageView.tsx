@@ -9,7 +9,7 @@
  * and their tool rounds and delegated work). Counts and metadata only: no message text is shown or
  * fetched. A model with no price reads as unpriced, never as $0.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GroupBy, UsageFilter, UsageGroup, UsageTotals, View } from './usageReport';
 import type { TranslationKeys } from '~/hooks';
 import {
@@ -127,13 +127,22 @@ export default function UsageView() {
       .catch(() => setScope('own'));
   }, []);
 
+  /** Each load's number: only the newest one's answer is shown, so a slow earlier one can't overwrite it. */
+  const loadSeq = useRef(0);
+
   const load = useCallback(async () => {
     if (scope === null) return;
+    const seq = ++loadSeq.current;
     setLoading(true);
     setError(null);
+    // The rows of the previous grouping or filter go at once: a row left on screen would be drilled into
+    // as the new grouping's (a week's key opened as a chat).
+    setGroups([]);
+    setNext(null);
     try {
       if (view === 'week' || view === 'month') {
         const all = await fetchAllDays(filter);
+        if (seq !== loadSeq.current) return;
         setTotals(all.summary.totals);
         setGroups(rollUp(all.groups, view));
         setTruncated(all.truncated);
@@ -143,15 +152,16 @@ export default function UsageView() {
           sort: view === 'day' ? 'key' : 'cost',
           limit: 50,
         });
+        if (seq !== loadSeq.current) return;
         setTotals(summary.totals);
         setGroups(summary.groups ?? []);
         setNext(summary.next ?? null);
         setTruncated(false);
       }
     } catch (e) {
-      setError(errorText(e) ?? '');
+      if (seq === loadSeq.current) setError(errorText(e) ?? '');
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, [scope, view, filter]);
 
@@ -161,6 +171,8 @@ export default function UsageView() {
 
   const loadMore = async () => {
     if (!next || view === 'week' || view === 'month') return;
+    // A page for the grouping on screen: dropped if the grouping or filter changed while it loaded.
+    const seq = loadSeq.current;
     setLoading(true);
     try {
       const page = await fetchSummary(filter, view as GroupBy, {
@@ -168,12 +180,13 @@ export default function UsageView() {
         limit: 50,
         cursor: next,
       });
+      if (seq !== loadSeq.current) return;
       setGroups((current) => [...current, ...(page.groups ?? [])]);
       setNext(page.next ?? null);
     } catch (e) {
-      setError(errorText(e) ?? '');
+      if (seq === loadSeq.current) setError(errorText(e) ?? '');
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   };
 
