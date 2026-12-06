@@ -2,7 +2,9 @@
  * The web tools card on Settings (MindStone-Agent #342 item 2), against a stand-in for the gateway:
  * PATCH config/tools applies the gateway's rules (turning the tools off is free; back on from false
  * needs advanced settings; a key named `secret` is refused as a plain secret, so the Brave key goes to
- * POST secrets/<name> and the config refers to it by tokenFile), and GET config gives the etag.
+ * POST secrets/<name> and the config refers to it by tokenFile; a save against an old etag is a 412; a
+ * SearXNG address that isn't a URL is a 422 with `errors[]`). The card saves against the etag Settings
+ * read the config with, never a fresh one.
  */
 import { join } from 'path';
 import { readFileSync } from 'fs';
@@ -19,6 +21,9 @@ type Json = Record<string, unknown>;
 const BASE = '/api/mindstone/admin';
 let config: Json;
 let advanced: boolean;
+/** The config's etag in the stand-in gateway; the page's is '"e1"'. */
+let gatewayEtag: string;
+let secretFails: boolean;
 const secrets: Record<string, string> = {};
 
 const mockGet = jest.fn(async (url: string) => {
@@ -33,6 +38,7 @@ const mockPost = jest.fn(async (url: string, body: Json) => {
     return { ok: true };
   }
   const secret = /\/secrets\/([^/]+)$/.exec(url);
+  if (secret && secretFails) throw { response: { status: 500, data: { error: 'disk full' } } };
   if (secret) {
     secrets[decodeURIComponent(secret[1])] = String(body.value);
     return { ok: true, tokenFile: `secrets/${decodeURIComponent(secret[1])}` };
@@ -51,6 +57,28 @@ function merge(target: unknown, patch: unknown): unknown {
 }
 const mockPatch = jest.fn(async (url: string, patch: Json) => {
   if (!url.startsWith(`${BASE}/config/tools`)) throw new Error(`unexpected PATCH ${url}`);
+  const ifMatch = new URL(url, 'http://x').searchParams.get('ifMatch');
+  if (ifMatch !== null && ifMatch !== gatewayEtag) {
+    throw { response: { status: 412, data: { ok: false, error: 'the config changed' } } };
+  }
+  const searchUrl = ((patch.web as Json | undefined)?.search as Json | undefined)?.url;
+  if (typeof searchUrl === 'string' && !/^https?:\/\//.test(searchUrl)) {
+    throw {
+      response: {
+        status: 422,
+        data: {
+          ok: false,
+          error: 'the config is not valid',
+          errors: [
+            {
+              path: 'tools.web.search.url',
+              error: 'must be an http or https URL with no user name, password, query or fragment',
+            },
+          ],
+        },
+      },
+    };
+  }
   const search = (patch.web as Json | undefined)?.search as Json | undefined;
   if (search && Object.hasOwn(search, 'secret')) {
     throw {
@@ -96,11 +124,13 @@ const onSaved = jest.fn(async () => undefined);
 
 function renderCard(isAdvanced = false) {
   advanced = isAdvanced;
-  return render(<WebTools config={config} advanced={isAdvanced} onSaved={onSaved} />);
+  return render(<WebTools config={config} etag={'"e1"'} advanced={isAdvanced} onSaved={onSaved} />);
 }
 
 beforeEach(() => {
   config = {};
+  gatewayEtag = '"e1"';
+  secretFails = false;
   for (const key of Object.keys(secrets)) delete secrets[key];
   mockGet.mockClear();
   mockPost.mockClear();
@@ -227,7 +257,7 @@ it('SearXNG saves its address and drops a stored Brave reference; none removes t
   expect(config).toEqual({
     tools: { web: { search: { provider: 'searxng', url: 'http://searxng:8080' } } },
   });
-  rerender(<WebTools config={config} advanced onSaved={onSaved} />);
+  rerender(<WebTools config={config} etag={'"e1"'} advanced onSaved={onSaved} />);
   fireEvent.change(screen.getByTestId('ms-web-provider-select'), { target: { value: '' } });
   fireEvent.click(screen.getByTestId('ms-web-provider-save'));
   await waitFor(() =>
@@ -245,7 +275,7 @@ it('without advanced settings the provider form is not shown, and says why', () 
 
 it("a refusal shows the gateway's words", async () => {
   advanced = false;
-  render(<WebTools config={config} advanced onSaved={onSaved} />);
+  render(<WebTools config={config} etag={'"e1"'} advanced onSaved={onSaved} />);
   fireEvent.change(screen.getByTestId('ms-web-provider-select'), { target: { value: 'searxng' } });
   fireEvent.change(screen.getByTestId('ms-web-searxng-url'), {
     target: { value: 'http://searxng:8080' },
@@ -257,4 +287,76 @@ it("a refusal shows the gateway's words", async () => {
     ),
   );
   expect(screen.queryByTestId('ms-web-advanced')).toBeNull();
+});
+
+it('saves against the etag Settings read: a change made elsewhere since is refused as stale', async () => {
+  gatewayEtag = '"e2"';
+  renderCard();
+  fireEvent.click(screen.getByTestId('ms-web-switch'));
+  await waitFor(() =>
+    expect(screen.getByTestId('ms-web-result')).toHaveTextContent('com_mindstone_stale_save'),
+  );
+  expect(mockGet).not.toHaveBeenCalled();
+  expect(mockPatch).toHaveBeenCalledWith(`${BASE}/config/tools?ifMatch=%22e1%22`, {
+    web: { enabled: false },
+  });
+  expect(config).toEqual({});
+  expect(onSaved).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).toHaveTextContent('com_mindstone_stale_save');
+  expect(screen.getByRole('status')).toHaveTextContent('');
+});
+
+it("a 422 shows the gateway's reason for each setting", async () => {
+  renderCard(true);
+  fireEvent.change(screen.getByTestId('ms-web-provider-select'), { target: { value: 'searxng' } });
+  fireEvent.change(screen.getByTestId('ms-web-searxng-url'), { target: { value: 'searxng:8080' } });
+  fireEvent.click(screen.getByTestId('ms-web-provider-save'));
+  const list = await screen.findByTestId('ms-web-errors');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'com_mindstone_not_saved the config is not valid',
+  );
+  expect(
+    within(list)
+      .getAllByRole('listitem')
+      .map((item) => item.textContent),
+  ).toEqual([
+    'tools.web.search.url: must be an http or https URL with no user name, password, query or fragment',
+  ]);
+  expect(onSaved).not.toHaveBeenCalled();
+});
+
+it('with a key stored: a new key replaces it, and none typed keeps it', async () => {
+  config = { tools: { web: { search: { provider: 'brave', tokenFile: BRAVE_TOKEN_FILE } } } };
+  renderCard(true);
+  expect(screen.getByText('com_mindstone_web_brave_key_replace')).toBeInTheDocument();
+  fireEvent.click(screen.getByTestId('ms-web-provider-save'));
+  await waitFor(() =>
+    expect(screen.getByTestId('ms-web-result')).toHaveTextContent(
+      'com_mindstone_web_provider_saved',
+    ),
+  );
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(mockPatch).toHaveBeenLastCalledWith(`${BASE}/config/tools?ifMatch=%22e1%22`, {
+    web: { search: { provider: 'brave', tokenFile: BRAVE_TOKEN_FILE, url: null } },
+  });
+  fireEvent.change(screen.getByTestId('ms-web-brave-key'), { target: { value: 'NEW-KEY' } });
+  fireEvent.click(screen.getByTestId('ms-web-provider-save'));
+  await waitFor(() =>
+    expect(mockPost).toHaveBeenCalledWith(`${BASE}/secrets/web-search-brave`, { value: 'NEW-KEY' }),
+  );
+  expect(secrets['web-search-brave']).toBe('NEW-KEY');
+});
+
+it('a key the secrets endpoint refuses is not referred to by the config', async () => {
+  secretFails = true;
+  renderCard(true);
+  fireEvent.change(screen.getByTestId('ms-web-provider-select'), { target: { value: 'brave' } });
+  fireEvent.change(screen.getByTestId('ms-web-brave-key'), { target: { value: 'KEY' } });
+  fireEvent.click(screen.getByTestId('ms-web-provider-save'));
+  await waitFor(() =>
+    expect(screen.getByRole('alert')).toHaveTextContent('com_mindstone_not_saved disk full'),
+  );
+  expect(mockPatch).not.toHaveBeenCalled();
+  expect(config).toEqual({});
+  expect(screen.getByTestId('ms-web-brave-key')).toHaveValue('KEY');
 });

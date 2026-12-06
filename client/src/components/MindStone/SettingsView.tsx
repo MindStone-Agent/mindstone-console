@@ -344,6 +344,7 @@ export default function MindStoneSettingsView() {
         {status && (
           <WebTools
             config={config}
+            etag={etag}
             advanced={permissions?.advancedSettings === true}
             onSaved={load}
           />

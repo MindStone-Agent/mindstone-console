@@ -45,12 +45,27 @@ function statusOf(error: unknown): number | undefined {
   return (error as { response?: { status?: number } })?.response?.status;
 }
 
+/** The gateway's per-setting reasons for a refusal (`errors[]`), as "path: reason" lines. */
+function fieldErrorsOf(error: unknown): string[] {
+  const errors = (error as { response?: { data?: { errors?: unknown } } })?.response?.data?.errors;
+  if (!Array.isArray(errors)) return [];
+  return errors.flatMap((item) => {
+    if (item === null || typeof item !== 'object') return [];
+    const { path, error: reason } = item as { path?: unknown; error?: unknown };
+    if (typeof reason !== 'string') return [];
+    return [visibleText(typeof path === 'string' && path ? `${path}: ${reason}` : reason)];
+  });
+}
+
 export default function WebTools({
   config,
+  etag,
   advanced,
   onSaved,
 }: {
   config: Record<string, unknown> | null;
+  /** The etag Settings read the config with: a save made against it is refused (412) if the config changed since. */
+  etag: string | null;
   advanced: boolean;
   onSaved: () => void | Promise<void>;
 }) {
@@ -58,16 +73,17 @@ export default function WebTools({
   const web = webSettingsOf(config);
   const on = web.enabled !== false;
   const [saving, setSaving] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; text: string; details?: string[] } | null>(
+    null,
+  );
   const [askToTurnOn, setAskToTurnOn] = useState(false);
   const [provider, setProvider] = useState<Provider>(web.search?.provider ?? '');
   const [url, setUrl] = useState(web.search?.url ?? '');
   const [key, setKey] = useState('');
 
-  /** PATCH config/tools against the config as it is now (If-Match). */
+  /** PATCH config/tools against the config as Settings shows it (If-Match): a change made elsewhere since is a 412. */
   const patchTools = async (body: Record<string, unknown>) => {
-    const current = await request.get<{ etag?: string }>(`${BASE}/config`);
-    const query = current?.etag ? `?ifMatch=${encodeURIComponent(current.etag)}` : '';
+    const query = etag ? `?ifMatch=${encodeURIComponent(etag)}` : '';
     await request.patch(`${BASE}/config/tools${query}`, body);
   };
 
@@ -78,9 +94,10 @@ export default function WebTools({
     let text = localize(
       status === 403 && !ask ? 'com_mindstone_not_changed' : 'com_mindstone_not_saved',
     );
+    const details = status === 412 ? [] : fieldErrorsOf(error);
     if (status === 412) text = localize('com_mindstone_stale_save');
     else if (reason) text = `${text} ${visibleText(reason)}`;
-    setResult({ ok: false, text });
+    setResult({ ok: false, text, ...(details.length ? { details } : {}) });
     if (ask) setAskToTurnOn(true);
   };
 
@@ -173,15 +190,26 @@ export default function WebTools({
           <li>{searchLine}</li>
         </ul>
       )}
-      <p
-        role={result?.ok ? 'status' : 'alert'}
-        className={
-          result?.ok ? 'mt-2 text-sm text-status-success' : 'mt-2 text-sm text-status-error'
-        }
-        data-testid="ms-web-result"
-      >
-        {result?.text ?? ''}
-      </p>
+      {/* Two live regions that stay mounted: a region that changes its role isn't announced reliably. */}
+      <div className="mt-2 text-sm" data-testid="ms-web-result">
+        <p role="status" className="text-status-success">
+          {result?.ok ? result.text : ''}
+        </p>
+        <div role="alert" className="text-status-error">
+          {result && !result.ok && (
+            <>
+              <p>{result.text}</p>
+              {result.details && (
+                <ul className="list-inside list-disc" data-testid="ms-web-errors">
+                  {result.details.map((line, index) => (
+                    <li key={index}>{line}</li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </div>
+      </div>
       {askToTurnOn && (
         <AdvancedRetry
           testId="ms-web-advanced"

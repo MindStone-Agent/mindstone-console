@@ -2019,9 +2019,15 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
         expect((await webOf())?.enabled, 'on again on Settings is on in the gateway config').toBe(true);
         proof.webTools = { start: startWeb ?? null, off: false, on: true };
       } finally {
-        // Put it back as J12 found it (unset is the default, on).
-        const restored = await patchConfig('tools', { web: { enabled: startWeb?.enabled ?? null } });
-        if (restored.status !== 200) recordRestoreFailure('J12', `the web tools' switch could not be put back (PATCH ${restored.status})`);
+        // Put it back as J12 found it (unset is the default, on), and read it back: a restore that throws
+        // or doesn't land is recorded, never lost.
+        try {
+          const restored = await patchConfig('tools', { web: { enabled: startWeb?.enabled ?? null } });
+          if (restored.status !== 200) recordRestoreFailure('J12', `the web tools' switch could not be put back (PATCH ${restored.status})`);
+          else if ((await webOf())?.enabled !== startWeb?.enabled) recordRestoreFailure('J12', `the web tools' switch read back as ${String((await webOf())?.enabled)}, not ${String(startWeb?.enabled)}`);
+        } catch (error) {
+          recordRestoreFailure('J12', `the web tools' switch could not be put back (${error instanceof Error ? error.message : String(error)})`);
+        }
       }
     });
 
