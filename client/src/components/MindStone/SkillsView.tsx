@@ -502,7 +502,9 @@ export default function MindStoneSkillsView() {
     }
     return [state[skill.source]];
   };
-  const stateText = (skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'overBudget' | 'disabled'>) =>
+  const stateText = (
+    skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'overBudget' | 'disabled'>,
+  ) =>
     stateOf(skill)
       .map((key) => localize(key))
       .join(' · ');
