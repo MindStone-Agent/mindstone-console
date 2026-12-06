@@ -56,6 +56,9 @@ const ALLOWED = [
     path: /^mcp\/servers\/[a-z0-9][a-z0-9-]{0,31}\/(discover|tools|tools\/remove)$/,
   },
   { method: 'POST', path: /^restart$/ },
+  // Release checks (MindStone-Agent #322): this install's version and the newest release; check now.
+  { method: 'GET', path: /^updates$/ },
+  { method: 'POST', path: /^updates\/check$/ },
   { method: 'GET', path: /^doctor$/ },
   { method: 'GET', path: /^logs$/ },
   { method: 'GET', path: /^approvals$/ },

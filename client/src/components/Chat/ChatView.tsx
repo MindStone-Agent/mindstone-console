@@ -19,6 +19,7 @@ import {
 } from '~/hooks';
 import { ChatContext, AddedChatContext, ChatFormProvider, useFileMapContext } from '~/Providers';
 import MindStoneStarterPrompts from '~/components/MindStone/StarterPrompts';
+import MindStoneUpdateBanner from '~/components/MindStone/UpdateBanner';
 import MindStoneSetupBanner from '~/components/MindStone/SetupBanner';
 import ApprovalProvider from './Messages/Content/ApprovalContext';
 import ConversationStarters from './Input/ConversationStarters';
@@ -171,6 +172,7 @@ function ChatView({ index = 0, project }: { index?: number; project?: TChatProje
                     readOnly={isSubagentThreadReadOnly}
                   />
                   <MindStoneSetupBanner />
+                  <MindStoneUpdateBanner />
                   <>
                     <div
                       className={cn(

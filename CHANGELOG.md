@@ -6,6 +6,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Changed
+- **Container images are published to GitHub Container Registry only, under MindStone names:** `ghcr.io/mindstone-agent/mindstone-console` and `mindstone-console-api` for releases. The development builds are `mindstone-console-dev`, `-dev-branch` and `-dev-staging`, each with an `-api` image. Docker Hub is used only when its credentials are set as repository secrets, so a release no longer fails without them. A release tag's images can also be built from the Actions tab, by running "Docker Images Build on Tag" with the tag's name.
+
 ## [0.1.0-beta] - 2026-12-06
 
 The first release of the MindStone Console on its own version line, based on LibreChat v0.8.8-rc3. Tested with **MindStone-Agent 0.2.0-beta** (the stack journey on this pair). The changes below are relative to that LibreChat base.
