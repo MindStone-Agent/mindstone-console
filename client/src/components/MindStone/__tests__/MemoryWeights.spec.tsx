@@ -7,9 +7,9 @@
 import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { LearnedMemory } from '../MemoryLearning';
+import MemoryWeights, { WeightsErrorBoundary } from '../MemoryWeights';
 import english from '~/locales/en/translation.json';
 import MemoryLearning from '../MemoryLearning';
-import MemoryWeights, { WeightsErrorBoundary } from '../MemoryWeights';
 
 jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string, values?: Record<string, string>) =>
