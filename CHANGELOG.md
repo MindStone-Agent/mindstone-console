@@ -8,6 +8,7 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ### Added
 - **The plan beside the chat** (MindStone-Agent #342 item 3): a Plan card above the message box shows the agent's plan for the open conversation (each step's status and "N of M done"), read again when a reply finishes; it collapses and **Clear plan** removes it. Each user reaches only their own conversations' plans (`/api/mindstone-plan/conversations/:id`). Settings has **Plans for longer requests**, a switch for the plan tool that needs no advanced settings. Needs MindStone-Agent with the todo tool.
+- **How a learned memory has been used** (MindStone-Agent #188): each row of "What I learned" on the Memory page shows, read only, **Times used**, **Prevented a mistake**, **Last used**, and **Marked important**, **Marked long-lasting** and **Fades by half every N days** when set, or **Not used yet**; then its latest changes (when, who: the agent, automatically or your settings; what changed; why, such as "the agent opened this memory"), and **Show history**, which reads them again from the gateway. Nothing asks the owner anything. The Console's proxy allows `GET memory/weights` with one `?id=` in a shape the gateway gives out (a memory file, learned memory, journal or transcript chunk id); anything else is a 400 before the gateway. With an older gateway (no such fields) the rows look as before. The gateway lists only the signed-in admin's own learned memories. Needs MindStone-Agent with experiential weighting.
 
 ## [0.2.0-beta] - 2026-12-06
 

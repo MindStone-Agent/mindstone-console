@@ -116,6 +116,12 @@ const ENDPOINTS = [
   { method: 'get', path: 'memory/learned', write: false },
   { method: 'post', path: 'memory/learned/20261205T140233123Z-1a2b3c4d/undo', write: true },
   { method: 'post', path: 'memory/learned/00000101T000000000Z-00000000/undo', write: true },
+  // One memory's weights, read only (MindStone-Agent #188), with an id in a shape the gateway gives out.
+  {
+    method: 'get',
+    path: 'memory/weights?id=learned%3Amemory%2Flearned%2F2026%2F12%2F20261205T140233123Z-1a2b3c4d.md',
+    write: false,
+  },
   { method: 'get', path: 'personas', write: false },
   // The persona builder (MindStone-Agent #125).
   { method: 'post', path: 'personas', write: true },
@@ -539,6 +545,15 @@ describe('MindStone admin proxy', () => {
       ['post', 'memory/pull/x'],
       ['post', 'x/memory/pull'],
       ['post', 'memory/models/pull'],
+      // A memory's weights (#188): GET only, no trailing slash, no path after it.
+      ['post', 'memory/weights?id=memory%3Amemory%2Fa.md'],
+      ['delete', 'memory/weights?id=memory%3Amemory%2Fa.md'],
+      ['patch', 'memory/weights'],
+      ['get', 'memory/weights/'],
+      ['get', 'memory/weights/?id=memory%3Amemory%2Fa.md'],
+      ['get', 'memory/weightsx'],
+      ['get', 'memory/weights/memory%3Amemory%2Fa.md'],
+      ['get', 'x/memory/weights'],
       // Learned memories (#317): GET the list; POST undo on one learned-memory id, exactly.
       ['post', 'memory/learned'],
       ['delete', 'memory/learned'],
@@ -1355,6 +1370,59 @@ describe('MindStone admin proxy', () => {
       expect([bad, response.status]).toEqual([bad, 400]);
       expect(fetchMock).not.toHaveBeenCalled();
     }
+  });
+
+  it("forwards one memory id, in a shape the gateway gives out, and only on a memory's weights (#188)", async () => {
+    const good = [
+      'learned:memory/learned/2026/12/20261205T140233123Z-1a2b3c4d.md',
+      'memory:memory/project_alpha.md',
+      'memory:memory/project_alpha.md#2',
+      'journal:journals/2026-12-01.md',
+      'transcript:YWdlbnQ6ZGVmYXVsdDptYWlu.jsonl:3f2a9c1e-1b2c-4d5e-8f90-123456789abc',
+      'transcript:YWdlbnQ6ZGVmYXVsdDptYWlu.jsonl:12#0',
+    ];
+    for (const id of good) {
+      fetchMock.mockClear();
+      const response = await request(app)
+        .get(`/api/mindstone/admin/memory/weights?id=${encodeURIComponent(id)}&x=1`)
+        .set('x-test-caller', 'readOnly');
+      expect([id, response.status]).toEqual([id, 200]);
+      expect(fetchMock.mock.calls[0]?.[0]).toBe(
+        `http://gateway.test:19790/admin/memory/weights?id=${encodeURIComponent(id)}`,
+      );
+    }
+    for (const bad of [
+      '',
+      'id=',
+      'id=..%2Fconfig',
+      'id=memory%3A..%2Fconfig.md',
+      'id=memory%3Amemory%2F..%2F..%2Fconfig.md',
+      'id=memory%3Amemory%2F.hidden.md',
+      'id=memory%3A%2Fetc%2Fpasswd.md',
+      'id=memory%3Amemory%2Fnote.txt',
+      'id=memory%3Amemory%2Fa%20b.md',
+      'id=log%3ALOG.md',
+      'id=kb%3Adocs%2Fa.md',
+      'id=local-note',
+      'id=memory%3Amemory%2Fa.md%0A',
+      'id=memory%3Amemory%2Fa.md%23x',
+      'id=transcript%3Aa%2Fb.jsonl%3A1',
+      `id=memory%3Amemory%2F${'a'.repeat(1100)}.md`,
+      'id=memory%3Amemory%2Fa.md&id=memory%3Amemory%2Fb.md',
+    ]) {
+      fetchMock.mockClear();
+      const response = await request(app)
+        .get(`/api/mindstone/admin/memory/weights?${bad}`)
+        .set('x-test-caller', 'manage');
+      expect([bad, response.status]).toEqual([bad, 400]);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+    // The id goes nowhere else.
+    fetchMock.mockClear();
+    await request(app)
+      .get('/api/mindstone/admin/memory/learned?id=memory%3Amemory%2Fa.md')
+      .set('x-test-caller', 'manage');
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('http://gateway.test:19790/admin/memory/learned');
   });
 
   it("passes the gateway's 503 reason on for a learned-memory undo, and nowhere else (#317)", async () => {

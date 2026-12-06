@@ -28,6 +28,16 @@ router.use(requireJwtAuth, requireCapability(SystemCapabilities.ACCESS_ADMIN));
 /** A learned memory's id, as the gateway checks it: e.g. 20261205T140233123Z-1a2b3c4d. */
 const LEARNED_ID = /^\d{8}T\d{9}Z-[0-9a-f]{8}$/;
 const LEARNED_UNDO_PATH = /^memory\/learned\/\d{8}T\d{9}Z-[0-9a-f]{8}\/undo$/;
+/**
+ * A memory's id as the gateway's GET /admin/memory/weights takes it (MindStone-Agent #188), in the shapes
+ * the gateway gives out: a memory file, learned memory or journal (`memory:`, `learned:` or `journal:` and
+ * its path from the data folder, ending .md: segments of letters, digits, dot, dash and underscore that
+ * never start with a dot, so no `..` and no dot folder), or a transcript chunk's source
+ * (`transcript:<base64url file name>.jsonl:<entry id>`); either with an optional chunk ordinal (`#<n>`).
+ * Anything else (a local document's free-form id included) is refused here, before the gateway.
+ */
+const WEIGHTS_MEMORY_ID =
+  /^(?:(?:memory|learned|journal):(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\/){0,8}[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\.md|transcript:[A-Za-z0-9_-]{1,400}\.jsonl:[A-Za-z0-9-]{1,64})(?:#\d{1,6})?$/;
 
 /** The gateway admin endpoints the Console may reach, and nothing else. */
 const ALLOWED = [
@@ -92,6 +102,9 @@ const ALLOWED = [
   // the gateway's own learned-memory id, exactly: its UTC creation time to the millisecond and 8
   // lowercase hex digits (mindstone-core memory/learning.ts LEARNED_MEMORY_ID).
   { method: 'GET', path: /^memory\/learned$/ },
+  // One memory's experiential weighting, read only (MindStone-Agent #188): its ranker fields and latest weight
+  // changes. The id goes as ?id=, checked against WEIGHTS_MEMORY_ID below; the gateway applies its owner rule.
+  { method: 'GET', path: /^memory\/weights$/ },
   // Four segments as they arrived, so an encoded slash (`<id>%2Fundo`) can't make up the path.
   { method: 'POST', path: LEARNED_UNDO_PATH, segments: 4 },
   { method: 'GET', path: /^personas$/ },
@@ -498,6 +511,14 @@ router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) =>
       params.push(`before=${before}`);
     }
     query = params.length > 0 ? `?${params.join('&')}` : '';
+  }
+  // A memory's weights (#188): exactly one id, in a shape the gateway gives out; nothing else is passed on.
+  if (path === 'memory/weights') {
+    const id = req.query?.id;
+    if (typeof id !== 'string' || id.length > 1024 || !WEIGHTS_MEMORY_ID.test(id)) {
+      return res.status(400).json({ ok: false, error: "id must be a memory's id" });
+    }
+    query = `?id=${encodeURIComponent(id)}`;
   }
   const longWait = LONG_WAIT.paths.has(path);
   // A browser that leaves a download stops it on the gateway, which frees its

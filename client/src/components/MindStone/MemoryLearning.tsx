@@ -16,11 +16,14 @@
  * with the gateway's words; any other failure, a 409 included (it can mean the
  * memory is still live but an undone copy already exists), keeps the row with
  * the gateway's reason.
+ *
+ * Each row also says how the memory has been used (MemoryWeights, MindStone-Agent #188), read only.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
+import MemoryWeights, { type MemoryWeightFields, type WeightChange } from './MemoryWeights';
 import AdvancedRetry, { refusalReason, unlocksWithAdvanced } from './AdvancedRetry';
 import { CONFIRMATION } from './confirmation';
 import { visibleText } from './visibleText';
@@ -40,6 +43,10 @@ export type LearnedMemory = {
   excerpt: string;
   created?: string | null;
   conversationId?: string | null;
+  /** Experiential weighting (MindStone-Agent #188); absent from an older gateway. */
+  memoryId?: string;
+  weights?: MemoryWeightFields;
+  recentWeightChanges?: WeightChange[];
 };
 
 type LearnedPage = { ok?: boolean; items?: LearnedMemory[]; next?: string };
@@ -117,6 +124,11 @@ function LearnedRow({
       >
         {visibleText(item.excerpt)}
       </p>
+      <MemoryWeights
+        memoryId={item.memoryId}
+        weights={item.weights}
+        recentWeightChanges={item.recentWeightChanges}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
