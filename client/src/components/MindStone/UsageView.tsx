@@ -10,14 +10,21 @@
  * fetched. A model with no price reads as unpriced, never as $0.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { GroupBy, UsageFilter, UsageGroup, UsageTotals, View } from './usageReport';
+import type {
+  ExportFormat,
+  GroupBy,
+  UsageFilter,
+  UsageGroup,
+  UsageTotals,
+  View,
+} from './usageReport';
 import type { TranslationKeys } from '~/hooks';
 import {
   PURPOSES,
   purposeLabelKey,
   costText,
   count,
-  downloadCsv,
+  downloadExport,
   fetchAllDays,
   fetchScope,
   fetchSummary,
@@ -244,18 +251,35 @@ export default function UsageView() {
     return key;
   };
 
-  const runExport = async () => {
+  const runExport = async (format: ExportFormat) => {
     setExportNote(null);
     try {
-      const groupBy = view === 'week' || view === 'month' ? undefined : (view as GroupBy);
-      const result = await downloadCsv(filter, groupBy);
+      if (format === 'csv') {
+        const groupBy = view === 'week' || view === 'month' ? undefined : (view as GroupBy);
+        const result = await downloadExport('csv', filter, groupBy);
+        setExportNote(
+          result.truncated
+            ? localize('com_mindstone_usage_export_truncated', { 0: count(result.rows ?? 0) })
+            : localize('com_mindstone_usage_export_done'),
+        );
+        return;
+      }
+      // The report as Word or PDF, grouped as the page is (weeks and months too).
+      const result = await downloadExport(format, filter, view);
       setExportNote(
         result.truncated
-          ? localize('com_mindstone_usage_export_truncated', { 0: count(result.rows ?? 0) })
-          : localize('com_mindstone_usage_export_done'),
+          ? localize('com_mindstone_usage_report_truncated')
+          : localize('com_mindstone_usage_report_done'),
       );
     } catch (e) {
-      setExportNote(errorText(e) ?? localize('com_mindstone_usage_export_failed'));
+      setExportNote(
+        errorText(e) ??
+          localize(
+            format === 'csv'
+              ? 'com_mindstone_usage_export_failed'
+              : 'com_mindstone_usage_report_failed',
+          ),
+      );
     }
   };
 
@@ -348,8 +372,24 @@ export default function UsageView() {
                 ))}
               </select>
             </label>
-            <button type="button" className={secondary} onClick={() => void runExport()}>
+            <button type="button" className={secondary} onClick={() => void runExport('csv')}>
               {localize('com_mindstone_usage_export_csv')}
+            </button>
+            <button
+              type="button"
+              className={secondary}
+              data-testid="ms-usage-export-docx"
+              onClick={() => void runExport('docx')}
+            >
+              {localize('com_mindstone_usage_export_docx')}
+            </button>
+            <button
+              type="button"
+              className={secondary}
+              data-testid="ms-usage-export-pdf"
+              onClick={() => void runExport('pdf')}
+            >
+              {localize('com_mindstone_usage_export_pdf')}
             </button>
           </div>
           {activeFilters.length > 0 && (

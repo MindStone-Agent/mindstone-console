@@ -223,6 +223,90 @@ describe('what the browser gets back', () => {
     expect(res.text).toBe('at,model\n2026-12-01,openai/gpt-5\n');
   });
 
+  it.each([
+    ['export.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+    ['export.pdf', 'application/pdf'],
+  ])(
+    'the report as %s: the gateway’s bytes exactly, with its download and count headers',
+    async (path, type) => {
+      // Bytes that are not UTF-8 (a zip or PDF holds plenty): a text read would change them.
+      const bytes = Buffer.from([
+        0x50, 0x4b, 0x03, 0x04, 0xff, 0xfe, 0x00, 0x80, 0xc3, 0x28, 0x25, 0x50,
+      ]);
+      answer = () => ({
+        type,
+        body: bytes,
+        headers: {
+          'content-disposition': `attachment; filename="usage-report-by-week.${path.split('.')[1]}"`,
+          'x-mindstone-usage-rows': '12',
+          'x-other': 'dropped',
+        },
+      });
+      const res = await request(app(CALLERS.admin))
+        .get(`/api/mindstone-usage/${path}?groupBy=week&from=2026-11-01`)
+        .buffer(true)
+        .parse((r, done) => {
+          const chunks = [];
+          r.on('data', (c) => chunks.push(c));
+          r.on('end', () => done(null, Buffer.concat(chunks)));
+        });
+      expect(res.status).toBe(200);
+      expect(seen[0].url).toBe(`/admin/usage/${path}?from=2026-11-01&groupBy=week`);
+      expect(res.headers['content-type']).toBe(type);
+      expect(res.headers['content-disposition']).toMatch(
+        /^attachment; filename="usage-report-by-week\./,
+      );
+      expect(res.headers['x-mindstone-usage-rows']).toBe('12');
+      expect(res.headers['x-other']).toBeUndefined();
+      expect(res.headers['cache-control']).toBe('private, no-store');
+      expect(Buffer.compare(res.body, bytes)).toBe(0);
+    },
+  );
+
+  it('a document route passes through only its own type when 200; anything else is JSON or 502', async () => {
+    answer = () => ({ type: 'application/pdf', body: '%PDF-1.4' });
+    expect((await request(app(CALLERS.admin)).get('/api/mindstone-usage/export.docx')).status).toBe(
+      502,
+    );
+    answer = () => ({ type: 'application/pdf', body: '%PDF-1.4' });
+    expect((await request(app(CALLERS.admin)).get('/api/mindstone-usage/summary')).status).toBe(
+      502,
+    );
+    answer = () => ({ status: 400, body: '{"ok":false,"error":"groupBy is one of day, week"}' });
+    const refused = await request(app(CALLERS.admin)).get(
+      '/api/mindstone-usage/export.pdf?groupBy=team',
+    );
+    expect(refused.status).toBe(400);
+    expect(refused.body).toEqual({ ok: false, error: 'groupBy is one of day, week' });
+  });
+
+  it('a gateway error carrying a document type is never passed through as a document', async () => {
+    answer = () => ({ status: 500, type: 'application/pdf', body: '%PDF-1.4 broken' });
+    const res = await request(app(CALLERS.admin)).get('/api/mindstone-usage/export.pdf');
+    expect(res.status).toBe(502);
+    expect(res.headers['content-type']).toMatch(/^application\/json/);
+  });
+
+  it.each([
+    ['user', 'user'],
+    ['readOnly', 'user'],
+    ['admin', 'admin'],
+  ])('a document export by %s is forwarded as %s, with their own id', async (name, role) => {
+    answer = () => ({ type: 'application/pdf', body: Buffer.from('%PDF-1.4') });
+    await request(app(CALLERS[name])).get('/api/mindstone-usage/export.pdf');
+    expect(seen[0].url).toBe('/admin/usage/export.pdf');
+    expect(seen[0].headers['x-mindstone-user-role']).toBe(role);
+    expect(seen[0].headers['x-mindstone-user-id']).toBe(CALLERS[name].id);
+  });
+
+  it('a non-admin’s document of another user is 403, and the gateway is not asked', async () => {
+    const res = await request(app(CALLERS.user)).get(
+      '/api/mindstone-usage/export.pdf?user=u-admin',
+    );
+    expect(res.status).toBe(403);
+    expect(seen).toHaveLength(0);
+  });
+
   it('an answer that is neither JSON nor CSV is 502', async () => {
     answer = () => ({ status: 500, type: 'text/html', body: '<html>' });
     const res = await request(app(CALLERS.user)).get('/api/mindstone-usage/summary');
