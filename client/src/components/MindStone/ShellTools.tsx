@@ -79,6 +79,8 @@ export default function ShellTools() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmServer, setConfirmServer] = useState(false);
+  /** The choice just clicked, shown checked while its save runs; cleared on success, reverted on refusal or cancel. */
+  const [pending, setPending] = useState<ShellMode | null>(null);
   const [askAdvanced, setAskAdvanced] = useState<ShellMode | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -108,9 +110,13 @@ export default function ShellTools() {
       const data = await request.put(`${BASE}/tools/shell`, { mode });
       const next = shellToolsStateOf(data);
       if (next) setState(next);
+      setPending(null);
       setConfirmServer(false);
       setResult({ ok: true, text: localize(SAVED[mode]) });
     } catch (error) {
+      // Refused: the radios go back to the saved setting.
+      setPending(null);
+      setConfirmServer(false);
       const reason = refusalReason(error);
       if (unlocksWithAdvanced(error, UNLOCK_PATHS)) setAskAdvanced(mode);
       const text =
@@ -124,15 +130,18 @@ export default function ShellTools() {
   };
 
   const choose = (mode: ShellMode) => {
-    if (mode === current && !confirmServer) return;
+    if (mode === current && !confirmServer && pending === null) return;
     setResult(null);
     setAskAdvanced(null);
     if (mode === 'server') {
       // Unsandboxed on the server: a second click, under the warning.
+      setPending(null);
       setConfirmServer(true);
       return;
     }
     setConfirmServer(false);
+    // Shown checked at once, while the save runs.
+    setPending(mode);
     void save(mode);
   };
 
@@ -170,7 +179,7 @@ export default function ShellTools() {
                 type="radio"
                 name="ms-shell-mode"
                 value={mode}
-                checked={confirmServer ? mode === 'server' : current === mode}
+                checked={confirmServer ? mode === 'server' : (pending ?? current) === mode}
                 disabled={unavailable}
                 onChange={() => choose(mode)}
                 data-testid={`ms-shell-mode-${mode}`}
@@ -208,7 +217,10 @@ export default function ShellTools() {
               type="button"
               className={secondary}
               disabled={saving}
-              onClick={() => setConfirmServer(false)}
+              onClick={() => {
+                setConfirmServer(false);
+                setPending(null);
+              }}
             >
               {localize('com_ui_cancel')}
             </button>
@@ -223,7 +235,10 @@ export default function ShellTools() {
             buttonLabel={localize('com_mindstone_turn_on_and_save')}
             disabled={saving}
             onGranted={() => save(askAdvanced)}
-            onCancel={() => setAskAdvanced(null)}
+            onCancel={() => {
+              setAskAdvanced(null);
+              setPending(null);
+            }}
           />
         </div>
       )}

@@ -18,8 +18,11 @@ jest.mock('~/hooks', () => ({
 type Json = Record<string, unknown>;
 let state: Json;
 let refuseNext: { status: number; data: Json } | null;
+/** When set, a PUT waits for this before answering: the save is in flight until it resolves. */
+let holdPut: Promise<void> | null;
 const mockGet = jest.fn(async (_url: string) => state);
 const mockPut = jest.fn(async (_url: string, body: Json) => {
+  if (holdPut) await holdPut;
   if (refuseNext) {
     const refusal = refuseNext;
     refuseNext = null;
@@ -51,6 +54,7 @@ const base = (over: Json = {}): Json => ({
 beforeEach(() => {
   state = base();
   refuseNext = null;
+  holdPut = null;
   mockGet.mockClear();
   mockPut.mockClear();
   mockPost.mockClear();
@@ -157,4 +161,49 @@ it('picking the mode that is already set sends nothing', async () => {
   await waitFor(() => expect(screen.getByTestId('ms-shell-mode-sandbox')).toBeChecked());
   fireEvent.click(screen.getByTestId('ms-shell-mode-sandbox'));
   expect(mockPut).not.toHaveBeenCalled();
+});
+
+it('the clicked choice shows checked at once, while its save is in flight', async () => {
+  let release: () => void = () => undefined;
+  holdPut = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  render(<ShellTools />);
+  await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+  fireEvent.click(screen.getByTestId('ms-shell-mode-sandbox'));
+  // The PUT hasn't answered yet: the click has landed anyway.
+  expect(mockPut).toHaveBeenCalledWith('/api/mindstone/admin/tools/shell', { mode: 'sandbox' });
+  expect(screen.getByTestId('ms-shell-mode-sandbox')).toBeChecked();
+  expect(screen.getByTestId('ms-shell-mode-off')).not.toBeChecked();
+  release();
+  await waitFor(() =>
+    expect(screen.getByRole('status')).toHaveTextContent('com_mindstone_shell_saved_sandbox'),
+  );
+  expect(screen.getByTestId('ms-shell-mode-sandbox')).toBeChecked();
+});
+
+it('a refused save puts the radios back to the saved setting, then asks for advanced settings', async () => {
+  let release: () => void = () => undefined;
+  holdPut = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  refuseNext = {
+    status: 403,
+    data: {
+      ok: false,
+      error: 'changing shell tools needs the advanced-settings permission',
+      errors: [{ path: 'tools.shell', error: 'needs the advanced-settings permission' }],
+    },
+  };
+  render(<ShellTools />);
+  await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+  fireEvent.click(screen.getByTestId('ms-shell-mode-sandbox'));
+  expect(screen.getByTestId('ms-shell-mode-sandbox')).toBeChecked();
+  // The PUT is sent before the prompt appears.
+  expect(mockPut).toHaveBeenCalledTimes(1);
+  expect(screen.queryByTestId('ms-shell-tools-advanced')).toBeNull();
+  release();
+  await waitFor(() => expect(screen.getByTestId('ms-shell-tools-advanced')).toBeInTheDocument());
+  expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked();
+  expect(screen.getByTestId('ms-shell-mode-sandbox')).not.toBeChecked();
 });
