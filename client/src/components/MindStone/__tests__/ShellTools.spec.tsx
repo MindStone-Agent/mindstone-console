@@ -1,0 +1,149 @@
+/**
+ * Shell tools for the agent on Settings: reads GET tools/shell; Off and In the sandbox save at once;
+ * On the server asks for a second click under the warning; a 403 that names tools.shell asks for advanced
+ * settings inline and saves again; In the sandbox can't be picked when the gateway has no sandbox; an
+ * install that lost its shell tools on update says so.
+ */
+import { join } from 'path';
+import { readFileSync } from 'fs';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import english from '~/locales/en/translation.json';
+import ShellTools, { shellToolsStateOf } from '../ShellTools';
+
+jest.mock('~/hooks', () => ({
+  useLocalize: () => (key: string, values?: Record<string, string>) =>
+    values ? `${key} ${Object.values(values).join(' ')}` : key,
+}));
+
+type Json = Record<string, unknown>;
+let state: Json;
+let refuseNext: { status: number; data: Json } | null;
+const mockGet = jest.fn(async (_url: string) => state);
+const mockPut = jest.fn(async (_url: string, body: Json) => {
+  if (refuseNext) {
+    const refusal = refuseNext;
+    refuseNext = null;
+    throw { response: refusal };
+  }
+  state = { ...state, mode: body.mode };
+  return state;
+});
+const mockPost = jest.fn(async (_url: string, _body: Json) => ({ ok: true }));
+jest.mock('librechat-data-provider', () => ({
+  ...jest.requireActual('librechat-data-provider'),
+  request: {
+    get: (url: string) => mockGet(url),
+    put: (url: string, body: Json) => mockPut(url, body),
+    post: (url: string, body: Json) => mockPost(url, body),
+  },
+}));
+
+const base = (over: Json = {}): Json => ({
+  ok: true,
+  mode: 'off',
+  tools: [],
+  terminalTools: [],
+  carryOver: false,
+  sandbox: { available: true },
+  ...over,
+});
+
+beforeEach(() => {
+  state = base();
+  refuseNext = null;
+  mockGet.mockClear();
+  mockPut.mockClear();
+  mockPost.mockClear();
+});
+
+it('every key it uses is in the English translations', () => {
+  const source = readFileSync(join(__dirname, '../ShellTools.tsx'), 'utf8');
+  for (const key of new Set(source.match(/com_mindstone_[a-z0-9_]+/g)))
+    expect(english).toHaveProperty(key);
+});
+
+it('keeps only an answer with a known mode', () => {
+  expect(shellToolsStateOf({ mode: 'nope' })).toBeNull();
+  expect(shellToolsStateOf(null)).toBeNull();
+  expect(shellToolsStateOf({ mode: 'custom', tools: ['bash', 7] })?.tools).toEqual(['bash']);
+});
+
+it('shows the current mode and puts In the sandbox on at once', async () => {
+  render(<ShellTools />);
+  await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+  fireEvent.click(screen.getByTestId('ms-shell-mode-sandbox'));
+  await waitFor(() =>
+    expect(screen.getByRole('status')).toHaveTextContent('com_mindstone_shell_saved_sandbox'),
+  );
+  expect(mockPut).toHaveBeenCalledWith('/api/mindstone/admin/tools/shell', { mode: 'sandbox' });
+  expect(screen.getByTestId('ms-shell-mode-sandbox')).toBeChecked();
+});
+
+it('On the server needs a second click under the warning', async () => {
+  render(<ShellTools />);
+  await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+  fireEvent.click(screen.getByTestId('ms-shell-mode-server'));
+  expect(screen.getByTestId('ms-shell-server-warning')).toHaveTextContent(
+    'com_mindstone_shell_server_warning',
+  );
+  expect(mockPut).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByTestId('ms-shell-server-confirm'));
+  await waitFor(() =>
+    expect(screen.getByRole('status')).toHaveTextContent('com_mindstone_shell_saved_server'),
+  );
+  expect(mockPut).toHaveBeenCalledWith('/api/mindstone/admin/tools/shell', { mode: 'server' });
+  expect(screen.queryByTestId('ms-shell-server-warning')).toBeNull();
+});
+
+it('a refusal for advanced settings asks inline, then saves again', async () => {
+  refuseNext = {
+    status: 403,
+    data: {
+      ok: false,
+      error: 'changing shell tools needs the advanced-settings permission',
+      errors: [{ path: 'tools.shell', error: 'needs the advanced-settings permission' }],
+    },
+  };
+  render(<ShellTools />);
+  await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+  fireEvent.click(screen.getByTestId('ms-shell-mode-sandbox'));
+  await waitFor(() => expect(screen.getByTestId('ms-shell-tools-advanced')).toBeInTheDocument());
+  expect(screen.getByRole('alert', { hidden: false })).toBeTruthy();
+  const phrase = screen.getByLabelText('com_mindstone_confirmation');
+  fireEvent.change(phrase, { target: { value: 'enable advanced settings' } });
+  fireEvent.click(screen.getByText('com_mindstone_turn_on_and_save'));
+  await waitFor(() =>
+    expect(screen.getByRole('status')).toHaveTextContent('com_mindstone_shell_saved_sandbox'),
+  );
+  expect(mockPost).toHaveBeenCalledWith('/api/mindstone/admin/permissions/advanced', {
+    enabled: true,
+    confirm: 'enable advanced settings',
+  });
+  expect(mockPut).toHaveBeenCalledTimes(2);
+});
+
+it('In the sandbox is not offered when the gateway has no sandbox', async () => {
+  state = base({ sandbox: { available: false, reason: 'this install has no sandbox' } });
+  render(<ShellTools />);
+  await waitFor(() => expect(screen.getByTestId('ms-shell-mode-sandbox')).toBeDisabled());
+  expect(screen.getByText(/this install has no sandbox/)).toBeInTheDocument();
+});
+
+it('an install that lost its shell tools on update says so, without changing anything', async () => {
+  state = base({ carryOver: true, terminalTools: ['read', 'bash'] });
+  render(<ShellTools />);
+  await waitFor(() =>
+    expect(screen.getByTestId('ms-shell-tools-carry-over')).toHaveTextContent('read, bash'),
+  );
+  expect(mockPut).not.toHaveBeenCalled();
+});
+
+it('a partial list set by hand reads as custom', async () => {
+  state = base({ mode: 'custom', tools: ['bash'] });
+  render(<ShellTools />);
+  await waitFor(() =>
+    expect(screen.getByTestId('ms-shell-tools-custom')).toHaveTextContent('bash'),
+  );
+  for (const mode of ['off', 'sandbox', 'server'])
+    expect(screen.getByTestId(`ms-shell-mode-${mode}`)).not.toBeChecked();
+});

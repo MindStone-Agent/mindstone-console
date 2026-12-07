@@ -83,6 +83,10 @@ const ALLOWED = [
   { method: 'GET', path: /^usage\/prices$/ },
   { method: 'PUT', path: /^usage\/prices$/ },
   { method: 'GET', path: /^doctor$/ },
+  // Shell tools for the agent (MindStone-Agent: off, in the sandbox, or on the server): read, and set with
+  // the advanced-settings permission, which the gateway checks and audits.
+  { method: 'GET', path: /^tools\/shell$/ },
+  { method: 'PUT', path: /^tools\/shell$/ },
   { method: 'GET', path: /^logs$/ },
   { method: 'GET', path: /^approvals$/ },
   { method: 'GET', path: /^approvals\/[0-9a-f-]{8,36}$/ },

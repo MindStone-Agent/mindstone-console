@@ -88,6 +88,8 @@ const ENDPOINTS = [
   { method: 'get', path: 'usage/prices', write: false },
   { method: 'put', path: 'usage/prices', write: true },
   { method: 'get', path: 'doctor', write: false },
+  { method: 'get', path: 'tools/shell', write: false },
+  { method: 'put', path: 'tools/shell', write: true },
   { method: 'get', path: 'logs', write: false },
   { method: 'get', path: 'approvals', write: false },
   { method: 'get', path: 'approvals/0b5e7c1a-1111-4222-8333-444455556666', write: false },
@@ -411,6 +413,13 @@ describe('MindStone admin proxy', () => {
       ['delete', 'usage/prices'],
       ['get', 'usage/summary'],
       ['put', 'usage/prices/x'],
+      // Shell tools: GET and PUT tools/shell only.
+      ['post', 'tools/shell'],
+      ['patch', 'tools/shell'],
+      ['delete', 'tools/shell'],
+      ['put', 'tools/shellx'],
+      ['put', 'tools/shell/x'],
+      ['get', 'tools'],
       // Diagnostics: GET doctor and logs only.
       ['get', 'doctorx'],
       ['get', 'doctor/x'],
