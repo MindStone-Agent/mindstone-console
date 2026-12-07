@@ -87,6 +87,9 @@ it('On the server needs a second click under the warning', async () => {
     'com_mindstone_shell_server_warning',
   );
   expect(mockPut).not.toHaveBeenCalled();
+  // Only the pending choice is checked while the warning shows.
+  expect(screen.getByTestId('ms-shell-mode-server')).toBeChecked();
+  expect(screen.getByTestId('ms-shell-mode-off')).not.toBeChecked();
   fireEvent.click(screen.getByTestId('ms-shell-server-confirm'));
   await waitFor(() =>
     expect(screen.getByRole('status')).toHaveTextContent('com_mindstone_shell_saved_server'),
@@ -146,4 +149,12 @@ it('a partial list set by hand reads as custom', async () => {
   );
   for (const mode of ['off', 'sandbox', 'server'])
     expect(screen.getByTestId(`ms-shell-mode-${mode}`)).not.toBeChecked();
+});
+
+it('picking the mode that is already set sends nothing', async () => {
+  state = base({ mode: 'sandbox' });
+  render(<ShellTools />);
+  await waitFor(() => expect(screen.getByTestId('ms-shell-mode-sandbox')).toBeChecked());
+  fireEvent.click(screen.getByTestId('ms-shell-mode-sandbox'));
+  expect(mockPut).not.toHaveBeenCalled();
 });

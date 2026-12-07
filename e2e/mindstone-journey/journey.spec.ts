@@ -3126,12 +3126,17 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
       note(testInfo, `the agent ran the command: the reply has ${want}`);
     });
   } finally {
-    // Put back what the step changed, through the same route the card uses.
-    const restore = await consoleApi<Shell>(page, 'PUT', '/api/mindstone/admin/tools/shell', {
-      mode: ['off', 'sandbox', 'server'].includes(previous) ? previous : 'off',
-    });
-    evidence.restore = { status: restore.status, mode: restore.json?.mode };
-    if (restore.status !== 200) recordRestoreFailure('J15', `shell tools left at ${choice} (PUT tools/shell -> ${restore.status}; was ${previous})`);
+    // Put back what the step changed, through the same route the card uses. A setting edited by hand
+    // ("custom") can't be put back through it: say so in restore-failures.tsv rather than pretend.
+    if (['off', 'sandbox', 'server'].includes(previous)) {
+      const restore = await consoleApi<Shell>(page, 'PUT', '/api/mindstone/admin/tools/shell', { mode: previous });
+      evidence.restore = { status: restore.status, mode: restore.json?.mode };
+      if (restore.status !== 200 || restore.json?.mode !== previous)
+        recordRestoreFailure('J15', `shell tools left at ${choice} (PUT tools/shell -> ${restore.status}, mode ${restore.json?.mode}; was ${previous})`);
+    } else {
+      evidence.restore = { skipped: `the previous setting was ${previous}, which the route can't set` };
+      recordRestoreFailure('J15', `shell tools left at ${choice}: the previous setting was ${previous} (edited by hand), which the shell tools route can't put back`);
+    }
     await attachText(testInfo, 'shell-tools-evidence.json', JSON.stringify(evidence, null, 2));
   }
 });

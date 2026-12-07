@@ -124,6 +124,7 @@ export default function ShellTools() {
   };
 
   const choose = (mode: ShellMode) => {
+    if (mode === current && !confirmServer) return;
     setResult(null);
     setAskAdvanced(null);
     if (mode === 'server') {
@@ -169,7 +170,7 @@ export default function ShellTools() {
                 type="radio"
                 name="ms-shell-mode"
                 value={mode}
-                checked={current === mode || (mode === 'server' && confirmServer)}
+                checked={confirmServer ? mode === 'server' : current === mode}
                 disabled={unavailable}
                 onChange={() => choose(mode)}
                 data-testid={`ms-shell-mode-${mode}`}
