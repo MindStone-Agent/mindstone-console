@@ -3,10 +3,12 @@
  * state between steps, sign-in, and reading a conversation's persisted
  * messages. Nothing here prints a secret.
  */
+import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import type { Locator, Page, TestInfo } from '@playwright/test';
+import type { Browser, BrowserContext, Locator, Page, TestInfo } from '@playwright/test';
 
 export const EVIDENCE = process.env.UAT_EVIDENCE_DIR ?? path.resolve(__dirname, '..', 'evidence', 'manual');
 export const SHOTS = path.join(EVIDENCE, 'screens');
@@ -1528,3 +1530,114 @@ export const {
 /** Text that means the Console showed an error, not an answer. */
 export const ERROR_REPLY =
   /(routing_error|no model route|something went wrong|an error occurred|error occurred while|\b(401|403|404|500|501|502|503)\b.*(error|unauthorized|not implemented)|ECONNREFUSED|fetch failed)/i;
+
+// ---- The user journeys' scaffolding (MindStone-Agent #388, epic #387; design section 15) ----
+// J0 uses all of it; J15 onward build on it: a second (and third) USER account, "(API probe)" steps against the
+// Console's or the gateway's routes as a given account, and the stack-install gate. Judged by lib/user-journey.js,
+// shared with lib/user-journey.selftest.mjs.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const userJourney = require('./user-journey.js') as {
+  REFUSED_STATUSES: number[];
+  stackModeDecision: (arg: { journey: string; installMode?: string; flag?: string; flagOn?: boolean }) => {
+    verdict: 'run' | 'pending' | 'fail';
+    why: string;
+  };
+  probeReasons: (result: ProbeResult, expectation: ProbeExpectation) => string[];
+  scaffoldExpectations: (arg: { email: string; broken?: boolean }) => {
+    allowed: { path: string; expectation: ProbeExpectation };
+    refused: { path: string; expectation: ProbeExpectation };
+  };
+};
+export const { REFUSED_STATUSES, stackModeDecision, probeReasons, scaffoldExpectations } = userJourney;
+
+/** What a probe expects: a status (or one of several), or a refusal (401, 403 or 404); body fields that must equal; strings the body must not hold. */
+export type ProbeExpectation = { status?: number | number[]; refused?: boolean; body?: Record<string, unknown>; excludes?: string[] };
+export type ProbeResult = { method: string; path: string; status: number; json: unknown };
+
+/**
+ * A Console account made in the stack's Console container with LibreChat's own create-user (the Console has no page
+ * for adding users): J14's non-admin and the user journeys' User 2 and User 3. The password reaches create-user on
+ * stdin, never argv. Returns create-user's output.
+ */
+export function createConsoleUser(email: string, name: string, username: string, password: string): string {
+  const dir = process.env.UAT_STACK_DIR;
+  const project = process.env.UAT_STACK_PROJECT;
+  if (!dir || !project) throw new Error('a second Console account needs the stack install (UAT_STACK_DIR, UAT_STACK_PROJECT)');
+  // The stack's own compose files, named, as lib/stack-files.js does: never a default.
+  const files = ['-f', path.join(dir, 'compose.yml')];
+  if (fs.existsSync(path.join(dir, 'compose.override.yml'))) files.push('-f', path.join(dir, 'compose.override.yml'));
+  return execFileSync(
+    'docker',
+    ['compose', '-p', project, '--project-directory', dir, ...files, 'exec', '-T', 'console', 'npm', 'run', '--silent', 'create-user', '--', email, name, username, '--email-verified=true'],
+    { input: `${password}\n`, encoding: 'utf8', timeout: 120_000 },
+  );
+}
+
+/** A USER account signed in in its own browser context. close() closes that context. */
+export type UserAccount = {
+  label: string;
+  email: string;
+  userId: string;
+  role: string;
+  context: BrowserContext;
+  page: Page;
+  close: () => Promise<void>;
+};
+
+/**
+ * A new USER account (User 2, User 3, ...), as J14 U5 makes its non-admin: created with createConsoleUser under a fresh
+ * per-run email, signed in on /login in a fresh browser context (no session shared with the admin's page), and
+ * checked to be a plain USER through GET /api/user. `label` names it in the evidence (`create-user-<label>.txt`).
+ * The caller closes it (try/finally) when done.
+ */
+export async function newUserAccount(browser: Browser, testInfo: TestInfo, label: string): Promise<UserAccount> {
+  const slug = label.toLowerCase().replace(/[^a-z0-9]/g, '') || 'user';
+  const stamp = `${Date.now().toString(36)}${crypto.randomBytes(2).toString('hex')}`;
+  const email = `uat-${slug}-${stamp}@example.com`;
+  const password = `Uat-${stamp}-${crypto.randomBytes(8).toString('hex')}!`;
+  const made = createConsoleUser(email, `UAT ${label}`, `uat${slug}${stamp}`, password);
+  await attachText(testInfo, `create-user-${slug}.txt`, made.split(password).join('<password>'));
+  const context = await browser.newContext({ baseURL: process.env.UAT_CONSOLE_URL });
+  try {
+    const page = await context.newPage();
+    await navigate(page, '/login');
+    await page.getByLabel('Email').fill(email);
+    await fillSecret(page.getByLabel('Password'), password);
+    await page.getByTestId('login-button').click();
+    await page.waitForURL(/\/c\//, { timeout: 60_000 });
+    const me = await consoleApi<{ id?: string; _id?: string; role?: string; email?: string }>(page, 'GET', '/api/user');
+    const userId = String(me.json?.id ?? me.json?._id ?? '');
+    if (me.status !== 200 || !userId) throw new Error(`${label} signed in, but GET /api/user answered ${me.status} with no user id`);
+    if (me.json?.role !== 'USER') throw new Error(`${label} should be a plain USER, but GET /api/user says role ${JSON.stringify(me.json?.role)}`);
+    return { label, email, userId, role: me.json.role, context, page, close: () => context.close() };
+  } catch (error) {
+    await context.close().catch(() => undefined);
+    throw error;
+  }
+}
+
+/** An "(API probe)": a Console route called from `page`'s signed-in account (its own cookie and token), not through the UI. */
+export async function consoleProbe(page: Page, method: string, route: string, body?: unknown): Promise<ProbeResult> {
+  const { status, json } = await consoleApi(page, method, route, body);
+  return { method, path: route, status, json };
+}
+
+/**
+ * An "(API probe)" straight to the gateway, as a given account (its Console user id and role, the identity the Console
+ * forwards), with the harness's gateway credentials. GET, or POST with a body.
+ */
+export async function gatewayProbe(
+  route: string,
+  caller: { userId: string; role: 'admin' | 'user' },
+  options: { method?: 'GET' | 'POST'; body?: unknown } = {},
+): Promise<ProbeResult> {
+  const method = options.method ?? 'GET';
+  const { status, json } = method === 'POST' ? await gatewayPostJson(route, options.body ?? {}, caller) : await gatewayJson(route, caller);
+  return { method, path: route, status, json };
+}
+
+/** Fails the step, naming every reason, unless the probe meets its expectation (lib/user-journey.js probeReasons). */
+export function expectProbe(result: ProbeResult, expectation: ProbeExpectation, what: string): void {
+  const reasons = probeReasons(result, expectation);
+  if (reasons.length) throw new Error(`${what}: ${reasons.join('; ')}`);
+}

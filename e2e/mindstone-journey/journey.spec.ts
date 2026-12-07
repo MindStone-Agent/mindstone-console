@@ -29,7 +29,6 @@
  * step with "state changed: review this PENDING test", so a landed (or half
  * landed) feature can't sit unnoticed as PENDING.
  */
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -111,6 +110,12 @@ import {
   SETUP_STEPS,
   CHANGE_STEPS,
   IN_PLACE_STEPS,
+  createConsoleUser,
+  newUserAccount,
+  consoleProbe,
+  expectProbe,
+  stackModeDecision,
+  scaffoldExpectations,
 } from './lib/journey';
 import type { FlowName, IndexVector, ParityRow, PersonaTurnEvidence, Reply, StoredMessage } from './lib/journey';
 
@@ -125,6 +130,7 @@ const ISSUES = {
   personaBuilder: 'MindStone-Agent#125 (persona builder: admin API #142, Console #36)',
   settingsParity: 'MindStone-Agent#140 (settings parity: every setup choice has a Settings equivalent)',
   usage: 'MindStone-Agent#323 (usage and cost report)',
+  userJourneys: 'MindStone-Agent#388 (user-journey scaffolding, epic #387)',
 };
 
 /** The phrase as a phone or autocomplete types it: a capital and a trailing space (#18). */
@@ -2726,21 +2732,6 @@ test('J10 persona builder in the Console: a skill and a private KB, saved not ac
 const AZURE_CHOICE = /^Azure OpenAI\b/;
 const AZURE_FORM = 'ms-ent-form-azure-openai';
 
-/** J14's second user, a non-admin, made in the stack's Console container with LibreChat's own create-user. */
-function createConsoleUser(email: string, name: string, username: string, password: string): string {
-  const dir = process.env.UAT_STACK_DIR;
-  const project = process.env.UAT_STACK_PROJECT;
-  if (!dir || !project) throw new Error('J14 needs the stack install (UAT_STACK_DIR, UAT_STACK_PROJECT)');
-  // The stack's own compose files, named, as lib/stack-files.js does: never a default.
-  const files = ['-f', path.join(dir, 'compose.yml')];
-  if (fs.existsSync(path.join(dir, 'compose.override.yml'))) files.push('-f', path.join(dir, 'compose.override.yml'));
-  return execFileSync(
-    'docker',
-    ['compose', '-p', project, '--project-directory', dir, ...files, 'exec', '-T', 'console', 'npm', 'run', '--silent', 'create-user', '--', email, name, username, '--email-verified=true'],
-    { input: `${password}\n`, encoding: 'utf8', timeout: 120_000 },
-  );
-}
-
 type UsageTotalsJ14 = { calls: number; cost: number | null; pricing: string; unpricedCalls: number };
 type UsageSummaryJ14 = { scope?: string; totals?: UsageTotalsJ14; groups?: { key: string; calls: number }[] };
 
@@ -3058,6 +3049,37 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
 
   await attachText(testInfo, 'evidence.json', JSON.stringify(evidence, null, 2));
   note(testInfo, `J14: ${JSON.stringify(evidence).slice(0, 600)}`);
+});
+
+/**
+ * J0, the user journeys' scaffolding (MindStone-Agent #388): no product feature of its own. It proves the pieces J15
+ * onward build on, on the stack install: a second USER account made and signed in (newUserAccount, as J14 U5), one
+ * "(API probe)" as that account that must succeed and one that must be refused (consoleProbe and expectProbe, as J14
+ * U6). Off the stack install it is PENDING (stackModeDecision, the same gate J15 onward use). With
+ * UAT_SELFTEST_BREAK_SCAFFOLD=1 the refused probe is expected to answer 200, so J0 must FAIL (run-journey.sh never
+ * passes such a run). Runs after J14 and before J11, which stays the worker's last test.
+ */
+test('J0 user-journey scaffolding: a second account signs in; one API probe as that account succeeds, one is refused', async ({ browser }, testInfo) => {
+  const decision = stackModeDecision({ journey: 'J0', installMode: process.env.UAT_INSTALL });
+  testInfo.annotations.push({ type: 'label', description: decision.verdict === 'run' ? 'gated: stack install' : 'not gated' });
+  if (decision.verdict === 'fail') throw new Error(decision.why);
+  if (decision.verdict === 'pending') {
+    test.fixme(true, `PENDING ${ISSUES.userJourneys}: ${decision.why}. Done when: on the stack install, User 2 signs in and the two probes hold.`);
+    return;
+  }
+  const broken = process.env.UAT_SELFTEST_BREAK_SCAFFOLD === '1';
+  if (broken) note(testInfo, 'SELF-TEST: UAT_SELFTEST_BREAK_SCAFFOLD=1, the refused probe is expected to answer 200 on purpose; J0 must FAIL');
+  const user2 = await newUserAccount(browser, testInfo, 'User 2');
+  try {
+    const { allowed, refused } = scaffoldExpectations({ email: user2.email, broken });
+    const own = await consoleProbe(user2.page, 'GET', allowed.path);
+    expectProbe(own, allowed.expectation, 'User 2 reads their own account');
+    const admin = await consoleProbe(user2.page, 'GET', refused.path);
+    expectProbe(admin, refused.expectation, 'User 2 is refused the MindStone admin proxy');
+    note(testInfo, `J0: User 2 signed in as USER; ${own.method} ${own.path} ${own.status}; ${admin.method} ${admin.path} ${admin.status}`);
+  } finally {
+    await user2.close();
+  }
 });
 
 test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested and chatted through in the UI', async ({}, testInfo) => {
