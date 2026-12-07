@@ -3055,7 +3055,7 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
  * J0, the user journeys' scaffolding (MindStone-Agent #388): no product feature of its own. It proves the pieces J15
  * onward build on, on the stack install: a second USER account made and signed in (newUserAccount, as J14 U5), one
  * "(API probe)" as that account that must succeed and one that must be refused (consoleProbe and expectProbe, as J14
- * U6). Off the stack install it is PENDING (stackModeDecision, the same gate J15 onward use). With
+ * U6), with the refusal's positive control first: the same route as the Admin answers 200. Off the stack install it is PENDING (stackModeDecision, the same gate J15 onward use). With
  * UAT_SELFTEST_BREAK_SCAFFOLD=1 the refused probe is expected to answer 200, so J0 must FAIL (run-journey.sh never
  * passes such a run). Runs after J14 and before J11, which stays the worker's last test.
  */
@@ -3069,6 +3069,12 @@ test('J0 user-journey scaffolding: a second account signs in; one API probe as t
   }
   const broken = process.env.UAT_SELFTEST_BREAK_SCAFFOLD === '1';
   if (broken) note(testInfo, 'SELF-TEST: UAT_SELFTEST_BREAK_SCAFFOLD=1, the refused probe is expected to answer 200 on purpose; J0 must FAIL');
+  // The refusal's positive control, as the Admin (the harness's own page): the route is there and answers an account
+  // that is allowed, so User 2's refusal below is "not allowed", not "no such route".
+  await ensureSignedIn(page, { stayIfSignedIn: true });
+  const { control } = scaffoldExpectations({ email: '', broken });
+  const asAdmin = await consoleProbe(page, 'GET', control.path);
+  expectProbe(asAdmin, control.expectation, 'the Admin reads the MindStone admin proxy (the positive control)');
   const user2 = await newUserAccount(browser, testInfo, 'User 2');
   try {
     const { allowed, refused } = scaffoldExpectations({ email: user2.email, broken });
@@ -3076,7 +3082,10 @@ test('J0 user-journey scaffolding: a second account signs in; one API probe as t
     expectProbe(own, allowed.expectation, 'User 2 reads their own account');
     const admin = await consoleProbe(user2.page, 'GET', refused.path);
     expectProbe(admin, refused.expectation, 'User 2 is refused the MindStone admin proxy');
-    note(testInfo, `J0: User 2 signed in as USER; ${own.method} ${own.path} ${own.status}; ${admin.method} ${admin.path} ${admin.status}`);
+    note(
+      testInfo,
+      `J0: Admin ${asAdmin.method} ${asAdmin.path} ${asAdmin.status} (positive control); User 2 signed in as USER; ${own.method} ${own.path} ${own.status}; ${admin.method} ${admin.path} ${admin.status}`,
+    );
   } finally {
     await user2.close();
   }

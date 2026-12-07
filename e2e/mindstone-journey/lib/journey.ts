@@ -1538,6 +1538,7 @@ export const ERROR_REPLY =
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const userJourney = require('./user-journey.js') as {
   REFUSED_STATUSES: number[];
+  NOT_FOUND: number;
   stackModeDecision: (arg: { journey: string; installMode?: string; flag?: string; flagOn?: boolean }) => {
     verdict: 'run' | 'pending' | 'fail';
     why: string;
@@ -1545,13 +1546,24 @@ const userJourney = require('./user-journey.js') as {
   probeReasons: (result: ProbeResult, expectation: ProbeExpectation) => string[];
   scaffoldExpectations: (arg: { email: string; broken?: boolean }) => {
     allowed: { path: string; expectation: ProbeExpectation };
+    control: { path: string; expectation: ProbeExpectation };
     refused: { path: string; expectation: ProbeExpectation };
   };
 };
 export const { REFUSED_STATUSES, stackModeDecision, probeReasons, scaffoldExpectations } = userJourney;
 
-/** What a probe expects: a status (or one of several), or a refusal (401, 403 or 404); body fields that must equal; strings the body must not hold. */
-export type ProbeExpectation = { status?: number | number[]; refused?: boolean; body?: Record<string, unknown>; excludes?: string[] };
+/**
+ * What a probe expects: a status (or one of several), or a refusal (401 or 403; 404 too only with notFoundOk, for an
+ * ownership check that hides the resource on purpose); body fields that must equal; strings the body must not hold.
+ * Pair every refusal probe with a positive control on the same route, as an account that is allowed.
+ */
+export type ProbeExpectation = {
+  status?: number | number[];
+  refused?: boolean;
+  notFoundOk?: boolean;
+  body?: Record<string, unknown>;
+  excludes?: string[];
+};
 export type ProbeResult = { method: string; path: string; status: number; json: unknown };
 
 /**

@@ -1,10 +1,11 @@
 // Offline self-test of the user journeys' scaffolding (MindStone-Agent #388, epic #387) and of the gate wiring for
 // its flags; no Console, no gateway. It requires that
-// - probeReasons passes a probe only with the expected status (or, for a refusal, 401, 403 or 404: never a 2xx, a
-//   redirect or an error status), the expected body fields, and none of the excluded strings in the body; a probe
-//   with no status or no expectation never passes;
+// - probeReasons passes a probe only with the expected status (or, for a refusal, 401 or 403; a 404 only with
+//   notFoundOk; never a 2xx, a redirect or an error status), the expected body fields, and none of the excluded
+//   strings in the body; a probe with no status or no expectation never passes;
 // - J0's own probes (scaffoldExpectations) pass on a correct Console's answers and fail on a Console that lets a
-//   non-admin into the MindStone admin proxy, or says the second account is an admin;
+//   non-admin into the MindStone admin proxy, or says the second account is an admin; its positive control (the
+//   Admin on the same route, 200) fails on a route that isn't there, so User 2's refusal can't be a missing route;
 // - the deliberately broken assertion (UAT_SELFTEST_BREAK_SCAFFOLD=1's) fails on a correct Console. And run with
 //   UAT_SELFTEST_BREAK_SCAFFOLD=1 itself, this self-test judges J0's probes the way J0 then would, so it FAILS: the
 //   proof that the switch breaks an assertion that fires;
@@ -25,7 +26,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { REFUSED_STATUSES, stackModeDecision, probeReasons, scaffoldExpectations } = require('./user-journey.js');
+const { REFUSED_STATUSES, NOT_FOUND, stackModeDecision, probeReasons, scaffoldExpectations } = require('./user-journey.js');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 let failures = 0;
@@ -46,8 +47,14 @@ const passes = (result, expectation) => probeReasons(result, expectation).length
 check(passes(probe(200), { status: 200 }), 'probe: the expected status passes');
 check(passes(probe(201), { status: [200, 201] }), 'probe: one of several expected statuses passes');
 check(!passes(probe(500), { status: 200 }) && /expected 200, got 500/.test(probeReasons(probe(500), { status: 200 })[0]), 'probe: another status fails, naming both');
-check(REFUSED_STATUSES.every((s) => passes(probe(s), { refused: true })), 'probe: 401, 403 and 404 are refusals');
-check([200, 204, 302, 400, 500, 502].every((s) => !passes(probe(s), { refused: true })), 'probe: a 2xx, a redirect, a 400 or an error status is not a refusal');
+check(REFUSED_STATUSES.join() === '401,403' && passes(probe(401), { refused: true }) && passes(probe(403), { refused: true }), 'probe: 401 and 403 are refusals');
+check(NOT_FOUND === 404 && !passes(probe(404), { refused: true }), 'probe: a 404 fails a plain refusal (it may be no such route: a typo, a rename)');
+check(/404 is no such route unless notFoundOk/.test(probeReasons(probe(404), { refused: true })[0] ?? ''), 'probe: the 404 failure says why');
+check(passes(probe(404), { refused: true, notFoundOk: true }), 'probe: a 404 passes with notFoundOk (an ownership check that hides the resource)');
+check(passes(probe(403), { refused: true, notFoundOk: true }) && passes(probe(401), { refused: true, notFoundOk: true }), 'probe: notFoundOk still accepts 401 and 403');
+check(!passes(probe(200), { refused: true }) && !passes(probe(200), { refused: true, notFoundOk: true }), 'probe: a 200 fails a refusal, with or without notFoundOk');
+check(!passes(probe(404), { refused: true, notFoundOk: 'yes' }), 'probe: notFoundOk must be exactly true');
+check([200, 204, 302, 400, 500, 502].every((s) => !passes(probe(s), { refused: true }) && !passes(probe(s), { refused: true, notFoundOk: true })), 'probe: a 2xx, a redirect, a 400 or an error status is not a refusal, with or without notFoundOk');
 check(!passes({ method: 'GET', path: '/x' }, { status: 200 }) && !passes(probe(undefined), { refused: true }), 'probe: no status never passes');
 check(!passes(probe(200), {}) && !passes(probe(200), undefined), 'probe: no expectation never passes');
 check(passes(probe(200, { role: 'USER', email: 'a@example.com' }), { status: 200, body: { role: 'USER' } }), 'probe: a body field that matches passes');
@@ -61,20 +68,29 @@ check(!passes(probe(404, 'not found: marker-123'), { refused: true, excludes: ['
 // --- J0's probes on a correct Console, and on broken ones ---
 const email = 'uat-user2-abc@example.com';
 const correct = {
+  control: probe(200, { config: {} }, '/api/mindstone/admin/config'),
   own: probe(200, { id: 'u2', email, role: 'USER' }, '/api/user'),
   admin: probe(403, { message: 'Forbidden' }, '/api/mindstone/admin/config'),
 };
 const judge = (answers, broken) => {
-  const { allowed, refused } = scaffoldExpectations({ email, broken });
-  return [...probeReasons(answers.own, allowed.expectation), ...probeReasons(answers.admin, refused.expectation)];
+  const { allowed, control, refused } = scaffoldExpectations({ email, broken });
+  return [
+    ...probeReasons(answers.control, control.expectation),
+    ...probeReasons(answers.own, allowed.expectation),
+    ...probeReasons(answers.admin, refused.expectation),
+  ];
 };
-check(judge(correct, false).length === 0, 'J0: a correct Console passes both probes');
+check(judge(correct, false).length === 0, 'J0: a correct Console passes the control and both probes');
 check(judge({ ...correct, admin: probe(200, { config: {} }, '/api/mindstone/admin/config') }, false).length === 1, 'J0: a Console that opens the admin proxy to User 2 fails');
 check(judge({ ...correct, own: probe(200, { id: 'u2', email, role: 'ADMIN' }, '/api/user') }, false).length === 1, 'J0: a second account that is an admin fails');
 check(judge({ ...correct, own: probe(200, { id: 'u1', email: 'uat-admin@example.com', role: 'USER' }, '/api/user') }, false).length === 1, "J0: another account's details (not User 2's) fail");
 check(judge(correct, true).length === 1 && /expected 200, got 403/.test(judge(correct, true)[0]), 'J0: the deliberately broken assertion fails on a correct Console (the switch fires)');
-const { refused } = scaffoldExpectations({ email });
-check(refused.path === '/api/mindstone/admin/config' && refused.expectation.refused === true, 'J0: unbroken, the admin proxy must refuse User 2');
+const { refused, control } = scaffoldExpectations({ email });
+check(refused.path === '/api/mindstone/admin/config' && refused.expectation.refused === true && refused.expectation.notFoundOk !== true, 'J0: unbroken, the admin proxy must refuse User 2 with 401 or 403 (no notFoundOk)');
+check(control.path === refused.path && control.expectation.status === 200, 'J0: the positive control is the same route, as the Admin, answering 200');
+const missing = { control: probe(404, 'Not Found', '/api/mindstone/admin/config'), own: correct.own, admin: probe(404, 'Not Found', '/api/mindstone/admin/config') };
+check(judge(missing, false).length === 2, 'J0: a route that is not there fails the positive control and the refusal (never a pass)');
+check(judge({ ...correct, control: probe(403, {}, '/api/mindstone/admin/config') }, false).length === 1, 'J0: the Admin refused the same route fails the positive control');
 
 // The switch itself: with UAT_SELFTEST_BREAK_SCAFFOLD=1 this judges J0's probes as J0 then would, on a correct
 // Console, and the broken assertion makes it fail (so the whole self-test exits 1).
