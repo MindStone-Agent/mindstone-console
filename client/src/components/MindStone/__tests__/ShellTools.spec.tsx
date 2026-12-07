@@ -7,8 +7,8 @@
 import { join } from 'path';
 import { readFileSync } from 'fs';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import english from '~/locales/en/translation.json';
 import ShellTools, { shellToolsStateOf } from '../ShellTools';
+import english from '~/locales/en/translation.json';
 
 jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string, values?: Record<string, string>) =>

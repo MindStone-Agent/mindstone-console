@@ -16,11 +16,11 @@ import AgentDescriptions from './AgentDescriptions';
 import RestartGateway from './RestartGateway';
 import UpdatesCard from './UpdatesCard';
 import { linkableStep } from './steps';
+import ShellTools from './ShellTools';
 import YourSetup from './YourSetup';
 import AboutYou from './AboutYou';
 import WebTools from './WebTools';
 import PlanTool from './PlanTool';
-import ShellTools from './ShellTools';
 
 type Status = { onboarded: boolean; steps: StatusSteps; system?: SystemStatusData };
 type Permissions = {
