@@ -150,7 +150,7 @@ If chat fails:
 - **`[The model did not answer: the model returned no text]`:** the model finished without writing anything. With `(stop reason: length)` before the closing bracket, it is often a reasoning model that ran out of room. The **Test** on the Model providers page reports the same failure, in words that also say when a reasoning model ran out of room.
 - **`Stopped before any reply`:** you pressed Stop before the reply's first word.
 - **`(Waiting for your approval on the Approvals page.)`** at the end of a reply: MindStone adds this line, not the model, when the agent recorded a proposal. Open Approvals to decide.
-- **The agent says it has no tools:** a fresh install gives it none. Turn on the sandbox or add an MCP server (see [Things to try after setup](#things-to-try-after-setup)).
+- **The agent says it has no tools:** the agent features (memory, the plan, reading web pages and more) are for admins, so a regular user's chat has none. An admin's chat has the default tools; for more, turn on the sandbox or add an MCP server (see [Things to try after setup](#things-to-try-after-setup)).
 
 ### Reaching it from another machine
 
