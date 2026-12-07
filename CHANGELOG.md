@@ -6,6 +6,10 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.1-beta] - 2026-12-06
+
+Tested with **MindStone-Agent 0.3.1-beta**.
+
 ### Added
 - **The plan beside the chat** (MindStone-Agent #342 item 3): a Plan card above the message box shows the agent's plan for the open conversation (each step's status and "N of M done"), read again when a reply finishes; it collapses and **Clear plan** removes it. Each user reaches only their own conversations' plans (`/api/mindstone-plan/conversations/:id`). Settings has **Plans for longer requests**, a switch for the plan tool that needs no advanced settings. Needs MindStone-Agent with the todo tool.
 - **How a learned memory has been used** (MindStone-Agent #188): each row of "What I learned" on the Memory page shows, read only, **Times used**, **Prevented a mistake**, **Last used**, and **Marked important**, **Marked long-lasting** and **Fades by half every N days** when set, with **Times used** and **Prevented a mistake** shown as 0 until the memory is first used; then its latest changes (when, who: the agent, automatically or your settings; what changed; why, such as "the agent opened this memory"), and **Show history**, which reads them again from the gateway. Nothing asks the owner anything. The Console's proxy allows `GET memory/weights` with one `?id=` in a shape the gateway gives out (a memory file, learned memory, journal or transcript chunk id, with `/` or `\` between path segments: a native Windows install, a gateway run directly on Windows, gives ids with backslashes); a `..` or dot-prefixed segment, an absolute or drive path, a control character or any other shape is a 400 before the gateway. A memory folder outside the data folder (ids holding `../`) is not supported by the history view. **Show history** is a toggle (Hide history goes back to the row's latest few). A change entry of an unexpected shape is left out, an unknown source is shown as "Recorded", an unknown reason is left out, and a row whose weights can't be shown still shows the memory. With an older gateway (no such fields) the rows look as before. The gateway lists the install's learned memories to every admin and each admin's own. With a gateway that records it, the row also says **Last recalled: <how long ago>, rank N, similarity S** (similarity to two decimals) from the memory's latest auto-recall; with one that doesn't, that line is absent. Needs MindStone-Agent with experiential weighting.
@@ -67,6 +71,7 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.0-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.1-beta...HEAD
+[0.2.1-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.0-beta...v0.2.1-beta
 [0.2.0-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.1.0-beta...v0.2.0-beta
 [0.1.0-beta]: https://github.com/MindStone-Agent/mindstone-console/releases/tag/v0.1.0-beta
