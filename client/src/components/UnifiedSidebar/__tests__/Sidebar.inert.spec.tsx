@@ -7,11 +7,7 @@ jest.mock('../ExpandedPanel', () => ({
 }));
 jest.mock('~/components/SidePanel/Nav', () => ({
   __esModule: true,
-  default: () => (
-    <a href="/mindstone/documents" data-testid="panel-link">
-      Knowledge base
-    </a>
-  ),
+  default: () => <a href="/mindstone/documents" data-testid="panel-link" aria-label="link" />,
 }));
 
 const renderSidebar = (expanded: boolean) =>
