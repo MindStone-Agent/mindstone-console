@@ -12,6 +12,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 ### Changed
 - **There is no sign-up page** (#160). Multi-user is an enterprise feature: Admins make accounts. `/register` goes to sign-in, the Sign up link is gone, and the register API refuses in every deployment, invites included, whatever `ALLOW_REGISTRATION` says. The installers already make the first account with `npm run create-user`. Only the e2e test server (`NODE_ENV=CI` with `ALLOW_REGISTRATION`) still takes the register API, for its own setup.
 
+### Fixed
+- **A JSON file the agent hands you is served as JSON** (MindStone-Agent #426). The file download (`/api/mindstone/files/<id>/<name>`) now passes on `application/json`, so a JSON file from a tool, such as a generated scenario, arrives as JSON and not as `application/octet-stream`. It is still saved and never opened in the browser: always an attachment, with nosniff, a sandbox CSP and no caching. Only `application/json` itself is added. Script types and other JSON-like types (`application/manifest+json`, `text/json`) are still sent as `application/octet-stream`. Needs MindStone-Agent with #427, which keeps the file's `.json` name; an older gateway sends it as `.json.bin` as before.
+
 ### Security
 - **Registration no longer logs the password** (#160): its "Email in use" and validation-error log lines carried the whole request, password included. They now log only the email, name and username.
 
