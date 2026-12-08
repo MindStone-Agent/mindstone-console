@@ -19,7 +19,7 @@ const express = require('express');
 const { logger, SystemCapabilities, isValidObjectIdString } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
-const { usernameSchema, passwordSchema } = require('~/strategies/validators');
+const { usernameSchema, passwordSchema, MIN_PASSWORD_LENGTH } = require('~/strategies/validators');
 const { deleteUserAccount } = require('~/server/controllers/UserController');
 const { getAppConfig } = require('~/server/services/Config');
 const users = require('~/server/services/MindStone/users');
@@ -162,7 +162,9 @@ router.post('/', requireManage, async (req, res) => {
   }
   const typed = body.password !== undefined && body.password !== null && body.password !== '';
   if (typed && !passwordSchema.safeParse(body.password).success) {
-    return res.status(400).json({ error: 'The password is 8 to 128 characters, not only spaces.' });
+    return res.status(400).json({
+      error: `The password is ${MIN_PASSWORD_LENGTH} to 128 characters, not only spaces.`,
+    });
   }
   try {
     const conflict = await findConflict(data);

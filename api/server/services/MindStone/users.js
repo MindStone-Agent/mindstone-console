@@ -11,14 +11,22 @@
 const crypto = require('node:crypto');
 const { SystemRoles } = require('librechat-data-provider');
 const { logger } = require('@librechat/data-schemas');
+const { MIN_PASSWORD_LENGTH } = require('~/strategies/validators');
 const db = require('~/models');
 
 /** The roles the Users page offers. */
 const ROLES = [SystemRoles.ADMIN, SystemRoles.USER];
 
-/** A random temporary password: 18 characters from the URL-safe alphabet (about 108 bits). */
+/**
+ * A random temporary password from the URL-safe alphabet: 18 characters (about 108 bits), or the
+ * install's MIN_PASSWORD_LENGTH when that is longer, so sign-in's own rule always accepts it.
+ */
 function temporaryPassword() {
-  return crypto.randomBytes(14).toString('base64url').slice(0, 18);
+  const length = Math.min(Math.max(18, MIN_PASSWORD_LENGTH), 128);
+  return crypto
+    .randomBytes(Math.ceil((length * 3) / 4) + 1)
+    .toString('base64url')
+    .slice(0, length);
 }
 
 const normalizeEmail = (email) =>

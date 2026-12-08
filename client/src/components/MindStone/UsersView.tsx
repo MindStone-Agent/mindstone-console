@@ -357,7 +357,6 @@ export default function MindStoneUsersView() {
                   aria-label={localize('com_mindstone_users_password')}
                   className={input}
                   value={password}
-                  minLength={8}
                   maxLength={128}
                   autoComplete="new-password"
                   onChange={(e) => setPassword(e.target.value)}
