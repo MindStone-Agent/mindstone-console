@@ -49,6 +49,9 @@ function Sidebar({
           )}
           style={{ transition: expanded ? 'opacity 200ms ease 80ms' : 'opacity 150ms ease' }}
           aria-hidden={!expanded}
+          /** Closed, the panel is squeezed under the page, invisible and click-through, but its links stayed in the
+           *  tab order (and aria-hidden over focusable content). Inert takes them out, as the phone drawer does. */
+          inert={!expanded ? '' : undefined}
         >
           <SidePanelNav links={links} />
         </nav>

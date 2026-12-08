@@ -1396,9 +1396,17 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
 
   await test.step('N5: the knowledge base and chat attachments each say their scope, and link to each other (console #153)', async () => {
     // The knowledge base page: its help says what goes there, how it's used, how chat attachments differ, and personas.
+    // Open a sidebar panel as a person would. A pressed tab isn't an open panel: N4 closed the sidebar at 400px, and
+    // at this width it stays closed (the rail's toggle reads "open"), with the tab still pressed. Clicking the tab of
+    // a closed panel opens it.
+    const openPanel = async (testId: string) => {
+      const panelTab = page.getByTestId(testId);
+      const closed = (await page.getByTestId('open-sidebar-button').count()) > 0;
+      if (closed || (await panelTab.getAttribute('aria-pressed')) !== 'true') await panelTab.click();
+      await expect(page.getByTestId('close-sidebar-button'), 'the sidebar panel is open').toBeVisible({ timeout: 30_000 });
+    };
     await navigate(page, '/c/new');
-    const tab = page.getByTestId('nav-panel-mindstone');
-    if ((await tab.getAttribute('aria-pressed')) !== 'true') await tab.click();
+    await openPanel('nav-panel-mindstone');
     await page.getByTestId('mindstone-section').getByTestId('mindstone-nav-documents').click();
     await expect(page.getByRole('heading', { level: 1, name: 'Knowledge base', exact: true })).toBeVisible({ timeout: 30_000 });
     const help = page.getByRole('region', { name: 'About the knowledge base' });
@@ -1420,7 +1428,7 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
     const files = page.getByTestId('nav-panel-files');
     await expect(files, 'the Chat attachments tab on the sidebar rail').toBeVisible({ timeout: 30_000 });
     await expect(files, "the tab's name").toHaveAccessibleName(/Chat attachments/);
-    if ((await files.getAttribute('aria-pressed')) !== 'true') await files.click();
+    await openPanel('nav-panel-files');
     const scope = page.getByTestId('ms-chat-attachments-scope');
     await expect(scope).toContainText(J13_ATTACHMENTS_SCOPE);
     await expect(scope).toContainText(J13_ATTACHMENTS_REUSE);

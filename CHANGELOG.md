@@ -12,6 +12,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 ### Added
 - **Shell tools for the agent on the MindStone settings page.** An Admin picks **Off**, **In the sandbox** (recommended; only offered when the gateway has a sandbox, as the Docker stack does) or **On the server** (unsandboxed, with a second click under a plain warning). It reads and sets MindStone-Agent's `GET`/`PUT /admin/tools/shell` through the admin proxy (both added to its allowlist; `PUT` needs the manage capability). Changing it needs advanced settings, asked inline when they've expired. The card says when an install lost its shell tools on an update, and when the setting was set by hand to a partial list. Needs MindStone-Agent with shell tools (its next release). The journey's new **J15** turns them on in Settings and has the agent run a command whose output only running it gives; it is in the gate only with `UAT_EXPECT_SHELL_TOOLS=1`, never in the DEMO SUBSET.
 
+### Fixed
+- **A closed sidebar panel's links can't be reached any more** (#153). On a computer, a closed panel is squeezed under the page, invisible and click-through, but its links stayed in the keyboard's Tab order: Tab could land on all ten MindStone links while none of them showed. The closed panel is now inert, as the phone drawer already was. The journey's N5 opens the panel the way a person would: a closed panel, even with its tab already selected, is opened by clicking the tab.
+
 ## [0.2.1-beta] - 2026-12-06
 
 Tested with **MindStone-Agent 0.3.1-beta**.
