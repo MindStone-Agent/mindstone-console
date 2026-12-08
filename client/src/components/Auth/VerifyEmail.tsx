@@ -114,11 +114,14 @@ function RequestPasswordReset() {
   );
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-surface-primary pt-6 sm:pt-0">
-      <div className="absolute bottom-0 left-0 m-4">
+    <div className="flex min-h-screen flex-col bg-surface-primary pt-6 sm:pt-0">
+      <div className="flex flex-grow flex-col items-center justify-center">
+        {verificationStatus ? <VerificationSuccess /> : <VerificationInProgress />}
+      </div>
+      {/* In the page's flow (console #154), so it can't cover the message on a small screen. */}
+      <div className="m-4">
         <CompactAppearancePicker />
       </div>
-      {verificationStatus ? <VerificationSuccess /> : <VerificationInProgress />}
     </div>
   );
 }

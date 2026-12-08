@@ -95,10 +95,6 @@ function AuthLayout({
         </div>
       </BlinkAnimation>
       <DisplayError />
-      {/* Theme and Mode (console #154), the same choices as in Settings. */}
-      <div className="absolute bottom-0 left-0 m-2 md:m-4">
-        <CompactAppearancePicker />
-      </div>
 
       <main className="flex flex-grow items-center justify-center">
         <div className="w-authPageWidth overflow-hidden bg-surface-primary px-6 py-4 sm:max-w-md sm:rounded-lg">
@@ -117,6 +113,11 @@ function AuthLayout({
             )}
         </div>
       </main>
+      {/* Theme and Color mode (console #154), the same choices as in Settings. In the page's flow, below
+          the form, so on a small screen it can't cover the form's links. */}
+      <div className="m-2 md:m-4">
+        <CompactAppearancePicker />
+      </div>
       <Footer startupConfig={startupConfig} />
     </div>
   );
