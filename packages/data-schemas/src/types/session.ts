@@ -8,7 +8,10 @@ export interface ISession extends Document {
   rotatedRefreshTokens?: RotatedRefreshToken[];
 }
 
-/** A refresh token a rotation replaced, kept only for the short grace window (#149). */
+/**
+ * A refresh token a rotation replaced (#149): usable until `graceUntil`, then kept (up to the
+ * per-session cap) so a later reuse is detected and revokes the session.
+ */
 export interface RotatedRefreshToken {
   hash: string;
   graceUntil: Date;
@@ -16,7 +19,7 @@ export interface RotatedRefreshToken {
 }
 
 export interface RotateRefreshTokenOptions {
-  /** How long the replaced token stays usable, in milliseconds. 0 keeps none. */
+  /** How long the replaced token stays usable, in milliseconds. 0 keeps none (no grace, no reuse detection). */
   graceMs: number;
   /** The rotating request's User-Agent; a grace refresh must present the same one. */
   userAgent?: string;

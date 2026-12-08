@@ -702,16 +702,24 @@ const MAX_REFRESH_TOKEN_GRACE_MS = 60 * 1000;
 
 /**
  * How long a replaced refresh token stays usable (REFRESH_TOKEN_GRACE_MS), in milliseconds:
- * default 10 s, 0 disables, capped at 60 s. The races it covers (a page-boot refresh and an
- * explicit one, two tabs) resolve in well under a second; 10 s leaves room for a slow response
- * on a loaded server or a poor connection while keeping replay of a captured, already-rotated
- * token to a few seconds. A grace answer issues an access token only, never a refresh token, so
- * it cannot extend the session.
+ * default 10 s, capped at 60 s; 0 or a negative value turns grace (and reuse detection) off.
+ * The races it covers (a page-boot refresh and an explicit one, two tabs) resolve in well under a
+ * second; 10 s leaves room for a slow response on a loaded server or a poor connection.
+ *
+ * What it costs: within the window, whoever holds the replaced token and sends the same User-Agent
+ * gets access tokens (each valid for SESSION_EXPIRY, 15 minutes by default). The User-Agent check
+ * stops accidental cross-client use and naive replays only; an attacker chooses their own
+ * User-Agent, so it is not protection against a thief. A grace answer never issues a refresh
+ * token, so it cannot extend the session. Logout ends the session, not access tokens already
+ * issued; that has always been so here.
  */
 const resolveRefreshTokenGraceMs = () => {
   const configured = math(process.env.REFRESH_TOKEN_GRACE_MS, DEFAULT_REFRESH_TOKEN_GRACE_MS);
-  if (!Number.isFinite(configured) || configured < 0) {
+  if (!Number.isFinite(configured)) {
     return DEFAULT_REFRESH_TOKEN_GRACE_MS;
+  }
+  if (configured <= 0) {
+    return 0;
   }
   return Math.min(configured, MAX_REFRESH_TOKEN_GRACE_MS);
 };
@@ -735,10 +743,19 @@ const setLocalRefreshCookies = (res, refreshToken, refreshTokenExpires) => {
  * Refreshes a local (non-OpenID) session from a verified refresh token (#149).
  *
  * The session's current token rotates atomically; the response carries the new refresh cookie.
- * A token the session replaced within the grace window, presented by the user agent that was
- * rotated and naming this session, gets an access token and NO refresh cookie, so the browser
- * keeps the cookie the winning refresh set. Everything else is refused with a reason, never the
- * token. A logged-out or revoked session has no document, so nothing it held gets grace.
+ * A token the session replaced within the grace window, presented with the User-Agent of the
+ * request that rotated it, gets an access token and NO refresh cookie, so the browser keeps the
+ * cookie the winning refresh set. The User-Agent match keeps a different client from using the
+ * grace by accident; it is not protection against a thief, who controls the User-Agent.
+ *
+ * Reuse detection: a replaced token presented after its window, or inside it with a different
+ * User-Agent, is treated as a stolen or replayed token and the whole session is revoked. A
+ * legitimate race never reaches that: both requests come from one browser within the window.
+ * The session remembers its last few replaced tokens (see rotateRefreshToken), so reuse is
+ * detected until five more rotations have happened; an older token is refused as not found.
+ *
+ * Everything refused is refused with a reason, never the token. A logged-out or revoked session
+ * has no document, so nothing it held gets grace.
  *
  * @param {object} params
  * @param {string} params.userId - the verified token's user id
@@ -746,7 +763,10 @@ const setLocalRefreshCookies = (res, refreshToken, refreshTokenExpires) => {
  * @param {{ sessionId?: string }} params.payload - the verified token's claims
  * @param {ServerRequest} params.req
  * @param {ServerResponse} params.res
- * @returns {Promise<{ token: string, grace: boolean } | { refused: string }>}
+ * @returns {Promise<
+ *   | { token: string, grace: boolean, sessionId: string }
+ *   | { refused: string, revoked?: boolean }
+ * >}
  */
 const refreshLocalSession = async ({ userId, refreshToken, payload, req, res }) => {
   const userAgent = req?.headers?.['user-agent'] || '';
@@ -764,7 +784,7 @@ const refreshLocalSession = async ({ userId, refreshToken, payload, req, res }) 
     const rotated = await rotateRefreshToken(session, refreshToken, { graceMs, userAgent });
     if (rotated) {
       setLocalRefreshCookies(res, rotated, session.expiration.getTime());
-      return { token: await issueAccessToken(), grace: false };
+      return { token: await issueAccessToken(), grace: false, sessionId: session._id.toString() };
     }
     /** Another refresh rotated this token between our read and our write: judged below. */
   }
@@ -773,18 +793,23 @@ const refreshLocalSession = async ({ userId, refreshToken, payload, req, res }) 
   if (!replaced) {
     return { refused: 'not found' };
   }
+  /** Belt and braces: the hash already binds the token, and the token names its session. */
   if (payload?.sessionId == null || String(payload.sessionId) !== replaced._id.toString()) {
     return { refused: 'session mismatch' };
   }
+  const revoke = async (reason) => {
+    await deleteSession({ sessionId: replaced._id });
+    return { refused: reason, revoked: true };
+  };
   const presentedHash = await hashToken(refreshToken);
   const entry = (replaced.rotatedRefreshTokens ?? []).find((item) => item.hash === presentedHash);
   if (!entry || entry.graceUntil.getTime() <= Date.now()) {
-    return { refused: 'reused after the grace window' };
+    return revoke('reused after the grace window');
   }
   if (!userAgent || !entry.userAgentHash || entry.userAgentHash !== (await hashToken(userAgent))) {
-    return { refused: 'replaced token from a different user agent' };
+    return revoke('replaced token from a different user agent');
   }
-  return { token: await issueAccessToken(), grace: true };
+  return { token: await issueAccessToken(), grace: true, sessionId: replaced._id.toString() };
 };
 
 /**

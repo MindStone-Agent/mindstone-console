@@ -82,7 +82,13 @@ type AuthRecoveryWindow = Window & {
   __librechatAuthRecovery?: AuthRecoveryState;
 };
 
-/** In-flight refresh requests, one per `retry` flag. */
+/**
+ * In-flight refresh requests, one per `retry` flag. They cannot share one: when a plain refresh
+ * answers 401, the response interceptor runs before that request settles and starts a
+ * `retry=true` refresh; joining it to the still-pending plain flight would wait on itself. The
+ * two flags can overlap only from the same browser within milliseconds, which the server's grace
+ * window for a just-replaced token covers.
+ */
 const refreshFlights = new Map<boolean, Promise<t.TRefreshTokenResponse | undefined>>();
 
 /**

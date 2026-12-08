@@ -337,7 +337,8 @@ const resetPasswordController = async (req, res) => {
 /**
  * Every refused local refresh is logged with its reason (expired, invalid, not found, session
  * mismatch, reused after the grace window, replaced token from a different user agent, user not
- * found, error) and the user id when the token was verified; never a token (#149).
+ * found, error), the user id when the token was verified, and whether reuse detection revoked the
+ * session; never a token (#149).
  */
 const logRefusedRefresh = (reason, meta = {}) => {
   logger.warn('[refreshController] Refresh refused', { reason, ...meta });
@@ -646,14 +647,18 @@ const refreshController = async (req, res) => {
     const result = await refreshLocalSession({ userId, refreshToken, payload, req, res });
     if (result.token) {
       if (result.grace) {
-        logger.debug(
+        logger.info(
           '[refreshController] Refresh with a just-replaced token, inside the grace window',
+          {
+            userId,
+            sessionId: result.sessionId,
+          },
         );
       }
       return res.status(200).send({ token: result.token, user: sanitizeUserForAuthResponse(user) });
     }
 
-    logRefusedRefresh(result.refused, { userId });
+    logRefusedRefresh(result.refused, { userId, sessionRevoked: Boolean(result.revoked) });
     if (req?.query?.retry) {
       // Retrying from a refresh token request that failed (401)
       return res.status(403).send('No session found');

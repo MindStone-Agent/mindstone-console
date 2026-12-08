@@ -105,6 +105,14 @@ const loggedText = () =>
     )
     .join('\n');
 
+/** Refusals that revoked the session (reuse detection). A legitimate race must never add one. */
+const revocationsLogged = () =>
+  logger.warn.mock.calls.filter(([, meta]) => meta?.sessionRevoked === true).length;
+
+/** The session's stored list of replaced tokens. */
+const rotatedEntries = async (uid) =>
+  (await Session.findOne({ user: uid }).lean())?.rotatedRefreshTokens ?? [];
+
 describe('refreshController – local refresh-token rotation (#149)', () => {
   let app;
   let userId;
@@ -175,6 +183,39 @@ describe('refreshController – local refresh-token rotation (#149)', () => {
     const next = await refresh(app, t1);
     expect(next.status).toBe(200);
     expect(next.body.token).toBeTruthy();
+
+    expect(revocationsLogged()).toBe(0);
+    expect(await Session.countDocuments({ user: userId })).toBe(1);
+    const graceLog = logger.info.mock.calls.find(([message]) =>
+      String(message).includes('inside the grace window'),
+    );
+    expect(graceLog?.[1]).toEqual({
+      userId,
+      sessionId: (await Session.findOne({ user: userId }))._id.toString(),
+    });
+    expect(loggedText()).not.toContain(t0);
+  });
+
+  it("the client's plain and retry refreshes overlapping (same browser) both get a token and revoke nothing", async () => {
+    for (let round = 0; round < 10; round++) {
+      await Session.deleteMany({});
+      const t0 = await signIn(app, userId);
+      const [plain, retry] = await Promise.all([
+        refresh(app, t0),
+        request(app)
+          .post('/api/auth/refresh?retry=true')
+          .set('Cookie', cookieHeader(t0))
+          .set('User-Agent', BROWSER_UA)
+          .send({}),
+      ]);
+      expect(plain.body.token).toBeTruthy();
+      expect(retry.body.token).toBeTruthy();
+      const cookie =
+        setCookieValue(plain, 'refreshToken') ?? setCookieValue(retry, 'refreshToken') ?? t0;
+      expect((await refresh(app, cookie)).body.token).toBeTruthy();
+      expect(await Session.countDocuments({ user: userId })).toBe(1);
+    }
+    expect(revocationsLogged()).toBe(0);
   });
 
   it('two concurrent refreshes with the same cookie both succeed, and whichever cookie the browser keeps still refreshes', async () => {
@@ -197,6 +238,7 @@ describe('refreshController – local refresh-token rotation (#149)', () => {
       }
       expect(await Session.countDocuments({ user: userId })).toBe(1);
     }
+    expect(revocationsLogged()).toBe(0);
   });
 
   it('the journey shape: sign in, then a page-boot refresh and an explicit refresh with the same cookie, repeated', async () => {
@@ -234,9 +276,11 @@ describe('refreshController – local refresh-token rotation (#149)', () => {
       const following = await refresh(app, browserCookie);
       expect(following.body.token).toBeTruthy();
     }
+    expect(revocationsLogged()).toBe(0);
+    expect(await Session.countDocuments({ user: userId })).toBe(20);
   });
 
-  it('refuses the replaced token after the grace window, and logs the reason without the token', async () => {
+  it('a replaced token reused after the grace window is refused, revokes the session, and is logged without the token', async () => {
     const t0 = await signIn(app, userId);
     const winner = await refresh(app, t0);
     expect(winner.status).toBe(200);
@@ -253,15 +297,19 @@ describe('refreshController – local refresh-token rotation (#149)', () => {
     expect(text).not.toContain(t0);
     expect(text).not.toContain(t1);
 
-    /** The refusal ends nothing: the current token still works. */
+    /** Reuse after the window is treated as theft: the whole session is revoked. */
+    expect(revocationsLogged()).toBe(1);
+    expect(await Session.countDocuments({ user: userId })).toBe(0);
     const current = await refresh(app, t1);
-    expect(current.status).toBe(200);
+    expect(current.status).toBe(401);
+    expect(current.body.token).toBeUndefined();
   });
 
-  it('refuses the replaced token from a different user agent, even inside the window', async () => {
+  it('a replaced token from a different user agent, even inside the window, is refused and revokes the session', async () => {
     const t0 = await signIn(app, userId);
     const winner = await refresh(app, t0);
     expect(winner.status).toBe(200);
+    const t1 = setCookieValue(winner, 'refreshToken');
 
     const other = await refresh(app, t0, OTHER_UA);
     expect(other.status).toBe(401);
@@ -269,9 +317,12 @@ describe('refreshController – local refresh-token rotation (#149)', () => {
     const text = loggedText();
     expect(text).toContain('different user agent');
     expect(text).not.toContain(t0);
+    expect(revocationsLogged()).toBe(1);
+    expect(await Session.countDocuments({ user: userId })).toBe(0);
+    expect((await refresh(app, t1)).status).toBe(401);
   });
 
-  it('refuses the replaced token when the request carries no user agent', async () => {
+  it('a replaced token with no user agent is refused and revokes the session', async () => {
     const t0 = await signIn(app, userId);
     expect((await refresh(app, t0)).status).toBe(200);
     const res = await request(app)
@@ -281,6 +332,8 @@ describe('refreshController – local refresh-token rotation (#149)', () => {
       .send({});
     expect(res.status).toBe(401);
     expect(res.body.token).toBeUndefined();
+    expect(revocationsLogged()).toBe(1);
+    expect(await Session.countDocuments({ user: userId })).toBe(0);
   });
 
   it('logout inside the window ends the session: neither the current nor the replaced token refreshes', async () => {
@@ -365,16 +418,91 @@ describe('refreshController – local refresh-token rotation (#149)', () => {
     expect(text).not.toContain(stray);
   });
 
-  it('honours REFRESH_TOKEN_GRACE_MS=0 (no grace), and caps a larger value at 60 seconds', async () => {
-    process.env.REFRESH_TOKEN_GRACE_MS = '0';
-    let t0 = await signIn(app, userId);
-    expect((await refresh(app, t0)).status).toBe(200);
-    expect((await refresh(app, t0)).status).toBe(401);
+  it('a database error during rotation is logged by name and code only, never the token hash', async () => {
+    const t0 = await signIn(app, userId);
+    const { hashToken } = require('@librechat/data-schemas');
+    const presentedHash = await hashToken(t0);
+    const dbError = Object.assign(
+      new Error(`E11000 duplicate key error dup key: { refreshTokenHash: "${presentedHash}" }`),
+      { name: 'MongoServerError', code: 11000 },
+    );
+    jest.spyOn(mongoose.models.Session, 'findOneAndUpdate').mockImplementation(() => ({
+      exec: () => Promise.reject(dbError),
+    }));
 
-    process.env.REFRESH_TOKEN_GRACE_MS = String(10 * 60 * 1000);
-    t0 = await signIn(app, userId);
+    const res = await refresh(app, t0);
+    expect(res.status).toBe(403);
+    const text = loggedText();
+    expect(text).toContain('MongoServerError');
+    expect(text).not.toContain(presentedHash);
+    expect(text).not.toContain(t0);
+  });
+
+  it('REFRESH_TOKEN_GRACE_MS=0 means no grace and no reuse detection', async () => {
+    process.env.REFRESH_TOKEN_GRACE_MS = '0';
+    const t0 = await signIn(app, userId);
     expect((await refresh(app, t0)).status).toBe(200);
-    clockSkewMs += 61_000;
+    expect(await rotatedEntries(userId)).toHaveLength(0);
     expect((await refresh(app, t0)).status).toBe(401);
+    expect(revocationsLogged()).toBe(0);
+    expect(loggedText()).toContain('not found');
+  });
+
+  it('a negative REFRESH_TOKEN_GRACE_MS fails closed: grace is off, not the default', async () => {
+    process.env.REFRESH_TOKEN_GRACE_MS = '-1';
+    const t0 = await signIn(app, userId);
+    expect((await refresh(app, t0)).status).toBe(200);
+    expect(await rotatedEntries(userId)).toHaveLength(0);
+    expect((await refresh(app, t0)).status).toBe(401);
+  });
+
+  it('caps a larger REFRESH_TOKEN_GRACE_MS at 60 seconds: grace at about 58 s, refused past 60 s', async () => {
+    process.env.REFRESH_TOKEN_GRACE_MS = String(10 * 60 * 1000);
+    const t0 = await signIn(app, userId);
+    /** No signature runs before the rotation reads the clock, so this is the rotation time (± ms). */
+    const rotatedAt = Date.now();
+    expect((await refresh(app, t0)).status).toBe(200);
+    const [entry] = await rotatedEntries(userId);
+    const window = entry.graceUntil.getTime() - rotatedAt;
+    expect(window).toBeGreaterThanOrEqual(60_000);
+    expect(window).toBeLessThan(60_000 + 1_000);
+
+    /** The clock moves one second per signature; aim at 58 s after the rotation. */
+    clockSkewMs += rotatedAt + 58_000 - Date.now();
+    const inside = await refresh(app, t0);
+    expect(inside.status).toBe(200);
+    expect(inside.body.token).toBeTruthy();
+
+    clockSkewMs += rotatedAt + 62_000 - Date.now();
+    expect((await refresh(app, t0)).status).toBe(401);
+  });
+
+  it('keeps replaced tokens past their window up to five, dropping the oldest', async () => {
+    const tokens = [await signIn(app, userId)];
+    const rotate = async () => {
+      const res = await refresh(app, tokens[tokens.length - 1]);
+      expect(res.status).toBe(200);
+      tokens.push(setCookieValue(res, 'refreshToken'));
+    };
+    for (let i = 0; i < 6; i++) {
+      await rotate();
+    }
+    /** Every window has passed; one more rotation must not prune the expired entries. */
+    clockSkewMs += 120_000;
+    await rotate();
+    const entries = await rotatedEntries(userId);
+    expect(entries).toHaveLength(5);
+    expect(entries.filter((entry) => entry.graceUntil.getTime() < Date.now())).toHaveLength(4);
+
+    /** t0 and t1 fell off the list: refused as not found, nothing revoked. */
+    expect((await refresh(app, tokens[1])).status).toBe(401);
+    expect(loggedText()).toContain('not found');
+    expect(revocationsLogged()).toBe(0);
+    expect(await Session.countDocuments({ user: userId })).toBe(1);
+
+    /** t2 is past its window but still listed: its reuse is recognised and revokes the session. */
+    expect((await refresh(app, tokens[2])).status).toBe(401);
+    expect(revocationsLogged()).toBe(1);
+    expect(await Session.countDocuments({ user: userId })).toBe(0);
   });
 });

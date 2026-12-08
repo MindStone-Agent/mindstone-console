@@ -21,9 +21,10 @@ const sessionSchema: Schema<ISession> = new Schema({
     index: true,
   },
   /**
-   * Refresh tokens this session replaced within the last few seconds. A refresh that raced the
-   * rotation (two tabs, or a page boot and a request in flight) presents one of these; it gets an
-   * access token, but only before `graceUntil` and only from the user agent that was rotated.
+   * The last few refresh tokens this session replaced (hashed; at most five). A refresh that raced
+   * the rotation (two tabs, or a page boot and a request in flight) presents one of these and gets
+   * an access token, but only before `graceUntil` and only with the rotating request's user agent.
+   * Entries stay past `graceUntil` so that a later reuse is recognised and revokes the session.
    */
   rotatedRefreshTokens: {
     type: [

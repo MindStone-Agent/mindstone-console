@@ -16,8 +16,21 @@ export class SessionError extends Error {
 /** Default refresh token expiry: 7 days in milliseconds */
 export const DEFAULT_REFRESH_TOKEN_EXPIRY: number = 1000 * 60 * 60 * 24 * 7;
 
-/** At most this many replaced refresh tokens are kept per session, however short the window. */
+/**
+ * At most this many replaced refresh tokens are kept per session. Entries outlive their grace
+ * window on purpose, so a late reuse is still recognised (and revokes the session); the cap bounds
+ * storage, and a token older than the last few rotations is simply not found.
+ */
 const MAX_ROTATED_REFRESH_TOKENS = 5;
+
+/** An error's name and code, without its message (which may quote a query holding a hash). */
+const describeDbError = (error: unknown): { name?: string; code?: unknown } => {
+  if (error == null || typeof error !== 'object') {
+    return {};
+  }
+  const { name, code } = error as { name?: string; code?: unknown };
+  return { name, code };
+};
 
 // Factory function that takes mongoose instance and returns the methods
 export function createSessionMethods(mongoose: typeof import('mongoose')): {
@@ -332,8 +345,10 @@ export function createSessionMethods(mongoose: typeof import('mongoose')): {
    * Replaces the session's refresh token, atomically: the update applies only while the session
    * still holds `presentedRefreshToken`, so of two refreshes racing with the same token exactly
    * one rotates. The loser gets `null` (it must not issue a second, competing refresh token; the
-   * caller decides whether the grace window covers it). The replaced token is kept, hashed, for
-   * `graceMs` together with a hash of the rotating request's user agent.
+   * caller decides whether the grace window covers it). The replaced token is kept, hashed, with
+   * a grace deadline `graceMs` ahead and a hash of the rotating request's user agent; it stays in
+   * the list past the deadline, for reuse detection, until MAX_ROTATED_REFRESH_TOKENS newer
+   * entries push it out. With `graceMs` 0 nothing is kept (grace and reuse detection are off).
    */
   async function rotateRefreshToken(
     session: t.ISession,
@@ -356,7 +371,7 @@ export function createSessionMethods(mongoose: typeof import('mongoose')): {
       const refreshTokenHash = await hashToken(refreshToken);
 
       const kept = (session.rotatedRefreshTokens ?? []).filter(
-        (entry) => entry.graceUntil.getTime() > now && entry.hash !== refreshTokenHash,
+        (entry) => entry.hash !== refreshTokenHash,
       );
       if (options.graceMs > 0 && presentedHash !== refreshTokenHash) {
         kept.push({
@@ -380,7 +395,8 @@ export function createSessionMethods(mongoose: typeof import('mongoose')): {
 
       return updated ? refreshToken : null;
     } catch (error) {
-      logger.error('[rotateRefreshToken] Error rotating refresh token:', error);
+      /** Name and code only: a driver error can echo the filter, which holds a token hash. */
+      logger.error('[rotateRefreshToken] Error rotating refresh token', describeDbError(error));
       throw new SessionError('Failed to rotate refresh token', 'ROTATE_TOKEN_FAILED');
     }
   }
@@ -405,7 +421,10 @@ export function createSessionMethods(mongoose: typeof import('mongoose')): {
         expiration: { $gt: new Date() },
       }).exec();
     } catch (error) {
-      logger.error('[findSessionByRotatedRefreshToken] Error finding session:', error);
+      logger.error(
+        '[findSessionByRotatedRefreshToken] Error finding session',
+        describeDbError(error),
+      );
       throw new SessionError('Failed to find session', 'FIND_SESSION_FAILED');
     }
   }

@@ -790,6 +790,31 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
   });
 
+  it('a failed boot refresh recovers through a retry refresh without waiting on itself', async () => {
+    expect.assertions(2);
+    setTokenHeader('expired-token');
+    let plainRefreshes = 0;
+    mockAdapter.mockImplementation((config: RetryableAdapterConfig) => {
+      if (config.url?.includes('/api/auth/refresh?retry=true') === true) {
+        return createAdapterResponse(config, { token: 'retried-token' });
+      }
+      if (config.url?.includes('/api/auth/refresh') === true) {
+        plainRefreshes += 1;
+        return plainRefreshes === 1
+          ? create401Error(config)
+          : createAdapterResponse(config, { token: 'retried-token' });
+      }
+      return createAdapterResponse(config, { ok: true });
+    });
+
+    const outcome = await Promise.race([
+      dataRequest.refreshToken(),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 1_000)),
+    ]);
+    expect(outcome).toEqual({ token: 'retried-token' });
+    expect(getCallsForUrl('/api/auth/refresh?retry=true')).toHaveLength(1);
+  });
+
   it('sends a new refresh once the previous one has settled', async () => {
     expect.assertions(1);
     mockAdapter.mockImplementation((config: InternalAxiosRequestConfig) =>
