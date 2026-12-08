@@ -162,6 +162,7 @@ describe('MindStone > Users (console #160)', () => {
     await screen.findByTestId('ms-user-pat@example.com');
     fireEvent.click(button('pat@example.com', 'Delete') as HTMLElement);
     expect(row('pat@example.com')).toHaveTextContent('conversations, agents, files, memories');
+    expect(row('pat@example.com')).toHaveTextContent('disable the account instead');
     const go = within(row('pat@example.com')).getByRole('button', { name: 'Delete account' });
     expect(go).toBeDisabled();
     fireEvent.change(

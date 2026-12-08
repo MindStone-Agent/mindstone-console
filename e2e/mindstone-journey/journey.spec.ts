@@ -3442,7 +3442,7 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
   await expectNoLeaks('at the end of J11');
 });
 
-test('J16 Users (console #160): no sign-up; the Admin creates a User, who changes the temporary password; disable, enable, reset and delete', async ({ browser }, testInfo) => {
+test('J16 Users (console #160): no sign-up; the Admin creates a User, who changes the temporary password and chats; disable, enable, reset and delete', async ({ browser }, testInfo) => {
   testInfo.setTimeout(10 * 60_000);
   await ensureSignedIn(page, { stayIfSignedIn: true });
   const stamp = Date.now().toString(36);
@@ -3486,7 +3486,7 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
       await shot(page, testInfo, 'u2-users-created');
     });
 
-    await test.step('U3: the User signs in with it, must choose a password, then reaches the chat page', async () => {
+    await test.step('U3: the User signs in with it, must choose a password, then chats', async () => {
       await signInAs(temporary);
       await expect(user.getByTestId('ms-change-password')).toBeVisible({ timeout: 60_000 });
       const blocked = await consoleProbe(user, 'GET', '/api/convos');
@@ -3498,6 +3498,10 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
       await user.waitForURL(/\/c\/new/, { timeout: 60_000 });
       await expect(user.getByTestId('ms-change-password')).toHaveCount(0);
       expect((await consoleProbe(user, 'GET', '/api/convos')).status, 'the app answers after the change').toBe(200);
+      // And the new User chats.
+      await ensureMindStoneModel(user, testInfo);
+      const reply = await sendAndWaitForReply(user, `Say hello to a new account (${stamp}).`);
+      expectAnswer(reply, 'J16 the new User chats');
     });
 
     await test.step('U4: disabled, the open session ends at sign-in with the reason; signing in says so too', async () => {
