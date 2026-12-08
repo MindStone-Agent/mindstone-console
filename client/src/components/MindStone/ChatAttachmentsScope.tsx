@@ -4,7 +4,7 @@
  * mindstone/librechat.yaml), so the agent can't use them anywhere else. The second line differs by
  * role. An Admin is pointed to the knowledge base, which the agent uses in all the Admin's chats. A
  * User's chats don't use the knowledge base (the gateway gives non-owner turns no recall), so a User
- * is told how to reuse a file instead.
+ * is told how to reuse a file instead, except in the side panel, where the click-to-attach line says it.
  */
 import { Link } from 'react-router-dom';
 import { SystemRoles } from 'librechat-data-provider';
@@ -46,9 +46,12 @@ export default function ChatAttachmentsScope({
           </Link>
         </p>
       ) : (
-        <p data-testid="ms-chat-attachments-kb">
-          {localize('com_mindstone_chat_attachments_kb_user')}
-        </p>
+        // In the side panel the click-to-attach line already says how to reuse a file.
+        !clickToAttach && (
+          <p data-testid="ms-chat-attachments-kb">
+            {localize('com_mindstone_chat_attachments_kb_user')}
+          </p>
+        )
       )}
     </div>
   );

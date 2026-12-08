@@ -60,6 +60,14 @@ describe('ChatAttachmentsScope (console #153)', () => {
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 
+  it("a User's side panel says click-to-attach once, without repeating it as a second line", () => {
+    mockRole = 'USER';
+    show({ clickToAttach: true });
+    expect(screen.getByTestId('ms-chat-attachments-scope')).toHaveTextContent(`${SCOPE} ${REUSE}`);
+    expect(screen.queryByTestId('ms-chat-attachments-kb')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ms-chat-attachments-scope')).not.toHaveTextContent(USER_KB);
+  });
+
   it('the side panel adds that clicking a file attaches it to this chat', () => {
     show({ clickToAttach: true });
     expect(screen.getByTestId('ms-chat-attachments-scope')).toHaveTextContent(`${SCOPE} ${REUSE}`);
