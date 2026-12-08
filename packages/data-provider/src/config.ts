@@ -2266,6 +2266,8 @@ export type TStartupConfig = {
   logoUrlDark?: string;
   /** Runtime favicon: an https URL or a same-origin path (BRAND_FAVICON_URL). */
   faviconUrl?: string;
+  /** MindStone Console #154: the install's default named theme (MINDSTONE_DEFAULT_THEME); Aviator when unset. */
+  mindstoneDefaultTheme?: 'aviator' | 'classic';
   socialLogins?: string[];
   langfuseFanoutEnabled?: boolean;
   langfuseConnectionAccess?: boolean;

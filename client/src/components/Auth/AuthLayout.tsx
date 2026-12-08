@@ -1,6 +1,7 @@
 import { useContext, useState } from 'react';
 import { TStartupConfig } from 'librechat-data-provider';
-import { ThemeContext, ThemeSelector, isDark } from '@librechat/client';
+import { ThemeContext, isDark } from '@librechat/client';
+import { CompactAppearancePicker } from '~/components/MindStone/appearance/ThemeModeSelectors';
 import { ErrorMessage } from '~/components/Auth/ErrorMessage';
 import { TranslationKeys, useLocalize } from '~/hooks';
 import SocialLoginRender from './SocialLoginRender';
@@ -94,8 +95,9 @@ function AuthLayout({
         </div>
       </BlinkAnimation>
       <DisplayError />
-      <div className="absolute bottom-0 left-0 md:m-4">
-        <ThemeSelector />
+      {/* Theme and Mode (console #154), the same choices as in Settings. */}
+      <div className="absolute bottom-0 left-0 m-2 md:m-4">
+        <CompactAppearancePicker />
       </div>
 
       <main className="flex flex-grow items-center justify-center">

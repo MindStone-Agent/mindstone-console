@@ -8,6 +8,7 @@ import {
   TwoFactorScreen,
   RequestPasswordReset,
 } from '~/components/Auth';
+import AppearanceServerSync from '~/components/MindStone/appearance/AppearanceServerSync';
 import MindStoneDiagnosticsView from '~/components/MindStone/DiagnosticsView';
 import MindStoneOnboardingView from '~/components/MindStone/OnboardingView';
 import MindStoneApprovalsView from '~/components/MindStone/ApprovalsView';
@@ -40,6 +41,8 @@ const AuthLayout = () => (
       <Outlet />
     </WithRum>
     <ApiErrorWatcher />
+    {/* Saves and loads a signed-in person's Theme and Mode (console #154). */}
+    <AppearanceServerSync />
   </AuthContextProvider>
 );
 
