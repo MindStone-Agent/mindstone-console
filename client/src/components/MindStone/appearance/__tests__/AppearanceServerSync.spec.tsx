@@ -7,7 +7,11 @@ jest.mock('@librechat/client', () => ({
   useTheme: () => ({ setTheme: jest.fn() }),
 }));
 jest.mock('~/data-provider', () => ({ useGetStartupConfig: () => ({ data: {} }) }));
-let mockAuth: { isAuthenticated: boolean; user?: { id: string } } = { isAuthenticated: false };
+type Personalization = { theme?: string | null; themeMode?: string | null };
+let mockAuth: {
+  isAuthenticated: boolean;
+  user?: { id: string; personalization?: Personalization };
+} = { isAuthenticated: false };
 jest.mock('~/hooks', () => ({ useAuthContext: () => mockAuth }));
 const mockGet = jest.fn();
 const mockPut = jest.fn();
@@ -32,7 +36,9 @@ const tree = (withSync = true) => (
     {withSync && <AppearanceServerSync />}
   </AppearanceProvider>
 );
-const signIn = (id: string) => (mockAuth = { isAuthenticated: true, user: { id } });
+/** Signed in, with the account's saved choice as the sign-in or refresh response carries it. */
+const signIn = (id: string, personalization: Personalization = {}) =>
+  (mockAuth = { isAuthenticated: true, user: { id, personalization } });
 const signOut = () => (mockAuth = { isAuthenticated: false });
 
 beforeEach(() => {
@@ -42,57 +48,65 @@ beforeEach(() => {
   signOut();
 });
 
+afterEach(() => {
+  // The account's choice comes with the signed-in user: nothing is fetched to load it, in any test.
+  // eslint-disable-next-line jest/no-standalone-expect -- a check every test in this file must pass
+  expect(mockGet).not.toHaveBeenCalled();
+});
+
 describe('AppearanceServerSync (console #154)', () => {
   it('signed out: never calls the server', () => {
     render(tree());
     act(() => api.setAppearance({ theme: 'classic' }));
-    expect(mockGet).not.toHaveBeenCalled();
     expect(mockPut).not.toHaveBeenCalled();
   });
 
-  it("on sign-in, applies the person's saved Theme and Mode, and writes nothing", async () => {
-    mockGet.mockResolvedValue({ theme: 'classic', mode: 'dark' });
-    signIn('u1');
+  it("on sign-in, applies the account's saved Theme and Mode from the signed-in user, and writes nothing", async () => {
+    signIn('u1', { theme: 'classic', themeMode: 'dark' });
     render(tree());
     await waitFor(() => expect(api.theme).toBe('classic'));
     expect(api.mode).toBe('dark');
-    expect(mockGet).toHaveBeenCalledWith(URL);
     expect(mockPut).not.toHaveBeenCalled();
     expect(localStorage.getItem('ms-theme')).toBe('classic');
+  });
+
+  it('an unknown saved value is ignored', async () => {
+    localStorage.setItem('ms-theme', 'classic');
+    signIn('u1', { theme: 'neon', themeMode: 'dusk' });
+    render(tree());
+    await act(async () => undefined);
+    expect(api.theme).toBe('classic');
+    expect(api.mode).toBe('system');
   });
 
   it('an account with nothing saved keeps the look on screen, and nothing is written for it', async () => {
     localStorage.setItem('ms-theme', 'high-contrast');
     localStorage.setItem('ms-theme-mode', 'light');
-    mockGet.mockResolvedValue({ theme: null, mode: null });
-    signIn('u1');
+    signIn('u1', { theme: null, themeMode: null });
     render(tree());
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
     await act(async () => undefined);
     expect(api.theme).toBe('high-contrast');
     expect(mockPut).not.toHaveBeenCalled();
   });
 
-  it('both choices made on the sign-in page are saved at sign-in, and nothing is loaded over them', async () => {
-    mockGet.mockResolvedValue({ theme: 'aviator', mode: 'light' });
+  it("both choices made on the sign-in page are saved at sign-in, over the account's older ones", async () => {
     const view = render(tree());
     act(() => api.setAppearance({ theme: 'classic', mode: 'dark' }));
-    signIn('u1');
+    signIn('u1', { theme: 'aviator', themeMode: 'light' });
     view.rerender(tree());
     await waitFor(() =>
       expect(mockPut).toHaveBeenCalledWith(URL, { theme: 'classic', mode: 'dark' }),
     );
-    expect(mockGet).not.toHaveBeenCalled();
     expect(api.theme).toBe('classic');
+    expect(api.mode).toBe('dark');
   });
 
   it("one choice made on the sign-in page saves only that one; the other comes from the person's account", async () => {
     localStorage.setItem('ms-theme', 'classic');
     localStorage.setItem('ms-theme-mode', 'dark');
-    mockGet.mockResolvedValue({ theme: 'high-contrast', mode: 'system' });
     const view = render(tree());
     act(() => api.setAppearance({ mode: 'light' }));
-    signIn('bob');
+    signIn('bob', { theme: 'high-contrast', themeMode: 'system' });
     view.rerender(tree());
     await waitFor(() => expect(api.theme).toBe('high-contrast'));
     expect(api.mode).toBe('light');
@@ -101,7 +115,6 @@ describe('AppearanceServerSync (console #154)', () => {
   });
 
   it('a choice made on a page without the sync, reached without a page load, is saved at sign-in', async () => {
-    mockGet.mockResolvedValue({ theme: null, mode: null });
     // The provider above the router stays mounted across client-side navigation.
     const view = render(tree(false));
     act(() => api.setAppearance({ theme: 'high-contrast' }));
@@ -112,17 +125,15 @@ describe('AppearanceServerSync (console #154)', () => {
     expect(api.theme).toBe('high-contrast');
   });
 
-  it("signing out and in as someone else in the same tab: loads theirs, never saves the first person's", async () => {
-    mockGet.mockResolvedValueOnce({ theme: 'aviator', mode: 'system' });
-    signIn('alice');
+  it("signing out and in as someone else in the same tab: applies theirs, never saves the first person's", async () => {
+    signIn('alice', { theme: 'aviator', themeMode: 'system' });
     const view = render(tree());
-    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+    await act(async () => undefined);
     act(() => api.setAppearance({ theme: 'aviator', mode: 'light' }));
     await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
     signOut();
     view.rerender(tree());
-    mockGet.mockResolvedValueOnce({ theme: 'high-contrast', mode: 'dark' });
-    signIn('bob');
+    signIn('bob', { theme: 'high-contrast', themeMode: 'dark' });
     view.rerender(tree());
     await waitFor(() => expect(api.theme).toBe('high-contrast'));
     expect(api.mode).toBe('dark');
@@ -130,16 +141,13 @@ describe('AppearanceServerSync (console #154)', () => {
   });
 
   it("the next person with nothing saved: nothing of the last person's is written to their account", async () => {
-    mockGet.mockResolvedValueOnce({ theme: 'classic', mode: 'dark' });
-    signIn('alice');
+    signIn('alice', { theme: 'classic', themeMode: 'dark' });
     const view = render(tree());
     await waitFor(() => expect(api.theme).toBe('classic'));
     signOut();
     view.rerender(tree());
-    mockGet.mockResolvedValueOnce({ theme: null, mode: null });
     signIn('bob');
     view.rerender(tree());
-    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
     await act(async () => undefined);
     expect(mockPut).not.toHaveBeenCalled();
     act(() => api.setAppearance({ mode: 'light' }));
@@ -149,7 +157,6 @@ describe('AppearanceServerSync (console #154)', () => {
 
   it('a sign-in-page choice whose save failed is never saved to the next account that signs in', async () => {
     mockPut.mockRejectedValueOnce(new Error('offline'));
-    mockGet.mockResolvedValue({ theme: null, mode: null });
     const view = render(tree());
     act(() => api.setAppearance({ theme: 'classic' }));
     signIn('alice');
@@ -159,30 +166,25 @@ describe('AppearanceServerSync (console #154)', () => {
     view.rerender(tree());
     signIn('bob');
     view.rerender(tree());
-    // Alice's sign-in loaded her Mode; Bob's loads his account.
-    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
     await act(async () => undefined);
     expect(mockPut).toHaveBeenCalledTimes(1);
   });
 
   it('after someone signs out, a choice made on the sign-in page is saved to the next account', async () => {
-    mockGet.mockResolvedValue({ theme: 'aviator', mode: 'system' });
-    signIn('alice');
+    signIn('alice', { theme: 'aviator', themeMode: 'system' });
     const view = render(tree());
-    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+    await act(async () => undefined);
     signOut();
     view.rerender(tree());
     act(() => api.setAppearance({ theme: 'high-contrast' }));
-    signIn('bob');
+    signIn('bob', { theme: 'classic', themeMode: 'system' });
     view.rerender(tree());
     await waitFor(() => expect(mockPut).toHaveBeenCalledWith(URL, { theme: 'high-contrast' }));
-    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
     expect(api.theme).toBe('high-contrast');
   });
 
   it('after sign-in, each change saves just the choice that changed', async () => {
-    mockGet.mockResolvedValue({ theme: 'aviator', mode: 'system' });
-    signIn('u1');
+    signIn('u1', { theme: 'aviator', themeMode: 'system' });
     render(tree());
     await waitFor(() => expect(api.theme).toBe('aviator'));
     act(() => api.setAppearance({ mode: 'dark' }));
@@ -191,43 +193,15 @@ describe('AppearanceServerSync (console #154)', () => {
     await waitFor(() => expect(mockPut).toHaveBeenLastCalledWith(URL, { theme: 'classic' }));
   });
 
-  it('a change made while the saved choice is loading wins, on screen and on the server', async () => {
-    let answer: (value: unknown) => void = () => undefined;
-    mockGet.mockReturnValue(new Promise((resolve) => (answer = resolve)));
-    signIn('u1');
-    render(tree());
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
-    act(() => api.setAppearance({ theme: 'high-contrast' }));
-    await waitFor(() => expect(mockPut).toHaveBeenCalledWith(URL, { theme: 'high-contrast' }));
-    await act(async () => answer({ theme: 'aviator', mode: 'light' }));
-    expect(api.theme).toBe('high-contrast');
-    expect(api.mode).toBe('light');
-    expect(localStorage.getItem('ms-theme')).toBe('high-contrast');
-    expect(mockPut).toHaveBeenCalledTimes(1);
-  });
-
-  it('a change made and changed back while loading still wins over the loaded value', async () => {
-    localStorage.setItem('ms-theme', 'classic');
-    let answer: (value: unknown) => void = () => undefined;
-    mockGet.mockReturnValue(new Promise((resolve) => (answer = resolve)));
-    signIn('u1');
-    render(tree());
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
-    act(() => api.setAppearance({ theme: 'aviator' }));
+  it("a later token refresh (the same account) doesn't reapply the account's older choice over a change", async () => {
+    signIn('u1', { theme: 'aviator', themeMode: 'system' });
+    const view = render(tree());
+    await waitFor(() => expect(api.theme).toBe('aviator'));
     act(() => api.setAppearance({ theme: 'classic' }));
-    await act(async () => answer({ theme: 'high-contrast', mode: 'system' }));
-    expect(api.theme).toBe('classic');
-    expect(mockPut).toHaveBeenLastCalledWith(URL, { theme: 'classic' });
-  });
-
-  it('a failed load leaves the look on screen and writes nothing', async () => {
-    localStorage.setItem('ms-theme', 'classic');
-    mockGet.mockRejectedValue(new Error('network'));
-    signIn('u1');
-    render(tree());
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    // The refreshed user object still carries the value from before the change.
+    signIn('u1', { theme: 'aviator', themeMode: 'system' });
+    view.rerender(tree());
     await act(async () => undefined);
     expect(api.theme).toBe('classic');
-    expect(mockPut).not.toHaveBeenCalled();
   });
 });
