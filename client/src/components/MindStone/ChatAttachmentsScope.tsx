@@ -9,7 +9,7 @@
  * is told how to reuse a file instead, except in the side panel, where the click-to-attach line says it.
  */
 import { useContext } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useMediaQuery } from '@librechat/client';
 import { SystemRoles } from 'librechat-data-provider';
 import useSidebarToggle from '~/hooks/Nav/useSidebarToggle';
@@ -32,6 +32,8 @@ export default function ChatAttachmentsScope({
   const { user } = useAuthContext();
   const isAdmin = user?.role === SystemRoles.ADMIN;
   const closeSettings = useContext(CloseSettingsContext);
+  // Opened from the knowledge base page itself, a link to that page would go nowhere.
+  const onKbPage = useLocation().pathname.replace(/\/+$/, '') === '/mindstone/documents';
   // On a phone the sidebar drawer (which holds the side panel, and Settings' way in) covers the page.
   const isSmallScreen = useMediaQuery('(max-width: 768px)');
   const { setSidebarOpen } = useSidebarToggle();
@@ -52,14 +54,19 @@ export default function ChatAttachmentsScope({
       </p>
       {isAdmin ? (
         <p data-testid="ms-chat-attachments-kb">
-          {localize('com_mindstone_chat_attachments_kb_admin')}{' '}
-          <Link
-            to="/mindstone/documents"
-            onClick={followLink}
-            className="text-link underline hover:text-link-hover"
-          >
-            {localize('com_mindstone_chat_attachments_kb_link')}
-          </Link>
+          {localize('com_mindstone_chat_attachments_kb_admin')}
+          {!onKbPage && (
+            <>
+              {' '}
+              <Link
+                to="/mindstone/documents"
+                onClick={followLink}
+                className="text-link underline hover:text-link-hover"
+              >
+                {localize('com_mindstone_chat_attachments_kb_link')}
+              </Link>
+            </>
+          )}
         </p>
       ) : (
         // In the side panel the click-to-attach line already says how to reuse a file.

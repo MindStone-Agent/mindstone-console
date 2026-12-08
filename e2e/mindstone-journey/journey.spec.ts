@@ -1290,7 +1290,7 @@ const J13_KB_POINTS = ['What goes here:', 'How the agent uses it:', 'Not chat at
 const J13_KB_NOT_ATTACHMENTS = "a file you attach in a chat is sent with that message. It isn't added to the knowledge base.";
 const J13_ATTACHMENTS_SCOPE = 'Files you attached to chat messages. Each one is sent with the message it was attached to.';
 const J13_ATTACHMENTS_REUSE = 'Click a file to attach it to this chat too.';
-const J13_ATTACHMENTS_KB_ADMIN = 'To give the agent a reference document to draw on in all your chats, add it to the knowledge base.';
+const J13_ATTACHMENTS_KB_ADMIN = 'To give the agent a reference document to draw on in your chats, add it to the knowledge base. A persona that lists shared knowledge bases uses this one only if it lists it.';
 
 test('J13 MindStone navigation: every page one click from the chat page, the Memory page, agent names in the model menu, Personas at 400px, knowledge base vs chat attachments, Theme and Mode', async ({}, testInfo) => {
   await ensureSignedIn(page, { stayIfSignedIn: true });
@@ -1419,6 +1419,7 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Chat attachments' }), 'the dialog is Chat attachments').toBeVisible({ timeout: 30_000 });
     await expect(dialog.getByTestId('ms-chat-attachments-scope')).toContainText(J13_ATTACHMENTS_SCOPE);
+    await expect(dialog.getByRole('link', { name: 'Open the knowledge base' }), 'no link back to the page it was opened from').toHaveCount(0);
     await shot(page, testInfo, 'n5-attachments-dialog');
     await page.keyboard.press('Escape');
     await expect(dialog, 'the dialog closes').toBeHidden();

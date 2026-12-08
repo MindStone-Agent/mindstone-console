@@ -12,14 +12,14 @@ export const ManageFiles = () => {
   return (
     <div className="flex items-start justify-between gap-4">
       <div className="flex flex-col gap-1">
-        <Label id="manage-files-label">{localize('com_mindstone_chat_attachments')}</Label>
+        <Label>{localize('com_mindstone_chat_attachments')}</Label>
         <ChatAttachmentsScope className="text-xs" />
       </div>
       <Button
         ref={triggerRef}
         variant="outline"
         onClick={() => setOpen(true)}
-        aria-labelledby="manage-files-label"
+        aria-label={localize('com_mindstone_chat_attachments_manage')}
       >
         {localize('com_ui_manage')}
       </Button>

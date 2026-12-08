@@ -3989,7 +3989,7 @@
   "com_mindstone_chat_attachments_scope": "Files you attached to chat messages. Each one is sent with the message it was attached to.",
   "com_mindstone_chat_attachments_not_kb": "They aren't added to the knowledge base.",
   "com_mindstone_chat_attachments_reuse": "Click a file to attach it to this chat too.",
-  "com_mindstone_chat_attachments_kb_admin": "To give the agent a reference document to draw on in all your chats, add it to the knowledge base.",
+  "com_mindstone_chat_attachments_kb_admin": "To give the agent a reference document to draw on in your chats, add it to the knowledge base. A persona that lists shared knowledge bases uses this one only if it lists it.",
   "com_mindstone_chat_attachments_kb_link": "Open the knowledge base",
   "com_mindstone_chat_attachments_kb_user": "To use a file in another chat, attach it there too.",
   "com_mindstone_theme_aviator": "Aviator",

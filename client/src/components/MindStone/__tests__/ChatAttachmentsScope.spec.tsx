@@ -27,7 +27,7 @@ const SCOPE =
 const NOT_KB = "They aren't added to the knowledge base.";
 const REUSE = 'Click a file to attach it to this chat too.';
 const ADMIN_KB =
-  'To give the agent a reference document to draw on in all your chats, add it to the knowledge base.';
+  'To give the agent a reference document to draw on in your chats, add it to the knowledge base. A persona that lists shared knowledge bases uses this one only if it lists it.';
 const USER_KB = 'To use a file in another chat, attach it there too.';
 
 const show = (props: Parameters<typeof ChatAttachmentsScope>[0] = {}) =>
@@ -129,5 +129,17 @@ describe('ChatAttachmentsScope (console #153)', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Open the knowledge base' }));
     expect(onNavigate).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('kb-page')).toBeInTheDocument();
+  });
+
+  it('on the knowledge base page itself, an Admin gets the line but no link back to the same page', () => {
+    render(
+      <MemoryRouter initialEntries={['/mindstone/documents']}>
+        <Routes>
+          <Route path="/mindstone/documents" element={<ChatAttachmentsScope />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId('ms-chat-attachments-kb')).toHaveTextContent(ADMIN_KB);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
 });

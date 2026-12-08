@@ -19,7 +19,7 @@ jest.mock('~/components/Chat/Input/Files/MyFilesModal', () => ({
 }));
 
 describe('Settings > Data: Chat attachments (console #153)', () => {
-  it('is labeled Chat attachments, says their scope, and its Manage button is named by that label', () => {
+  it('is labeled Chat attachments, says their scope, and its Manage button is named with the word it shows (WCAG 2.5.3)', () => {
     render(
       <MemoryRouter>
         <ManageFiles />
@@ -31,6 +31,9 @@ describe('Settings > Data: Chat attachments (console #153)', () => {
       'Files you attached to chat messages. Each one is sent with the message it was attached to.',
     );
     expect(screen.getByTestId('ms-chat-attachments-scope')).not.toHaveTextContent('Click a file');
-    expect(screen.getByRole('button', { name: 'Chat attachments' })).toBeInTheDocument();
+    /** Speech input says what it sees, so the accessible name must contain the visible "Manage". */
+    const manage = screen.getByRole('button', { name: 'Manage chat attachments' });
+    expect(manage).toHaveTextContent('Manage');
+    expect(screen.queryByRole('button', { name: 'Chat attachments' })).not.toBeInTheDocument();
   });
 });
