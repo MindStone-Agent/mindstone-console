@@ -193,3 +193,11 @@ html.dark[data-ms-theme='classic'] .webkit-dark-styles,
 html.dark[data-ms-theme='classic'] .webkit-dark-styles:focus {
   -webkit-box-shadow: 0 0 0 50vh rgb(var(--palette-ink-800)) inset;
 }
+
+/* Links in chat messages: mobile.css gives paragraph and list links a fixed blue (#0066cc, #52a0ff in
+   dark). In Classic they take the theme's link colour (gold-900 in light, gold-500 in dark). */
+html[data-ms-theme='classic'] p.whitespace-pre-wrap a,
+html[data-ms-theme='classic'] li a,
+html[data-ms-theme='classic'] .markdown a {
+  color: rgb(var(--link));
+}
