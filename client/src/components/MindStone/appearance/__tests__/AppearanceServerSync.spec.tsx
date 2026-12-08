@@ -249,6 +249,23 @@ describe('AppearanceServerSync (console #154)', () => {
     expect(api.theme).toBe('classic');
   });
 
+  it("an unsaved change left by another account is never saved into this one's record, and is removed", async () => {
+    // Alice changed the theme, the save failed, then she signed out; Bob signs in on this browser.
+    localStorage.setItem('ms-theme', 'classic');
+    localStorage.setItem('ms-theme-account', 'alice');
+    localStorage.setItem(
+      'ms-theme-pending',
+      JSON.stringify({ account: 'alice', fields: ['theme'] }),
+    );
+    mockGet.mockResolvedValue({ theme: null, mode: null });
+    mockAuth = { isAuthenticated: true, user: { id: 'bob' } };
+    render(tree());
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await waitFor(() => expect(api.theme).toBe('aviator'));
+    expect(mockPut).not.toHaveBeenCalled();
+    expect(localStorage.getItem('ms-theme-pending')).toBeNull();
+  });
+
   it('a server without the route (an error) leaves the browser’s choice applied', async () => {
     localStorage.setItem('ms-theme', 'classic');
     mockGet.mockRejectedValue(new Error('404'));
