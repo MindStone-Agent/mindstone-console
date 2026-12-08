@@ -28,6 +28,14 @@ const GRACE_MS = 5_000;
 /** The shortest timeout a call gets, even with its loop's deadline (almost) reached. */
 const MIN_CALL_MS = 1_000;
 
+/**
+ * The clock every timeout and deadline here is measured on: monotonic (performance.now), the same family the
+ * timers use. The wall clock (Date.now) can step back or forward (an NTP correction, a VM resuming); measured with
+ * it, a timer that fired on time can read as early or late, and a loop's deadline can move. Deadlines passed in
+ * (fetchBefore, callTimeoutMs) must come from now(), never Date.now().
+ */
+const now = () => performance.now();
+
 /** The per-request timeout: UAT_API_TIMEOUT_MS, or 30 s. */
 function apiTimeoutMs(env = process.env) {
   const ms = Number(env.UAT_API_TIMEOUT_MS);
@@ -35,8 +43,8 @@ function apiTimeoutMs(env = process.env) {
 }
 
 /** A call's timeout inside a polling loop: never past the loop's own deadline, never over the cap. */
-function callTimeoutMs(deadline, now = Date.now(), cap = apiTimeoutMs()) {
-  return Math.max(MIN_CALL_MS, Math.min(cap, deadline - now));
+function callTimeoutMs(deadline, at = now(), cap = apiTimeoutMs()) {
+  return Math.max(MIN_CALL_MS, Math.min(cap, deadline - at));
 }
 
 class StallError extends Error {
@@ -118,7 +126,7 @@ async function fetchInPage(page, { method, url, headers = {}, body, timeoutMs = 
  * a DeadlineError instead.
  */
 async function fetchBefore(page, request, deadline, cap = apiTimeoutMs()) {
-  const timeoutMs = deadline === undefined ? cap : callTimeoutMs(deadline, Date.now(), cap);
+  const timeoutMs = deadline === undefined ? cap : callTimeoutMs(deadline, now(), cap);
   try {
     return await fetchInPage(page, { ...request, timeoutMs });
   } catch (error) {
@@ -137,9 +145,9 @@ async function fetchBefore(page, request, deadline, cap = apiTimeoutMs()) {
  * out during a request). Any other error (a StallError too) ends the loop.
  */
 async function pollBefore(timeoutMs, poll, pauseMs = 1_500) {
-  const started = Date.now();
+  const started = now();
   const deadline = started + timeoutMs;
-  while (Date.now() < deadline) {
+  while (now() < deadline) {
     let value;
     try {
       value = await poll(deadline, started);
@@ -148,7 +156,7 @@ async function pollBefore(timeoutMs, poll, pauseMs = 1_500) {
       throw error;
     }
     if (value !== undefined) return { value };
-    await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(pauseMs, deadline - Date.now()))));
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(pauseMs, deadline - now()))));
   }
   return { timedOut: true };
 }
@@ -212,6 +220,7 @@ async function responseOrStall(page, { method, path, timeoutMs = apiTimeoutMs() 
 }
 
 module.exports = {
+  now,
   DEFAULT_API_TIMEOUT_MS,
   apiTimeoutMs,
   callTimeoutMs,

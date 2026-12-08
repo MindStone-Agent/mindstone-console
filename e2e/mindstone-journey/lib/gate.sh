@@ -3,13 +3,14 @@
 # lib/settings-parity.selftest.mjs (J12), so a change here that lets any of them leak into, or out of, a
 # verdict fails a self-test, and X5 with it.
 #
-# Four steps always run and always have their row, but are in the gate only with their flag, and never
+# Five steps always run and always have their row, but are in the gate only with their flag, and never
 # in the DEMO SUBSET:
 # - J10, the persona builder in the Console (MindStone-Agent #125): UAT_EXPECT_PERSONA_BUILDER=1;
 # - J11, an enterprise Azure OpenAI endpoint (MindStone-Agent #126): UAT_EXPECT_ENTERPRISE=1;
 # - J12, settings parity: every setup choice changed from Settings (MindStone-Agent #140): UAT_EXPECT_SETTINGS_PARITY=1;
-# - J14, the usage and cost report (MindStone-Agent #323): UAT_EXPECT_USAGE=1.
-# The user journeys (J0, and J15 to J23 behind their own flags) are wired at the end of this file, and
+# - J14, the usage and cost report (MindStone-Agent #323): UAT_EXPECT_USAGE=1;
+# - J15, shell tools: the Admin turns them on in Settings and the agent runs a command: UAT_EXPECT_SHELL_TOOLS=1.
+# The user journeys (J0, and J16 to J24 behind their own flags) are wired at the end of this file, and
 # self-tested by lib/user-journey.selftest.mjs.
 # Where one isn't counted, nothing of it counts: not its row, not Playwright's exit code when only
 # uncounted steps failed (on their own errors: lib/gate-rows.mjs), not a stall in it.
@@ -17,12 +18,12 @@
 # Every row the gate needs without any of the flags, each exactly once and each PASS.
 GATE_BASE_STEPS="S0 S1 S2 S3 S5 C0 C1 C2 C3 C4 J1 J2 J3 J4 J5 J6 J7 J8 J9 J13 X1 X2 X3 X4 X5"
 # Rows that are always known (never "unknown row"), whether or not the gate counts them.
-GATE_OPTIONAL_STEPS="J10 J11 J12 J14"
-# The DEMO SUBSET leaves J10, J11, J12 and J14 out, always.
-GATE_DEMO_UNCOUNTED="J10 J11 J12 J14"
+GATE_OPTIONAL_STEPS="J10 J11 J12 J14 J15"
+# The DEMO SUBSET leaves J10, J11, J12, J14 and J15 out, always.
+GATE_DEMO_UNCOUNTED="J10 J11 J12 J14 J15"
 
 # gate_required_steps <expect_enterprise 0|1> [<expect_persona_builder 0|1>] [<expect_settings_parity 0|1>]
-# [<expect_usage 0|1>]:
+# [<expect_usage 0|1>] [<expect_shell_tools 0|1>]:
 # the gate's required rows.
 gate_required_steps() {
   printf '%s' "${GATE_BASE_STEPS}"
@@ -30,24 +31,27 @@ gate_required_steps() {
   [[ "$1" == 1 ]] && printf ' J11'
   [[ "${3:-0}" == 1 ]] && printf ' J12'
   [[ "${4:-0}" == 1 ]] && printf ' J14'
+  [[ "${5:-0}" == 1 ]] && printf ' J15'
   return 0
 }
 
 # gate_demo_steps: the demo subset, everything but the features still being built (J7 Skill Builder, J8
 # persona drafting). J9 (memory recall across chats) and J13 (MindStone navigation, console #53) are on the
-# demo path, so they stay in. Never J10, J11, J12 or J14.
+# demo path, so they stay in. Never J10, J11, J12, J14 or J15.
 gate_demo_steps() {
   printf '%s' "${GATE_BASE_STEPS/ J7 J8/}"
 }
 
 # gate_uncounted <expect_enterprise 0|1> [<expect_persona_builder 0|1>] [<expect_settings_parity 0|1>]
-# [<expect_usage 0|1>]: the steps the gate leaves out (J10, J11, J12 and J14, each without its flag).
+# [<expect_usage 0|1>] [<expect_shell_tools 0|1>]: the steps the gate leaves out (J10, J11, J12, J14 and J15,
+# each without its flag).
 gate_uncounted() {
   local out=()
   [[ "${2:-0}" == 1 ]] || out+=(J10)
   [[ "$1" == 1 ]] || out+=(J11)
   [[ "${3:-0}" == 1 ]] || out+=(J12)
   [[ "${4:-0}" == 1 ]] || out+=(J14)
+  [[ "${5:-0}" == 1 ]] || out+=(J15)
   printf '%s' "${out[*]:-}"
 }
 
@@ -73,15 +77,15 @@ stalls_counted() {
 # J0 is the scaffolding's own journey: a second account signs in, one API probe as that account succeeds and one is
 # refused. It runs on the stack install, where it is a required row; natively it is PENDING and uncounted. Never in
 # the DEMO SUBSET.
-# J15 to J23 run on the stack install only, each in the gate only with its flag. Each entry is
+# J16 to J24 run on the stack install only, each in the gate only with its flag. Each entry is
 # <flag>:<journeys, comma-separated>:<issue>, in the order the gate_user_* functions take the flags:
-GATE_USER_JOURNEYS="UAT_EXPECT_WEB_ACCESS:J15:#389 UAT_EXPECT_MULTIUSER:J16,J17:#391 UAT_EXPECT_USER_POLICY:J18:#395 UAT_EXPECT_USER_SKILLS:J19,J20:#397 UAT_EXPECT_PERSONA_REQUESTS:J21:#398 UAT_EXPECT_SIGNIN_PROVIDER:J22:#393 UAT_EXPECT_AGENT_SANDBOX:J23:#396"
+GATE_USER_JOURNEYS="UAT_EXPECT_WEB_ACCESS:J16:#389 UAT_EXPECT_MULTIUSER:J17,J18:#391 UAT_EXPECT_USER_POLICY:J19:#395 UAT_EXPECT_USER_SKILLS:J20,J21:#397 UAT_EXPECT_PERSONA_REQUESTS:J22:#398 UAT_EXPECT_SIGNIN_PROVIDER:J23:#393 UAT_EXPECT_AGENT_SANDBOX:J24:#396"
 # The journeys not written yet. A flag that asks for one fails the gate, by name; each issue takes its own journeys
 # out of this list in the change that adds them to journey.spec.ts.
-GATE_UNWRITTEN_JOURNEYS="J15 J16 J17 J18 J19 J20 J21 J22 J23"
+GATE_UNWRITTEN_JOURNEYS="J16 J17 J18 J19 J20 J21 J22 J23 J24"
 # Always known rows (never "unknown row"), and never in the DEMO SUBSET.
-GATE_OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS} J0 J15 J16 J17 J18 J19 J20 J21 J22 J23"
-GATE_DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED} J0 J15 J16 J17 J18 J19 J20 J21 J22 J23"
+GATE_OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS} J0 J16 J17 J18 J19 J20 J21 J22 J23 J24"
+GATE_DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED} J0 J16 J17 J18 J19 J20 J21 J22 J23 J24"
 
 # _gate_user_each <callback> <flag values x7>: calls <callback> <flag> <value> <journeys, space-separated> <issue>
 # for each entry of GATE_USER_JOURNEYS, with the flag's value (an empty value is 0).
@@ -122,8 +126,8 @@ gate_user_uncounted() {
 }
 
 # gate_user_reasons <install> <flags x7>: why the flags fail the gate before any journey runs, one line each:
-# a flag on for a journey that isn't written yet ("expected J16, but it isn't implemented"), and a flag on
-# off the stack install (J15 onward run on the stack install only). Never a vacuous pass.
+# a flag on for a journey that isn't written yet ("expected J17, but it isn't implemented"), and a flag on
+# off the stack install (J16 onward run on the stack install only). Never a vacuous pass.
 gate_user_reasons() {
   local install="$1"
   shift

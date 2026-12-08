@@ -76,20 +76,23 @@ EXPECT_SETTINGS_PARITY="${UAT_EXPECT_SETTINGS_PARITY:-0}"
 EXPECT_USAGE="${UAT_EXPECT_USAGE:-0}"
 # J24 (the agent's own saves, MindStone-Agent #407) is in the gate only with UAT_EXPECT_MEMORY_SAVE=1.
 EXPECT_MEMORY_SAVE="${UAT_EXPECT_MEMORY_SAVE:-0}"
-# The user journeys (MindStone-Agent #387, scaffolding #388): J15 to J23, each in the gate only with its flag, run on
+# J15 (shell tools: the Admin turns them on in Settings and the agent runs a command) is in the gate only with
+# UAT_EXPECT_SHELL_TOOLS=1.
+EXPECT_SHELL_TOOLS="${UAT_EXPECT_SHELL_TOOLS:-0}"
+# The user journeys (MindStone-Agent #387, scaffolding #388): J16 to J24, each in the gate only with its flag, run on
 # the stack install only (lib/gate.sh GATE_USER_JOURNEYS). J0, the scaffolding's own journey, is required on the stack
 # install. In the order lib/gate.sh's gate_user_* functions take them:
 USER_JOURNEY_FLAGS="UAT_EXPECT_WEB_ACCESS UAT_EXPECT_MULTIUSER UAT_EXPECT_USER_POLICY UAT_EXPECT_USER_SKILLS UAT_EXPECT_PERSONA_REQUESTS UAT_EXPECT_SIGNIN_PROVIDER UAT_EXPECT_AGENT_SANDBOX"
 USER_JOURNEY_VALUES=()
 for f in ${USER_JOURNEY_FLAGS}; do USER_JOURNEY_VALUES+=("${!f:-0}"); done
 # Every row the gate needs, each exactly once and each PASS.
-REQUIRED_STEPS="$(gate_required_steps "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}")$(gate_user_required "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_memory_save_required "${EXPECT_MEMORY_SAVE}")"
+REQUIRED_STEPS="$(gate_required_steps "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_required "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_memory_save_required "${EXPECT_MEMORY_SAVE}")"
 # The demo subset: everything but the features still being built (J7 Skill Builder, J8 persona drafting).
 # J9 (memory recall across chats) is on the demo path, so it stays in: while it is PENDING, the subset is NOT PASSED.
 DEMO_STEPS="$(gate_demo_steps)"
 OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS}"
 # The steps each verdict leaves out, Playwright's exit and stalls included.
-GATE_UNCOUNTED="$(gate_uncounted "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}")$(gate_user_uncounted "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_memory_save_uncounted "${EXPECT_MEMORY_SAVE}")"
+GATE_UNCOUNTED="$(gate_uncounted "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_uncounted "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_memory_save_uncounted "${EXPECT_MEMORY_SAVE}")"
 DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED}"
 T0=$(date +%s)
 GW_PORT=""
@@ -166,6 +169,7 @@ esac
 [[ "${EXPECT_SETTINGS_PARITY}" == 0 || "${EXPECT_SETTINGS_PARITY}" == 1 ]] || die "UAT_EXPECT_SETTINGS_PARITY must be 0 or 1, not ${EXPECT_SETTINGS_PARITY}"
 [[ "${EXPECT_USAGE}" == 0 || "${EXPECT_USAGE}" == 1 ]] || die "UAT_EXPECT_USAGE must be 0 or 1, not ${EXPECT_USAGE}"
 [[ "${EXPECT_MEMORY_SAVE}" == 0 || "${EXPECT_MEMORY_SAVE}" == 1 ]] || die "UAT_EXPECT_MEMORY_SAVE must be 0 or 1, not ${EXPECT_MEMORY_SAVE}"
+[[ "${EXPECT_SHELL_TOOLS}" == 0 || "${EXPECT_SHELL_TOOLS}" == 1 ]] || die "UAT_EXPECT_SHELL_TOOLS must be 0 or 1, not ${EXPECT_SHELL_TOOLS}"
 for f in ${USER_JOURNEY_FLAGS}; do
   [[ "${!f:-0}" == 0 || "${!f:-0}" == 1 ]] || die "${f} must be 0 or 1, not ${!f}"
 done
@@ -212,7 +216,7 @@ need() { command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
 user_journeys_on() {
   local f on=()
   for f in ${USER_JOURNEY_FLAGS}; do [[ "${!f:-0}" == 1 ]] && on+=("\`${f}=1\`"); done
-  if [[ ${#on[@]} -gt 0 ]]; then printf '%s' "${on[*]}"; else printf 'none (J15 to J23 are not in the gate)'; fi
+  if [[ ${#on[@]} -gt 0 ]]; then printf '%s' "${on[*]}"; else printf 'none (J16 to J24 are not in the gate)'; fi
 }
 
 # The environment every MindStone-Agent command runs in: a scratch HOME (so
@@ -577,6 +581,9 @@ summary() {
   local j14_status j14_line
   j14_status=$(awk -F'\t' '$1=="J14"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
   j14_line="J14 usage and cost report (My usage, Usage): ${j14_status:-MISSING}; $([[ "${EXPECT_USAGE}" == 1 ]] && echo "in the gate (UAT_EXPECT_USAGE=1)" || echo "not in the gate (set UAT_EXPECT_USAGE=1 to require it)"); never in the DEMO SUBSET"
+  local j15_status j15_line
+  j15_status=$(awk -F'\t' '$1=="J15"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
+  j15_line="J15 shell tools (Settings, then a command in chat): ${j15_status:-MISSING}; $([[ "${EXPECT_SHELL_TOOLS}" == 1 ]] && echo "in the gate (UAT_EXPECT_SHELL_TOOLS=1)" || echo "not in the gate (set UAT_EXPECT_SHELL_TOOLS=1 to require it)"); never in the DEMO SUBSET"
   j12_line="J12 settings parity (every setup choice on Settings): ${j12_status:-MISSING}; $([[ "${EXPECT_SETTINGS_PARITY}" == 1 ]] && echo "in the gate (UAT_EXPECT_SETTINGS_PARITY=1)" || echo "not in the gate (set UAT_EXPECT_SETTINGS_PARITY=1 to require it)"); never in the DEMO SUBSET"
 
   if [[ -f "${EVIDENCE}/findings.md" ]]; then
@@ -617,6 +624,7 @@ summary() {
   log "$(colour_for "${j12_status:-MISSING}")${j12_line}${c_reset}"
   log "$(colour_for "${j14_status:-MISSING}")${j14_line}${c_reset}"
   log "$(colour_for "${j24_status:-MISSING}")${j24_line}${c_reset}"
+  log "$(colour_for "${j15_status:-MISSING}")${j15_line}${c_reset}"
   log "$(colour_for "${j0_status:-MISSING}")${j0_line}${c_reset}"
   local ran_by="${UAT_RAN_BY:-unnamed (set UAT_RAN_BY)}"
   local fingerprint
@@ -646,6 +654,7 @@ summary() {
     echo
     echo "**${j24_line}.**"
     echo
+    echo "**${j15_line}.**"
     echo "**${j0_line}.**"
     echo
     echo "Setup flow driven: **$(cut -f2 "${EVIDENCE}/journey-flow.txt" 2>/dev/null || echo 'not detected (J2 did not get that far)')** (\`$(cut -f1 "${EVIDENCE}/journey-flow.txt" 2>/dev/null || echo none)\`)."
@@ -676,6 +685,7 @@ summary() {
     echo "- persona builder expected: $([[ "${EXPECT_PERSONA_BUILDER}" == 1 ]] && echo '**yes** (`UAT_EXPECT_PERSONA_BUILDER=1`: J10 is in the gate and FAILs without "Build a persona")' || echo 'no (`UAT_EXPECT_PERSONA_BUILDER` unset: J10 is PENDING without "Build a persona", and not in the gate)')"
     echo "- enterprise endpoint expected:  $([[ "${EXPECT_ENTERPRISE}" == 1 ]] && echo '**yes** (`UAT_EXPECT_ENTERPRISE=1`: J11 is in the gate and FAILs without the enterprise form)' || echo 'no (`UAT_EXPECT_ENTERPRISE` unset: J11 is PENDING without the enterprise form, and not in the gate)')"
     echo "- settings parity expected: $([[ "${EXPECT_SETTINGS_PARITY}" == 1 ]] && echo '**yes** (`UAT_EXPECT_SETTINGS_PARITY=1`: J12 is in the gate and FAILs without "Your setup" on Settings)' || echo 'no (`UAT_EXPECT_SETTINGS_PARITY` unset: J12 is PENDING without "Your setup" on Settings, and not in the gate)')"
+    echo "- shell tools expected: $([[ "${EXPECT_SHELL_TOOLS}" == 1 ]] && echo '**yes** (`UAT_EXPECT_SHELL_TOOLS=1`: J15 is in the gate and FAILs without Shell tools on Settings)' || echo 'no (`UAT_EXPECT_SHELL_TOOLS` unset: J15 is PENDING without Shell tools on Settings, and not in the gate)')"
     echo "- user journeys expected: $(user_journeys_on)"
     echo "- usage report expected: $([[ "${EXPECT_USAGE}" == 1 ]] && echo '**yes** (`UAT_EXPECT_USAGE=1`: J14 is in the gate and FAILs without the usage report)' || echo 'no (`UAT_EXPECT_USAGE` unset: J14 is PENDING without the usage report, and not in the gate)')"
     [[ "${MSA_REPO}" != "${MSA_REPO_DEFAULT}" ]] && echo "- **MindStone-Agent repo overridden:** \`${MSA_REPO}\` (install.sh from \`${MSA_RAW}\`)"
@@ -754,6 +764,7 @@ CONSOLE_URL="http://localhost:${CONSOLE_PORT}"
   echo "expect_settings_parity=${EXPECT_SETTINGS_PARITY}"
   echo "expect_usage=${EXPECT_USAGE}"
   echo "expect_memory_save=${EXPECT_MEMORY_SAVE}"
+  echo "expect_shell_tools=${EXPECT_SHELL_TOOLS}"
   for f in ${USER_JOURNEY_FLAGS}; do printf '%s=%s\n' "$(printf '%s' "${f#UAT_}" | tr 'A-Z' 'a-z')" "${!f:-0}"; done
   echo "selftest_break_scaffold=${UAT_SELFTEST_BREAK_SCAFFOLD:-0}"
   echo "node=$(node --version)"; echo "docker=$(docker --version 2>/dev/null)"; echo "os=$(uname -sm)"
@@ -1373,6 +1384,7 @@ set +e
   UAT_EXPECT_SETTINGS_PARITY="${EXPECT_SETTINGS_PARITY}" \
   UAT_EXPECT_USAGE="${EXPECT_USAGE}" \
   UAT_EXPECT_MEMORY_SAVE="${EXPECT_MEMORY_SAVE}" \
+  UAT_EXPECT_SHELL_TOOLS="${EXPECT_SHELL_TOOLS}" \
   UAT_EXPECT_WEB_ACCESS="${UAT_EXPECT_WEB_ACCESS:-0}" \
   UAT_EXPECT_MULTIUSER="${UAT_EXPECT_MULTIUSER:-0}" \
   UAT_EXPECT_USER_POLICY="${UAT_EXPECT_USER_POLICY:-0}" \

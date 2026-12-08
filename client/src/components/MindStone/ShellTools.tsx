@@ -1,0 +1,256 @@
+/**
+ * Shell tools for the agent on the MindStone settings page: Off, In the sandbox (recommended) or On the
+ * server (unsandboxed). It reads and sets the gateway's GET/PUT /admin/tools/shell (through the admin
+ * proxy), which writes sandbox.enabled and routing.pi.gatewayBuiltinTools together and audits each change.
+ * Every change needs advanced settings, asked inline. "On the server" asks for a second click under a
+ * plain warning. "In the sandbox" is offered only when the gateway has a sandbox (the Docker stack).
+ * Admin only, like the whole settings page; shell tools are for the Admin's chats.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { request } from 'librechat-data-provider';
+import type { TranslationKeys } from '~/hooks';
+import AdvancedRetry, { refusalReason, unlocksWithAdvanced } from './AdvancedRetry';
+import { CONFIRMATION } from './confirmation';
+import { visibleText } from './visibleText';
+import { useLocalize } from '~/hooks';
+
+const BASE = '/api/mindstone/admin';
+const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
+const primary = 'rounded bg-surface-submit px-3 py-1 text-sm text-white disabled:opacity-50';
+const secondary =
+  'rounded border border-accent-primary px-3 py-1 text-sm text-accent-primary hover:bg-surface-hover disabled:opacity-50';
+const UNLOCK_PATHS = ['tools.shell'];
+
+export type ShellMode = 'off' | 'sandbox' | 'server';
+export type ShellToolsState = {
+  mode: ShellMode | 'custom';
+  tools: string[];
+  terminalTools: string[];
+  carryOver: boolean;
+  sandbox: { available: boolean; reason?: string };
+};
+
+const MODES: ShellMode[] = ['off', 'sandbox', 'server'];
+const LABEL: Record<ShellMode, TranslationKeys> = {
+  off: 'com_mindstone_shell_off',
+  sandbox: 'com_mindstone_shell_sandbox',
+  server: 'com_mindstone_shell_server',
+};
+const HINT: Record<ShellMode, TranslationKeys> = {
+  off: 'com_mindstone_shell_off_hint',
+  sandbox: 'com_mindstone_shell_sandbox_hint',
+  server: 'com_mindstone_shell_server_hint',
+};
+const SAVED: Record<ShellMode, TranslationKeys> = {
+  off: 'com_mindstone_shell_saved_off',
+  sandbox: 'com_mindstone_shell_saved_sandbox',
+  server: 'com_mindstone_shell_saved_server',
+};
+
+/** The gateway's answer, kept only when it has the shape this card reads. */
+export function shellToolsStateOf(data: unknown): ShellToolsState | null {
+  if (data === null || typeof data !== 'object') return null;
+  const value = data as Partial<ShellToolsState>;
+  const modes = ['off', 'sandbox', 'server', 'custom'];
+  if (typeof value.mode !== 'string' || !modes.includes(value.mode)) return null;
+  const sandbox =
+    value.sandbox && typeof value.sandbox === 'object' ? value.sandbox : { available: false };
+  return {
+    mode: value.mode,
+    tools: Array.isArray(value.tools) ? value.tools.filter((t) => typeof t === 'string') : [],
+    terminalTools: Array.isArray(value.terminalTools)
+      ? value.terminalTools.filter((t) => typeof t === 'string')
+      : [],
+    carryOver: value.carryOver === true,
+    sandbox: {
+      available: sandbox.available === true,
+      ...(typeof sandbox.reason === 'string' ? { reason: sandbox.reason } : {}),
+    },
+  };
+}
+
+function statusOf(error: unknown): number | undefined {
+  return (error as { response?: { status?: number } })?.response?.status;
+}
+
+export default function ShellTools() {
+  const localize = useLocalize();
+  const [state, setState] = useState<ShellToolsState | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [confirmServer, setConfirmServer] = useState(false);
+  /** The choice just clicked, shown checked while its save runs; cleared on success, reverted on refusal or cancel. */
+  const [pending, setPending] = useState<ShellMode | null>(null);
+  const [askAdvanced, setAskAdvanced] = useState<ShellMode | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const data = await request.get(`${BASE}/tools/shell`);
+      const next = shellToolsStateOf(data);
+      setState(next);
+      setLoadError(next ? null : localize('com_mindstone_shell_unreadable'));
+    } catch (error) {
+      const reason = refusalReason(error);
+      setLoadError(
+        `${localize('com_mindstone_shell_unreadable')}${reason ? ` ${visibleText(reason)}` : ''}`,
+      );
+    }
+  }, [localize]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const save = async (mode: ShellMode) => {
+    setSaving(true);
+    setResult(null);
+    setAskAdvanced(null);
+    try {
+      const data = await request.put(`${BASE}/tools/shell`, { mode });
+      const next = shellToolsStateOf(data);
+      if (next) setState(next);
+      setPending(null);
+      setConfirmServer(false);
+      setResult({ ok: true, text: localize(SAVED[mode]) });
+    } catch (error) {
+      // Refused: the radios go back to the saved setting.
+      setPending(null);
+      setConfirmServer(false);
+      const reason = refusalReason(error);
+      if (unlocksWithAdvanced(error, UNLOCK_PATHS)) setAskAdvanced(mode);
+      const text =
+        statusOf(error) === 403
+          ? localize('com_mindstone_not_changed')
+          : `${localize('com_mindstone_not_saved')}${reason ? ` ${visibleText(reason)}` : ''}`;
+      setResult({ ok: false, text });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const choose = (mode: ShellMode) => {
+    if (mode === current && !confirmServer && pending === null) return;
+    setResult(null);
+    setAskAdvanced(null);
+    if (mode === 'server') {
+      // Unsandboxed on the server: a second click, under the warning.
+      setPending(null);
+      setConfirmServer(true);
+      return;
+    }
+    setConfirmServer(false);
+    // Shown checked at once, while the save runs.
+    setPending(mode);
+    void save(mode);
+  };
+
+  const current = state?.mode;
+  const busy = saving || state === null;
+
+  return (
+    <section className={card} aria-labelledby="ms-shell-tools-title" data-testid="ms-shell-tools">
+      <h2 id="ms-shell-tools-title" className="mb-1 text-lg font-medium">
+        {localize('com_mindstone_shell_title')}
+      </h2>
+      <p className="mb-2 text-sm text-text-secondary">{localize('com_mindstone_shell_hint')}</p>
+      {loadError && (
+        <p role="alert" className="mb-2 text-sm text-status-error">
+          {loadError}
+        </p>
+      )}
+      {state?.carryOver && (
+        <p className="mb-2 text-sm text-status-warning" data-testid="ms-shell-tools-carry-over">
+          {localize('com_mindstone_shell_carry_over', { 0: state.terminalTools.join(', ') })}
+        </p>
+      )}
+      {current === 'custom' && (
+        <p className="mb-2 text-sm text-text-secondary" data-testid="ms-shell-tools-custom">
+          {localize('com_mindstone_shell_custom', { 0: state?.tools.join(', ') || '-' })}
+        </p>
+      )}
+      <fieldset className="flex flex-col gap-2" disabled={busy}>
+        <legend className="sr-only">{localize('com_mindstone_shell_title')}</legend>
+        {MODES.map((mode) => {
+          const unavailable = mode === 'sandbox' && state !== null && !state.sandbox.available;
+          return (
+            <label key={mode} className="flex items-start gap-2 text-sm">
+              <input
+                type="radio"
+                name="ms-shell-mode"
+                value={mode}
+                checked={confirmServer ? mode === 'server' : (pending ?? current) === mode}
+                disabled={unavailable}
+                onChange={() => choose(mode)}
+                data-testid={`ms-shell-mode-${mode}`}
+              />
+              <span>
+                <span className="font-medium">{localize(LABEL[mode])}</span>
+                <span className="block text-text-secondary">
+                  {localize(HINT[mode])}
+                  {unavailable && state?.sandbox.reason
+                    ? ` ${localize('com_mindstone_shell_sandbox_unavailable', { 0: visibleText(state.sandbox.reason) })}`
+                    : ''}
+                </span>
+              </span>
+            </label>
+          );
+        })}
+      </fieldset>
+      {confirmServer && current !== 'server' && (
+        <div
+          className="mt-3 flex flex-col gap-2 rounded border border-status-warning-border p-3"
+          data-testid="ms-shell-server-warning"
+        >
+          <p className="text-sm">{localize('com_mindstone_shell_server_warning')}</p>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={primary}
+              disabled={saving}
+              onClick={() => void save('server')}
+              data-testid="ms-shell-server-confirm"
+            >
+              {localize('com_mindstone_shell_server_confirm')}
+            </button>
+            <button
+              type="button"
+              className={secondary}
+              disabled={saving}
+              onClick={() => {
+                setConfirmServer(false);
+                setPending(null);
+              }}
+            >
+              {localize('com_ui_cancel')}
+            </button>
+          </div>
+        </div>
+      )}
+      {askAdvanced && (
+        <div className="mt-3">
+          <AdvancedRetry
+            testId="ms-shell-tools-advanced"
+            text={localize('com_mindstone_shell_needs_advanced', { 0: CONFIRMATION })}
+            buttonLabel={localize('com_mindstone_turn_on_and_save')}
+            disabled={saving}
+            onGranted={() => save(askAdvanced)}
+            onCancel={() => {
+              setAskAdvanced(null);
+              setPending(null);
+            }}
+          />
+        </div>
+      )}
+      {/* Two live regions that stay mounted: a region that changes its role isn't announced reliably. */}
+      <div className="mt-2 text-sm" data-testid="ms-shell-tools-result">
+        <p role="status" className="text-status-success">
+          {result?.ok ? result.text : ''}
+        </p>
+        <p role="alert" className="text-status-error">
+          {result && !result.ok ? result.text : ''}
+        </p>
+      </div>
+    </section>
+  );
+}

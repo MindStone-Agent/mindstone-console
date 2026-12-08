@@ -9,13 +9,16 @@
 // - the deliberately broken assertion (UAT_SELFTEST_BREAK_SCAFFOLD=1's) fails on a correct Console. And run with
 //   UAT_SELFTEST_BREAK_SCAFFOLD=1 itself, this self-test judges J0's probes the way J0 then would, so it FAILS: the
 //   proof that the switch breaks an assertion that fires;
-// - stackModeDecision runs J15 onward (and J0) only on the stack install; natively a journey with its flag on FAILs
+// - stackModeDecision runs J16 onward (and J0) only on the stack install; natively a journey with its flag on FAILs
 //   and one without is PENDING;
 // - lib/gate.sh: J0 is a required row on the stack install and uncounted natively; each user-journey flag adds exactly
 //   its journeys to the gate and nothing else, and leaves them uncounted when off; a flag for a journey that isn't
-//   written yet fails the gate by name ("expected J16, but it isn't implemented"), as does a flag off the stack
+//   written yet fails the gate by name ("expected J17, but it isn't implemented"), as does a flag off the stack
 //   install; all of them are known rows and never in the DEMO SUBSET, which is unchanged; the other flags' wiring is
-//   unchanged.
+//   unchanged;
+// - J15 (shell tools, UAT_EXPECT_SHELL_TOOLS) and the user journeys in one run: with J15's flag and any user-journey
+//   flag, both are required and the unwritten journey fails by name; with every flag off neither is counted; and no
+//   journey id collides (J15 is never in GATE_USER_JOURNEYS).
 // Run by run-journey.sh with X5 (always without UAT_SELFTEST_BREAK_SCAFFOLD).
 //
 //   node user-journey.selftest.mjs
@@ -100,9 +103,9 @@ const asJ0 = judge(correct, breakOn);
 check(asJ0.length === 0, `J0 as it runs now${breakOn ? ' (broken on purpose)' : ''}: a correct Console passes${asJ0.length ? ` (${asJ0.join('; ')})` : ''}`);
 
 // --- stackModeDecision ---
-const dec = (installMode, flagOn, flag = 'UAT_EXPECT_MULTIUSER') => stackModeDecision({ journey: 'J16', installMode, flag, flagOn }).verdict;
+const dec = (installMode, flagOn, flag = 'UAT_EXPECT_MULTIUSER') => stackModeDecision({ journey: 'J17', installMode, flag, flagOn }).verdict;
 check(dec('stack', true) === 'run' && dec('stack', false) === 'run', 'stack mode: the stack install runs the journey, flag or not');
-check(dec('native', true) === 'fail' && /UAT_EXPECT_MULTIUSER=1 requires it/.test(stackModeDecision({ journey: 'J16', installMode: 'native', flag: 'UAT_EXPECT_MULTIUSER', flagOn: true }).why), 'stack mode: natively, a journey with its flag on FAILs, naming the flag');
+check(dec('native', true) === 'fail' && /UAT_EXPECT_MULTIUSER=1 requires it/.test(stackModeDecision({ journey: 'J17', installMode: 'native', flag: 'UAT_EXPECT_MULTIUSER', flagOn: true }).why), 'stack mode: natively, a journey with its flag on FAILs, naming the flag');
 check(dec('native', false) === 'pending' && dec(undefined, false) === 'pending', 'stack mode: natively (or unset), a journey without its flag is PENDING');
 check(stackModeDecision({ journey: 'J0', installMode: 'native' }).verdict === 'pending' && stackModeDecision({ journey: 'J0', installMode: 'stack' }).verdict === 'run', 'stack mode: J0 (no flag) is PENDING natively and runs on the stack install');
 
@@ -113,20 +116,20 @@ const lines = (script) => sh(script).stdout.split('\n').filter(Boolean);
 const has = (list, id) => ` ${list} `.includes(` ${id} `);
 const OFF = '0 0 0 0 0 0 0';
 const FLAGS = [
-  ['UAT_EXPECT_WEB_ACCESS', ['J15'], '#389'],
-  ['UAT_EXPECT_MULTIUSER', ['J16', 'J17'], '#391'],
-  ['UAT_EXPECT_USER_POLICY', ['J18'], '#395'],
-  ['UAT_EXPECT_USER_SKILLS', ['J19', 'J20'], '#397'],
-  ['UAT_EXPECT_PERSONA_REQUESTS', ['J21'], '#398'],
-  ['UAT_EXPECT_SIGNIN_PROVIDER', ['J22'], '#393'],
-  ['UAT_EXPECT_AGENT_SANDBOX', ['J23'], '#396'],
+  ['UAT_EXPECT_WEB_ACCESS', ['J16'], '#389'],
+  ['UAT_EXPECT_MULTIUSER', ['J17', 'J18'], '#391'],
+  ['UAT_EXPECT_USER_POLICY', ['J19'], '#395'],
+  ['UAT_EXPECT_USER_SKILLS', ['J20', 'J21'], '#397'],
+  ['UAT_EXPECT_PERSONA_REQUESTS', ['J22'], '#398'],
+  ['UAT_EXPECT_SIGNIN_PROVIDER', ['J23'], '#393'],
+  ['UAT_EXPECT_AGENT_SANDBOX', ['J24'], '#396'],
 ];
 const ALL_USER = FLAGS.flatMap(([, j]) => j);
 const only = (i) => FLAGS.map((_, k) => (k === i ? 1 : 0)).join(' ');
 check(sh('true').status === 0, 'gate.sh: sources cleanly');
 check(out(`gate_user_required stack ${OFF}`) === 'J0' && out(`gate_user_required native ${OFF}`) === '', 'gate.sh: J0 is required on the stack install, not natively; no flag adds nothing');
 check(out(`gate_user_required stack`) === 'J0' && out(`gate_user_uncounted native`).split(' ').length === 1 + ALL_USER.length, 'gate.sh: every user-journey flag defaults to off');
-check(out(`gate_user_uncounted native ${OFF}`) === ['J0', ...ALL_USER].join(' ') && out(`gate_user_uncounted stack ${OFF}`) === ALL_USER.join(' '), 'gate.sh: with every flag off, J15 to J23 are uncounted, and J0 natively');
+check(out(`gate_user_uncounted native ${OFF}`) === ['J0', ...ALL_USER].join(' ') && out(`gate_user_uncounted stack ${OFF}`) === ALL_USER.join(' '), 'gate.sh: with every flag off, J16 to J24 are uncounted, and J0 natively');
 FLAGS.forEach(([flag, journeys, issue], i) => {
   check(out(`gate_user_required stack ${only(i)}`) === ['J0', ...journeys].join(' '), `gate.sh: ${flag}=1 adds ${journeys.join(' and ')}, and nothing else`);
   check(out(`gate_user_uncounted stack ${only(i)}`) === ALL_USER.filter((j) => !journeys.includes(j)).join(' '), `gate.sh: ${flag}=1 takes ${journeys.join(' and ')} out of the uncounted, and nothing else`);
@@ -137,16 +140,56 @@ FLAGS.forEach(([flag, journeys, issue], i) => {
   );
 });
 check(lines(`gate_user_reasons stack ${OFF}`).length === 0 && lines(`gate_user_reasons native ${OFF}`).length === 0, 'gate.sh: no flag on, no reason');
-check(lines(`gate_user_reasons native ${only(1)}`).some((l) => l === 'UAT_EXPECT_MULTIUSER=1 needs UAT_INSTALL=stack (J16, J17 run on the stack install only)'), 'gate.sh: a flag on off the stack install fails the gate, naming UAT_INSTALL=stack');
-check(lines(`GATE_UNWRITTEN_JOURNEYS="J17"; gate_user_reasons stack ${only(1)}`).length === 1 && lines(`GATE_UNWRITTEN_JOURNEYS=""; gate_user_reasons stack ${only(1)}`).length === 0, 'gate.sh: a journey taken out of GATE_UNWRITTEN_JOURNEYS (written) no longer fails by name; the row itself must then PASS');
+check(lines(`gate_user_reasons native ${only(1)}`).some((l) => l === 'UAT_EXPECT_MULTIUSER=1 needs UAT_INSTALL=stack (J17, J18 run on the stack install only)'), 'gate.sh: a flag on off the stack install fails the gate, naming UAT_INSTALL=stack');
+check(lines(`GATE_UNWRITTEN_JOURNEYS="J18"; gate_user_reasons stack ${only(1)}`).length === 1 && lines(`GATE_UNWRITTEN_JOURNEYS=""; gate_user_reasons stack ${only(1)}`).length === 0, 'gate.sh: a journey taken out of GATE_UNWRITTEN_JOURNEYS (written) no longer fails by name; the row itself must then PASS');
 check(out('gate_user_required stack 1 1 1 1 1 1 1') === ['J0', ...ALL_USER].join(' ') && out('gate_user_uncounted stack 1 1 1 1 1 1 1') === '', 'gate.sh: every flag on requires every user journey');
 const optional = out('echo "$GATE_OPTIONAL_STEPS"');
 const demoOut = out('echo "$GATE_DEMO_UNCOUNTED"');
-check(['J0', ...ALL_USER].every((j) => has(optional, j) && has(demoOut, j)), 'gate.sh: J0 and J15 to J23 are always known rows, and always uncounted by the demo');
-check(['J10', 'J11', 'J12', 'J14'].every((j) => has(optional, j) && has(demoOut, j)), "gate.sh: the other optional steps are still known rows the demo leaves out");
+check(['J0', ...ALL_USER].every((j) => has(optional, j) && has(demoOut, j)), 'gate.sh: J0 and J16 to J24 are always known rows, and always uncounted by the demo');
+check(['J10', 'J11', 'J12', 'J14', 'J15'].every((j) => has(optional, j) && has(demoOut, j)), "gate.sh: the other optional steps (J15, shell tools, included) are still known rows the demo leaves out");
 check(out('gate_demo_steps') === 'S0 S1 S2 S3 S5 C0 C1 C2 C3 C4 J1 J2 J3 J4 J5 J6 J9 J13 X1 X2 X3 X4 X5', 'gate.sh: the DEMO SUBSET is unchanged, never a user journey');
 const BASE = 'S0 S1 S2 S3 S5 C0 C1 C2 C3 C4 J1 J2 J3 J4 J5 J6 J7 J8 J9 J13 X1 X2 X3 X4 X5';
-check(out('gate_required_steps 0 0 0 0') === BASE && out('gate_uncounted 0 0 0 0') === 'J10 J11 J12 J14', "gate.sh: the other flags' functions are unchanged (no user journey in them)");
+check(out('gate_required_steps 0 0 0 0 0') === BASE && out('gate_uncounted 0 0 0 0 0') === 'J10 J11 J12 J14 J15', "gate.sh: the other flags' functions are main's (J15 is shell tools; no user journey in them)");
+
+// --- J15 (shell tools, UAT_EXPECT_SHELL_TOOLS) and the user journeys in one run ---
+// run-journey.sh joins the two: REQUIRED_STEPS is gate_required_steps(... shell tools) then gate_user_required, and
+// GATE_UNCOUNTED is gate_uncounted(... shell tools) then gate_user_uncounted.
+const words = (text) => text.split(/\s+/).filter(Boolean);
+const run = (shell, install, flags) => ({
+  required: words(`${out(`gate_required_steps 0 0 0 0 ${shell}`)} ${out(`gate_user_required ${install} ${flags}`)}`),
+  uncounted: words(`${out(`gate_uncounted 0 0 0 0 ${shell}`)} ${out(`gate_user_uncounted ${install} ${flags}`)}`),
+  reasons: lines(`gate_user_reasons ${install} ${flags}`),
+});
+FLAGS.forEach(([flag, journeys, issue], i) => {
+  const r = run(1, 'stack', only(i));
+  const once = (id) => r.required.filter((x) => x === id).length === 1;
+  check(
+    once('J15') && journeys.every(once) && !r.uncounted.includes('J15') && journeys.every((j) => !r.uncounted.includes(j)),
+    `J15 with ${flag}: UAT_EXPECT_SHELL_TOOLS=1 counts J15 as required, and ${journeys.join(' and ')} too, each once`,
+  );
+  check(
+    r.reasons.length === journeys.length &&
+      r.reasons[0] === `${flag}=1 expected ${journeys[0]}, but it isn't implemented (MindStone-Agent ${issue})` &&
+      r.reasons.every((l) => !/\bJ15\b/.test(l)),
+    `J15 with ${flag}: the user journey fails as "expected ${journeys[0]}, but it isn't implemented", and J15 is never named`,
+  );
+});
+const multi = run(1, 'stack', only(1)).reasons;
+check(multi[0] === "UAT_EXPECT_MULTIUSER=1 expected J17, but it isn't implemented (MindStone-Agent #391)", 'J15 with UAT_EXPECT_MULTIUSER: "expected J17, but it isn\'t implemented"');
+const off = run(0, 'stack', OFF);
+check(!off.required.includes('J15') && off.uncounted.includes('J15'), 'all flags off: J15 is not counted');
+check(ALL_USER.join(' ') === 'J16 J17 J18 J19 J20 J21 J22 J23 J24' && ALL_USER.every((j) => !off.required.includes(j) && off.uncounted.includes(j)), 'all flags off: J16 to J24 are not counted');
+check(off.reasons.length === 0, 'all flags off: no user-journey reason');
+
+// --- No journey id collision: J15 is shell tools (main's), never a user journey ---
+const listed = out('echo "$GATE_USER_JOURNEYS"').split(/\s+/).flatMap((entry) => (entry.split(':')[1] ?? '').split(','));
+const unwritten = words(out('echo "$GATE_UNWRITTEN_JOURNEYS"'));
+check(listed.length === ALL_USER.length && listed.join(' ') === ALL_USER.join(' '), 'collision: GATE_USER_JOURNEYS lists exactly J16 to J24');
+check(!listed.includes('J15') && !unwritten.includes('J15'), 'collision: J15 never appears in GATE_USER_JOURNEYS or GATE_UNWRITTEN_JOURNEYS');
+const flagged = ['J10', 'J11', 'J12', 'J14', 'J15'];
+check(listed.every((j) => !flagged.includes(j)) && new Set(listed).size === listed.length, 'collision: no user journey shares an id with a flag-gated step (J10, J11, J12, J14, J15), and none repeats');
+const known = words(optional);
+check(known.filter((j) => j === 'J15').length === 1 && new Set(known).size === known.length, 'collision: every known row is listed once (J15 once)');
 
 console.log(`user journeys self-test: ${checks - failures}/${checks} checks passed${failures ? `, ${failures} FAILED` : ''}`);
 process.exit(failures ? 1 : 0);
