@@ -643,6 +643,7 @@ summary() {
     echo "**${j12_line}.**"
     echo
     echo "**${j14_line}.**"
+    echo
     echo "**${j24_line}.**"
     echo
     echo "**${j0_line}.**"

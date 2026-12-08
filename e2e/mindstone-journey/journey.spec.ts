@@ -3113,12 +3113,20 @@ test('J24 the agent saves what it is told: five facts in one message, then a fac
   const token = Date.now().toString(36);
   const five = ['Call me Ana.', `I run a small bakery called Crumb-${token}.`, 'My partner is called Sam.', 'We have two cats named Fig and Olive.', 'I prefer replies in British English.'];
   const bike = `My bike is called Spoke-${token}.`;
+  /** Every learned memory, page by page (the gateway answers at most 100 a page, newest first, and `next` for the rest). */
   const learned = async (what: string): Promise<Array<Record<string, unknown>>> => {
-    const probe = await consoleProbe(page, 'GET', '/api/mindstone/admin/memory/learned?limit=100');
-    expectProbe(probe, { status: 200 }, `${what}: the Admin reads the learned memories`);
-    const items = (probe.json as { items?: Array<Record<string, unknown>> } | undefined)?.items;
-    if (!Array.isArray(items)) throw new Error(`${what}: GET memory/learned answered no items list`);
-    return items;
+    const all: Array<Record<string, unknown>> = [];
+    let before: string | undefined;
+    for (let pageNo = 0; pageNo < 100; pageNo += 1) {
+      const probe = await consoleProbe(page, 'GET', `/api/mindstone/admin/memory/learned?limit=100${before ? `&before=${encodeURIComponent(before)}` : ''}`);
+      expectProbe(probe, { status: 200 }, `${what}: the Admin reads the learned memories`);
+      const body = probe.json as { items?: Array<Record<string, unknown>>; next?: string } | undefined;
+      if (!Array.isArray(body?.items)) throw new Error(`${what}: GET memory/learned answered no items list`);
+      all.push(...body.items);
+      if (typeof body.next !== 'string' || !body.next || body.next === before) return all;
+      before = body.next;
+    }
+    throw new Error(`${what}: GET memory/learned still had more pages after 100 (10,000 memories)`);
   };
   let conversation = '';
 
