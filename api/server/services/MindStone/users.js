@@ -93,7 +93,7 @@ async function auditAccountChange({ action, actor, target, metadata, failClosed 
     actor,
     target: {
       type: 'user',
-      id: target._id ?? target.id,
+      id: String(target._id ?? target.id),
       name: target.email ?? target.name ?? '',
     },
     ...(metadata ? { metadata } : {}),
@@ -114,7 +114,7 @@ async function auditAccountChange({ action, actor, target, metadata, failClosed 
 function actorFromRequest(req) {
   return {
     type: 'user',
-    id: req.user?._id ?? req.user?.id,
+    id: String(req.user?._id ?? req.user?.id),
     name: req.user?.email ?? req.user?.name ?? 'Admin',
     ...(req.user?.tenantId ? { tenantId: req.user.tenantId } : {}),
   };

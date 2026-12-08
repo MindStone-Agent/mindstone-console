@@ -2,7 +2,6 @@ import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom';
 import {
   Login,
   VerifyEmail,
-  Registration,
   ResetPassword,
   ApiErrorWatcher,
   TwoFactorScreen,
@@ -101,8 +100,9 @@ export const router = createBrowserRouter(
       errorElement: <RouteErrorBoundary />,
       children: [
         {
+          /** MindStone Console #160: no sign-up page; Admins create accounts, so /register goes to sign-in. */
           path: 'register',
-          element: <Registration />,
+          element: <Navigate to="/login" replace={true} />,
         },
         {
           path: 'forgot-password',

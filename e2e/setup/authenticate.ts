@@ -8,25 +8,32 @@ dotenv.config();
 const timeout = Number(process.env.E2E_AUTH_TIMEOUT ?? 15000);
 const chromiumChannel = process.env.E2E_CHROMIUM_CHANNEL || undefined;
 
-async function register(page: Page, user: User) {
-  await page.getByRole('link', { name: 'Sign up' }).click();
-  await page.getByLabel('Full name').click();
-  await page.getByLabel('Full name').fill(user.name);
-  await page.getByLabel('Email').click();
-  await page.getByLabel('Email').fill(user.email);
-  await page.getByLabel('Email').press('Tab');
-  await page.getByTestId('password').click();
-  await page.getByTestId('password').fill(user.password);
-  await page.getByTestId('confirm_password').click();
-  await page.getByTestId('confirm_password').fill(user.password);
-  await page.getByLabel('Submit registration').click();
-}
-
-async function registrationErrorIsVisible(page: Page) {
-  return page
-    .getByTestId('registration-error')
-    .isVisible({ timeout: 500 })
-    .catch(() => false);
+/**
+ * MindStone Console #160: the Console has no sign-up page. The e2e server runs with NODE_ENV=CI and
+ * ALLOW_REGISTRATION, the one setup in which the register API still takes an account, so the user is
+ * created through the API and then signs in on the page.
+ */
+async function register(page: Page, baseURL: string, user: User) {
+  const post = () =>
+    page.request.post(appURL(baseURL, 'api/auth/register'), {
+      data: {
+        email: user.email,
+        name: user.name,
+        password: user.password,
+        confirm_password: user.password,
+      },
+    });
+  let response = await post();
+  if (!response.ok()) {
+    console.log(
+      `🤖: 🚨  register refused (${response.status()}); removing the old user and retrying`,
+    );
+    await cleanupUser(user);
+    response = await post();
+  }
+  if (!response.ok()) {
+    throw new Error(`🤖: 🚨  user failed to register (${response.status()})`);
+  }
 }
 
 async function login(page: Page, user: User) {
@@ -70,21 +77,7 @@ async function authenticate(config: FullConfig, user: User) {
     console.log('🤖: ✔️  localStorage: set Nav as Visible', storageState);
 
     await page.goto(baseURL, { timeout });
-    await register(page, user);
-    try {
-      await page.waitForURL(conversationURL, { timeout });
-    } catch (error) {
-      console.error('Error:', error);
-      if (await registrationErrorIsVisible(page)) {
-        console.log('🤖: 🚨  user already exists');
-        await cleanupUser(user);
-        await page.goto(baseURL, { timeout });
-        await register(page, user);
-        await page.waitForURL(conversationURL, { timeout });
-      } else {
-        throw new Error('🤖: 🚨  user failed to register');
-      }
-    }
+    await register(page, baseURL, user);
     console.log('🤖: ✔️  user successfully registered');
 
     await page.goto(loginURL, { timeout });

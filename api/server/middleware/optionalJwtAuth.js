@@ -19,7 +19,8 @@ const optionalJwtAuth = (req, res, next) => {
     if (err) {
       return next(err);
     }
-    if (user) {
+    /** MindStone Console #160: until a temporary password is changed, the account is treated as signed out here. */
+    if (user && !user.mustChangePassword) {
       req.user = user;
       req.authStrategy = useOpenIdJwt ? 'openidJwt' : 'jwt';
       return tenantContextMiddleware(req, res, next);

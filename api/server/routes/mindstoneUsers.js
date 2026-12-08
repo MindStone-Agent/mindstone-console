@@ -183,7 +183,7 @@ router.post('/', requireManage, async (req, res) => {
         ...data,
         provider: 'local',
         emailVerified: true,
-        password: bcrypt.hashSync(password, bcrypt.genSaltSync(10)),
+        password: await bcrypt.hash(password, 10),
         mustChangePassword: !typed,
       },
       undefined,
@@ -260,7 +260,7 @@ router.post('/:id/reset-password', requireManage, async (req, res) => {
     });
     const password = users.temporaryPassword();
     await db.updateUser(target._id.toString(), {
-      password: bcrypt.hashSync(password, bcrypt.genSaltSync(10)),
+      password: await bcrypt.hash(password, 10),
       mustChangePassword: true,
     });
     await users.revokeSessions(target._id);

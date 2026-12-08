@@ -54,6 +54,8 @@ const PUBLIC_USER_RESPONSE_FIELDS = [
   'role',
   'plugins',
   'twoFactorEnabled',
+  /** MindStone Console #160: the client shows the change-password screen while this is true. */
+  'mustChangePassword',
   'termsAccepted',
   'personalization',
   'favorites',

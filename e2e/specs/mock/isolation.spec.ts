@@ -7,40 +7,26 @@ import cleanupUser from '../../setup/cleanupUser';
 
 const A_PRIVATE_MARKER = 'A-private-conversation-marker';
 
-async function register(page: Page, user: User) {
-  await page.getByRole('link', { name: 'Sign up' }).click();
-  await page.getByLabel('Full name').fill(user.name);
-  await page.getByLabel('Email').fill(user.email);
-  await page.getByTestId('password').fill(user.password);
-  await page.getByTestId('confirm_password').fill(user.password);
-  await page.getByLabel('Submit registration').click();
-}
-
-async function registrationErrorIsVisible(page: Page) {
-  return page
-    .getByTestId('registration-error')
-    .isVisible({ timeout: 500 })
-    .catch(() => false);
-}
-
+/**
+ * MindStone Console #160: the Console has no sign-up page; the e2e server (NODE_ENV=CI with
+ * ALLOW_REGISTRATION) still takes the register API, so the secondary user is created through it.
+ */
 async function registerSecondaryUser(page: Page, user: User) {
-  await page.goto('/', { timeout: 10000 });
-  await page.waitForURL(/\/login/, { timeout: 10000 });
-  await register(page, user);
-
-  try {
-    await page.waitForURL(/\/c\/new/, { timeout: 10000 });
-  } catch (error) {
-    if (!(await registrationErrorIsVisible(page))) {
-      throw error;
-    }
-
+  const post = () =>
+    page.request.post('/api/auth/register', {
+      data: {
+        email: user.email,
+        name: user.name,
+        password: user.password,
+        confirm_password: user.password,
+      },
+    });
+  let response = await post();
+  if (!response.ok()) {
     await cleanupUser(user);
-    await page.goto('/', { timeout: 10000 });
-    await page.waitForURL(/\/login/, { timeout: 10000 });
-    await register(page, user);
-    await page.waitForURL(/\/c\/new/, { timeout: 10000 });
+    response = await post();
   }
+  expect(response.ok(), `register the secondary user (${response.status()})`).toBeTruthy();
 }
 
 /** Register the secondary user in a throwaway context, then log in within `page`. */

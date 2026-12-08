@@ -1695,3 +1695,40 @@ describe('registerUser - allowedDomains admin-panel override', () => {
     expect(findUser).not.toHaveBeenCalled();
   });
 });
+
+describe('setAuthTokens and account state (MindStone Console #160)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    generateToken.mockResolvedValue('mock-access-token');
+    generateRefreshToken.mockReturnValue('mock-refresh-token');
+    createSession.mockResolvedValue({
+      session: { expiration: new Date(Date.now() + 604800000) },
+      refreshToken: 'mock-refresh-token',
+    });
+    updateUser.mockResolvedValue({});
+  });
+
+  it('a disabled account gets no session and no token', async () => {
+    getUserById.mockResolvedValue({ _id: 'user-1', disabledAt: new Date() });
+    const res = mockResponse();
+    await expect(setAuthTokens('user-1', res)).rejects.toMatchObject({ code: 'account_disabled' });
+    expect(createSession).not.toHaveBeenCalled();
+    expect(generateToken).not.toHaveBeenCalled();
+    expect(updateUser).not.toHaveBeenCalled();
+    expect(res.cookie).not.toHaveBeenCalled();
+  });
+
+  it('a new session records the sign-in time', async () => {
+    getUserById.mockResolvedValue({ _id: 'user-1' });
+    await setAuthTokens('user-1', mockResponse());
+    expect(updateUser).toHaveBeenCalledWith('user-1', { lastLoginAt: expect.any(Date) });
+  });
+
+  it('reusing an existing session is not a sign-in', async () => {
+    getUserById.mockResolvedValue({ _id: 'user-1' });
+    const session = { _id: 'session-1', expiration: new Date(Date.now() + 60000) };
+    await setAuthTokens('user-1', mockResponse(), session);
+    expect(createSession).not.toHaveBeenCalled();
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+});
