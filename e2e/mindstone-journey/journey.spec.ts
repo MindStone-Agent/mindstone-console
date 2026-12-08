@@ -3441,3 +3441,107 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
   });
   await expectNoLeaks('at the end of J11');
 });
+
+test('J16 Users (console #160): no sign-up; the Admin creates a User, who changes the temporary password; disable, enable, reset and delete', async ({ browser }, testInfo) => {
+  testInfo.setTimeout(10 * 60_000);
+  await ensureSignedIn(page, { stayIfSignedIn: true });
+  const stamp = Date.now().toString(36);
+  const email = `uat-users-${stamp}@example.com`;
+  const own = `Uat-own-${stamp}-${Math.random().toString(36).slice(2, 8)}`;
+  const DISABLED = 'This account is disabled. Ask your Admin to enable it.';
+  const row = () => page.getByTestId(`ms-user-${email}`);
+  const userContext = await browser.newContext({ baseURL: process.env.UAT_CONSOLE_URL });
+  const user = await userContext.newPage();
+  const signInAs = async (password: string) => {
+    await navigate(user, '/login');
+    await user.getByLabel('Email').fill(email);
+    await fillSecret(user.getByLabel('Password'), password);
+    await user.getByTestId('login-button').click();
+  };
+  try {
+    await test.step('U1: there is no sign-up: /register goes to sign-in, no Sign up link, and the register API refuses', async () => {
+      await navigate(user, '/register');
+      await user.waitForURL(/\/login/, { timeout: 30_000 });
+      await expect(user.getByRole('link', { name: /sign up/i }), 'no Sign up link').toHaveCount(0);
+      const refused = await user.request.post('/api/auth/register', {
+        data: { name: 'Self', email: `self-${stamp}@example.com`, password: own, confirm_password: own },
+      });
+      expect(refused.status(), 'the register API refuses (installers use create-user)').toBe(403);
+    });
+
+    let temporary = '';
+    await test.step('U2: the Admin adds a User on the Users page and gets a temporary password, shown once', async () => {
+      await navigate(page, '/mindstone/users');
+      await expect(page.getByRole('heading', { level: 1, name: 'Users', exact: true })).toBeVisible({ timeout: 30_000 });
+      await page.getByRole('button', { name: 'Add a user' }).click();
+      await page.getByLabel('Name', { exact: true }).fill('UAT Users');
+      await page.getByLabel('Email', { exact: true }).fill(email);
+      await page.getByLabel('Username', { exact: true }).fill(`uatusers${stamp}`);
+      await page.getByRole('button', { name: 'Create' }).click();
+      const shown = page.getByTestId('ms-users-temp-password');
+      await expect(shown).toBeVisible({ timeout: 30_000 });
+      temporary = ((await shown.locator('code').textContent()) ?? '').trim();
+      expect(temporary, 'an 18-character temporary password').toMatch(/^[A-Za-z0-9_-]{18}$/);
+      await expect(row()).toContainText('Changes password at next sign-in');
+      await shot(page, testInfo, 'u2-users-created');
+    });
+
+    await test.step('U3: the User signs in with it, must choose a password, then reaches the chat page', async () => {
+      await signInAs(temporary);
+      await expect(user.getByTestId('ms-change-password')).toBeVisible({ timeout: 60_000 });
+      const blocked = await consoleProbe(user, 'GET', '/api/convos');
+      expect(blocked.status, 'everything but the change is refused meanwhile').toBe(403);
+      await fillSecret(user.getByLabel('Temporary password'), temporary);
+      await fillSecret(user.getByLabel('New password', { exact: true }), own);
+      await fillSecret(user.getByLabel('New password again'), own);
+      await user.getByRole('button', { name: 'Save password' }).click();
+      await user.waitForURL(/\/c\/new/, { timeout: 60_000 });
+      await expect(user.getByTestId('ms-change-password')).toHaveCount(0);
+      expect((await consoleProbe(user, 'GET', '/api/convos')).status, 'the app answers after the change').toBe(200);
+    });
+
+    await test.step('U4: disabled, the open session ends at sign-in with the reason; signing in says so too', async () => {
+      await navigate(page, '/mindstone/users');
+      await row().getByRole('button', { name: 'Disable' }).click();
+      await row().getByRole('button', { name: 'Disable account' }).click();
+      await expect(page.getByRole('status')).toContainText(`Disabled ${email}`);
+      await navigate(user, '/c/new');
+      await user.waitForURL(/\/login/, { timeout: 60_000 });
+      await expect(user.getByText(DISABLED).first()).toBeVisible({ timeout: 30_000 });
+      await signInAs(own);
+      await expect(user.getByText(DISABLED).first()).toBeVisible({ timeout: 30_000 });
+      await shot(user, testInfo, 'u4-disabled-sign-in');
+    });
+
+    await test.step('U5: enabled, the User signs in; after a reset the open page asks for a new password', async () => {
+      await row().getByRole('button', { name: 'Enable' }).click();
+      await expect(page.getByRole('status')).toContainText(`Enabled ${email}`);
+      await signInAs(own);
+      await user.waitForURL(/\/c\//, { timeout: 60_000 });
+      await row().getByRole('button', { name: 'Reset password' }).click();
+      await row().getByRole('button', { name: 'Reset password' }).click();
+      await expect(page.getByTestId('ms-users-temp-password')).toBeVisible({ timeout: 30_000 });
+      // Any request from the open page is refused now; the page may already have made one. A click makes sure.
+      await user.getByTestId('new-chat-button').first().click({ timeout: 5_000 }).catch(() => undefined);
+      await expect(user.getByTestId('ms-change-password'), "the User's open page switches to Choose your password").toBeVisible({ timeout: 30_000 });
+    });
+
+    await test.step('U6: deleted only with the email typed out; every change is in the audit list', async () => {
+      await row().getByRole('button', { name: 'Delete' }).click();
+      const go = row().getByRole('button', { name: 'Delete account' });
+      await expect(go).toBeDisabled();
+      await row().getByLabel(`Type ${email} to confirm`).fill(email);
+      await go.click();
+      await expect(page.getByRole('status')).toContainText(`Deleted ${email}`);
+      await expect(row()).toHaveCount(0);
+      const audit = page.getByTestId('ms-users-audit');
+      for (const action of ['created', 'disabled', 'enabled', 'reset the password for', 'deleted']) {
+        await expect(audit, `the audit list says who ${action} the account`).toContainText(`${action} ${email}`);
+      }
+      await shot(page, testInfo, 'u6-users-audit');
+      note(testInfo, `J16: ${email} created with a temporary password, changed it, disabled (session ended, sign-in refused), enabled, reset (open page switched), deleted; register API 403`);
+    });
+  } finally {
+    await userContext.close();
+  }
+});
