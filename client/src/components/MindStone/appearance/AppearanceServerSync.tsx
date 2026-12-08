@@ -5,13 +5,13 @@
  *
  * The browser never writes a choice on its own: only what the person changes is saved, and only to
  * the account they are signed in to, so one account's choice can't reach another's.
- * - On sign-in, what they changed while signed out in this tab (on the sign-in, register or reset
- *   pages) is saved. Everything else is loaded from the account: what it has saved is applied, unless
+ * - On sign-in, what they changed while signed out in this tab since its last page load (on the
+ *   sign-in page) is saved. Everything else is loaded from the account: what it has saved is applied, unless
  *   they changed it meanwhile. Where it has nothing saved, the look on screen stays and nothing is
  *   written.
  * - While signed in, each change saves just the choice that changed.
- * A choice made before a full page load (a reload, or a sign-in redirect) isn't saved, and a failed
- * save isn't retried: the account's saved choice comes back on the next load.
+ * A choice made before a full page load (a reload, a sign-in redirect, or the register page's link to
+ * the sign-in page) isn't saved, and a failed save isn't retried: the account's saved choice comes back on the next load.
  */
 import { useEffect, useRef } from 'react';
 import { request } from 'librechat-data-provider';

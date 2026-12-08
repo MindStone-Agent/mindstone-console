@@ -1,7 +1,6 @@
 /**
  * Applies the person's Theme and Mode (console #154) and keeps them. It sits inside the
- * ThemeProvider, above the router, so the sign-in page has it too, and it stays mounted as the
- * person moves between the sign-in, register and reset pages.
+ * ThemeProvider, above the router, so the sign-in page has it too.
  *
  * - Theme sets <html data-ms-theme>, which theme-mindstone-classic.css keys on. "brand" lets
  *   RuntimeBrand apply the deployment's colors; any other theme clears them.

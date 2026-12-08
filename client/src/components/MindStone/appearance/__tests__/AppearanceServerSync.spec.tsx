@@ -100,9 +100,9 @@ describe('AppearanceServerSync (console #154)', () => {
     expect(mockPut).toHaveBeenCalledWith(URL, { mode: 'light' });
   });
 
-  it('a choice made on the register or reset page, moving to the sign-in page, is saved at sign-in', async () => {
+  it('a choice made on a page without the sync, reached without a page load, is saved at sign-in', async () => {
     mockGet.mockResolvedValue({ theme: null, mode: null });
-    // The register page has no sync; the provider above the router stays mounted.
+    // The provider above the router stays mounted across client-side navigation.
     const view = render(tree(false));
     act(() => api.setAppearance({ theme: 'high-contrast' }));
     view.rerender(tree(true));
