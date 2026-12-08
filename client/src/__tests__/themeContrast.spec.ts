@@ -163,6 +163,14 @@ describe.each(CASES)('%s, %s mode', (theme, mode) => {
   });
 });
 
+describe('High contrast', () => {
+  it("dark sign-in fields take its own surface, not Aviator's navy", () => {
+    expect(aviator.replace(/\s+/g, ' ')).toContain(
+      'html.dark.high-contrast .webkit-dark-styles, html.dark.high-contrast .webkit-dark-styles:focus { -webkit-box-shadow: 0 0 0 50vh rgb(var(--surface-primary)) inset; }',
+    );
+  });
+});
+
 describe('MindStone Classic', () => {
   it("sets in dark every token it sets in light, so no light value outranks Aviator's dark one", () => {
     const light = Object.keys(blocks(classic, "html[data-ms-theme='classic']")).filter(

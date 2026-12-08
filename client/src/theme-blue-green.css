@@ -162,3 +162,9 @@ html:not(.high-contrast) :is(#send-button, #during-run-send-button):not(:disable
 .dark .webkit-dark-styles:focus {
   -webkit-box-shadow: 0 0 0 50vh rgb(var(--palette-navy-panel)) inset;
 }
+/* High contrast dark (its colors are inline on <html>): the fields take its own surface, the color
+   their floating labels sit on, not Aviator's navy (#154: the sign-in pages now offer High contrast). */
+html.dark.high-contrast .webkit-dark-styles,
+html.dark.high-contrast .webkit-dark-styles:focus {
+  -webkit-box-shadow: 0 0 0 50vh rgb(var(--surface-primary)) inset;
+}
