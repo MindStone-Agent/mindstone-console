@@ -3707,6 +3707,14 @@ export enum ErrorTypes {
    */
   AUTH_CROSS_ORIGIN = 'auth_cross_origin',
   /**
+   * MindStone Console #160: the account was disabled by an Admin
+   */
+  ACCOUNT_DISABLED = 'account_disabled',
+  /**
+   * MindStone Console #160: the account has a temporary password that must be changed first
+   */
+  PASSWORD_CHANGE_REQUIRED = 'password_change_required',
+  /**
    * Model refused to respond (content policy violation)
    */
   REFUSAL = 'refusal',

@@ -413,6 +413,7 @@ const startServer = async () => {
   app.use('/api/mindstone-usage', routes.mindstoneUsage);
   app.use('/api/mindstone-plan', routes.mindstonePlan);
   app.use('/api/mindstone-appearance', routes.mindstoneAppearance);
+  app.use('/api/mindstone-users', routes.mindstoneUsers);
   app.use('/api/admin/groups', routes.adminGroups);
   app.use('/api/admin/roles', routes.adminRoles);
   app.use('/api/admin/skills', routes.adminSkills);

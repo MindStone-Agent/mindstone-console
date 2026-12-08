@@ -4,6 +4,11 @@ const { errorsToString } = require('librechat-data-provider');
 const { Strategy: PassportLocalStrategy } = require('passport-local');
 const { isEnabled, checkEmailConfig, comparePassword } = require('@librechat/api');
 const { findUser, updateUser } = require('~/models');
+const {
+  isDisabled,
+  ACCOUNT_DISABLED_CODE,
+  ACCOUNT_DISABLED_MESSAGE,
+} = require('~/server/services/MindStone/accountState');
 const { loginSchema } = require('./validators');
 
 // Unix timestamp for 2024-06-07 15:20:18 Eastern Time
@@ -41,6 +46,17 @@ async function passportLogin(req, email, password, done) {
       logError('Passport Local Strategy - Password does not match', { isMatch });
       logger.error(`[Login] [Login failed] [Username: ${email}] [Request-IP: ${req.ip}]`);
       return done(null, false, { message: 'Incorrect password.' });
+    }
+
+    /** MindStone Console #160: checked after the password, so it tells nobody else the account exists. */
+    if (isDisabled(user)) {
+      logError('Passport Local Strategy - Account disabled', { email });
+      logger.error(`[Login] [Login failed] [Username: ${email}] [Request-IP: ${req.ip}]`);
+      return done(null, false, {
+        message: ACCOUNT_DISABLED_MESSAGE,
+        code: ACCOUNT_DISABLED_CODE,
+        status: 403,
+      });
     }
 
     const emailEnabled = checkEmailConfig();

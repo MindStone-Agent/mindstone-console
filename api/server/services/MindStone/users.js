@@ -1,0 +1,132 @@
+/**
+ * MindStone Console #160: the rules an Admin's account changes follow, in one place, so every route
+ * (and the create-user CLI) uses the same ones.
+ *
+ * - An Admin can never disable, delete or remove the Admin role from their own account.
+ * - The last enabled Admin can never be disabled, deleted or made a User.
+ * - A temporary password is random, shown once, and must be changed at the next sign-in.
+ * - Disabling, resetting and deleting end every session the account has.
+ * - Every change is written to the audit log with who did it; no password ever is.
+ */
+const crypto = require('node:crypto');
+const { SystemRoles } = require('librechat-data-provider');
+const { logger } = require('@librechat/data-schemas');
+const db = require('~/models');
+
+/** The roles the Users page offers. */
+const ROLES = [SystemRoles.ADMIN, SystemRoles.USER];
+
+/** A random temporary password: 18 characters from the URL-safe alphabet (about 108 bits). */
+function temporaryPassword() {
+  return crypto.randomBytes(14).toString('base64url').slice(0, 18);
+}
+
+const normalizeEmail = (email) =>
+  String(email ?? '')
+    .trim()
+    .toLowerCase();
+
+/** Enabled Admins, other than `exceptId` when given. */
+async function countOtherEnabledAdmins(exceptId) {
+  const filter = { role: SystemRoles.ADMIN, disabledAt: null };
+  if (exceptId) {
+    filter._id = { $ne: exceptId };
+  }
+  return db.countUsers(filter);
+}
+
+/**
+ * Whether `actor` may make `change` to `target`. Returns null when allowed, or `{ status, error }`.
+ * change: 'role' (with `nextRole`), 'disable' or 'delete'.
+ */
+async function guardAccountChange({ actorId, target, change, nextRole }) {
+  const targetId = target._id?.toString() ?? target.id;
+  const self = actorId != null && String(actorId) === String(targetId);
+  const losesAdmin =
+    target.role === SystemRoles.ADMIN &&
+    !target.disabledAt &&
+    (change === 'disable' ||
+      change === 'delete' ||
+      (change === 'role' && nextRole !== SystemRoles.ADMIN));
+  if (!losesAdmin && !(self && change !== 'role')) {
+    return null;
+  }
+  if (self) {
+    if (change === 'disable') return { status: 403, error: "You can't disable your own account." };
+    if (change === 'delete') return { status: 403, error: "You can't delete your own account." };
+    return { status: 403, error: "You can't remove your own Admin role." };
+  }
+  if ((await countOtherEnabledAdmins(targetId)) === 0) {
+    const verb = change === 'role' ? 'make the last Admin a User' : `${change} the last Admin`;
+    return { status: 409, error: `You can't ${verb}. Make another account an Admin first.` };
+  }
+  return null;
+}
+
+/** Ends every session and refresh token the account has. */
+async function revokeSessions(userId) {
+  await db.deleteAllUserSessions({ userId: String(userId) });
+}
+
+/** The account as the Users page shows it. Account data only: never a password or a token. */
+function toListItem(user) {
+  return {
+    id: user._id?.toString() ?? user.id,
+    name: user.name ?? '',
+    email: user.email ?? '',
+    username: user.username ?? '',
+    role: user.role === SystemRoles.ADMIN ? SystemRoles.ADMIN : SystemRoles.USER,
+    status: user.disabledAt ? 'disabled' : 'active',
+    mustChangePassword: Boolean(user.mustChangePassword),
+    createdAt: user.createdAt ? new Date(user.createdAt).toISOString() : null,
+    lastLoginAt: user.lastLoginAt ? new Date(user.lastLoginAt).toISOString() : null,
+  };
+}
+
+/**
+ * Writes one audit entry for an account change. `actor` is the signed-in Admin (or a system actor for
+ * the CLI). `metadata` must never hold a password; only field names and roles go in.
+ */
+async function auditAccountChange({ action, actor, target, metadata, failClosed = false }) {
+  const entry = {
+    action,
+    actor,
+    target: {
+      type: 'user',
+      id: target._id ?? target.id,
+      name: target.email ?? target.name ?? '',
+    },
+    ...(metadata ? { metadata } : {}),
+    ...(actor?.tenantId ? { tenantId: actor.tenantId } : {}),
+  };
+  try {
+    return await db.recordAuditEntry(entry, { failClosed });
+  } catch (error) {
+    if (failClosed) {
+      throw error;
+    }
+    logger.error('[mindstone-users] audit write failed', error?.message);
+    return null;
+  }
+}
+
+/** The audit actor for a signed-in Admin making the change. */
+function actorFromRequest(req) {
+  return {
+    type: 'user',
+    id: req.user?._id ?? req.user?.id,
+    name: req.user?.email ?? req.user?.name ?? 'Admin',
+    ...(req.user?.tenantId ? { tenantId: req.user.tenantId } : {}),
+  };
+}
+
+module.exports = {
+  ROLES,
+  temporaryPassword,
+  normalizeEmail,
+  guardAccountChange,
+  revokeSessions,
+  toListItem,
+  auditAccountChange,
+  actorFromRequest,
+};
