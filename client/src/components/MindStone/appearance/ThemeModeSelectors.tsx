@@ -1,5 +1,5 @@
 /**
- * The Theme and Mode choices (console #154): two dropdowns in place of the single Theme list. Used in
+ * The Theme and Color mode choices (console #154): two dropdowns in place of the single Theme list. Used in
  * Settings > General, the shared-chat settings, and (compact) on the sign-in pages. Every change goes
  * through the AppearanceProvider, so it is applied, kept in the browser and, when signed in, saved.
  */
@@ -21,8 +21,14 @@ function useThemeOptions() {
     { value: 'high-contrast', label: localize('com_mindstone_theme_high_contrast') },
   ];
   if (brandAvailable) {
-    // The deployment's brand shows as its own theme, named after the deployment.
-    options.unshift({ value: 'brand', label: brandName || localize('com_mindstone_theme_brand') });
+    // The deployment's brand shows as its own theme, named after the deployment and marked as its
+    // own, so a deployment called "MindStone" isn't confused with MindStone Classic.
+    options.unshift({
+      value: 'brand',
+      label: brandName
+        ? localize('com_mindstone_theme_brand_named', { 0: brandName })
+        : localize('com_mindstone_theme_brand'),
+    });
   }
   return options;
 }
@@ -79,30 +85,43 @@ export function ModeChoiceSelector({ portal = true, portalElement, popoverClassN
   );
 }
 
-/** The sign-in pages' compact version: the same two choices, side by side, each with its own label. */
+/** The sign-in pages' compact version: the same two choices, side by side, each with a visible label. */
 export function CompactAppearancePicker() {
   const localize = useLocalize();
   const { theme, mode, setAppearance } = useAppearance();
   const themeOptions = useThemeOptions();
   const modeOptions = useModeOptions();
   return (
-    <div className="flex items-center gap-2" data-testid="ms-compact-appearance">
-      <Dropdown
-        value={theme}
-        onChange={(value: string) => setAppearance({ theme: value as ThemeChoice })}
-        options={themeOptions}
-        sizeClasses="z-50 w-[200px]"
-        testId="ms-theme-selector"
-        ariaLabel={localize('com_nav_theme')}
-      />
-      <Dropdown
-        value={mode}
-        onChange={(value: string) => setAppearance({ mode: value as ModeChoice })}
-        options={modeOptions}
-        sizeClasses="z-50 w-[160px]"
-        testId="ms-mode-selector"
-        ariaLabel={localize('com_mindstone_theme_mode')}
-      />
+    <div
+      className="flex flex-wrap items-center gap-x-4 gap-y-2"
+      data-testid="ms-compact-appearance"
+    >
+      <div className="flex items-center gap-2">
+        <span id="ms-compact-theme-label" className="text-sm text-text-secondary">
+          {localize('com_nav_theme')}
+        </span>
+        <Dropdown
+          value={theme}
+          onChange={(value: string) => setAppearance({ theme: value as ThemeChoice })}
+          options={themeOptions}
+          sizeClasses="z-50 w-[200px]"
+          testId="ms-theme-selector"
+          aria-labelledby="ms-compact-theme-label"
+        />
+      </div>
+      <div className="flex items-center gap-2">
+        <span id="ms-compact-mode-label" className="text-sm text-text-secondary">
+          {localize('com_mindstone_theme_mode')}
+        </span>
+        <Dropdown
+          value={mode}
+          onChange={(value: string) => setAppearance({ mode: value as ModeChoice })}
+          options={modeOptions}
+          sizeClasses="z-50 w-[160px]"
+          testId="ms-mode-selector"
+          aria-labelledby="ms-compact-mode-label"
+        />
+      </div>
     </div>
   );
 }

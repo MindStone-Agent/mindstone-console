@@ -9,7 +9,11 @@ import { AppearanceProvider, useAppearance } from '../AppearanceProvider';
 import { clickDropdown, flushDropdownEffects } from 'test/dropdown';
 import english from '~/locales/en/translation.json';
 
-const mockLocalize = (key: string) => (english as Record<string, string>)[key] ?? key;
+const mockLocalize = (key: string, vars?: Record<string, string>) =>
+  ((english as Record<string, string>)[key] ?? key).replace(
+    /{{(\w+)}}/g,
+    (_, name) => vars?.[name] ?? '',
+  );
 jest.mock('~/hooks', () => ({ useLocalize: () => mockLocalize }));
 jest.mock('@librechat/client', () => ({
   ...jest.requireActual('@librechat/client'),
@@ -58,9 +62,9 @@ describe('Theme and Mode selectors (console #154)', () => {
     expect(localStorage.getItem('ms-theme')).toBe('classic');
   });
 
-  it('Mode is a separate choice: Light, Dark, Match system', async () => {
+  it('Color mode is a separate choice: Light, Dark, Match system', async () => {
     mount(<ModeChoiceSelector />);
-    expect(screen.getByText('Mode')).toBeInTheDocument();
+    expect(screen.getByText('Color mode')).toBeInTheDocument();
     const trigger = screen.getByTestId('ms-mode-selector');
     expect(trigger).toHaveTextContent('Match system');
     await clickDropdown(trigger);
@@ -69,19 +73,22 @@ describe('Theme and Mode selectors (console #154)', () => {
     expect(api.theme).toBe('aviator');
   });
 
-  it("a branded deployment's own theme is offered first, named after it, and is the default", async () => {
-    mockStartup = { brandTheme: { 'rgb-accent-primary': '1 2 3' }, appTitle: 'Acme Console' };
+  it("a branded deployment's own theme is offered first, named after it and marked as its own, and is the default", async () => {
+    mockStartup = { brandTheme: { 'rgb-accent-primary': '1 2 3' }, appTitle: 'MindStone' };
     mount(<ThemeChoiceSelector />);
     const trigger = screen.getByTestId('ms-theme-selector');
-    expect(trigger).toHaveTextContent('Acme Console');
+    // Not just "MindStone", which would read like MindStone Classic.
+    expect(trigger).toHaveTextContent('MindStone (your organization)');
     await flushDropdownEffects();
   });
 
-  it('the sign-in pages’ compact picker has both choices, each labeled for screen readers', async () => {
+  it('the sign-in pages’ compact picker has both choices, each with a visible label', async () => {
     mount(<CompactAppearancePicker />);
-    expect(screen.getByRole('combobox', { name: 'Theme' })).toHaveTextContent('Aviator');
-    expect(screen.getByRole('combobox', { name: 'Mode' })).toHaveTextContent('Match system');
-    await clickDropdown(screen.getByRole('combobox', { name: 'Mode' }));
+    expect(screen.getByText('Theme')).toBeVisible();
+    expect(screen.getByText('Color mode')).toBeVisible();
+    expect(screen.getByRole('combobox', { name: /^Theme/ })).toHaveTextContent('Aviator');
+    expect(screen.getByRole('combobox', { name: /^Color mode/ })).toHaveTextContent('Match system');
+    await clickDropdown(screen.getByRole('combobox', { name: /^Color mode/ }));
     await clickDropdown(screen.getByText('Light'));
     await waitFor(() => expect(api.mode).toBe('light'));
   });
