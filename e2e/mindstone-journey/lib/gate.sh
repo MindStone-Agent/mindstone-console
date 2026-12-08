@@ -10,7 +10,7 @@
 # - J12, settings parity: every setup choice changed from Settings (MindStone-Agent #140): UAT_EXPECT_SETTINGS_PARITY=1;
 # - J14, the usage and cost report (MindStone-Agent #323): UAT_EXPECT_USAGE=1;
 # - J15, shell tools: the Admin turns them on in Settings and the agent runs a command: UAT_EXPECT_SHELL_TOOLS=1.
-# The user journeys (J0, and J15 to J23 behind their own flags) are wired at the end of this file, and
+# The user journeys (J0, and J16 to J24 behind their own flags) are wired at the end of this file, and
 # self-tested by lib/user-journey.selftest.mjs.
 # Where one isn't counted, nothing of it counts: not its row, not Playwright's exit code when only
 # uncounted steps failed (on their own errors: lib/gate-rows.mjs), not a stall in it.
@@ -77,15 +77,15 @@ stalls_counted() {
 # J0 is the scaffolding's own journey: a second account signs in, one API probe as that account succeeds and one is
 # refused. It runs on the stack install, where it is a required row; natively it is PENDING and uncounted. Never in
 # the DEMO SUBSET.
-# J15 to J23 run on the stack install only, each in the gate only with its flag. Each entry is
+# J16 to J24 run on the stack install only, each in the gate only with its flag. Each entry is
 # <flag>:<journeys, comma-separated>:<issue>, in the order the gate_user_* functions take the flags:
-GATE_USER_JOURNEYS="UAT_EXPECT_WEB_ACCESS:J15:#389 UAT_EXPECT_MULTIUSER:J16,J17:#391 UAT_EXPECT_USER_POLICY:J18:#395 UAT_EXPECT_USER_SKILLS:J19,J20:#397 UAT_EXPECT_PERSONA_REQUESTS:J21:#398 UAT_EXPECT_SIGNIN_PROVIDER:J22:#393 UAT_EXPECT_AGENT_SANDBOX:J23:#396"
+GATE_USER_JOURNEYS="UAT_EXPECT_WEB_ACCESS:J16:#389 UAT_EXPECT_MULTIUSER:J17,J18:#391 UAT_EXPECT_USER_POLICY:J19:#395 UAT_EXPECT_USER_SKILLS:J20,J21:#397 UAT_EXPECT_PERSONA_REQUESTS:J22:#398 UAT_EXPECT_SIGNIN_PROVIDER:J23:#393 UAT_EXPECT_AGENT_SANDBOX:J24:#396"
 # The journeys not written yet. A flag that asks for one fails the gate, by name; each issue takes its own journeys
 # out of this list in the change that adds them to journey.spec.ts.
-GATE_UNWRITTEN_JOURNEYS="J15 J16 J17 J18 J19 J20 J21 J22 J23"
+GATE_UNWRITTEN_JOURNEYS="J16 J17 J18 J19 J20 J21 J22 J23 J24"
 # Always known rows (never "unknown row"), and never in the DEMO SUBSET.
-GATE_OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS} J0 J15 J16 J17 J18 J19 J20 J21 J22 J23"
-GATE_DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED} J0 J15 J16 J17 J18 J19 J20 J21 J22 J23"
+GATE_OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS} J0 J16 J17 J18 J19 J20 J21 J22 J23 J24"
+GATE_DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED} J0 J16 J17 J18 J19 J20 J21 J22 J23 J24"
 
 # _gate_user_each <callback> <flag values x7>: calls <callback> <flag> <value> <journeys, space-separated> <issue>
 # for each entry of GATE_USER_JOURNEYS, with the flag's value (an empty value is 0).
@@ -126,8 +126,8 @@ gate_user_uncounted() {
 }
 
 # gate_user_reasons <install> <flags x7>: why the flags fail the gate before any journey runs, one line each:
-# a flag on for a journey that isn't written yet ("expected J16, but it isn't implemented"), and a flag on
-# off the stack install (J15 onward run on the stack install only). Never a vacuous pass.
+# a flag on for a journey that isn't written yet ("expected J17, but it isn't implemented"), and a flag on
+# off the stack install (J16 onward run on the stack install only). Never a vacuous pass.
 gate_user_reasons() {
   local install="$1"
   shift

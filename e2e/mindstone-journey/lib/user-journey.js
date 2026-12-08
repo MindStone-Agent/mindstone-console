@@ -1,8 +1,8 @@
 /**
- * The user journeys' scaffolding (MindStone-Agent #388, epic #387; design section 15): what J0, and J15
+ * The user journeys' scaffolding (MindStone-Agent #388, epic #387; design section 15): what J0, and J16
  * onward, decide from, shared with lib/user-journey.selftest.mjs so the self-test runs the same code.
  *
- * - stackModeDecision: J15 onward run only on the stack install (UAT_INSTALL=stack). Natively, a
+ * - stackModeDecision: J16 onward run only on the stack install (UAT_INSTALL=stack). Natively, a
  *   journey whose flag is on FAILs (it can't run, and must never pass by not running); with its flag
  *   off it is PENDING. The design also asks for the host agent; the stack installer doesn't have it
  *   yet (MindStone-Agent #389 builds it), so this gates on the stack install only, and #389 adds the

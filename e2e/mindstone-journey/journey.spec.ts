@@ -3054,10 +3054,10 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
 });
 
 /**
- * J0, the user journeys' scaffolding (MindStone-Agent #388): no product feature of its own. It proves the pieces J15
+ * J0, the user journeys' scaffolding (MindStone-Agent #388): no product feature of its own. It proves the pieces J16
  * onward build on, on the stack install: a second USER account made and signed in (newUserAccount, as J14 U5), one
  * "(API probe)" as that account that must succeed and one that must be refused (consoleProbe and expectProbe, as J14
- * U6), with the refusal's positive control first: the same route as the Admin answers 200. Off the stack install it is PENDING (stackModeDecision, the same gate J15 onward use). With
+ * U6), with the refusal's positive control first: the same route as the Admin answers 200. Off the stack install it is PENDING (stackModeDecision, the same gate J16 onward use). With
  * UAT_SELFTEST_BREAK_SCAFFOLD=1 the refused probe is expected to answer 200, so J0 must FAIL (run-journey.sh never
  * passes such a run). Runs after J14 and before J11, which stays the worker's last test.
  */

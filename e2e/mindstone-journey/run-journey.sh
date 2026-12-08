@@ -77,7 +77,7 @@ EXPECT_USAGE="${UAT_EXPECT_USAGE:-0}"
 # J15 (shell tools: the Admin turns them on in Settings and the agent runs a command) is in the gate only with
 # UAT_EXPECT_SHELL_TOOLS=1.
 EXPECT_SHELL_TOOLS="${UAT_EXPECT_SHELL_TOOLS:-0}"
-# The user journeys (MindStone-Agent #387, scaffolding #388): J15 to J23, each in the gate only with its flag, run on
+# The user journeys (MindStone-Agent #387, scaffolding #388): J16 to J24, each in the gate only with its flag, run on
 # the stack install only (lib/gate.sh GATE_USER_JOURNEYS). J0, the scaffolding's own journey, is required on the stack
 # install. In the order lib/gate.sh's gate_user_* functions take them:
 USER_JOURNEY_FLAGS="UAT_EXPECT_WEB_ACCESS UAT_EXPECT_MULTIUSER UAT_EXPECT_USER_POLICY UAT_EXPECT_USER_SKILLS UAT_EXPECT_PERSONA_REQUESTS UAT_EXPECT_SIGNIN_PROVIDER UAT_EXPECT_AGENT_SANDBOX"
@@ -213,7 +213,7 @@ need() { command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
 user_journeys_on() {
   local f on=()
   for f in ${USER_JOURNEY_FLAGS}; do [[ "${!f:-0}" == 1 ]] && on+=("\`${f}=1\`"); done
-  if [[ ${#on[@]} -gt 0 ]]; then printf '%s' "${on[*]}"; else printf 'none (J15 to J23 are not in the gate)'; fi
+  if [[ ${#on[@]} -gt 0 ]]; then printf '%s' "${on[*]}"; else printf 'none (J16 to J24 are not in the gate)'; fi
 }
 
 # The environment every MindStone-Agent command runs in: a scratch HOME (so

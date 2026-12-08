@@ -1533,7 +1533,7 @@ export const ERROR_REPLY =
   /(routing_error|no model route|something went wrong|an error occurred|error occurred while|\b(401|403|404|500|501|502|503)\b.*(error|unauthorized|not implemented)|ECONNREFUSED|fetch failed)/i;
 
 // ---- The user journeys' scaffolding (MindStone-Agent #388, epic #387; design section 15) ----
-// J0 uses all of it; J15 onward build on it: a second (and third) USER account, "(API probe)" steps against the
+// J0 uses all of it; J16 onward build on it: a second (and third) USER account, "(API probe)" steps against the
 // Console's or the gateway's routes as a given account, and the stack-install gate. Judged by lib/user-journey.js,
 // shared with lib/user-journey.selftest.mjs.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
