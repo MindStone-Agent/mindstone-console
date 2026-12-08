@@ -1287,10 +1287,10 @@ const J13_MEMORY_SUMMARY = /^(Working\. \d+ memory sources are indexed and searc
 const J13_PLACEHOLDER_TITLE = /Identity Pending/i;
 /** What the knowledge base page and every chat attachments list must say about their scope (console #153). */
 const J13_KB_POINTS = ['What goes here:', 'How the agent uses it:', 'Not chat attachments:', 'Personas:'];
-const J13_KB_NOT_ATTACHMENTS = "a file you attach in a chat is used in that chat only. It isn't indexed, so the agent can't use it in other chats.";
-const J13_ATTACHMENTS_SCOPE = 'Files you attached to chat messages. Each one is used only in the chat it was attached to.';
+const J13_KB_NOT_ATTACHMENTS = "a file you attach in a chat is sent with that message and becomes part of that conversation. It isn't added to the knowledge base.";
+const J13_ATTACHMENTS_SCOPE = 'Files you attached to chat messages. Each one is sent with the message it was attached to.';
 const J13_ATTACHMENTS_REUSE = 'Click a file to attach it to this chat too.';
-const J13_ATTACHMENTS_KB_ADMIN = 'To give the agent a document it can use in all your chats, add it to the knowledge base.';
+const J13_ATTACHMENTS_KB_ADMIN = 'To give the agent a reference document to draw on in all your chats, add it to the knowledge base.';
 
 test('J13 MindStone navigation: every page one click from the chat page, the Memory page, agent names in the model menu, Personas at 400px, knowledge base vs chat attachments', async ({}, testInfo) => {
   await ensureSignedIn(page, { stayIfSignedIn: true });
