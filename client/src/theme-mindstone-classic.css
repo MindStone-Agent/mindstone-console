@@ -40,7 +40,7 @@ html[data-ms-theme='classic'] {
   --presentation: 255 253 248; /* #FFFDF8 */
   --accent-primary: var(--palette-gold-900);
   --accent-primary-hover: 92 54 12; /* #5C360C */
-  --ring-primary: var(--palette-gold-700);
+  --ring-primary: 179 109 23; /* #B36D17: gold-700's hue, dark enough for 3:1 on every light surface */
   --text-primary: var(--palette-ink-800);
   --text-secondary: var(--palette-ink-600);
   --text-secondary-alt: 102 98 92; /* #66625C: a warm gray */
@@ -70,7 +70,7 @@ html[data-ms-theme='classic'] {
   --surface-submit: var(--palette-gold-500); /* ink text on it: 11:1 */
   --surface-submit-hover: var(--palette-gold-600);
   --text-on-submit: var(--palette-ink-900);
-  --switch-checked: var(--palette-gold-700); /* 3.4:1 on the page and the thumb */
+  --switch-checked: 179 109 23; /* #B36D17: 3.3:1 or more on every light surface and the thumb */
   --border-light: 236 229 216; /* #ECE5D8 */
   --border-medium: 222 213 198; /* #DED5C6 */
   --border-medium-alt: 222 213 198;
@@ -108,7 +108,7 @@ html.dark[data-ms-theme='classic'] {
   --text-tertiary: 163 163 163;
   --text-muted: 163 163 163;
   --text-warning: var(--palette-gold-500);
-  --text-destructive: 231 128 118; /* #E78076 */
+  --text-destructive: 236 140 130; /* #EC8C82: 4.5:1 or more on every dark surface */
   --link: var(--palette-gold-500);
   --link-hover: var(--palette-gold-300);
   --header-primary: var(--palette-ink-800);
@@ -135,7 +135,7 @@ html.dark[data-ms-theme='classic'] {
   --border-light: 42 42 42; /* #2A2A2A, as on the site */
   --border-medium: 58 58 58; /* #3A3A3A */
   --border-medium-alt: 58 58 58;
-  --border-heavy: 115 115 115; /* #737373: controls, 3.7:1 on ink-800 */
+  --border-heavy: 135 135 135; /* #878787: controls, 3:1 or more on every dark surface */
   --status-info: var(--palette-ink-300);
   --status-info-subtle: 34 34 34;
   --status-info-border: 82 82 82;
