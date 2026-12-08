@@ -3099,7 +3099,7 @@ test('J0 user-journey scaffolding: a second account signs in; one API probe as t
 });
 
 /**
- * J24 (MindStone-Agent #407): the agent saves what the owner tells it to, in the Console. One owner message with five
+ * J25 (MindStone-Agent #407): the agent saves what the owner tells it to, in the Console. One owner message with five
  * facts, "Call me Ana." among them, saves all five in that turn; then a fact the owner typed in an earlier message of
  * the same conversation is saved on a later turn, from that message. Asserted through the Console's admin API
  * ("(API probe)": GET /api/mindstone/admin/memory/learned, the list the Memory page shows) and the conversation's
@@ -3107,7 +3107,7 @@ test('J0 user-journey scaffolding: a second account signs in; one API probe as t
  * Judged by lib/agent-saves-evidence.js (self-tested in X5). Runs in both install modes; in the gate only with
  * UAT_EXPECT_MEMORY_SAVE=1 (whether the model calls memory_save is the model's call); never in the DEMO SUBSET.
  */
-test('J24 the agent saves what it is told: five facts in one message, then a fact from an earlier message', async ({}, testInfo) => {
+test('J25 the agent saves what it is told: five facts in one message, then a fact from an earlier message', async ({}, testInfo) => {
   testInfo.setTimeout(15 * 60_000);
   const expectSaves = process.env.UAT_EXPECT_MEMORY_SAVE === '1';
   testInfo.annotations.push({ type: 'label', description: expectSaves ? 'gated: UAT_EXPECT_MEMORY_SAVE=1' : 'not gated' });
@@ -3136,33 +3136,33 @@ test('J24 the agent saves what it is told: five facts in one message, then a fac
     await navigate(page, '/c/new');
     await ensureMindStoneModel(page, testInfo);
     const told = await sendAndWaitForReply(page, `A few things about me, please remember all of them. ${five.join(' ')}`);
-    await shot(page, testInfo, 'j24-five-facts');
-    expectAnswer(told, 'J24 five facts');
+    await shot(page, testInfo, 'j25-five-facts');
+    expectAnswer(told, 'J25 five facts');
     conversation = told.conversationId ?? '';
     const items = await learned('after the five facts');
     const entries = agentSaveTranscript(conversation);
     const reasons = savedQuotesReasons({ items, entries, quotes: five });
-    await attachText(testInfo, 'j24-five-facts.json', JSON.stringify({ conversation, reply: told.text.slice(0, 400), events: saveEvents(entries) }, null, 2));
-    note(testInfo, `J24 five facts (${conversation}): ${reasons.length ? reasons.join('; ') : 'all five saved by the agent, no cap hit'}; reply "${told.text.slice(0, 120)}"`);
-    if (reasons.length) throw new Error(`J24 five facts: ${reasons.join('; ')}`);
+    await attachText(testInfo, 'j25-five-facts.json', JSON.stringify({ conversation, reply: told.text.slice(0, 400), events: saveEvents(entries) }, null, 2));
+    note(testInfo, `J25 five facts (${conversation}): ${reasons.length ? reasons.join('; ') : 'all five saved by the agent, no cap hit'}; reply "${told.text.slice(0, 120)}"`);
+    if (reasons.length) throw new Error(`J25 five facts: ${reasons.join('; ')}`);
   });
 
   await test.step('a fact from an earlier message is saved on a later turn, from that message', async () => {
     const typed = `Don't save this one yet, just keep it in mind. ${bike}`;
     const first = await sendAndWaitForReply(page, typed);
-    expectAnswer(first, 'J24 the fact told, not to be saved yet');
+    expectAnswer(first, 'J25 the fact told, not to be saved yet');
     const savedBeforeAsk = savedQuotesReasons({ items: await learned('before the ask'), entries: [], quotes: [bike] }).every((r) => !r.startsWith('no learned memory'));
     // Another turn in between, so the fact is not in the message just before the ask.
-    expectAnswer(await sendAndWaitForReply(page, 'What is a good bike lock for a city? One sentence.'), 'J24 the turn in between');
+    expectAnswer(await sendAndWaitForReply(page, 'What is a good bike lock for a city? One sentence.'), 'J25 the turn in between');
     const asked = await sendAndWaitForReply(page, 'Now please save my bike\'s name to memory, from what I told you earlier in this chat.');
-    await shot(page, testInfo, 'j24-earlier');
-    expectAnswer(asked, 'J24 the ask to save from earlier');
+    await shot(page, testInfo, 'j25-earlier');
+    expectAnswer(asked, 'J25 the ask to save from earlier');
     const entries = agentSaveTranscript(conversation);
     const earlierMessageId = entries.find((e) => e.role === 'user' && typeof e.text === 'string' && e.text.includes(`Spoke-${token}`))?.id;
     const reasons = earlierSaveReasons({ items: await learned('after the ask'), entries, quote: bike, earlierMessageId, savedBeforeAsk });
-    await attachText(testInfo, 'j24-earlier.json', JSON.stringify({ conversation, earlierMessageId, savedBeforeAsk, reply: asked.text.slice(0, 400), events: saveEvents(entries) }, null, 2));
-    note(testInfo, `J24 from earlier: ${reasons.length ? reasons.join('; ') : `saved from the owner's earlier message ${earlierMessageId}`}; reply "${asked.text.slice(0, 120)}"`);
-    if (reasons.length) throw new Error(`J24 from earlier: ${reasons.join('; ')}`);
+    await attachText(testInfo, 'j25-earlier.json', JSON.stringify({ conversation, earlierMessageId, savedBeforeAsk, reply: asked.text.slice(0, 400), events: saveEvents(entries) }, null, 2));
+    note(testInfo, `J25 from earlier: ${reasons.length ? reasons.join('; ') : `saved from the owner's earlier message ${earlierMessageId}`}; reply "${asked.text.slice(0, 120)}"`);
+    if (reasons.length) throw new Error(`J25 from earlier: ${reasons.join('; ')}`);
   });
 });
 

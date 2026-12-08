@@ -1,4 +1,4 @@
-// J24's judging, offline (MindStone-Agent #407): lib/agent-saves-evidence.js passes a correct gateway's answers and
+// J25's judging, offline (MindStone-Agent #407): lib/agent-saves-evidence.js passes a correct gateway's answers and
 // fails each way a wrong one could look right. X5 runs it. Exit 1 on any failure.
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -30,14 +30,19 @@ check(earlierSaveReasons({ ...good, entries: [event('b1', { from: 'earlier', sou
 check(earlierSaveReasons({ ...good, savedBeforeAsk: true }).length === 1, 'a fact saved when it was typed fails (from earlier not exercised)');
 check(earlierSaveReasons({ ...good, earlierMessageId: undefined }).length === 1, 'no earlier message fails');
 check(earlierSaveReasons({ ...good, items: [] }).length === 1, 'no memory fails');
-// lib/gate.sh: J24 is a known row, in the gate exactly with UAT_EXPECT_MEMORY_SAVE=1, never in the DEMO SUBSET, and the
+// lib/gate.sh: J25 is a known row, in the gate exactly with UAT_EXPECT_MEMORY_SAVE=1, never in the DEMO SUBSET, and the
 // other flags' functions are unchanged by it.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const out = (script) => spawnSync('bash', ['-c', `set -Eeuo pipefail; source "${path.join(HERE, 'gate.sh')}"; ${script}`], { encoding: 'utf8' }).stdout.trim();
 const has = (list, id) => ` ${list} `.includes(` ${id} `);
-check(out('gate_memory_save_required 1') === 'J24' && out('gate_memory_save_required 0') === '' && out('gate_memory_save_required') === '', 'gate.sh: UAT_EXPECT_MEMORY_SAVE=1 adds J24, and only then');
-check(out('gate_memory_save_uncounted 0') === 'J24' && out('gate_memory_save_uncounted') === 'J24' && out('gate_memory_save_uncounted 1') === '', 'gate.sh: J24 is uncounted exactly when its flag is off');
-check(has(out('echo "$GATE_OPTIONAL_STEPS"'), 'J24') && has(out('echo "$GATE_DEMO_UNCOUNTED"'), 'J24') && !has(out('gate_demo_steps'), 'J24'), 'gate.sh: J24 is a known row and never in the DEMO SUBSET');
-check(!has(out('gate_required_steps 1 1 1 1'), 'J24') && out('gate_uncounted 1 1 1 1') === '', "gate.sh: the other flags' functions don't bring J24 in or leave it out");
+check(out('gate_memory_save_required 1') === 'J25' && out('gate_memory_save_required 0') === '' && out('gate_memory_save_required') === '', 'gate.sh: UAT_EXPECT_MEMORY_SAVE=1 adds J25, and only then');
+check(out('gate_memory_save_uncounted 0') === 'J25' && out('gate_memory_save_uncounted') === 'J25' && out('gate_memory_save_uncounted 1') === '', 'gate.sh: J25 is uncounted exactly when its flag is off');
+check(has(out('echo "$GATE_OPTIONAL_STEPS"'), 'J25') && has(out('echo "$GATE_DEMO_UNCOUNTED"'), 'J25') && !has(out('gate_demo_steps'), 'J25'), 'gate.sh: J25 is a known row and never in the DEMO SUBSET');
+check(!has(out('gate_required_steps 1 1 1 1 1'), 'J25') && out('gate_uncounted 1 1 1 1 1') === '', "gate.sh: the other flags' functions (J15 shell tools included) don't bring J25 in or leave it out");
+// No id collision: J25 is the memory-save journey; J15 is shell tools and J16 to J24 the user journeys.
+const userIds = out('echo "$GATE_USER_JOURNEYS"').split(/\s+/).flatMap((entry) => (entry.split(':')[1] ?? '').split(','));
+check(!userIds.includes('J25') && !has(out('echo "$GATE_UNWRITTEN_JOURNEYS"'), 'J25') && userIds.includes('J24'), 'gate.sh: J25 is never a user journey (the sandbox journey is J24), and is not in GATE_UNWRITTEN_JOURNEYS');
+check(out('echo "$GATE_OPTIONAL_STEPS"').split(/\s+/).filter((id) => id === 'J25' || id === 'J24' || id === 'J15').sort().join(' ') === 'J15 J24 J25', 'gate.sh: J15, J24 and J25 are each a known row exactly once');
+check(!has(out('gate_memory_save_required 1'), 'J24') && !has(out('gate_memory_save_uncounted 0'), 'J24'), "gate.sh: the memory-save flag never brings in the user journeys' J24");
 if (failed) { console.error(`agent saves self-test: ${failed} failure(s)`); process.exit(1); }
-console.log('agent saves self-test: J24 judging passes a correct gateway and fails a capped, misattributed or unsaved one');
+console.log('agent saves self-test: J25 judging passes a correct gateway and fails a capped, misattributed or unsaved one');

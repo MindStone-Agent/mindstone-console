@@ -845,7 +845,7 @@ const { sessionLines, recallEvidence, controlEvidence, isInvariantMarkdown } = r
 };
 
 /**
- * J24 (MindStone-Agent #407): a Console conversation's gateway transcript entries, whole (ids and metadata), for
+ * J25 (MindStone-Agent #407): a Console conversation's gateway transcript entries, whole (ids and metadata), for
  * lib/agent-saves-evidence.js to judge the agent_memory_save events and find the owner's messages.
  */
 export function agentSaveTranscript(conversationId: string): Array<Record<string, unknown> & { id?: string; role?: string; text?: string; metadata?: Record<string, unknown> }> {
@@ -1561,7 +1561,7 @@ const userJourney = require('./user-journey.js') as {
 };
 export const { REFUSED_STATUSES, stackModeDecision, probeReasons, scaffoldExpectations } = userJourney;
 
-// J24's judging (MindStone-Agent #407), shared with lib/agent-saves.selftest.mjs.
+// J25's judging (MindStone-Agent #407), shared with lib/agent-saves.selftest.mjs.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const agentSaves = require('./agent-saves-evidence.js') as {
   saveEvents: (entries: unknown[]) => Array<Record<string, unknown>>;
