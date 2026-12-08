@@ -1410,7 +1410,10 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
       await page.getByRole('option', { name: label, exact: true }).click();
     };
     const before = await html();
+    // What the person had saved before this step: both are put back in the finally.
+    const start = await consoleApi<{ theme?: string | null; mode?: string | null }>(page, 'GET', '/api/mindstone-appearance');
     const themeLabel: Record<string, string> = { aviator: 'Aviator', classic: 'MindStone Classic', 'high-contrast': 'High contrast' };
+    const modeLabel: Record<string, string> = { light: 'Light', dark: 'Dark', system: 'Match system' };
     try {
       const dialog = await openSettings();
       await choose(dialog, 'ms-theme-selector', 'MindStone Classic');
@@ -1427,8 +1430,8 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
     } finally {
       // Back to how it started, so later steps see the look they expect.
       const dialog = await openSettings();
-      await choose(dialog, 'ms-theme-selector', themeLabel[before.theme ?? 'aviator'] ?? 'Aviator');
-      await choose(dialog, 'ms-mode-selector', 'Match system');
+      await choose(dialog, 'ms-theme-selector', themeLabel[start.json?.theme ?? before.theme ?? 'aviator'] ?? 'Aviator');
+      await choose(dialog, 'ms-mode-selector', modeLabel[start.json?.mode ?? 'system'] ?? 'Match system');
       await page.keyboard.press('Escape');
     }
   });
