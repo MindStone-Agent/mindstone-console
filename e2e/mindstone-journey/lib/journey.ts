@@ -1553,6 +1553,18 @@ const userJourney = require('./user-journey.js') as {
 };
 export const { REFUSED_STATUSES, stackModeDecision, probeReasons, scaffoldExpectations } = userJourney;
 
+// J26's judging (MindStone-Agent #405 part 1, Microsoft Teams set up in the Console), shared with
+// lib/teams-setup.selftest.mjs.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const teamsSetup = require('./teams-setup-evidence.js') as {
+  teamsDecision: (arg: { installMode?: string; flagOn: boolean; stubUrl: string }) => { verdict: 'run' | 'fail' | 'pending'; why: string };
+  savedTeamsReasons: (arg: { json: unknown; appId: string; tenantId: string; owner: string; secret: string }) => string[];
+  repliesReasons: (arg: { sent: unknown; allowedConversation: string; deniedConversation: string }) => string[];
+  statusReasons: (arg: { row: unknown; inbound: number; denied: number; rejected: number }) => string[];
+  panelReasons: (arg: { shown: Record<string, string>; row: unknown }) => string[];
+};
+export const { teamsDecision, savedTeamsReasons, repliesReasons, statusReasons, panelReasons } = teamsSetup;
+
 /**
  * What a probe expects: a status (or one of several), or a refusal (401 or 403; 404 too only with notFoundOk, for an
  * ownership check that hides the resource on purpose); body fields that must equal; strings the body must not hold.

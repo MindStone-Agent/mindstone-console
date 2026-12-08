@@ -114,6 +114,8 @@ const masked = (value: unknown): string => {
   }
   return out;
 };
+/** The same masking, for other cards that show gateway text (the Teams card, MindStone-Agent #405). */
+export const maskedStatusText = masked;
 const count = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : 0;
 const n = (value: unknown) => new Intl.NumberFormat().format(count(value));

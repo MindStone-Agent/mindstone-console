@@ -10,6 +10,7 @@ import { request } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
 import type { StatusSteps } from './steps';
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
+import TeamsConnector, { type TeamsStatusRow } from './TeamsConnector';
 import SystemStatus, { type SystemStatusData } from './SystemStatus';
 import { useAuthContext, useLocalize } from '~/hooks';
 import AgentDescriptions from './AgentDescriptions';
@@ -339,6 +340,23 @@ export default function MindStoneSettingsView() {
             etag={etag}
             agents={status.system?.agents}
             onSaved={load}
+          />
+        )}
+
+        {/* Microsoft Teams (MindStone-Agent #405): the connector's settings, its switch and its status. */}
+        {status && config && (
+          <TeamsConnector
+            config={config}
+            etag={etag}
+            status={
+              (status.system?.connectors ?? []).find(
+                (row) => row && typeof row === 'object' && row.connectorId === 'teams',
+              ) as TeamsStatusRow | undefined
+            }
+            onSaved={async ({ restartRequired }) => {
+              if (restartRequired) setRestartNeeded(true);
+              await load();
+            }}
           />
         )}
 

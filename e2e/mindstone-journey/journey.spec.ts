@@ -29,7 +29,7 @@
  * step with "state changed: review this PENDING test", so a landed (or half
  * landed) feature can't sit unnoticed as PENDING.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -117,6 +117,12 @@ import {
   expectProbe,
   stackModeDecision,
   scaffoldExpectations,
+  gatewayProbe,
+  teamsDecision,
+  savedTeamsReasons,
+  repliesReasons,
+  statusReasons,
+  panelReasons,
 } from './lib/journey';
 import type { FlowName, IndexVector, ParityRow, PersonaTurnEvidence, Reply, StoredMessage } from './lib/journey';
 
@@ -133,6 +139,7 @@ const ISSUES = {
   usage: 'MindStone-Agent#323 (usage and cost report)',
   userJourneys: 'MindStone-Agent#388 (user-journey scaffolding, epic #387)',
   shellTools: 'MindStone-Agent shell tools for the agent (Admin setting: off, in the sandbox, on the server)',
+  teamsSetup: 'MindStone-Agent#405 part 1 (Microsoft Teams set up in the Console)',
 };
 
 /** The phrase as a phone or autocomplete types it: a capital and a trailing space (#18). */
@@ -3090,6 +3097,205 @@ test('J0 user-journey scaffolding: a second account signs in; one API probe as t
     );
   } finally {
     await user2.close();
+  }
+});
+
+/**
+ * J26 (MindStone-Agent #405 part 1): Microsoft Teams set up in the Console, against the stub Bot Connector
+ * (MindStone-Agent scripts/stub-teams-server.mjs, started by run-journey.sh natively).
+ * - S1 Settings: the Admin fills the Microsoft Teams card (app ID, tenant ID, client secret, owner, the stub's service
+ *   URL under Advanced) and saves. (API probe) GET admin/config reads it back, the secret masked: appId, tenantId,
+ *   tokenFile secrets/teams-app.secret, on, the owner allowed, the secret's value nowhere. The stub's token and OpenID
+ *   metadata URLs are not on the card (they exist only for a stub): set through the same admin proxy, a deviation.
+ * - S2 Test: the card's Test passes (a real client-credentials request, to the stub's token endpoint). (API probe) the
+ *   test route as a non-admin role is refused, and as the Admin it answers ok (the positive control).
+ * - S3 restart: the gateway is restarted through the admin proxy (as the card asks) and the connector runs.
+ * - S4 messages: the stub signs and posts three activities to /api/messages: from the allowed owner (answered: a reply
+ *   reaches the stub), from someone not allowed (acknowledged, no reply, denied), and one with no token (refused 401).
+ * - S5 status: (API probe) GET admin/status counts at least 2 inbound, 1 denied, 1 rejected, and the Teams card on
+ *   Settings shows the gateway's numbers.
+ * Afterwards Teams is turned off again (free, through the same route). Native install only; in the gate only with
+ * UAT_EXPECT_TEAMS_SETUP=1; never in the DEMO SUBSET.
+ */
+test('J26 Microsoft Teams set up in the Console: saved on Settings, tested, a message answered, one refused, the counts shown', async ({}, testInfo) => {
+  testInfo.setTimeout(15 * 60_000);
+  const expectTeams = process.env.UAT_EXPECT_TEAMS_SETUP === '1';
+  testInfo.annotations.push({ type: 'label', description: expectTeams ? 'gated: UAT_EXPECT_TEAMS_SETUP=1' : 'not gated' });
+  const stubUrl = process.env.UAT_TEAMS_STUB_URL ?? '';
+  const decision = teamsDecision({ installMode: process.env.UAT_INSTALL, flagOn: expectTeams, stubUrl });
+  if (decision.verdict === 'fail') throw new Error(decision.why);
+  if (decision.verdict === 'pending') {
+    test.fixme(true, `PENDING ${ISSUES.teamsSetup}: ${decision.why}.`);
+    return;
+  }
+  requireSetupDone();
+  await ensureSignedIn(page, { stayIfSignedIn: true });
+  await navigate(page, '/mindstone');
+  const card = page.getByTestId('ms-teams');
+  if (!(await appears(card, 15_000))) {
+    const why = 'no Microsoft Teams card on Settings';
+    if (expectTeams) throw new Error(`${why}, and UAT_EXPECT_TEAMS_SETUP=1 requires it`);
+    test.fixme(true, `PENDING ${ISSUES.teamsSetup}: ${why}. Not gated (set UAT_EXPECT_TEAMS_SETUP=1 to require it).`);
+    return;
+  }
+  const gatewayUrl = process.env.UAT_GATEWAY_URL ?? '';
+  const appId = process.env.UAT_TEAMS_APP_ID ?? '';
+  const secret = readSecretFile('UAT_TEAMS_SECRET_FILE');
+  const guid = () => randomUUID();
+  const tenantId = guid();
+  const owner = guid();
+  const other = guid();
+  const serviceUrl = `${stubUrl}/teams/`;
+  const evidence: Record<string, unknown> = { appId, tenantId, owner, other, stubUrl };
+  const before = await consoleApi<{ config?: { channels?: Record<string, unknown> } }>(page, 'GET', '/api/mindstone/admin/config');
+  const previous = before.json?.config?.channels?.teams;
+  evidence.previous = previous === undefined ? 'none' : 'a Teams section was already saved';
+  /** Advanced settings expire after an hour: the card asks inline, as the other cards do. */
+  const grantIfAsked = async (button: string) => {
+    const ask = card.getByTestId('ms-teams-retry');
+    if (await appears(ask, 5_000)) {
+      await ask.getByLabel('Confirmation').fill(TYPED_PHRASE);
+      await ask.getByRole('button', { name: button }).click();
+      note(testInfo, 'J26: advanced settings asked inline, and given');
+    }
+  };
+  /** One activity, signed by the stub as the Bot Connector and posted to the gateway; the HTTP status it got. */
+  const sendActivity = async (aad: string, text: string, jwt: Record<string, unknown> = {}) => {
+    const activity = {
+      type: 'message',
+      id: `j26-${guid()}`,
+      timestamp: new Date().toISOString(),
+      serviceUrl,
+      channelId: 'msteams',
+      from: { id: `29:${aad.slice(0, 8)}`, name: 'J26 sender', aadObjectId: aad },
+      recipient: { id: `28:${appId}`, name: 'MindStone' },
+      conversation: { id: `a:j26-${aad}`, conversationType: 'personal', tenantId },
+      channelData: { tenant: { id: tenantId } },
+      text,
+    };
+    const response = await fetch(`${stubUrl}/_test/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target: `${gatewayUrl}/api/messages`, activity, jwt }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    return ((await response.json()) as { status?: number }).status;
+  };
+  type TeamsRow = { connectorId?: string; enabled?: boolean; runtime?: Record<string, unknown> };
+  const teamsRow = async (): Promise<{ row?: TeamsRow; startedAt?: string }> => {
+    const status = await consoleApi<{ startedAt?: string; system?: { connectors?: TeamsRow[] } }>(page, 'GET', '/api/mindstone/admin/status');
+    return { row: (status.json?.system?.connectors ?? []).find((r) => r?.connectorId === 'teams'), startedAt: status.json?.startedAt };
+  };
+
+  try {
+    await test.step('S1: the Admin saves the Teams card on Settings; the admin API reads it back with the secret masked', async () => {
+      await card.scrollIntoViewIfNeeded();
+      await card.getByTestId('ms-teams-app-id').fill(appId);
+      await card.getByTestId('ms-teams-tenant-id').fill(tenantId);
+      await fillSecret(card.getByTestId('ms-teams-secret'), secret);
+      await card.getByTestId('ms-teams-owners').fill(owner);
+      await card.getByTestId('ms-teams-advanced').locator('summary').click();
+      await card.getByTestId('ms-teams-service-urls').fill(serviceUrl);
+      await card.getByTestId('ms-teams-save').click();
+      await grantIfAsked('Turn on and save');
+      await expect(card.getByTestId('ms-teams-result').getByRole('status')).toHaveText(/^Teams settings saved/, { timeout: 30_000 });
+      await expect(card.getByTestId('ms-teams-secret')).toHaveValue('');
+      await expect(card.getByTestId('ms-teams-secret-state')).toHaveText(/A client secret is set/);
+      await shot(page, testInfo, 'j26-teams-saved');
+      const read = await consoleProbe(page, 'GET', '/api/mindstone/admin/config');
+      expectProbe(read, { status: 200, excludes: [secret] }, 'J26 S1: the Admin reads the config back');
+      const reasons = savedTeamsReasons({ json: read.json, appId, tenantId, owner, secret });
+      if (reasons.length) throw new Error(`J26 S1: ${reasons.join('; ')}`);
+      // The stub's own token and OpenID metadata URLs (loopback): not on the card, set through the same admin proxy.
+      const plumbing = await consoleApi(page, 'PATCH', '/api/mindstone/admin/config/channels', {
+        teams: { tokenUrl: `${stubUrl}/tenant/oauth2/v2.0/token`, openIdMetadataUrl: `${stubUrl}/v1/.well-known/openidconfiguration` },
+      });
+      if (plumbing.status !== 200) throw new Error(`J26 S1: pointing the connector at the stub's token and metadata URLs answered ${plumbing.status}`);
+      note(testInfo, 'J26 S1: saved on the card and read back (appId, tenantId, tokenFile, owner, on; secret masked); deviation: the stub token and metadata URLs set through the admin proxy');
+    });
+
+    await test.step('S2: Test passes on the card; the test route refuses a non-admin role and answers the Admin', async () => {
+      await navigate(page, '/mindstone');
+      await card.scrollIntoViewIfNeeded();
+      await card.getByTestId('ms-teams-test').click();
+      await grantIfAsked('Turn on and test');
+      await expect(card.getByTestId('ms-teams-test-result')).toHaveText(/^Passed/, { timeout: 60_000 });
+      const refused = await gatewayProbe('/admin/connectors/teams/test', { userId: 'j26-user', role: 'user' }, { method: 'POST', body: {} });
+      expectProbe(refused, { refused: true }, 'J26 S2: a non-admin role is refused the Teams test');
+      const control = await gatewayProbe('/admin/connectors/teams/test', { userId: 'j26-admin', role: 'admin' }, { method: 'POST', body: {} });
+      expectProbe(control, { status: 200, excludes: [secret] }, 'J26 S2: the Admin runs the Teams test (the positive control)');
+      if ((control.json as { test?: { ok?: unknown } } | undefined)?.test?.ok !== true) throw new Error(`J26 S2: the Admin's test didn't pass: ${JSON.stringify(control.json).slice(0, 300)}`);
+      evidence.test = { card: 'passed', refused: refused.status, control: control.status };
+      await shot(page, testInfo, 'j26-teams-tested');
+    });
+
+    await test.step('S3: the gateway restarts and the Teams connector runs', async () => {
+      const startedBefore = (await teamsRow()).startedAt;
+      const restart = await consoleApi(page, 'POST', '/api/mindstone/admin/restart', {});
+      if (restart.status !== 202) throw new Error(`J26 S3: POST admin/restart answered ${restart.status} ${JSON.stringify(restart.json).slice(0, 200)}`);
+      const deadline = Date.now() + 120_000;
+      let last: { row?: TeamsRow; startedAt?: string } = {};
+      while (Date.now() < deadline) {
+        await page.waitForTimeout(2_000);
+        last = await teamsRow().catch(() => ({}));
+        if (last.startedAt && last.startedAt !== startedBefore && last.row?.runtime?.state === 'running') break;
+      }
+      evidence.restart = { startedBefore, startedAfter: last.startedAt, state: last.row?.runtime?.state };
+      if (!(last.startedAt && last.startedAt !== startedBefore)) throw new Error('J26 S3: the gateway did not come back with a new start time within 2 minutes');
+      if (last.row?.runtime?.state !== 'running') throw new Error(`J26 S3: the Teams connector is ${JSON.stringify(last.row?.runtime?.state)}, not running (${String(last.row?.runtime?.lastError ?? '').slice(0, 200)})`);
+    });
+
+    await test.step('S4: the allowed owner is answered; someone not allowed is refused; a request with no token is rejected', async () => {
+      const allowed = await sendActivity(owner, 'Hello from Teams. Reply with one short sentence.');
+      const denied = await sendActivity(other, 'Hello, I am not on the list.');
+      const noToken = await sendActivity(owner, 'no token', { omit: true });
+      evidence.posted = { allowed, denied, noToken };
+      if (allowed !== 200 || denied !== 200 || noToken !== 401) throw new Error(`J26 S4: /api/messages answered ${allowed} (allowed), ${denied} (not allowed), ${noToken} (no token); expected 200, 200, 401`);
+      const allowedConversation = `a:j26-${owner}`;
+      const deniedConversation = `a:j26-${other}`;
+      const deadline = Date.now() + 5 * 60_000;
+      let sent: unknown = [];
+      while (Date.now() < deadline) {
+        sent = ((await (await fetch(`${stubUrl}/_test/sent`)).json()) as { sent?: unknown }).sent;
+        if (Array.isArray(sent) && sent.some((e) => (e as { conversationId?: string })?.conversationId === allowedConversation)) break;
+        await page.waitForTimeout(3_000);
+      }
+      // A refused sender is dropped before any turn runs: a few seconds after the allowed reply is long enough.
+      await page.waitForTimeout(5_000);
+      sent = ((await (await fetch(`${stubUrl}/_test/sent`)).json()) as { sent?: unknown }).sent;
+      evidence.replies = Array.isArray(sent) ? sent.map((e) => ({ conversationId: (e as { conversationId?: string })?.conversationId })) : sent;
+      const reasons = repliesReasons({ sent, allowedConversation, deniedConversation });
+      if (reasons.length) throw new Error(`J26 S4: ${reasons.join('; ')}`);
+    });
+
+    await test.step('S5: the admin API and the Teams card show the counts', async () => {
+      await page.waitForTimeout(1_500); // refusals are written to the status at most once a second
+      const status = await consoleProbe(page, 'GET', '/api/mindstone/admin/status');
+      expectProbe(status, { status: 200, excludes: [secret] }, 'J26 S5: the Admin reads the status');
+      const row = ((status.json as { system?: { connectors?: TeamsRow[] } } | undefined)?.system?.connectors ?? []).find((r) => r?.connectorId === 'teams');
+      const reasons = statusReasons({ row, inbound: 2, denied: 1, rejected: 1 });
+      evidence.status = row?.runtime;
+      if (reasons.length) throw new Error(`J26 S5: ${reasons.join('; ')}`);
+      await navigate(page, '/mindstone');
+      await card.getByTestId('ms-teams-status').scrollIntoViewIfNeeded();
+      const shown = {
+        inbound: (await card.getByTestId('ms-teams-inbound').textContent()) ?? '',
+        denied: (await card.getByTestId('ms-teams-denied').textContent()) ?? '',
+        rejected: (await card.getByTestId('ms-teams-rejected').textContent()) ?? '',
+      };
+      const now = (await teamsRow()).row;
+      evidence.panel = shown;
+      await shot(page, testInfo, 'j26-teams-status');
+      const panel = panelReasons({ shown, row: now });
+      if (panel.length) throw new Error(`J26 S5: ${panel.join('; ')}`);
+      note(testInfo, `J26 S5: inbound ${shown.inbound}, denied ${shown.denied}, rejected ${shown.rejected} on the card, as the gateway says`);
+    });
+  } finally {
+    // Teams off again through the same route (free); a section saved before this step keeps its settings, off.
+    const restore = await consoleApi(page, 'PATCH', '/api/mindstone/admin/config/channels', { teams: { enabled: false } }).catch((error: unknown) => ({ status: 0, json: String(error) }));
+    evidence.restore = { status: restore.status };
+    if (restore.status !== 200) recordRestoreFailure('J26', `Microsoft Teams left on (PATCH config/channels -> ${restore.status}); it runs after the next gateway restart`);
+    await attachText(testInfo, 'j26-teams-evidence.json', JSON.stringify(evidence, null, 2));
   }
 });
 

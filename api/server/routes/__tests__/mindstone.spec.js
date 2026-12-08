@@ -90,6 +90,7 @@ const ENDPOINTS = [
   { method: 'get', path: 'doctor', write: false },
   { method: 'get', path: 'tools/shell', write: false },
   { method: 'put', path: 'tools/shell', write: true },
+  { method: 'post', path: 'connectors/teams/test', write: true },
   { method: 'get', path: 'logs', write: false },
   { method: 'get', path: 'approvals', write: false },
   { method: 'get', path: 'approvals/0b5e7c1a-1111-4222-8333-444455556666', write: false },
@@ -420,6 +421,13 @@ describe('MindStone admin proxy', () => {
       ['put', 'tools/shellx'],
       ['put', 'tools/shell/x'],
       ['get', 'tools'],
+      // Microsoft Teams (MindStone-Agent #405): POST connectors/teams/test only; no other connector route.
+      ['get', 'connectors/teams/test'],
+      ['post', 'connectors/telegram/test'],
+      ['post', 'connectors/teams'],
+      ['post', 'connectors/teams/testx'],
+      ['post', 'connectors/teams/test/x'],
+      ['get', 'connectors'],
       // Diagnostics: GET doctor and logs only.
       ['get', 'doctorx'],
       ['get', 'doctor/x'],
