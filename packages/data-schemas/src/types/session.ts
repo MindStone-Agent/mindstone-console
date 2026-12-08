@@ -5,6 +5,21 @@ export interface ISession extends Document {
   expiration: Date;
   user: Types.ObjectId;
   tenantId?: string;
+  rotatedRefreshTokens?: RotatedRefreshToken[];
+}
+
+/** A refresh token a rotation replaced, kept only for the short grace window (#149). */
+export interface RotatedRefreshToken {
+  hash: string;
+  graceUntil: Date;
+  userAgentHash?: string;
+}
+
+export interface RotateRefreshTokenOptions {
+  /** How long the replaced token stays usable, in milliseconds. 0 keeps none. */
+  graceMs: number;
+  /** The rotating request's User-Agent; a grace refresh must present the same one. */
+  userAgent?: string;
 }
 
 export interface CreateSessionOptions {

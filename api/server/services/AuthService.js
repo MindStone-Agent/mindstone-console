@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const { webcrypto } = require('node:crypto');
 const {
   logger,
+  hashToken,
   getTenantId,
   DEFAULT_SESSION_EXPIRY,
   DEFAULT_REFRESH_TOKEN_EXPIRY,
@@ -41,7 +42,9 @@ const {
   upsertSession,
   generateToken,
   deleteUserById,
+  rotateRefreshToken,
   generateRefreshToken,
+  findSessionByRotatedRefreshToken,
 } = require('~/models');
 const { registerSchema } = require('~/strategies/validators');
 const { getAppConfig } = require('~/server/services/Config');
@@ -221,7 +224,11 @@ const clearOpenIDAuthTokens = (req, res, userId, tenantId) => {
 const logoutUser = async (req, refreshToken) => {
   try {
     const userId = req.user._id;
-    const session = await findSession({ userId: userId, refreshToken });
+    /** A tab that has not yet seen a rotation logs out with the token it replaced; that ends the
+     * same session (#149). */
+    const session =
+      (await findSession({ userId: userId, refreshToken })) ??
+      (await findSessionByRotatedRefreshToken({ userId: userId?.toString(), refreshToken }));
 
     if (session) {
       try {
@@ -689,6 +696,97 @@ const setCloudFrontAuthCookies = (req, res, user, options = {}) => {
   return cookiesSet;
 };
 
+/** Default grace for a refresh token a rotation just replaced, and the most it may be set to. */
+const DEFAULT_REFRESH_TOKEN_GRACE_MS = 10 * 1000;
+const MAX_REFRESH_TOKEN_GRACE_MS = 60 * 1000;
+
+/**
+ * How long a replaced refresh token stays usable (REFRESH_TOKEN_GRACE_MS), in milliseconds:
+ * default 10 s, 0 disables, capped at 60 s. The races it covers (a page-boot refresh and an
+ * explicit one, two tabs) resolve in well under a second; 10 s leaves room for a slow response
+ * on a loaded server or a poor connection while keeping replay of a captured, already-rotated
+ * token to a few seconds. A grace answer issues an access token only, never a refresh token, so
+ * it cannot extend the session.
+ */
+const resolveRefreshTokenGraceMs = () => {
+  const configured = math(process.env.REFRESH_TOKEN_GRACE_MS, DEFAULT_REFRESH_TOKEN_GRACE_MS);
+  if (!Number.isFinite(configured) || configured < 0) {
+    return DEFAULT_REFRESH_TOKEN_GRACE_MS;
+  }
+  return Math.min(configured, MAX_REFRESH_TOKEN_GRACE_MS);
+};
+
+const setLocalRefreshCookies = (res, refreshToken, refreshTokenExpires) => {
+  res.cookie('refreshToken', refreshToken, {
+    expires: new Date(refreshTokenExpires),
+    httpOnly: true,
+    secure: shouldUseSecureCookie(),
+    sameSite: 'strict',
+  });
+  res.cookie('token_provider', 'librechat', {
+    expires: new Date(refreshTokenExpires),
+    httpOnly: true,
+    secure: shouldUseSecureCookie(),
+    sameSite: 'strict',
+  });
+};
+
+/**
+ * Refreshes a local (non-OpenID) session from a verified refresh token (#149).
+ *
+ * The session's current token rotates atomically; the response carries the new refresh cookie.
+ * A token the session replaced within the grace window, presented by the user agent that was
+ * rotated and naming this session, gets an access token and NO refresh cookie, so the browser
+ * keeps the cookie the winning refresh set. Everything else is refused with a reason, never the
+ * token. A logged-out or revoked session has no document, so nothing it held gets grace.
+ *
+ * @param {object} params
+ * @param {string} params.userId - the verified token's user id
+ * @param {string} params.refreshToken - the presented refresh token
+ * @param {{ sessionId?: string }} params.payload - the verified token's claims
+ * @param {ServerRequest} params.req
+ * @param {ServerResponse} params.res
+ * @returns {Promise<{ token: string, grace: boolean } | { refused: string }>}
+ */
+const refreshLocalSession = async ({ userId, refreshToken, payload, req, res }) => {
+  const userAgent = req?.headers?.['user-agent'] || '';
+  const graceMs = resolveRefreshTokenGraceMs();
+  const issueAccessToken = async () => {
+    const user = await getUserById(userId);
+    const sessionExpiry = math(process.env.SESSION_EXPIRY, DEFAULT_SESSION_EXPIRY);
+    const token = await generateToken(user, sessionExpiry);
+    setCloudFrontAuthCookies(req, res, user, { userId: user?._id ?? userId });
+    return token;
+  };
+
+  const session = await findSession({ userId, refreshToken }, { lean: false });
+  if (session) {
+    const rotated = await rotateRefreshToken(session, refreshToken, { graceMs, userAgent });
+    if (rotated) {
+      setLocalRefreshCookies(res, rotated, session.expiration.getTime());
+      return { token: await issueAccessToken(), grace: false };
+    }
+    /** Another refresh rotated this token between our read and our write: judged below. */
+  }
+
+  const replaced = await findSessionByRotatedRefreshToken({ userId, refreshToken });
+  if (!replaced) {
+    return { refused: 'not found' };
+  }
+  if (payload?.sessionId == null || String(payload.sessionId) !== replaced._id.toString()) {
+    return { refused: 'session mismatch' };
+  }
+  const presentedHash = await hashToken(refreshToken);
+  const entry = (replaced.rotatedRefreshTokens ?? []).find((item) => item.hash === presentedHash);
+  if (!entry || entry.graceUntil.getTime() <= Date.now()) {
+    return { refused: 'reused after the grace window' };
+  }
+  if (!userAgent || !entry.userAgentHash || entry.userAgentHash !== (await hashToken(userAgent))) {
+    return { refused: 'replaced token from a different user agent' };
+  }
+  return { token: await issueAccessToken(), grace: true };
+};
+
 /**
  * Set Auth Tokens
  * @param {String | ObjectId} userId
@@ -718,19 +816,7 @@ const setAuthTokens = async (userId, res, _session = null, req = null) => {
     const sessionExpiry = math(process.env.SESSION_EXPIRY, DEFAULT_SESSION_EXPIRY);
     const token = await generateToken(user, sessionExpiry);
 
-    res.cookie('refreshToken', refreshToken, {
-      expires: new Date(refreshTokenExpires),
-      httpOnly: true,
-      secure: shouldUseSecureCookie(),
-      sameSite: 'strict',
-    });
-    res.cookie('token_provider', 'librechat', {
-      expires: new Date(refreshTokenExpires),
-      httpOnly: true,
-      secure: shouldUseSecureCookie(),
-      sameSite: 'strict',
-    });
-
+    setLocalRefreshCookies(res, refreshToken, refreshTokenExpires);
     setCloudFrontAuthCookies(req, res, user, { userId: user?._id ?? userId });
 
     return token;
@@ -1013,6 +1099,8 @@ const resendVerificationEmail = async (req) => {
 
 module.exports = {
   logoutUser,
+  refreshLocalSession,
+  resolveRefreshTokenGraceMs,
   verifyEmail,
   registerUser,
   setAuthTokens,

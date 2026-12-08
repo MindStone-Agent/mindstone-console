@@ -19,14 +19,9 @@ const {
   resetPassword,
   setAuthTokens,
   registerUser,
+  refreshLocalSession,
 } = require('~/server/services/AuthService');
-const {
-  deleteAllUserSessions,
-  getUserById,
-  findSession,
-  updateUser,
-  deleteTokens,
-} = require('~/models');
+const { deleteAllUserSessions, getUserById, updateUser, deleteTokens } = require('~/models');
 const { getGraphApiToken } = require('~/server/services/GraphTokenService');
 const { getRefreshTokenBridge } = require('~/server/services/RefreshTokenBridge');
 const {
@@ -339,6 +334,15 @@ const resetPasswordController = async (req, res) => {
   }
 };
 
+/**
+ * Every refused local refresh is logged with its reason (expired, invalid, not found, session
+ * mismatch, reused after the grace window, replaced token from a different user agent, user not
+ * found, error) and the user id when the token was verified; never a token (#149).
+ */
+const logRefusedRefresh = (reason, meta = {}) => {
+  logger.warn('[refreshController] Refresh refused', { reason, ...meta });
+};
+
 const refreshController = async (req, res) => {
   const parsedCookies = req.headers.cookie ? cookies.parse(req.headers.cookie) : {};
   const token_provider = parsedCookies.token_provider;
@@ -617,10 +621,18 @@ const refreshController = async (req, res) => {
     return res.status(200).send('Refresh token not provided');
   }
 
+  let payload;
   try {
-    const payload = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
+    payload = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
+  } catch (err) {
+    logRefusedRefresh(err?.name === 'TokenExpiredError' ? 'expired' : 'invalid');
+    return res.status(403).send('Invalid refresh token');
+  }
+
+  try {
     const user = await getUserById(payload.id, AUTH_REFRESH_USER_PROJECTION);
     if (!user) {
+      logRefusedRefresh('user not found');
       return res.status(401).redirect('/login');
     }
 
@@ -631,30 +643,25 @@ const refreshController = async (req, res) => {
       return res.status(200).send({ token, user: sanitizeUserForAuthResponse(user) });
     }
 
-    /** Session with the hashed refresh token */
-    const session = await findSession(
-      {
-        userId: userId,
-        refreshToken: refreshToken,
-      },
-      { lean: false },
-    );
-
-    if (session && session.expiration > new Date()) {
-      const token = await setAuthTokens(userId, res, session, req);
-
-      res.status(200).send({ token, user: sanitizeUserForAuthResponse(user) });
-    } else if (req?.query?.retry) {
-      // Retrying from a refresh token request that failed (401)
-      res.status(403).send('No session found');
-    } else if (payload.exp < Date.now() / 1000) {
-      res.status(403).redirect('/login');
-    } else {
-      res.status(401).send('Refresh token expired or not found for this user');
+    const result = await refreshLocalSession({ userId, refreshToken, payload, req, res });
+    if (result.token) {
+      if (result.grace) {
+        logger.debug(
+          '[refreshController] Refresh with a just-replaced token, inside the grace window',
+        );
+      }
+      return res.status(200).send({ token: result.token, user: sanitizeUserForAuthResponse(user) });
     }
+
+    logRefusedRefresh(result.refused, { userId });
+    if (req?.query?.retry) {
+      // Retrying from a refresh token request that failed (401)
+      return res.status(403).send('No session found');
+    }
+    return res.status(401).send('Refresh token expired or not found for this user');
   } catch (err) {
-    logger.error(`[refreshController] Invalid refresh token:`, err);
-    res.status(403).send('Invalid refresh token');
+    logRefusedRefresh('error', { error: err instanceof Error ? err.message : String(err) });
+    return res.status(403).send('Invalid refresh token');
   }
 };
 

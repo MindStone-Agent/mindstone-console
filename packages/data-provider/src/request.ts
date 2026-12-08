@@ -82,8 +82,28 @@ type AuthRecoveryWindow = Window & {
   __librechatAuthRecovery?: AuthRecoveryState;
 };
 
-const refreshToken = (retry?: boolean): Promise<t.TRefreshTokenResponse | undefined> =>
-  _post(endpoints.refreshToken(retry));
+/** In-flight refresh requests, one per `retry` flag. */
+const refreshFlights = new Map<boolean, Promise<t.TRefreshTokenResponse | undefined>>();
+
+/**
+ * POST /api/auth/refresh, single-flight: callers that overlap (the app's boot refresh, the 401
+ * interceptor, proactive refresh, the SSE hooks) share one request and its answer. Each refresh
+ * rotates the refresh cookie, so parallel requests with the same cookie race each other (#149).
+ */
+const refreshToken = (retry?: boolean): Promise<t.TRefreshTokenResponse | undefined> => {
+  const key = retry === true;
+  const inFlight = refreshFlights.get(key);
+  if (inFlight) {
+    return inFlight;
+  }
+  const flight = (
+    _post(endpoints.refreshToken(retry)) as Promise<t.TRefreshTokenResponse | undefined>
+  ).finally(() => {
+    refreshFlights.delete(key);
+  });
+  refreshFlights.set(key, flight);
+  return flight;
+};
 
 const SHARE_PAGE_PATH_REGEX = /^\/share\/[^/]+\/?$/;
 const SHARED_MESSAGES_PATH_REGEX = /^\/api\/share\/[^/]+$/;

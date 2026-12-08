@@ -758,6 +758,48 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     expect(retriedHeaders.get('Authorization')).toBe('Bearer fresh-token');
   });
 
+  it('shares one refresh request between the boot refresh and a 401 recovery that overlap (#149)', async () => {
+    expect.assertions(4);
+    setTokenHeader('expired-token');
+    const refreshResponse = createDeferred<{ token: string }>();
+
+    mockAdapter.mockImplementation((config: RetryableAdapterConfig) => {
+      if (config.url?.includes('/api/auth/refresh') === true) {
+        return refreshResponse.promise.then((data) => createAdapterResponse(config, data));
+      }
+      if (config._retry === true) {
+        return createAdapterResponse(config, { ok: true });
+      }
+      return create401Error(config);
+    });
+
+    /** The app's boot refresh calls request.refreshToken directly, outside the interceptor. */
+    const bootA = dataRequest.refreshToken();
+    const bootB = dataRequest.refreshToken();
+    const recovered = axios.get('/api/messages');
+    await waitForAdapterCall('/api/auth/refresh');
+    for (let i = 0; i < 5; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    refreshResponse.resolve({ token: 'new-token' });
+
+    const [a, b, response] = await Promise.all([bootA, bootB, recovered]);
+    expect(a).toEqual({ token: 'new-token' });
+    expect(b).toBe(a);
+    expect(response.data).toEqual({ ok: true });
+    expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
+  });
+
+  it('sends a new refresh once the previous one has settled', async () => {
+    expect.assertions(1);
+    mockAdapter.mockImplementation((config: InternalAxiosRequestConfig) =>
+      createAdapterResponse(config, { token: 'next-token' }),
+    );
+    await dataRequest.refreshToken();
+    await dataRequest.refreshToken();
+    expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(2);
+  });
+
   it('does not wait on the in-flight recovery when the refresh request itself fails', async () => {
     expect.assertions(3);
     setTokenHeader(createJwt(Date.now() + 60_000));
