@@ -1,9 +1,63 @@
+import { useMemo } from 'react';
 import { QueryKeys, request } from 'librechat-data-provider';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 
 /** The Console's gateway endpoint, as named in mindstone/librechat.yaml. */
 export const MINDSTONE_ENDPOINT = 'MindStone';
+
+/**
+ * How many characters of an agent's name the chat shows on a reply, in the
+ * header and in the conversation list (MindStone-Agent #417). A longer name
+ * is cut with an ellipsis and given whole in a tooltip. The names route
+ * already cuts at 80; this is the display cap on top of it.
+ */
+export const AGENT_NAME_DISPLAY_MAX = 40;
+
+/**
+ * Control, bidi and zero-width characters: the names route takes them out, and
+ * they are taken out again where a name is shown, so a name can't reorder or
+ * hide the text around it whatever answered the request.
+ */
+// eslint-disable-next-line no-control-regex -- stripping control characters is the point
+const HIDDEN_IN_NAME = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+
+/** An agent's name as shown: `text` within the display cap, `full` for the tooltip. */
+export type AgentDisplayName = { text: string; full: string; capped: boolean };
+
+/**
+ * A name made fit to show: hidden characters out, runs of white space made one
+ * space, and cut to {@link AGENT_NAME_DISPLAY_MAX} characters (counted as the
+ * user sees them, so an emoji is never split) with an ellipsis. It is text for
+ * React to render, never markup. A name with nothing left gives nothing.
+ */
+export function agentDisplayName(name: string | null | undefined): AgentDisplayName | undefined {
+  if (typeof name !== 'string') return undefined;
+  const full = name.replace(HIDDEN_IN_NAME, '').replace(/\s+/g, ' ').trim();
+  if (!full) return undefined;
+  const chars = Array.from(full);
+  if (chars.length <= AGENT_NAME_DISPLAY_MAX) return { text: full, full, capped: false };
+  const text = `${chars
+    .slice(0, AGENT_NAME_DISPLAY_MAX - 1)
+    .join('')
+    .trimEnd()}…`;
+  return { text, full, capped: true };
+}
+
+/**
+ * The name a MindStone agent's model (mindstone/<agentId>) shows as, from the
+ * names route. Nothing for another endpoint, or while the name isn't known:
+ * the caller then shows what it showed before (the sender, "MindStone"). The
+ * route already gives "MindStone" for an agent still on setup's placeholder.
+ */
+export function mindStoneAgentName(
+  endpoint: string | null | undefined,
+  model: string | null | undefined,
+  names: Record<string, string> | undefined,
+): AgentDisplayName | undefined {
+  if (endpoint !== MINDSTONE_ENDPOINT || !model) return undefined;
+  return agentDisplayName(names?.[model]);
+}
 
 /**
  * The models the menu lists for MindStone: its agents (mindstone/<agentId>).
@@ -200,7 +254,36 @@ export function refreshModelsWhenAgentsChange(
     });
 }
 
-function useMindStoneModelInfo(enabled: boolean) {
+/**
+ * The shown name of the agent behind a reply, a conversation or the selected
+ * model (MindStone-Agent #417), or nothing when it isn't a MindStone agent
+ * with a known name.
+ * It reads the names already fetched for the model menu and does not poll:
+ * a message list has a row per reply, and each polling on its own clock would
+ * be a request per row every ten seconds. {@link useMindStoneNamesRefresh}
+ * polls once for the page, so a rename reaches every row with the next read.
+ */
+export function useMindStoneAgentName(
+  endpoint: string | null | undefined,
+  model: string | null | undefined,
+): AgentDisplayName | undefined {
+  const isMindStone = endpoint === MINDSTONE_ENDPOINT && !!model;
+  const names = useMindStoneModelInfo(isMindStone, false)?.names;
+  return useMemo(() => mindStoneAgentName(endpoint, model, names), [endpoint, model, names]);
+}
+
+/**
+ * Keeps the names fresh for the whole page: one poll, every ten seconds, while
+ * signed in to a Console that has the MindStone endpoint. The model menu polls
+ * too, but only where it is shown; the conversation list and the replies are
+ * also shown where it isn't (a MindStone page, search, a read-only thread).
+ */
+export function useMindStoneNamesRefresh(enabled: boolean): void {
+  // It only polls: the page's root never re-renders for the names it fetched.
+  useMindStoneModelInfo(enabled, true, []);
+}
+
+function useMindStoneModelInfo(enabled: boolean, poll = true, notifyOnChangeProps?: []) {
   const queryClient = useQueryClient();
   const { data } = useQuery({
     queryKey: ['mindstoneModelNames'],
@@ -214,8 +297,9 @@ function useMindStoneModelInfo(enabled: boolean) {
     // With the server's ten seconds: a renamed agent shows within about twenty (#56),
     // in a page that stays open too. The interval waits while the tab is hidden.
     staleTime: 10_000,
-    refetchInterval: 10_000,
+    refetchInterval: poll ? 10_000 : false,
     retry: false,
+    notifyOnChangeProps,
   });
   return data;
 }

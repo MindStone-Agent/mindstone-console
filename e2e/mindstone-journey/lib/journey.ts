@@ -22,6 +22,43 @@ export const CHAT_MODEL = process.env.UAT_CHAT_MODEL ?? 'mindstone/default';
 /** The Console's endpoint label (mindstone/librechat.yaml). */
 export const ENDPOINT_LABEL = process.env.UAT_ENDPOINT_LABEL ?? 'MindStone';
 
+/** How many characters of an agent's name the Console shows on a reply (MindStone-Agent #417, AGENT_NAME_DISPLAY_MAX). */
+export const AGENT_NAME_DISPLAY_MAX = 40;
+
+/**
+ * What a reply's sender label shows for an agent name from /api/mindstone-model-names: the name
+ * whole when it fits the cap, else its first 39 characters and an ellipsis, with the whole name as
+ * the label's tooltip. White space reads as single spaces, as Playwright compares text.
+ */
+export function shownAgentName(name: string): { text: string; title: string | null } {
+  const full = name.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(full);
+  if (chars.length <= AGENT_NAME_DISPLAY_MAX) return { text: full, title: null };
+  return { text: `${chars.slice(0, AGENT_NAME_DISPLAY_MAX - 1).join('').trimEnd()}…`, title: full };
+}
+
+/**
+ * Asserts the assistant row with this message id is headed by the agent's own name (MindStone-Agent #417).
+ * The positive control comes first: the names route must know the agent, and the row must then
+ * show exactly what it gave (cut to the cap, whole in the tooltip). Returns the name.
+ */
+export async function expectReplyLabel(page: Page, messageId: string, model: string = CHAT_MODEL): Promise<string> {
+  const names = await consoleApi<{ names?: Record<string, string> }>(page, 'GET', '/api/mindstone-model-names');
+  expect(names.status, 'GET /api/mindstone-model-names').toBe(200);
+  const name = names.json.names?.[model];
+  expect(name, `the names route knows ${model} (the positive control for the reply label)`).toBeTruthy();
+  const shown = shownAgentName(name!);
+  const label = page.locator(`[id="${messageId}"]`).getByTestId('message-sender-label');
+  await expect(label, `the reply ${messageId} is headed by the agent's name from the names route`).toHaveText(shown.text, {
+    timeout: 30_000,
+  });
+  if (shown.title) {
+    const title = await label.evaluate((el) => el.closest('[title]')?.getAttribute('title') ?? null);
+    expect(title, "the cut name's tooltip is the whole name").toBe(shown.title);
+  }
+  return name!;
+}
+
 /** State that later steps need, kept on disk: a failed step restarts the worker. */
 export type JourneyState = {
   setupSteps?: string[];

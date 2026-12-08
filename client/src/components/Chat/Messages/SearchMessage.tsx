@@ -4,6 +4,7 @@ import type { TMessage } from 'librechat-data-provider';
 import type { TMessageProps, TMessageIcon } from '~/common';
 import AuthorHeader from '~/components/Chat/Messages/Content/Parts/AuthorHeader';
 import MinimalHoverButtons from '~/components/Chat/Messages/MinimalHoverButtons';
+import { useMindStoneAgentName } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { getHeaderModelName } from '~/components/Chat/Messages/ui/HeaderLabel';
 import { getHeaderPrefixForScreenReader, getMessageAriaLabel } from '~/utils';
 import SearchContent, { rendersMarkdownLite } from './Content/SearchContent';
@@ -83,28 +84,39 @@ function SearchMessage({ message }: Pick<TMessageProps, 'message'>) {
     [message?.endpoint, message?.model, message?.iconURL, message?.isCreatedByUser],
   );
 
+  /** A MindStone reply is headed by its agent's own name (MindStone-Agent #417), as in the chat. */
+  const agentName = useMindStoneAgentName(
+    message?.isCreatedByUser === true ? undefined : message?.endpoint,
+    message?.model,
+  );
+
   const messageLabel = useMemo(() => {
     if (message?.isCreatedByUser) {
       return UsernameDisplay
         ? (user?.name ?? '') || (user?.username ?? '')
         : localize('com_user_message');
     }
-    return message?.sender ?? '';
+    return agentName?.text ?? message?.sender ?? '';
   }, [
     message?.isCreatedByUser,
     message?.sender,
+    agentName,
     UsernameDisplay,
     user?.name,
     user?.username,
     localize,
   ]);
 
+  const labelTitle = agentName?.capped === true ? agentName.full : undefined;
+  /** An agent's name stands for the agent: its mindstone/<id> is no model name to reveal. */
+  const hoverLabel = agentName ? undefined : getHeaderModelName(message?.model);
+
   const authorHeader = useMemo(
     () =>
       message?.isCreatedByUser === true ? undefined : (
-        <AuthorHeader icon={<Icon iconData={iconData} />} label={messageLabel} />
+        <AuthorHeader icon={<Icon iconData={iconData} />} label={messageLabel} title={labelTitle} />
       ),
-    [message?.isCreatedByUser, iconData, messageLabel],
+    [message?.isCreatedByUser, iconData, messageLabel, labelTitle],
   );
 
   if (!message) {
@@ -118,7 +130,8 @@ function SearchMessage({ message }: Pick<TMessageProps, 'message'>) {
           id={message.messageId}
           icon={<Icon iconData={iconData} />}
           label={messageLabel}
-          hoverLabel={getHeaderModelName(message.model)}
+          labelTitle={labelTitle}
+          hoverLabel={hoverLabel}
           timestamp={message.createdAt ?? message.clientTimestamp}
           ariaLabel={getMessageAriaLabel(message, localize)}
           headerPrefix={getHeaderPrefixForScreenReader(message, localize)}

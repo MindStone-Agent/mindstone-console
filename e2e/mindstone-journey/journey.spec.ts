@@ -53,6 +53,7 @@ import {
   enterpriseStub,
   expectedStatusLinks,
   expectOnScreen,
+  expectReplyLabel,
   fillSecret,
   formationEvidence,
   gatewayDataDir,
@@ -730,6 +731,15 @@ test('J5 identity formation on the first chat', async ({}, testInfo) => {
   expect(first, 'the first reply asks what to call you (secondary check)').toMatch(FORMATION_QUESTION);
   await navigate(page, state.conversationUrl!);
   await expectOnScreen(page, first, 'the identity-formation reply', { role: 'assistant', messageId: state.firstReplyId });
+  // The reply is headed by the agent's own name, from the same names the model menu reads (MindStone-Agent #417).
+  expect(state.firstReplyId, 'J4 stored the first reply id').toBeTruthy();
+  const agentName = await expectReplyLabel(page, state.firstReplyId!);
+  note(
+    testInfo,
+    agentName === 'MindStone'
+      ? 'reply label: "MindStone" (the agent has no name of its own yet, so this run cannot tell the label from the endpoint name)'
+      : `reply label: the agent's own name "${agentName}"`,
+  );
   await shot(page, testInfo, 'formation-on-screen');
 });
 
