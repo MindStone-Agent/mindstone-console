@@ -6,8 +6,9 @@
  * The browser never writes a choice on its own: only what the person changes is saved, and only to
  * the account they are signed in to, so one account's choice can't reach another's.
  * - On sign-in, what they changed while signed out in this tab since its last page load (on the
- *   sign-in page) is saved. Everything else comes from the account, as the sign-in or token refresh
- *   returned it (user.personalization), so no extra request holds up the page. Where the account has
+ *   sign-in page) is saved. Everything else comes from the account's user object
+ *   (user.personalization): the sign-in response's, or after a page load, the one LibreChat's
+ *   GET /api/user returns. No request of this sync's own holds up the page. Where the account has
  *   nothing saved, the look on screen stays and nothing is written.
  * - While signed in, each change saves just the choice that changed.
  * A choice made before a full page load (a reload, a sign-in redirect, or the register page's link to
