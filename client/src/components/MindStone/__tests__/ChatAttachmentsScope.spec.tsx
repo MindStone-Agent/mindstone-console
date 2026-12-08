@@ -1,0 +1,75 @@
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { fireEvent, render, screen } from '@testing-library/react';
+import ChatAttachmentsScope from '../ChatAttachmentsScope';
+import english from '~/locales/en/translation.json';
+
+/** The English strings themselves, so the words a reader sees are what is checked. */
+const mockLocalize = (key: string) => (english as Record<string, string>)[key] ?? key;
+let mockRole: string | undefined = 'ADMIN';
+jest.mock('~/hooks', () => ({
+  useLocalize: () => mockLocalize,
+  useAuthContext: () => ({ user: mockRole ? { role: mockRole } : undefined }),
+}));
+
+const SCOPE =
+  'Files you attached to chat messages. Each one is used only in the chat it was attached to.';
+const REUSE = 'Click a file to attach it to this chat too.';
+const ADMIN_KB =
+  'To give the agent a document it can use in all your chats, add it to the knowledge base.';
+const USER_KB = 'To use a file in another chat, attach it there too.';
+
+const show = (props: Parameters<typeof ChatAttachmentsScope>[0] = {}) =>
+  render(
+    <MemoryRouter initialEntries={['/c/new']}>
+      <Routes>
+        <Route path="/c/new" element={<ChatAttachmentsScope {...props} />} />
+        <Route path="/mindstone/documents" element={<main data-testid="kb-page" />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+describe('ChatAttachmentsScope (console #153)', () => {
+  afterEach(() => {
+    mockRole = 'ADMIN';
+  });
+
+  it('says what chat attachments are, and an Admin gets a link to the knowledge base', () => {
+    show();
+    const scope = screen.getByTestId('ms-chat-attachments-scope');
+    expect(scope).toHaveTextContent(SCOPE);
+    expect(scope).not.toHaveTextContent(REUSE);
+    expect(screen.getByTestId('ms-chat-attachments-kb')).toHaveTextContent(ADMIN_KB);
+    expect(screen.getByRole('link', { name: 'Open the knowledge base' })).toHaveAttribute(
+      'href',
+      '/mindstone/documents',
+    );
+  });
+
+  it("a User, whose chats don't use the knowledge base, is told how to reuse a file instead, with no link", () => {
+    mockRole = 'USER';
+    show();
+    expect(screen.getByTestId('ms-chat-attachments-kb')).toHaveTextContent(USER_KB);
+    expect(screen.getByTestId('ms-chat-attachments-scope')).not.toHaveTextContent('knowledge base');
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('with no signed-in user yet, it says the User line, never the Admin link', () => {
+    mockRole = undefined;
+    show();
+    expect(screen.getByTestId('ms-chat-attachments-kb')).toHaveTextContent(USER_KB);
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('the side panel adds that clicking a file attaches it to this chat', () => {
+    show({ clickToAttach: true });
+    expect(screen.getByTestId('ms-chat-attachments-scope')).toHaveTextContent(`${SCOPE} ${REUSE}`);
+  });
+
+  it('following the link calls onNavigate (so a dialog closes) and opens the knowledge base', () => {
+    const onNavigate = jest.fn();
+    show({ onNavigate });
+    fireEvent.click(screen.getByRole('link', { name: 'Open the knowledge base' }));
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('kb-page')).toBeInTheDocument();
+  });
+});

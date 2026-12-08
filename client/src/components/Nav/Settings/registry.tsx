@@ -638,7 +638,7 @@ export const registry: SettingEntry[] = [
     id: 'manageFiles',
     tab: DATA,
     section: 'data',
-    labelKey: 'com_ui_settings_label_manage_files',
+    labelKey: 'com_mindstone_chat_attachments',
     keywords: ['file', 'files', 'upload', 'uploads', 'storage', 'attachments'],
     Component: ManageFiles,
   },

@@ -12,6 +12,15 @@ const mockLocalize = (key: string, values?: Record<string, string>) =>
   );
 jest.mock('~/hooks', () => ({
   useLocalize: () => mockLocalize,
+  useAuthContext: () => ({ user: { role: 'ADMIN' } }),
+}));
+/** The Chat attachments dialog's own list (#153): its table is upstream's, so only the empty list is fed. */
+jest.mock('~/components/Chat/Input/Files/Table', () => ({
+  columns: [],
+  DataTable: () => <div data-testid="attachments-table" />,
+}));
+jest.mock('~/data-provider', () => ({
+  useGetFiles: () => ({ data: [] }),
 }));
 
 const mockGet = jest.fn();
@@ -77,7 +86,7 @@ async function mount(first: Answer) {
   return view;
 }
 
-describe('the Documents page (#279)', () => {
+describe('the Knowledge base page (#279, renamed in #153)', () => {
   afterEach(() => {
     jest.useRealTimers();
     mockGet.mockReset();
@@ -85,31 +94,48 @@ describe('the Documents page (#279)', () => {
     mockDelete.mockReset();
   });
 
-  it('says what the documents are for, in whose conversations, and where a persona keeps its own', async () => {
+  it('is the knowledge base: what goes here, how the agent uses it, how chat attachments differ, and personas (#153)', async () => {
     await mount(notMadeYet());
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Documents$/);
-    const intro = screen.getByTestId('ms-docs-intro');
-    expect(intro).toHaveTextContent(
-      'Add files here and the agent can use what they say in its answers.',
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Knowledge base$/);
+    expect(screen.getByRole('region', { name: 'About the knowledge base' })).toBeInTheDocument();
+    expect(screen.getByTestId('ms-docs-intro')).toHaveTextContent(
+      'What goes here: reference material the agent should know, such as policies, runbooks, product docs and past reports.',
     );
-    expect(intro).toHaveTextContent(
+    const how = screen.getByTestId('ms-docs-scope');
+    expect(how).toHaveTextContent(
+      'How the agent uses it: each file is indexed, and the agent finds the passages it needs in any conversation it answers as you, including apps you run through it.',
+    );
+    expect(how).toHaveTextContent(
       'It is told which file each passage came from, so it can name the file.',
     );
-    expect(intro).not.toHaveTextContent('it gives the file');
-    expect(intro).toHaveTextContent(
-      'The agent can use these documents in any conversation it answers as you, including apps you run through it.',
+    expect(how).not.toHaveTextContent('it gives the file');
+    expect(screen.getByTestId('ms-docs-not-attachments')).toHaveTextContent(
+      "Not chat attachments: a file you attach in a chat is used in that chat only. It isn't indexed, so the agent can't use it in other chats.",
     );
-    expect(screen.getByTestId('ms-docs-persona-note')).toHaveTextContent(
-      'A persona can have documents of its own.',
+    const personas = screen.getByTestId('ms-docs-persona-note');
+    expect(personas).toHaveTextContent(
+      'Personas: a persona can also have its own private knowledge base, added on the Personas page.',
     );
-    expect(screen.getByTestId('ms-docs-persona-note')).toHaveTextContent(
-      'A persona that lists knowledge bases uses these documents only if it lists Documents.',
+    expect(personas).toHaveTextContent(
+      'A persona that lists shared knowledge bases uses this one only if it lists it.',
     );
+    expect(personas).not.toHaveTextContent('Documents');
     expect(screen.getByRole('link', { name: 'Go to Personas' })).toHaveAttribute(
       'href',
       '/mindstone/personas',
     );
     expect(mockGet).toHaveBeenCalledWith(URL);
+  });
+
+  it('"See your chat attachments" opens the Chat attachments dialog, which says their scope (#153)', async () => {
+    await mount(notMadeYet());
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'See your chat attachments' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Chat attachments');
+    expect(dialog).toHaveTextContent(
+      'Files you attached to chat messages. Each one is used only in the chat it was attached to.',
+    );
   });
 
   it('before the first upload: the zone and the empty line, nothing called ready, and no asking again', async () => {
