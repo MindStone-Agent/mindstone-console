@@ -71,6 +71,19 @@ async function guardAccountChange({ actorId, target, change, nextRole }) {
   return null;
 }
 
+/**
+ * Runs `fn` alone among the changes that can take away an Admin (disable, delete, a role change). The
+ * last-Admin check reads, then the change writes, so two of them at once could each see the other
+ * Admin and leave none; one at a time, each sees the other's result. One lock per Console process,
+ * which is how the Console runs.
+ */
+let adminChangeQueue = Promise.resolve();
+function withAdminChangeLock(fn) {
+  const run = adminChangeQueue.then(fn, fn);
+  adminChangeQueue = run.catch(() => undefined);
+  return run;
+}
+
 /** Ends every session and refresh token the account has. */
 async function revokeSessions(userId) {
   await db.deleteAllUserSessions({ userId: String(userId) });
@@ -83,7 +96,8 @@ function toListItem(user) {
     name: user.name ?? '',
     email: user.email ?? '',
     username: user.username ?? '',
-    role: user.role === SystemRoles.ADMIN ? SystemRoles.ADMIN : SystemRoles.USER,
+    /** The real role: an account can hold a custom role an Admin made under Roles. */
+    role: user.role || SystemRoles.USER,
     status: user.disabledAt ? 'disabled' : 'active',
     mustChangePassword: Boolean(user.mustChangePassword),
     createdAt: user.createdAt ? new Date(user.createdAt).toISOString() : null,
@@ -134,6 +148,7 @@ module.exports = {
   normalizeEmail,
   guardAccountChange,
   countOtherEnabledAdmins,
+  withAdminChangeLock,
   revokeSessions,
   toListItem,
   auditAccountChange,

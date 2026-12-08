@@ -16,6 +16,7 @@
  */
 const bcrypt = require('bcryptjs');
 const express = require('express');
+const { SystemRoles } = require('librechat-data-provider');
 const { logger, SystemCapabilities, isValidObjectIdString } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
@@ -30,6 +31,16 @@ const requireRead = requireCapability(SystemCapabilities.READ_USERS);
 const requireManage = requireCapability(SystemCapabilities.MANAGE_USERS);
 
 router.use(requireJwtAuth, requireCapability(SystemCapabilities.ACCESS_ADMIN));
+/**
+ * Admins only, by role as well as capability. Making an account an Admin, or resetting an Admin's
+ * password, is an Admin's power; a role an Admin granted the Users capabilities to must not reach it.
+ */
+router.use((req, res, next) => {
+  if (req.user?.role !== SystemRoles.ADMIN) {
+    return res.status(403).json({ error: 'The Users page is for Admins.' });
+  }
+  next();
+});
 router.use((req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
   next();
@@ -135,9 +146,14 @@ router.get('/', requireRead, async (req, res) => {
 
 router.get('/audit', requireRead, async (req, res) => {
   try {
+    // The audit log pages by sequence number: older entries have a lower one.
+    const cursor = /^\d+$/.test(String(req.query.cursor ?? ''))
+      ? Number(req.query.cursor)
+      : undefined;
     const page = await db.listAuditLogPage(req.user?.tenantId, {
       category: ['user'],
       limit: Math.min(Math.max(parseInt(req.query.limit, 10) || 50, 1), 200),
+      ...(cursor !== undefined ? { cursor } : {}),
     });
     const entries = page.entries.map((entry) => ({
       id: entry.id,
@@ -147,7 +163,7 @@ router.get('/audit', requireRead, async (req, res) => {
       target: entry.target?.name ?? '',
       metadata: entry.metadata ?? {},
     }));
-    return res.json({ entries });
+    return res.json({ entries, nextCursor: page.nextCursor ?? null });
   } catch (error) {
     logger.error('[mindstone-users] audit list failed', error?.message);
     return res.status(500).json({ error: 'Could not read the account changes.' });
@@ -172,27 +188,42 @@ router.post('/', requireManage, async (req, res) => {
       return res.status(409).json({ error: conflict });
     }
     const password = typed ? body.password : users.temporaryPassword();
-    const actor = users.actorFromRequest(req);
-    // The audit entry is written first: an account no audit records is never made.
-    await users.auditAccountChange({
-      action: 'user.created',
-      actor,
-      target: { email: data.email },
-      metadata: { role: data.role, password: typed ? 'typed' : 'temporary' },
-      failClosed: true,
-    });
-    const created = await db.createUser(
-      {
-        ...data,
-        provider: 'local',
-        emailVerified: true,
-        password: await bcrypt.hash(password, 10),
-        mustChangePassword: !typed,
-      },
-      undefined,
-      true,
-      true,
-    );
+    const appConfig = await getAppConfig({ role: req.user.role, userId: actorId(req) });
+    let created;
+    try {
+      created = await db.createUser(
+        {
+          ...data,
+          provider: 'local',
+          emailVerified: true,
+          password: await bcrypt.hash(password, 10),
+          mustChangePassword: !typed,
+        },
+        appConfig?.balance,
+        true,
+        true,
+      );
+    } catch (error) {
+      if (error?.code === 11000) {
+        return res
+          .status(409)
+          .json({ error: 'Another account already uses that email or username.' });
+      }
+      throw error;
+    }
+    try {
+      await users.auditAccountChange({
+        action: 'user.created',
+        actor: users.actorFromRequest(req),
+        target: created,
+        metadata: { role: data.role, password: typed ? 'typed' : 'temporary' },
+        failClosed: true,
+      });
+    } catch (error) {
+      // An account the audit log can't record is not kept.
+      await db.deleteUserById(created._id.toString()).catch(() => undefined);
+      throw error;
+    }
     return res.status(201).json({
       user: users.toListItem(created),
       ...(typed ? {} : { temporaryPassword: password }),
@@ -203,53 +234,63 @@ router.post('/', requireManage, async (req, res) => {
   }
 });
 
-router.patch('/:id', requireManage, async (req, res) => {
-  const { data, error } = readAccountFields(req.body ?? {}, { partial: true });
-  if (error) {
-    return res.status(400).json({ error });
-  }
-  if (Object.keys(data).length === 0) {
-    return res.status(400).json({ error: 'Nothing to change.' });
-  }
-  try {
-    const target = await loadTarget(req, res);
-    if (!target) return;
-    if (data.role !== undefined && data.role !== target.role) {
-      const refused = await users.guardAccountChange({
-        actorId: actorId(req),
-        target,
-        change: 'role',
-        nextRole: data.role,
-      });
-      if (refused) {
-        return res.status(refused.status).json({ error: refused.error });
+router.patch('/:id', requireManage, (req, res) =>
+  users.withAdminChangeLock(async () => {
+    try {
+      const target = await loadTarget(req, res);
+      if (!target) return;
+      const body = { ...(req.body ?? {}) };
+      // The current role sent back unchanged is no change (it may be a custom role this page can't set).
+      if (body.role !== undefined && body.role === target.role) {
+        delete body.role;
       }
+      const { data, error } = readAccountFields(body, { partial: true });
+      if (error) {
+        return res.status(400).json({ error });
+      }
+      if (Object.keys(data).length === 0) {
+        return res.json({ user: users.toListItem(target) });
+      }
+      if (data.role !== undefined) {
+        const refused = await users.guardAccountChange({
+          actorId: actorId(req),
+          target,
+          change: 'role',
+          nextRole: data.role,
+        });
+        if (refused) {
+          return res.status(refused.status).json({ error: refused.error });
+        }
+      }
+      const conflict = await findConflict(
+        { email: data.email, username: data.username },
+        target._id,
+      );
+      if (conflict) {
+        return res.status(409).json({ error: conflict });
+      }
+      const changed = Object.keys(data).filter((key) => data[key] !== target[key]);
+      if (changed.length === 0) {
+        return res.json({ user: users.toListItem(target) });
+      }
+      await users.auditAccountChange({
+        action: 'user.updated',
+        actor: users.actorFromRequest(req),
+        target,
+        metadata: {
+          fields: changed.join(','),
+          ...(changed.includes('role') ? { roleFrom: target.role, roleTo: data.role } : {}),
+        },
+        failClosed: true,
+      });
+      const updated = await db.updateUser(target._id.toString(), data);
+      return res.json({ user: users.toListItem(updated ?? { ...target, ...data }) });
+    } catch (error) {
+      logger.error('[mindstone-users] edit failed', error?.message);
+      return res.status(500).json({ error: 'Could not save the user.' });
     }
-    const conflict = await findConflict({ email: data.email, username: data.username }, target._id);
-    if (conflict) {
-      return res.status(409).json({ error: conflict });
-    }
-    const changed = Object.keys(data).filter((key) => data[key] !== target[key]);
-    if (changed.length === 0) {
-      return res.json({ user: users.toListItem(target) });
-    }
-    await users.auditAccountChange({
-      action: 'user.updated',
-      actor: users.actorFromRequest(req),
-      target,
-      metadata: {
-        fields: changed.join(','),
-        ...(changed.includes('role') ? { roleFrom: target.role, roleTo: data.role } : {}),
-      },
-      failClosed: true,
-    });
-    const updated = await db.updateUser(target._id.toString(), data);
-    return res.json({ user: users.toListItem(updated ?? { ...target, ...data }) });
-  } catch (error) {
-    logger.error('[mindstone-users] edit failed', error?.message);
-    return res.status(500).json({ error: 'Could not save the user.' });
-  }
-});
+  }),
+);
 
 router.post('/:id/reset-password', requireManage, async (req, res) => {
   try {
@@ -274,35 +315,37 @@ router.post('/:id/reset-password', requireManage, async (req, res) => {
   }
 });
 
-router.post('/:id/disable', requireManage, async (req, res) => {
-  try {
-    const target = await loadTarget(req, res);
-    if (!target) return;
-    if (target.disabledAt) {
-      return res.json({ user: users.toListItem(target) });
+router.post('/:id/disable', requireManage, (req, res) =>
+  users.withAdminChangeLock(async () => {
+    try {
+      const target = await loadTarget(req, res);
+      if (!target) return;
+      if (target.disabledAt) {
+        return res.json({ user: users.toListItem(target) });
+      }
+      const refused = await users.guardAccountChange({
+        actorId: actorId(req),
+        target,
+        change: 'disable',
+      });
+      if (refused) {
+        return res.status(refused.status).json({ error: refused.error });
+      }
+      await users.auditAccountChange({
+        action: 'user.disabled',
+        actor: users.actorFromRequest(req),
+        target,
+        failClosed: true,
+      });
+      const updated = await db.updateUser(target._id.toString(), { disabledAt: new Date() });
+      await users.revokeSessions(target._id);
+      return res.json({ user: users.toListItem(updated) });
+    } catch (error) {
+      logger.error('[mindstone-users] disable failed', error?.message);
+      return res.status(500).json({ error: 'Could not disable the user.' });
     }
-    const refused = await users.guardAccountChange({
-      actorId: actorId(req),
-      target,
-      change: 'disable',
-    });
-    if (refused) {
-      return res.status(refused.status).json({ error: refused.error });
-    }
-    await users.auditAccountChange({
-      action: 'user.disabled',
-      actor: users.actorFromRequest(req),
-      target,
-      failClosed: true,
-    });
-    const updated = await db.updateUser(target._id.toString(), { disabledAt: new Date() });
-    await users.revokeSessions(target._id);
-    return res.json({ user: users.toListItem(updated) });
-  } catch (error) {
-    logger.error('[mindstone-users] disable failed', error?.message);
-    return res.status(500).json({ error: 'Could not disable the user.' });
-  }
-});
+  }),
+);
 
 router.post('/:id/enable', requireManage, async (req, res) => {
   try {
@@ -325,38 +368,60 @@ router.post('/:id/enable', requireManage, async (req, res) => {
   }
 });
 
-router.delete('/:id', requireManage, async (req, res) => {
-  try {
-    const target = await loadTarget(req, res);
-    if (!target) return;
-    if (users.normalizeEmail(req.body?.confirm) !== users.normalizeEmail(target.email)) {
-      return res.status(400).json({ error: "Type the account's email to confirm." });
+router.delete('/:id', requireManage, (req, res) =>
+  users.withAdminChangeLock(async () => {
+    let target;
+    try {
+      target = await loadTarget(req, res);
+      if (!target) return;
+      if (users.normalizeEmail(req.body?.confirm) !== users.normalizeEmail(target.email)) {
+        return res.status(400).json({ error: "Type the account's email to confirm." });
+      }
+      const refused = await users.guardAccountChange({
+        actorId: actorId(req),
+        target,
+        change: 'delete',
+      });
+      if (refused) {
+        return res.status(refused.status).json({ error: refused.error });
+      }
+      const id = target._id.toString();
+      const config = await getAppConfig({
+        role: target.role,
+        userId: id,
+        tenantId: target.tenantId,
+      });
+      await deleteUserAccount({
+        user: { ...target, _id: target._id, id, email: target.email, role: target.role },
+        body: {},
+        config,
+      });
+      await users.auditAccountChange({
+        action: 'user.deleted',
+        actor: users.actorFromRequest(req),
+        target,
+      });
+      return res.json({ deleted: true });
+    } catch (error) {
+      logger.error('[mindstone-users] delete failed', error?.message);
+      // The account can be gone even though a later cleanup step failed: record the delete anyway.
+      const gone =
+        target && !(await db.getUserById(target._id.toString(), '_id').catch(() => true));
+      if (gone) {
+        await users.auditAccountChange({
+          action: 'user.deleted',
+          actor: users.actorFromRequest(req),
+          target,
+          metadata: { cleanup: 'incomplete' },
+        });
+        return res.status(500).json({
+          error:
+            'The account was deleted, but part of the cleanup failed. The server log has the details.',
+        });
+      }
+      return res.status(500).json({ error: 'Could not delete the user.' });
     }
-    const refused = await users.guardAccountChange({
-      actorId: actorId(req),
-      target,
-      change: 'delete',
-    });
-    if (refused) {
-      return res.status(refused.status).json({ error: refused.error });
-    }
-    const id = target._id.toString();
-    const config = await getAppConfig({ role: target.role, userId: id, tenantId: target.tenantId });
-    await deleteUserAccount({
-      user: { ...target, _id: target._id, id, email: target.email, role: target.role },
-      body: {},
-      config,
-    });
-    await users.auditAccountChange({
-      action: 'user.deleted',
-      actor: users.actorFromRequest(req),
-      target,
-    });
-    return res.json({ deleted: true });
-  } catch (error) {
-    logger.error('[mindstone-users] delete failed', error?.message);
-    return res.status(500).json({ error: 'Could not delete the user.' });
-  }
-});
+  }),
+);
 
 module.exports = router;

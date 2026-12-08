@@ -3364,6 +3364,7 @@
   "com_mindstone_users_delete_go": "Delete account",
   "com_mindstone_users_more": "Show more",
   "com_mindstone_users_audit_title": "Account changes",
+  "com_mindstone_users_audit_older": "Show older changes",
   "com_mindstone_users_audit_none": "No account changes yet.",
   "com_mindstone_users_audit_created": "{{0}} created {{1}}",
   "com_mindstone_users_audit_updated": "{{0}} edited {{1}}",

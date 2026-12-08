@@ -13,7 +13,8 @@ import { useAuthContext, useLocalize } from '~/hooks';
 const BASE = '/api/mindstone-users';
 const PAGE = 50;
 
-type Role = 'ADMIN' | 'USER';
+/** ADMIN or USER, or a custom role an Admin made under Roles (shown, kept, but not set here). */
+type Role = string;
 
 export type UserItem = {
   id: string;
@@ -137,10 +138,13 @@ function AccountFields({
           value={value.role}
           disabled={disabledRole != null}
           title={disabledRole}
-          onChange={(e) => onChange({ ...value, role: e.target.value as Role })}
+          onChange={(e) => onChange({ ...value, role: e.target.value })}
         >
           <option value="USER">{localize('com_mindstone_users_role_user')}</option>
           <option value="ADMIN">{localize('com_mindstone_users_role_admin')}</option>
+          {value.role !== 'USER' && value.role !== 'ADMIN' && (
+            <option value={value.role}>{value.role}</option>
+          )}
         </select>
         {disabledRole && <span className="text-xs text-text-secondary">{disabledRole}</span>}
       </label>
@@ -156,6 +160,7 @@ export default function MindStoneUsersView() {
   const [total, setTotal] = useState(0);
   const [query, setQuery] = useState('');
   const [audit, setAudit] = useState<AuditItem[]>([]);
+  const [auditCursor, setAuditCursor] = useState<number | null>(null);
   const [mode, setMode] = useState<Mode>({ kind: 'none' });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -175,12 +180,15 @@ export default function MindStoneUsersView() {
           request.get<{ users: UserItem[]; total: number; enabledAdmins: number }>(
             `${BASE}?${params}`,
           ),
-          request.get<{ entries: AuditItem[] }>(`${BASE}/audit?limit=20`),
+          request.get<{ entries: AuditItem[]; nextCursor: number | null }>(
+            `${BASE}/audit?limit=20`,
+          ),
         ]);
         setItems(list.users);
         setTotal(list.total);
         setAdminCount(list.enabledAdmins);
         setAudit(changes.entries);
+        setAuditCursor(changes.nextCursor ?? null);
       } catch (error) {
         setMessage({
           ok: false,
@@ -198,6 +206,22 @@ export default function MindStoneUsersView() {
 
   /** From the server, so a search that hides the other Admins doesn't change the answer. */
   const [adminCount, setAdminCount] = useState(0);
+
+  const loadOlder = async () => {
+    if (auditCursor == null) return;
+    try {
+      const older = await request.get<{ entries: AuditItem[]; nextCursor: number | null }>(
+        `${BASE}/audit?limit=20&cursor=${auditCursor}`,
+      );
+      setAudit((current) => [...current, ...older.entries]);
+      setAuditCursor(older.nextCursor ?? null);
+    } catch (error) {
+      setMessage({
+        ok: false,
+        text: errorText(error) ?? localize('com_mindstone_users_load_failed'),
+      });
+    }
+  };
 
   const close = () => {
     setMode({ kind: 'none' });
@@ -252,9 +276,17 @@ export default function MindStoneUsersView() {
       },
     );
 
+  /** Only what was edited, so a role this page can't set (a custom one) is never sent back. */
+  const changedFields = (u: UserItem) =>
+    Object.fromEntries(
+      (Object.keys(form) as (keyof Fields)[])
+        .filter((key) => form[key] !== u[key])
+        .map((key) => [key, form[key]]),
+    );
+
   const save = (u: UserItem) =>
     run(
-      () => request.patch(`${BASE}/${u.id}`, form) as Promise<{ user: UserItem }>,
+      () => request.patch(`${BASE}/${u.id}`, changedFields(u)) as Promise<{ user: UserItem }>,
       (result) => localize('com_mindstone_users_saved', { 0: result.user.email }),
     );
 
@@ -290,6 +322,12 @@ export default function MindStoneUsersView() {
 
   const isOnlyAdmin = (u: UserItem) =>
     u.role === 'ADMIN' && u.status === 'active' && adminCount <= 1;
+
+  const roleLabel = (role: string) => {
+    if (role === 'ADMIN') return localize('com_mindstone_users_role_admin');
+    if (role === 'USER') return localize('com_mindstone_users_role_user');
+    return role;
+  };
 
   /** Why the role can't be changed here, or undefined when it can. */
   const roleLock = (u: UserItem, self: boolean) => {
@@ -418,11 +456,7 @@ export default function MindStoneUsersView() {
                         {u.email} · {u.username}
                       </p>
                       <p className="text-xs text-text-secondary">
-                        {localize(
-                          u.role === 'ADMIN'
-                            ? 'com_mindstone_users_role_admin'
-                            : 'com_mindstone_users_role_user',
-                        )}
+                        {roleLabel(u.role)}
                         {' · '}
                         <span className={u.status === 'disabled' ? 'text-status-error' : undefined}>
                           {localize(
@@ -648,6 +682,11 @@ export default function MindStoneUsersView() {
                 </li>
               ))}
             </ul>
+          )}
+          {auditCursor != null && (
+            <button type="button" className={`${secondary} mt-3`} onClick={() => void loadOlder()}>
+              {localize('com_mindstone_users_audit_older')}
+            </button>
           )}
         </section>
       </div>

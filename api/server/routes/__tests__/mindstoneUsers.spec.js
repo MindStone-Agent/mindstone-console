@@ -248,11 +248,9 @@ describe('Users routes (console #160)', () => {
     expect(await auditDocs()).toHaveLength(0);
   });
 
-  describe('the last enabled Admin', () => {
-    /** A User granted the Users capabilities can reach the guard with only one Admin left. */
+  describe('a role granted the Users capabilities (not the Admin role)', () => {
     let managerId;
     beforeEach(async () => {
-      await mongoose.models.User.deleteOne({ _id: otherAdminId });
       managerId = await makeUser({ email: 'manager@example.com' });
       for (const capability of ['access:admin', 'read:users', 'manage:users']) {
         await db.grantCapability({
@@ -263,45 +261,136 @@ describe('Users routes (console #160)', () => {
       }
     });
 
-    it('cannot be disabled, deleted or made a User', async () => {
-      const disable = await request(app)
-        .post(`/api/mindstone-users/${adminId}/disable`)
-        .set(as(managerId));
-      expect(disable.status).toBe(409);
-      const del = await request(app)
-        .delete(`/api/mindstone-users/${adminId}`)
-        .set(as(managerId))
-        .send({ confirm: 'admin@example.com' });
-      expect(del.status).toBe(409);
-      const demote = await request(app)
-        .patch(`/api/mindstone-users/${adminId}`)
-        .set(as(managerId))
-        .send({ role: 'USER' });
-      expect(demote.status).toBe(409);
-      const admin = await db.getUserById(adminId);
-      expect([admin.role, admin.disabledAt ?? null]).toEqual(['ADMIN', null]);
+    it('is refused every route, so it cannot make itself or anyone an Admin, or take over an Admin', async () => {
+      const calls = [
+        request(app).get('/api/mindstone-users'),
+        request(app).patch(`/api/mindstone-users/${managerId}`).send({ role: 'ADMIN' }),
+        request(app)
+          .post('/api/mindstone-users')
+          .send({ name: 'Boss', email: 'boss@example.com', username: 'boss', role: 'ADMIN' }),
+        request(app).post(`/api/mindstone-users/${adminId}/reset-password`),
+        request(app).post(`/api/mindstone-users/${adminId}/disable`),
+      ];
+      for (const call of calls) {
+        const res = await call.set(as(managerId));
+        expect([res.req.method, res.req.path, res.status, res.body.temporaryPassword]).toEqual([
+          res.req.method,
+          res.req.path,
+          403,
+          undefined,
+        ]);
+      }
+      expect((await db.getUserById(managerId)).role).toBe('USER');
+      expect(await mongoose.models.User.findOne({ email: 'boss@example.com' })).toBeNull();
+      expect(await auditDocs()).toHaveLength(0);
+    });
+  });
+
+  describe('the last enabled Admin', () => {
+    it('two Admins disabling each other at once leave one enabled Admin, never none', async () => {
+      const [a, b] = await Promise.all([
+        request(app).post(`/api/mindstone-users/${otherAdminId}/disable`).set(as(adminId)),
+        request(app).post(`/api/mindstone-users/${adminId}/disable`).set(as(otherAdminId)),
+      ]);
+      expect([a.status, b.status].sort()).toEqual([200, 409]);
+      expect(await db.countUsers({ role: SystemRoles.ADMIN, disabledAt: null })).toBe(1);
     });
 
-    it('a User granted the Users capabilities still cannot disable or delete their own account', async () => {
-      const disable = await request(app)
-        .post(`/api/mindstone-users/${managerId}/disable`)
-        .set(as(managerId));
-      expect(disable.status).toBe(403);
-      const del = await request(app)
-        .delete(`/api/mindstone-users/${managerId}`)
-        .set(as(managerId))
-        .send({ confirm: 'manager@example.com' });
-      expect(del.status).toBe(403);
-      expect((await db.getUserById(managerId)).disabledAt ?? null).toBeNull();
+    it('a disable and a demote at once leave one enabled Admin', async () => {
+      const [a, b] = await Promise.all([
+        request(app).post(`/api/mindstone-users/${otherAdminId}/disable`).set(as(adminId)),
+        request(app)
+          .patch(`/api/mindstone-users/${adminId}`)
+          .set(as(otherAdminId))
+          .send({ role: 'USER' }),
+      ]);
+      expect([a.status, b.status].sort()).toEqual([200, 409]);
+      expect(await db.countUsers({ role: SystemRoles.ADMIN, disabledAt: null })).toBe(1);
     });
 
-    it('a disabled second Admin does not count as another Admin', async () => {
+    it('the guard refuses taking away the only enabled Admin (a disabled Admin does not count)', async () => {
+      const users = require('~/server/services/MindStone/users');
+      await mongoose.models.User.deleteOne({ _id: otherAdminId });
       await makeUser({ email: 'off@example.com', role: SystemRoles.ADMIN, disabledAt: new Date() });
-      const res = await request(app)
-        .post(`/api/mindstone-users/${adminId}/disable`)
-        .set(as(managerId));
-      expect(res.status).toBe(409);
+      const target = await db.getUserById(adminId);
+      for (const [change, nextRole] of [['disable'], ['delete'], ['role', 'USER']]) {
+        const refused = await users.guardAccountChange({
+          actorId: userId,
+          target,
+          change,
+          nextRole,
+        });
+        expect([change, refused?.status]).toEqual([change, 409]);
+      }
+      expect(
+        await users.guardAccountChange({
+          actorId: userId,
+          target,
+          change: 'role',
+          nextRole: 'ADMIN',
+        }),
+      ).toBeNull();
     });
+  });
+
+  describe('custom roles (made under Roles)', () => {
+    let helpId;
+    beforeEach(async () => {
+      helpId = await makeUser({ email: 'help@example.com', role: 'HELPDESK' });
+    });
+
+    it('are listed as they are, and an edit that leaves the role alone keeps it', async () => {
+      const list = await request(app).get('/api/mindstone-users?q=help').set(as(adminId));
+      expect(list.body.users[0].role).toBe('HELPDESK');
+      await request(app)
+        .patch(`/api/mindstone-users/${helpId}`)
+        .set(as(adminId))
+        .send({ name: 'Renamed' })
+        .expect(200);
+      await request(app)
+        .patch(`/api/mindstone-users/${helpId}`)
+        .set(as(adminId))
+        .send({ name: 'Renamed again', role: 'HELPDESK' })
+        .expect(200);
+      const after = await db.getUserById(helpId);
+      expect([after.name, after.role]).toEqual(['Renamed again', 'HELPDESK']);
+      const entries = await auditDocs();
+      expect(entries.map((e) => e.metadata.fields)).toEqual(['name', 'name']);
+    });
+
+    it('this page sets only Admin or User', async () => {
+      const res = await request(app)
+        .patch(`/api/mindstone-users/${helpId}`)
+        .set(as(adminId))
+        .send({ role: 'OTHERROLE' });
+      expect(res.status).toBe(400);
+      expect((await db.getUserById(helpId)).role).toBe('HELPDESK');
+    });
+  });
+
+  it('creating the same account several times at once makes one, answers the rest 409, and audits one with its id', async () => {
+    const body = { name: 'Dup', email: 'dup@example.com', username: 'dup', role: 'USER' };
+    const results = await Promise.all(
+      [1, 2, 3].map(() => request(app).post('/api/mindstone-users').set(as(adminId)).send(body)),
+    );
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    expect(await mongoose.models.User.countDocuments({ email: 'dup@example.com' })).toBe(1);
+    const created = await mongoose.models.User.findOne({ email: 'dup@example.com' }).lean();
+    const entries = (await auditDocs()).filter((e) => e.action === 'user.created');
+    expect(entries.map((e) => e.target.id)).toEqual([created._id.toString()]);
+  });
+
+  it('gives a new account the starting balance, as registration does', async () => {
+    const { getAppConfig } = require('~/server/services/Config');
+    getAppConfig.mockResolvedValueOnce({ balance: { enabled: true, startBalance: 1234 } });
+    await request(app)
+      .post('/api/mindstone-users')
+      .set(as(adminId))
+      .send({ name: 'Bal', email: 'bal@example.com', username: 'bal', role: 'USER' })
+      .expect(201);
+    const created = await mongoose.models.User.findOne({ email: 'bal@example.com' }).lean();
+    const balance = await mongoose.models.Balance.findOne({ user: created._id }).lean();
+    expect(balance?.tokenCredits).toBe(1234);
   });
 
   it('disabling ends every session at once and is audited; enabling lets the account back', async () => {
@@ -388,5 +477,48 @@ describe('Users routes (console #160)', () => {
       ['user.enabled', 'admin@example.com', 'user@example.com'],
       ['user.disabled', 'admin@example.com', 'user@example.com'],
     ]);
+  });
+
+  it('a delete whose cleanup fails after the account is gone is still audited, and says so', async () => {
+    mockDeleteUserAccount.mockImplementationOnce(async ({ user }) => {
+      await mongoose.models.User.deleteOne({ _id: user._id });
+      throw new Error('file storage unreachable');
+    });
+    const res = await request(app)
+      .delete(`/api/mindstone-users/${userId}`)
+      .set(as(adminId))
+      .send({ confirm: 'user@example.com' });
+    expect(res.status).toBe(500);
+    expect(res.body.error).toMatch(/was deleted, but part of the cleanup failed/);
+    const [entry] = await auditDocs();
+    expect(entry).toMatchObject({ action: 'user.deleted', metadata: { cleanup: 'incomplete' } });
+  });
+
+  it('a delete that fails before the account is gone is not audited as a delete', async () => {
+    mockDeleteUserAccount.mockImplementationOnce(async () => {
+      throw new Error('refused early');
+    });
+    const res = await request(app)
+      .delete(`/api/mindstone-users/${userId}`)
+      .set(as(adminId))
+      .send({ confirm: 'user@example.com' });
+    expect([res.status, res.body.error]).toEqual([500, 'Could not delete the user.']);
+    expect(await auditDocs()).toHaveLength(0);
+  });
+
+  it('the audit list pages back through older changes', async () => {
+    for (let i = 0; i < 3; i++) {
+      await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId));
+      await request(app).post(`/api/mindstone-users/${userId}/enable`).set(as(adminId));
+    }
+    const first = await request(app).get('/api/mindstone-users/audit?limit=4').set(as(adminId));
+    expect(first.body.entries).toHaveLength(4);
+    expect(first.body.nextCursor).toEqual(expect.any(Number));
+    const second = await request(app)
+      .get(`/api/mindstone-users/audit?limit=4&cursor=${first.body.nextCursor}`)
+      .set(as(adminId));
+    const ids = [...first.body.entries, ...second.body.entries].map((e) => e.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(second.body.entries.length).toBeGreaterThan(0);
   });
 });

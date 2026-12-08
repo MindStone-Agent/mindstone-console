@@ -216,4 +216,67 @@ describe('MindStone > Users (console #160)', () => {
       'me@example.com disabled pat@example.com',
     );
   });
+
+  it('a custom role is shown as it is, and editing a name sends only the name', async () => {
+    const help = person({ id: 'help', email: 'help@example.com', role: 'HELPDESK' });
+    serve([ME, help], 1);
+    mockPatch.mockResolvedValue({ user: { ...help, name: 'Renamed' } });
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-help@example.com');
+    expect(row('help@example.com')).toHaveTextContent('HELPDESK · Active');
+    fireEvent.click(button('help@example.com', 'Edit') as HTMLElement);
+    expect(within(row('help@example.com')).getByLabelText('Role')).toHaveValue('HELPDESK');
+    fireEvent.change(within(row('help@example.com')).getByLabelText('Name', { exact: true }), {
+      target: { value: 'Renamed' },
+    });
+    fireEvent.click(within(row('help@example.com')).getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(mockPatch).toHaveBeenCalledWith('/api/mindstone-users/help', { name: 'Renamed' }),
+    );
+  });
+
+  it('older account changes load on request', async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.includes('cursor=7')) {
+        return {
+          entries: [
+            {
+              id: 'old',
+              action: 'user.created',
+              at: '2026-12-01T10:00:00.000Z',
+              actor: 'me@example.com',
+              target: 'pat@example.com',
+            },
+          ],
+          nextCursor: null,
+        };
+      }
+      if (url.includes('/audit')) {
+        return {
+          entries: [
+            {
+              id: 'new',
+              action: 'user.disabled',
+              at: '2026-12-08T10:00:00.000Z',
+              actor: 'me@example.com',
+              target: 'pat@example.com',
+            },
+          ],
+          nextCursor: 7,
+        };
+      }
+      return { users: [ME, PAT], total: 2, enabledAdmins: 1 };
+    });
+    render(<MindStoneUsersView />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Show older changes' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-users-audit')).toHaveTextContent(
+        'me@example.com created pat@example.com',
+      ),
+    );
+    expect(screen.getByTestId('ms-users-audit')).toHaveTextContent(
+      'me@example.com disabled pat@example.com',
+    );
+    expect(screen.queryByRole('button', { name: 'Show older changes' })).toBeNull();
+  });
 });
