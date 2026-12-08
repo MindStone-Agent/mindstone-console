@@ -27,7 +27,7 @@ describe('the Chat attachments side panel (console #153)', () => {
     );
     const scope = screen.getByTestId('ms-chat-attachments-scope');
     expect(scope).toHaveTextContent(
-      'Files you attached to chat messages. Each one is used only in the chat it was attached to. Click a file to attach it to this chat too.',
+      "Files you attached to chat messages. Each one is sent with the message it was attached to. They aren't added to the knowledge base. Click a file to attach it to this chat too.",
     );
     expect(screen.getByRole('link', { name: 'Open the knowledge base' })).toHaveAttribute(
       'href',

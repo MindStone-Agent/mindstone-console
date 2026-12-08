@@ -3979,7 +3979,7 @@
   "com_mindstone_docs_how_label": "How the agent uses it:",
   "com_mindstone_docs_scope": "each file is indexed, and the agent finds the passages it needs in any conversation it answers as you, including apps you run through it. It is told which file each passage came from, so it can name the file.",
   "com_mindstone_docs_not_label": "Not chat attachments:",
-  "com_mindstone_docs_not_attachments": "a file you attach in a chat is used in that chat only. It isn't indexed, so the agent can't use it in other chats.",
+  "com_mindstone_docs_not_attachments": "a file you attach in a chat is sent with that message and becomes part of that conversation. It isn't added to the knowledge base.",
   "com_mindstone_docs_attachments_link": "See your chat attachments",
   "com_mindstone_docs_personas_label": "Personas:",
   "com_mindstone_docs_persona_note": "a persona can also have its own private knowledge base, added on the Personas page. A persona that lists shared knowledge bases uses this one only if it lists it.",
@@ -3989,9 +3989,10 @@
   "com_mindstone_docs_shared_name": "Shared knowledge base",
   "com_mindstone_chat_attachments": "Chat attachments",
   "com_mindstone_chat_attachments_manage": "Manage chat attachments",
-  "com_mindstone_chat_attachments_scope": "Files you attached to chat messages. Each one is used only in the chat it was attached to.",
+  "com_mindstone_chat_attachments_scope": "Files you attached to chat messages. Each one is sent with the message it was attached to.",
+  "com_mindstone_chat_attachments_not_kb": "They aren't added to the knowledge base.",
   "com_mindstone_chat_attachments_reuse": "Click a file to attach it to this chat too.",
-  "com_mindstone_chat_attachments_kb_admin": "To give the agent a document it can use in all your chats, add it to the knowledge base.",
+  "com_mindstone_chat_attachments_kb_admin": "To give the agent a reference document to draw on in all your chats, add it to the knowledge base.",
   "com_mindstone_chat_attachments_kb_link": "Open the knowledge base",
   "com_mindstone_chat_attachments_kb_user": "To use a file in another chat, attach it there too."
 }

@@ -110,7 +110,7 @@ describe('the Knowledge base page (#279, renamed in #153)', () => {
     );
     expect(how).not.toHaveTextContent('it gives the file');
     expect(screen.getByTestId('ms-docs-not-attachments')).toHaveTextContent(
-      "Not chat attachments: a file you attach in a chat is used in that chat only. It isn't indexed, so the agent can't use it in other chats.",
+      "Not chat attachments: a file you attach in a chat is sent with that message and becomes part of that conversation. It isn't added to the knowledge base.",
     );
     const personas = screen.getByTestId('ms-docs-persona-note');
     expect(personas).toHaveTextContent(
@@ -134,7 +134,7 @@ describe('the Knowledge base page (#279, renamed in #153)', () => {
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveTextContent('Chat attachments');
     expect(dialog).toHaveTextContent(
-      'Files you attached to chat messages. Each one is used only in the chat it was attached to.',
+      "Files you attached to chat messages. Each one is sent with the message it was attached to. They aren't added to the knowledge base.",
     );
   });
 

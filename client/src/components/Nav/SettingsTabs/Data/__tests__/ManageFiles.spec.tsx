@@ -23,7 +23,7 @@ describe('Settings > Data: Chat attachments (console #153)', () => {
     expect(screen.getByText('Chat attachments')).toBeInTheDocument();
     expect(screen.queryByText('Manage Files')).not.toBeInTheDocument();
     expect(screen.getByTestId('ms-chat-attachments-scope')).toHaveTextContent(
-      'Files you attached to chat messages. Each one is used only in the chat it was attached to.',
+      'Files you attached to chat messages. Each one is sent with the message it was attached to.',
     );
     expect(screen.getByTestId('ms-chat-attachments-scope')).not.toHaveTextContent('Click a file');
     expect(screen.getByRole('button', { name: 'Chat attachments' })).toBeInTheDocument();

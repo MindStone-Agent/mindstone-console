@@ -1,6 +1,7 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { fireEvent, render, screen } from '@testing-library/react';
 import ChatAttachmentsScope from '../ChatAttachmentsScope';
+import { CloseSettingsContext } from '../closeSettings';
 import english from '~/locales/en/translation.json';
 
 /** The English strings themselves, so the words a reader sees are what is checked. */
@@ -12,10 +13,11 @@ jest.mock('~/hooks', () => ({
 }));
 
 const SCOPE =
-  'Files you attached to chat messages. Each one is used only in the chat it was attached to.';
+  'Files you attached to chat messages. Each one is sent with the message it was attached to.';
+const NOT_KB = "They aren't added to the knowledge base.";
 const REUSE = 'Click a file to attach it to this chat too.';
 const ADMIN_KB =
-  'To give the agent a document it can use in all your chats, add it to the knowledge base.';
+  'To give the agent a reference document to draw on in all your chats, add it to the knowledge base.';
 const USER_KB = 'To use a file in another chat, attach it there too.';
 
 const show = (props: Parameters<typeof ChatAttachmentsScope>[0] = {}) =>
@@ -29,6 +31,25 @@ const show = (props: Parameters<typeof ChatAttachmentsScope>[0] = {}) =>
   );
 
 describe('ChatAttachmentsScope (console #153)', () => {
+  it('inside Settings, following the link closes Settings too, so it does not stay open over the page', () => {
+    const closeSettings = jest.fn();
+    const onNavigate = jest.fn();
+    render(
+      <MemoryRouter initialEntries={['/c/new']}>
+        <CloseSettingsContext.Provider value={closeSettings}>
+          <Routes>
+            <Route path="/c/new" element={<ChatAttachmentsScope onNavigate={onNavigate} />} />
+            <Route path="/mindstone/documents" element={<main data-testid="kb-page" />} />
+          </Routes>
+        </CloseSettingsContext.Provider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('link', { name: 'Open the knowledge base' }));
+    expect(closeSettings).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('kb-page')).toBeInTheDocument();
+  });
+
   afterEach(() => {
     mockRole = 'ADMIN';
   });
@@ -36,7 +57,7 @@ describe('ChatAttachmentsScope (console #153)', () => {
   it('says what chat attachments are, and an Admin gets a link to the knowledge base', () => {
     show();
     const scope = screen.getByTestId('ms-chat-attachments-scope');
-    expect(scope).toHaveTextContent(SCOPE);
+    expect(scope).toHaveTextContent(`${SCOPE} ${NOT_KB}`);
     expect(scope).not.toHaveTextContent(REUSE);
     expect(screen.getByTestId('ms-chat-attachments-kb')).toHaveTextContent(ADMIN_KB);
     expect(screen.getByRole('link', { name: 'Open the knowledge base' })).toHaveAttribute(
@@ -49,6 +70,7 @@ describe('ChatAttachmentsScope (console #153)', () => {
     mockRole = 'USER';
     show();
     expect(screen.getByTestId('ms-chat-attachments-kb')).toHaveTextContent(USER_KB);
+    expect(screen.getByTestId('ms-chat-attachments-scope')).toHaveTextContent(SCOPE);
     expect(screen.getByTestId('ms-chat-attachments-scope')).not.toHaveTextContent('knowledge base');
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
   });
@@ -64,13 +86,16 @@ describe('ChatAttachmentsScope (console #153)', () => {
     mockRole = 'USER';
     show({ clickToAttach: true });
     expect(screen.getByTestId('ms-chat-attachments-scope')).toHaveTextContent(`${SCOPE} ${REUSE}`);
+    expect(screen.getByTestId('ms-chat-attachments-scope')).not.toHaveTextContent('knowledge base');
     expect(screen.queryByTestId('ms-chat-attachments-kb')).not.toBeInTheDocument();
     expect(screen.getByTestId('ms-chat-attachments-scope')).not.toHaveTextContent(USER_KB);
   });
 
   it('the side panel adds that clicking a file attaches it to this chat', () => {
     show({ clickToAttach: true });
-    expect(screen.getByTestId('ms-chat-attachments-scope')).toHaveTextContent(`${SCOPE} ${REUSE}`);
+    expect(screen.getByTestId('ms-chat-attachments-scope')).toHaveTextContent(
+      `${SCOPE} ${NOT_KB} ${REUSE}`,
+    );
   });
 
   it('following the link calls onNavigate (so a dialog closes) and opens the knowledge base', () => {
