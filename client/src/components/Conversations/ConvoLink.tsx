@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import type { TOptions } from 'i18next';
 import type { TranslationKeys } from '~/hooks/useLocalize';
 import { cn } from '~/utils';
@@ -15,6 +15,9 @@ interface ConvoLinkProps {
   /** Shortcuts the row responds to, declared on the element that takes focus so
    *  assistive tech announces them when the user arrives here. */
   keyShortcuts?: string;
+  /** Who the conversation is with (a MindStone agent's name, MindStone-Agent #417): read out
+   *  after the row's name, since the icon that shows it as a tooltip is hidden from screen readers. */
+  agentName?: string;
   children: React.ReactNode;
 }
 
@@ -43,8 +46,10 @@ const ConvoLink: React.FC<ConvoLinkProps> = ({
   isSmallScreen,
   localize,
   keyShortcuts,
+  agentName,
   children,
 }) => {
+  const agentNameId = useId();
   const [isOverflowing, setIsOverflowing] = useState(false);
   const titleRef = useRef<HTMLSpanElement>(null);
   const textRef = useRef<HTMLSpanElement>(null);
@@ -131,6 +136,7 @@ const ConvoLink: React.FC<ConvoLinkProps> = ({
       )}
       aria-current={isActiveConvo ? 'page' : undefined}
       aria-keyshortcuts={keyShortcuts}
+      aria-describedby={agentName ? agentNameId : undefined}
       aria-label={
         isSharedBadgeVisible
           ? localize('com_ui_conversation_label_shared', {
@@ -142,6 +148,11 @@ const ConvoLink: React.FC<ConvoLinkProps> = ({
       }
     >
       {children}
+      {agentName && (
+        <span id={agentNameId} className="sr-only" data-testid="convo-agent-name">
+          {localize('com_ui_conversation_agent', { 0: agentName })}
+        </span>
+      )}
       <span
         ref={titleRef}
         className={cn(

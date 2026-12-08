@@ -2,7 +2,8 @@
  * The agent's own name on replies, the header and the conversation list (MindStone-Agent #417):
  * one selector over the names the model menu already reads, made fit to show
  * (hidden characters out, capped with the whole name kept for a tooltip), and
- * fresh within the names' ten seconds without a reload.
+ * fresh without a reload within one cache window plus one poll (about 20 s at
+ * most: the route's 10 s cache, mocked here, plus the page's 10 s poll).
  */
 import React from 'react';
 import { act, renderHook } from '@testing-library/react';
@@ -10,6 +11,7 @@ import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-
 import {
   AGENT_NAME_DISPLAY_MAX,
   agentDisplayName,
+  graphemes,
   mindStoneAgentName,
   useMindStoneAgentName,
   useMindStoneNamesRefresh,
@@ -78,10 +80,81 @@ describe('agentDisplayName: a name made fit to show', () => {
   });
 
   it('counts characters as shown, so an emoji at the cut is never split in half', () => {
-    const name = `${'B'.repeat(AGENT_NAME_DISPLAY_MAX - 2)}😀😀😀`;
+    const name = `${'B'.repeat(AGENT_NAME_DISPLAY_MAX - 2)}\uD83D\uDE00\uD83D\uDE00\uD83D\uDE00`;
     const shown = agentDisplayName(name)!;
-    expect(shown.text).toBe(`${'B'.repeat(AGENT_NAME_DISPLAY_MAX - 2)}😀…`);
+    expect(shown.text).toBe(`${'B'.repeat(AGENT_NAME_DISPLAY_MAX - 2)}\uD83D\uDE00…`);
     expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(shown.text)).toBe(false);
+  });
+
+  it('keeps a flag whole at the cut, never one regional-indicator letter of it', () => {
+    const flag = '\uD83C\uDDFA\uD83C\uDDF8';
+    const shown = agentDisplayName(`${'a'.repeat(AGENT_NAME_DISPLAY_MAX - 2)}${flag}bc`)!;
+    expect(shown.text).toBe(`${'a'.repeat(AGENT_NAME_DISPLAY_MAX - 2)}${flag}…`);
+    expect(graphemes(shown.text)).toHaveLength(AGENT_NAME_DISPLAY_MAX);
+  });
+
+  it('keeps a skin tone with its emoji at the cut', () => {
+    const thumb = '\uD83D\uDC4D\uD83C\uDFFD';
+    const shown = agentDisplayName(`${'a'.repeat(AGENT_NAME_DISPLAY_MAX - 2)}${thumb}bc`)!;
+    expect(shown.text.endsWith(`${thumb}…`)).toBe(true);
+  });
+
+  it('keeps a letter with all its combining marks as one character', () => {
+    const heavy = `e${'\u0301'.repeat(60)}`;
+    const shown = agentDisplayName(`${heavy}${'x'.repeat(50)}`)!;
+    expect(graphemes(shown.text)).toHaveLength(AGENT_NAME_DISPLAY_MAX);
+    expect(shown.text.startsWith(heavy)).toBe(true);
+  });
+
+  it('takes out a lone surrogate, as the route can leave one when it cuts a name at 80 units', () => {
+    const cut = `a${'\uD83D\uDE00'.repeat(45)}`.slice(0, 80);
+    expect(/[\uD800-\uDBFF]$/.test(cut)).toBe(true);
+    const shown = agentDisplayName(cut)!;
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(shown.full)).toBe(false);
+    expect(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(shown.full)).toBe(false);
+    expect(agentDisplayName('\uDC00Juniper\uD800')?.text).toBe('Juniper');
+  });
+
+  it('takes out the Arabic letter mark, a bidi mark', () => {
+    expect(agentDisplayName('\u061CAgent')?.text).toBe('Agent');
+  });
+
+  it('keeps the route\'s " (id)" when it cuts a name, so two agents still read differently', () => {
+    const base = 'Quarterly finance and operations report writer';
+    const one = agentDisplayName(`${base} (ops)`)!;
+    const two = agentDisplayName(`${base} (finance)`)!;
+    expect(one.text).not.toBe(two.text);
+    expect(one.text.endsWith('… (ops)')).toBe(true);
+    expect(two.text.endsWith('… (finance)')).toBe(true);
+    // At most the cap: a space before the cut is trimmed.
+    expect(graphemes(one.text).length).toBeLessThanOrEqual(AGENT_NAME_DISPLAY_MAX);
+    expect(graphemes(two.text).length).toBeLessThanOrEqual(AGENT_NAME_DISPLAY_MAX);
+    expect(one.full).toBe(`${base} (ops)`);
+  });
+
+  it('cuts a suffix that would leave the name itself almost no room, with the rest', () => {
+    const shown = agentDisplayName(`Alpha (${'x'.repeat(40)})`)!;
+    expect(graphemes(shown.text)).toHaveLength(AGENT_NAME_DISPLAY_MAX);
+    expect(shown.text.startsWith('Alpha (')).toBe(true);
+  });
+
+  it('counts code points where the runtime has no Intl.Segmenter', () => {
+    const original = Intl.Segmenter;
+    /** Intl with Segmenter writable, to stand in for a runtime without it. */
+    const intl = Intl as { Segmenter?: typeof Intl.Segmenter };
+    delete intl.Segmenter;
+    try {
+      jest.isolateModules(() => {
+        type NamesModule = typeof import('../useMindStoneModelNames');
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const fresh = require('../useMindStoneModelNames') as NamesModule;
+        expect(fresh.graphemes('\uD83C\uDDFA\uD83C\uDDF8')).toHaveLength(2);
+        const shown = fresh.agentDisplayName('C'.repeat(60))!;
+        expect(Array.from(shown.text)).toHaveLength(AGENT_NAME_DISPLAY_MAX);
+      });
+    } finally {
+      intl.Segmenter = original;
+    }
   });
 
   it('leaves a name of exactly the cap uncut', () => {
@@ -164,7 +237,7 @@ describe('useMindStoneAgentName and useMindStoneNamesRefresh', () => {
     expect(mockGet).toHaveBeenCalledTimes(1);
   });
 
-  it('shows a rename within the names window, with the page left open and nothing reloaded', async () => {
+  it('shows a rename on the next poll, with the page left open and nothing reloaded', async () => {
     const client = newClient();
     const { result } = renderHook(
       () => {

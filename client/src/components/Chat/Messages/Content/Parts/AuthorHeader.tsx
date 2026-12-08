@@ -11,12 +11,9 @@ import type { ReactNode } from 'react';
 const AuthorHeader = memo(function AuthorHeader({
   icon,
   label,
-  title,
 }: {
   icon: ReactNode;
   label: string;
-  /** The whole label as a tooltip, when `label` is it cut to fit. */
-  title?: string;
 }) {
   return (
     <div className="relative flex min-h-7 w-full items-center gap-2" data-testid="author-header">
@@ -26,10 +23,7 @@ const AuthorHeader = memo(function AuthorHeader({
       >
         {icon}
       </div>
-      <h2
-        className="min-w-0 select-none truncate text-sm font-semibold text-text-primary"
-        title={title}
-      >
+      <h2 className="min-w-0 select-none truncate text-sm font-semibold text-text-primary">
         {label}
       </h2>
     </div>

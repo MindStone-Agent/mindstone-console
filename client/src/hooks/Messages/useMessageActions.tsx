@@ -202,14 +202,17 @@ export default function useMessageActions(props: TMessageActions) {
     messageLabelTitle:
       agentName?.capped === true && messageLabel === agentName.text ? agentName.full : undefined,
     /** Whether `messageLabel` is a configured sender, so the header can withhold the
-     *  model it stands in for. */
-    hasConfiguredSender: isConfiguredSender({
-      sender: message?.sender,
-      endpoint: message?.endpoint ?? conversation?.endpoint,
-      endpointType: conversation?.endpointType,
-      model: message?.model ?? conversation?.model,
-      isCreatedByUser: message?.isCreatedByUser,
-    }),
+     *  model it stands in for. An agent's name stands for the agent: its mindstone/<id>
+     *  is no model name to reveal (MindStone-Agent #417). */
+    hasConfiguredSender:
+      agentName != null ||
+      isConfiguredSender({
+        sender: message?.sender,
+        endpoint: message?.endpoint ?? conversation?.endpoint,
+        endpointType: conversation?.endpointType,
+        model: message?.model ?? conversation?.model,
+        isCreatedByUser: message?.isCreatedByUser,
+      }),
     /** Withholding the handler removes the controls: `HoverButtons` renders feedback
      *  only when it has somewhere to send it. */
     handleFeedback: feedbackEnabled ? handleFeedback : undefined,

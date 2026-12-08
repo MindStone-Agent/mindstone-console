@@ -5,7 +5,8 @@
 // them in place. In the stack they live in the gateway container's Docker volumes, so before a step reads them,
 // refresh() copies them out with `docker compose cp` (the log with `docker compose logs`) into a host mirror in the
 // scratch dir, and the step reads the mirror as it would the native files. The container is only read, except for
-// removeInGateway (J12's USER.md restore), which removes one file inside it with `docker compose exec`, and the
+// removeInGateway (J12's USER.md restore), which removes one file inside it with `docker compose exec`,
+// writeInGateway (J13's IDENTITY.md rename and restore), which rewrites one existing file the same way, and the
 // SQLite snapshots below, written to the container's /tmp and removed again.
 //
 // A live SQLite store in WAL mode (the recall index) can't be copied file by file: a checkpoint between copying the
@@ -45,12 +46,13 @@ function stack(env = process.env) {
 }
 
 /** `docker compose` for the harness's project only (-p and the stack's own compose files, never a default). */
-function compose(s, args) {
+function compose(s, args, input) {
   const files = ['-f', path.join(s.dir, 'compose.yml')];
   // The stack's own local changes, as install-stack.sh and run-journey.sh include them.
   if (fs.existsSync(path.join(s.dir, 'compose.override.yml'))) files.push('-f', path.join(s.dir, 'compose.override.yml'));
   return execFileSync('docker', ['compose', '-p', s.project, '--project-directory', s.dir, ...files, ...args], {
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+    ...(input === undefined ? {} : { input }),
     timeout: 120_000,
     maxBuffer: 256 * 1024 * 1024,
   });
@@ -182,6 +184,25 @@ function removeInGateway(relative) {
 }
 
 /**
+ * Writes one existing file, given relative to the data dir, inside the gateway container (and in the mirror): J13's
+ * IDENTITY.md rename and its restore (MindStone-Agent #417; no admin route sets an agent's name). The text goes in
+ * on stdin to `sh -c 'cat > "$1"'` run as the container's own user, so the file keeps its owner and mode and the
+ * gateway can still write it. The caller has already checked the path. False when not in stack mode.
+ */
+function writeInGateway(relative, content) {
+  const s = stack();
+  if (!s) return false;
+  const rel = path.posix.normalize(String(relative).split(path.sep).join('/'));
+  if (!rel || rel.startsWith('..') || path.posix.isAbsolute(rel)) throw new Error(`stack-files: refusing to write ${relative}`);
+  compose(s, ['exec', '-T', 'gateway', 'sh', '-c', 'cat > "$1"', 'sh', `${s.dataDir}/${rel}`], content);
+  const mirrored = path.join(s.mirror, 'data', rel);
+  fs.mkdirSync(path.dirname(mirrored), { recursive: true });
+  fs.writeFileSync(mirrored, content);
+  fresh.delete('data');
+  return true;
+}
+
+/**
  * `./scripts/mindstone doctor` in the gateway container, as the README has a person run it
  * (`docker compose exec gateway ./scripts/mindstone doctor`): its output and whether it exited 0. The doctor
  * exits non-zero on a failed check, so that is a result here, not an error. Undefined when not in stack mode.
@@ -200,4 +221,4 @@ function doctorInGateway() {
   }
 }
 
-module.exports = { refresh, hostPath, removeInGateway, doctorInGateway, stackMode: () => Boolean(stack()) };
+module.exports = { refresh, hostPath, removeInGateway, writeInGateway, doctorInGateway, stackMode: () => Boolean(stack()) };

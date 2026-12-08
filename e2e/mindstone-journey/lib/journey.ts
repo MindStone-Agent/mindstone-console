@@ -171,6 +171,7 @@ const stackFiles = require('./stack-files.js') as {
   refresh: (what: 'data' | 'sessions' | 'log') => boolean;
   hostPath: (file: string) => string;
   removeInGateway: (relative: string) => boolean;
+  writeInGateway: (relative: string, content: string) => boolean;
   doctorInGateway: () => { ok: boolean; output: string } | undefined;
 };
 
@@ -1045,6 +1046,53 @@ export function removeAgentUserFile(userPath: string): string | undefined {
   // Stack mode: the file is in the gateway container (dataDir() is a copy of it), so it goes there.
   if (!stackFiles.removeInGateway(path.relative(root, file))) fs.rmSync(file);
   return path.relative(root, file);
+}
+
+/**
+ * An agent's IDENTITY.md in the gateway's data dir (J13, MindStone-Agent #417): the config's
+ * `agents.<id>.identityPath` (relative to the config, as the gateway resolves it), else agents/<id>/IDENTITY.md.
+ * Must exist and be under the data dir. `file` is readable now (stack mode: the mirror); `rel` is for writeAgentFile.
+ */
+export function agentIdentityFile(agentId: string): { file: string; rel: string } {
+  const root = dataDir();
+  let configured: string | undefined;
+  try {
+    const config = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')) as {
+      agents?: Record<string, { identityPath?: unknown }>;
+    };
+    const value = config.agents?.[agentId]?.identityPath;
+    if (typeof value === 'string' && value) configured = value;
+  } catch {
+    // no readable config: the default place
+  }
+  const file = configured ? path.resolve(root, configured) : path.join(root, 'agents', agentId, 'IDENTITY.md');
+  const rel = path.relative(root, file);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(`the identity file for ${agentId} is outside the data dir (${configured})`);
+  if (!fs.existsSync(file)) throw new Error(`no IDENTITY.md for agent ${agentId} at ${rel} (setup writes one)`);
+  return { file, rel };
+}
+
+/**
+ * The markdown with its name set as the gateway reads it: the first line starting "# " is the name
+ * (MindStone-Agent packages/mindstone-core/src/identity/load.ts, extractMarkdownTitle). That line is replaced, or
+ * one is put first when there is none; everything else is kept as it was.
+ */
+export function withIdentityTitle(markdown: string, name: string): string {
+  if (/[\r\n]/.test(name)) throw new Error('an agent name is one line');
+  const lines = markdown.split('\n');
+  const at = lines.findIndex((line) => line.trim().startsWith('# '));
+  if (at < 0) return `# ${name}\n\n${markdown}`;
+  lines[at] = `# ${name}${lines[at].endsWith('\r') ? '\r' : ''}`;
+  return lines.join('\n');
+}
+
+/** Writes a file that exists under the gateway's data dir: in place natively, inside the gateway container in stack mode. */
+export function writeAgentFile(rel: string, content: string): void {
+  const root = dataDir();
+  const file = path.resolve(root, rel);
+  const inside = path.relative(root, file);
+  if (inside.startsWith('..') || path.isAbsolute(inside)) throw new Error(`refusing to write ${rel}: outside the data dir`);
+  if (!stackFiles.writeInGateway(inside, content)) fs.writeFileSync(file, content);
 }
 
 /**

@@ -199,6 +199,20 @@ describe('the reply sender label for a MindStone agent', () => {
     expect(screen.getByTitle(long.replace(/\s+/g, ' ').trim())).toBeInTheDocument();
   });
 
+  it('never reveals mindstone/<id> on hover under a name, even when the sender is the derived one', async () => {
+    // "AI" is what getResponseSender derives for this endpoint and model, so isConfiguredSender alone says false.
+    renderReply({ 'mindstone/default': 'Juniper' }, { ...reply, sender: 'AI' } as TMessage);
+    await waitFor(() => expect(label()).toHaveTextContent(/^Juniper$/));
+    expect(screen.queryByText('mindstone/default')).toBeNull();
+    expect(screen.queryByText('com_ui_message_model')).toBeNull();
+  });
+
+  it('still reveals the model on hover for a reply with a derived sender and no name', async () => {
+    renderReply(undefined, { ...reply, sender: 'AI' } as TMessage);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    expect(screen.getByText('mindstone/default')).toBeInTheDocument();
+  });
+
   it('shows a rename when the names are read again, with nothing reloaded', async () => {
     const { client } = renderReply({ 'mindstone/default': 'Juniper' });
     await waitFor(() => expect(label()).toHaveTextContent('Juniper'));

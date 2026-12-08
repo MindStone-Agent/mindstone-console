@@ -17,30 +17,67 @@ export const AGENT_NAME_DISPLAY_MAX = 40;
 /**
  * Control, bidi and zero-width characters: the names route takes them out, and
  * they are taken out again where a name is shown, so a name can't reorder or
- * hide the text around it whatever answered the request.
+ * hide the text around it whatever answered the request. The Arabic letter
+ * mark (\u061C) is a bidi mark too; the route leaves it, this doesn't.
  */
-// eslint-disable-next-line no-control-regex -- stripping control characters is the point
-const HIDDEN_IN_NAME = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+const HIDDEN_IN_NAME =
+  // eslint-disable-next-line no-control-regex -- stripping control characters is the point
+  /[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+
+/**
+ * Half of a surrogate pair with no other half: the route cuts names at 80 UTF-16
+ * units, which can end one in the middle of an emoji. Shown, it is a box.
+ */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** The " (id)" the route adds to tell two agents of the same name apart: kept when a name is cut. */
+const ID_SUFFIX = / \([A-Za-z0-9_.-]+\)$/;
 
 /** An agent's name as shown: `text` within the display cap, `full` for the tooltip. */
 export type AgentDisplayName = { text: string; full: string; capped: boolean };
 
+let graphemeSegmenter: Intl.Segmenter | null | undefined;
+
 /**
- * A name made fit to show: hidden characters out, runs of white space made one
- * space, and cut to {@link AGENT_NAME_DISPLAY_MAX} characters (counted as the
- * user sees them, so an emoji is never split) with an ellipsis. It is text for
- * React to render, never markup. A name with nothing left gives nothing.
+ * The characters of a text as a user sees them (grapheme clusters), so a cut
+ * never splits a flag, a skin tone or a letter from its accents. Code points
+ * where the runtime has no Intl.Segmenter.
+ */
+export function graphemes(text: string): string[] {
+  if (graphemeSegmenter === undefined) {
+    graphemeSegmenter =
+      typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+        ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+        : null;
+  }
+  if (!graphemeSegmenter) return Array.from(text);
+  return Array.from(graphemeSegmenter.segment(text), (part) => part.segment);
+}
+
+/**
+ * A name made fit to show: hidden characters and lone surrogates out, runs of
+ * white space made one space, and cut to {@link AGENT_NAME_DISPLAY_MAX}
+ * characters as the user sees them (grapheme clusters) with an ellipsis. A
+ * name ending in the route's " (id)" keeps it when cut, so two agents whose
+ * names differ only there still read differently. It is text for React to
+ * render, never markup. A name with nothing left gives nothing.
  */
 export function agentDisplayName(name: string | null | undefined): AgentDisplayName | undefined {
   if (typeof name !== 'string') return undefined;
-  const full = name.replace(HIDDEN_IN_NAME, '').replace(/\s+/g, ' ').trim();
+  const full = name
+    .replace(HIDDEN_IN_NAME, '')
+    .replace(LONE_SURROGATE, '')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!full) return undefined;
-  const chars = Array.from(full);
+  const chars = graphemes(full);
   if (chars.length <= AGENT_NAME_DISPLAY_MAX) return { text: full, full, capped: false };
-  const text = `${chars
-    .slice(0, AGENT_NAME_DISPLAY_MAX - 1)
-    .join('')
-    .trimEnd()}…`;
+  const suffix = ID_SUFFIX.exec(full)?.[0] ?? '';
+  const suffixLength = graphemes(suffix).length;
+  // A suffix that would leave the name itself almost no room is cut with the rest.
+  const kept = suffixLength > 0 && suffixLength <= AGENT_NAME_DISPLAY_MAX / 2 ? suffix : '';
+  const room = AGENT_NAME_DISPLAY_MAX - 1 - graphemes(kept).length;
+  const text = `${chars.slice(0, room).join('').trimEnd()}…${kept}`;
   return { text, full, capped: true };
 }
 

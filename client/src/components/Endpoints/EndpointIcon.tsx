@@ -26,12 +26,9 @@ export default function EndpointIcon({
   assistantMap,
   agentsMap,
   context,
-  label,
   size = 20,
 }: {
   conversation: TConversation | TPreset | null;
-  /** Who the conversation is with, for the icon's tooltip (MindStone-Agent #417). */
-  label?: string;
   endpointsConfig: TEndpointsConfig;
   containerClassName?: string;
   context?: 'message' | 'nav' | 'landing' | 'menu-item';
@@ -67,9 +64,7 @@ export default function EndpointIcon({
     return (
       <ConvoIconURL
         iconURL={iconURL}
-        modelLabel={
-          entityName || label || conversation?.chatGptLabel || conversation?.modelLabel || ''
-        }
+        modelLabel={entityName || conversation?.chatGptLabel || conversation?.modelLabel || ''}
         provider={provider}
         context={context}
         assistantAvatar={assistantAvatar}
@@ -91,7 +86,7 @@ export default function EndpointIcon({
       size={size}
       isCreatedByUser={false}
       chatGptLabel={undefined}
-      modelLabel={label}
+      modelLabel={undefined}
     />
   );
 }

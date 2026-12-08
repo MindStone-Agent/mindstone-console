@@ -54,6 +54,11 @@ import {
   expectedStatusLinks,
   expectOnScreen,
   expectReplyLabel,
+  agentIdentityFile,
+  withIdentityTitle,
+  writeAgentFile,
+  shownAgentName,
+  CHAT_MODEL,
   fillSecret,
   formationEvidence,
   gatewayDataDir,
@@ -731,15 +736,12 @@ test('J5 identity formation on the first chat', async ({}, testInfo) => {
   expect(first, 'the first reply asks what to call you (secondary check)').toMatch(FORMATION_QUESTION);
   await navigate(page, state.conversationUrl!);
   await expectOnScreen(page, first, 'the identity-formation reply', { role: 'assistant', messageId: state.firstReplyId });
-  // The reply is headed by the agent's own name, from the same names the model menu reads (MindStone-Agent #417).
+  // The placeholder check (MindStone-Agent #417): at formation the agent has no name yet, so the names route and the
+  // reply label both read "MindStone". J13 N5 names the agent and proves the name itself.
   expect(state.firstReplyId, 'J4 stored the first reply id').toBeTruthy();
   const agentName = await expectReplyLabel(page, state.firstReplyId!);
-  note(
-    testInfo,
-    agentName === 'MindStone'
-      ? 'reply label: "MindStone" (the agent has no name of its own yet, so this run cannot tell the label from the endpoint name)'
-      : `reply label: the agent's own name "${agentName}"`,
-  );
+  expect(agentName, 'at formation the agent has no name yet, so the label reads the placeholder').toBe('MindStone');
+  note(testInfo, 'reply label: "MindStone", the placeholder, as the agent has no name yet (J13 N5 checks the name itself)');
   await shot(page, testInfo, 'formation-on-screen');
 });
 
@@ -1394,6 +1396,71 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
       note(testInfo, `N4 at 400px: Personas opened at ${new URL(page.url()).pathname}, drawer closed`);
     } finally {
       await page.setViewportSize(size ?? { width: 1366, height: 900 });
+    }
+  });
+
+  await test.step("N5: a reply, the header and the list show the agent's own name, and a rename shows without a reload (MindStone-Agent #417)", async () => {
+    const state = readState();
+    expect(state.conversationUrl, 'J4 left a conversation to reopen').toBeTruthy();
+    expect(state.firstReplyId, 'J4 stored its first reply id').toBeTruthy();
+    const agentId = CHAT_MODEL.replace(/^mindstone\//, '');
+    const identity = agentIdentityFile(agentId);
+    const before = fs.readFileSync(identity.file, 'utf8');
+    const routeName = async () =>
+      (await consoleApi<{ names?: Record<string, string> }>(page, 'GET', '/api/mindstone-model-names')).json.names?.[CHAT_MODEL];
+    const nameBefore = await routeName();
+    const tag = Date.now().toString(36);
+    const first = `Journey Agent ${tag}`;
+    // Longer than the Console's 40-character display cap: shown cut, whole in its tooltip.
+    const second = `Journey Renamed Agent ${tag} for the North Basin Locks`;
+    expect(nameBefore, "the agent doesn't already carry this run's name (the control)").not.toBe(first);
+    const label = page.locator(`[id="${state.firstReplyId}"]`).getByTestId('message-sender-label');
+    const header = page.getByTestId('model-selector-name');
+    const activeRow = page.locator('button[aria-current="page"]').filter({ has: page.getByTestId('convo-icon') }).first();
+    let wrote = false;
+    try {
+      // No admin route sets an agent's name: the gateway reads the first "# " line of IDENTITY.md on each status read.
+      writeAgentFile(identity.rel, withIdentityTitle(before, first));
+      wrote = true;
+      await expect
+        .poll(routeName, { timeout: 30_000, message: 'the names route gives the name IDENTITY.md now has (one cache window, with margin)' })
+        .toBe(first);
+      await navigate(page, state.conversationUrl!);
+      expect(await expectReplyLabel(page, state.firstReplyId!), "the reply is headed by the agent's name").toBe(first);
+      await expect(header, 'the conversation header shows the name').toHaveText(first, { timeout: 30_000 });
+      const chats = page.getByTestId('nav-panel-conversations');
+      if ((await chats.count()) > 0 && (await chats.getAttribute('aria-pressed')) !== 'true') await chats.click();
+      await expect(activeRow.getByTestId('convo-icon'), "the list entry's icon names the agent").toHaveAttribute('title', first, { timeout: 30_000 });
+      await expect(activeRow.getByTestId('convo-agent-name'), 'the list entry reads the name to a screen reader').toContainText(first);
+      await shot(page, testInfo, 'n5-agent-name');
+
+      // A rename, with no reload or navigation from here: one cache window plus one poll is about 20 s at most.
+      await page.evaluate(() => {
+        (window as unknown as { __j13Unreloaded?: boolean }).__j13Unreloaded = true;
+      });
+      writeAgentFile(identity.rel, withIdentityTitle(before, second));
+      const shown = shownAgentName(second);
+      expect(shown.title, 'the second name is long enough to be cut').toBe(second);
+      await expect(label, 'the reply label after a rename, without a reload').toHaveText(shown.text, { timeout: 45_000 });
+      expect(await label.evaluate((el) => el.closest('[title]')?.getAttribute('title') ?? null), "the cut name's tooltip").toBe(second);
+      await expect(header, 'the header after the rename').toHaveText(shown.text, { timeout: 15_000 });
+      await expect(activeRow.getByTestId('convo-icon'), 'the list entry after the rename').toHaveAttribute('title', second, { timeout: 15_000 });
+      expect(
+        await page.evaluate(() => (window as unknown as { __j13Unreloaded?: boolean }).__j13Unreloaded === true),
+        'the page was not reloaded',
+      ).toBe(true);
+      await shot(page, testInfo, 'n5-renamed');
+      note(testInfo, `N5 named the agent "${first}", then renamed it "${second}" (shown "${shown.text}") without a reload; before: "${nameBefore ?? ''}"`);
+    } finally {
+      if (wrote) {
+        try {
+          writeAgentFile(identity.rel, before);
+          await expect.poll(routeName, { timeout: 30_000, message: 'the names route gives the name from before' }).toBe(nameBefore);
+        } catch (error) {
+          recordRestoreFailure('J13', `${identity.rel} was not put back: ${error instanceof Error ? error.message.split('\n')[0] : String(error)}`);
+          throw error;
+        }
+      }
     }
   });
 });

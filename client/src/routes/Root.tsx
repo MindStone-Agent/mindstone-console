@@ -25,13 +25,9 @@ import {
   useAgentsMap,
   useFileMap,
 } from '~/hooks';
-import {
-  MINDSTONE_ENDPOINT,
-  useMindStoneNamesRefresh,
-} from '~/hooks/Endpoint/useMindStoneModelNames';
-import { useUserTermsQuery, useGetStartupConfig, useGetEndpointsQuery } from '~/data-provider';
 import KeyboardShortcutsDialog from '~/components/Nav/KeyboardShortcutsDialog';
 import KeyboardDeleteDialog from '~/components/Nav/KeyboardDeleteDialog';
+import { useUserTermsQuery, useGetStartupConfig } from '~/data-provider';
 import { MobileDrawerScrim } from '~/components/UnifiedSidebar/mobile';
 import useKeyboardShortcuts from '~/hooks/useKeyboardShortcuts';
 import useDrawerDismiss from '~/hooks/Nav/useDrawerDismiss';
@@ -113,10 +109,6 @@ export default function Root() {
   const assistantsMap = useAssistantsMap({ isAuthenticated });
   const agentsMap = useAgentsMap({ isAuthenticated });
   const fileMap = useFileMap({ isAuthenticated });
-
-  /** Agent names on replies, the header and the list stay fresh on every page (MindStone-Agent #417). */
-  const { data: endpointsConfig } = useGetEndpointsQuery({ enabled: isAuthenticated });
-  useMindStoneNamesRefresh(isAuthenticated && endpointsConfig?.[MINDSTONE_ENDPOINT] != null);
 
   const { data: config } = useGetStartupConfig();
   const { data: termsData } = useUserTermsQuery({
