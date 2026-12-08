@@ -3978,5 +3978,14 @@
   "com_mindstone_docs_persona_note": "A persona can have documents of its own. Add those on the Personas page. A persona that lists knowledge bases uses these documents only if it lists Documents.",
   "com_mindstone_docs_personas_link": "Go to Personas",
   "com_mindstone_docs_name": "the agent's knowledge base",
-  "com_mindstone_docs_try": "Try it: start a new chat and ask about something in a document."
+  "com_mindstone_docs_try": "Try it: start a new chat and ask about something in a document.",
+  "com_mindstone_theme_aviator": "Aviator",
+  "com_mindstone_theme_classic": "MindStone Classic",
+  "com_mindstone_theme_high_contrast": "High contrast",
+  "com_mindstone_theme_brand": "Your organization's theme",
+  "com_mindstone_theme_brand_named": "{{0}} (your organization)",
+  "com_mindstone_theme_mode": "Color mode",
+  "com_mindstone_mode_light": "Light",
+  "com_mindstone_mode_dark": "Dark",
+  "com_mindstone_mode_system": "Match system"
 }

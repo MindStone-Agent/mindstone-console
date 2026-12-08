@@ -326,6 +326,10 @@ export type TUser = {
   personalization?: {
     memories?: boolean;
     statefulCodeEnvironment?: StatefulCodeEnvironment;
+    /** The person's named theme (MindStone Console #154). */
+    theme?: 'aviator' | 'classic' | 'high-contrast' | 'brand';
+    /** The person's light/dark mode (MindStone Console #154). */
+    themeMode?: 'light' | 'dark' | 'system';
   };
   createdAt: string;
   updatedAt: string;

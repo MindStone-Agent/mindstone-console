@@ -63,6 +63,10 @@ export interface IUser extends Document {
   personalization?: {
     memories?: boolean;
     statefulCodeEnvironment?: StatefulCodeEnvironment;
+    /** The person's named theme (MindStone Console #154). */
+    theme?: 'aviator' | 'classic' | 'high-contrast' | 'brand';
+    /** The person's light/dark mode (MindStone Console #154). */
+    themeMode?: 'light' | 'dark' | 'system';
   };
   favorites?: TUserFavorite[];
   /** Display order for the sidebar's Pinned section: favorite and pinned-chat
@@ -114,6 +118,10 @@ export interface UpdateUserRequest {
   personalization?: {
     memories?: boolean;
     statefulCodeEnvironment?: StatefulCodeEnvironment;
+    /** The person's named theme (MindStone Console #154). */
+    theme?: 'aviator' | 'classic' | 'high-contrast' | 'brand';
+    /** The person's light/dark mode (MindStone Console #154). */
+    themeMode?: 'light' | 'dark' | 'system';
   };
   skillStates?: Record<string, boolean>;
 }

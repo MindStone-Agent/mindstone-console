@@ -157,6 +157,15 @@ const userSchema: Schema<IUser> = new Schema<IUser>(
           enum: STATEFUL_CODE_ENVIRONMENTS,
           default: 'user',
         },
+        /** MindStone Console #154: the named theme and the light/dark mode; unset until chosen. */
+        theme: {
+          type: String,
+          enum: ['aviator', 'classic', 'high-contrast', 'brand'],
+        },
+        themeMode: {
+          type: String,
+          enum: ['light', 'dark', 'system'],
+        },
       },
       default: {},
     },

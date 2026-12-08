@@ -1,4 +1,4 @@
-import { memo, useState, useCallback, useContext } from 'react';
+import { memo, useState, useCallback } from 'react';
 import Cookies from 'js-cookie';
 import { useStore } from 'jotai';
 import { buildTree } from 'librechat-data-provider';
@@ -11,7 +11,6 @@ import {
   Button,
   OGDialog,
   Separator,
-  ThemeContext,
   OGDialogTitle,
   useMediaQuery,
   OGDialogHeader,
@@ -20,15 +19,19 @@ import {
   TooltipAnchor,
   useToastContext,
 } from '@librechat/client';
+import {
+  ModeChoiceSelector,
+  ThemeChoiceSelector,
+} from '~/components/MindStone/appearance/ThemeModeSelectors';
 import SharedSubagentActivityDialog from '~/components/Chat/Subagents/SharedSubagentActivityDialog';
 import { cn, DEFAULT_APP_TITLE, getResponseStatus, selectActiveBranchTail } from '~/utils';
 import { siblingIdxFamily, siblingKey } from '~/components/Chat/Messages/Thread/state';
 import { useLocalize, useDocumentTitle, useAuthContext } from '~/hooks';
-import { ThemeSelector, LangSelector } from '~/components/Appearance';
 import { ShareMessagesProvider } from './ShareMessagesProvider';
 import { useForkSharedConvoMutation } from '~/data-provider';
 import { useGetSharedStartupConfig } from '~/data-provider';
 import { ShareArtifactsContainer } from './ShareArtifacts';
+import { LangSelector } from '~/components/Appearance';
 import AppChatSurface from '../Chat/Surface';
 import { ShareContext } from '~/Providers';
 import MessagesView from './MessagesView';
@@ -43,7 +46,6 @@ function SharedView() {
   const navigate = useNavigate();
   const { showToast } = useToastContext();
   const { isAuthReady } = useAuthContext();
-  const { theme, setTheme } = useContext(ThemeContext);
   const { shareId } = useParams();
   const jotaiStore = useStore();
   const { data: config } = useGetSharedStartupConfig(shareId, { enabled: isAuthReady });
@@ -147,13 +149,6 @@ function SharedView() {
         })
       : null;
 
-  const handleThemeChange = useCallback(
-    (value: string) => {
-      setTheme(value);
-    },
-    [setTheme],
-  );
-
   const handleLangChange = useCallback(
     (value: string) => {
       let userLang = value;
@@ -183,9 +178,7 @@ function SharedView() {
         <ShareHeader
           title={data.title}
           formattedDate={formattedDate}
-          theme={theme}
           langcode={langcode}
-          onThemeChange={handleThemeChange}
           onLangChange={handleLangChange}
           settingsLabel={localize('com_nav_settings')}
           continueLabel={localize('com_ui_continue_chat')}
@@ -307,7 +300,6 @@ function ShareTitle({ title }: { title?: string }) {
 interface ShareHeaderProps {
   title?: string;
   formattedDate: string | null;
-  theme: string;
   langcode: string;
   settingsLabel: string;
   continueLabel: string;
@@ -315,14 +307,12 @@ interface ShareHeaderProps {
   langfuseSessionUrl?: string;
   isContinuing: boolean;
   onContinue: () => void;
-  onThemeChange: (value: string) => void;
   onLangChange: (value: string) => void;
 }
 
 export function ShareHeader({
   title,
   formattedDate,
-  theme,
   langcode,
   settingsLabel,
   continueLabel,
@@ -330,7 +320,6 @@ export function ShareHeader({
   langfuseSessionUrl,
   isContinuing,
   onContinue,
-  onThemeChange,
   onLangChange,
 }: ShareHeaderProps) {
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -414,12 +403,9 @@ export function ShareHeader({
                   <OGDialogTitle>{settingsLabel}</OGDialogTitle>
                 </OGDialogHeader>
                 <div className="flex max-h-[70vh] flex-col gap-4 overflow-y-auto pt-2 text-sm">
-                  <ThemeSelector
-                    theme={theme}
-                    onChange={onThemeChange}
-                    portalElement={settingsContent}
-                    popoverClassName="z-[150]"
-                  />
+                  {/* Theme and Mode (console #154), as in Settings. */}
+                  <ThemeChoiceSelector portalElement={settingsContent} popoverClassName="z-[150]" />
+                  <ModeChoiceSelector portalElement={settingsContent} popoverClassName="z-[150]" />
                   <Separator orientation="horizontal" className="bg-border-medium/60" />
                   <LangSelector
                     langcode={langcode}

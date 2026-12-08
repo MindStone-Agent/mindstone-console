@@ -4,14 +4,12 @@ import { ShareHeader, SharedLinkUnavailable } from './ShareView';
 const defaultProps = {
   title: 'Shared conversation',
   formattedDate: 'August 27, 2026',
-  theme: 'system',
   langcode: 'en-US',
   settingsLabel: 'Settings',
   continueLabel: 'Continue chat',
   langfuseSessionLabel: 'View session in Langfuse',
   isContinuing: false,
   onContinue: jest.fn(),
-  onThemeChange: jest.fn(),
   onLangChange: jest.fn(),
 };
 
