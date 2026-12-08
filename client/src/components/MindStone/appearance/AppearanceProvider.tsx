@@ -7,6 +7,9 @@
  * - Mode (and High contrast) go to the ThemeProvider as its existing appearance strings.
  * - The choice is kept in localStorage for the sign-in page and the first paint, and on the server
  *   for a signed-in person (AppearanceServerSync saves it there, and loads it on sign-in).
+ * - Each choice the person changes is recorded as pending (in localStorage, with the account it was
+ *   made under) until the server has it, so a reload, a redirect or another page in between never
+ *   loses it, and a save sends only what was changed.
  */
 import {
   createContext,
@@ -19,14 +22,16 @@ import {
 } from 'react';
 import { useTheme } from '@librechat/client';
 import type { ReactNode } from 'react';
-import type { Appearance, ModeChoice, ThemeChoice } from './appearance';
+import type { Appearance, AppearanceField, ModeChoice, Pending, ThemeChoice } from './appearance';
 import {
   CONTRAST_QUERIES,
   MODE_STORAGE_KEY,
+  PENDING_STORAGE_KEY,
   THEME_STORAGE_KEY,
   effectiveTheme,
   installDefaultTheme,
   providerAppearance,
+  readPending,
   readStored,
 } from './appearance';
 import { useGetStartupConfig } from '~/data-provider';
@@ -34,7 +39,7 @@ import { useGetStartupConfig } from '~/data-provider';
 type Source = 'user' | 'server';
 
 export type AppearanceContextValue = {
-  /** The theme in effect, after defaults and the brand fallback. */
+  /** The theme in effect, after defaults, the brand fallback and the OS contrast request. */
   theme: ThemeChoice;
   mode: ModeChoice;
   /** Whether the person has chosen a theme, as opposed to getting the install default. */
@@ -42,13 +47,21 @@ export type AppearanceContextValue = {
   brandAvailable: boolean;
   /** The deployment's name, for labelling the brand theme. */
   brandName?: string;
-  /** The person changed it here (saved to the server when signed in), or the server sent theirs. */
+  /** The person changed it here (recorded as pending until saved), or the server sent theirs. */
   setAppearance: (next: Partial<Appearance>, source?: Source) => void;
   /** Forget a choice here (it falls back to the default), without counting as the person's change. */
-  resetAppearance: (keys: (keyof Appearance)[]) => void;
+  resetAppearance: (keys: AppearanceField[]) => void;
   /** Bumped on each change the person makes, so the server sync knows to save. */
   userChangeCount: number;
   stored: Partial<Appearance>;
+  /** The choices changed here and not yet saved, and the account they were made under. */
+  pending: Pending;
+  /** Who is signed in now (null: nobody), so new changes are recorded under them. */
+  setPendingAccount: (account: string | null) => void;
+  /** These were saved: no longer pending, unless changed again since `sent`. */
+  markSaved: (sent: Partial<Appearance>) => void;
+  /** Drop the pending record (it was another account's). */
+  dropPending: () => void;
 };
 
 const AppearanceContext = createContext<AppearanceContextValue | undefined>(undefined);
@@ -77,6 +90,11 @@ const storage = {
   },
 };
 
+const writePending = (pending: Pending) => {
+  if (pending.fields.length === 0) storage.remove(PENDING_STORAGE_KEY);
+  else storage.set(PENDING_STORAGE_KEY, JSON.stringify(pending));
+};
+
 const media = (query: string) =>
   typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     ? window.matchMedia(query)
@@ -99,6 +117,10 @@ export function AppearanceProvider({
   const defaultTheme = startupConfig?.mindstoneDefaultTheme;
 
   const [stored, setStored] = useState<Partial<Appearance>>(() => readStored(storage.get));
+  const [pending, setPending] = useState<Pending>(() =>
+    readPending(storage.get(PENDING_STORAGE_KEY)),
+  );
+  const pendingAccount = useRef<string | null>(null);
   const [userChangeCount, setUserChangeCount] = useState(0);
   const [prefersDark, setPrefersDark] = useState<boolean>(
     () => prefersDarkQuery()?.matches ?? false,
@@ -118,7 +140,7 @@ export function AppearanceProvider({
     [brandAvailable, defaultTheme],
   );
   const mode: ModeChoice = stored.mode ?? 'system';
-  const theme = effectiveTheme(stored.theme, deployment, osContrast && mode === 'system');
+  const theme = effectiveTheme(stored.theme, deployment, osContrast);
 
   const setAppearance = useCallback((next: Partial<Appearance>, source: Source = 'user') => {
     setStored((current) => {
@@ -127,10 +149,20 @@ export function AppearanceProvider({
       if (merged.mode) storage.set(MODE_STORAGE_KEY, merged.mode);
       return merged;
     });
-    if (source === 'user') setUserChangeCount((count) => count + 1);
+    if (source !== 'user') return;
+    const changed = (Object.keys(next) as AppearanceField[]).filter((key) => next[key]);
+    setPending((current) => {
+      const account = pendingAccount.current;
+      const fields =
+        current.account === account ? [...new Set([...current.fields, ...changed])] : changed;
+      const updated = { account, fields };
+      writePending(updated);
+      return updated;
+    });
+    setUserChangeCount((count) => count + 1);
   }, []);
 
-  const resetAppearance = useCallback((keys: (keyof Appearance)[]) => {
+  const resetAppearance = useCallback((keys: AppearanceField[]) => {
     setStored((current) => {
       const next = { ...current };
       for (const key of keys) {
@@ -143,7 +175,31 @@ export function AppearanceProvider({
     });
   }, []);
 
-  // Match system follows the OS scheme, and (with no Theme chosen) its contrast setting.
+  const setPendingAccount = useCallback((account: string | null) => {
+    pendingAccount.current = account;
+  }, []);
+
+  const latestStored = useRef(stored);
+  latestStored.current = stored;
+  const markSaved = useCallback((sent: Partial<Appearance>) => {
+    setPending((current) => {
+      const fields = current.fields.filter(
+        (key) => sent[key] === undefined || latestStored.current[key] !== sent[key],
+      );
+      if (fields.length === current.fields.length) return current;
+      const updated = { account: current.account, fields };
+      writePending(updated);
+      return updated;
+    });
+  }, []);
+
+  const dropPending = useCallback(() => {
+    const updated: Pending = { account: null, fields: [] };
+    writePending(updated);
+    setPending(updated);
+  }, []);
+
+  // Match system follows the OS scheme; the OS contrast request applies with no Theme chosen.
   useEffect(() => {
     const scheme = prefersDarkQuery();
     const contrast = CONTRAST_QUERIES.map((query) => media(query)).filter(
@@ -159,7 +215,7 @@ export function AppearanceProvider({
     };
   }, []);
 
-  const appearance = providerAppearance(theme, mode, prefersDark);
+  const appearance = providerAppearance(theme, mode, prefersDark, osContrast);
   const lastApplied = useRef<string | undefined>(undefined);
   useEffect(() => {
     document.documentElement.setAttribute('data-ms-theme', theme);
@@ -180,6 +236,10 @@ export function AppearanceProvider({
       resetAppearance,
       userChangeCount,
       stored,
+      pending,
+      setPendingAccount,
+      markSaved,
+      dropPending,
     }),
     [
       theme,
@@ -190,6 +250,10 @@ export function AppearanceProvider({
       setAppearance,
       resetAppearance,
       userChangeCount,
+      pending,
+      setPendingAccount,
+      markSaved,
+      dropPending,
     ],
   );
 
@@ -214,5 +278,9 @@ export function useAppearance(): AppearanceContextValue {
     resetAppearance: () => undefined,
     userChangeCount: 0,
     stored: {},
+    pending: { account: null, fields: [] },
+    setPendingAccount: () => undefined,
+    markSaved: () => undefined,
+    dropPending: () => undefined,
   };
 }

@@ -15,6 +15,25 @@ export const THEME_STORAGE_KEY = 'ms-theme';
 export const MODE_STORAGE_KEY = 'ms-theme-mode';
 /** The signed-in account whose choice this browser holds, so it never fills another account's. */
 export const ACCOUNT_STORAGE_KEY = 'ms-theme-account';
+/** The choices changed here and not yet saved, and the account they were made under (null: signed out). */
+export const PENDING_STORAGE_KEY = 'ms-theme-pending';
+
+export type AppearanceField = 'theme' | 'mode';
+export type Pending = { account: string | null; fields: AppearanceField[] };
+
+/** The stored pending record, or none. Anything malformed counts as none. */
+export function readPending(raw: string | null): Pending {
+  try {
+    const value = raw ? JSON.parse(raw) : null;
+    const fields = Array.isArray(value?.fields)
+      ? value.fields.filter((f: unknown): f is AppearanceField => f === 'theme' || f === 'mode')
+      : [];
+    const account = typeof value?.account === 'string' ? value.account : null;
+    return { account, fields: [...new Set<AppearanceField>(fields)] };
+  } catch {
+    return { account: null, fields: [] };
+  }
+}
 /** The ThemeProvider's own key: the single list this replaces, read once to carry a choice over. */
 export const LEGACY_STORAGE_KEY = 'color-theme';
 /** The OS asking for more contrast, as packages/client's ThemeProvider reads it (Windows Contrast Themes too). */
@@ -52,8 +71,8 @@ export function installDefaultTheme({
 
 /**
  * The theme in effect: a stored "brand" with no brand set any more falls back to the default. With no
- * Theme chosen, an OS request for more contrast (passed only under Match system) gives High contrast,
- * so someone who turned it on gets the accessible palette without finding this setting first.
+ * Theme chosen, an OS request for more contrast gives High contrast, in any Mode, so someone who
+ * turned it on gets the accessible palette without finding this setting first.
  */
 export function effectiveTheme(
   choice: ThemeChoice | undefined,
@@ -104,19 +123,24 @@ export function readStored(get: (key: string) => string | null): Partial<Appeara
 }
 
 /**
- * The ThemeProvider appearance for a choice. Match system is resolved here to the OS scheme (the
- * caller passes it and listens for changes), so the ThemeProvider never gets its own "system", which
- * would also switch to high contrast on the OS contrast setting whatever Theme was chosen. High
- * contrast is its own provider mode per scheme.
+ * The ThemeProvider appearance for a choice. High contrast is its own provider mode per scheme. For
+ * the other themes, Match system goes through as the ThemeProvider's own "system" (which follows the
+ * OS scheme, and is what the first paint in index.html reads), except while the OS asks for more
+ * contrast: the ThemeProvider's "system" would then switch to high contrast whatever Theme was chosen,
+ * so the scheme is resolved here instead.
  */
 export function providerAppearance(
   theme: ThemeChoice,
   mode: ModeChoice,
   prefersDark: boolean,
+  osWantsContrast = false,
 ): string {
   const dark = mode === 'dark' || (mode === 'system' && prefersDark);
   if (theme === 'high-contrast') {
     return dark ? 'high-contrast-dark' : 'high-contrast-light';
+  }
+  if (mode === 'system' && !osWantsContrast) {
+    return 'system';
   }
   return dark ? 'dark' : 'light';
 }

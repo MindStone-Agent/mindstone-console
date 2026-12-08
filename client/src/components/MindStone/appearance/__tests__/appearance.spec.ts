@@ -77,12 +77,15 @@ describe('carrying over the single Theme list it replaces', () => {
 });
 
 describe("the ThemeProvider's appearance for a choice", () => {
-  it('resolves Match system to the OS scheme for the color themes, never passing "system" on', () => {
+  it('passes Match system on for the color themes, and resolves it while the OS asks for more contrast', () => {
     for (const theme of ['aviator', 'classic', 'brand'] as const) {
       expect(providerAppearance(theme, 'light', true)).toBe('light');
       expect(providerAppearance(theme, 'dark', false)).toBe('dark');
-      expect(providerAppearance(theme, 'system', true)).toBe('dark');
-      expect(providerAppearance(theme, 'system', false)).toBe('light');
+      expect(providerAppearance(theme, 'system', true)).toBe('system');
+      // The ThemeProvider's own "system" would turn this into high contrast.
+      expect(providerAppearance(theme, 'system', true, true)).toBe('dark');
+      expect(providerAppearance(theme, 'system', false, true)).toBe('light');
+      expect(providerAppearance(theme, 'dark', false, true)).toBe('dark');
     }
   });
 

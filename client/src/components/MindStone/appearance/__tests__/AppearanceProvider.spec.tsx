@@ -66,12 +66,14 @@ describe('AppearanceProvider (console #154)', () => {
     mount();
     expect(screen.getByTestId('state')).toHaveTextContent('aviator/system');
     expect(document.documentElement.getAttribute('data-ms-theme')).toBe('aviator');
-    expect(mockSetTheme).toHaveBeenLastCalledWith('light');
+    expect(mockSetTheme).toHaveBeenLastCalledWith('system');
   });
 
-  it('Match system with a color theme follows the OS scheme as it changes', () => {
+  it("with the OS asking for more contrast, a chosen Theme's Match system is resolved here and follows the OS scheme", () => {
+    prefersContrast = true;
     localStorage.setItem('ms-theme', 'classic');
     mount();
+    expect(api.theme).toBe('classic');
     expect(mockSetTheme).toHaveBeenLastCalledWith('light');
     act(() => {
       prefersDark = true;
@@ -80,24 +82,44 @@ describe('AppearanceProvider (console #154)', () => {
     expect(mockSetTheme).toHaveBeenLastCalledWith('dark');
   });
 
-  it('the OS asking for more contrast gives High contrast only when no Theme is chosen and Mode is Match system', () => {
+  it('the OS asking for more contrast gives High contrast when no Theme is chosen, in any Mode; a chosen Theme is kept', () => {
     prefersContrast = true;
     const first = mount();
     expect(api.theme).toBe('high-contrast');
     expect(mockSetTheme).toHaveBeenLastCalledWith('high-contrast-light');
+    act(() => api.setAppearance({ mode: 'dark' }));
+    expect(api.theme).toBe('high-contrast');
+    expect(mockSetTheme).toHaveBeenLastCalledWith('high-contrast-dark');
     first.unmount();
 
+    localStorage.clear();
     localStorage.setItem('ms-theme', 'classic');
-    const chosen = mount();
+    mount();
     expect(api.theme).toBe('classic');
     expect(mockSetTheme).toHaveBeenLastCalledWith('light');
-    chosen.unmount();
+  });
 
-    localStorage.clear();
-    localStorage.setItem('ms-theme-mode', 'dark');
+  it('records each change as pending, with the account it was made under, until saved', () => {
     mount();
-    expect(api.theme).toBe('aviator');
-    expect(mockSetTheme).toHaveBeenLastCalledWith('dark');
+    act(() => api.setAppearance({ theme: 'classic' }));
+    expect(JSON.parse(localStorage.getItem('ms-theme-pending') ?? '{}')).toEqual({
+      account: null,
+      fields: ['theme'],
+    });
+    act(() => api.setPendingAccount('u1'));
+    act(() => api.setAppearance({ mode: 'dark' }));
+    expect(api.pending).toEqual({ account: 'u1', fields: ['mode'] });
+    act(() => api.markSaved({ mode: 'dark' }));
+    expect(api.pending.fields).toEqual([]);
+    expect(localStorage.getItem('ms-theme-pending')).toBeNull();
+  });
+
+  it('a save that answers after a newer change leaves the newer one pending', () => {
+    mount();
+    act(() => api.setAppearance({ theme: 'classic' }));
+    act(() => api.setAppearance({ theme: 'aviator' }));
+    act(() => api.markSaved({ theme: 'classic' }));
+    expect(api.pending.fields).toEqual(['theme']);
   });
 
   it('follows the OS contrast setting as it changes, with nothing chosen', () => {
