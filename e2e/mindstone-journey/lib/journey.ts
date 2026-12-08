@@ -321,7 +321,7 @@ export async function ensureSignedIn(page: Page, options: { stayIfSignedIn?: boo
 }
 
 /** Whether the page's refresh cookie still gets an access token (a signed-in session). */
-async function hasSession(page: Page): Promise<boolean> {
+export async function hasSession(page: Page): Promise<boolean> {
   return accessToken(page)
     .then(() => true)
     .catch((error: unknown) => {

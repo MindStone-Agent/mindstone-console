@@ -112,6 +112,7 @@ import {
   CHANGE_STEPS,
   IN_PLACE_STEPS,
   createConsoleUser,
+  hasSession,
   newUserAccount,
   consoleProbe,
   expectProbe,
@@ -3074,10 +3075,17 @@ test('J0 user-journey scaffolding: a second account signs in; one API probe as t
   // The refusal's positive control, as the Admin (the harness's own page): the route is there and answers an account
   // that is allowed, so User 2's refusal below is "not allowed", not "no such route".
   await ensureSignedIn(page, { stayIfSignedIn: true });
+  // The Admin's session (the harness's shared page, which the tests after J0 use) must survive J0. It's checked after
+  // each step, so a step that ends it is named; J0 fails on it rather than leaving the next test to fail as signed out.
+  const adminSession: Array<[string, boolean]> = [];
+  const checkAdmin = async (step: string) => adminSession.push([step, await hasSession(page)]);
+  await checkAdmin('J0 start');
   const { control } = scaffoldExpectations({ email: '', broken });
   const asAdmin = await consoleProbe(page, 'GET', control.path);
   expectProbe(asAdmin, control.expectation, 'the Admin reads the MindStone admin proxy (the positive control)');
+  await checkAdmin('after the Admin positive control');
   const user2 = await newUserAccount(browser, testInfo, 'User 2');
+  await checkAdmin('after User 2 signed in (own context)');
   try {
     const { allowed, refused } = scaffoldExpectations({ email: user2.email, broken });
     const own = await consoleProbe(user2.page, 'GET', allowed.path);
@@ -3089,8 +3097,14 @@ test('J0 user-journey scaffolding: a second account signs in; one API probe as t
       `J0: Admin ${asAdmin.method} ${asAdmin.path} ${asAdmin.status} (positive control); User 2 signed in as USER; ${own.method} ${own.path} ${own.status}; ${admin.method} ${admin.path} ${admin.status}`,
     );
   } finally {
+    await checkAdmin('after User 2 probes').catch(() => undefined);
     await user2.close();
   }
+  await checkAdmin('after User 2 context closed');
+  note(testInfo, `J0 Admin session: ${adminSession.map(([step, ok]) => `${step} ${ok ? 'signed in' : 'SIGNED OUT'}`).join('; ')}`);
+  const lost = adminSession.find(([, ok]) => !ok);
+  if (lost?.[0] === 'J0 start') throw new Error('the Admin was already signed out when J0 started (/api/auth/refresh gave no token): a test before J0 ended the session');
+  if (lost) throw new Error(`J0 left the Admin signed out: first lost ${lost[0]} (/api/auth/refresh gave no token); later tests would fail as not signed in`);
 });
 
 test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a command', async ({}, testInfo) => {
