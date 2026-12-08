@@ -3077,8 +3077,13 @@ test('J0 user-journey scaffolding: a second account signs in; one API probe as t
   await ensureSignedIn(page, { stayIfSignedIn: true });
   // The Admin's session (the harness's shared page, which the tests after J0 use) must survive J0. It's checked after
   // each step, so a step that ends it is named; J0 fails on it rather than leaving the next test to fail as signed out.
+  // Off by default (UAT_J0_SESSION_TRAIL=1 turns it on, for diagnosis only): each check renews the Admin's cookie with
+  // /api/auth/refresh, which can mask the very refresh race the gate is meant to catch (console #149).
+  const trail = process.env.UAT_J0_SESSION_TRAIL === '1';
   const adminSession: Array<[string, boolean]> = [];
-  const checkAdmin = async (step: string) => adminSession.push([step, await hasSession(page)]);
+  const checkAdmin = async (step: string) => {
+    if (trail) adminSession.push([step, await hasSession(page)]);
+  };
   await checkAdmin('J0 start');
   const { control } = scaffoldExpectations({ email: '', broken });
   const asAdmin = await consoleProbe(page, 'GET', control.path);
@@ -3101,7 +3106,7 @@ test('J0 user-journey scaffolding: a second account signs in; one API probe as t
     await user2.close();
   }
   await checkAdmin('after User 2 context closed');
-  note(testInfo, `J0 Admin session: ${adminSession.map(([step, ok]) => `${step} ${ok ? 'signed in' : 'SIGNED OUT'}`).join('; ')}`);
+  if (trail) note(testInfo, `J0 Admin session: ${adminSession.map(([step, ok]) => `${step} ${ok ? 'signed in' : 'SIGNED OUT'}`).join('; ')}`);
   const lost = adminSession.find(([, ok]) => !ok);
   if (lost?.[0] === 'J0 start') throw new Error('the Admin was already signed out when J0 started (/api/auth/refresh gave no token): a test before J0 ended the session');
   if (lost) throw new Error(`J0 left the Admin signed out: first lost ${lost[0]} (/api/auth/refresh gave no token); later tests would fail as not signed in`);

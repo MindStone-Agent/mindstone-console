@@ -171,6 +171,7 @@ for f in ${USER_JOURNEY_FLAGS}; do
   [[ "${!f:-0}" == 0 || "${!f:-0}" == 1 ]] || die "${f} must be 0 or 1, not ${!f}"
 done
 [[ "${UAT_SELFTEST_BREAK_SCAFFOLD:-0}" == 0 || "${UAT_SELFTEST_BREAK_SCAFFOLD:-0}" == 1 ]] || die "UAT_SELFTEST_BREAK_SCAFFOLD must be 0 or 1, not ${UAT_SELFTEST_BREAK_SCAFFOLD}"
+[[ "${UAT_J0_SESSION_TRAIL:-0}" == 0 || "${UAT_J0_SESSION_TRAIL:-0}" == 1 ]] || die "UAT_J0_SESSION_TRAIL must be 0 or 1, not ${UAT_J0_SESSION_TRAIL}"
 [[ "${INSTALL_MODE}" == native || "${INSTALL_MODE}" == stack ]] || die "UAT_INSTALL must be native or stack, not ${INSTALL_MODE}"
 if [[ "${INSTALL_MODE}" == stack ]]; then
   # The stack's own defaults are a live install's ports: a harness range must never reach them.
@@ -529,6 +530,7 @@ summary() {
   # when that step itself is uncounted: the steps after it ran on changed settings.
   while IFS= read -r line; do [[ -n "${line}" ]] && common+=("not put back by ${line}"); done < <(restore_failures "${EVIDENCE}/restore-failures.tsv")
   [[ -n "${UAT_SELFTEST_BLANK_MESSAGES:-}" && "${UAT_SELFTEST_BLANK_MESSAGES}" != 0 ]] && common+=("self-test sabotage on (UAT_SELFTEST_BLANK_MESSAGES=${UAT_SELFTEST_BLANK_MESSAGES})")
+  [[ "${UAT_J0_SESSION_TRAIL:-0}" == 1 ]] && common+=("J0 session trail on (UAT_J0_SESSION_TRAIL=1, diagnosis only: its checks renew the Admin's cookie and can mask a refresh race)")
   [[ "${UAT_SELFTEST_BREAK_SCAFFOLD:-0}" == 1 ]] && common+=("self-test sabotage on (UAT_SELFTEST_BREAK_SCAFFOLD=1: J0's refused probe is expected to answer 200)")
   # A user-journey flag on for a journey that isn't written yet, or off the stack install (lib/gate.sh): never a vacuous pass.
   while IFS= read -r line; do [[ -n "${line}" ]] && gate_only+=("${line}"); done < <(gate_user_reasons "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")
@@ -757,6 +759,7 @@ CONSOLE_URL="http://localhost:${CONSOLE_PORT}"
   echo "expect_shell_tools=${EXPECT_SHELL_TOOLS}"
   for f in ${USER_JOURNEY_FLAGS}; do printf '%s=%s\n' "$(printf '%s' "${f#UAT_}" | tr 'A-Z' 'a-z')" "${!f:-0}"; done
   echo "selftest_break_scaffold=${UAT_SELFTEST_BREAK_SCAFFOLD:-0}"
+  echo "j0_session_trail=${UAT_J0_SESSION_TRAIL:-0}"
   echo "node=$(node --version)"; echo "docker=$(docker --version 2>/dev/null)"; echo "os=$(uname -sm)"
   echo "started=$(date -u +%FT%TZ)"
 } >"${EVIDENCE}/run.env"
