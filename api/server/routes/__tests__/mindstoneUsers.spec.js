@@ -282,6 +282,19 @@ describe('Users routes (console #160)', () => {
       expect([admin.role, admin.disabledAt ?? null]).toEqual(['ADMIN', null]);
     });
 
+    it('a User granted the Users capabilities still cannot disable or delete their own account', async () => {
+      const disable = await request(app)
+        .post(`/api/mindstone-users/${managerId}/disable`)
+        .set(as(managerId));
+      expect(disable.status).toBe(403);
+      const del = await request(app)
+        .delete(`/api/mindstone-users/${managerId}`)
+        .set(as(managerId))
+        .send({ confirm: 'manager@example.com' });
+      expect(del.status).toBe(403);
+      expect((await db.getUserById(managerId)).disabledAt ?? null).toBeNull();
+    });
+
     it('a disabled second Admin does not count as another Admin', async () => {
       await makeUser({ email: 'off@example.com', role: SystemRoles.ADMIN, disabledAt: new Date() });
       const res = await request(app)

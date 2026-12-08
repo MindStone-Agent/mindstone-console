@@ -71,13 +71,16 @@ describe('MindStone > Users (console #160)', () => {
     expect(screen.getByRole('heading', { name: 'Accounts (2)' })).toBeInTheDocument();
   });
 
-  it('your own row has no Disable or Delete, and says why', async () => {
+  it('your own row has no Disable or Delete, and says why, even with another active Admin', async () => {
+    const other = person({ id: 'other', email: 'other@example.com', role: 'ADMIN' });
+    serve([ME, other, PAT], 2);
     render(<MindStoneUsersView />);
     await screen.findByTestId('ms-user-me@example.com');
     expect(row('me@example.com')).toHaveTextContent('(you)');
     expect(button('me@example.com', 'Disable')).toBeNull();
     expect(button('me@example.com', 'Delete')).toBeNull();
     expect(row('me@example.com')).toHaveTextContent("You can't disable or delete it");
+    expect(button('other@example.com', 'Disable')).not.toBeNull();
     expect(button('pat@example.com', 'Disable')).not.toBeNull();
   });
 
