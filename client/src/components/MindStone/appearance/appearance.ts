@@ -50,8 +50,9 @@ export function installDefaultTheme({
 
 /**
  * The theme in effect: a stored "brand" with no brand set any more falls back to the default. With no
- * Theme chosen, an OS request for more contrast gives High contrast, in any Mode, so someone who
- * turned it on gets the accessible palette without finding this setting first.
+ * Theme chosen and Color mode on Match system, an OS request for more contrast gives High contrast
+ * (the caller passes it only then), as LibreChat's system setting did, so someone who turned it on
+ * gets the accessible palette without finding this setting first.
  */
 export function effectiveTheme(
   choice: ThemeChoice | undefined,
@@ -76,9 +77,9 @@ export function fromLegacy(value: string | null | undefined): Partial<Appearance
       return { theme: 'high-contrast', mode: 'dark' };
     case 'light':
     case 'dark':
-      // An explicit scheme never followed the OS contrast setting, and the look was Aviator: keep both.
-      return { theme: 'aviator', mode: value };
     case 'system':
+      // The Theme stays unchosen, so the install default applies (a deployment's brand where it has
+      // one), as it did; an explicit scheme keeps ignoring the OS contrast setting, as it did.
       return { mode: value };
     default:
       return {};

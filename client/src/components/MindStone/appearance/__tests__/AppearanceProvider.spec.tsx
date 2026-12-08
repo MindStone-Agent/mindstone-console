@@ -82,21 +82,36 @@ describe('AppearanceProvider (console #154)', () => {
     expect(mockSetTheme).toHaveBeenLastCalledWith('dark');
   });
 
-  it('the OS asking for more contrast gives High contrast when no Theme is chosen, in any Mode; a chosen Theme is kept', () => {
+  it('the OS asking for more contrast gives High contrast only with no Theme chosen and Match system', () => {
     prefersContrast = true;
     const first = mount();
     expect(api.theme).toBe('high-contrast');
     expect(mockSetTheme).toHaveBeenLastCalledWith('high-contrast-light');
-    act(() => api.setAppearance({ mode: 'dark' }));
-    expect(api.theme).toBe('high-contrast');
-    expect(mockSetTheme).toHaveBeenLastCalledWith('high-contrast-dark');
     first.unmount();
 
-    localStorage.clear();
     localStorage.setItem('ms-theme', 'classic');
-    mount();
+    const chosen = mount();
     expect(api.theme).toBe('classic');
     expect(mockSetTheme).toHaveBeenLastCalledWith('light');
+    chosen.unmount();
+
+    localStorage.clear();
+    localStorage.setItem('ms-theme-mode', 'dark');
+    mount();
+    expect(api.theme).toBe('aviator');
+    expect(mockSetTheme).toHaveBeenLastCalledWith('dark');
+  });
+
+  it('picking a Color mode while the OS shows High contrast keeps High contrast, as their Theme', () => {
+    prefersContrast = true;
+    mount();
+    expect(api.theme).toBe('high-contrast');
+    act(() => api.setAppearance({ mode: 'dark' }));
+    expect(api.theme).toBe('high-contrast');
+    expect(api.chosen).toBe(true);
+    expect(mockSetTheme).toHaveBeenLastCalledWith('high-contrast-dark');
+    expect(localStorage.getItem('ms-theme')).toBe('high-contrast');
+    expect(api.lastChange.fields.sort()).toEqual(['mode', 'theme']);
   });
 
   it('notes what the person changes while signed out, once; changes while signed in are not noted', () => {
@@ -132,8 +147,17 @@ describe('AppearanceProvider (console #154)', () => {
     mount();
     expect(api.theme).toBe('aviator');
     expect(api.mode).toBe('dark');
+    expect(api.chosen).toBe(false);
     expect(mockSetTheme).toHaveBeenLastCalledWith('dark');
-    expect(localStorage.getItem('ms-theme')).toBe('aviator');
+    expect(localStorage.getItem('ms-theme')).toBeNull();
+  });
+
+  it('on a branded install, an explicit Light from the old setting keeps the brand', () => {
+    mockStartup = { brandTheme: { 'rgb-accent-primary': '1 2 3' }, appTitle: 'Acme' };
+    localStorage.setItem('color-theme', 'light');
+    mount();
+    expect(api.theme).toBe('brand');
+    expect(api.mode).toBe('light');
   });
 
   it('follows the OS contrast setting as it changes, with nothing chosen', () => {

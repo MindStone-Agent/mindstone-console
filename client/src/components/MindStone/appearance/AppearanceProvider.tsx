@@ -120,17 +120,27 @@ export function AppearanceProvider({
     [brandAvailable, defaultTheme],
   );
   const mode: ModeChoice = stored.mode ?? 'system';
-  const theme = effectiveTheme(stored.theme, deployment, osContrast);
+  const osHighContrast = osContrast && mode === 'system' && stored.theme === undefined;
+  const theme = effectiveTheme(stored.theme, deployment, osContrast && mode === 'system');
+  // Whether High contrast is showing only because of the OS setting, as setAppearance sees it.
+  const osHighContrastNow = useRef(osHighContrast);
+  osHighContrastNow.current = osHighContrast;
 
   const setAppearance = useCallback((next: Partial<Appearance>, source: Source = 'user') => {
+    // Picking a Color mode while High contrast shows only because of the OS setting: High contrast
+    // becomes their Theme, so the mode they pick doesn't silently switch the Theme too.
+    const change: Partial<Appearance> =
+      source === 'user' && next.mode && !next.theme && osHighContrastNow.current
+        ? { ...next, theme: 'high-contrast' }
+        : next;
     setStored((current) => {
-      const merged = { ...current, ...next };
+      const merged = { ...current, ...change };
       if (merged.theme) storage.set(THEME_STORAGE_KEY, merged.theme);
       if (merged.mode) storage.set(MODE_STORAGE_KEY, merged.mode);
       return merged;
     });
     if (source !== 'user') return;
-    const fields = (Object.keys(next) as AppearanceField[]).filter((key) => next[key]);
+    const fields = (Object.keys(change) as AppearanceField[]).filter((key) => change[key]);
     if (!signedIn.current) fields.forEach((key) => signedOutChanges.current.add(key));
     setLastChange((current) => ({ seq: current.seq + 1, fields }));
   }, []);
@@ -145,7 +155,7 @@ export function AppearanceProvider({
     return fields;
   }, []);
 
-  // Match system follows the OS scheme; the OS contrast request applies with no Theme chosen.
+  // Match system follows the OS scheme, and with no Theme chosen, the OS contrast request.
   useEffect(() => {
     const scheme = prefersDarkQuery();
     const contrast = CONTRAST_QUERIES.map((query) => media(query)).filter(
