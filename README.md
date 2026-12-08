@@ -36,6 +36,7 @@ On Windows, use the PowerShell installer instead. See [Install everything (Docke
     - **Advanced:** the **advanced-settings permission** (type `enable advanced settings` to allow sensitive changes for one hour). Below it, behind "Show configuration, system details, secrets and restart", are the system status, config editing section by section (secrets masked), stored secrets and restarting the gateway.
 
     Diagnostics (the doctor report and logs) has its own page, linked from the Overview.
+- **Theme and Mode, for each person.** In Settings, General, **Theme** is Aviator (blue and teal), MindStone Classic (the gold and near-black of mindstoneagent.ai) or High contrast, and **Mode** is Light, Dark or Match system. The sign-in pages have the same two choices in the corner. The choice is saved to your account, so it follows you to another browser once you sign in. A choice made before sign-in is kept in that browser and saved to your account when you sign in. Until someone chooses, they get the install's default: Aviator, or MindStone Classic when `MINDSTONE_DEFAULT_THEME=classic` is set. A deployment with its own brand colors (`REACT_APP_THEME_*` in `.env`) adds its brand as a Theme, named after `APP_TITLE`, and it is then the default. An automated test checks Aviator's and MindStone Classic's colors against WCAG AA contrast in both modes; High contrast has its own, stricter test.
 - **Admins and users.** A Console admin is the agent's owner. Memory and recall, the Documents page, tools (the sandbox, MCP servers and the plan) and delegation apply to admins' chats only. The first account created is the admin; accounts created after it are regular users. They chat with the agents (an admin can limit which ones with `routing.nonOwnerAgents` in the gateway config) and never see the owner's memory or documents.
 - **Credentials stay on the server.** The browser only ever talks to the Console's own server, which checks your session and admin role and then calls the gateway. The gateway token and the admin credential never reach the browser.
 
@@ -185,7 +186,7 @@ MindStone Console is a fork of [LibreChat](https://github.com/danny-avila/LibreC
 - Markdown and code rendering;
 - copying messages as rich text;
 - a UI in more than 30 languages;
-- light, dark and high-contrast themes.
+- light and dark modes.
 
 The Console turns off the LibreChat features that MindStone handles itself, or that would bypass it: other model providers, LibreChat agents, presets, memories and model parameters. LibreChat's own Skills, MCP, Run Code, Web Search and File Search are hidden too; MindStone's Skills and MCP servers pages replace the first two. LibreChat's Prompts menu is still visible; hiding what's left is tracked in [#6](https://github.com/MindStone-Agent/mindstone-console/issues/6). Conversation search needs Meilisearch: MindStone-Agent's Docker stack (path A) runs it, and this repo's `mindstone/` compose file (path B) doesn't, so search is off there. The agent, its memory, tools and model routing all live in MindStone-Agent. [MINDSTONE.md](MINDSTONE.md) lists the MindStone changes and explains how the fork is kept.
 
