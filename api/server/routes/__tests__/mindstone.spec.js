@@ -1873,6 +1873,45 @@ describe('MindStone file downloads (MindStone-Agent #219)', () => {
     expect(res.headers['content-disposition']).toBe('attachment');
   });
 
+  it('serves a .json file as JSON, still an attachment with nosniff and a sandbox CSP (MindStone-Agent #426)', async () => {
+    const disposition = 'attachment; filename="scenario.json"; filename*=UTF-8\'\'scenario.json';
+    fetchMock.mockImplementation(async () =>
+      fileAnswer(200, ['{"scenario":"x"}\n'], {
+        'content-type': 'application/json',
+        'content-disposition': disposition,
+        'content-length': '17',
+      }),
+    );
+    const res = await download('readOnly', `${ID}/scenario.json`);
+    expect(res.status).toBe(200);
+    expect(res.body.toString()).toBe('{"scenario":"x"}\n');
+    expect(res.headers['content-type']).toBe('application/json; charset=utf-8');
+    expect(res.headers['content-disposition']).toBe(disposition);
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['content-security-policy']).toBe("sandbox; default-src 'none'");
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
+  it('allows JSON exactly: script and other JSON-like types stay application/octet-stream (MindStone-Agent #426)', async () => {
+    for (const type of [
+      'text/javascript',
+      'application/javascript',
+      'application/manifest+json',
+      'application/json, text/html',
+      'text/json',
+    ]) {
+      fetchMock.mockImplementation(async () =>
+        fileAnswer(200, ['{}'], {
+          'content-type': type,
+          'content-disposition': 'attachment; filename="a.json"; filename*=UTF-8\'\'a.json',
+        }),
+      );
+      const res = await download('readOnly');
+      expect([type, res.headers['content-type']]).toEqual([type, 'application/octet-stream']);
+      expect(res.headers['x-content-type-options']).toBe('nosniff');
+    }
+  });
+
   it('refuses a malformed id without asking the gateway', async () => {
     for (const bad of [
       '..%2F..%2Fadmin%2Fconfig',
