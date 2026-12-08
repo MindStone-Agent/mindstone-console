@@ -1,0 +1,215 @@
+/**
+ * MindStone > Users (console #160), with the English strings a reader sees.
+ */
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { UserItem } from '../UsersView';
+import english from '~/locales/en/translation.json';
+import MindStoneUsersView from '../UsersView';
+
+const mockGet = jest.fn();
+const mockPost = jest.fn();
+const mockPatch = jest.fn();
+const mockDelete = jest.fn();
+jest.mock('librechat-data-provider', () => ({
+  request: {
+    get: (...args: unknown[]) => mockGet(...args),
+    post: (...args: unknown[]) => mockPost(...args),
+    patch: (...args: unknown[]) => mockPatch(...args),
+    deleteWithOptions: (...args: unknown[]) => mockDelete(...args),
+  },
+}));
+
+const mockLocalize = (key: string, values?: Record<string, string>) => {
+  let text = (english as Record<string, string>)[key] ?? key;
+  for (const [k, v] of Object.entries(values ?? {})) text = text.split(`{{${k}}}`).join(v);
+  return text;
+};
+jest.mock('~/hooks', () => ({
+  useLocalize: () => mockLocalize,
+  useAuthContext: () => ({ user: { id: 'me' } }),
+}));
+
+const person = (over: Partial<UserItem>): UserItem => ({
+  id: 'x',
+  name: 'Person',
+  email: 'person@example.com',
+  username: 'person',
+  role: 'USER',
+  status: 'active',
+  mustChangePassword: false,
+  createdAt: '2026-12-01T10:00:00.000Z',
+  lastLoginAt: null,
+  ...over,
+});
+
+const ME = person({ id: 'me', name: 'Me Admin', email: 'me@example.com', role: 'ADMIN' });
+const PAT = person({ id: 'pat', name: 'Pat', email: 'pat@example.com', mustChangePassword: true });
+
+function serve(users: UserItem[], enabledAdmins = 1, entries: unknown[] = []) {
+  mockGet.mockImplementation(async (url: string) =>
+    url.includes('/audit') ? { entries } : { users, total: users.length, enabledAdmins },
+  );
+}
+
+const row = (email: string) => screen.getByTestId(`ms-user-${email}`);
+const button = (email: string, name: string) => within(row(email)).queryByRole('button', { name });
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  serve([ME, PAT]);
+});
+
+describe('MindStone > Users (console #160)', () => {
+  it('says accounts are made by an Admin and lists each one with its role, status and sign-ins', async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    expect(screen.getByTestId('ms-users-intro')).toHaveTextContent('there is no sign-up page');
+    expect(row('pat@example.com')).toHaveTextContent(
+      'User · Active · Changes password at next sign-in',
+    );
+    expect(row('pat@example.com')).toHaveTextContent('Never signed in');
+    expect(screen.getByRole('heading', { name: 'Accounts (2)' })).toBeInTheDocument();
+  });
+
+  it('your own row has no Disable or Delete, and says why', async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-me@example.com');
+    expect(row('me@example.com')).toHaveTextContent('(you)');
+    expect(button('me@example.com', 'Disable')).toBeNull();
+    expect(button('me@example.com', 'Delete')).toBeNull();
+    expect(row('me@example.com')).toHaveTextContent("You can't disable or delete it");
+    expect(button('pat@example.com', 'Disable')).not.toBeNull();
+  });
+
+  it('the only active Admin has no Disable or Delete, as the server count says, even when a search hides the others', async () => {
+    const solo = person({ id: 'solo', email: 'solo@example.com', role: 'ADMIN' });
+    serve([ME, solo], 1);
+    const first = render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-solo@example.com');
+    expect(button('solo@example.com', 'Disable')).toBeNull();
+    expect(row('solo@example.com')).toHaveTextContent('This is the only active Admin');
+    first.unmount();
+    serve([solo], 2);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-solo@example.com');
+    expect(button('solo@example.com', 'Disable')).not.toBeNull();
+  });
+
+  it('creating with a temporary password sends no password and shows the one it gets back, once', async () => {
+    mockPost.mockResolvedValue({
+      user: person({ id: 'new', email: 'new@example.com', mustChangePassword: true }),
+      temporaryPassword: 'Tmp-abc123XYZ_def4',
+    });
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Add a user' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'New One' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@example.com' } });
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'newone' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await screen.findByTestId('ms-users-temp-password');
+    expect(mockPost).toHaveBeenCalledWith('/api/mindstone-users', {
+      name: 'New One',
+      email: 'new@example.com',
+      username: 'newone',
+      role: 'USER',
+    });
+    expect(screen.getByTestId('ms-users-temp-password')).toHaveTextContent('Tmp-abc123XYZ_def4');
+    expect(screen.getByTestId('ms-users-temp-password')).toHaveTextContent("It's shown only now");
+    expect(screen.getByRole('status')).toHaveTextContent('Created new@example.com.');
+  });
+
+  it('creating with a typed password sends it and shows nothing back', async () => {
+    mockPost.mockResolvedValue({ user: person({ id: 'new', email: 'typed@example.com' }) });
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Add a user' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Typed' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'typed@example.com' } });
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'typed' } });
+    fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'ADMIN' } });
+    fireEvent.click(screen.getByLabelText(/Type a password/));
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'Typed-pass-123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    expect(mockPost.mock.calls[0][1]).toMatchObject({ role: 'ADMIN', password: 'Typed-pass-123' });
+    await screen.findByRole('status');
+    expect(screen.queryByTestId('ms-users-temp-password')).toBeNull();
+  });
+
+  it('a refusal shows the server’s own words', async () => {
+    mockPost.mockRejectedValue({
+      response: { data: { error: 'Another account already uses that email.' } },
+    });
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Add a user' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Dup' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'pat@example.com' } });
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'dup' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Another account already uses that email.',
+    );
+  });
+
+  it('delete waits for the account’s email typed out, then sends it as the confirmation', async () => {
+    mockDelete.mockResolvedValue({ deleted: true });
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    fireEvent.click(button('pat@example.com', 'Delete') as HTMLElement);
+    expect(row('pat@example.com')).toHaveTextContent('conversations, agents, files, memories');
+    const go = within(row('pat@example.com')).getByRole('button', { name: 'Delete account' });
+    expect(go).toBeDisabled();
+    fireEvent.change(
+      within(row('pat@example.com')).getByLabelText('Type pat@example.com to confirm'),
+      {
+        target: { value: 'PAT@example.com' },
+      },
+    );
+    expect(go).toBeEnabled();
+    fireEvent.click(go);
+    await waitFor(() =>
+      expect(mockDelete).toHaveBeenCalledWith('/api/mindstone-users/pat', {
+        data: { confirm: 'PAT@example.com' },
+      }),
+    );
+  });
+
+  it('disable asks first and says nothing they own is deleted; reset shows the new temporary password', async () => {
+    mockPost.mockImplementation(async (url: string) =>
+      url.endsWith('/reset-password') ? { temporaryPassword: 'Reset-pass-XYZ_123' } : {},
+    );
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    fireEvent.click(button('pat@example.com', 'Disable') as HTMLElement);
+    expect(row('pat@example.com')).toHaveTextContent('Nothing they own is deleted.');
+    fireEvent.click(
+      within(row('pat@example.com')).getByRole('button', { name: 'Disable account' }),
+    );
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith('/api/mindstone-users/pat/disable', {}),
+    );
+    fireEvent.click(button('pat@example.com', 'Reset password') as HTMLElement);
+    fireEvent.click(within(row('pat@example.com')).getByRole('button', { name: 'Reset password' }));
+    expect(await screen.findByTestId('ms-users-temp-password')).toHaveTextContent(
+      'Reset-pass-XYZ_123',
+    );
+  });
+
+  it('lists account changes in words', async () => {
+    serve([ME, PAT], 1, [
+      {
+        id: 'a1',
+        action: 'user.disabled',
+        at: '2026-12-08T10:00:00.000Z',
+        actor: 'me@example.com',
+        target: 'pat@example.com',
+      },
+    ]);
+    render(<MindStoneUsersView />);
+    expect(await screen.findByTestId('ms-users-audit')).toHaveTextContent(
+      'me@example.com disabled pat@example.com',
+    );
+  });
+});

@@ -125,6 +125,7 @@ module.exports = {
   temporaryPassword,
   normalizeEmail,
   guardAccountChange,
+  countOtherEnabledAdmins,
   revokeSessions,
   toListItem,
   auditAccountChange,

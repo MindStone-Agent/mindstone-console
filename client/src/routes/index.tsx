@@ -19,6 +19,7 @@ import MindStoneSecretsView from '~/components/MindStone/SecretsView';
 import MindStoneModelsView from '~/components/MindStone/ModelsView';
 import MindStoneSkillsView from '~/components/MindStone/SkillsView';
 import MindStoneMemoryView from '~/components/MindStone/MemoryView';
+import MindStoneUsersView from '~/components/MindStone/UsersView';
 import MindStoneUsageView from '~/components/MindStone/UsageView';
 import MindStoneMcpView from '~/components/MindStone/McpView';
 import { OAuthSuccess, OAuthError } from '~/components/OAuth';
@@ -187,6 +188,15 @@ export const router = createBrowserRouter(
               element: (
                 <MindStoneAdminRoute>
                   <MindStoneApprovalsView />
+                </MindStoneAdminRoute>
+              ),
+            },
+            {
+              /** MindStone Users (console #160). The server routes enforce admin. */
+              path: 'mindstone/users',
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneUsersView />
                 </MindStoneAdminRoute>
               ),
             },

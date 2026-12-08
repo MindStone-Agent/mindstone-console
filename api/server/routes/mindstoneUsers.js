@@ -121,11 +121,12 @@ router.get('/', requireRead, async (req, res) => {
           })),
         }
       : {};
-    const [found, total] = await Promise.all([
+    const [found, total, enabledAdmins] = await Promise.all([
       db.findUsers(filter, LIST_FIELDS, { limit, offset, sort: { createdAt: -1 } }),
       db.countUsers(filter),
+      users.countOtherEnabledAdmins(),
     ]);
-    return res.json({ users: found.map(users.toListItem), total, limit, offset });
+    return res.json({ users: found.map(users.toListItem), total, enabledAdmins, limit, offset });
   } catch (error) {
     logger.error('[mindstone-users] list failed', error?.message);
     return res.status(500).json({ error: 'Could not list the users.' });

@@ -843,3 +843,30 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     expect(getCallsForUrl('/api/messages')).toHaveLength(1);
   });
 });
+
+describe('axios 401 interceptor — a disabled account (MindStone Console #160)', () => {
+  it('goes straight to sign-in with the reason, without trying a refresh it cannot win', async () => {
+    expect.assertions(2);
+    setTokenHeader('some-token');
+    setWindowLocation({
+      href: 'http://localhost/c/some-conversation',
+      pathname: '/c/some-conversation',
+      search: '',
+      hash: '',
+    } as Partial<Location>);
+
+    mockAdapter.mockRejectedValueOnce({
+      response: { status: 401, data: { message: 'disabled', code: 'account_disabled' } },
+      config: { url: '/api/messages', headers: {} },
+    });
+
+    try {
+      await axios.get('/api/messages');
+    } catch {
+      // expected rejection
+    }
+
+    expect(getCallsForUrl('api/auth/refresh')).toHaveLength(0);
+    expect(window.location.href).toBe('/login?error=account_disabled');
+  });
+});

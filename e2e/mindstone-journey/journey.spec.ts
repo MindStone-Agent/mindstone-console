@@ -1276,6 +1276,7 @@ const J13_PAGES: { id: string; heading: string }[] = [
   { id: 'memory', heading: 'Memory' },
   { id: 'approvals', heading: 'Approvals' },
   { id: 'providers', heading: 'Model providers' },
+  { id: 'users', heading: 'Users' },
   { id: 'mindstone', heading: 'MindStone settings' },
 ];
 /** A model id as the gateway lists it, which the menu must not show once the Console knows the agent's name. */

@@ -25,6 +25,7 @@ import {
   useAgentsMap,
   useFileMap,
 } from '~/hooks';
+import ChangePasswordScreen from '~/components/MindStone/ChangePasswordScreen';
 import KeyboardShortcutsDialog from '~/components/Nav/KeyboardShortcutsDialog';
 import KeyboardDeleteDialog from '~/components/Nav/KeyboardDeleteDialog';
 import { useUserTermsQuery, useGetStartupConfig } from '~/data-provider';
@@ -90,7 +91,7 @@ export default function Root() {
     },
     [setSidebarExpanded],
   );
-  const { isAuthenticated, logout } = useAuthContext();
+  const { isAuthenticated, logout, user } = useAuthContext();
   /** Releases feature-catalog queries after first paint on browser idle. */
   useCatalogWarmup(isAuthenticated);
 
@@ -134,6 +135,11 @@ export default function Root() {
 
   if (!isAuthenticated) {
     return null;
+  }
+
+  /** MindStone Console #160: a temporary password must be changed before anything else. */
+  if (user?.mustChangePassword === true) {
+    return <ChangePasswordScreen />;
   }
 
   return (

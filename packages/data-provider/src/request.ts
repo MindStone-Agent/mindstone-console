@@ -253,12 +253,15 @@ const startAuthRecovery = (retryRefresh?: boolean) => {
   return state.refreshPromise;
 };
 
-const redirectToLoginOnce = () => {
+/** `reason`: an error code the sign-in page explains (MindStone Console #160: `account_disabled`). */
+const redirectToLoginOnce = (reason?: string) => {
   if (isAuthRedirectInProgress()) {
     return;
   }
 
-  const href = endpoints.apiBaseUrl() + endpoints.buildLoginRedirectUrl();
+  const href =
+    endpoints.apiBaseUrl() +
+    (reason ? `/login?error=${encodeURIComponent(reason)}` : endpoints.buildLoginRedirectUrl());
   setAuthRedirectStartedAt();
   window.dispatchEvent(new CustomEvent(AUTH_REDIRECT_EVENT, { detail: { href } }));
   window.location.href = href;
@@ -408,6 +411,12 @@ if (typeof window !== 'undefined') {
       }
 
       if (isAuthRedirectInProgress()) {
+        return Promise.reject(error);
+      }
+
+      /** MindStone Console #160: a disabled account can't refresh its way back; say why at sign-in. */
+      if (error.response.status === 401 && error.response.data?.code === 'account_disabled') {
+        redirectToLoginOnce('account_disabled');
         return Promise.reject(error);
       }
 
