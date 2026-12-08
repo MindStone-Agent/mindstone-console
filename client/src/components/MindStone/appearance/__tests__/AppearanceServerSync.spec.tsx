@@ -165,6 +165,21 @@ describe('AppearanceServerSync (console #154)', () => {
     expect(mockPut).toHaveBeenCalledTimes(1);
   });
 
+  it('after someone signs out, a choice made on the sign-in page is saved to the next account', async () => {
+    mockGet.mockResolvedValue({ theme: 'aviator', mode: 'system' });
+    signIn('alice');
+    const view = render(tree());
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+    signOut();
+    view.rerender(tree());
+    act(() => api.setAppearance({ theme: 'high-contrast' }));
+    signIn('bob');
+    view.rerender(tree());
+    await waitFor(() => expect(mockPut).toHaveBeenCalledWith(URL, { theme: 'high-contrast' }));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+    expect(api.theme).toBe('high-contrast');
+  });
+
   it('after sign-in, each change saves just the choice that changed', async () => {
     mockGet.mockResolvedValue({ theme: 'aviator', mode: 'system' });
     signIn('u1');
