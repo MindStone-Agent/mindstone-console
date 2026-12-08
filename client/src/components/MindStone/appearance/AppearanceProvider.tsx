@@ -1,15 +1,15 @@
 /**
  * Applies the person's Theme and Mode (console #154) and keeps them. It sits inside the
- * ThemeProvider, above the router, so the sign-in page has it too.
+ * ThemeProvider, above the router, so the sign-in page has it too, and it stays mounted as the
+ * person moves between the sign-in, register and reset pages.
  *
  * - Theme sets <html data-ms-theme>, which theme-mindstone-classic.css keys on. "brand" lets
  *   RuntimeBrand apply the deployment's colors; any other theme clears them.
  * - Mode (and High contrast) go to the ThemeProvider as its existing appearance strings.
  * - The choice is kept in localStorage for the sign-in page and the first paint, and on the server
  *   for a signed-in person (AppearanceServerSync saves it there, and loads it on sign-in).
- * - Each choice the person changes is recorded as pending (in localStorage, with the account it was
- *   made under) until the server has it, so a reload, a redirect or another page in between never
- *   loses it, and a save sends only what was changed.
+ * - What the person changes while signed out is noted in memory (never in storage), so the sync
+ *   can save it to the account they sign in to in this tab, and to no other.
  */
 import {
   createContext,
@@ -22,21 +22,22 @@ import {
 } from 'react';
 import { useTheme } from '@librechat/client';
 import type { ReactNode } from 'react';
-import type { Appearance, AppearanceField, ModeChoice, Pending, ThemeChoice } from './appearance';
+import type { Appearance, AppearanceField, ModeChoice, ThemeChoice } from './appearance';
 import {
   CONTRAST_QUERIES,
   MODE_STORAGE_KEY,
-  PENDING_STORAGE_KEY,
   THEME_STORAGE_KEY,
   effectiveTheme,
   installDefaultTheme,
   providerAppearance,
-  readPending,
   readStored,
 } from './appearance';
 import { useGetStartupConfig } from '~/data-provider';
 
 type Source = 'user' | 'server';
+
+/** The person's latest change: which choices, numbered so each one is seen once. */
+export type UserChange = { seq: number; fields: AppearanceField[] };
 
 export type AppearanceContextValue = {
   /** The theme in effect, after defaults, the brand fallback and the OS contrast request. */
@@ -47,21 +48,15 @@ export type AppearanceContextValue = {
   brandAvailable: boolean;
   /** The deployment's name, for labelling the brand theme. */
   brandName?: string;
-  /** The person changed it here (recorded as pending until saved), or the server sent theirs. */
+  /** The person changed it here, or the server sent theirs. */
   setAppearance: (next: Partial<Appearance>, source?: Source) => void;
-  /** Forget a choice here (it falls back to the default), without counting as the person's change. */
-  resetAppearance: (keys: AppearanceField[]) => void;
-  /** Bumped on each change the person makes, so the server sync knows to save. */
-  userChangeCount: number;
+  /** The person's latest change (seq 0: none yet). */
+  lastChange: UserChange;
   stored: Partial<Appearance>;
-  /** The choices changed here and not yet saved, and the account they were made under. */
-  pending: Pending;
-  /** Who is signed in now (null: nobody), so new changes are recorded under them. */
-  setPendingAccount: (account: string | null) => void;
-  /** These were saved: no longer pending, unless changed again since `sent`. */
-  markSaved: (sent: Partial<Appearance>) => void;
-  /** Drop the pending record (it was another account's). */
-  dropPending: () => void;
+  /** Whether someone is signed in, as the server sync sees it; until then, changes are noted. */
+  setSignedIn: (signedIn: boolean) => void;
+  /** The choices changed while signed out since the last sign-in; reading them clears the note. */
+  takeSignedOutChanges: () => AppearanceField[];
 };
 
 const AppearanceContext = createContext<AppearanceContextValue | undefined>(undefined);
@@ -81,18 +76,6 @@ const storage = {
       // Storage is optional; the server keeps a signed-in person's choice.
     }
   },
-  remove: (key: string) => {
-    try {
-      window.localStorage.removeItem(key);
-    } catch {
-      // As above.
-    }
-  },
-};
-
-const writePending = (pending: Pending) => {
-  if (pending.fields.length === 0) storage.remove(PENDING_STORAGE_KEY);
-  else storage.set(PENDING_STORAGE_KEY, JSON.stringify(pending));
 };
 
 const media = (query: string) =>
@@ -117,11 +100,9 @@ export function AppearanceProvider({
   const defaultTheme = startupConfig?.mindstoneDefaultTheme;
 
   const [stored, setStored] = useState<Partial<Appearance>>(() => readStored(storage.get));
-  const [pending, setPending] = useState<Pending>(() =>
-    readPending(storage.get(PENDING_STORAGE_KEY)),
-  );
-  const pendingAccount = useRef<string | null>(null);
-  const [userChangeCount, setUserChangeCount] = useState(0);
+  const [lastChange, setLastChange] = useState<UserChange>({ seq: 0, fields: [] });
+  const signedIn = useRef(false);
+  const signedOutChanges = useRef(new Set<AppearanceField>());
   const [prefersDark, setPrefersDark] = useState<boolean>(
     () => prefersDarkQuery()?.matches ?? false,
   );
@@ -150,53 +131,19 @@ export function AppearanceProvider({
       return merged;
     });
     if (source !== 'user') return;
-    const changed = (Object.keys(next) as AppearanceField[]).filter((key) => next[key]);
-    setPending((current) => {
-      const account = pendingAccount.current;
-      const fields =
-        current.account === account ? [...new Set([...current.fields, ...changed])] : changed;
-      const updated = { account, fields };
-      writePending(updated);
-      return updated;
-    });
-    setUserChangeCount((count) => count + 1);
+    const fields = (Object.keys(next) as AppearanceField[]).filter((key) => next[key]);
+    if (!signedIn.current) fields.forEach((key) => signedOutChanges.current.add(key));
+    setLastChange((current) => ({ seq: current.seq + 1, fields }));
   }, []);
 
-  const resetAppearance = useCallback((keys: AppearanceField[]) => {
-    setStored((current) => {
-      const next = { ...current };
-      for (const key of keys) {
-        delete next[key];
-        // Mode stays written (as its default), so the old single setting is never read again.
-        if (key === 'theme') storage.remove(THEME_STORAGE_KEY);
-        else storage.set(MODE_STORAGE_KEY, 'system');
-      }
-      return next;
-    });
+  const setSignedIn = useCallback((value: boolean) => {
+    signedIn.current = value;
   }, []);
 
-  const setPendingAccount = useCallback((account: string | null) => {
-    pendingAccount.current = account;
-  }, []);
-
-  const latestStored = useRef(stored);
-  latestStored.current = stored;
-  const markSaved = useCallback((sent: Partial<Appearance>) => {
-    setPending((current) => {
-      const fields = current.fields.filter(
-        (key) => sent[key] === undefined || latestStored.current[key] !== sent[key],
-      );
-      if (fields.length === current.fields.length) return current;
-      const updated = { account: current.account, fields };
-      writePending(updated);
-      return updated;
-    });
-  }, []);
-
-  const dropPending = useCallback(() => {
-    const updated: Pending = { account: null, fields: [] };
-    writePending(updated);
-    setPending(updated);
+  const takeSignedOutChanges = useCallback(() => {
+    const fields = [...signedOutChanges.current];
+    signedOutChanges.current.clear();
+    return fields;
   }, []);
 
   // Match system follows the OS scheme; the OS contrast request applies with no Theme chosen.
@@ -233,13 +180,10 @@ export function AppearanceProvider({
       brandAvailable,
       brandName: brandAvailable ? startupConfig?.appTitle || undefined : undefined,
       setAppearance,
-      resetAppearance,
-      userChangeCount,
+      lastChange,
       stored,
-      pending,
-      setPendingAccount,
-      markSaved,
-      dropPending,
+      setSignedIn,
+      takeSignedOutChanges,
     }),
     [
       theme,
@@ -248,12 +192,9 @@ export function AppearanceProvider({
       brandAvailable,
       startupConfig?.appTitle,
       setAppearance,
-      resetAppearance,
-      userChangeCount,
-      pending,
-      setPendingAccount,
-      markSaved,
-      dropPending,
+      lastChange,
+      setSignedIn,
+      takeSignedOutChanges,
     ],
   );
 
@@ -275,12 +216,9 @@ export function useAppearance(): AppearanceContextValue {
     chosen: false,
     brandAvailable: false,
     setAppearance: () => undefined,
-    resetAppearance: () => undefined,
-    userChangeCount: 0,
+    lastChange: { seq: 0, fields: [] },
     stored: {},
-    pending: { account: null, fields: [] },
-    setPendingAccount: () => undefined,
-    markSaved: () => undefined,
-    dropPending: () => undefined,
+    setSignedIn: () => undefined,
+    takeSignedOutChanges: () => [],
   };
 }

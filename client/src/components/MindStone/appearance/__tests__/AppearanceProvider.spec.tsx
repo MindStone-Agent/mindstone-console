@@ -99,27 +99,31 @@ describe('AppearanceProvider (console #154)', () => {
     expect(mockSetTheme).toHaveBeenLastCalledWith('light');
   });
 
-  it('records each change as pending, with the account it was made under, until saved', () => {
+  it('notes what the person changes while signed out, once; changes while signed in are not noted', () => {
     mount();
     act(() => api.setAppearance({ theme: 'classic' }));
-    expect(JSON.parse(localStorage.getItem('ms-theme-pending') ?? '{}')).toEqual({
-      account: null,
-      fields: ['theme'],
-    });
-    act(() => api.setPendingAccount('u1'));
     act(() => api.setAppearance({ mode: 'dark' }));
-    expect(api.pending).toEqual({ account: 'u1', fields: ['mode'] });
-    act(() => api.markSaved({ mode: 'dark' }));
-    expect(api.pending.fields).toEqual([]);
-    expect(localStorage.getItem('ms-theme-pending')).toBeNull();
+    expect(api.takeSignedOutChanges().sort()).toEqual(['mode', 'theme']);
+    expect(api.takeSignedOutChanges()).toEqual([]);
+    act(() => api.setSignedIn(true));
+    act(() => api.setAppearance({ theme: 'aviator' }));
+    expect(api.takeSignedOutChanges()).toEqual([]);
+    expect(api.lastChange.fields).toEqual(['theme']);
   });
 
-  it('a save that answers after a newer change leaves the newer one pending', () => {
+  it('a value from the server is applied without counting as a change, or being noted', () => {
+    mount();
+    const before = api.lastChange.seq;
+    act(() => api.setAppearance({ theme: 'classic' }, 'server'));
+    expect(api.theme).toBe('classic');
+    expect(api.lastChange.seq).toBe(before);
+    expect(api.takeSignedOutChanges()).toEqual([]);
+  });
+
+  it('nothing about a change is kept in storage except the choice itself', () => {
     mount();
     act(() => api.setAppearance({ theme: 'classic' }));
-    act(() => api.setAppearance({ theme: 'aviator' }));
-    act(() => api.markSaved({ theme: 'classic' }));
-    expect(api.pending.fields).toEqual(['theme']);
+    expect(Object.keys(localStorage).sort()).toEqual(['ms-theme', 'ms-theme-mode']);
   });
 
   it('follows the OS contrast setting as it changes, with nothing chosen', () => {
@@ -181,15 +185,8 @@ describe('AppearanceProvider (console #154)', () => {
     expect(mockSetTheme).toHaveBeenLastCalledWith('dark');
     expect(localStorage.getItem('ms-theme')).toBe('classic');
     expect(localStorage.getItem('ms-theme-mode')).toBe('dark');
-    expect(api.userChangeCount).toBe(1);
+    expect(api.lastChange).toEqual({ seq: 1, fields: ['theme', 'mode'] });
     expect(api.chosen).toBe(true);
-  });
-
-  it('a value from the server is applied without counting as a change to save back', () => {
-    mount();
-    act(() => api.setAppearance({ theme: 'high-contrast' }, 'server'));
-    expect(api.theme).toBe('high-contrast');
-    expect(api.userChangeCount).toBe(0);
   });
 
   it('carries over the old single setting on first load', () => {

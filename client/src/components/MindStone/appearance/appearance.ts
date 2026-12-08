@@ -13,28 +13,6 @@ export type ModeChoice = (typeof MODES)[number];
 /** Where the choice is kept in the browser, for the sign-in page and the first paint. */
 export const THEME_STORAGE_KEY = 'ms-theme';
 export const MODE_STORAGE_KEY = 'ms-theme-mode';
-/** The signed-in account whose choice this browser holds, so it never fills another account's. */
-export const ACCOUNT_STORAGE_KEY = 'ms-theme-account';
-/** The choices changed here and not yet saved, and the account they were made under (null: signed out). */
-export const PENDING_STORAGE_KEY = 'ms-theme-pending';
-
-export type AppearanceField = 'theme' | 'mode';
-export type Pending = { account: string | null; fields: AppearanceField[] };
-
-/** The stored pending record, or none. Anything malformed counts as none. */
-export function readPending(raw: string | null): Pending {
-  try {
-    const value = raw ? JSON.parse(raw) : null;
-    const fields = Array.isArray(value?.fields)
-      ? value.fields.filter((f: unknown): f is AppearanceField => f === 'theme' || f === 'mode')
-      : [];
-    const account = typeof value?.account === 'string' ? value.account : null;
-    return { account, fields: [...new Set<AppearanceField>(fields)] };
-  } catch {
-    return { account: null, fields: [] };
-  }
-}
-/** The ThemeProvider's own key: the single list this replaces, read once to carry a choice over. */
 export const LEGACY_STORAGE_KEY = 'color-theme';
 /** The OS asking for more contrast, as packages/client's ThemeProvider reads it (Windows Contrast Themes too). */
 export const CONTRAST_QUERIES = [
@@ -49,6 +27,7 @@ export const isModeChoice = (value: unknown): value is ModeChoice =>
   typeof value === 'string' && (MODES as readonly string[]).includes(value);
 
 export type Appearance = { theme: ThemeChoice; mode: ModeChoice };
+export type AppearanceField = keyof Appearance;
 
 export type DeploymentAppearance = {
   /** A runtime or build-time brand is set (REACT_APP_THEME_*), so "brand" is a theme here. */
