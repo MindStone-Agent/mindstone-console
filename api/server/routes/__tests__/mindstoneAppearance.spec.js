@@ -143,6 +143,18 @@ describe('/api/mindstone-appearance', () => {
     expect((await mockUser.findById(alice._id).lean()).personalization.theme).toBe('classic');
   });
 
+  it('reads an unknown stored value as null, so the client falls back to its default', async () => {
+    // Written past the schema, as another version of the Console could have left it.
+    const user = await makeUser();
+    await mockUser.collection.updateOne(
+      { _id: user._id },
+      { $set: { 'personalization.theme': 'neon', 'personalization.themeMode': 'dusk' } },
+    );
+    signedIn = String(user._id);
+    const res = await request(app).get('/api/mindstone-appearance').expect(200);
+    expect(res.body).toEqual({ theme: null, mode: null });
+  });
+
   it('the schema itself refuses a value the route would not send', async () => {
     const user = await makeUser();
     await expect(
