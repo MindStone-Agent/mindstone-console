@@ -29,6 +29,7 @@
  * step with "state changed: review this PENDING test", so a landed (or half
  * landed) feature can't sit unnoticed as PENDING.
  */
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -131,6 +132,7 @@ const ISSUES = {
   settingsParity: 'MindStone-Agent#140 (settings parity: every setup choice has a Settings equivalent)',
   usage: 'MindStone-Agent#323 (usage and cost report)',
   userJourneys: 'MindStone-Agent#388 (user-journey scaffolding, epic #387)',
+  shellTools: 'MindStone-Agent shell tools for the agent (Admin setting: off, in the sandbox, on the server)',
 };
 
 /** The phrase as a phone or autocomplete types it: a capital and a trailing space (#18). */
@@ -3088,6 +3090,85 @@ test('J0 user-journey scaffolding: a second account signs in; one API probe as t
     );
   } finally {
     await user2.close();
+  }
+});
+
+test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a command', async ({}, testInfo) => {
+  testInfo.setTimeout(10 * 60_000);
+  const expectShell = process.env.UAT_EXPECT_SHELL_TOOLS === '1';
+  testInfo.annotations.push({ type: 'label', description: expectShell ? 'gated: UAT_EXPECT_SHELL_TOOLS=1' : 'not gated' });
+  requireSetupDone();
+  await ensureSignedIn(page, { stayIfSignedIn: true });
+  await navigate(page, '/mindstone');
+
+  // The gateway's route and the Settings card: without them (a MindStone-Agent or Console before shell tools)
+  // J15 is PENDING, or FAILs with the flag.
+  type Shell = { mode?: string; sandbox?: { available?: boolean } };
+  const before = await consoleApi<Shell>(page, 'GET', '/api/mindstone/admin/tools/shell');
+  const card = page.getByTestId('ms-shell-tools');
+  const hasCard = await appears(card, 15_000);
+  if (before.status !== 200 || typeof before.json?.mode !== 'string' || !hasCard) {
+    const why = `no shell tools setting (GET tools/shell -> ${before.status}; card on Settings: ${hasCard ? 'yes' : 'no'})`;
+    if (expectShell) throw new Error(`${why}, and UAT_EXPECT_SHELL_TOOLS=1 requires it`);
+    test.fixme(true, `PENDING ${ISSUES.shellTools}: ${why}. Not gated (set UAT_EXPECT_SHELL_TOOLS=1 to require it).`);
+    return;
+  }
+  const previous = before.json.mode;
+  // The stack ships the sandbox, so the recommended choice is the one to drive; a gateway without one
+  // (a native install) is driven on the server instead.
+  const choice = before.json.sandbox?.available === true ? 'sandbox' : 'server';
+  note(testInfo, `shell tools before: ${previous}; driving: ${choice}`);
+  const evidence: Record<string, unknown> = { previous, choice };
+  try {
+    await test.step(`S1: the Admin picks ${choice === 'sandbox' ? 'In the sandbox' : 'On the server'} on Settings`, async () => {
+      await card.scrollIntoViewIfNeeded();
+      await page.getByTestId(`ms-shell-mode-${choice}`).check();
+      if (choice === 'server') await page.getByTestId('ms-shell-server-confirm').click();
+      const ask = page.getByTestId('ms-shell-tools-advanced');
+      if (await appears(ask, 5_000)) {
+        // Advanced settings expire after an hour: the card asks inline, as the Approvals page does.
+        await ask.getByLabel('Confirmation').fill(TYPED_PHRASE);
+        await ask.getByRole('button', { name: 'Turn on and save' }).click();
+        note(testInfo, 'advanced settings asked inline, and given');
+      }
+      await expect(card.getByRole('status')).toHaveText(/^Shell tools are on/, { timeout: 30_000 });
+      const after = await consoleApi<Shell>(page, 'GET', '/api/mindstone/admin/tools/shell');
+      evidence.after = after.json;
+      expect(after.json?.mode, 'the gateway reads the mode the Admin picked').toBe(choice);
+      await shot(page, testInfo, 'shell-tools-on');
+    });
+
+    await test.step('S2: in a new chat, the agent runs a command and reports its output', async () => {
+      await navigate(page, '/c/new');
+      await ensureMindStoneModel(page, testInfo);
+      // A value the model can't produce without running the command: the first 16 hex digits of a sha256.
+      const nonce = `j15-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const want = createHash('sha256').update(nonce).digest('hex').slice(0, 16);
+      const prompt =
+        `Use your bash tool to run this exact command, then reply with only what it prints: ` +
+        `printf '%s' '${nonce}' | sha256sum | cut -c1-16`;
+      const reply = await sendAndWaitForReply(page, prompt);
+      evidence.nonce = nonce;
+      evidence.want = want;
+      evidence.reply = reply.text.slice(0, 2000);
+      await attachText(testInfo, 'shell-reply.txt', reply.text);
+      await shot(page, testInfo, 'shell-reply');
+      expect(reply.text, `the reply has the command's output (${want}), which only running it gives`).toContain(want);
+      note(testInfo, `the agent ran the command: the reply has ${want}`);
+    });
+  } finally {
+    // Put back what the step changed, through the same route the card uses. A setting edited by hand
+    // ("custom") can't be put back through it: say so in restore-failures.tsv rather than pretend.
+    if (['off', 'sandbox', 'server'].includes(previous)) {
+      const restore = await consoleApi<Shell>(page, 'PUT', '/api/mindstone/admin/tools/shell', { mode: previous });
+      evidence.restore = { status: restore.status, mode: restore.json?.mode };
+      if (restore.status !== 200 || restore.json?.mode !== previous)
+        recordRestoreFailure('J15', `shell tools left at ${choice} (PUT tools/shell -> ${restore.status}, mode ${restore.json?.mode}; was ${previous})`);
+    } else {
+      evidence.restore = { skipped: `the previous setting was ${previous}, which the route can't set` };
+      recordRestoreFailure('J15', `shell tools left at ${choice}: the previous setting was ${previous} (edited by hand), which the shell tools route can't put back`);
+    }
+    await attachText(testInfo, 'shell-tools-evidence.json', JSON.stringify(evidence, null, 2));
   }
 });
 

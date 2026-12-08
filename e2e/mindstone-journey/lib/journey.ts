@@ -202,6 +202,7 @@ export function readSecretFile(envName: string): string {
 // Shared with lib/stall.selftest.mjs, so the self-test runs the same timeouts and labels.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const stall = require('./stall.js') as {
+  now: () => number;
   apiTimeoutMs: () => number;
   callTimeoutMs: (deadline: number) => number;
   isStall: (error: unknown) => boolean;
@@ -515,7 +516,7 @@ export async function waitForReplyTo(page: Page, text: string | undefined, timeo
     ).catch((error: unknown) => {
       if (!isStall(error)) throw error;
       throw new Error(
-        `${(error as Error).message}, polling for the reply to ${turn} (${Math.round((Date.now() - started) / 1000)}s into its ${Math.round(timeoutMs / 1000)}s limit)`,
+        `${(error as Error).message}, polling for the reply to ${turn} (${Math.round((stall.now() - started) / 1000)}s into its ${Math.round(timeoutMs / 1000)}s limit)`,
       );
     });
     lastState = `GET /api/messages answered ${status}`;
