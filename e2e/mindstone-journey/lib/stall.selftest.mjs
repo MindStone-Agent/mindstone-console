@@ -25,7 +25,7 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('@playwright/test');
-const { DEFAULT_API_TIMEOUT_MS, apiTimeoutMs, callTimeoutMs, isStall, DeadlineError, fetchInPage, fetchBefore, pollBefore, nodeFetch, gotoOrStall, responseOrStall } =
+const { now, DEFAULT_API_TIMEOUT_MS, apiTimeoutMs, callTimeoutMs, isStall, DeadlineError, fetchInPage, fetchBefore, pollBefore, nodeFetch, gotoOrStall, responseOrStall } =
   require('./stall.js');
 
 // The self-test must not hang the harness (X5) itself.
@@ -72,14 +72,33 @@ async function listen() {
   throw new Error(`no free port in ${PORT_MIN}-${PORT_MAX}`);
 }
 
-/** Runs fn; { error, ms }. */
+/**
+ * Runs fn; { error, ms }, measured on stall.js's monotonic clock, the one its timers run on. Measured with
+ * Date.now(), a wall-clock step back inside the window made a timer that fired on time read short of its floor
+ * (seen 2026-12-08: a 111 ms step on an idle VM failed controls at 1382-1406 ms against the 1450 ms floor).
+ */
 async function timed(fn) {
-  const t0 = Date.now();
+  const t0 = now();
   try {
     const value = await fn();
-    return { value, ms: Date.now() - t0 };
+    return { value, ms: Math.round(now() - t0) };
   } catch (error) {
-    return { error, ms: Date.now() - t0 };
+    return { error, ms: Math.round(now() - t0) };
+  }
+}
+
+/** Runs fn with Date.now() stepped by stepMs 100 ms after fn starts: a wall-clock correction inside the measured window. */
+async function withWallClockStep(stepMs, fn) {
+  const realNow = Date.now;
+  const at = realNow();
+  Date.now = () => {
+    const real = realNow();
+    return real >= at + 100 ? real + stepMs : real;
+  };
+  try {
+    return { wallStart: at, ...(await fn()) };
+  } finally {
+    Date.now = realNow;
   }
 }
 
@@ -108,6 +127,29 @@ check('a call far from its deadline gets the full timeout', callTimeoutMs(1_000_
 check("a call near its loop's deadline is cut to what's left", callTimeoutMs(12_000, 0, 30_000) === 12_000);
 check('a call past its deadline still gets 1 s, not none', callTimeoutMs(0, 5_000, 30_000) === 1_000);
 
+// The clock: a wall-clock step inside a measured window must not move a measurement or a deadline.
+{
+  const stepBack = await withWallClockStep(-200, async () => {
+    const mono0 = now();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return { wallEnd: Date.now(), monoMs: now() - mono0 };
+  });
+  const wallMs = stepBack.wallEnd - stepBack.wallStart;
+  check(`a wall clock stepped back 200 ms reads a 400 ms wait as ${wallMs} ms (why nothing here measures with it)`, wallMs < 350, `${wallMs} ms`);
+  check(`the same wait on the monotonic clock reads ${Math.round(stepBack.monoMs)} ms`, stepBack.monoMs >= 350 && stepBack.monoMs < 2_000, `${stepBack.monoMs} ms`);
+  const timedUnderStep = await withWallClockStep(-200, () => timed(() => new Promise((resolve) => setTimeout(resolve, 400))));
+  check(`timed() is unmoved by a wall-clock step back (${Math.round(timedUnderStep.ms)} ms for a 400 ms wait)`, timedUnderStep.ms >= 350 && timedUnderStep.ms < 2_000, `${timedUnderStep.ms} ms`);
+  let polls = 0;
+  const loopUnderStep = await withWallClockStep(5_000, () =>
+    timed(() => pollBefore(1_500, async () => { polls += 1; return undefined; }, 100)),
+  );
+  check(
+    `a polling loop keeps its 1.5 s limit when the wall clock jumps 5 s forward (${Math.round(loopUnderStep.ms)} ms, ${polls} polls)`,
+    loopUnderStep.value?.timedOut === true && loopUnderStep.ms >= 1_450 && loopUnderStep.ms <= 3_000 && polls > 1,
+    `${JSON.stringify(loopUnderStep.value)} after ${loopUnderStep.ms} ms`,
+  );
+}
+
 const port = await listen();
 const base = `http://127.0.0.1:${port}`;
 const browser = await chromium.launch();
@@ -126,14 +168,14 @@ try {
 
   // A polling loop with 2 s left and the 30 s default cap: it ends at its deadline, not 30 s later,
   // and as the loop's own limit (DeadlineError), not a stall.
-  const deadline = Date.now() + 2_000;
+  const deadline = now() + 2_000;
   const loop = await timed(() => fetchBefore(page, { method: 'GET', url: '/hang' }, deadline, 30_000));
   check(
     `inside a loop, a call its deadline cut short ends at the deadline as the loop's limit, not a stall (${loop.ms} ms)`,
     loop.error instanceof DeadlineError && !isStall(loop.error) && loop.ms >= 1_950 && loop.ms <= 4_000,
     loop.error ? `${loop.error.name}: ${loop.error.message}` : 'no error',
   );
-  const full = await timed(() => fetchBefore(page, { method: 'GET', url: '/hang' }, Date.now() + 60_000, 1_500));
+  const full = await timed(() => fetchBefore(page, { method: 'GET', url: '/hang' }, now() + 60_000, 1_500));
   expectStall('inside a loop, a call with its full timeout left is still a stall', full, 'STALL: GET /hang no response in 1.5s', 1_500);
 
   // QA repro: every poll answers [] after 1.2 s, with a 3.5 s limit. The last poll starts with less time left
