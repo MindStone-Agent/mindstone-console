@@ -4,15 +4,17 @@
  * holds the choice itself.
  *
  * On sign-in it reads what's saved:
- * - If they changed the theme here before signing in (on the sign-in page), that's their latest
+ * - If they changed the theme here since the last sign-in (on the sign-in page), that's their latest
  *   choice: it's saved, and the older saved one is replaced.
- * - Otherwise what's saved is applied, and anything not yet saved is filled from this browser.
+ * - Otherwise what's saved is applied. Anything not yet saved is filled from this browser, unless
+ *   this browser's choice belongs to another account: then that part goes back to the default.
+ * - A change they make while the saved choice is still loading wins over it.
  * After that, every change they make is saved. A failed save leaves the choice applied here.
  */
 import { useEffect, useRef } from 'react';
 import { request } from 'librechat-data-provider';
 import type { Appearance } from './appearance';
-import { isModeChoice, isThemeChoice } from './appearance';
+import { ACCOUNT_STORAGE_KEY, isModeChoice, isThemeChoice } from './appearance';
 import { useAppearance } from './AppearanceProvider';
 import { useAuthContext } from '~/hooks';
 
@@ -27,12 +29,33 @@ const save = (body: Partial<Appearance>) => {
   });
 };
 
+const account = {
+  get: (): string | null => {
+    try {
+      return window.localStorage.getItem(ACCOUNT_STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  },
+  set: (id: string) => {
+    try {
+      window.localStorage.setItem(ACCOUNT_STORAGE_KEY, id);
+    } catch {
+      // Without storage, a user switch in this browser is caught within the tab only.
+    }
+  },
+};
+
 export default function AppearanceServerSync() {
   const { isAuthenticated, user } = useAuthContext();
-  const { stored, setAppearance, userChangeCount } = useAppearance();
+  const { stored, setAppearance, resetAppearance, userChangeCount } = useAppearance();
   const userId = isAuthenticated ? user?.id : undefined;
   const loadedFor = useRef<string | undefined>(undefined);
+  // The change count as of the last sync. Changes past it were made since: before this sign-in
+  // (on the sign-in page), or while signed in and not yet saved.
   const savedCount = useRef(userChangeCount);
+  // Who this tab last synced for, before anything was written to storage.
+  const lastAccount = useRef<string | null>(account.get());
   const latest = useRef({ stored, userChangeCount });
   latest.current = { stored, userChangeCount };
 
@@ -40,8 +63,12 @@ export default function AppearanceServerSync() {
   useEffect(() => {
     if (!userId || loadedFor.current === userId) return;
     loadedFor.current = userId;
-    const changedBeforeSignIn = latest.current.userChangeCount > 0;
-    savedCount.current = latest.current.userChangeCount;
+    const previous = lastAccount.current;
+    lastAccount.current = userId;
+    account.set(userId);
+    const startCount = latest.current.userChangeCount;
+    const changedBeforeSignIn = startCount !== savedCount.current;
+    savedCount.current = startCount;
     if (changedBeforeSignIn) {
       save(latest.current.stored);
       return;
@@ -49,15 +76,24 @@ export default function AppearanceServerSync() {
     let cancelled = false;
     (request.get(APPEARANCE_URL) as Promise<Saved>)
       .then((saved) => {
-        if (cancelled) return;
+        // Unmounted, or they changed it while this loaded: their change is saved and stands.
+        if (cancelled || latest.current.userChangeCount !== startCount) return;
         const fromServer: Partial<Appearance> = {};
         if (isThemeChoice(saved?.theme)) fromServer.theme = saved.theme;
         if (isModeChoice(saved?.mode)) fromServer.mode = saved.mode;
         if (fromServer.theme || fromServer.mode) setAppearance(fromServer, 'server');
         const local = latest.current.stored;
+        const unsaved = (['theme', 'mode'] as const).filter(
+          (key) => !fromServer[key] && local[key],
+        );
+        if (unsaved.length === 0) return;
+        if (previous && previous !== userId) {
+          // This browser's choice is another account's: never theirs to keep.
+          resetAppearance([...unsaved]);
+          return;
+        }
         const missing: Partial<Appearance> = {};
-        if (!fromServer.theme && local.theme) missing.theme = local.theme;
-        if (!fromServer.mode && local.mode) missing.mode = local.mode;
+        for (const key of unsaved) Object.assign(missing, { [key]: local[key] });
         save(missing);
       })
       .catch(() => {
@@ -66,7 +102,7 @@ export default function AppearanceServerSync() {
     return () => {
       cancelled = true;
     };
-  }, [userId, setAppearance]);
+  }, [userId, setAppearance, resetAppearance]);
 
   // Signed out: forget whose choice was loaded, so the next sign-in loads again.
   useEffect(() => {

@@ -66,16 +66,23 @@ describe('carrying over the single Theme list it replaces', () => {
     expect(readStored(store({ 'ms-theme': 'neon', 'ms-theme-mode': 'dusk' }))).toEqual({
       theme: undefined,
       mode: undefined,
+    }); // Once either new key is written, the old one (which the ThemeProvider keeps rewriting) is ignored.
+    expect(
+      readStored(store({ 'ms-theme': 'classic', 'color-theme': 'high-contrast-dark' })),
+    ).toEqual({
+      theme: 'classic',
+      mode: undefined,
     });
   });
 });
 
 describe("the ThemeProvider's appearance for a choice", () => {
-  it('passes Mode through for the color themes', () => {
+  it('resolves Match system to the OS scheme for the color themes, never passing "system" on', () => {
     for (const theme of ['aviator', 'classic', 'brand'] as const) {
       expect(providerAppearance(theme, 'light', true)).toBe('light');
       expect(providerAppearance(theme, 'dark', false)).toBe('dark');
-      expect(providerAppearance(theme, 'system', true)).toBe('system');
+      expect(providerAppearance(theme, 'system', true)).toBe('dark');
+      expect(providerAppearance(theme, 'system', false)).toBe('light');
     }
   });
 

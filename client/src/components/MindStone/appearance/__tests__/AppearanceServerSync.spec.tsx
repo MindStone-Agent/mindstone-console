@@ -102,6 +102,84 @@ describe('AppearanceServerSync (console #154)', () => {
     );
   });
 
+  it("signing out and in as someone else in the same tab: loads theirs, never saves the first person's", async () => {
+    mockGet.mockResolvedValueOnce({ theme: 'aviator', mode: 'system' });
+    mockAuth = { isAuthenticated: true, user: { id: 'alice' } };
+    const view = render(tree());
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+    act(() => api.setAppearance({ theme: 'aviator', mode: 'light' }));
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
+    mockAuth = { isAuthenticated: false };
+    view.rerender(tree());
+    mockGet.mockResolvedValueOnce({ theme: 'high-contrast', mode: 'dark' });
+    mockAuth = { isAuthenticated: true, user: { id: 'bob' } };
+    view.rerender(tree());
+    await waitFor(() => expect(api.theme).toBe('high-contrast'));
+    expect(api.mode).toBe('dark');
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    expect(mockPut).toHaveBeenCalledTimes(1);
+  });
+
+  it("someone else with nothing saved gets the default, not the last person's choice, and nothing is saved", async () => {
+    mockGet.mockResolvedValueOnce({ theme: 'classic', mode: 'dark' });
+    mockAuth = { isAuthenticated: true, user: { id: 'alice' } };
+    const view = render(tree());
+    await waitFor(() => expect(api.theme).toBe('classic'));
+    mockAuth = { isAuthenticated: false };
+    view.rerender(tree());
+    mockGet.mockResolvedValueOnce({ theme: null, mode: null });
+    mockAuth = { isAuthenticated: true, user: { id: 'bob' } };
+    view.rerender(tree());
+    await waitFor(() => expect(api.theme).toBe('aviator'));
+    expect(api.mode).toBe('system');
+    expect(api.chosen).toBe(false);
+    expect(localStorage.getItem('ms-theme')).toBeNull();
+    expect(mockPut).not.toHaveBeenCalled();
+  });
+
+  it('the account a browser last synced for is remembered across reloads, so a new tab never fills another account', async () => {
+    localStorage.setItem('ms-theme', 'classic');
+    localStorage.setItem('ms-theme-account', 'alice');
+    mockGet.mockResolvedValue({ theme: null, mode: null });
+    mockAuth = { isAuthenticated: true, user: { id: 'bob' } };
+    render(tree());
+    await waitFor(() => expect(api.theme).toBe('aviator'));
+    expect(mockPut).not.toHaveBeenCalled();
+    expect(localStorage.getItem('ms-theme-account')).toBe('bob');
+  });
+
+  it('the same person signing back in, with nothing changed here, gets what they saved elsewhere since', async () => {
+    mockGet.mockResolvedValueOnce({ theme: 'aviator', mode: 'system' });
+    mockAuth = { isAuthenticated: true, user: { id: 'alice' } };
+    const view = render(tree());
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+    act(() => api.setAppearance({ theme: 'classic' }));
+    await waitFor(() => expect(mockPut).toHaveBeenCalledTimes(1));
+    mockAuth = { isAuthenticated: false };
+    view.rerender(tree());
+    mockGet.mockResolvedValueOnce({ theme: 'high-contrast', mode: 'light' });
+    mockAuth = { isAuthenticated: true, user: { id: 'alice' } };
+    view.rerender(tree());
+    await waitFor(() => expect(api.theme).toBe('high-contrast'));
+    expect(mockPut).toHaveBeenCalledTimes(1);
+  });
+
+  it('a change made while the saved choice is loading wins, on screen and on the server', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    mockGet.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    mockAuth = { isAuthenticated: true, user: { id: 'u1' } };
+    render(tree());
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    act(() => api.setAppearance({ theme: 'high-contrast' }));
+    await waitFor(() =>
+      expect(mockPut).toHaveBeenCalledWith('/api/mindstone-appearance', { theme: 'high-contrast' }),
+    );
+    await act(async () => answer({ theme: 'aviator', mode: 'light' }));
+    expect(api.theme).toBe('high-contrast');
+    expect(localStorage.getItem('ms-theme')).toBe('high-contrast');
+    expect(mockPut).toHaveBeenCalledTimes(1);
+  });
+
   it('a server without the route (an error) leaves the browser’s choice applied', async () => {
     localStorage.setItem('ms-theme', 'classic');
     mockGet.mockRejectedValue(new Error('404'));

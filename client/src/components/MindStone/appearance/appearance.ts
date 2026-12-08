@@ -13,8 +13,16 @@ export type ModeChoice = (typeof MODES)[number];
 /** Where the choice is kept in the browser, for the sign-in page and the first paint. */
 export const THEME_STORAGE_KEY = 'ms-theme';
 export const MODE_STORAGE_KEY = 'ms-theme-mode';
+/** The signed-in account whose choice this browser holds, so it never fills another account's. */
+export const ACCOUNT_STORAGE_KEY = 'ms-theme-account';
 /** The ThemeProvider's own key: the single list this replaces, read once to carry a choice over. */
 export const LEGACY_STORAGE_KEY = 'color-theme';
+/** The OS asking for more contrast, as packages/client's ThemeProvider reads it (Windows Contrast Themes too). */
+export const CONTRAST_QUERIES = [
+  '(prefers-contrast: more)',
+  '(prefers-contrast: custom)',
+  '(forced-colors: active)',
+] as const;
 
 export const isThemeChoice = (value: unknown): value is ThemeChoice =>
   typeof value === 'string' && (THEMES as readonly string[]).includes(value);
@@ -42,11 +50,17 @@ export function installDefaultTheme({
   return defaultTheme === 'classic' ? 'classic' : 'aviator';
 }
 
-/** The theme in effect: a stored "brand" with no brand set any more falls back to the default. */
+/**
+ * The theme in effect: a stored "brand" with no brand set any more falls back to the default. With no
+ * Theme chosen, an OS request for more contrast (passed only under Match system) gives High contrast,
+ * so someone who turned it on gets the accessible palette without finding this setting first.
+ */
 export function effectiveTheme(
   choice: ThemeChoice | undefined,
   deployment: DeploymentAppearance,
+  osWantsContrast = false,
 ): ThemeChoice {
+  if (!choice && osWantsContrast) return 'high-contrast';
   if (!choice) return installDefaultTheme(deployment);
   if (choice === 'brand' && !deployment.brandAvailable) return installDefaultTheme(deployment);
   return choice;
@@ -71,29 +85,38 @@ export function fromLegacy(value: string | null | undefined): Partial<Appearance
   }
 }
 
-/** What the browser has stored: the new keys, else the old single setting. Unknown values are ignored. */
+/**
+ * What the browser has stored: the new keys, or, only when neither is there yet, the old single
+ * setting (the provider then writes the new keys, so it is read once). The ThemeProvider keeps writing
+ * the old key with per-scheme values, which must never be read back as a choice. Unknown values are
+ * ignored.
+ */
 export function readStored(get: (key: string) => string | null): Partial<Appearance> {
   const theme = get(THEME_STORAGE_KEY);
   const mode = get(MODE_STORAGE_KEY);
-  const legacy = fromLegacy(get(LEGACY_STORAGE_KEY));
-  return {
-    theme: isThemeChoice(theme) ? theme : legacy.theme,
-    mode: isModeChoice(mode) ? mode : legacy.mode,
-  };
+  if (theme !== null || mode !== null) {
+    return {
+      theme: isThemeChoice(theme) ? theme : undefined,
+      mode: isModeChoice(mode) ? mode : undefined,
+    };
+  }
+  return fromLegacy(get(LEGACY_STORAGE_KEY));
 }
 
 /**
- * The ThemeProvider appearance for a choice. High contrast is its own provider mode per scheme, so
- * with Match system it follows the OS scheme (the caller passes it and listens for changes).
+ * The ThemeProvider appearance for a choice. Match system is resolved here to the OS scheme (the
+ * caller passes it and listens for changes), so the ThemeProvider never gets its own "system", which
+ * would also switch to high contrast on the OS contrast setting whatever Theme was chosen. High
+ * contrast is its own provider mode per scheme.
  */
 export function providerAppearance(
   theme: ThemeChoice,
   mode: ModeChoice,
   prefersDark: boolean,
 ): string {
+  const dark = mode === 'dark' || (mode === 'system' && prefersDark);
   if (theme === 'high-contrast') {
-    const dark = mode === 'dark' || (mode === 'system' && prefersDark);
     return dark ? 'high-contrast-dark' : 'high-contrast-light';
   }
-  return mode;
+  return dark ? 'dark' : 'light';
 }
