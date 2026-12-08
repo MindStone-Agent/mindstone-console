@@ -6,6 +6,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Fixed
+- **A JSON file the agent hands you is served as JSON** (MindStone-Agent #426). The file download (`/api/mindstone/files/<id>/<name>`) now passes on `application/json`, so a JSON file from a tool, such as a generated scenario, arrives as JSON and not as `application/octet-stream`. It is still saved and never opened in the browser: always an attachment, with nosniff, a sandbox CSP and no caching. Only `application/json` itself is added. Script types and other JSON-like types (`application/manifest+json`, `text/json`) are still sent as `application/octet-stream`. Needs MindStone-Agent with #427, which keeps the file's `.json` name; an older gateway sends it as `.json.bin` as before.
+
 ## [0.2.2-beta] - 2026-12-08
 
 Tested with **MindStone-Agent 0.3.2-beta**.
