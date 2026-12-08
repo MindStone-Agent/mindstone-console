@@ -80,37 +80,41 @@ function contrast(a: Rgb, b: Rgb): number {
 
 const WHITE: Rgb = [255, 255, 255];
 
-/** Text (4.5:1) on every surface it is set on. */
-const TEXT_PAIRS: [string, string][] = [];
-for (const fg of [
+/**
+ * Every surface text or a control can sit on. Each text color is checked on every one of them, and
+ * each ring, control border and toggle too: not a chosen list, so a pair the components happen to
+ * render can't be missed.
+ */
+const SURFACES = [
+  '--surface-primary',
+  '--surface-primary-alt',
+  '--surface-secondary',
+  '--surface-tertiary',
+  '--surface-dialog',
+  '--surface-chat',
+  '--presentation',
+  '--header-primary',
+  '--surface-hover',
+  '--surface-hover-alt',
+  '--surface-active-alt',
+];
+const TEXT_COLORS = [
   '--text-primary',
   '--text-secondary',
   '--text-secondary-alt',
   '--text-tertiary',
-]) {
-  for (const bg of [
-    '--surface-primary',
-    '--surface-primary-alt',
-    '--surface-secondary',
-    '--surface-tertiary',
-    '--surface-dialog',
-    '--surface-chat',
-    '--presentation',
-    '--header-primary',
-    '--surface-hover',
-    '--surface-active-alt',
-  ]) {
-    TEXT_PAIRS.push([fg, bg]);
-  }
-}
-TEXT_PAIRS.push(
-  ['--accent-primary', '--surface-primary'],
-  ['--accent-primary', '--surface-primary-alt'],
-  ['--accent-primary', '--surface-hover'],
-  ['--link', '--surface-primary'],
-  ['--link', '--surface-primary-alt'],
-  ['--text-warning', '--surface-primary'],
-  ['--text-destructive', '--surface-primary'],
+  '--text-muted',
+  '--text-warning',
+  '--text-destructive',
+  '--accent-primary',
+  '--link',
+];
+/** Rings, control borders and the on toggle (Classic sets one; Aviator's is surface-inverted). */
+const NON_TEXT_COLORS = ['--ring-primary', '--border-heavy', '--switch-checked'];
+
+/** Text (4.5:1) on every surface. Status colors are checked on their own fills and the page. */
+const TEXT_PAIRS: [string, string][] = [
+  ...TEXT_COLORS.flatMap((fg) => SURFACES.map((bg): [string, string] => [fg, bg])),
   ['--status-success', '--status-success-subtle'],
   ['--status-warning', '--status-warning-subtle'],
   ['--status-error', '--status-error-subtle'],
@@ -118,15 +122,12 @@ TEXT_PAIRS.push(
   ['--status-success', '--surface-primary'],
   ['--status-warning', '--surface-primary'],
   ['--status-error', '--surface-primary'],
-);
-
-/** Rings, control borders and marks (3:1). */
-const NON_TEXT_PAIRS: [string, string][] = [
-  ['--ring-primary', '--surface-primary'],
-  ['--ring-primary', '--surface-primary-alt'],
-  ['--border-heavy', '--surface-primary'],
-  ['--accent-primary', '--surface-active-alt'],
 ];
+
+/** Rings, control borders and marks (3:1), on every surface. */
+const NON_TEXT_PAIRS: [string, string][] = NON_TEXT_COLORS.flatMap((fg) =>
+  SURFACES.map((bg): [string, string] => [fg, bg]),
+);
 
 /** The submit fills, and the text on them: white, unless the theme sets --text-on-submit. */
 const SUBMIT_FILLS: string[] = ['--surface-submit', '--surface-submit-hover'];
@@ -142,6 +143,7 @@ describe.each(CASES)('%s, %s mode', (theme, mode) => {
   const map = tokens(theme, mode);
   const fail = (pairs: [string, string][], min: number) =>
     pairs
+      .filter(([fg]) => fg !== '--switch-checked' || map[fg] !== undefined)
       .map(([fg, bg]) => [fg, bg, contrast(resolve(map, fg), resolve(map, bg))] as const)
       .filter(([, , ratio]) => ratio < min)
       .map(([fg, bg, ratio]) => `${fg} on ${bg}: ${ratio.toFixed(2)}:1 (needs ${min}:1)`);
