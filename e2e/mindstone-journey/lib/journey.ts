@@ -356,7 +356,7 @@ function pageRequest(
 
 /** The Console's own access token (from its refresh cookie), for reading what the UI shows. */
 export async function accessToken(page: Page, options: { deadline?: number } = {}): Promise<string> {
-  const { text } = await pageRequest(
+  const { status, text } = await pageRequest(
     page,
     { method: 'POST', url: '/api/auth/refresh', headers: { 'Content-Type': 'application/json' }, body: '{}' },
     options.deadline,
@@ -367,7 +367,16 @@ export async function accessToken(page: Page, options: { deadline?: number } = {
   } catch {
     // not JSON: no token
   }
-  if (!token) throw new Error('no access token from /api/auth/refresh: not signed in?');
+  if (!token) {
+    // What the server answered, so a failure says why (expired, refused, rate-limited, an error page): the status and
+    // the body's first 200 characters, with anything token-shaped (a JWT, or a long opaque string) removed.
+    const body = text
+      .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]*/g, '<jwt>')
+      .replace(/[A-Za-z0-9_\-]{32,}/g, '<redacted>')
+      .replace(/\s+/g, ' ')
+      .slice(0, 200);
+    throw new Error(`no access token from /api/auth/refresh: not signed in? (HTTP ${status}: ${body || 'empty body'})`);
+  }
   return token;
 }
 
