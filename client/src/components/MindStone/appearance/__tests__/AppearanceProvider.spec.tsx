@@ -126,6 +126,16 @@ describe('AppearanceProvider (console #154)', () => {
     expect(Object.keys(localStorage).sort()).toEqual(['ms-theme', 'ms-theme-mode']);
   });
 
+  it('an explicit Light or Dark from the old setting keeps its look on an OS that asks for more contrast', () => {
+    prefersContrast = true;
+    localStorage.setItem('color-theme', 'dark');
+    mount();
+    expect(api.theme).toBe('aviator');
+    expect(api.mode).toBe('dark');
+    expect(mockSetTheme).toHaveBeenLastCalledWith('dark');
+    expect(localStorage.getItem('ms-theme')).toBe('aviator');
+  });
+
   it('follows the OS contrast setting as it changes, with nothing chosen', () => {
     mount();
     expect(api.theme).toBe('aviator');

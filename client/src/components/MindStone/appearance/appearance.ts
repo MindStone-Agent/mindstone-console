@@ -76,6 +76,8 @@ export function fromLegacy(value: string | null | undefined): Partial<Appearance
       return { theme: 'high-contrast', mode: 'dark' };
     case 'light':
     case 'dark':
+      // An explicit scheme never followed the OS contrast setting, and the look was Aviator: keep both.
+      return { theme: 'aviator', mode: value };
     case 'system':
       return { mode: value };
     default:

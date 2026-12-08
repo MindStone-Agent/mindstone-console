@@ -44,8 +44,9 @@ describe('carrying over the single Theme list it replaces', () => {
   it('maps each old value to Theme and Mode, so nobody’s look changes on upgrade', () => {
     expect(fromLegacy('high-contrast-light')).toEqual({ theme: 'high-contrast', mode: 'light' });
     expect(fromLegacy('high-contrast-dark')).toEqual({ theme: 'high-contrast', mode: 'dark' });
-    expect(fromLegacy('dark')).toEqual({ mode: 'dark' });
-    expect(fromLegacy('light')).toEqual({ mode: 'light' });
+    // An explicit scheme was Aviator and never followed the OS contrast setting, so it stays that way.
+    expect(fromLegacy('dark')).toEqual({ theme: 'aviator', mode: 'dark' });
+    expect(fromLegacy('light')).toEqual({ theme: 'aviator', mode: 'light' });
     expect(fromLegacy('system')).toEqual({ mode: 'system' });
     expect(fromLegacy('purple')).toEqual({});
     expect(fromLegacy(null)).toEqual({});
