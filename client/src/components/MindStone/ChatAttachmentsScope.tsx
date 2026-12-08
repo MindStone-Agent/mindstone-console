@@ -9,8 +9,8 @@
  * is told how to reuse a file instead, except in the side panel, where the click-to-attach line says it.
  */
 import { useContext } from 'react';
-import { Link, useLocation } from 'react-router-dom';
 import { useMediaQuery } from '@librechat/client';
+import { Link, useLocation } from 'react-router-dom';
 import { SystemRoles } from 'librechat-data-provider';
 import useSidebarToggle from '~/hooks/Nav/useSidebarToggle';
 import { CloseSettingsContext } from './closeSettings';
