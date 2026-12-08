@@ -56,6 +56,7 @@ export const AUDIT_CATEGORIES = [
   'permission',
   'auth',
   'approval',
+  'user',
 ] as const;
 export type AuditCategory = (typeof AUDIT_CATEGORIES)[number];
 
@@ -70,6 +71,13 @@ export const AUDIT_ACTIONS = [
   'grant.removed',
   'permission.insights_assigned',
   'permission.insights_removed',
+  /** MindStone Console #160: an Admin (or the create-user CLI) managing accounts. */
+  'user.created',
+  'user.updated',
+  'user.password_reset',
+  'user.disabled',
+  'user.enabled',
+  'user.deleted',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -79,6 +87,12 @@ export const AUDIT_ACTION_CATEGORY: Record<AuditAction, AuditCategory> = {
   'grant.removed': 'grant',
   'permission.insights_assigned': 'permission',
   'permission.insights_removed': 'permission',
+  'user.created': 'user',
+  'user.updated': 'user',
+  'user.password_reset': 'user',
+  'user.disabled': 'user',
+  'user.enabled': 'user',
+  'user.deleted': 'user',
 };
 
 /** Result of the audited operation. Kept first-class instead of being encoded
