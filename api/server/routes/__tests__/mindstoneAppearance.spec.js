@@ -5,7 +5,8 @@
  * a person reads and writes only their own; unsigned requests are refused.
  *
  * Real MongoDB (in memory) and the real user schema, so the schema's enums and $set semantics are
- * what's tested. getUserById and updateUser mirror data-schemas' own (methods/user.ts).
+ * what's tested. getUserById and updateUserAppearance mirror data-schemas' own (methods/user.ts),
+ * which has its own test there.
  */
 const mongoose = require('mongoose');
 const express = require('express');
@@ -25,14 +26,14 @@ jest.mock('~/server/middleware', () => ({
 let mockUser;
 jest.mock('~/models', () => ({
   getUserById: (id, select) => mockUser.findById(id).select(select).lean(),
-  updateUser: (id, data) =>
-    mockUser
-      .findByIdAndUpdate(
-        id,
-        { $set: data, $unset: { expiresAt: '' } },
-        { new: true, runValidators: true },
-      )
-      .lean(),
+  updateUserAppearance: (id, appearance) => {
+    const $set = {};
+    if (appearance.theme !== undefined) $set['personalization.theme'] = appearance.theme;
+    if (appearance.themeMode !== undefined) {
+      $set['personalization.themeMode'] = appearance.themeMode;
+    }
+    return mockUser.findByIdAndUpdate(id, { $set }, { new: true, runValidators: true }).lean();
+  },
 }));
 
 const { userSchema } = require('@librechat/data-schemas');

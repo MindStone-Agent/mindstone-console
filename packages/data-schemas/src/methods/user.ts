@@ -152,6 +152,10 @@ export function createUserMethods(
     userId: string,
     environment: StatefulCodeEnvironment,
   ) => Promise<IUser | null>;
+  updateUserAppearance: (
+    userId: string,
+    appearance: { theme?: string; themeMode?: string },
+  ) => Promise<IUser | null>;
 } {
   /**
    * Normalizes email fields in search criteria to lowercase and trimmed.
@@ -658,6 +662,31 @@ export function createUserMethods(
   }
 
   /**
+   * Sets the person's Theme and/or Mode (MindStone Console #154) and nothing else. Unlike updateUser,
+   * it leaves expiresAt alone, so saving a theme never stops an unverified account from expiring.
+   */
+  async function updateUserAppearance(
+    userId: string,
+    appearance: { theme?: string; themeMode?: string },
+  ): Promise<IUser | null> {
+    const $set: Record<string, string> = {};
+    if (appearance.theme !== undefined) $set['personalization.theme'] = appearance.theme;
+    if (appearance.themeMode !== undefined)
+      $set['personalization.themeMode'] = appearance.themeMode;
+    if (Object.keys($set).length === 0) return null;
+    const User = mongoose.models.User;
+    const updated = await User.findByIdAndUpdate(
+      userId,
+      { $set },
+      { new: true, runValidators: true },
+    ).lean<IUser>();
+    if (updated) {
+      await invalidateAuthUserDocCache(userId);
+    }
+    return updated;
+  }
+
+  /**
    * Search for users by pattern matching on name, email, or username (case-insensitive)
    * @param searchPattern - The pattern to search for
    * @param limit - Maximum number of results to return
@@ -848,6 +877,7 @@ export function createUserMethods(
     updateUserPlugins,
     toggleUserMemories,
     updateUserStatefulCodeEnvironment,
+    updateUserAppearance,
   };
 }
 

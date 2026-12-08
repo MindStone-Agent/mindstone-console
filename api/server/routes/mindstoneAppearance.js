@@ -42,19 +42,20 @@ router.put('/', requireJwtAuth, async (req, res) => {
     if (!THEMES.includes(body.theme)) {
       return res.status(400).json({ error: `theme must be one of: ${THEMES.join(', ')}` });
     }
-    update['personalization.theme'] = body.theme;
+    update.theme = body.theme;
   }
   if (body.mode !== undefined) {
     if (!MODES.includes(body.mode)) {
       return res.status(400).json({ error: `mode must be one of: ${MODES.join(', ')}` });
     }
-    update['personalization.themeMode'] = body.mode;
+    update.themeMode = body.mode;
   }
   if (Object.keys(update).length === 0) {
     return res.status(400).json({ error: 'send theme, mode, or both' });
   }
   try {
-    const user = await db.updateUser(req.user.id, update);
+    // Only these two fields: updateUser would also clear expiresAt on an unverified account.
+    const user = await db.updateUserAppearance(req.user.id, update);
     if (!user) {
       return res.status(404).json({ error: 'no such user' });
     }
