@@ -77,14 +77,20 @@ EXPECT_USAGE="${UAT_EXPECT_USAGE:-0}"
 # J15 (shell tools: the Admin turns them on in Settings and the agent runs a command) is in the gate only with
 # UAT_EXPECT_SHELL_TOOLS=1.
 EXPECT_SHELL_TOOLS="${UAT_EXPECT_SHELL_TOOLS:-0}"
+# The user journeys (MindStone-Agent #387, scaffolding #388): J16 to J24, each in the gate only with its flag, run on
+# the stack install only (lib/gate.sh GATE_USER_JOURNEYS). J0, the scaffolding's own journey, is required on the stack
+# install. In the order lib/gate.sh's gate_user_* functions take them:
+USER_JOURNEY_FLAGS="UAT_EXPECT_WEB_ACCESS UAT_EXPECT_MULTIUSER UAT_EXPECT_USER_POLICY UAT_EXPECT_USER_SKILLS UAT_EXPECT_PERSONA_REQUESTS UAT_EXPECT_SIGNIN_PROVIDER UAT_EXPECT_AGENT_SANDBOX"
+USER_JOURNEY_VALUES=()
+for f in ${USER_JOURNEY_FLAGS}; do USER_JOURNEY_VALUES+=("${!f:-0}"); done
 # Every row the gate needs, each exactly once and each PASS.
-REQUIRED_STEPS="$(gate_required_steps "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")"
+REQUIRED_STEPS="$(gate_required_steps "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_required "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")"
 # The demo subset: everything but the features still being built (J7 Skill Builder, J8 persona drafting).
 # J9 (memory recall across chats) is on the demo path, so it stays in: while it is PENDING, the subset is NOT PASSED.
 DEMO_STEPS="$(gate_demo_steps)"
 OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS}"
 # The steps each verdict leaves out, Playwright's exit and stalls included.
-GATE_UNCOUNTED="$(gate_uncounted "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")"
+GATE_UNCOUNTED="$(gate_uncounted "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_uncounted "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")"
 DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED}"
 T0=$(date +%s)
 GW_PORT=""
@@ -161,6 +167,11 @@ esac
 [[ "${EXPECT_SETTINGS_PARITY}" == 0 || "${EXPECT_SETTINGS_PARITY}" == 1 ]] || die "UAT_EXPECT_SETTINGS_PARITY must be 0 or 1, not ${EXPECT_SETTINGS_PARITY}"
 [[ "${EXPECT_USAGE}" == 0 || "${EXPECT_USAGE}" == 1 ]] || die "UAT_EXPECT_USAGE must be 0 or 1, not ${EXPECT_USAGE}"
 [[ "${EXPECT_SHELL_TOOLS}" == 0 || "${EXPECT_SHELL_TOOLS}" == 1 ]] || die "UAT_EXPECT_SHELL_TOOLS must be 0 or 1, not ${EXPECT_SHELL_TOOLS}"
+for f in ${USER_JOURNEY_FLAGS}; do
+  [[ "${!f:-0}" == 0 || "${!f:-0}" == 1 ]] || die "${f} must be 0 or 1, not ${!f}"
+done
+[[ "${UAT_SELFTEST_BREAK_SCAFFOLD:-0}" == 0 || "${UAT_SELFTEST_BREAK_SCAFFOLD:-0}" == 1 ]] || die "UAT_SELFTEST_BREAK_SCAFFOLD must be 0 or 1, not ${UAT_SELFTEST_BREAK_SCAFFOLD}"
+[[ "${UAT_J0_SESSION_TRAIL:-0}" == 0 || "${UAT_J0_SESSION_TRAIL:-0}" == 1 ]] || die "UAT_J0_SESSION_TRAIL must be 0 or 1, not ${UAT_J0_SESSION_TRAIL}"
 [[ "${INSTALL_MODE}" == native || "${INSTALL_MODE}" == stack ]] || die "UAT_INSTALL must be native or stack, not ${INSTALL_MODE}"
 if [[ "${INSTALL_MODE}" == stack ]]; then
   # The stack's own defaults are a live install's ports: a harness range must never reach them.
@@ -198,6 +209,13 @@ pick_port() { # pick_port [port to skip ...]
 }
 
 need() { command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"; }
+
+# user_journeys_on: the user-journey flags that are on, for SUMMARY's provenance, or "none".
+user_journeys_on() {
+  local f on=()
+  for f in ${USER_JOURNEY_FLAGS}; do [[ "${!f:-0}" == 1 ]] && on+=("\`${f}=1\`"); done
+  if [[ ${#on[@]} -gt 0 ]]; then printf '%s' "${on[*]}"; else printf 'none (J16 to J24 are not in the gate)'; fi
+}
 
 # The environment every MindStone-Agent command runs in: a scratch HOME (so
 # nothing reaches ~/.mindstone*, ~/.pi or ~/.openclaw), no inherited
@@ -512,6 +530,10 @@ summary() {
   # when that step itself is uncounted: the steps after it ran on changed settings.
   while IFS= read -r line; do [[ -n "${line}" ]] && common+=("not put back by ${line}"); done < <(restore_failures "${EVIDENCE}/restore-failures.tsv")
   [[ -n "${UAT_SELFTEST_BLANK_MESSAGES:-}" && "${UAT_SELFTEST_BLANK_MESSAGES}" != 0 ]] && common+=("self-test sabotage on (UAT_SELFTEST_BLANK_MESSAGES=${UAT_SELFTEST_BLANK_MESSAGES})")
+  [[ "${UAT_J0_SESSION_TRAIL:-0}" == 1 ]] && common+=("J0 session trail on (UAT_J0_SESSION_TRAIL=1, diagnosis only: its checks renew the Admin's cookie and can mask a refresh race)")
+  [[ "${UAT_SELFTEST_BREAK_SCAFFOLD:-0}" == 1 ]] && common+=("self-test sabotage on (UAT_SELFTEST_BREAK_SCAFFOLD=1: J0's refused probe is expected to answer 200)")
+  # A user-journey flag on for a journey that isn't written yet, or off the stack install (lib/gate.sh): never a vacuous pass.
+  while IFS= read -r line; do [[ -n "${line}" ]] && gate_only+=("${line}"); done < <(gate_user_reasons "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")
   # Stalls (lib/journey.ts recordStall): a request or page load that never answered. Their steps are
   # FAIL already; this says, at a glance, that the run hit the environment, and never lets it pass.
   # A stall in a step a verdict leaves out (J10, J11 or J12, see above) is listed, but doesn't count against that verdict.
@@ -549,6 +571,9 @@ summary() {
   j11_line="J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): ${j11_status:-MISSING}; $([[ "${EXPECT_ENTERPRISE}" == 1 ]] && echo "in the gate (UAT_EXPECT_ENTERPRISE=1)" || echo "not in the gate (set UAT_EXPECT_ENTERPRISE=1 to require it)"); never in the DEMO SUBSET"
   local j12_status j12_line
   j12_status=$(awk -F'\t' '$1=="J12"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
+  local j0_status j0_line
+  j0_status=$(awk -F'\t' '$1=="J0"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
+  j0_line="J0 user-journey scaffolding (a second account, API probes): ${j0_status:-MISSING}; $([[ "${INSTALL_MODE}" == stack ]] && echo "in the gate (stack install)" || echo "not in the gate (it runs on the stack install, UAT_INSTALL=stack)"); never in the DEMO SUBSET"
   local j14_status j14_line
   j14_status=$(awk -F'\t' '$1=="J14"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
   j14_line="J14 usage and cost report (My usage, Usage): ${j14_status:-MISSING}; $([[ "${EXPECT_USAGE}" == 1 ]] && echo "in the gate (UAT_EXPECT_USAGE=1)" || echo "not in the gate (set UAT_EXPECT_USAGE=1 to require it)"); never in the DEMO SUBSET"
@@ -595,6 +620,7 @@ summary() {
   log "$(colour_for "${j12_status:-MISSING}")${j12_line}${c_reset}"
   log "$(colour_for "${j14_status:-MISSING}")${j14_line}${c_reset}"
   log "$(colour_for "${j15_status:-MISSING}")${j15_line}${c_reset}"
+  log "$(colour_for "${j0_status:-MISSING}")${j0_line}${c_reset}"
   local ran_by="${UAT_RAN_BY:-unnamed (set UAT_RAN_BY)}"
   local fingerprint
   fingerprint=$(printf '%s@%s' "${USER:-?}" "$(hostname 2>/dev/null)" | shasum -a 256 2>/dev/null | cut -c1-12)
@@ -622,6 +648,7 @@ summary() {
     echo "**${j14_line}.**"
     echo
     echo "**${j15_line}.**"
+    echo "**${j0_line}.**"
     echo
     echo "Setup flow driven: **$(cut -f2 "${EVIDENCE}/journey-flow.txt" 2>/dev/null || echo 'not detected (J2 did not get that far)')** (\`$(cut -f1 "${EVIDENCE}/journey-flow.txt" 2>/dev/null || echo none)\`)."
     echo
@@ -638,6 +665,10 @@ summary() {
       echo
       echo "**UAT_SELFTEST_BLANK_MESSAGES=${UAT_SELFTEST_BLANK_MESSAGES}: harness self-test run; message bodies were blanked on purpose.**"
     fi
+    if [[ "${UAT_SELFTEST_BREAK_SCAFFOLD:-0}" == 1 ]]; then
+      echo
+      echo "**UAT_SELFTEST_BREAK_SCAFFOLD=1: harness self-test run; J0's refused probe was expected to answer 200 on purpose, so J0 must FAIL.**"
+    fi
     echo
     echo "## Provenance"
     echo
@@ -648,6 +679,7 @@ summary() {
     echo "- enterprise endpoint expected:  $([[ "${EXPECT_ENTERPRISE}" == 1 ]] && echo '**yes** (`UAT_EXPECT_ENTERPRISE=1`: J11 is in the gate and FAILs without the enterprise form)' || echo 'no (`UAT_EXPECT_ENTERPRISE` unset: J11 is PENDING without the enterprise form, and not in the gate)')"
     echo "- settings parity expected: $([[ "${EXPECT_SETTINGS_PARITY}" == 1 ]] && echo '**yes** (`UAT_EXPECT_SETTINGS_PARITY=1`: J12 is in the gate and FAILs without "Your setup" on Settings)' || echo 'no (`UAT_EXPECT_SETTINGS_PARITY` unset: J12 is PENDING without "Your setup" on Settings, and not in the gate)')"
     echo "- shell tools expected: $([[ "${EXPECT_SHELL_TOOLS}" == 1 ]] && echo '**yes** (`UAT_EXPECT_SHELL_TOOLS=1`: J15 is in the gate and FAILs without Shell tools on Settings)' || echo 'no (`UAT_EXPECT_SHELL_TOOLS` unset: J15 is PENDING without Shell tools on Settings, and not in the gate)')"
+    echo "- user journeys expected: $(user_journeys_on)"
     echo "- usage report expected: $([[ "${EXPECT_USAGE}" == 1 ]] && echo '**yes** (`UAT_EXPECT_USAGE=1`: J14 is in the gate and FAILs without the usage report)' || echo 'no (`UAT_EXPECT_USAGE` unset: J14 is PENDING without the usage report, and not in the gate)')"
     [[ "${MSA_REPO}" != "${MSA_REPO_DEFAULT}" ]] && echo "- **MindStone-Agent repo overridden:** \`${MSA_REPO}\` (install.sh from \`${MSA_RAW}\`)"
     [[ "${MSA_RAW}" != "https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent" && "${MSA_REPO}" == "${MSA_REPO_DEFAULT}" ]] && echo "- **install.sh source overridden:** \`${MSA_RAW}\`"
@@ -725,6 +757,9 @@ CONSOLE_URL="http://localhost:${CONSOLE_PORT}"
   echo "expect_settings_parity=${EXPECT_SETTINGS_PARITY}"
   echo "expect_usage=${EXPECT_USAGE}"
   echo "expect_shell_tools=${EXPECT_SHELL_TOOLS}"
+  for f in ${USER_JOURNEY_FLAGS}; do printf '%s=%s\n' "$(printf '%s' "${f#UAT_}" | tr 'A-Z' 'a-z')" "${!f:-0}"; done
+  echo "selftest_break_scaffold=${UAT_SELFTEST_BREAK_SCAFFOLD:-0}"
+  echo "j0_session_trail=${UAT_J0_SESSION_TRAIL:-0}"
   echo "node=$(node --version)"; echo "docker=$(docker --version 2>/dev/null)"; echo "os=$(uname -sm)"
   echo "started=$(date -u +%FT%TZ)"
 } >"${EVIDENCE}/run.env"
@@ -733,6 +768,13 @@ log "journey UAT ${RUN_ID}: MindStone-Agent@${MSA_REF}, mindstone-console@${CONS
 log "gateway port ${GW_PORT}, Console port ${CONSOLE_PORT}, compose project ${PROJECT}"
 log "scratch ${SCRATCH}"
 log "evidence ${EVIDENCE}"
+if [[ "${UAT_SELFTEST_BREAK_SCAFFOLD:-0}" == 1 ]]; then
+  log "${c_red}${c_bold}SELF-TEST: J0's refused probe is expected to answer 200 on purpose (UAT_SELFTEST_BREAK_SCAFFOLD=1); J0 must FAIL${c_reset}"
+  deviation "SELF-TEST: \`UAT_SELFTEST_BREAK_SCAFFOLD=1\` breaks one of J0's assertions on purpose (the MindStone admin proxy is expected to answer User 2 with 200), to prove the scaffolding's probes fire. This run can't pass."
+fi
+while IFS= read -r line; do
+  [[ -n "${line}" ]] && log "${c_red}${c_bold}GATE WILL FAIL: ${line}${c_reset}"
+done < <(gate_user_reasons "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")
 if [[ -n "${UAT_SELFTEST_BLANK_MESSAGES:-}" && "${UAT_SELFTEST_BLANK_MESSAGES}" != 0 ]]; then
   log "${c_red}${c_bold}SELF-TEST: message bodies will be blanked on purpose (UAT_SELFTEST_BLANK_MESSAGES=${UAT_SELFTEST_BLANK_MESSAGES}); J4 must FAIL${c_reset}"
   deviation "SELF-TEST: \`UAT_SELFTEST_BLANK_MESSAGES=${UAT_SELFTEST_BLANK_MESSAGES}\` hides $([[ "${UAT_SELFTEST_BLANK_MESSAGES}" == assistant ]] && echo "the agent's rendered replies (the user's bubbles stay)" || echo 'every rendered message body'), to prove J4/J6's on-screen checks fire. This run can't pass."
@@ -749,7 +791,7 @@ else
   deviation "Stack mode (\`UAT_INSTALL=stack\`, MindStone-Agent README install guide path A): the README's \`curl -fsSL …/install-stack.sh | bash -s -- …\` runs $([[ -n "${UAT_STACK_INSTALLER_FILE:-}" ]] && echo "a local install-stack.sh (\`UAT_STACK_INSTALLER_FILE\`) piped to bash" || echo "the installer from ${STACK_INSTALLER_URL}")$([[ "${STACK_PIN}" != 0 ]] && echo ", pinned to the commits ${MSA_REF} and ${CONSOLE_REF} named at the start of the run (\`UAT_STACK_PIN=0\` passes the refs as given)") with \`--dir <scratch>/stack --ref ${STACK_MSA_INSTALL_REF} --console-ref ${STACK_CONSOLE_INSTALL_REF} --admin-email ${UAT_ADMIN_EMAIL:-uat-admin@example.com} --admin-name \"UAT Admin\"\` and, on bash's environment, \`CONSOLE_PORT=${CONSOLE_PORT} MINDSTONE_GATEWAY_PORT=${GW_PORT} MINDSTONE_PROJECT=${PROJECT}\` (not 3080/19789/mindstone)$([[ -n "${UAT_STACK_OLLAMA_BASE_URL:-}" ]] && echo ", plus \`--ollama-url ${STACK_OLLAMA_BASE_URL}\`")."
   deviation "Stack mode: every \`docker compose\` the harness runs names its project and file (\`-p ${PROJECT} --project-directory <scratch>/stack -f <scratch>/stack/compose.yml\`) instead of the README's \`cd ~/.mindstone && docker compose …\`; the CLI runs as the README's \`docker compose exec gateway ./scripts/mindstone <command>\`, and gateway restarts are \`docker compose restart gateway\`."
   deviation "Stack mode: the gateway's data, transcripts, Pi sessions and log are in its container's volumes, so the journey reads copies, taken with \`docker compose cp\` and \`docker compose logs\` just before each read (\`lib/stack-files.js\`); J12's USER.md restore removes the file with \`docker compose exec\`."
-  deviation "J14: its second, non-admin user is made in the stack's Console container with LibreChat's own \`npm run create-user\` (\`docker compose exec\`), since the Console has no page for adding users."
+  deviation "J14 and J0: their second, non-admin user (J0's User 2) is made in the stack's Console container with LibreChat's own \`npm run create-user\` (\`docker compose exec\`), since the Console has no page for adding users."
   deviation "Stack mode, J11: the gateway's container reaches the stub as host.docker.internal, not loopback, and MindStone-Agent #126 allows plain http to loopback only. So the stub speaks https with a per-run test CA, and the harness puts \`MINDSTONE_ENTERPRISE_PRIVATE_HOSTS=1\` and \`NODE_EXTRA_CA_CERTS\` (that CA, mounted from the install folder) in the stack's \`compose.override.yml\` (the stack's place for local changes, which install-stack.sh includes), then \`docker compose up -d gateway\` (S3; the file is \`stack-compose.override.yml\`). The Playwright process trusts the same CA for its own stub checks."
   deviation "Stack mode: the Console's secrets, the gateway token, the admin credential (only its sha256 on the gateway) and the admin password are generated by install-stack.sh; the harness reads them from the stack's 600 files into its own 600 files, never printed, for its probes and the secret check (X1)."
 fi
@@ -1217,7 +1259,9 @@ CURRENT_STEP=X5
 # only its skill in the prompt), the persona restore and its flag's gate wiring (lib/persona-builder.selftest.mjs).
 # And J12's: its PENDING decision, the parity table rule, the model pick and match, the embedding-change judgement,
 # the recall index's vector sizes and its flag's gate wiring (lib/settings-parity.selftest.mjs).
-x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0
+# And the user journeys' scaffolding: J0's probes, the stack-mode decision and the user-journey flags' gate wiring
+# (lib/user-journey.selftest.mjs), always without UAT_SELFTEST_BREAK_SCAFFOLD, which is J0's switch.
+x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0; x5_uj=0
 NODE_PATH="${PW_NODE_PATH}" node "${HERE}/lib/screen-check.selftest.mjs" >"${LOG_DIR}/screen-check-selftest.log" 2>&1 || x5_screen=$?
 NODE_PATH="${PW_NODE_PATH}" UAT_PORT_MIN="${PORT_MIN}" UAT_PORT_MAX="${PORT_MAX}" \
   node "${HERE}/lib/stall.selftest.mjs" >"${LOG_DIR}/stall-selftest.log" 2>&1 || x5_stall=$?
@@ -1225,10 +1269,11 @@ UAT_PORT_MIN="${PORT_MIN}" UAT_PORT_MAX="${PORT_MAX}" \
   node "${HERE}/lib/enterprise.selftest.mjs" >"${LOG_DIR}/enterprise-selftest.log" 2>&1 || x5_ent=$?
 node "${HERE}/lib/persona-builder.selftest.mjs" >"${LOG_DIR}/persona-builder-selftest.log" 2>&1 || x5_pb=$?
 node "${HERE}/lib/settings-parity.selftest.mjs" >"${LOG_DIR}/settings-parity-selftest.log" 2>&1 || x5_sp=$?
-x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log")"
-x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log")"
-if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 ]]; then
-  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check) and J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings)" \
+env -u UAT_SELFTEST_BREAK_SCAFFOLD node "${HERE}/lib/user-journey.selftest.mjs" >"${LOG_DIR}/user-journey-selftest.log" 2>&1 || x5_uj=$?
+x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log")"
+x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log")"
+if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 ]]; then
+  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate)" \
     "${x5_evidence}" "${x5_notes}"
 else
   x5_failed=()
@@ -1237,6 +1282,7 @@ else
   [[ "${x5_ent}" == 0 ]] || x5_failed+=("J11's pieces failed their self-test")
   [[ "${x5_pb}" == 0 ]] || x5_failed+=("J10's pieces failed their self-test")
   [[ "${x5_sp}" == 0 ]] || x5_failed+=("J12's pieces failed their self-test")
+  [[ "${x5_uj}" == 0 ]] || x5_failed+=("the user journeys' scaffolding failed its self-test")
   record X5 FAIL "$(IFS=';'; echo "${x5_failed[*]}" | sed 's/;/; /g')" "${x5_evidence}" "${x5_notes}"
 fi
 CURRENT_STEP=J
@@ -1328,6 +1374,14 @@ set +e
   UAT_EXPECT_SETTINGS_PARITY="${EXPECT_SETTINGS_PARITY}" \
   UAT_EXPECT_USAGE="${EXPECT_USAGE}" \
   UAT_EXPECT_SHELL_TOOLS="${EXPECT_SHELL_TOOLS}" \
+  UAT_EXPECT_WEB_ACCESS="${UAT_EXPECT_WEB_ACCESS:-0}" \
+  UAT_EXPECT_MULTIUSER="${UAT_EXPECT_MULTIUSER:-0}" \
+  UAT_EXPECT_USER_POLICY="${UAT_EXPECT_USER_POLICY:-0}" \
+  UAT_EXPECT_USER_SKILLS="${UAT_EXPECT_USER_SKILLS:-0}" \
+  UAT_EXPECT_PERSONA_REQUESTS="${UAT_EXPECT_PERSONA_REQUESTS:-0}" \
+  UAT_EXPECT_SIGNIN_PROVIDER="${UAT_EXPECT_SIGNIN_PROVIDER:-0}" \
+  UAT_EXPECT_AGENT_SANDBOX="${UAT_EXPECT_AGENT_SANDBOX:-0}" \
+  UAT_SELFTEST_BREAK_SCAFFOLD="${UAT_SELFTEST_BREAK_SCAFFOLD:-0}" \
   UAT_ENT_STUB_URL="${ENT_STUB_URL}" \
   UAT_ENT_TOKEN="${ENT_TOKEN}" \
   UAT_ENT_DEPLOYMENT="${ENT_DEPLOYMENT}" \

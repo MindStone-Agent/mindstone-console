@@ -10,6 +10,8 @@
 # - J12, settings parity: every setup choice changed from Settings (MindStone-Agent #140): UAT_EXPECT_SETTINGS_PARITY=1;
 # - J14, the usage and cost report (MindStone-Agent #323): UAT_EXPECT_USAGE=1;
 # - J15, shell tools: the Admin turns them on in Settings and the agent runs a command: UAT_EXPECT_SHELL_TOOLS=1.
+# The user journeys (J0, and J16 to J24 behind their own flags) are wired at the end of this file, and
+# self-tested by lib/user-journey.selftest.mjs.
 # Where one isn't counted, nothing of it counts: not its row, not Playwright's exit code when only
 # uncounted steps failed (on their own errors: lib/gate-rows.mjs), not a stall in it.
 
@@ -69,6 +71,79 @@ stalls_counted() {
   shift
   [[ -s "${file}" ]] || { printf '0'; return 0; }
   awk -F'\t' -v skip=" $* " 'NF && index(skip, " " $1 " ") == 0' "${file}" | wc -l | tr -d ' '
+}
+
+# --- The user journeys (MindStone-Agent #387; its design's section 15; scaffolding #388) ---
+# J0 is the scaffolding's own journey: a second account signs in, one API probe as that account succeeds and one is
+# refused. It runs on the stack install, where it is a required row; natively it is PENDING and uncounted. Never in
+# the DEMO SUBSET.
+# J16 to J24 run on the stack install only, each in the gate only with its flag. Each entry is
+# <flag>:<journeys, comma-separated>:<issue>, in the order the gate_user_* functions take the flags:
+GATE_USER_JOURNEYS="UAT_EXPECT_WEB_ACCESS:J16:#389 UAT_EXPECT_MULTIUSER:J17,J18:#391 UAT_EXPECT_USER_POLICY:J19:#395 UAT_EXPECT_USER_SKILLS:J20,J21:#397 UAT_EXPECT_PERSONA_REQUESTS:J22:#398 UAT_EXPECT_SIGNIN_PROVIDER:J23:#393 UAT_EXPECT_AGENT_SANDBOX:J24:#396"
+# The journeys not written yet. A flag that asks for one fails the gate, by name; each issue takes its own journeys
+# out of this list in the change that adds them to journey.spec.ts.
+GATE_UNWRITTEN_JOURNEYS="J16 J17 J18 J19 J20 J21 J22 J23 J24"
+# Always known rows (never "unknown row"), and never in the DEMO SUBSET.
+GATE_OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS} J0 J16 J17 J18 J19 J20 J21 J22 J23 J24"
+GATE_DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED} J0 J16 J17 J18 J19 J20 J21 J22 J23 J24"
+
+# _gate_user_each <callback> <flag values x7>: calls <callback> <flag> <value> <journeys, space-separated> <issue>
+# for each entry of GATE_USER_JOURNEYS, with the flag's value (an empty value is 0).
+_gate_user_each() {
+  local callback="$1" entry flag journeys issue rest
+  shift
+  for entry in ${GATE_USER_JOURNEYS}; do
+    flag="${entry%%:*}"
+    rest="${entry#*:}"
+    journeys="${rest%%:*}"
+    issue="${rest#*:}"
+    "${callback}" "${flag}" "${1:-0}" "${journeys//,/ }" "${issue}"
+    shift || true
+  done
+}
+
+# gate_user_required <install native|stack> <web_access> <multiuser> <user_policy> <user_skills> <persona_requests>
+# <signin_provider> <agent_sandbox> (each 0|1): the required rows the user journeys add (J0 on the stack install, and
+# each flag's journeys), space-separated with a leading space, or nothing.
+gate_user_required() {
+  local install="$1"
+  shift
+  [[ "${install}" == stack ]] && printf ' J0'
+  _gate_user_on() { [[ "$2" == 1 ]] && printf ' %s' $3; return 0; }
+  _gate_user_each _gate_user_on "$@"
+  return 0
+}
+
+# gate_user_uncounted <install> <flags x7>: the user journeys the gate leaves out (J0 off the stack install, and each
+# flag's journeys with the flag off), space-separated, with a leading space when there are any.
+gate_user_uncounted() {
+  local install="$1"
+  shift
+  [[ "${install}" == stack ]] || printf ' J0'
+  _gate_user_off() { [[ "$2" == 1 ]] || printf ' %s' $3; return 0; }
+  _gate_user_each _gate_user_off "$@"
+  return 0
+}
+
+# gate_user_reasons <install> <flags x7>: why the flags fail the gate before any journey runs, one line each:
+# a flag on for a journey that isn't written yet ("expected J17, but it isn't implemented"), and a flag on
+# off the stack install (J16 onward run on the stack install only). Never a vacuous pass.
+gate_user_reasons() {
+  local install="$1"
+  shift
+  _gate_user_why() {
+    local flag="$1" value="$2" journeys="$3" issue="$4" j
+    [[ "${value}" == 1 ]] || return 0
+    for j in ${journeys}; do
+      [[ " ${GATE_UNWRITTEN_JOURNEYS} " == *" ${j} "* ]] &&
+        printf '%s=1 expected %s, but it isn'"'"'t implemented (MindStone-Agent %s)\n' "${flag}" "${j}" "${issue}"
+    done
+    [[ "${install}" == stack ]] ||
+      printf '%s=1 needs UAT_INSTALL=stack (%s run on the stack install only)\n' "${flag}" "${journeys// /, }"
+    return 0
+  }
+  _gate_user_each _gate_user_why "$@"
+  return 0
 }
 
 # restore_failures <restore-failures.tsv>: the steps that could not put back what they changed (J10's active
