@@ -42,13 +42,13 @@ beforeEach(() => {
 });
 
 describe('RuntimeBrand with a chosen theme (console #154)', () => {
-  it('the brand is the default theme where set, and its colours apply', () => {
+  it('the brand is the default theme where set, and its colors apply', () => {
     render(<RuntimeBrand />);
     expect(api.theme).toBe('brand');
     expect(mockTheme.setThemeRGB).toHaveBeenCalledWith({ 'rgb-accent-primary': '1 2 3' });
   });
 
-  it('with Aviator chosen, the brand colours are not applied, and a stored brand is cleared', () => {
+  it('with Aviator chosen, the brand colors are not applied, and a stored brand is cleared', () => {
     localStorage.setItem('ms-theme', 'aviator');
     mockTheme.themeName = RUNTIME_BRAND_THEME;
     render(<RuntimeBrand />);
@@ -56,7 +56,7 @@ describe('RuntimeBrand with a chosen theme (console #154)', () => {
     expect(mockTheme.setThemeDefinition).toHaveBeenCalledWith(undefined);
   });
 
-  it('switching from the brand to MindStone Classic clears the brand colours', () => {
+  it('switching from the brand to MindStone Classic clears the brand colors', () => {
     render(<RuntimeBrand />);
     expect(mockTheme.setThemeRGB).toHaveBeenCalled();
     mockTheme.themeName = RUNTIME_BRAND_THEME;
@@ -64,7 +64,7 @@ describe('RuntimeBrand with a chosen theme (console #154)', () => {
     expect(mockTheme.setThemeDefinition).toHaveBeenLastCalledWith(undefined);
   });
 
-  it("a build-time brand's colours are cleared too when another theme is chosen", () => {
+  it("a build-time brand's colors are cleared too when another theme is chosen", () => {
     mockStartupConfig = {};
     localStorage.setItem('ms-theme', 'classic');
     render(<RuntimeBrand envTheme={{ 'rgb-link': '4 5 6' }} />, true);
@@ -73,7 +73,7 @@ describe('RuntimeBrand with a chosen theme (console #154)', () => {
     expect(mockTheme.setThemeDefinition).toHaveBeenCalledWith(undefined);
   });
 
-  it('High contrast chosen on a branded deployment: no brand colours under it', () => {
+  it('High contrast chosen on a branded deployment: no brand colors under it', () => {
     localStorage.setItem('ms-theme', 'high-contrast');
     render(<RuntimeBrand />);
     expect(mockTheme.setThemeRGB).not.toHaveBeenCalled();

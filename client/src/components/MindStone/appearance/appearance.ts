@@ -32,7 +32,7 @@ export type DeploymentAppearance = {
 
 /**
  * The theme a person gets before choosing: the deployment's brand where it has one, so a branded
- * customer install keeps its colours; otherwise the install default; otherwise Aviator.
+ * customer install keeps its colors; otherwise the install default; otherwise Aviator.
  */
 export function installDefaultTheme({
   brandAvailable,

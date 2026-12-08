@@ -2,18 +2,18 @@
  * MindStone Console theme: "MindStone Classic" (console #154).
  *
  * The MindStone brand as on mindstoneagent.ai (mindstone-website src/styles/tokens.css): the gold
- * scale from the logo, true-neutral "ink" grays, and its status colours. Light is warm off-white
+ * scale from the logo, true-neutral "ink" grays, and its status colors. Light is warm off-white
  * with gold accents; dark is near-black, as on the site. Values are RGB channel triples.
  *
  * It applies only while <html data-ms-theme="classic"> (set from the person's Theme choice). Its
  * selectors are more specific than theme-blue-green.css's `html` and `.dark`, so Classic wins over
- * Aviator; high contrast and a deployment's brand colours are inline styles on <html>, so they win
+ * Aviator; high contrast and a deployment's brand colors are inline styles on <html>, so they win
  * over both.
  *
  * Gold is a fill and a mark, rarely text: gold-500 on white is 1.9:1. Accent text uses gold-900 in
- * light (7.6:1 on white) and gold-500 in dark (8.9:1 on ink-800), as the website does. Buttons that
- * take white text are ink in light and gold-900 in dark; the send button is gold with an ink arrow,
- * like the site's gold call-to-action with black text. Every pair is checked for WCAG AA by
+ * light (7.6:1 on white) and gold-500 in dark (8.9:1 on ink-800), as the website does. Main buttons
+ * (the submit fill) and the send button are gold-500 with ink text in both modes, like the site's
+ * gold call-to-action with black text. Every pair is checked for WCAG AA by
  * client/src/__tests__/themeContrast.spec.ts.
  */
 
@@ -67,8 +67,10 @@ html[data-ms-theme='classic'] {
   --surface-composer-hover: 243 237 225;
   --surface-dialog: 255 253 248;
   --surface-chat: 255 253 248;
-  --surface-submit: var(--palette-ink-800); /* white text on it: 17.4:1 */
-  --surface-submit-hover: var(--palette-ink-900);
+  --surface-submit: var(--palette-gold-500); /* ink text on it: 11:1 */
+  --surface-submit-hover: var(--palette-gold-600);
+  --text-on-submit: var(--palette-ink-900);
+  --switch-checked: var(--palette-gold-700); /* 3.4:1 on the page and the thumb */
   --border-light: 236 229 216; /* #ECE5D8 */
   --border-medium: 222 213 198; /* #DED5C6 */
   --border-medium-alt: 222 213 198;
@@ -122,12 +124,14 @@ html.dark[data-ms-theme='classic'] {
   --surface-hover: 42 42 42; /* #2A2A2A */
   --surface-hover-alt: 52 52 52; /* #343434 */
   --surface-active: 42 42 42;
-  --surface-active-alt: 58 49 32; /* #3A3120: the selected sidebar item, gold-tinted */
+  --surface-active-alt: 68 54 24; /* #443618: the selected sidebar item and rail icon, gold-tinted */
   --surface-composer-hover: 42 42 42;
   --surface-dialog: var(--palette-ink-800);
   --surface-chat: 30 30 30; /* #1E1E1E */
-  --surface-submit: var(--palette-gold-900); /* white text on it: 7.6:1 */
-  --surface-submit-hover: 143 86 21; /* #8F5615 */
+  --surface-submit: var(--palette-gold-500); /* ink text on it: 11:1 */
+  --surface-submit-hover: var(--palette-gold-600);
+  --text-on-submit: var(--palette-ink-900);
+  --switch-checked: var(--palette-gold-500); /* 8.9:1 on ink-800 and the thumb */
   --border-light: 42 42 42; /* #2A2A2A, as on the site */
   --border-medium: 58 58 58; /* #3A3A3A */
   --border-medium-alt: 58 58 58;
@@ -188,6 +192,18 @@ html[data-ms-theme='classic']:not(.high-contrast)
   color: rgb(var(--palette-ink-900));
 }
 
+/* Main buttons: the components give the submit fill white text (text-white or text-text-on-status),
+   which is 1.9:1 on gold. In Classic the text on it is ink. High contrast keeps its own. */
+html[data-ms-theme='classic']:not(.high-contrast) .bg-surface-submit {
+  color: rgb(var(--text-on-submit));
+}
+
+/* Toggles: on is gold, not packages/client Switch's surface-inverted (black in light, white in dark).
+   Its thumb is surface-primary. */
+html[data-ms-theme='classic']:not(.high-contrast) button[role='switch'][data-state='checked'] {
+  background-color: rgb(var(--switch-checked));
+}
+
 /* Sign-in fields in dark: the card's ink, not theme-blue-green.css's navy. */
 html.dark[data-ms-theme='classic'] .webkit-dark-styles,
 html.dark[data-ms-theme='classic'] .webkit-dark-styles:focus {
@@ -195,7 +211,7 @@ html.dark[data-ms-theme='classic'] .webkit-dark-styles:focus {
 }
 
 /* Links in chat messages: mobile.css gives paragraph and list links a fixed blue (#0066cc, #52a0ff in
-   dark). In Classic they take the theme's link colour (gold-900 in light, gold-500 in dark). */
+   dark). In Classic they take the theme's link color (gold-900 in light, gold-500 in dark). */
 html[data-ms-theme='classic'] p.whitespace-pre-wrap a,
 html[data-ms-theme='classic'] li a,
 html[data-ms-theme='classic'] .markdown a {

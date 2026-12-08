@@ -3,7 +3,7 @@
  * ThemeProvider, above the router, so the sign-in page has it too.
  *
  * - Theme sets <html data-ms-theme>, which theme-mindstone-classic.css keys on. "brand" lets
- *   RuntimeBrand apply the deployment's colours; any other theme clears them.
+ *   RuntimeBrand apply the deployment's colors; any other theme clears them.
  * - Mode (and High contrast) go to the ThemeProvider as its existing appearance strings.
  * - The choice is kept in localStorage for the sign-in page and the first paint, and on the server
  *   for a signed-in person (AppearanceServerSync saves it there, and loads it on sign-in).

@@ -128,8 +128,8 @@ const NON_TEXT_PAIRS: [string, string][] = [
   ['--accent-primary', '--surface-active-alt'],
 ];
 
-/** White text on the fills that carry it. */
-const WHITE_ON: string[] = ['--surface-submit', '--surface-submit-hover'];
+/** The submit fills, and the text on them: white, unless the theme sets --text-on-submit. */
+const SUBMIT_FILLS: string[] = ['--surface-submit', '--surface-submit-hover'];
 
 const CASES: [Theme, Mode][] = [
   ['aviator', 'light'],
@@ -154,10 +154,11 @@ describe.each(CASES)('%s, %s mode', (theme, mode) => {
     expect(fail(NON_TEXT_PAIRS, 3)).toEqual([]);
   });
 
-  it('white text meets 4.5:1 on the submit fills', () => {
-    const low = WHITE_ON.map((bg) => [bg, contrast(WHITE, resolve(map, bg))] as const)
+  it('the text on the submit fills meets 4.5:1', () => {
+    const text = map['--text-on-submit'] === undefined ? WHITE : resolve(map, '--text-on-submit');
+    const low = SUBMIT_FILLS.map((bg) => [bg, contrast(text, resolve(map, bg))] as const)
       .filter(([, ratio]) => ratio < 4.5)
-      .map(([bg, ratio]) => `white on ${bg}: ${ratio.toFixed(2)}:1`);
+      .map(([bg, ratio]) => `text on ${bg}: ${ratio.toFixed(2)}:1`);
     expect(low).toEqual([]);
   });
 });
@@ -177,6 +178,27 @@ describe('MindStone Classic', () => {
     expect(contrast(ink, resolve(map, '--palette-gold-500'))).toBeGreaterThanOrEqual(3);
     expect(contrast(ink, resolve(map, '--palette-gold-600'))).toBeGreaterThanOrEqual(3);
   });
+
+  it("gives the submit fill its ink text, so the components' white text never lands on gold", () => {
+    const rule =
+      /html\[data-ms-theme='classic'\]:not\(\.high-contrast\)\s+\.bg-surface-submit\s*\{([^}]*)\}/.exec(
+        classic.replace(/\/\*[\s\S]*?\*\//g, ''),
+      );
+    expect(rule?.[1].replace(/\s+/g, ' ').trim()).toBe('color: rgb(var(--text-on-submit));');
+  });
+
+  it.each(['light', 'dark'] as Mode[])(
+    'an on toggle (%s) meets 3:1 against the page and its thumb, and the rule uses it',
+    (mode) => {
+      const map = tokens('classic', mode);
+      expect(
+        contrast(resolve(map, '--switch-checked'), resolve(map, '--surface-primary')),
+      ).toBeGreaterThanOrEqual(3);
+      expect(classic.replace(/\s+/g, ' ')).toContain(
+        "html[data-ms-theme='classic']:not(.high-contrast) button[role='switch'][data-state='checked'] { background-color: rgb(var(--switch-checked)); }",
+      );
+    },
+  );
 
   it('uses the website palette exactly', () => {
     const map = tokens('classic', 'light');

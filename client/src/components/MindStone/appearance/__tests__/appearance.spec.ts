@@ -15,7 +15,7 @@ describe('install default (console #154)', () => {
     );
   });
 
-  it("is the deployment's brand where one is set, so a branded install keeps its colours", () => {
+  it("is the deployment's brand where one is set, so a branded install keeps its colors", () => {
     expect(installDefaultTheme({ brandAvailable: true, defaultTheme: 'classic' })).toBe('brand');
   });
 });
@@ -71,7 +71,7 @@ describe('carrying over the single Theme list it replaces', () => {
 });
 
 describe("the ThemeProvider's appearance for a choice", () => {
-  it('passes Mode through for the colour themes', () => {
+  it('passes Mode through for the color themes', () => {
     for (const theme of ['aviator', 'classic', 'brand'] as const) {
       expect(providerAppearance(theme, 'light', true)).toBe('light');
       expect(providerAppearance(theme, 'dark', false)).toBe('dark');

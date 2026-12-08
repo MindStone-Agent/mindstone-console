@@ -38,7 +38,7 @@ export const RUNTIME_BRAND_THEME = 'brand';
  * a brand applied earlier (and kept in storage) is cleared. The person's own
  * light/dark choice is never touched: the colors layer over either mode.
  *
- * The brand is a theme the person can choose (console #154): its colours apply only while their Theme
+ * The brand is a theme the person can choose (console #154): its colors apply only while their Theme
  * is "brand" (the default where a brand is set). Choosing Aviator or MindStone Classic clears them,
  * including a build-time brand's.
  */
@@ -58,7 +58,7 @@ export default function RuntimeBrand({ envTheme }: { envTheme?: IThemeRGB }) {
       return;
     }
     if (!brandChosen) {
-      // Another theme is chosen: no brand colours, runtime or build-time.
+      // Another theme is chosen: no brand colors, runtime or build-time.
       if (themeName === RUNTIME_BRAND_THEME || envTheme) {
         setThemeDefinition(undefined);
       }
