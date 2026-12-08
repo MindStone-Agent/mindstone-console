@@ -3979,7 +3979,7 @@
   "com_mindstone_docs_how_label": "How the agent uses it:",
   "com_mindstone_docs_scope": "each file is indexed, and the agent finds the passages it needs in any conversation it answers as you, including apps you run through it. It is told which file each passage came from, so it can name the file.",
   "com_mindstone_docs_not_label": "Not chat attachments:",
-  "com_mindstone_docs_not_attachments": "a file you attach in a chat is sent with that message and becomes part of that conversation. It isn't added to the knowledge base.",
+  "com_mindstone_docs_not_attachments": "a file you attach in a chat is sent with that message. It isn't added to the knowledge base.",
   "com_mindstone_docs_attachments_link": "See your chat attachments",
   "com_mindstone_docs_personas_label": "Personas:",
   "com_mindstone_docs_persona_note": "a persona can also have its own private knowledge base, added on the Personas page. A persona that lists shared knowledge bases uses this one only if it lists it.",

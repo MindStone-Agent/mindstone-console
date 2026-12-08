@@ -1,16 +1,18 @@
 /**
  * What chat attachments are, next to every list of them (console #153): files attached to chat
  * messages, sent with the message they were attached to, and not added to the knowledge base
- * (fileSearch is off in mindstone/librechat.yaml). It says no more than that on purpose: for an
- * Admin, a text file's extracted text is part of that message, which the gateway's transcript index
- * keeps and later chats can recall, so "used only in that chat" would be false; and the gateway
- * can't yet read a non-text file it's sent. The second line differs by role. An Admin is pointed to the knowledge base, which the agent uses in all the Admin's chats. A
+ * (fileSearch is off in mindstone/librechat.yaml). It says no more than that on purpose: what the
+ * agent gets from a file depends on its type and the model (text is extracted into the message, which
+ * an Admin's later chats can recall; images reach a model that can see them; other files aren't read
+ * yet), so no single sentence about reuse is true for every file and role. The second line differs by role. An Admin is pointed to the knowledge base, which the agent uses in all the Admin's chats. A
  * User's chats don't use the knowledge base (the gateway gives non-owner turns no recall), so a User
  * is told how to reuse a file instead, except in the side panel, where the click-to-attach line says it.
  */
 import { useContext } from 'react';
 import { Link } from 'react-router-dom';
+import { useMediaQuery } from '@librechat/client';
 import { SystemRoles } from 'librechat-data-provider';
+import useSidebarToggle from '~/hooks/Nav/useSidebarToggle';
 import { CloseSettingsContext } from './closeSettings';
 import { useAuthContext, useLocalize } from '~/hooks';
 import { cn } from '~/utils';
@@ -30,9 +32,13 @@ export default function ChatAttachmentsScope({
   const { user } = useAuthContext();
   const isAdmin = user?.role === SystemRoles.ADMIN;
   const closeSettings = useContext(CloseSettingsContext);
+  // On a phone the sidebar drawer (which holds the side panel, and Settings' way in) covers the page.
+  const isSmallScreen = useMediaQuery('(max-width: 768px)');
+  const { setSidebarOpen } = useSidebarToggle();
   const followLink = () => {
     onNavigate?.();
     closeSettings?.();
+    if (isSmallScreen) setSidebarOpen(false);
   };
   return (
     <div

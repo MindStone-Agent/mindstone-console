@@ -10,6 +10,11 @@ const mockLocalize = (key: string, values?: Record<string, string>) =>
     (text, [name, value]) => text.replace(`{{${name}}}`, value),
     (english as Record<string, string>)[key] ?? key,
   );
+const mockSetSidebarOpen = jest.fn();
+jest.mock('~/hooks/Nav/useSidebarToggle', () => ({
+  __esModule: true,
+  default: () => ({ setSidebarOpen: mockSetSidebarOpen }),
+}));
 jest.mock('~/hooks', () => ({
   useLocalize: () => mockLocalize,
   useAuthContext: () => ({ user: { role: 'ADMIN' } }),
@@ -110,7 +115,7 @@ describe('the Knowledge base page (#279, renamed in #153)', () => {
     );
     expect(how).not.toHaveTextContent('it gives the file');
     expect(screen.getByTestId('ms-docs-not-attachments')).toHaveTextContent(
-      "Not chat attachments: a file you attach in a chat is sent with that message and becomes part of that conversation. It isn't added to the knowledge base.",
+      "Not chat attachments: a file you attach in a chat is sent with that message. It isn't added to the knowledge base.",
     );
     const personas = screen.getByTestId('ms-docs-persona-note');
     expect(personas).toHaveTextContent(

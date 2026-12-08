@@ -7,6 +7,16 @@ import english from '~/locales/en/translation.json';
 /** The English strings themselves, so the words a reader sees are what is checked. */
 const mockLocalize = (key: string) => (english as Record<string, string>)[key] ?? key;
 let mockRole: string | undefined = 'ADMIN';
+const mockSetSidebarOpen = jest.fn();
+let mockSmallScreen = false;
+jest.mock('@librechat/client', () => ({
+  ...jest.requireActual('@librechat/client'),
+  useMediaQuery: () => mockSmallScreen,
+}));
+jest.mock('~/hooks/Nav/useSidebarToggle', () => ({
+  __esModule: true,
+  default: () => ({ setSidebarOpen: mockSetSidebarOpen }),
+}));
 jest.mock('~/hooks', () => ({
   useLocalize: () => mockLocalize,
   useAuthContext: () => ({ user: mockRole ? { role: mockRole } : undefined }),
@@ -31,6 +41,19 @@ const show = (props: Parameters<typeof ChatAttachmentsScope>[0] = {}) =>
   );
 
 describe('ChatAttachmentsScope (console #153)', () => {
+  it('on a phone, following the link closes the sidebar drawer, which would cover the page; on a desktop it leaves the sidebar alone', () => {
+    mockSmallScreen = true;
+    const first = show();
+    fireEvent.click(screen.getByRole('link', { name: 'Open the knowledge base' }));
+    expect(mockSetSidebarOpen).toHaveBeenCalledWith(false);
+    first.unmount();
+    mockSetSidebarOpen.mockClear();
+    mockSmallScreen = false;
+    show();
+    fireEvent.click(screen.getByRole('link', { name: 'Open the knowledge base' }));
+    expect(mockSetSidebarOpen).not.toHaveBeenCalled();
+  });
+
   it('inside Settings, following the link closes Settings too, so it does not stay open over the page', () => {
     const closeSettings = jest.fn();
     const onNavigate = jest.fn();
@@ -52,6 +75,8 @@ describe('ChatAttachmentsScope (console #153)', () => {
 
   afterEach(() => {
     mockRole = 'ADMIN';
+    mockSmallScreen = false;
+    mockSetSidebarOpen.mockClear();
   });
 
   it('says what chat attachments are, and an Admin gets a link to the knowledge base', () => {

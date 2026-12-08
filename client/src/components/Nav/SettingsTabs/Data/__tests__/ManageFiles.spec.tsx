@@ -5,6 +5,11 @@ import { ManageFiles } from '../ManageFiles';
 
 /** The English strings themselves, so the words a reader sees are what is checked. */
 const mockLocalize = (key: string) => (english as Record<string, string>)[key] ?? key;
+const mockSetSidebarOpen = jest.fn();
+jest.mock('~/hooks/Nav/useSidebarToggle', () => ({
+  __esModule: true,
+  default: () => ({ setSidebarOpen: mockSetSidebarOpen }),
+}));
 jest.mock('~/hooks', () => ({
   useLocalize: () => mockLocalize,
   useAuthContext: () => ({ user: { role: 'USER' } }),
