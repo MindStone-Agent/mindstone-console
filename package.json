@@ -1,6 +1,6 @@
 {
   "name": "LibreChat",
-  "version": "0.2.1-beta",
+  "version": "0.2.2-beta",
   "librechatVersion": "v0.8.8-rc3",
   "description": "",
   "packageManager": "npm@11.13.0",

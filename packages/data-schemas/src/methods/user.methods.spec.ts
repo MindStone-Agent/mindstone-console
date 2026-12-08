@@ -1217,6 +1217,42 @@ describe('User Methods - Database Tests', () => {
     });
   });
 
+  describe('updateUserAppearance', () => {
+    test("sets Theme and Mode only, and leaves an unverified account's expiry alone", async () => {
+      const expiresAt = new Date(Date.now() + 86_400_000);
+      const user = await User.create({
+        email: 'appearance@example.com',
+        provider: 'local',
+        expiresAt,
+        personalization: { memories: false, themeMode: 'light' },
+      });
+
+      const updated = await methods.updateUserAppearance(user._id?.toString() ?? '', {
+        theme: 'classic',
+      });
+
+      expect(updated?.personalization).toMatchObject({
+        memories: false,
+        theme: 'classic',
+        themeMode: 'light',
+      });
+      expect(updated?.expiresAt?.getTime()).toBe(expiresAt.getTime());
+    });
+
+    test('refuses a value outside the schema', async () => {
+      const user = await User.create({ email: 'appearance-bad@example.com', provider: 'local' });
+      await expect(
+        methods.updateUserAppearance(user._id?.toString() ?? '', { theme: 'neon' }),
+      ).rejects.toThrow();
+    });
+
+    test('returns null for a missing user, or nothing to set', async () => {
+      const userId = new mongoose.Types.ObjectId().toString();
+      await expect(methods.updateUserAppearance(userId, { theme: 'aviator' })).resolves.toBeNull();
+      await expect(methods.updateUserAppearance(userId, {})).resolves.toBeNull();
+    });
+  });
+
   describe('updateUserStatefulCodeEnvironment', () => {
     test('updates the workspace default without changing memory preferences', async () => {
       const user = await User.create({

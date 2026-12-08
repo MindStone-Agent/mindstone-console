@@ -4,6 +4,10 @@ import AuthLayout from '../AuthLayout';
 
 jest.mock('~/hooks', () => ({ useLocalize: () => (key: string) => key }));
 let mockTheme = 'light';
+/** The sign-in pages' Theme and Mode picker (console #154) has its own spec. */
+jest.mock('~/components/MindStone/appearance/ThemeModeSelectors', () => ({
+  CompactAppearancePicker: () => null,
+}));
 jest.mock('@librechat/client', () => {
   const react = jest.requireActual('react');
   return {

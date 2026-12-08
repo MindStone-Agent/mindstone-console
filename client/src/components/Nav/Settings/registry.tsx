@@ -17,13 +17,13 @@ import {
 } from '../SettingsTabs/Speech/STT';
 import DisplayUsernameMessages from '../SettingsTabs/Account/DisplayUsernameMessages';
 import ConversationModeSwitch from '../SettingsTabs/Speech/ConversationModeSwitch';
+import { toggleControl, ThemeSetting, ModeSetting, LangSetting } from './controls';
 import EnableTwoFactorItem from '../SettingsTabs/Account/TwoFactorAuthentication';
 import LangfuseConnection from '../SettingsTabs/Integrations/LangfuseConnection';
 import ClockFormatSelector from '../SettingsTabs/General/ClockFormatSelector';
 import ImportConversations from '../SettingsTabs/Data/ImportConversations';
 import WeekStartSelector from '../SettingsTabs/General/WeekStartSelector';
 import { ArchiveAllChats } from '../SettingsTabs/Data/ArchiveAllChats';
-import { toggleControl, ThemeSetting, LangSetting } from './controls';
 import BackupCodesItem from '../SettingsTabs/Account/BackupCodesItem';
 import { EngineSTTSetting, EngineTTSSetting } from './SpeechControls';
 import FontSizeSelector from '../SettingsTabs/Chat/FontSizeSelector';
@@ -64,15 +64,24 @@ export const registry: SettingEntry[] = [
     section: 'appearance',
     labelKey: 'com_nav_theme',
     keywords: [
-      'dark',
-      'light',
       'appearance',
       'color',
       'contrast',
       'high contrast',
       'accessibility',
+      'aviator',
+      'mindstone classic',
+      'gold',
     ],
     Component: ThemeSetting,
+  },
+  {
+    id: 'themeMode',
+    tab: GENERAL,
+    section: 'appearance',
+    labelKey: 'com_mindstone_theme_mode',
+    keywords: ['dark', 'light', 'system', 'appearance', 'dark mode', 'light mode'],
+    Component: ModeSetting,
   },
   {
     id: 'language',

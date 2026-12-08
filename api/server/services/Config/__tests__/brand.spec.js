@@ -4,6 +4,26 @@ jest.mock('@librechat/data-schemas', () => ({ logger: { warn: (...args) => mockW
 const { getBrandConfig, safeAssetUrl } = require('../brand');
 
 describe('getBrandConfig', () => {
+  it('reports the install default theme (MINDSTONE_DEFAULT_THEME, console #154): aviator or classic', () => {
+    expect(getBrandConfig({ MINDSTONE_DEFAULT_THEME: 'classic' })).toEqual({
+      mindstoneDefaultTheme: 'classic',
+    });
+    expect(getBrandConfig({ MINDSTONE_DEFAULT_THEME: ' Aviator ' })).toEqual({
+      mindstoneDefaultTheme: 'aviator',
+    });
+    expect(getBrandConfig({ MINDSTONE_DEFAULT_THEME: '' })).toEqual({});
+    expect(getBrandConfig({})).toEqual({});
+  });
+
+  it('ignores any other MINDSTONE_DEFAULT_THEME, and says so', () => {
+    mockWarn.mockClear();
+    expect(getBrandConfig({ MINDSTONE_DEFAULT_THEME: 'high-contrast' })).toEqual({});
+    expect(getBrandConfig({ MINDSTONE_DEFAULT_THEME: 'brand' })).toEqual({});
+    expect(mockWarn.mock.calls.flat().join(' ')).toMatch(
+      /MINDSTONE_DEFAULT_THEME must be "aviator" or "classic"/,
+    );
+  });
+
   it('maps REACT_APP_THEME_* triplets to color tokens', () => {
     expect(
       getBrandConfig({

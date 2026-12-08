@@ -412,6 +412,7 @@ const startServer = async () => {
   /* The usage and cost report (MindStone-Agent #323): every signed-in user, their own usage; admins everyone's. */
   app.use('/api/mindstone-usage', routes.mindstoneUsage);
   app.use('/api/mindstone-plan', routes.mindstonePlan);
+  app.use('/api/mindstone-appearance', routes.mindstoneAppearance);
   app.use('/api/admin/groups', routes.adminGroups);
   app.use('/api/admin/roles', routes.adminRoles);
   app.use('/api/admin/skills', routes.adminSkills);

@@ -6,6 +6,7 @@ import * as RadixToast from '@radix-ui/react-toast';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { QueryClient, QueryClientProvider, QueryCache } from '@tanstack/react-query';
 import { Toast, ThemeProvider, ToastProvider, useInputModality } from '@librechat/client';
+import { AppearanceProvider } from './components/MindStone/appearance/AppearanceProvider';
 import { envThemeProviderProps, getThemeFromEnv } from './utils/getThemeFromEnv';
 import { ScreenshotProvider, useApiErrorBoundary } from './hooks';
 import WakeLockManager from '~/components/System/WakeLockManager';
@@ -58,16 +59,18 @@ const App = () => {
             // so the person's own light/dark choice persists over the brand colors
             {...envThemeProviderProps(envTheme)}
           >
-            <RuntimeBrand envTheme={envTheme} />
-            {/* The ThemeProvider will automatically:
+            {/* Theme (Aviator, MindStone Classic, High contrast, the brand) and Mode (console #154). */}
+            <AppearanceProvider buildBrand={Boolean(envTheme)}>
+              <RuntimeBrand envTheme={envTheme} />
+              {/* The ThemeProvider will automatically:
                 1. Apply dark/light mode classes
                 2. Apply custom theme colors if envTheme is provided
                 3. Otherwise use stored theme preferences from localStorage
                 4. Fall back to default theme colors if nothing is stored */}
-            <RadixToast.Provider>
-              <ToastProvider>
-                <DndProvider backend={HTML5Backend}>
-                  {/* Location updates commit in the caller's own task instead
+              <RadixToast.Provider>
+                <ToastProvider>
+                  <DndProvider backend={HTML5Backend}>
+                    {/* Location updates commit in the caller's own task instead
                       of React's transition lane. A transition keeps the
                       OUTGOING route painted until the incoming one finishes
                       rendering, so switching conversations left the previous
@@ -86,14 +89,15 @@ const App = () => {
                       transition-safe reads are gated behind
                       `_TRANSITION_SUPPORT_UNSTABLE` hooks this app does not use.
                       Worth revisiting once that state has moved to Jotai. */}
-                  <RouterProvider router={router} useTransitions={false} />
-                  <WakeLockManager />
-                  <QueryDevtoolsGate />
-                  <Toast />
-                  <RadixToast.Viewport className="pointer-events-none fixed inset-x-0 top-0 z-[1000] mx-auto my-2 flex max-w-[560px] flex-col items-stretch justify-start" />
-                </DndProvider>
-              </ToastProvider>
-            </RadixToast.Provider>
+                    <RouterProvider router={router} useTransitions={false} />
+                    <WakeLockManager />
+                    <QueryDevtoolsGate />
+                    <Toast />
+                    <RadixToast.Viewport className="pointer-events-none fixed inset-x-0 top-0 z-[1000] mx-auto my-2 flex max-w-[560px] flex-col items-stretch justify-start" />
+                  </DndProvider>
+                </ToastProvider>
+              </RadixToast.Provider>
+            </AppearanceProvider>
           </ThemeProvider>
         </LiveAnnouncer>
       </RecoilRoot>

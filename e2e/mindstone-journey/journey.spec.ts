@@ -1292,7 +1292,7 @@ const J13_ATTACHMENTS_SCOPE = 'Files you attached to chat messages. Each one is 
 const J13_ATTACHMENTS_REUSE = 'Click a file to attach it to this chat too.';
 const J13_ATTACHMENTS_KB_ADMIN = 'To give the agent a reference document to draw on in all your chats, add it to the knowledge base.';
 
-test('J13 MindStone navigation: every page one click from the chat page, the Memory page, agent names in the model menu, Personas at 400px, knowledge base vs chat attachments', async ({}, testInfo) => {
+test('J13 MindStone navigation: every page one click from the chat page, the Memory page, agent names in the model menu, Personas at 400px, knowledge base vs chat attachments, Theme and Mode', async ({}, testInfo) => {
   await ensureSignedIn(page, { stayIfSignedIn: true });
 
   await test.step('N1: from the chat page, each MindStone page opens from the sidebar (the rail tab, then its link)', async () => {
@@ -1437,6 +1437,63 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
     await scope.getByRole('link', { name: 'Open the knowledge base' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Knowledge base', exact: true })).toBeVisible({ timeout: 30_000 });
     note(testInfo, `N5: knowledge base help (${J13_KB_POINTS.length} points), the Chat attachments dialog and side panel scope, and the link back, all shown`);
+  });
+
+  await test.step('N6: Theme and Mode (console #154): switched in Settings, applied, kept after a reload and on the server', async () => {
+    const html = () =>
+      page.evaluate(() => ({
+        theme: document.documentElement.getAttribute('data-ms-theme'),
+        dark: document.documentElement.classList.contains('dark'),
+        highContrast: document.documentElement.classList.contains('high-contrast'),
+      }));
+    const openSettings = async () => {
+      await navigate(page, '/c/new');
+      await page.getByTestId('nav-user').click();
+      await page.getByRole('menuitem', { name: /settings/i }).click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog.getByTestId('ms-theme-selector'), 'Settings has a Theme choice').toBeVisible({ timeout: 30_000 });
+      await expect(dialog.getByTestId('ms-mode-selector'), 'and a separate Mode choice').toBeVisible();
+      await expect(dialog.getByTestId('theme-selector'), 'the old single Theme list is gone').toHaveCount(0);
+      return dialog;
+    };
+    // The dropdown's options render in a portal, outside the dialog.
+    const choose = async (dialog: ReturnType<typeof page.getByRole>, testId: string, label: string) => {
+      await dialog.getByTestId(testId).click();
+      await page.getByRole('option', { name: label, exact: true }).click();
+    };
+    const before = await html();
+    // What the person had saved before this step: both are put back in the finally.
+    const start = await consoleApi<{ theme?: string | null; mode?: string | null }>(page, 'GET', '/api/mindstone-appearance');
+    const themeLabel: Record<string, string> = { aviator: 'Aviator', classic: 'MindStone Classic', 'high-contrast': 'High contrast' };
+    const modeLabel: Record<string, string> = { light: 'Light', dark: 'Dark', system: 'Match system' };
+    try {
+      const dialog = await openSettings();
+      await choose(dialog, 'ms-theme-selector', 'MindStone Classic');
+      await choose(dialog, 'ms-mode-selector', 'Dark');
+      await expect.poll(html, { message: 'Classic, dark, applied at once' }).toEqual({ theme: 'classic', dark: true, highContrast: false });
+      await page.keyboard.press('Escape');
+      await shot(page, testInfo, 'n6-classic-dark');
+      await page.reload();
+      await expect.poll(html, { message: 'still Classic, dark, after a reload', timeout: 30_000 }).toEqual({ theme: 'classic', dark: true, highContrast: false });
+      const saved = await consoleApi<{ theme?: string; mode?: string }>(page, 'GET', '/api/mindstone-appearance');
+      expect(saved.status, 'GET /api/mindstone-appearance').toBe(200);
+      expect(saved.json, 'kept on the server, so it follows the person to another browser').toEqual({ theme: 'classic', mode: 'dark' });
+      note(testInfo, `N6: Classic + Dark applied, kept after a reload, saved ${JSON.stringify(saved.json)}; started as ${JSON.stringify(before)}`);
+    } finally {
+      // Back to how it started, so later steps see the look they expect.
+      const dialog = await openSettings();
+      // What was saved, or with nothing saved, the Theme that was showing. A deployment's brand is
+      // offered first, under the deployment's own name.
+      const startTheme = start.json?.theme ?? before.theme ?? 'aviator';
+      if (startTheme === 'brand') {
+        await dialog.getByTestId('ms-theme-selector').click();
+        await page.getByRole('option').first().click();
+      } else {
+        await choose(dialog, 'ms-theme-selector', themeLabel[startTheme] ?? 'Aviator');
+      }
+      await choose(dialog, 'ms-mode-selector', modeLabel[start.json?.mode ?? 'system'] ?? 'Match system');
+      await page.keyboard.press('Escape');
+    }
   });
 });
 
