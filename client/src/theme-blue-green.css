@@ -38,8 +38,8 @@ html {
   --ring-primary: var(--palette-teal);
   --text-primary: var(--palette-navy-ink);
   --text-secondary: 61 79 99; /* #3D4F63 */
-  --text-secondary-alt: 88 107 128; /* #586B80 */
-  --text-tertiary: 88 107 128;
+  --text-secondary-alt: 82 99 119; /* #526377: darkened from #586B80 for AA on the hover and selected fills (#154) */
+  --text-tertiary: 82 99 119;
   --link: var(--palette-blue);
   --link-hover: var(--palette-navy);
   --surface-primary: 255 255 255;
@@ -58,7 +58,7 @@ html {
   --border-light: 213 227 240; /* #D5E3F0 */
   --border-medium: 185 207 229; /* #B9CFE5: blue-tinted card borders */
   --border-medium-alt: 185 207 229;
-  --border-heavy: 139 168 201; /* #8BA8C9 */
+  --border-heavy: 117 152 191; /* #7598BF: darkened from #8BA8C9 for 3:1 on white (#154) */
   --status-info: var(--palette-blue);
   --status-info-subtle: 234 242 251; /* #EAF2FB */
   --status-info-border: var(--palette-blue-soft);

@@ -1,0 +1,190 @@
+/**
+ * WCAG AA contrast for every named theme in each mode (console #154): Aviator (style.css with
+ * theme-blue-green.css) and MindStone Classic (theme-mindstone-classic.css on top), light and dark.
+ * High contrast has its own, stricter spec in packages/client.
+ *
+ * The tokens are read from the stylesheets themselves and layered in the order the browser applies
+ * them, so a value changed in a stylesheet is what is checked. AA: 4.5:1 for text, 3:1 for focus
+ * rings, control borders and icons (WCAG 1.4.3 and 1.4.11).
+ */
+import fs from 'fs';
+import path from 'path';
+
+const SRC = path.resolve(__dirname, '..');
+const read = (file: string) => fs.readFileSync(path.join(SRC, file), 'utf8');
+
+/** The declarations of every top-level block whose selector is exactly `selector`, in file order. */
+function blocks(css: string, selector: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const pattern = /([^{}]+)\{([^{}]*)\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(stripped))) {
+    if (match[1].trim() !== selector) continue;
+    for (const decl of match[2].split(';')) {
+      const at = decl.indexOf(':');
+      if (at < 0) continue;
+      const name = decl.slice(0, at).trim();
+      if (name.startsWith('--')) out[name] = decl.slice(at + 1).trim();
+    }
+  }
+  return out;
+}
+
+const style = read('style.css');
+const aviator = read('theme-blue-green.css');
+const classic = read('theme-mindstone-classic.css');
+
+type Theme = 'aviator' | 'classic';
+type Mode = 'light' | 'dark';
+
+/** The custom properties in effect on <html> for a theme and mode, as the cascade layers them. */
+function tokens(theme: Theme, mode: Mode): Record<string, string> {
+  const layers = [blocks(style, ':root'), blocks(style, 'html'), blocks(aviator, 'html')];
+  if (mode === 'dark') layers.push(blocks(style, '.dark'), blocks(aviator, '.dark'));
+  if (theme === 'classic') {
+    // html[data-ms-theme='classic'] matches in dark too, and outranks `.dark`; the dark block follows.
+    layers.push(blocks(classic, "html[data-ms-theme='classic']"));
+    if (mode === 'dark') layers.push(blocks(classic, "html.dark[data-ms-theme='classic']"));
+  }
+  return Object.assign({}, ...layers);
+}
+
+type Rgb = [number, number, number];
+
+function resolve(map: Record<string, string>, name: string, seen: string[] = []): Rgb {
+  if (seen.includes(name)) throw new Error(`var() cycle: ${[...seen, name].join(' -> ')}`);
+  const raw = map[name];
+  if (raw === undefined) throw new Error(`${name} is not set`);
+  const ref = raw.match(/^var\((--[a-z0-9-]+)\)$/);
+  if (ref) return resolve(map, ref[1], [...seen, name]);
+  const parts = raw.split(/\s+/).map(Number);
+  if (parts.length !== 3 || parts.some((n) => Number.isNaN(n))) {
+    throw new Error(`${name} is not an R G B triple: "${raw}"`);
+  }
+  return parts as Rgb;
+}
+
+function luminance([r, g, b]: Rgb): number {
+  const lin = (c: number) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function contrast(a: Rgb, b: Rgb): number {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+const WHITE: Rgb = [255, 255, 255];
+
+/** Text (4.5:1) on every surface it is set on. */
+const TEXT_PAIRS: [string, string][] = [];
+for (const fg of [
+  '--text-primary',
+  '--text-secondary',
+  '--text-secondary-alt',
+  '--text-tertiary',
+]) {
+  for (const bg of [
+    '--surface-primary',
+    '--surface-primary-alt',
+    '--surface-secondary',
+    '--surface-tertiary',
+    '--surface-dialog',
+    '--surface-chat',
+    '--presentation',
+    '--header-primary',
+    '--surface-hover',
+    '--surface-active-alt',
+  ]) {
+    TEXT_PAIRS.push([fg, bg]);
+  }
+}
+TEXT_PAIRS.push(
+  ['--accent-primary', '--surface-primary'],
+  ['--accent-primary', '--surface-primary-alt'],
+  ['--accent-primary', '--surface-hover'],
+  ['--link', '--surface-primary'],
+  ['--link', '--surface-primary-alt'],
+  ['--text-warning', '--surface-primary'],
+  ['--text-destructive', '--surface-primary'],
+  ['--status-success', '--status-success-subtle'],
+  ['--status-warning', '--status-warning-subtle'],
+  ['--status-error', '--status-error-subtle'],
+  ['--status-info', '--status-info-subtle'],
+  ['--status-success', '--surface-primary'],
+  ['--status-warning', '--surface-primary'],
+  ['--status-error', '--surface-primary'],
+);
+
+/** Rings, control borders and marks (3:1). */
+const NON_TEXT_PAIRS: [string, string][] = [
+  ['--ring-primary', '--surface-primary'],
+  ['--ring-primary', '--surface-primary-alt'],
+  ['--border-heavy', '--surface-primary'],
+  ['--accent-primary', '--surface-active-alt'],
+];
+
+/** White text on the fills that carry it. */
+const WHITE_ON: string[] = ['--surface-submit', '--surface-submit-hover'];
+
+const CASES: [Theme, Mode][] = [
+  ['aviator', 'light'],
+  ['aviator', 'dark'],
+  ['classic', 'light'],
+  ['classic', 'dark'],
+];
+
+describe.each(CASES)('%s, %s mode', (theme, mode) => {
+  const map = tokens(theme, mode);
+  const fail = (pairs: [string, string][], min: number) =>
+    pairs
+      .map(([fg, bg]) => [fg, bg, contrast(resolve(map, fg), resolve(map, bg))] as const)
+      .filter(([, , ratio]) => ratio < min)
+      .map(([fg, bg, ratio]) => `${fg} on ${bg}: ${ratio.toFixed(2)}:1 (needs ${min}:1)`);
+
+  it('text meets 4.5:1 on every surface it is set on', () => {
+    expect(fail(TEXT_PAIRS, 4.5)).toEqual([]);
+  });
+
+  it('focus rings, control borders and accent marks meet 3:1', () => {
+    expect(fail(NON_TEXT_PAIRS, 3)).toEqual([]);
+  });
+
+  it('white text meets 4.5:1 on the submit fills', () => {
+    const low = WHITE_ON.map((bg) => [bg, contrast(WHITE, resolve(map, bg))] as const)
+      .filter(([, ratio]) => ratio < 4.5)
+      .map(([bg, ratio]) => `white on ${bg}: ${ratio.toFixed(2)}:1`);
+    expect(low).toEqual([]);
+  });
+});
+
+describe('MindStone Classic', () => {
+  it("sets in dark every token it sets in light, so no light value outranks Aviator's dark one", () => {
+    const light = Object.keys(blocks(classic, "html[data-ms-theme='classic']")).filter(
+      (name) => !name.startsWith('--palette-'),
+    );
+    const dark = Object.keys(blocks(classic, "html.dark[data-ms-theme='classic']"));
+    expect(light.filter((name) => !dark.includes(name))).toEqual([]);
+  });
+
+  it("the send button's ink arrow meets 3:1 on its gold, in both states", () => {
+    const map = tokens('classic', 'light');
+    const ink = resolve(map, '--palette-ink-900');
+    expect(contrast(ink, resolve(map, '--palette-gold-500'))).toBeGreaterThanOrEqual(3);
+    expect(contrast(ink, resolve(map, '--palette-gold-600'))).toBeGreaterThanOrEqual(3);
+  });
+
+  it('uses the website palette exactly', () => {
+    const map = tokens('classic', 'light');
+    expect(resolve(map, '--palette-gold-500')).toEqual([242, 178, 62]);
+    expect(resolve(map, '--palette-gold-900')).toEqual([122, 72, 16]);
+    expect(resolve(map, '--palette-ink-800')).toEqual([24, 24, 24]);
+    expect(resolve(map, '--palette-ink-900')).toEqual([3, 3, 3]);
+    expect(resolve(map, '--palette-success')).toEqual([91, 166, 107]);
+    expect(resolve(map, '--palette-error')).toEqual([194, 74, 63]);
+  });
+});
