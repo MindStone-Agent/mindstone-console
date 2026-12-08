@@ -1430,7 +1430,15 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
     } finally {
       // Back to how it started, so later steps see the look they expect.
       const dialog = await openSettings();
-      await choose(dialog, 'ms-theme-selector', themeLabel[start.json?.theme ?? before.theme ?? 'aviator'] ?? 'Aviator');
+      // What was saved, or with nothing saved, the Theme that was showing. A deployment's brand is
+      // offered first, under the deployment's own name.
+      const startTheme = start.json?.theme ?? before.theme ?? 'aviator';
+      if (startTheme === 'brand') {
+        await dialog.getByTestId('ms-theme-selector').click();
+        await page.getByRole('option').first().click();
+      } else {
+        await choose(dialog, 'ms-theme-selector', themeLabel[startTheme] ?? 'Aviator');
+      }
       await choose(dialog, 'ms-mode-selector', modeLabel[start.json?.mode ?? 'system'] ?? 'Match system');
       await page.keyboard.press('Escape');
     }
