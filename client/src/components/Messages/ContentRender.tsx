@@ -97,6 +97,7 @@ const ContentRender = memo(function ContentRender({
     enterEdit,
     conversation,
     messageLabel,
+    messageLabelTitle,
     handleContinue,
     handleFeedback,
     latestMessageId,
@@ -147,9 +148,10 @@ const ContentRender = memo(function ContentRender({
         <AuthorHeader
           icon={<MessageIcon iconData={iconData} assistant={assistant} agent={agent} />}
           label={messageLabel ?? ''}
+          title={messageLabelTitle}
         />
       ),
-    [msg?.isCreatedByUser, iconData, assistant, agent, messageLabel],
+    [msg?.isCreatedByUser, iconData, assistant, agent, messageLabel, messageLabelTitle],
   );
 
   const { hasParallelContent } = useContentMetadata(msg);
@@ -163,6 +165,7 @@ const ContentRender = memo(function ContentRender({
       id={msg.messageId}
       icon={<MessageIcon iconData={iconData} assistant={assistant} agent={agent} />}
       label={messageLabel ?? ''}
+      labelTitle={messageLabelTitle}
       hoverLabel={getHeaderHoverLabel(
         hasConfiguredSender,
         agent?.model,
