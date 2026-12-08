@@ -92,8 +92,10 @@ export default function Root() {
     [setSidebarExpanded],
   );
   const { isAuthenticated, logout, user } = useAuthContext();
+  /** MindStone Console #160: with a temporary password the server refuses all of these, so don't ask. */
+  const appReady = isAuthenticated && user?.mustChangePassword !== true;
   /** Releases feature-catalog queries after first paint on browser idle. */
-  useCatalogWarmup(isAuthenticated);
+  useCatalogWarmup(appReady);
 
   useDrawerSwipe({
     paneRef,
@@ -105,18 +107,18 @@ export default function Root() {
     onOpenChange: handleDrawerOpenChange,
   });
 
-  useHealthCheck(isAuthenticated);
+  useHealthCheck(appReady);
 
-  const assistantsMap = useAssistantsMap({ isAuthenticated });
-  const agentsMap = useAgentsMap({ isAuthenticated });
-  const fileMap = useFileMap({ isAuthenticated });
+  const assistantsMap = useAssistantsMap({ isAuthenticated: appReady });
+  const agentsMap = useAgentsMap({ isAuthenticated: appReady });
+  const fileMap = useFileMap({ isAuthenticated: appReady });
 
   const { data: config } = useGetStartupConfig();
   const { data: termsData } = useUserTermsQuery({
-    enabled: isAuthenticated && config?.interface?.termsOfService?.modalAcceptance === true,
+    enabled: appReady && config?.interface?.termsOfService?.modalAcceptance === true,
   });
 
-  useSearchEnabled(isAuthenticated);
+  useSearchEnabled(appReady);
 
   useEffect(() => {
     if (termsData) {

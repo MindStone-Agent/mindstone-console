@@ -37,7 +37,12 @@ const {
 } = require('~/server/services/OpenIDRefreshFlight');
 
 /** MindStone Console #160: a disabled account gets no new tokens from any refresh path. */
-const { ACCOUNT_DISABLED_MESSAGE } = require('~/server/services/MindStone/accountState');
+const {
+  ACCOUNT_DISABLED_CODE,
+  ACCOUNT_DISABLED_MESSAGE,
+} = require('~/server/services/MindStone/accountState');
+/** JSON with the code, so the client can say why at sign-in. */
+const DISABLED_REFUSAL = { message: ACCOUNT_DISABLED_MESSAGE, code: ACCOUNT_DISABLED_CODE };
 
 const AUTH_REFRESH_USER_PROJECTION = '-password -__v -totpSecret -backupCodes -federatedTokens';
 /**
@@ -430,7 +435,7 @@ const refreshController = async (req, res) => {
         return res.status(403).send('Invalid OpenID refresh token');
       }
       if (refreshUser.disabledAt) {
-        return res.status(403).send(ACCOUNT_DISABLED_MESSAGE);
+        return res.status(403).json(DISABLED_REFUSAL);
       }
 
       return await runInUserTenant(refreshUser, async () => {
@@ -566,7 +571,7 @@ const refreshController = async (req, res) => {
               return res.status(403).send('Invalid OpenID refresh token');
             }
             if (bridgeUser.disabledAt) {
-              return res.status(403).send(ACCOUNT_DISABLED_MESSAGE);
+              return res.status(403).json(DISABLED_REFUSAL);
             }
 
             const bridgeResponse = await runInUserTenant(bridgeUser, async () => {
@@ -651,7 +656,7 @@ const refreshController = async (req, res) => {
     }
     if (user.disabledAt) {
       logRefusedRefresh('account disabled');
-      return res.status(403).send(ACCOUNT_DISABLED_MESSAGE);
+      return res.status(403).json(DISABLED_REFUSAL);
     }
 
     const userId = payload.id;

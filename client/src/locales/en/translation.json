@@ -3375,7 +3375,7 @@
   "com_mindstone_users_audit_deleted": "{{0}} deleted {{1}}",
   "com_mindstone_users_audit_other": "{{0}} changed {{1}}",
   "com_mindstone_pw_title": "Choose your password",
-  "com_mindstone_pw_intro": "You signed in as {{0}} with a temporary password from your Admin. Choose your own to continue.",
+  "com_mindstone_pw_intro": "Your Admin gave {{0}} a temporary password. Choose your own to continue.",
   "com_mindstone_pw_current": "Temporary password",
   "com_mindstone_pw_new": "New password",
   "com_mindstone_pw_confirm": "New password again",

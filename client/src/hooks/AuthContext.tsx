@@ -18,6 +18,7 @@ import {
   setTokenHeader,
   isSystemRoleName,
   buildLoginRedirectUrl,
+  PASSWORD_CHANGE_REQUIRED_EVENT,
 } from 'librechat-data-provider';
 import type * as t from 'librechat-data-provider';
 import type { ReactNode } from 'react';
@@ -76,13 +77,15 @@ const AuthContextProvider = ({
   const setQueriesEnabled = useSetRecoilState<boolean>(store.queriesEnabled);
 
   const userRoleName = user?.role ?? '';
-  const isCustomRole = isAuthenticated && !!user?.role && !isSystemRoleName(user.role);
+  /** MindStone Console #160: role permissions aren't readable until a temporary password is changed. */
+  const rolesReadable = isAuthenticated && user?.mustChangePassword !== true;
+  const isCustomRole = rolesReadable && !!user?.role && !isSystemRoleName(user.role);
 
   const { data: userRole = null } = useGetRole(SystemRoles.USER, {
-    enabled: !!(isAuthenticated && (user?.role ?? '')),
+    enabled: !!(rolesReadable && (user?.role ?? '')),
   });
   const { data: adminRole = null } = useGetRole(SystemRoles.ADMIN, {
-    enabled: !!(isAuthenticated && user?.role === SystemRoles.ADMIN),
+    enabled: !!(rolesReadable && user?.role === SystemRoles.ADMIN),
   });
   const { data: customRole = null } = useGetRole(isCustomRole ? userRoleName : '_', {
     enabled: isCustomRole,
@@ -262,6 +265,12 @@ const AuthContextProvider = ({
         if (authConfig?.test === true) {
           return;
         }
+        /** MindStone Console #160: a disabled account is told why at sign-in. */
+        const code = (error as TResError)?.response?.data?.code;
+        if (code === ErrorTypes.ACCOUNT_DISABLED) {
+          navigate(`/login?error=${ErrorTypes.ACCOUNT_DISABLED}`);
+          return;
+        }
         if (authConfig?.optional !== true) {
           navigate(buildLoginRedirectUrl());
         }
@@ -305,6 +314,20 @@ const AuthContextProvider = ({
     silentRefresh,
     setUserContext,
   ]);
+
+  /** MindStone Console #160: told by a refused request that the password is now temporary. */
+  useEffect(() => {
+    const onPasswordChangeRequired = () => {
+      setUser((current) =>
+        current && current.mustChangePassword !== true
+          ? { ...current, mustChangePassword: true }
+          : current,
+      );
+    };
+    window.addEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordChangeRequired);
+    return () =>
+      window.removeEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordChangeRequired);
+  }, [setUser]);
 
   useEffect(() => {
     const handleTokenUpdate = (event: CustomEvent<string>) => {

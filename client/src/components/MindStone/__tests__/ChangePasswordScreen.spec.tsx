@@ -34,7 +34,7 @@ describe('ChangePasswordScreen (console #160)', () => {
     mockPost.mockResolvedValue({ token: 't', mustChangePassword: false });
     render(<ChangePasswordScreen />);
     expect(screen.getByTestId('ms-change-password')).toHaveTextContent(
-      'You signed in as pat@example.com with a temporary password from your Admin.',
+      'Your Admin gave pat@example.com a temporary password. Choose your own to continue.',
     );
     fill('Temp-1234567', 'Mine-7654321', 'Mine-7654321');
     await waitFor(() => expect(mockOpenApp).toHaveBeenCalledTimes(1));

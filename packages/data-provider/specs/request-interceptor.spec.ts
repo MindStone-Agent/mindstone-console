@@ -870,3 +870,35 @@ describe('axios 401 interceptor — a disabled account (MindStone Console #160)'
     expect(window.location.href).toBe('/login?error=account_disabled');
   });
 });
+
+describe('axios interceptor — a password that became temporary (MindStone Console #160)', () => {
+  it('tells the app once per refused request, and never retries or redirects', async () => {
+    setTokenHeader('some-token');
+    const heard = jest.fn();
+    window.addEventListener('mindstone:password-change-required', heard);
+    mockAdapter.mockRejectedValue({
+      response: { status: 403, data: { code: 'password_change_required' } },
+      config: { url: '/api/convos', headers: {} },
+    });
+    const hrefBefore = window.location.href;
+    await Promise.allSettled([axios.get('/api/convos'), axios.get('/api/tags')]);
+    window.removeEventListener('mindstone:password-change-required', heard);
+    mockAdapter.mockReset();
+    expect(heard).toHaveBeenCalledTimes(2);
+    expect(getCallsForUrl('api/auth/refresh')).toHaveLength(0);
+    expect(window.location.href).toBe(hrefBefore);
+  });
+
+  it('other 403s say nothing', async () => {
+    setTokenHeader('some-token');
+    const heard = jest.fn();
+    window.addEventListener('mindstone:password-change-required', heard);
+    mockAdapter.mockRejectedValueOnce({
+      response: { status: 403, data: { message: 'Forbidden' } },
+      config: { url: '/api/convos', headers: {} },
+    });
+    await axios.get('/api/convos').catch(() => undefined);
+    window.removeEventListener('mindstone:password-change-required', heard);
+    expect(heard).not.toHaveBeenCalled();
+  });
+});
