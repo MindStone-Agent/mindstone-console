@@ -90,8 +90,10 @@ html[data-ms-theme='classic'] {
   --status-error-subtle: 250 236 234; /* #FAECEA */
   --status-error-border: var(--palette-error);
   --status-error-strong: 168 58 48;
-  --series-1: var(--palette-gold-700);
-  --series-4: 122 72 16;
+  /* Series 1 and 4 (badges, file icons, the usage meter): gold and a neutral gray, each 4.5:1 or more as text on
+     every surface and on its own 10-25% tint. LibreChat's other series colors (2, 3, 5-8) are not redefined. */
+  --series-1: 108 64 14; /* #6C400E */
+  --series-4: 70 70 70; /* #464646 */
   --chart-widget-surface: 255 253 248;
   --chart-widget-stroke: 236 229 216;
 }
@@ -151,8 +153,8 @@ html.dark[data-ms-theme='classic'] {
   --status-error-subtle: 44 20 18; /* #2C1412 */
   --status-error-border: var(--palette-error);
   --status-error-strong: 130 44 36; /* #822C24 */
-  --series-1: var(--palette-gold-500);
-  --series-4: 245 203 92;
+  --series-1: 250 222 150; /* #FADE96 */
+  --series-4: 225 225 225; /* #E1E1E1 */
   --chart-widget-surface: var(--palette-ink-800);
   --chart-widget-stroke: 42 42 42;
 }
@@ -196,6 +198,12 @@ html[data-ms-theme='classic']:not(.high-contrast)
    which is 1.9:1 on gold. In Classic the text on it is ink. High contrast keeps its own. */
 html[data-ms-theme='classic']:not(.high-contrast) .bg-surface-submit {
   color: rgb(var(--text-on-submit));
+}
+
+/* File icons on a solid series fill (SourceIcon) take text-on-status, white; on dark mode's light series fills that is
+   under 2:1, so the icon is ink there. */
+html.dark[data-ms-theme='classic']:not(.high-contrast) :is(.bg-series-1, .bg-series-4).text-text-on-status {
+  color: rgb(var(--palette-ink-900));
 }
 
 /* Toggles: on is gold, not packages/client Switch's surface-inverted (black in light, white in dark).

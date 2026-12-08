@@ -97,6 +97,13 @@ const SURFACES = [
   '--surface-hover',
   '--surface-hover-alt',
   '--surface-active-alt',
+  '--surface-active',
+  '--surface-secondary-alt',
+  '--surface-tertiary-alt',
+  '--surface-primary-contrast',
+  '--surface-composer-hover',
+  '--header-hover',
+  '--header-button-hover',
 ];
 const TEXT_COLORS = [
   '--text-primary',
@@ -209,6 +216,50 @@ describe('MindStone Classic', () => {
       );
     },
   );
+
+  /** A color laid over a surface at an opacity, as Tailwind's bg-series-1/10 renders. */
+  const over = (fg: Rgb, bg: Rgb, alpha: number): Rgb =>
+    fg.map((v, i) => Math.round(v * alpha + bg[i] * (1 - alpha))) as Rgb;
+
+  it.each(['light', 'dark'] as Mode[])(
+    'its own series colors (%s) read as text on every surface and on their own 10, 20 and 25%% tints',
+    (mode) => {
+      const map = tokens('classic', mode);
+      const own = Object.keys(blocks(classic, "html[data-ms-theme='classic']")).filter((name) =>
+        name.startsWith('--series-'),
+      );
+      expect(own.sort()).toEqual(['--series-1', '--series-4']);
+      const low: string[] = [];
+      for (const series of own) {
+        const fg = resolve(map, series);
+        for (const surface of SURFACES) {
+          const bg = resolve(map, surface);
+          if (contrast(fg, bg) < 4.5) low.push(`${series} on ${surface}`);
+          for (const alpha of [0.1, 0.2, 0.25]) {
+            if (contrast(fg, over(fg, bg, alpha)) < 4.5)
+              low.push(`${series} on its ${alpha} tint over ${surface}`);
+          }
+        }
+      }
+      expect(low).toEqual([]);
+    },
+  );
+
+  it('an icon on a solid series fill meets 3:1: white in light, ink in dark (and the rule gives ink)', () => {
+    const light = tokens('classic', 'light');
+    const dark = tokens('classic', 'dark');
+    for (const series of ['--series-1', '--series-4']) {
+      expect(
+        contrast(resolve(light, '--text-on-status'), resolve(light, series)),
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        contrast(resolve(dark, '--palette-ink-900'), resolve(dark, series)),
+      ).toBeGreaterThanOrEqual(3);
+    }
+    expect(classic.replace(/\s+/g, ' ')).toContain(
+      "html.dark[data-ms-theme='classic']:not(.high-contrast) :is(.bg-series-1, .bg-series-4).text-text-on-status { color: rgb(var(--palette-ink-900)); }",
+    );
+  });
 
   it('uses the website palette exactly', () => {
     const map = tokens('classic', 'light');
