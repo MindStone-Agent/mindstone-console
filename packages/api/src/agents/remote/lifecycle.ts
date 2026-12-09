@@ -4,6 +4,7 @@ import { GenerationJobManager } from '~/stream';
 
 const ACCOUNT_DELETION_ERROR = 'Account deletion is in progress';
 const ACCOUNT_DISABLED_ERROR = 'This account is disabled. Ask your Admin to enable it.';
+const ACCOUNT_CHECK_ERROR = 'Could not check the account before running.';
 const REMOTE_EXECUTION_ERROR = 'Remote agent execution failed';
 
 type AdmissionErrorCode = 'ACCOUNT_DELETION_IN_PROGRESS' | 'RUN_REPLACED' | 'account_disabled';
@@ -234,7 +235,7 @@ export async function enrollAgentExecution(
   try {
     disabled = (await isAccountDisabled?.(userId)) === true;
   } catch (error) {
-    await retireRejectedEnrollment(deps.manager, job).catch(() => undefined);
+    await retireRejectedEnrollment(deps.manager, job, ACCOUNT_CHECK_ERROR).catch(() => undefined);
     throw error;
   }
   if (disabled) {

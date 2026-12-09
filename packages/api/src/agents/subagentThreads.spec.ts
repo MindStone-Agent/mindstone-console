@@ -807,11 +807,25 @@ describe('SubagentThreadTaskStore', () => {
     expect(messages.every((message) => message.tenantId === tenantId)).toBe(true);
   });
 
-  it('admits no child for an account an Admin has disabled (MindStone Console #164)', async () => {
+  it('admits no child for an account disabled after its lease is taken, and leaves nothing behind (MindStone Console #164)', async () => {
     const userId = 'disabled-owner-user';
     const parentConversationId = randomUUID();
     await saveParent(userId, parentConversationId);
-    const store = new SubagentThreadTaskStore(methods, { isOwnerDisabled: async () => true });
+    // The disable lands just after the lease exists: only a check after the lease can see it.
+    let ownerDisabled = false;
+    const fencedMethods = {
+      ...methods,
+      acquireSubagentThreadLease: jest.fn(
+        async (...args: Parameters<AllMethods['acquireSubagentThreadLease']>) => {
+          const acquired = await methods.acquireSubagentThreadLease(...args);
+          ownerDisabled = true;
+          return acquired;
+        },
+      ),
+    };
+    const store = new SubagentThreadTaskStore(fencedMethods, {
+      isOwnerDisabled: async () => ownerDisabled,
+    });
     const config = buildSubagentThreadTaskConfig(store, { userId, parentConversationId });
     const run = jest.fn(taskRequest(config.scopeId).run);
 
@@ -819,6 +833,10 @@ describe('SubagentThreadTaskStore', () => {
     await waitForSettled(store, config.scopeId, started);
 
     expect(run).not.toHaveBeenCalled();
+    expect(await methods.getConvo(userId, requireThreadId(started))).toBeNull();
+    expect(await methods.countActiveSubagentThreadLeases({ user: userId, now: new Date() })).toBe(
+      0,
+    );
   });
 
   it('fails without leaving an orphan when parent persistence rejects', async () => {

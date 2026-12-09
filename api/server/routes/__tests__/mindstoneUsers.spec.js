@@ -522,6 +522,46 @@ describe('Users routes (console #160)', () => {
     expect(mockStopAccountWork).toHaveBeenCalledTimes(1);
   });
 
+  it('an Enable waits for a stop still running, so the stop never reaches work started after it', async () => {
+    let finishStop;
+    mockStopAccountWork.mockImplementationOnce(
+      () => new Promise((resolve) => (finishStop = resolve)),
+    );
+    const disabling = request(app)
+      .post(`/api/mindstone-users/${userId}/disable`)
+      .set(as(adminId))
+      .then((r) => r);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    let enabledAt = 0;
+    const enabling = request(app)
+      .post(`/api/mindstone-users/${userId}/enable`)
+      .set(as(adminId))
+      .then((r) => {
+        enabledAt = Date.now();
+        return r;
+      });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(enabledAt).toBe(0);
+    expect((await db.getUserById(userId)).disabledAt).toBeInstanceOf(Date);
+    const stopFinishedAt = Date.now();
+    finishStop();
+    expect((await disabling).status).toBe(200);
+    expect((await enabling).status).toBe(200);
+    expect(enabledAt).toBeGreaterThanOrEqual(stopFinishedAt);
+    expect((await db.getUserById(userId)).disabledAt ?? null).toBeNull();
+  });
+
+  it('Stop running work ends the sessions too, so it also retries a revoke that failed', async () => {
+    await db.updateUser(userId, { disabledAt: new Date() });
+    await db.createSession(userId);
+    await request(app)
+      .post(`/api/mindstone-users/${userId}/stop-work`)
+      .set(as(adminId))
+      .expect(200);
+    expect(await mongoose.models.Session.countDocuments({ user: userId })).toBe(0);
+    expect(mockStopAccountWork).toHaveBeenCalledTimes(1);
+  });
+
   it('a refused Disable stops nothing', async () => {
     await request(app).post(`/api/mindstone-users/${adminId}/disable`).set(as(adminId)).expect(403);
     expect(mockStopAccountWork).not.toHaveBeenCalled();
