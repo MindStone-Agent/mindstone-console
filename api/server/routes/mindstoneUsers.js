@@ -7,7 +7,8 @@
  * POST   /                      create (a typed password, or a temporary one shown once)
  * PATCH  /:id                   edit name, email, username, role
  * POST   /:id/reset-password    a temporary password, shown once; sessions end
- * POST   /:id/disable           sign-in refused, sessions end at once
+ * POST   /:id/disable           sign-in refused, sessions end, running work stops (#164)
+ * POST   /:id/stop-work         a disabled account only: end sessions and stop running work again
  * POST   /:id/enable
  * DELETE /:id                   with { confirm: <the account's email> }; LibreChat's full cascade
  *
@@ -26,7 +27,11 @@ const {
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
 const { usernameSchema, passwordSchema, MIN_PASSWORD_LENGTH } = require('~/strategies/validators');
-const { deleteUserAccount } = require('~/server/controllers/UserController');
+const {
+  deleteUserAccount,
+  stopAccountWork,
+  resumeAccountSchedules,
+} = require('~/server/controllers/UserController');
 const { getAppConfig } = require('~/server/services/Config');
 const users = require('~/server/services/MindStone/users');
 const db = require('~/models');
@@ -332,52 +337,156 @@ router.post('/:id/reset-password', requireManage, async (req, res) => {
   }
 });
 
-router.post('/:id/disable', requireManage, (req, res) =>
-  users.withAdminChangeLock(async () => {
-    try {
-      const target = await loadTarget(req, res);
-      if (!target) return;
-      if (target.disabledAt) {
-        return res.json({ user: users.toListItem(target) });
-      }
-      const refused = await users.guardAccountChange({
-        actorId: actorId(req),
-        target,
-        change: 'disable',
+/**
+ * #164: ends a disabled account's sessions and stops what it has running, the way deletion does.
+ * Each part runs even if the other fails. Returns whether both were confirmed. Call it inside
+ * users.withAccountLock, after checking the account is still disabled.
+ */
+async function cutOff(target) {
+  let confirmed = true;
+  try {
+    await users.revokeSessions(target._id);
+  } catch (error) {
+    logger.error('[mindstone-users] could not end every session', error?.message);
+    confirmed = false;
+  }
+  try {
+    await stopAccountWork({ userId: target._id.toString(), tenantId: target.tenantId });
+  } catch (error) {
+    logger.error('[mindstone-users] could not confirm running work stopped', error);
+    confirmed = false;
+  }
+  return confirmed;
+}
+
+const CUT_OFF_UNCONFIRMED =
+  "The account is disabled, but ending its sessions and stopping what it had running couldn't all be confirmed. Use Stop running work on the account to try again; the server log has the details.";
+
+router.post('/:id/disable', requireManage, async (req, res) => {
+  try {
+    const found = await loadTarget(req, res);
+    if (!found) return;
+    // #164: the whole Disable runs in this account's turn, so an Enable can't land between marking
+    // it disabled and stopping its work, and a stop never reaches work started after an Enable.
+    await users.withAccountLock(found._id, async () => {
+      let disabled;
+      const answered = await users.withAdminChangeLock(async () => {
+        const target = await db.getUserById(found._id.toString(), LIST_FIELDS + ' tenantId');
+        if (!target) {
+          res.status(404).json({ error: 'No such user.' });
+          return true;
+        }
+        if (target.disabledAt) {
+          res.json({ user: users.toListItem(target) });
+          return true;
+        }
+        const refused = await users.guardAccountChange({
+          actorId: actorId(req),
+          target,
+          change: 'disable',
+        });
+        if (refused) {
+          res.status(refused.status).json({ error: refused.error });
+          return true;
+        }
+        await users.auditAccountChange({
+          action: 'user.disabled',
+          actor: users.actorFromRequest(req),
+          target,
+          failClosed: true,
+        });
+        const updated = await db.updateUser(target._id.toString(), { disabledAt: new Date() });
+        disabled = { target, item: users.toListItem(updated) };
+        return false;
       });
-      if (refused) {
-        return res.status(refused.status).json({ error: refused.error });
+      if (answered) return;
+      // Disabled now, and admission rechecks refuse a disabled account, so nothing new starts.
+      // Outside the Users lock: stopping can wait on drains, and other changes shouldn't queue.
+      if (!(await cutOff(disabled.target))) {
+        res
+          .status(500)
+          .json({ error: CUT_OFF_UNCONFIRMED, code: 'stop_unconfirmed', user: disabled.item });
+        return;
       }
+      res.json({ user: disabled.item });
+    });
+  } catch (error) {
+    logger.error('[mindstone-users] disable failed', error?.message);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Could not disable the user.' });
+    }
+  }
+});
+
+/**
+ * #164: in the account's own turn, stops a disabled account's work again. The Admin's use of it is
+ * recorded first, the way other account changes are: no record, no stop.
+ */
+function stopInTurn(target, actor) {
+  return users.withAccountLock(target._id, async () => {
+    const current = await db.getUserById(target._id.toString(), '_id disabledAt');
+    if (!current) return 'missing';
+    if (!current.disabledAt) return 'enabled';
+    await users.auditAccountChange({
+      action: 'user.work_stopped',
+      actor,
+      target,
+      failClosed: true,
+    });
+    return (await cutOff(target)) ? 'stopped' : 'unconfirmed';
+  });
+}
+
+/** #164: ends a disabled account's sessions and stops what it has running again (the retry). */
+router.post('/:id/stop-work', requireManage, async (req, res) => {
+  try {
+    const target = await loadTarget(req, res);
+    if (!target) return;
+    const outcome = await stopInTurn(target, users.actorFromRequest(req));
+    if (outcome === 'missing') {
+      return res.status(404).json({ error: 'No such user.' });
+    }
+    if (outcome === 'enabled') {
+      return res
+        .status(409)
+        .json({ error: "This account isn't disabled, so nothing was stopped." });
+    }
+    if (outcome === 'unconfirmed') {
+      return res.status(500).json({
+        error: CUT_OFF_UNCONFIRMED,
+        code: 'stop_unconfirmed',
+        user: users.toListItem(target),
+      });
+    }
+    return res.json({ user: users.toListItem(target) });
+  } catch (error) {
+    logger.error('[mindstone-users] stop-work failed', error?.message);
+    return res.status(500).json({ error: 'Could not stop what the account has running.' });
+  }
+});
+
+router.post('/:id/enable', requireManage, async (req, res) => {
+  try {
+    const found = await loadTarget(req, res);
+    if (!found) return;
+    // #164: in this account's turn, so a stop still running finishes before the person is back.
+    const updated = await users.withAccountLock(found._id, async () => {
+      const target = await db.getUserById(found._id.toString(), LIST_FIELDS + ' tenantId');
+      if (!target || !target.disabledAt) return target;
+      // The schedules the Disable paused come back first. If they can't, nothing is recorded,
+      // the account stays disabled, and Enable can be tried again.
+      await resumeAccountSchedules(target._id.toString());
       await users.auditAccountChange({
-        action: 'user.disabled',
+        action: 'user.enabled',
         actor: users.actorFromRequest(req),
         target,
         failClosed: true,
       });
-      const updated = await db.updateUser(target._id.toString(), { disabledAt: new Date() });
-      await users.revokeSessions(target._id);
-      return res.json({ user: users.toListItem(updated) });
-    } catch (error) {
-      logger.error('[mindstone-users] disable failed', error?.message);
-      return res.status(500).json({ error: 'Could not disable the user.' });
-    }
-  }),
-);
-
-router.post('/:id/enable', requireManage, async (req, res) => {
-  try {
-    const target = await loadTarget(req, res);
-    if (!target) return;
-    if (!target.disabledAt) {
-      return res.json({ user: users.toListItem(target) });
-    }
-    await users.auditAccountChange({
-      action: 'user.enabled',
-      actor: users.actorFromRequest(req),
-      target,
-      failClosed: true,
+      return db.updateUser(target._id.toString(), { disabledAt: null });
     });
-    const updated = await db.updateUser(target._id.toString(), { disabledAt: null });
+    if (!updated) {
+      return res.status(404).json({ error: 'No such user.' });
+    }
     return res.json({ user: users.toListItem(updated) });
   } catch (error) {
     logger.error('[mindstone-users] enable failed', error?.message);
@@ -385,64 +494,68 @@ router.post('/:id/enable', requireManage, async (req, res) => {
   }
 });
 
+// #164: in the account's turn too, so a Delete never overlaps an Enable or a stop of the same account.
 router.delete('/:id', requireManage, (req, res) =>
-  users.withAdminChangeLock(async () => {
-    let started = false;
-    try {
-      const target = await loadTarget(req, res);
-      if (!target) return;
-      if (users.normalizeEmail(req.body?.confirm) !== users.normalizeEmail(target.email)) {
-        return res.status(400).json({ error: "Type the account's email to confirm." });
-      }
-      const refused = await users.guardAccountChange({
-        actorId: actorId(req),
-        target,
-        change: 'delete',
-      });
-      if (refused) {
-        return res.status(refused.status).json({ error: refused.error });
-      }
-      const id = target._id.toString();
-      const config = await getAppConfig({
-        role: target.role,
-        userId: id,
-        tenantId: target.tenantId,
-      });
-      // The log is append-only, so each entry says only what is true when it's written. "Pending"
-      // goes first, before anything is removed, and a delete the log can't record doesn't happen.
-      // The outcome follows as a second entry, best-effort: by then the delete has finished, or
-      // stopped partway or before it began.
-      const record = (outcome, failClosed = false) =>
-        users.auditAccountChange({
-          action: 'user.deleted',
-          actor: users.actorFromRequest(req),
-          target,
-          outcome,
-          failClosed,
-        });
-      await record('pending', true);
-      started = true;
+  // Keyed as the other account actions key it (the stored id is lowercase hex).
+  users.withAccountLock(String(req.params.id).toLowerCase(), () =>
+    users.withAdminChangeLock(async () => {
+      let started = false;
       try {
-        await deleteUserAccount({
-          user: { ...target, _id: target._id, id, email: target.email, role: target.role },
-          body: {},
-          config,
+        const target = await loadTarget(req, res);
+        if (!target) return;
+        if (users.normalizeEmail(req.body?.confirm) !== users.normalizeEmail(target.email)) {
+          return res.status(400).json({ error: "Type the account's email to confirm." });
+        }
+        const refused = await users.guardAccountChange({
+          actorId: actorId(req),
+          target,
+          change: 'delete',
         });
+        if (refused) {
+          return res.status(refused.status).json({ error: refused.error });
+        }
+        const id = target._id.toString();
+        const config = await getAppConfig({
+          role: target.role,
+          userId: id,
+          tenantId: target.tenantId,
+        });
+        // The log is append-only, so each entry says only what is true when it's written. "Pending"
+        // goes first, before anything is removed, and a delete the log can't record doesn't happen.
+        // The outcome follows as a second entry, best-effort: by then the delete has finished, or
+        // stopped partway or before it began.
+        const record = (outcome, failClosed = false) =>
+          users.auditAccountChange({
+            action: 'user.deleted',
+            actor: users.actorFromRequest(req),
+            target,
+            outcome,
+            failClosed,
+          });
+        await record('pending', true);
+        started = true;
+        try {
+          await deleteUserAccount({
+            user: { ...target, _id: target._id, id, email: target.email, role: target.role },
+            body: {},
+            config,
+          });
+        } catch (error) {
+          await record('failure');
+          throw error;
+        }
+        await record('success');
+        return res.json({ deleted: true });
       } catch (error) {
-        await record('failure');
-        throw error;
+        logger.error('[mindstone-users] delete failed', error?.message);
+        return res.status(500).json({
+          error: started
+            ? "The delete didn't finish. If the account is still listed, try again. The server log has the details."
+            : 'Could not delete the user.',
+        });
       }
-      await record('success');
-      return res.json({ deleted: true });
-    } catch (error) {
-      logger.error('[mindstone-users] delete failed', error?.message);
-      return res.status(500).json({
-        error: started
-          ? "The delete didn't finish. If the account is still listed, try again. The server log has the details."
-          : 'Could not delete the user.',
-      });
-    }
-  }),
+    }),
+  ),
 );
 
 module.exports = router;

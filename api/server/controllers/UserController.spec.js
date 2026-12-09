@@ -502,7 +502,11 @@ describe('deleteUserController', () => {
     );
     expect(mockDrainAgentTriggerDeliveriesForUser).toHaveBeenCalledWith(userId.toString());
     expect(mockCancelAndDrainSubagentThreads).toHaveBeenCalledWith(userId.toString(), undefined);
-    expect(mockQuiesceUserSchedules).toHaveBeenCalledWith(userId.toString(), expect.any(String));
+    expect(mockQuiesceUserSchedules).toHaveBeenCalledWith(
+      userId.toString(),
+      expect.any(String),
+      'deletion',
+    );
     expect(beginAgentTriggerUserDeletion.mock.invocationCallOrder[0]).toBeLessThan(
       mockPrepareAgentTriggerUserPurge.mock.invocationCallOrder[0],
     );
@@ -900,6 +904,34 @@ describe('deleteUserController', () => {
     expect(mockRestoreUserSchedules.mock.invocationCallOrder[0]).toBeLessThan(
       cancelAgentTriggerUserDeletion.mock.invocationCallOrder[0],
     );
+  });
+
+  it('deleting a disabled account pauses under its disable token and, if it fails, leaves them paused (#164)', async () => {
+    const userId = new mongoose.Types.ObjectId();
+    const userIdString = userId.toString();
+    mockQuiesceUserSchedules.mockResolvedValueOnce(false);
+    const req = {
+      user: {
+        id: userIdString,
+        _id: userId,
+        email: 'disabled@test.com',
+        tenantId: 'tenant-1',
+        disabledAt: new Date(),
+      },
+    };
+
+    await deleteUserController(req, mockRes);
+
+    expect(mockRes.status).toHaveBeenCalledWith(500);
+    // The Disable's own token: the rows it paused are never taken over by another token.
+    expect(mockQuiesceUserSchedules.mock.calls[0]).toEqual([
+      userIdString,
+      `account-disabled:${userIdString}`,
+      'disabled',
+    ]);
+    // Still disabled, so nothing is turned back on: Enable restores them.
+    expect(mockRestoreUserSchedules).not.toHaveBeenCalled();
+    expect(deleteUserById).not.toHaveBeenCalled();
   });
 
   it('should remove the user from all groups via $pullAll', async () => {

@@ -841,6 +841,8 @@ type SessionEntry = {
     event?: string;
     mode?: string;
     personaContext?: { injected?: boolean; personaId?: string };
+    /** A reply the gateway kept when the client went away mid-reply (console #164, J16). */
+    stopped?: boolean;
   };
 };
 
@@ -1559,8 +1561,33 @@ const userJourney = require('./user-journey.js') as {
     control: { path: string; expectation: ProbeExpectation };
     refused: { path: string; expectation: ProbeExpectation };
   };
+  stoppedReplyReasons: (entries: SessionEntry[], reachedEnd: (text: string) => boolean) => string[];
+  j16RouteReasons: (arg: {
+    provider: string;
+    chosen?: string;
+    route?: { mode?: string; defaultModel?: string };
+  }) => string[];
 };
-export const { REFUSED_STATUSES, stackModeDecision, probeReasons, scaffoldExpectations } = userJourney;
+export const { REFUSED_STATUSES, stackModeDecision, probeReasons, scaffoldExpectations, j16RouteReasons } =
+  userJourney;
+
+/**
+ * J16 (console #164): whether the gateway's own record shows a conversation's reply was stopped (lib/user-journey.js
+ * stoppedReplyReasons), with the conversation's entries as role and marker only, no text.
+ */
+export function stoppedReplyEvidence(
+  conversationId: string,
+  reachedEnd: (text: string) => boolean,
+): { reasons: string[]; outline: string[] } {
+  const entries = conversationEntries(conversationId);
+  return {
+    reasons: userJourney.stoppedReplyReasons(entries, reachedEnd),
+    outline: entries.map(
+      (e, i) =>
+        `${i} ${e.role}${e.metadata?.stopped === true ? ' stopped' : ''}${e.runId ? ` run ${e.runId}` : ''}`,
+    ),
+  };
+}
 
 /**
  * What a probe expects: a status (or one of several), or a refusal (401 or 403; 404 too only with notFoundOk, for an

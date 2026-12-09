@@ -268,6 +268,22 @@ describe('MindStone > Users (console #160)', () => {
     expect(screen.getByRole('status')).not.toHaveTextContent('Could not list the users.');
   });
 
+  it('a disabled account offers Stop running work, which is how a stop that was not confirmed is retried (#164)', async () => {
+    const off = person({ id: 'off', name: 'Off', email: 'off@example.com', status: 'disabled' });
+    serve([ME, PAT, off]);
+    mockPost.mockResolvedValueOnce({});
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-off@example.com');
+    expect(button('pat@example.com', 'Stop running work')).toBeNull();
+    fireEvent.click(button('off@example.com', 'Stop running work') as HTMLElement);
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenCalledWith('/api/mindstone-users/off/stop-work', {}),
+    );
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Stopped what off@example.com had running.',
+    );
+  });
+
   it('disable asks first and says nothing they own is deleted; reset shows the new temporary password', async () => {
     mockPost.mockImplementation(async (url: string) =>
       url.endsWith('/reset-password') ? { temporaryPassword: 'Reset-pass-XYZ_123' } : {},
@@ -282,6 +298,8 @@ describe('MindStone > Users (console #160)', () => {
     await waitFor(() =>
       expect(mockPost).toHaveBeenCalledWith('/api/mindstone-users/pat/disable', {}),
     );
+    expect(await screen.findByRole('status')).toHaveTextContent('Disabled pat@example.com');
+    await waitFor(() => expect(button('pat@example.com', 'Reset password')).not.toBeNull());
     fireEvent.click(button('pat@example.com', 'Reset password') as HTMLElement);
     fireEvent.click(within(row('pat@example.com')).getByRole('button', { name: 'Reset password' }));
     expect(await screen.findByTestId('ms-users-temp-password')).toHaveTextContent(

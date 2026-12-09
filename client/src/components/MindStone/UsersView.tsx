@@ -57,6 +57,7 @@ const ACTION_LABELS: Record<string, TranslationKeys> = {
   'user.disabled': 'com_mindstone_users_audit_disabled',
   'user.enabled': 'com_mindstone_users_audit_enabled',
   'user.deleted': 'com_mindstone_users_audit_deleted',
+  'user.work_stopped': 'com_mindstone_users_audit_work_stopped',
 };
 
 /** A delete is recorded as started, then as finished or not; each entry reads as what it says. */
@@ -329,6 +330,13 @@ export default function MindStoneUsersView() {
       () => localize('com_mindstone_users_disabled_done', { 0: u.email }),
     );
 
+  /** #164: stops what a disabled account still has running; how a stop that wasn't confirmed is retried. */
+  const stopWork = (u: UserItem) =>
+    run(
+      () => request.post(`${BASE}/${u.id}/stop-work`, {}),
+      () => localize('com_mindstone_users_stop_work_done', { 0: u.email }),
+    );
+
   const enable = (u: UserItem) =>
     run(
       () => request.post(`${BASE}/${u.id}/enable`, {}),
@@ -529,14 +537,24 @@ export default function MindStoneUsersView() {
                         )}
                         {!self &&
                           (u.status === 'disabled' ? (
-                            <button
-                              type="button"
-                              className={secondary}
-                              disabled={busy}
-                              onClick={() => void enable(u)}
-                            >
-                              {localize('com_mindstone_users_enable')}
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                className={secondary}
+                                disabled={busy}
+                                onClick={() => void enable(u)}
+                              >
+                                {localize('com_mindstone_users_enable')}
+                              </button>
+                              <button
+                                type="button"
+                                className={secondary}
+                                disabled={busy}
+                                onClick={() => void stopWork(u)}
+                              >
+                                {localize('com_mindstone_users_stop_work')}
+                              </button>
+                            </>
                           ) : (
                             !isOnlyAdmin(u) && (
                               <button

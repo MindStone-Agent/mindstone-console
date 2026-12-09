@@ -84,6 +84,25 @@ function withAdminChangeLock(fn) {
   return run;
 }
 
+const accountQueues = new Map();
+
+/**
+ * MindStone Console #164: runs `fn` after any earlier call for the same account, so stopping an
+ * account's work and enabling it never overlap: a stop can't reach work the person starts after an
+ * Enable. Per Console process, like withAdminChangeLock.
+ */
+function withAccountLock(accountId, fn) {
+  const key = String(accountId);
+  const previous = accountQueues.get(key) ?? Promise.resolve();
+  const run = previous.then(fn, fn);
+  const tail = run.catch(() => undefined);
+  accountQueues.set(key, tail);
+  tail.then(() => {
+    if (accountQueues.get(key) === tail) accountQueues.delete(key);
+  });
+  return run;
+}
+
 /** Ends every session and refresh token the account has. */
 async function revokeSessions(userId) {
   await db.deleteAllUserSessions({ userId: String(userId) });
@@ -159,6 +178,7 @@ module.exports = {
   guardAccountChange,
   countOtherEnabledAdmins,
   withAdminChangeLock,
+  withAccountLock,
   revokeSessions,
   toListItem,
   auditAccountChange,

@@ -1417,6 +1417,31 @@ describe('quiesceUserSchedules drain wait', () => {
     );
   });
 
+  it.each([
+    [undefined, 'Account deleted while awaiting approval'],
+    ['deletion' as const, 'Account deleted while awaiting approval'],
+    ['disabled' as const, 'Account disabled while awaiting approval'],
+  ])('settles a paused row with the reason for its cause (%s)', async (cause, reason) => {
+    jest.useFakeTimers();
+    mockJobStore = {
+      getJob: jest.fn(async () => ({
+        status: 'requires_action',
+        scheduleId: 's1',
+        scheduledFor: '2026-01-01T00:00:00.000Z',
+        createdAt: 1,
+      })),
+    };
+    const service = makeService(
+      jest.fn<Promise<ActiveRun[]>, [string]>().mockResolvedValue([pausedRun()]),
+    );
+    const pending = service.quiesceUserSchedules('user-1', 'attempt-1', cause);
+    await jest.advanceTimersByTimeAsync(10_000);
+    await pending;
+    expect(recordRunOutcome).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduleId: 's1', status: 'interrupted', error: reason }),
+    );
+  });
+
   it('does not terminalize a paused row when the job lookup FAILS', async () => {
     jest.useFakeTimers();
     mockJobStore = {

@@ -103,4 +103,57 @@ function scaffoldExpectations({ email, broken = false }) {
   };
 }
 
-module.exports = { REFUSED_STATUSES, NOT_FOUND, stackModeDecision, probeReasons, scaffoldExpectations };
+/**
+ * J16 (console #164): whether the gateway's own record shows a reply was stopped, from the conversation's gateway
+ * transcript entries. When the Console goes away mid-reply, the gateway writes what was shown as an assistant entry
+ * marked metadata.stopped (MindStone-Agent, the chat route's keepStoppedReply). A reply that finished, or was cut
+ * short another way (an output cap), has no such entry. `reachedEnd` tests an entry's text for the reply's end.
+ * Returns why the record doesn't show a stop; empty when it does.
+ */
+function stoppedReplyReasons(entries, reachedEnd) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (!list.length) return ['the gateway transcript has no entries for this conversation (UAT_TRANSCRIPT_DIR)'];
+  const assistants = list.filter((e) => e?.role === 'assistant');
+  const reasons = [];
+  if (!assistants.some((e) => e.metadata?.stopped === true)) {
+    reasons.push(`no assistant entry is marked stopped (${assistants.length} assistant entries)`);
+  }
+  if (assistants.some((e) => reachedEnd(String(e.text ?? '')))) {
+    reasons.push("an assistant entry reached the reply's end");
+  }
+  return reasons;
+}
+
+/**
+ * J16's precondition (console #166): on a run with a real model, the default route must be the model the run chose
+ * in setup (J2), so the User's chats, and the #164 stop, run against a real stream. An earlier journey that left the
+ * route on the enterprise stub (J11) or the mock makes the stub's instant canned reply stand in for the model, and the
+ * mid-reply stop is never exercised. `route` is config.routing. A mock run has nothing to check. Returns why the route
+ * is wrong; empty when it is right.
+ */
+function j16RouteReasons({ provider, chosen, route }) {
+  if (provider === 'mock') return [];
+  if (!chosen) return ['no model was chosen in setup (J2), so the run has no real model to check the route against'];
+  const mode = route?.mode;
+  const model = route?.defaultModel;
+  const reasons = [];
+  if (typeof model === 'string' && model.startsWith('enterprise-')) {
+    reasons.push(`the default route is the enterprise endpoint ${model} (an earlier journey left it), not the run's model ${chosen}`);
+  } else if (mode === 'mock' || (typeof model === 'string' && model.split('/').includes('mock'))) {
+    reasons.push(`the default route is the mock (${mode ?? 'no mode'} ${model ?? 'no model'}), not the run's model ${chosen}`);
+  } else if (model !== chosen) {
+    reasons.push(`the default route is ${JSON.stringify(model ?? null)}, not the run's model ${chosen}`);
+  }
+  if (mode !== 'pi-session') reasons.push(`routing.mode is ${JSON.stringify(mode ?? null)}, not pi-session`);
+  return reasons;
+}
+
+module.exports = {
+  REFUSED_STATUSES,
+  NOT_FOUND,
+  stackModeDecision,
+  probeReasons,
+  scaffoldExpectations,
+  stoppedReplyReasons,
+  j16RouteReasons,
+};

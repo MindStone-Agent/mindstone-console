@@ -19,6 +19,9 @@
 // - J15 (shell tools, UAT_EXPECT_SHELL_TOOLS) and the user journeys in one run: with J15's flag and any user-journey
 //   flag, both are required and the unwritten journey fails by name; with every flag off neither is counted; and no
 //   journey id collides (J15 is never in GATE_USER_JOURNEYS).
+// - j16RouteReasons passes J16's route only when it is the run's own model on pi-session: the enterprise stub an
+//   earlier journey left (J11), the mock, another model and no route each fail, naming why; no model chosen in J2
+//   fails rather than passing; a mock run has nothing to check.
 // Run by run-journey.sh with X5 (always without UAT_SELFTEST_BREAK_SCAFFOLD).
 //
 //   node user-journey.selftest.mjs
@@ -29,7 +32,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { REFUSED_STATUSES, NOT_FOUND, stackModeDecision, probeReasons, scaffoldExpectations } = require('./user-journey.js');
+const { REFUSED_STATUSES, NOT_FOUND, stackModeDecision, probeReasons, scaffoldExpectations, stoppedReplyReasons, j16RouteReasons } = require('./user-journey.js');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 let failures = 0;
@@ -45,6 +48,36 @@ function check(ok, what) {
 
 const probe = (status, json = {}, route = '/api/x') => ({ method: 'GET', path: route, status, json });
 const passes = (result, expectation) => probeReasons(result, expectation).length === 0;
+
+// --- stoppedReplyReasons (J16, console #164): the gateway's record of a stopped reply ---
+const end = (text) => /^\W*(?:1000|DONE)\b/m.test(text);
+const user = { sessionKey: 'k:c1', role: 'user', text: 'Count from 1 to 1000, one number per line, then write DONE.' };
+const stoppedEntry = { sessionKey: 'k:c1', role: 'assistant', text: '1\n2\n3\n4', metadata: { stopped: true } };
+const finished = { sessionKey: 'k:c1', role: 'assistant', text: '1\n2\n...\n999\n1000\nDONE', metadata: {} };
+const capped = { sessionKey: 'k:c1', role: 'assistant', text: '1\n2\n3\n4\n5', metadata: {} };
+check(stoppedReplyReasons([user, stoppedEntry], end).length === 0, 'stopped reply: an assistant entry marked stopped, short of the end, passes');
+check(stoppedReplyReasons([user, { ...stoppedEntry, text: "Sure, here's 1 to 1000, then DONE:\n1\n2" }], end).length === 0, 'stopped reply: a preamble that names 1000 and DONE is not the end');
+check(/no assistant entry is marked stopped/.test(stoppedReplyReasons([user, finished], end)[0] ?? '') && stoppedReplyReasons([user, finished], end).length === 2, 'stopped reply: a reply that finished fails, unmarked and at its end');
+check(/no assistant entry is marked stopped/.test(stoppedReplyReasons([user, capped], end).join()), 'stopped reply: a reply cut short without a stop (an output cap) fails');
+check(/no entries/.test(stoppedReplyReasons([], end)[0] ?? '') && /no entries/.test(stoppedReplyReasons(undefined, end)[0] ?? ''), 'stopped reply: no transcript fails, naming UAT_TRANSCRIPT_DIR');
+check(/no assistant entry is marked stopped/.test(stoppedReplyReasons([user], end)[0] ?? ''), 'stopped reply: a turn with no reply fails');
+check(/no assistant entry is marked stopped/.test(stoppedReplyReasons([user, { ...stoppedEntry, metadata: { stopped: 'true' } }], end).join()), 'stopped reply: stopped must be exactly true');
+check(/reached the reply's end/.test(stoppedReplyReasons([user, { ...stoppedEntry, text: '1\n2\n1000\nDONE' }], end).join()), "stopped reply: a stopped entry that holds the end fails (the stop came too late to prove anything)");
+check(/reached the reply's end/.test(stoppedReplyReasons([user, stoppedEntry, finished], end).join()), 'stopped reply: a stopped entry beside a finished one fails');
+check(['1\n2\n1000.', '- 999\n- 1000', '1\n2\nDONE.'].every((text) => /reached the reply's end/.test(stoppedReplyReasons([user, { ...stoppedEntry, text }], end).join())), 'stopped reply: the end with punctuation or a list mark still counts as the end');
+
+// --- j16RouteReasons (console #166: J16 runs only on the run's real model) ---
+const real = 'anthropic/claude-sonnet-4-5';
+const route = (defaultModel, mode = 'pi-session') => ({ mode, defaultModel });
+const why = (r) => j16RouteReasons({ provider: 'anthropic', chosen: real, route: r }).join('; ');
+check(j16RouteReasons({ provider: 'anthropic', chosen: real, route: route(real) }).length === 0, "J16 route: the run's own model on pi-session passes");
+check(/enterprise endpoint enterprise-azure\/gpt-stub/.test(why(route('enterprise-azure/gpt-stub'))), "J16 route: the enterprise stub J11 left fails, naming it");
+check(/the mock/.test(why(route('mindstone/mock', 'mock'))) && /the mock/.test(why(route('mindstone/mock'))), 'J16 route: the mock fails, by mode or by model');
+check(/not the run's model/.test(why(route('openai/gpt-5'))), 'J16 route: another real model fails (J12 left its alternate)');
+check(/not the run's model/.test(why(route(undefined))) && /not pi-session/.test(why(undefined)), 'J16 route: no route at all fails');
+check(/not pi-session/.test(why(route(real, 'direct'))), 'J16 route: the right model on another mode fails');
+check(/no model was chosen in setup/.test(j16RouteReasons({ provider: 'anthropic', chosen: undefined, route: route(real) }).join()), 'J16 route: no model chosen in J2 fails, never passes vacuously');
+check(j16RouteReasons({ provider: 'mock', chosen: undefined, route: route('mindstone/mock', 'mock') }).length === 0, 'J16 route: a mock run has nothing to check');
 
 // --- probeReasons ---
 check(passes(probe(200), { status: 200 }), 'probe: the expected status passes');

@@ -403,6 +403,97 @@ const updateUserPluginsController = async (req, res) => {
 };
 
 /**
+ * Stops the account's running generations (replies, agent runs, scheduled runs) and waits until
+ * each has stopped and what it had written is saved, so nothing more is written after. Throws
+ * when one can't be confirmed stopped.
+ */
+const stopUserGenerations = async (userId, tenantId) => {
+  const activeAgentRuns = await GenerationJobManager.getAccountCleanupJobIdsForUser(
+    userId,
+    tenantId,
+  );
+  const activeAgentJobs = await Promise.all(
+    activeAgentRuns.map(async (streamId) => ({
+      streamId,
+      job: await GenerationJobManager.getCleanupJob(streamId),
+    })),
+  );
+  const ownedAgentJobs = activeAgentJobs.filter(
+    ({ job }) =>
+      job?.metadata?.userId === userId &&
+      (!job.metadata.tenantId || job.metadata.tenantId === tenantId),
+  );
+  const stopResults = await Promise.all(
+    ownedAgentJobs.map(({ streamId, job }) =>
+      GenerationJobManager.abortJob(streamId, {
+        expectedCreatedAt: job.createdAt,
+        awaitProviderDrain: true,
+      }),
+    ),
+  );
+  if (stopResults.some((result) => !isStopConfirmed(result))) {
+    throw new Error('Agent generations could not be confirmed stopped');
+  }
+  await Promise.all(
+    ownedAgentJobs.map(({ streamId, job }) =>
+      waitForGenerationPersistence(streamId, job.createdAt, (id) =>
+        GenerationJobManager.getCleanupJob(id),
+      ),
+    ),
+  );
+};
+
+/**
+ * The suspension token a disabled account's schedules are paused under. One per account, so a
+ * retried stop takes no new snapshot and Enable restores exactly the rows the Disable paused.
+ */
+const disabledScheduleToken = (userId) => `account-disabled:${userId}`;
+
+/**
+ * MindStone Console #164: stops everything an account has running, with the steps account deletion
+ * uses: its trigger deliveries, its detached subagent tasks (delegations), its schedules (paused,
+ * and each generating scheduled run stamped before it is stopped, which keeps its record open until what it
+ * wrote is saved), then its generations, then delegations once more, for a child a stopping generation
+ * admitted meanwhile. Disabling calls it after the account is marked disabled; admission rechecks
+ * refuse a disabled account, so nothing new starts. Each step runs even when an earlier one fails
+ * (unlike deletion, which gives up as a whole); the error names what wasn't confirmed.
+ */
+const stopAccountWork = async ({ userId, tenantId: accountTenantId }) => {
+  const tenantId = accountTenantId || undefined;
+  const failures = [];
+  const pauseSchedules = async () => {
+    if (!(await quiesceUserSchedules(userId, disabledScheduleToken(userId), 'disabled'))) {
+      throw new Error('Scheduled runs could not be confirmed stopped');
+    }
+  };
+  for (const [step, run] of [
+    ['trigger deliveries', () => drainAgentTriggerDeliveriesForUser(userId)],
+    ['delegations', () => subagentThreadTaskStore.cancelAndDrainForOwner(userId, tenantId)],
+    ['scheduled runs', pauseSchedules],
+    ['generations', () => stopUserGenerations(userId, tenantId)],
+    ['delegations', () => subagentThreadTaskStore.cancelAndDrainForOwner(userId, tenantId)],
+  ]) {
+    try {
+      await run();
+    } catch (error) {
+      logger.error(`[stopAccountWork] could not confirm ${step} stopped for ${userId}`, error);
+      if (!failures.includes(step)) failures.push(step);
+    }
+  }
+  if (failures.length > 0) {
+    throw new Error(`Could not confirm these stopped: ${failures.join(', ')}`);
+  }
+};
+
+/**
+ * MindStone Console #164: turns a disabled account's schedules back on as they were before the
+ * Disable paused them. Enabling calls it before the account is marked enabled; it throws when the
+ * schedules can't all be restored, so the account stays disabled and Enable can be tried again.
+ */
+const resumeAccountSchedules = (userId) =>
+  restoreUserSchedulesFromDeletion(userId, disabledScheduleToken(userId));
+
+/**
  * Deletes an account and everything it owns: conversations, messages, sessions, files, agents,
  * memories, prompts, skills, MCP servers, groups, ACL entries, schedules and code environments.
  * Shared by a person deleting their own account and by an Admin deleting a user (MindStone
@@ -413,6 +504,7 @@ const updateUserPluginsController = async (req, res) => {
 const deleteUserAccount = async (req) => {
   const { user } = req;
   const tenantId = user.tenantId || undefined;
+  const accountDisabled = user.disabledAt != null;
   let triggerDeletionFence;
   let scheduleSuspensionToken;
   let userDeleted = false;
@@ -439,43 +531,15 @@ const deleteUserAccount = async (req) => {
     // A later cascade step (or this drain) can still fail and cancel the deletion, and the
     // catch below restores exactly this attempt's rows — so a failed deletion never leaves
     // a live user with silently disabled, erasure-eligible schedules.
-    scheduleSuspensionToken = randomUUID();
-    if (!(await quiesceUserSchedules(user.id, scheduleSuspensionToken))) {
+    // A disabled account's schedules are already paused under its own token (#164). Deleting it
+    // pauses under that same token, so the rows are never taken over, and a failed deletion
+    // leaves them paused for Enable to restore rather than turning them back on.
+    scheduleSuspensionToken = accountDisabled ? disabledScheduleToken(user.id) : randomUUID();
+    const quiesceCause = accountDisabled ? 'disabled' : 'deletion';
+    if (!(await quiesceUserSchedules(user.id, scheduleSuspensionToken, quiesceCause))) {
       throw new Error('Scheduled executions could not be confirmed stopped');
     }
-    const activeAgentRuns = await GenerationJobManager.getAccountCleanupJobIdsForUser(
-      user.id,
-      tenantId,
-    );
-    const activeAgentJobs = await Promise.all(
-      activeAgentRuns.map(async (streamId) => ({
-        streamId,
-        job: await GenerationJobManager.getCleanupJob(streamId),
-      })),
-    );
-    const ownedAgentJobs = activeAgentJobs.filter(
-      ({ job }) =>
-        job?.metadata?.userId === user.id &&
-        (!job.metadata.tenantId || job.metadata.tenantId === tenantId),
-    );
-    const stopResults = await Promise.all(
-      ownedAgentJobs.map(({ streamId, job }) =>
-        GenerationJobManager.abortJob(streamId, {
-          expectedCreatedAt: job.createdAt,
-          awaitProviderDrain: true,
-        }),
-      ),
-    );
-    if (stopResults.some((result) => !isStopConfirmed(result))) {
-      throw new Error('Agent generations could not be confirmed stopped');
-    }
-    await Promise.all(
-      ownedAgentJobs.map(({ streamId, job }) =>
-        waitForGenerationPersistence(streamId, job.createdAt, (id) =>
-          GenerationJobManager.getCleanupJob(id),
-        ),
-      ),
-    );
+    await stopUserGenerations(user.id, tenantId);
 
     const appConfig =
       req.config ??
@@ -565,7 +629,8 @@ const deleteUserAccount = async (req) => {
     // by this older snapshot, and where a second deletion attempt could re-suspend these
     // rows under a new token — making this restore a no-op and stranding the disabled
     // snapshot permanently.
-    if (scheduleSuspensionToken != null && !userDeleted) {
+    // A disabled account's schedules stay paused: Enable restores them (#164).
+    if (scheduleSuspensionToken != null && !userDeleted && !accountDisabled) {
       try {
         await restoreUserSchedulesFromDeletion(user.id, scheduleSuspensionToken);
       } catch (restoreError) {
@@ -694,6 +759,8 @@ module.exports = {
   acceptTermsController,
   deleteUserController,
   deleteUserAccount,
+  stopAccountWork,
+  resumeAccountSchedules,
   verifyEmailController,
   updateUserPluginsController,
   resendVerificationController,

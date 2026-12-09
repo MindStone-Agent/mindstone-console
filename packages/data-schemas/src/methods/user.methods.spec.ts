@@ -763,6 +763,26 @@ describe('User Methods - Database Tests', () => {
     });
   });
 
+  describe('isAccountDisabled (MindStone Console #164)', () => {
+    test('is true only while an Admin has the account disabled, and leaves the deletion predicates alone', async () => {
+      const user = await User.create({
+        name: 'Disabled Check',
+        email: 'disabled-check@example.com',
+        provider: 'local',
+      });
+      const userId = user._id.toString();
+
+      await expect(methods.isAccountDisabled(userId)).resolves.toBe(false);
+      await User.updateOne({ _id: userId }, { $set: { disabledAt: new Date() } });
+      await expect(methods.isAccountDisabled(userId)).resolves.toBe(true);
+      // Usage and task results are still written for a disabled account: these stay true.
+      await expect(methods.isAgentTriggerPrincipalActive(userId)).resolves.toBe(true);
+      await expect(methods.isSubagentOwnerAdmissible(userId)).resolves.toBe(true);
+      await User.updateOne({ _id: userId }, { $set: { disabledAt: null } });
+      await expect(methods.isAccountDisabled(userId)).resolves.toBe(false);
+    });
+  });
+
   describe('agent trigger account-deletion fence', () => {
     test('blocks trigger admission until the owning deletion attempt releases it', async () => {
       const user = await User.create({
