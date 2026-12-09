@@ -474,5 +474,8 @@ describe('MindStone > Users at phone width (console #169)', () => {
     );
     expect(actions).toHaveClass('grid', 'grid-cols-2', 'sm:flex');
     expect(within(actions).getAllByRole('button')).toHaveLength(4);
+    // With an odd number of actions the first spans both columns, so Delete, last, is never alone.
+    expect(actions).toHaveClass('[&>:first-child:nth-last-child(odd)]:col-span-2');
+    expect(within(actions).getAllByRole('button').at(-1)).toHaveTextContent('Delete');
   });
 });

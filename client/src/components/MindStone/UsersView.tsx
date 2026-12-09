@@ -496,9 +496,7 @@ export default function MindStoneUsersView() {
                         {/* The email may wrap, but only at "@" or "."; a username is never broken. At phone
                             width each is on its own line, so no separator hangs at a line's end (#169). */}
                         <span>{breakableEmail(u.email)}</span>
-                        <span className="hidden sm:inline" aria-hidden="true">
-                          {' · '}
-                        </span>
+                        <span className="hidden sm:inline">{' · '}</span>
                         <span
                           className="inline-block max-w-full truncate align-bottom"
                           title={u.username}
@@ -536,9 +534,7 @@ export default function MindStoneUsersView() {
                             0: when(u.createdAt) ?? '',
                           })}
                         </span>
-                        <span className="hidden sm:inline" aria-hidden="true">
-                          {' · '}
-                        </span>
+                        <span className="hidden sm:inline">{' · '}</span>
                         <span className="whitespace-nowrap">
                           {u.lastLoginAt
                             ? localize('com_mindstone_users_last_sign_in', {
@@ -549,10 +545,10 @@ export default function MindStoneUsersView() {
                       </p>
                     </div>
                     {!active && (
-                      // At phone width the actions are a two-column grid, so they wrap as a group and
-                      // Delete never sits alone on a line of its own (#169).
+                      // At phone width the actions are a two-column grid, so they wrap as a group. With an
+                      // odd number the first (Edit) spans both columns, so Delete, last, is always paired (#169).
                       <div
-                        className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap"
+                        className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap [&>:first-child:nth-last-child(odd)]:col-span-2"
                         data-testid="ms-user-actions"
                       >
                         <button

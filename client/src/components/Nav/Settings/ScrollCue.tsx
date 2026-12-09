@@ -6,6 +6,7 @@
  */
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
+import { cn } from '~/utils';
 
 /** Whether an element has content below what it shows (a pixel of slack for rounding). */
 export function hasMoreBelow(el: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>) {
@@ -54,7 +55,8 @@ export default function ScrollCue({
   }, [el]);
 
   return (
-    <div ref={setEl} className={className}>
+    // Scroll padding the height of the fade, so a control reached with Tab isn't left under it.
+    <div ref={setEl} className={cn('scroll-pb-10', className)}>
       {children}
       {more && (
         <div

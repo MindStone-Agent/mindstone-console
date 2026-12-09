@@ -3395,7 +3395,7 @@
   "com_mindstone_account_password": "Password",
   "com_mindstone_account_password_change": "Change password",
   "com_mindstone_account_password_current": "Current password",
-  "com_mindstone_account_password_note": "Saving signs you out on every other device and browser, then opens the chat page again.",
+  "com_mindstone_account_password_note": "Saving ends your sessions on other devices and browsers (each is signed out within about 15 minutes), then opens the chat page again.",
   "com_mindstone_pw_failed": "The password wasn't changed. Try again.",
   "com_mindstone_usage_my_title": "My usage",
   "com_mindstone_usage_hint_admin": "Tokens and cost for every model call the MindStone agent made, for every user. Counts only: no message text is stored or shown.",

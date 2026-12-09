@@ -8,9 +8,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ### Changed
 - **The Users page and Settings at phone width** (#169).
-  - **Users page:** a username is never broken: it stays whole, cut with an ellipsis if it doesn't fit, with the full value in its tooltip. An email wraps only after its `@` or before a `.`. At phone width the email, the username and the two date facts each get their own line, and the row's actions sit two by two, so Delete is never alone on a line.
+  - **Users page:** a username is never broken: it stays whole, cut with an ellipsis if it doesn't fit, with the full value in its tooltip (on a computer) and in Edit. An email wraps only after its `@` or before a `.`. At phone width the email, the username and the two date facts each get their own line, and the row's actions sit two by two; with an odd number, Edit spans the first row, so Delete is always paired.
   - **Avatar initials** use a sans-serif font everywhere. They named only Verdana, so where it isn't installed (Linux, a headless browser) they fell back to serif.
-  - **Settings > Account** shows your name, email and username (an Admin changes them on MindStone > Users), and a local account can change its own password there (Current password, New password twice). Saving signs you out on every other device and browser.
+  - **Settings > Account** shows your name, email and username (an Admin changes them on MindStone > Users), and a local account can change its own password there (Current password, New password twice). Saving ends your sessions on other devices and browsers, each signed out within about 15 minutes (the sign-in token's life).
   - **Settings scrolls with a cue:** the panel fades at the bottom while there is more below, so a card cut off at the edge (Data & Privacy's Danger zone) no longer reads as the end.
   - **Settings labels wrap whole words** at phone width ("Import conversations from a JSON file" had split "JSON").
 
