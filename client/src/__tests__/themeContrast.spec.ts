@@ -141,10 +141,19 @@ const SUBMIT_FILLS: string[] = ['--surface-submit', '--surface-submit-hover'];
 
 /**
  * The chart series colors where the Console renders them (console #159). Every file that renders a
- * series color is listed here with the role each of its series classes plays, and the inventory test
- * below fails on a series class anywhere in the client that no entry covers, so a badge, icon, mark or
- * border added later has to be classified (and is then checked). Each entry names the series it
- * expects, so a pattern that stops matching fails instead of checking nothing.
+ * series color is listed here with the role each of its series classes plays and what it sits on.
+ * The inventory test below fails on a series class anywhere in the client that no entry covers, and
+ * on a series color named any other way (a class built from a string, an inline `--series-N`), so a
+ * new series class has to be classified and is then checked. Each entry names the series it expects,
+ * so a pattern that stops matching fails instead of checking nothing.
+ *
+ * What a test can't see: WHERE a component renders. The `on` lists were read from each component's
+ * render sites; a component placed somewhere new (a menu with another highlight surface) has to be
+ * added to its entry by hand.
+ *
+ * Not checked, on purpose: deliberate de-emphasis. While a legend row is hovered the meter's other
+ * segments drop to 40% opacity, and outside a timeline zoom selection a 60% veil dims the bars; both
+ * point at the highlighted part, and the dimmed parts are back at full strength without the pointer.
  */
 const readFrom = (file: string) => fs.readFileSync(path.resolve(SRC, file), 'utf8');
 
@@ -155,28 +164,34 @@ type SeriesRole =
   | 'badge-tint'
   /** An icon drawn in a series color: 3:1 on what it sits on. */
   | 'icon'
-  /** A solid series fill that carries data (a bar, a segment, a file-type disc): 3:1 on what it sits on. */
+  /** A solid series fill that carries data (a bar, a meter segment): 3:1 on what it sits on. */
   | 'mark'
   /** A series edge that shows state or outlines a segment: 3:1 against what is beside it. */
   | 'edge'
   /** Carries nothing on its own; the reason is in `why`. */
   | 'decorative';
 
-/** A background a series use sits on or beside: a surface, or a tint of the series over a surface. */
-type SeriesBg = string | { tint: number; over: string };
+/**
+ * A background a series use sits on or beside: a surface token, or a tint over another background.
+ * A tint is of the use's own series unless `color` names another token (a status color, another
+ * series).
+ */
+type SeriesBg = string | { tint: number; color?: string; over: SeriesBg };
 
 type SeriesUse = {
   file: string;
   role: SeriesRole;
   /** What it sits on (badges, icons, marks) or beside (edges), hovered, selected and pressed included. */
   on?: SeriesBg[];
-  /** Matches one series class (variant prefixes stripped), the series number in group 1. */
+  /** Matches one series class (variant prefixes stripped), the series number in the first group set. */
   token: RegExp;
   expect: number[];
   why?: string;
 };
 
 const PACKAGES = '../../packages/client/src';
+/** The composer in a temporary chat: series 6 at 10% over the chat background (ChatForm). */
+const TEMPORARY_COMPOSER: SeriesBg = { tint: 0.1, color: '--series-6', over: '--presentation' };
 /** A pressed option (OptionToggle): its fill inside, hovered or not, and the row or card around it. */
 const TOGGLE_EDGE_BESIDE: SeriesBg[] = [
   '--surface-active',
@@ -226,6 +241,9 @@ const SERIES_USES: SeriesUse[] = [
       '--surface-tertiary',
       '--surface-dialog',
       '--surface-hover',
+      // The / command popover (PromptsCommand, MentionItem).
+      '--surface-tertiary-alt',
+      '--surface-active',
     ],
     token: /^text-series-(\d)$/,
     expect: [1, 2, 4, 5, 6, 7],
@@ -233,11 +251,17 @@ const SERIES_USES: SeriesUse[] = [
   {
     file: 'components/SidePanel/Agents/Tools/ToolCard.tsx',
     role: 'icon',
-    on: ['--surface-dialog', '--surface-tertiary', '--surface-hover'],
+    on: [
+      '--surface-dialog',
+      '--surface-tertiary',
+      '--surface-hover',
+      // A selected card.
+      { tint: 0.1, color: '--status-success', over: '--surface-dialog' },
+    ],
     token: /^text-series-(\d)$/,
     expect: [4],
   },
-  // Marks: trace bars and fills, meter segments, file-type discs.
+  // Marks: trace bars and fills, meter segments.
   {
     file: 'components/Chat/Trace/kinds.ts',
     role: 'mark',
@@ -252,14 +276,8 @@ const SERIES_USES: SeriesUse[] = [
     token: /^bg-series-(\d)$/,
     expect: [1, 2, 3, 4, 5, 6, 7, 8],
   },
-  {
-    file: 'components/Chat/Input/Files/SourceIcon.tsx',
-    role: 'mark',
-    on: ['--surface-hover-alt', '--surface-active'],
-    token: /^bg-series-(\d)$/,
-    expect: [1, 4],
-  },
-  // Edges: a pressed option, a checked tool badge, the meter's highlighted segment.
+  // Edges: a pressed option, a checked tool badge, and a meter segment drawn outlined (no caller
+  // draws one yet; checked so the first one meets 3:1).
   {
     file: 'components/SidePanel/Agents/MCPToolItem.tsx',
     role: 'edge',
@@ -277,10 +295,15 @@ const SERIES_USES: SeriesUse[] = [
   {
     file: 'components/Chat/Input/accents.ts',
     role: 'edge',
+    // On the composer; its hover tint replaces the control's hover surface (tailwind-merge). In a
+    // temporary chat the composer is itself a series-6 tint.
     on: [
       { tint: 0.1, over: '--surface-chat' },
       { tint: 0.2, over: '--surface-chat' },
       '--surface-chat',
+      { tint: 0.1, over: TEMPORARY_COMPOSER },
+      { tint: 0.2, over: TEMPORARY_COMPOSER },
+      TEMPORARY_COMPOSER,
     ],
     token: /^border-series-(\d)$/,
     expect: [1, 3, 4, 6, 7],
@@ -315,6 +338,13 @@ const SERIES_USES: SeriesUse[] = [
     why: 'the time-to-first-token lead-in of a bar; the bar itself is the mark, and the inspector gives the time as text',
   },
   {
+    file: 'components/Chat/Input/Files/SourceIcon.tsx',
+    role: 'decorative',
+    token: /^bg-series-(\d)$/,
+    expect: [1, 4],
+    why: "a file-source disc on the file tile's own color or a photo; its glyph carries the source, and semanticTokens.spec and Classic's ink rule check the glyph on series 1 and 4",
+  },
+  {
     file: 'components/Chat/Input/ChatForm.tsx',
     role: 'decorative',
     token: /^(?:bg-series-(\d)\/10|border-series-(\d)\/50|border-series-(\d))$/,
@@ -338,7 +368,21 @@ const SERIES_PLUMBING = new Set([
 
 /** Every series class in a file, variant prefixes (`hover:`, `high-contrast:`) stripped. */
 const seriesTokens = (text: string): string[] =>
-  [...text.matchAll(/(?:[\w-]+:)*((?:[a-z]+-)+series-\d(?:\/\d+)?)\b/g)].map((m) => m[1]);
+  [...text.matchAll(/(?:[\w-]+:)*((?:[a-z]+-)+series-\d(?:\/(?:\d+|\[[^\]\s]+\]))?)/g)].map(
+    (m) => m[1],
+  );
+
+/** A series color named in a way the classes above can't see: built from a string, or the raw variable
+ *  (looked for outside comments, which explain exactly this). */
+const SERIES_ELSEWHERE = /series-(?:\$\{|['"`]\s*\+)|--series-\d/g;
+
+/** Renders series colors outside this ticket, and why. */
+const withoutComments = (text: string) =>
+  text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+
+const SERIES_OUT_OF_SCOPE = new Map([
+  ['utils/mermaid.ts', 'diagrams take series colors only from the high-contrast palette'],
+]);
 
 const seriesOf = (use: SeriesUse): number[] => {
   const found = new Set<number>();
@@ -354,8 +398,10 @@ const pairsOf = (role: SeriesRole) =>
   SERIES_USES.filter((u) => u.role === role).flatMap((use) =>
     seriesOf(use).flatMap((n) => (use.on ?? []).map((bg) => ({ n, bg, file: use.file }))),
   );
-const bgName = (bg: SeriesBg) =>
-  typeof bg === 'string' ? bg : `${Math.round(bg.tint * 100)}% tint on ${bg.over}`;
+const bgName = (bg: SeriesBg): string =>
+  typeof bg === 'string'
+    ? bg
+    : `${Math.round(bg.tint * 100)}%${bg.color ? ` ${bg.color}` : ''} tint on ${bgName(bg.over)}`;
 
 /** `fg` at `alpha` over `bg`, as the browser composites a Tailwind `/10` tint. */
 const over = (fg: Rgb, alpha: number, bg: Rgb): Rgb =>
@@ -386,8 +432,10 @@ describe.each(CASES)('%s, %s mode', (theme, mode) => {
   });
 
   const series = (n: number) => resolve(map, `--series-${n}`);
-  const bgOf = (n: number, bg: SeriesBg) =>
-    typeof bg === 'string' ? resolve(map, bg) : over(series(n), bg.tint, resolve(map, bg.over));
+  const bgOf = (n: number, bg: SeriesBg): Rgb =>
+    typeof bg === 'string'
+      ? resolve(map, bg)
+      : over(bg.color ? resolve(map, bg.color) : series(n), bg.tint, bgOf(n, bg.over));
   const below = (
     pairs: ReturnType<typeof pairsOf>,
     ratioOf: (n: number, bg: SeriesBg) => number,
@@ -484,7 +532,7 @@ const sourceFiles = (dir: string): string[] =>
   fs.readdirSync(path.resolve(SRC, dir), { withFileTypes: true }).flatMap((entry) => {
     const rel = path.posix.join(dir, entry.name);
     if (entry.isDirectory()) return entry.name === '__tests__' ? [] : sourceFiles(rel);
-    return /\.(tsx?|jsx?|css)$/.test(entry.name) && !/\.(spec|test)\./.test(entry.name)
+    return /\.(tsx?|[mc]?jsx?|css)$/.test(entry.name) && !/\.(spec|test)\./.test(entry.name)
       ? [rel]
       : [];
   });
@@ -505,15 +553,41 @@ describe('Where the series colors are rendered (console #159)', () => {
     const unclassified = ['.', PACKAGES].flatMap((root) =>
       sourceFiles(root)
         .map((file) => (root === '.' ? file.replace(/^\.\//, '') : file))
-        .filter((file) => !SERIES_PLUMBING.has(file))
+        .filter((file) => !SERIES_PLUMBING.has(file) && !SERIES_OUT_OF_SCOPE.has(file))
         .flatMap((file) => {
+          const text = readFrom(file);
           const uses = SERIES_USES.filter((u) => u.file === file);
-          return seriesTokens(readFrom(file))
-            .filter((t) => !uses.some((u) => u.token.test(t)))
-            .map((t) => `${file}: ${t}`);
+          return [
+            ...seriesTokens(text)
+              .filter((t) => !uses.some((u) => u.token.test(t)))
+              .map((t) => `${file}: ${t}`),
+            ...[...withoutComments(text).matchAll(SERIES_ELSEWHERE)].map(
+              (m) => `${file}: "${m[0]}" (not a class)`,
+            ),
+          ];
         }),
     );
     expect([...new Set(unclassified)]).toEqual([]);
+  });
+
+  it('the inventory sees each way a series color can be written', () => {
+    const sample = [
+      "cn('hover:bg-series-2/20', 'data-[active-item]:text-series-3')",
+      "'bg-series-5/[.15]'",
+      '`bg-series-${n}`',
+      "'text-series-' + n",
+      "style={{ color: 'rgb(var(--series-2))' }}",
+      "'bg-[rgb(var(--series-5))]'",
+    ].join('\n');
+    expect(seriesTokens(sample)).toEqual(['bg-series-2/20', 'text-series-3', 'bg-series-5/[.15]']);
+    expect([...withoutComments(sample).matchAll(SERIES_ELSEWHERE)].map((m) => m[0])).toEqual([
+      'series-${',
+      "series-' +",
+      '--series-2',
+      '--series-5',
+    ]);
+    // An arbitrary opacity is never read as a solid mark.
+    expect(SERIES_USES.some((u) => u.token.test('bg-series-5/[.15]'))).toBe(false);
   });
 });
 

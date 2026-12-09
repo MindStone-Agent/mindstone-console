@@ -115,7 +115,7 @@ export const defaultTheme: IThemeRGB = {
    *  protanopia/deuteranopia where red would not. */
   'rgb-series-1': '5 104 179', // #0568b3 (cerulean; a step darker for badge contrast, #159)
   'rgb-series-2': '214 79 12', // #d64f0c (orange; a step darker for 3:1 on hovered and selected rows, #159)
-  'rgb-series-3': '0 138 133', // #008a85 (aqua; a step darker for 3:1 on hovered and selected rows, #159)
+  'rgb-series-3': '0 130 125', // #00827d (aqua; a step darker for 3:1 on hovered and selected rows and the temporary composer, #159)
   'rgb-series-4': '140 94 4', // #8c5e04 (amber; a step darker for badge contrast, #159)
   'rgb-series-5': '213 79 135', // #d54f87 (magenta; a step darker for 3:1 on hovered and selected rows, #159)
   'rgb-series-6': '126 35 205', // #7e23cd (violet)
