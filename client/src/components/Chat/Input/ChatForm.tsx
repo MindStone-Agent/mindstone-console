@@ -730,7 +730,7 @@ const ChatForm = memo(function ChatForm({
                 composerSurfaceClasses(),
                 isTextAreaFocused ? composerSurfaceShadow.focused : composerSurfaceShadow.blurred,
                 /* Temporary-chat accent is a ChatForm-only override, not part of
-                   the shared composer-surface decision. Semantic `series-6`, the
+                   the shared composer-surface decision. Semantic series 6, the
                    same categorical slot the purple tool badge uses, so the accent
                    follows the theme instead of the raw `violet-800/60` edge that
                    composited to 1.48:1 on the high contrast dark canvas.

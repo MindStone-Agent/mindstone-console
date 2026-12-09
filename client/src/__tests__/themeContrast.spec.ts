@@ -143,17 +143,19 @@ const SUBMIT_FILLS: string[] = ['--surface-submit', '--surface-submit-hover'];
  * The chart series colors where the Console renders them (console #159). Every file that renders a
  * series color is listed here with the role each of its series classes plays and what it sits on.
  * The inventory test below fails on a series class anywhere in the client that no entry covers, and
- * on a series color named any other way (a class built from a string, an inline `--series-N`), so a
- * new series class has to be classified and is then checked. Each entry names the series it expects,
+ * on the other ways it can be written that a pattern can see: `series-${…}`, `'series-' + …`, a bare
+ * `'series-N'` string, and the raw `--series-N` variable. A class assembled any other way (`.join`,
+ * `.concat`) gets past it. A new series class has to be classified, and is then checked. Each entry names the series it expects,
  * so a pattern that stops matching fails instead of checking nothing.
  *
  * What a test can't see: WHERE a component renders. The `on` lists were read from each component's
  * render sites; a component placed somewhere new (a menu with another highlight surface) has to be
  * added to its entry by hand.
  *
- * Not checked, on purpose: deliberate de-emphasis. While a legend row is hovered the meter's other
- * segments drop to 40% opacity, and outside a timeline zoom selection a 60% veil dims the bars; both
- * point at the highlighted part, and the dimmed parts are back at full strength without the pointer.
+ * Not checked: deliberate de-emphasis. While a legend row is hovered the meter's other segments drop
+ * to 40% opacity, and while the timeline is zoomed (by pointer or keyboard, until Escape) a 60% veil
+ * dims the bars outside the window. Whether a dimmed part has to meet 3:1 is a judgment this test
+ * doesn't make.
  */
 const readFrom = (file: string) => fs.readFileSync(path.resolve(SRC, file), 'utf8');
 
@@ -372,14 +374,10 @@ const seriesTokens = (text: string): string[] =>
     (m) => m[1],
   );
 
-/** A series color named in a way the classes above can't see: built from a string, or the raw variable
- *  (looked for outside comments, which explain exactly this). */
-const SERIES_ELSEWHERE = /series-(?:\$\{|['"`]\s*\+)|--series-\d/g;
+/** A series color written in a way the class patterns can't see (the forms named above). */
+const SERIES_ELSEWHERE = /series-(?:\$\{|['"`]\s*\+)|['"`]series-\d|--series-\d/g;
 
 /** Renders series colors outside this ticket, and why. */
-const withoutComments = (text: string) =>
-  text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
-
 const SERIES_OUT_OF_SCOPE = new Map([
   ['utils/mermaid.ts', 'diagrams take series colors only from the high-contrast palette'],
 ]);
@@ -561,16 +559,14 @@ describe('Where the series colors are rendered (console #159)', () => {
             ...seriesTokens(text)
               .filter((t) => !uses.some((u) => u.token.test(t)))
               .map((t) => `${file}: ${t}`),
-            ...[...withoutComments(text).matchAll(SERIES_ELSEWHERE)].map(
-              (m) => `${file}: "${m[0]}" (not a class)`,
-            ),
+            ...[...text.matchAll(SERIES_ELSEWHERE)].map((m) => `${file}: "${m[0]}" (not a class)`),
           ];
         }),
     );
     expect([...new Set(unclassified)]).toEqual([]);
   });
 
-  it('the inventory sees each way a series color can be written', () => {
+  it('the inventory catches each form it names', () => {
     const sample = [
       "cn('hover:bg-series-2/20', 'data-[active-item]:text-series-3')",
       "'bg-series-5/[.15]'",
@@ -578,13 +574,15 @@ describe('Where the series colors are rendered (console #159)', () => {
       "'text-series-' + n",
       "style={{ color: 'rgb(var(--series-2))' }}",
       "'bg-[rgb(var(--series-5))]'",
+      "const accent = 'series-3';",
     ].join('\n');
     expect(seriesTokens(sample)).toEqual(['bg-series-2/20', 'text-series-3', 'bg-series-5/[.15]']);
-    expect([...withoutComments(sample).matchAll(SERIES_ELSEWHERE)].map((m) => m[0])).toEqual([
+    expect([...sample.matchAll(SERIES_ELSEWHERE)].map((m) => m[0])).toEqual([
       'series-${',
       "series-' +",
       '--series-2',
       '--series-5',
+      "'series-3",
     ]);
     // An arbitrary opacity is never read as a solid mark.
     expect(SERIES_USES.some((u) => u.token.test('bg-series-5/[.15]'))).toBe(false);
