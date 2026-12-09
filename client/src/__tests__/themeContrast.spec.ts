@@ -153,8 +153,8 @@ const SUBMIT_FILLS: string[] = ['--surface-submit', '--surface-submit-hover'];
  * added to its entry by hand.
  *
  * Not checked: deliberate de-emphasis. While a legend row is hovered the meter's other segments drop
- * to 40% opacity, and while the timeline is zoomed (by pointer or keyboard, until Escape) a 60% veil
- * dims the bars outside the window. Whether a dimmed part has to meet 3:1 is a judgment this test
+ * to 40% opacity, and while a timeline zoom is set or being dragged a 60% veil dims the bars outside
+ * the window. Whether a dimmed part has to meet 3:1 is a judgment this test
  * doesn't make.
  */
 const readFrom = (file: string) => fs.readFileSync(path.resolve(SRC, file), 'utf8');
