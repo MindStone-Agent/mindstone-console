@@ -261,16 +261,19 @@ export default function ShellTools({
                 />
               </span>
               <span>
-                <span className="font-medium">{localize(LABEL[mode])}</span>
-                {/* A disabled radio barely shows its dot in dark mode: while locked, the chosen one says so. */}
-                {locked && checked && (
-                  <span
-                    className="ml-2 inline-block whitespace-nowrap rounded-full border border-border-medium px-2 py-0.5 text-xs text-text-primary"
-                    data-testid="ms-shell-current"
-                  >
-                    {localize('com_mindstone_shell_current')}
-                  </span>
-                )}
+                {/* A disabled radio barely shows its dot in dark mode: while locked, the chosen one says so.
+                    The marker moves to its own line whole when the label leaves no room, aligned with it. */}
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="font-medium">{localize(LABEL[mode])}</span>
+                  {locked && checked && (
+                    <span
+                      className="inline-block whitespace-nowrap rounded-full border border-border-medium px-2 py-px text-xs text-text-primary"
+                      data-testid="ms-shell-current"
+                    >
+                      {localize('com_mindstone_shell_current')}
+                    </span>
+                  )}
+                </span>
                 <span className="block text-text-secondary">
                   {localize(HINT[mode])}
                   {unavailable && state?.sandbox.reason
