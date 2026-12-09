@@ -255,12 +255,12 @@ export default function MindStoneUsersView() {
       close();
     } catch (error) {
       setMessage({ ok: false, text: errorText(error) ?? localize('com_mindstone_not_changed') });
-    } finally {
-      setBusy(false);
     }
     // Reload either way: a refused change can still have changed something (a delete that didn't
-    // finish). Quietly, so the change's own message is what the Admin reads. `load` never throws.
+    // finish). Quietly, so the change's own message is what the Admin reads, and still busy, so a
+    // second change or "Show more" can't race it. `load` never throws.
     await load(query, Math.max(PAGE, items?.length ?? PAGE), true);
+    setBusy(false);
   };
 
   const startCreate = () => {
