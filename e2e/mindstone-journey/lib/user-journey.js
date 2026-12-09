@@ -148,7 +148,35 @@ function j16RouteReasons({ provider, chosen, route }) {
   return reasons;
 }
 
+/** Keys whose values are credentials, at any depth of a JSON body. */
+const TOKEN_KEYS = /^(token|refreshToken|accessToken|idToken|access_token|refresh_token|id_token)$/i;
+/** A JWT anywhere in the text (the Console's tokens are JWTs). */
+const JWT = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g;
+
+/**
+ * J16 (console #166): an auth response body as the evidence may keep it. Every token value is "(token)": the values of
+ * TOKEN_KEYS at any depth of a JSON body, and any JWT anywhere, JSON or not. Whitespace is folded to one line, and the
+ * result is cut to `max` characters only after redacting, so a cut can't leave part of a token behind.
+ */
+function redactAuthBody(text, max = 300) {
+  let out = String(text ?? '').replace(/\s+/g, ' ').trim();
+  try {
+    const scrub = (value) =>
+      Array.isArray(value)
+        ? value.map(scrub)
+        : value && typeof value === 'object'
+          ? Object.fromEntries(Object.entries(value).map(([key, v]) => [key, TOKEN_KEYS.test(key) ? '(token)' : scrub(v)]))
+          : value;
+    out = JSON.stringify(scrub(JSON.parse(out)));
+  } catch {
+    // not JSON: the JWT pattern below still applies
+  }
+  out = out.replace(JWT, '(token)');
+  return out.length > max ? `${out.slice(0, max)}…` : out;
+}
+
 module.exports = {
+  redactAuthBody,
   REFUSED_STATUSES,
   NOT_FOUND,
   stackModeDecision,

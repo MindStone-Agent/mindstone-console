@@ -122,6 +122,7 @@ import {
   stackModeDecision,
   scaffoldExpectations,
   j16RouteReasons,
+  redactAuthBody,
 } from './lib/journey';
 import type { FlowName, IndexVector, ParityRow, PersonaTurnEvidence, Reply, StoredMessage } from './lib/journey';
 
@@ -3648,7 +3649,7 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
   const userContext = await browser.newContext({ baseURL: process.env.UAT_CONSOLE_URL });
   const user = await userContext.newPage();
   // The User page's /api/auth traffic, kept for the evidence (166h-g3: a refused sign-in left no line in the Console's
-  // log, and the failure screenshot showed only the Admin's page). A body with a token is recorded as "(token)".
+  // log, and the failure screenshot showed only the Admin's page). Every token in a body is "(token)" (redactAuthBody).
   const authLog: string[] = [];
   const authStarted = Date.now();
   const authPath = (url: string) => new URL(url).pathname;
@@ -3657,8 +3658,7 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
   });
   user.on('response', async (r) => {
     if (!authPath(r.url()).startsWith('/api/auth/')) return;
-    const body = (await r.text().catch(() => '')).replace(/\s+/g, ' ').trim();
-    authLog.push(`${Date.now() - authStarted} ms <- ${r.status()} ${authPath(r.url())} ${body.includes('"token"') ? '(token)' : body.slice(0, 200)}`);
+    authLog.push(`${Date.now() - authStarted} ms <- ${r.status()} ${authPath(r.url())} ${redactAuthBody(await r.text().catch(() => ''), 200)}`);
   });
   /** J16's sign-in, as a person does it; returns what POST /api/auth/login answered. */
   const signInAs = async (password: string): Promise<{ status: number; body: string }> => {
@@ -3670,8 +3670,7 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
     });
     await user.getByTestId('login-button').click();
     const response = await answered;
-    const body = (await response.text().catch(() => '')).replace(/\s+/g, ' ').trim();
-    return { status: response.status(), body: body.includes('"token"') ? '(token)' : body.slice(0, 300) };
+    return { status: response.status(), body: redactAuthBody(await response.text().catch(() => '')) };
   };
   /**
    * Fails unless the sign-in (or the password change, which shares the limiter) got `want`; a 429 is named as the
@@ -3740,7 +3739,8 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
       });
       await user.getByRole('button', { name: 'Save password' }).click();
       const savedResponse = await saved;
-      const savedBody = (await savedResponse.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 300);
+      // It answers with a new token: redacted like every other body the evidence keeps.
+      const savedBody = redactAuthBody(await savedResponse.text().catch(() => ''));
       authLog.push(`${Date.now() - authStarted} ms <- ${savedResponse.status()} /api/user/password ${savedBody}`);
       expectLogin({ status: savedResponse.status(), body: savedBody }, 200, 'U3: choosing a password (POST /api/user/password)');
       await user.waitForURL(/\/c\/new/, { timeout: 60_000 });

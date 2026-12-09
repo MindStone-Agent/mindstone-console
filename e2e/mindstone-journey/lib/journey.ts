@@ -1622,13 +1622,14 @@ const userJourney = require('./user-journey.js') as {
     refused: { path: string; expectation: ProbeExpectation };
   };
   stoppedReplyReasons: (entries: SessionEntry[], reachedEnd: (text: string) => boolean) => string[];
+  redactAuthBody: (text: string, max?: number) => string;
   j16RouteReasons: (arg: {
     provider: string;
     chosen?: string;
     route?: { mode?: string; defaultModel?: string };
   }) => string[];
 };
-export const { REFUSED_STATUSES, stackModeDecision, probeReasons, scaffoldExpectations, j16RouteReasons } =
+export const { REFUSED_STATUSES, stackModeDecision, probeReasons, scaffoldExpectations, j16RouteReasons, redactAuthBody } =
   userJourney;
 
 /**

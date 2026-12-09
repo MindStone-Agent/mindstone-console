@@ -26,6 +26,8 @@
 //   never an unwritten journey; UAT_EXPECT_WEB_ACCESS names J25. Through row_reasons and pw_explained_by, as the run
 //   uses them: a stack run with J16 FAIL or PENDING is GATE NOT PASSED, one with no J16 row fails as "J16 MISSING"
 //   (never a skip), and Playwright's exit from J16 alone is excused only natively without the flag.
+// - redactAuthBody leaves no token in J16's evidence: token keys at any depth and any JWT become "(token)", the cut
+//   comes after redacting, and a body without a token is unchanged.
 // Run by run-journey.sh with X5 (always without UAT_SELFTEST_BREAK_SCAFFOLD).
 //
 //   node user-journey.selftest.mjs
@@ -38,7 +40,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { REFUSED_STATUSES, NOT_FOUND, stackModeDecision, probeReasons, scaffoldExpectations, stoppedReplyReasons, j16RouteReasons } = require('./user-journey.js');
+const { REFUSED_STATUSES, NOT_FOUND, stackModeDecision, probeReasons, scaffoldExpectations, stoppedReplyReasons, j16RouteReasons, redactAuthBody } = require('./user-journey.js');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 let failures = 0;
@@ -71,6 +73,23 @@ check(/no assistant entry is marked stopped/.test(stoppedReplyReasons([user, { .
 check(/reached the reply's end/.test(stoppedReplyReasons([user, { ...stoppedEntry, text: '1\n2\n1000\nDONE' }], end).join()), "stopped reply: a stopped entry that holds the end fails (the stop came too late to prove anything)");
 check(/reached the reply's end/.test(stoppedReplyReasons([user, stoppedEntry, finished], end).join()), 'stopped reply: a stopped entry beside a finished one fails');
 check(['1\n2\n1000.', '- 999\n- 1000', '1\n2\nDONE.'].every((text) => /reached the reply's end/.test(stoppedReplyReasons([user, { ...stoppedEntry, text }], end).join())), 'stopped reply: the end with punctuation or a list mark still counts as the end');
+
+// --- redactAuthBody (console #166: no token reaches J16's evidence) ---
+const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJpZCI6IjY1MTIzIn0.c2lnbmF0dXJlLXZhbHVlLTEyMw';
+const noToken = (out) => !out.includes('eyJ') && !out.includes('c2lnbmF0dXJl');
+const login = redactAuthBody(JSON.stringify({ token: jwt, user: { email: 'u@example.com', role: 'USER' } }));
+check(noToken(login) && login.includes('"token":"(token)"') && login.includes('u@example.com'), 'redact: a sign-in body keeps its fields, never its token');
+const changed = redactAuthBody(JSON.stringify({ token: jwt, mustChangePassword: false }));
+check(noToken(changed) && changed.includes('"mustChangePassword":false'), "redact: the password change's answer (a new token) is redacted, its flag kept");
+const nested = redactAuthBody(JSON.stringify({ data: { session: { refreshToken: 'opaque-refresh-value', access_token: 'opaque-access' } }, list: [{ idToken: 'opaque-id' }] }));
+check(!/opaque-/.test(nested) && (nested.match(/\(token\)/g) ?? []).length === 3, 'redact: token keys at any depth, in arrays too, are redacted (opaque values included)');
+check(noToken(redactAuthBody(`Bearer ${jwt} was refused`)) && redactAuthBody(`Bearer ${jwt}`).includes('(token)'), 'redact: a JWT in a text body is redacted');
+check(noToken(redactAuthBody(JSON.stringify({ message: `bad ${jwt}` }))), 'redact: a JWT inside another field is redacted');
+const long = redactAuthBody(JSON.stringify({ message: 'x'.repeat(280), token: jwt }), 300);
+check(noToken(long) && long.length <= 301 && long.endsWith('…'), 'redact: the cut comes after redacting, so no part of a token survives it');
+const refusal = '{"message":"This account is disabled. Ask your Admin to enable it.","code":"account_disabled","status":403}';
+check(redactAuthBody(refusal) === refusal, 'redact: a body without a token is unchanged (the disabled refusal stays readable)');
+check(redactAuthBody('Too many\n  login attempts') === 'Too many login attempts' && redactAuthBody(undefined) === '', 'redact: whitespace folds to one line; no body is empty');
 
 // --- j16RouteReasons (console #166: J16 runs only on the run's real model) ---
 const real = 'anthropic/claude-sonnet-4-5';
