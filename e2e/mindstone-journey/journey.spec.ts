@@ -1399,11 +1399,22 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
     // Open a sidebar panel as a person would. A pressed tab isn't an open panel: N4 closed the sidebar at 400px, and
     // at this width it stays closed (the rail's toggle reads "open"), with the tab still pressed. Clicking the tab of
     // a closed panel opens it.
+    // Read the sidebar only once it has rendered: right after a navigation neither toggle exists yet, and reading
+    // "no open button" then as "the sidebar is open" skipped the click (Gauge's 155g-g2 run). So it retries until the
+    // panel is open, clicking the tab only while the sidebar shows closed or another panel is chosen.
     const openPanel = async (testId: string) => {
       const panelTab = page.getByTestId(testId);
-      const closed = (await page.getByTestId('open-sidebar-button').count()) > 0;
-      if (closed || (await panelTab.getAttribute('aria-pressed')) !== 'true') await panelTab.click();
-      await expect(page.getByTestId('close-sidebar-button'), 'the sidebar panel is open').toBeVisible({ timeout: 30_000 });
+      const openButton = page.getByTestId('open-sidebar-button');
+      const closeButton = page.getByTestId('close-sidebar-button');
+      await expect(async () => {
+        if (
+          (await openButton.isVisible()) ||
+          (await panelTab.getAttribute('aria-pressed')) !== 'true'
+        ) {
+          await panelTab.click();
+        }
+        await expect(closeButton).toBeVisible({ timeout: 2_000 });
+      }, 'the sidebar panel is open').toPass({ timeout: 30_000 });
     };
     await navigate(page, '/c/new');
     await openPanel('nav-panel-mindstone');
