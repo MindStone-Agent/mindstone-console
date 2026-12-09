@@ -124,6 +124,30 @@ function stoppedReplyReasons(entries, reachedEnd) {
   return reasons;
 }
 
+/**
+ * J16's precondition (console #166): on a run with a real model, the default route must be the model the run chose
+ * in setup (J2), so the User's chats, and the #164 stop, run against a real stream. An earlier journey that left the
+ * route on the enterprise stub (J11) or the mock makes the stub's instant canned reply stand in for the model, and the
+ * mid-reply stop is never exercised. `route` is config.routing. A mock run has nothing to check. Returns why the route
+ * is wrong; empty when it is right.
+ */
+function j16RouteReasons({ provider, chosen, route }) {
+  if (provider === 'mock') return [];
+  if (!chosen) return ['no model was chosen in setup (J2), so the run has no real model to check the route against'];
+  const mode = route?.mode;
+  const model = route?.defaultModel;
+  const reasons = [];
+  if (typeof model === 'string' && model.startsWith('enterprise-')) {
+    reasons.push(`the default route is the enterprise endpoint ${model} (an earlier journey left it), not the run's model ${chosen}`);
+  } else if (mode === 'mock' || (typeof model === 'string' && model.split('/').includes('mock'))) {
+    reasons.push(`the default route is the mock (${mode ?? 'no mode'} ${model ?? 'no model'}), not the run's model ${chosen}`);
+  } else if (model !== chosen) {
+    reasons.push(`the default route is ${JSON.stringify(model ?? null)}, not the run's model ${chosen}`);
+  }
+  if (mode !== 'pi-session') reasons.push(`routing.mode is ${JSON.stringify(mode ?? null)}, not pi-session`);
+  return reasons;
+}
+
 module.exports = {
   REFUSED_STATUSES,
   NOT_FOUND,
@@ -131,4 +155,5 @@ module.exports = {
   probeReasons,
   scaffoldExpectations,
   stoppedReplyReasons,
+  j16RouteReasons,
 };

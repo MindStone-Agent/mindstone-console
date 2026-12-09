@@ -120,6 +120,7 @@ import {
   expectProbe,
   stackModeDecision,
   scaffoldExpectations,
+  j16RouteReasons,
 } from './lib/journey';
 import type { FlowName, IndexVector, ParityRow, PersonaTurnEvidence, Reply, StoredMessage } from './lib/journey';
 
@@ -3391,121 +3392,178 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
     expect(leaks, `${when}: no request in the stub's whole log carried a gateway credential, or the key outside api-key`).toEqual([]);
   };
 
-  await test.step('save the endpoint: Endpoint, Deployment names, API key (the fake per-run key)', async () => {
-    const form = page.getByTestId(AZURE_FORM);
-    await form.getByLabel(/^Endpoint/).fill(stub.endpoint);
-    await form.getByLabel(/^Deployment names/).fill(stub.deployment);
-    const keyInput = form.getByLabel(/^API key/);
-    await fillSecret(keyInput, readSecretFile('UAT_ENT_KEY_FILE'));
-    // The screenshot must show dots, not the key.
-    await expect(keyInput, 'the API key field is a password field (masked in the screenshot)').toHaveAttribute('type', 'password');
-    await shot(page, testInfo, 'form');
-    await form.getByRole('button', { name: 'Save endpoint' }).click();
-    const done = page.getByTestId('ms-onb-enterprise-done');
-    const saved = await appears(done, 60_000);
-    const status = ((await page.getByRole('status').first().textContent().catch(() => '')) ?? '').trim();
-    await shot(page, testInfo, 'saved');
-    expect(saved, `the endpoint was saved (ms-onb-enterprise-done); the page says: "${status}"`).toBe(true);
-    note(testInfo, `saved: "${status}"`);
-  });
-
-  await test.step("Test: a success with the stub's token, and the stub saw the authenticated call", async () => {
-    const done = page.getByTestId('ms-onb-enterprise-done');
-    const since = Date.now();
-    await done.getByRole('button', { name: 'Test', exact: true }).click();
-    const result = page.getByTestId('ms-ent-test-result');
-    await expect(result).toBeVisible({ timeout: 120_000 });
-    const text = ((await result.textContent()) ?? '').trim();
-    await shot(page, testInfo, 'test-result');
-    note(testInfo, `Test: "${text}"`);
-    expect(text, 'the Test result is a success ("<model> answered in N ms: <reply>")').toMatch(/ answered in \d+ ms: /);
-    expect(text, "the Test's reply is the stub's (its per-run token)").toContain(stub.token);
-    // UI text alone is not proof: the stub must have answered an authenticated Responses API call, and the
-    // request number the result shows must be that logged request.
-    const requestN = Number(text.match(/\(request #(\d+)/)?.[1] ?? NaN);
-    expect(requestN, 'the Test result names the stub request that answered it ("request #<n>")').toBeGreaterThan(0);
-    const proof = await waitForStubProof(page, stub.log, { sinceMs: since, requestN });
-    proofs.test = { matched: proof.matched, sinceTheClick: proof.recent, reasons: proof.reasons };
-    expect(proof.reasons, 'the stub logged the Test: an authenticated POST <endpoint>/responses?api-version=v1, streamed, answered with the token').toEqual([]);
-    note(testInfo, `stub: Test call #${proof.matched?.n} ${proof.matched?.method} ${proof.matched?.path}?api-version=${proof.matched?.apiVersion}, key ok`);
-  });
-
-  // The enterprise model for chat: the chat's model menu lists agents, not provider models, so the model the agent
-  // chats with is chosen where the UI chooses it, guided setup's Model step (saved as the route's default model).
-  const offered = await test.step('choose its deployment as the model (guided setup, Model step)', async () => {
-    await page.getByTestId('ms-onb-enterprise-done').getByRole('button', { name: 'Save and continue' }).click();
-    await expect(page.getByRole('heading', { name: 'Choose the model' })).toBeVisible();
-    const select = page.getByRole('combobox', { name: 'Choose the model' });
-    const values = (await select.count())
-      ? await select.locator('option').evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value).filter(Boolean))
-      : [];
-    await attachText(testInfo, 'model-options.txt', values.join('\n'));
-    const wanted = values.find((v) => v === model) ?? '';
-    await shot(page, testInfo, 'model');
-    if (!wanted) return { values };
-    await select.selectOption(wanted);
-    await page.getByRole('button', { name: 'Save and continue' }).click();
-    await expect(page.getByRole('heading', { name: 'Choose a base persona' }), 'the model was saved (setup moved on)').toBeVisible({ timeout: 30_000 });
-    const config = await consoleApi<{ config?: { routing?: { mode?: string; defaultModel?: string } } }>(page, 'GET', '/api/mindstone/admin/config');
-    const routing = config.json.config?.routing ?? {};
-    note(testInfo, `routing: ${routing.mode} ${routing.defaultModel}`);
-    expect(routing.defaultModel, 'the chosen deployment is the default route').toBe(model);
-    return { values, chosen: wanted };
-  });
-  if (!offered.chosen) {
-    await expectNoLeaks('before the chat part goes PENDING');
-    test.fixme(
-      true,
-      `PENDING ${ISSUES.enterprise} (chat part): the endpoint was saved and its Test proved against the stub, but the Model step doesn't offer ${model} ` +
-        `(it offers: ${offered.values.join(', ') || 'nothing'}), so a chat can't be pointed at it from the UI. ` +
-        `Done when: the Model step lists ${model}, and a chat after choosing it is answered by the stub.`,
+  // What J11 changes, as it was before: the default route (the Model step below saves the stub's deployment) and the
+  // registered providers (Save endpoint adds enterprise-azure). The finally puts both back, the way J12 does, so J16
+  // and later journeys run on the run's own model, not the stub (console #166).
+  const readJ11Config = async () =>
+    (await consoleApi<{ config?: { routing?: { defaultModel?: string } }; etag?: string }>(page, 'GET', '/api/mindstone/admin/config')).json;
+  const registeredIds = async () =>
+    ((await consoleApi<{ registered?: { providerId: string }[] }>(page, 'GET', '/api/mindstone/admin/models')).json?.registered ?? []).map(
+      (p) => p.providerId,
     );
-    return;
+  const originalModel = (await readJ11Config()).config?.routing?.defaultModel;
+  const hadEndpoint = (await registeredIds()).includes('enterprise-azure');
+  note(testInfo, `before J11's changes: routing.defaultModel ${originalModel}; enterprise-azure ${hadEndpoint ? 'already registered' : 'not registered'}`);
+  /** The error that ended J11 early, if one did (a failed put-back is reported next to it). */
+  let failure: unknown;
+  try {
+    await test.step('save the endpoint: Endpoint, Deployment names, API key (the fake per-run key)', async () => {
+      const form = page.getByTestId(AZURE_FORM);
+      await form.getByLabel(/^Endpoint/).fill(stub.endpoint);
+      await form.getByLabel(/^Deployment names/).fill(stub.deployment);
+      const keyInput = form.getByLabel(/^API key/);
+      await fillSecret(keyInput, readSecretFile('UAT_ENT_KEY_FILE'));
+      // The screenshot must show dots, not the key.
+      await expect(keyInput, 'the API key field is a password field (masked in the screenshot)').toHaveAttribute('type', 'password');
+      await shot(page, testInfo, 'form');
+      await form.getByRole('button', { name: 'Save endpoint' }).click();
+      const done = page.getByTestId('ms-onb-enterprise-done');
+      const saved = await appears(done, 60_000);
+      const status = ((await page.getByRole('status').first().textContent().catch(() => '')) ?? '').trim();
+      await shot(page, testInfo, 'saved');
+      expect(saved, `the endpoint was saved (ms-onb-enterprise-done); the page says: "${status}"`).toBe(true);
+      note(testInfo, `saved: "${status}"`);
+    });
+
+    await test.step("Test: a success with the stub's token, and the stub saw the authenticated call", async () => {
+      const done = page.getByTestId('ms-onb-enterprise-done');
+      const since = Date.now();
+      await done.getByRole('button', { name: 'Test', exact: true }).click();
+      const result = page.getByTestId('ms-ent-test-result');
+      await expect(result).toBeVisible({ timeout: 120_000 });
+      const text = ((await result.textContent()) ?? '').trim();
+      await shot(page, testInfo, 'test-result');
+      note(testInfo, `Test: "${text}"`);
+      expect(text, 'the Test result is a success ("<model> answered in N ms: <reply>")').toMatch(/ answered in \d+ ms: /);
+      expect(text, "the Test's reply is the stub's (its per-run token)").toContain(stub.token);
+      // UI text alone is not proof: the stub must have answered an authenticated Responses API call, and the
+      // request number the result shows must be that logged request.
+      const requestN = Number(text.match(/\(request #(\d+)/)?.[1] ?? NaN);
+      expect(requestN, 'the Test result names the stub request that answered it ("request #<n>")').toBeGreaterThan(0);
+      const proof = await waitForStubProof(page, stub.log, { sinceMs: since, requestN });
+      proofs.test = { matched: proof.matched, sinceTheClick: proof.recent, reasons: proof.reasons };
+      expect(proof.reasons, 'the stub logged the Test: an authenticated POST <endpoint>/responses?api-version=v1, streamed, answered with the token').toEqual([]);
+      note(testInfo, `stub: Test call #${proof.matched?.n} ${proof.matched?.method} ${proof.matched?.path}?api-version=${proof.matched?.apiVersion}, key ok`);
+    });
+
+    // The enterprise model for chat: the chat's model menu lists agents, not provider models, so the model the agent
+    // chats with is chosen where the UI chooses it, guided setup's Model step (saved as the route's default model).
+    const offered = await test.step('choose its deployment as the model (guided setup, Model step)', async () => {
+      await page.getByTestId('ms-onb-enterprise-done').getByRole('button', { name: 'Save and continue' }).click();
+      await expect(page.getByRole('heading', { name: 'Choose the model' })).toBeVisible();
+      const select = page.getByRole('combobox', { name: 'Choose the model' });
+      const values = (await select.count())
+        ? await select.locator('option').evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value).filter(Boolean))
+        : [];
+      await attachText(testInfo, 'model-options.txt', values.join('\n'));
+      const wanted = values.find((v) => v === model) ?? '';
+      await shot(page, testInfo, 'model');
+      if (!wanted) return { values };
+      await select.selectOption(wanted);
+      await page.getByRole('button', { name: 'Save and continue' }).click();
+      await expect(page.getByRole('heading', { name: 'Choose a base persona' }), 'the model was saved (setup moved on)').toBeVisible({ timeout: 30_000 });
+      const config = await consoleApi<{ config?: { routing?: { mode?: string; defaultModel?: string } } }>(page, 'GET', '/api/mindstone/admin/config');
+      const routing = config.json.config?.routing ?? {};
+      note(testInfo, `routing: ${routing.mode} ${routing.defaultModel}`);
+      expect(routing.defaultModel, 'the chosen deployment is the default route').toBe(model);
+      return { values, chosen: wanted };
+    });
+    if (!offered.chosen) {
+      await expectNoLeaks('before the chat part goes PENDING');
+      test.fixme(
+        true,
+        `PENDING ${ISSUES.enterprise} (chat part): the endpoint was saved and its Test proved against the stub, but the Model step doesn't offer ${model} ` +
+          `(it offers: ${offered.values.join(', ') || 'nothing'}), so a chat can't be pointed at it from the UI. ` +
+          `Done when: the Model step lists ${model}, and a chat after choosing it is answered by the stub.`,
+      );
+      return;
+    }
+
+    await test.step("a chat is answered through the endpoint: the stub's token on screen, the chat's message in the stub's log", async () => {
+      await navigate(page, '/c/new');
+      await ensureMindStoneModel(page, testInfo);
+      // The stub echoes a [nonce:<value>] marker's value, and its own request number, in its reply.
+      const nonce = `ent-${Date.now().toString(36)}`;
+      const since = Date.now();
+      const reply = await sendAndWaitForReply(page, `Enterprise endpoint check [nonce:${nonce}]: please reply in one short sentence.`);
+      await attachText(testInfo, 'reply.txt', replyLog(reply));
+      await shot(page, testInfo, 'chat-reply');
+      await gatewayExcerpt(testInfo, 40);
+      // Everything that says where the reply came from, gathered before any assertion, so a failure names it:
+      // the stub's log (did the chat reach it?) and the gateway transcript (which provider and model Pi called).
+      const requestN = Number(reply.text.match(/\(request #(\d+)/)?.[1] ?? NaN);
+      const proof = await waitForStubProof(page, stub.log, { sinceMs: since, nonce, requestN: requestN > 0 ? requestN : undefined });
+      const answered = answeredBy(reply.text);
+      const calledBy = `${answered?.provider ?? '?'}/${answered?.model ?? '?'}${answered?.modelFallbackMessage ? ` (fallback: ${answered.modelFallbackMessage})` : ''}`;
+      proofs.chat = { nonce, matched: proof.matched, sinceTheMessage: proof.recent, reasons: proof.reasons, answeredBy: answered ?? { found: false } };
+      await attachText(testInfo, 'stub-proof.json', JSON.stringify(proofs, null, 2));
+      note(
+        testInfo,
+        `chat ${reply.conversationId}: "${reply.text.slice(0, 120)}"; the stub ${proof.matched ? `answered it (call #${proof.matched.n})` : 'got no request for it'}; ` +
+          `the Pi session called ${calledBy}`,
+      );
+      const where = `the saved route is ${model}; the Pi session called ${calledBy}; the stub: ${proof.reasons.join('; ') || 'answered it'}`;
+      expectAnswer(reply, 'the chat through the enterprise endpoint');
+      expect(proof.reasons, `the stub logged the chat: an authenticated, streamed POST <endpoint>/responses?api-version=v1 carrying the chat's own message (${where})`).toEqual([]);
+      expect(reply.text, `the reply is the stub's, with its per-run token (${where})`).toContain(stub.token);
+      expect(
+        reply.text,
+        "the reply is the stub's answer to this exact request: the logged request's number and the chat's own nonce",
+      ).toContain(`request #${proof.matched?.n}, nonce ${nonce}`);
+      await expectOnScreen(page, stub.token, "the stub's token in the reply", { role: 'assistant', messageId: reply.messageId });
+      await expectOnScreen(page, nonce, "the chat's nonce, echoed by the stub, in the reply", { role: 'assistant', messageId: reply.messageId });
+    });
+
+    await test.step('settings: the Model providers page lists it', async () => {
+      await navigate(page, '/mindstone');
+      await page.locator('section[aria-labelledby="ms-onboarding"]').getByRole('link', { name: 'Model providers' }).click();
+      await expect(page).toHaveURL(/\/mindstone\/providers$/);
+      await expect(page.getByTestId('ms-provider-enterprise-azure'), 'the Model providers page lists enterprise-azure').toBeVisible({ timeout: 30_000 });
+      await shot(page, testInfo, 'providers');
+    });
+    await expectNoLeaks('at the end of J11');
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    // Whatever happened above (a FAIL, a PENDING, a pass): the route first, then the endpoint J11 added, which can
+    // only go once nothing routes to it. One registered before J11 stays: its earlier key can't be put back.
+    const lines: string[] = [];
+    const failures: string[] = [];
+    try {
+      const now = await readJ11Config();
+      const current = now.config?.routing?.defaultModel;
+      if (current === originalModel) {
+        lines.push(`routing.defaultModel ${current}: as before`);
+      } else if (originalModel === undefined) {
+        failures.push(`routing.defaultModel is ${current}; it had no value before J11, and the harness can't unset it`);
+      } else {
+        const query = now.etag ? `?ifMatch=${encodeURIComponent(now.etag)}` : '';
+        const r = await consoleApi<{ error?: string }>(page, 'PATCH', `/api/mindstone/admin/config/routing${query}`, { defaultModel: originalModel });
+        const back = (await readJ11Config()).config?.routing?.defaultModel;
+        lines.push(`routing.defaultModel ${current} put back to ${originalModel}: HTTP ${r.status}, now ${back}`);
+        if (r.status >= 300 || back !== originalModel) failures.push(`routing.defaultModel is ${back}, not ${originalModel} (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
+      }
+      if (hadEndpoint) {
+        lines.push('enterprise-azure was registered before J11: left registered');
+      } else if (!failures.length && (await registeredIds()).includes('enterprise-azure')) {
+        const r = await consoleApi<{ error?: string }>(page, 'DELETE', '/api/mindstone/admin/providers/enterprise-azure');
+        const gone = !(await registeredIds()).includes('enterprise-azure');
+        lines.push(`enterprise-azure removed: HTTP ${r.status}, ${gone ? 'gone' : 'still registered'}`);
+        if (!gone) failures.push(`enterprise-azure is still registered (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
+      }
+    } catch (error) {
+      failures.push(`the put-back could not run: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    note(testInfo, `J11 put back in the finally: ${lines.join('; ') || 'nothing to put back'}`);
+    if (failures.length) {
+      // A restore failure, whatever J11's own verdict, as J12's is (restore-failures.tsv).
+      recordRestoreFailure('J11', failures.join('; '));
+      const what = `J11 could not put things back: ${failures.join('; ')}`;
+      if (failure === undefined) throw new Error(what);
+      throw new Error(`${failure instanceof Error ? failure.message : String(failure)} | AND ${what}`);
+    }
   }
-
-  await test.step("a chat is answered through the endpoint: the stub's token on screen, the chat's message in the stub's log", async () => {
-    await navigate(page, '/c/new');
-    await ensureMindStoneModel(page, testInfo);
-    // The stub echoes a [nonce:<value>] marker's value, and its own request number, in its reply.
-    const nonce = `ent-${Date.now().toString(36)}`;
-    const since = Date.now();
-    const reply = await sendAndWaitForReply(page, `Enterprise endpoint check [nonce:${nonce}]: please reply in one short sentence.`);
-    await attachText(testInfo, 'reply.txt', replyLog(reply));
-    await shot(page, testInfo, 'chat-reply');
-    await gatewayExcerpt(testInfo, 40);
-    // Everything that says where the reply came from, gathered before any assertion, so a failure names it:
-    // the stub's log (did the chat reach it?) and the gateway transcript (which provider and model Pi called).
-    const requestN = Number(reply.text.match(/\(request #(\d+)/)?.[1] ?? NaN);
-    const proof = await waitForStubProof(page, stub.log, { sinceMs: since, nonce, requestN: requestN > 0 ? requestN : undefined });
-    const answered = answeredBy(reply.text);
-    const calledBy = `${answered?.provider ?? '?'}/${answered?.model ?? '?'}${answered?.modelFallbackMessage ? ` (fallback: ${answered.modelFallbackMessage})` : ''}`;
-    proofs.chat = { nonce, matched: proof.matched, sinceTheMessage: proof.recent, reasons: proof.reasons, answeredBy: answered ?? { found: false } };
-    await attachText(testInfo, 'stub-proof.json', JSON.stringify(proofs, null, 2));
-    note(
-      testInfo,
-      `chat ${reply.conversationId}: "${reply.text.slice(0, 120)}"; the stub ${proof.matched ? `answered it (call #${proof.matched.n})` : 'got no request for it'}; ` +
-        `the Pi session called ${calledBy}`,
-    );
-    const where = `the saved route is ${model}; the Pi session called ${calledBy}; the stub: ${proof.reasons.join('; ') || 'answered it'}`;
-    expectAnswer(reply, 'the chat through the enterprise endpoint');
-    expect(proof.reasons, `the stub logged the chat: an authenticated, streamed POST <endpoint>/responses?api-version=v1 carrying the chat's own message (${where})`).toEqual([]);
-    expect(reply.text, `the reply is the stub's, with its per-run token (${where})`).toContain(stub.token);
-    expect(
-      reply.text,
-      "the reply is the stub's answer to this exact request: the logged request's number and the chat's own nonce",
-    ).toContain(`request #${proof.matched?.n}, nonce ${nonce}`);
-    await expectOnScreen(page, stub.token, "the stub's token in the reply", { role: 'assistant', messageId: reply.messageId });
-    await expectOnScreen(page, nonce, "the chat's nonce, echoed by the stub, in the reply", { role: 'assistant', messageId: reply.messageId });
-  });
-
-  await test.step('settings: the Model providers page lists it', async () => {
-    await navigate(page, '/mindstone');
-    await page.locator('section[aria-labelledby="ms-onboarding"]').getByRole('link', { name: 'Model providers' }).click();
-    await expect(page).toHaveURL(/\/mindstone\/providers$/);
-    await expect(page.getByTestId('ms-provider-enterprise-azure'), 'the Model providers page lists enterprise-azure').toBeVisible({ timeout: 30_000 });
-    await shot(page, testInfo, 'providers');
-  });
-  await expectNoLeaks('at the end of J11');
 });
 
 test('J16 Users (console #160): no sign-up; the Admin creates a User, who changes the temporary password and chats; disable, enable, reset and delete', async ({
@@ -3518,6 +3576,20 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
   const own = `Uat-own-${stamp}-${Math.random().toString(36).slice(2, 8)}`;
   const DISABLED = 'This account is disabled. Ask your Admin to enable it.';
   const row = () => page.getByTestId(`ms-user-${email}`);
+  // Checked before any account is made (console #166): on a real model, the default route must be the run's own model.
+  // A route an earlier journey left on the enterprise stub or the mock answers at once with canned text, so U3 would
+  // pass on the stub's reply and U4's mid-reply disable would time out with nothing streaming.
+  const route = await test.step("U0: the default route is the run's real model, not the enterprise stub or the mock", async () => {
+    const config = await consoleApi<{ config?: { routing?: { mode?: string; defaultModel?: string } } }>(page, 'GET', '/api/mindstone/admin/config');
+    expect(config.status, 'GET /api/mindstone/admin/config').toBe(200);
+    const routing = config.json.config?.routing ?? {};
+    if (PROVIDER !== 'mock') requireSetupDone();
+    const chosen = readState().chosenModel;
+    note(testInfo, `J16 route: ${routing.mode} ${routing.defaultModel}; the run's model: ${PROVIDER === 'mock' ? 'the mock' : chosen}`);
+    const reasons = j16RouteReasons({ provider: PROVIDER, chosen, route: routing });
+    expect(reasons, `J16 runs on the run's own model, as set up in J2 (${reasons.join('; ')})`).toEqual([]);
+    return { chosen: chosen ?? '', saved: routing.defaultModel };
+  });
   const userContext = await browser.newContext({ baseURL: process.env.UAT_CONSOLE_URL });
   const user = await userContext.newPage();
   const signInAs = async (password: string) => {
@@ -3585,8 +3657,21 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
       ).toBe(200);
       // And the new User chats.
       await ensureMindStoneModel(user, testInfo);
-      const reply = await sendAndWaitForReply(user, `Say hello to a new account (${stamp}).`);
+      // The code first, so the reply's opening words are this reply's own when the gateway transcript is searched.
+      const reply = await sendAndWaitForReply(user, `Start your reply with the code ${stamp}, then say hello to a new account.`);
+      await attachText(testInfo, 'j16-u3-reply.txt', replyLog(reply));
       expectAnswer(reply, 'J16 the new User chats');
+      if (PROVIDER !== 'mock') {
+        // From the run's real model, never a stub: the enterprise stub's reply carries its per-run token, and the
+        // gateway transcript names the provider and model the Pi session called.
+        const stubToken = enterpriseStub()?.token;
+        if (stubToken) expect(reply.text, "the User's reply is not the enterprise stub's").not.toContain(stubToken);
+        const answered = answeredBy(reply.text);
+        await attachText(testInfo, 'j16-u3-answered-by.json', JSON.stringify(answered ?? { found: false }, null, 2));
+        note(testInfo, `J16 U3 answered by ${answered?.provider ?? '?'}/${answered?.model ?? '?'}; the run's model ${route.chosen}`);
+        const reasons = modelMatchReasons({ chosen: route.chosen, saved: route.saved, answered });
+        expect(reasons, `the User's reply came from the run's model ${route.chosen} (${reasons.join('; ')})`).toEqual([]);
+      }
     });
 
     await test.step('U4: disabled mid-reply, the reply stops; the open session ends at sign-in with the reason; signing in says so too', async () => {

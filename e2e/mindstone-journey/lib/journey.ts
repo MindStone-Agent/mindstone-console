@@ -1562,8 +1562,14 @@ const userJourney = require('./user-journey.js') as {
     refused: { path: string; expectation: ProbeExpectation };
   };
   stoppedReplyReasons: (entries: SessionEntry[], reachedEnd: (text: string) => boolean) => string[];
+  j16RouteReasons: (arg: {
+    provider: string;
+    chosen?: string;
+    route?: { mode?: string; defaultModel?: string };
+  }) => string[];
 };
-export const { REFUSED_STATUSES, stackModeDecision, probeReasons, scaffoldExpectations } = userJourney;
+export const { REFUSED_STATUSES, stackModeDecision, probeReasons, scaffoldExpectations, j16RouteReasons } =
+  userJourney;
 
 /**
  * J16 (console #164): whether the gateway's own record shows a conversation's reply was stopped (lib/user-journey.js
