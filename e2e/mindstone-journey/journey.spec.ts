@@ -3296,10 +3296,9 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
       }
       expect(await advancedOn(), 'advanced settings are off for the check').toBe(false);
       // The lock is the gateway's own rule: a change is refused for advanced settings, whatever the mode. The
-      // same mode is sent, so a wrong acceptance changes nothing. A setting edited by hand ("custom") is never
-      // probed: the route can't send it, so any PUT would replace it if the lock were missing, and a hand edit
-      // must never be put at risk. The refusal is proven on every other run, where the mode is off, sandbox
-      // or server.
+      // same mode is sent, so a wrong acceptance changes nothing. A setting edited by hand ("custom") can't be
+      // sent, so it isn't probed here; S1 replaces it anyway, and the finally reports that it can't be put
+      // back. The refusal is proven on every other run, where the mode is off, sandbox or server.
       if (['off', 'sandbox', 'server'].includes(previous)) {
         const refused = await consoleApi<{ code?: string; errors?: { path?: string }[] }>(
           page,

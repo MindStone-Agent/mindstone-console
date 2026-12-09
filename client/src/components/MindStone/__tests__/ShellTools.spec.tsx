@@ -7,13 +7,15 @@
 import { useState } from 'react';
 import { join } from 'path';
 import { readFileSync } from 'fs';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ShellTools, { shellToolsStateOf } from '../ShellTools';
 import english from '~/locales/en/translation.json';
 
+/** Stable, as the real useLocalize is (a useCallback): a new function each render would re-run every load. */
+const mockLocalize = (key: string, values?: Record<string, string>) =>
+  values ? `${key} ${Object.values(values).join(' ')}` : key;
 jest.mock('~/hooks', () => ({
-  useLocalize: () => (key: string, values?: Record<string, string>) =>
-    values ? `${key} ${Object.values(values).join(' ')}` : key,
+  useLocalize: () => mockLocalize,
 }));
 
 type Json = Record<string, unknown>;
@@ -406,6 +408,47 @@ describe('when the lock lifts elsewhere with the prompt open (#178)', () => {
     expect(screen.getByTestId('ms-shell-tools-unlock')).not.toHaveAttribute('hidden');
     expect(screen.getByTestId('ms-shell-tools-unlock')).toHaveAttribute('aria-expanded', 'false');
     expect(document.activeElement).toBe(screen.getByTestId('advanced-card'));
+  });
+});
+
+describe("when the lock lifts elsewhere while the card's own grant is in flight (#178)", () => {
+  it('focus still lands on the current mode, and relocking later leaves focus where it is', async () => {
+    let lift!: (on: boolean) => void;
+    function Host() {
+      const [advanced, setAdvanced] = useState(false);
+      lift = setAdvanced;
+      return (
+        <>
+          <button type="button" data-testid="advanced-card" />
+          <ShellTools advanced={advanced} onUnlocked={async () => setAdvanced(true)} />
+        </>
+      );
+    }
+    let answer!: () => void;
+    mockPost.mockImplementationOnce(
+      () => new Promise<Json>((resolve) => (answer = () => resolve({ ok: true }))),
+    );
+    render(<Host />);
+    await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+    fireEvent.click(screen.getByTestId('ms-shell-tools-unlock'));
+    fireEvent.change(screen.getByLabelText('com_mindstone_confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_turn_on' }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    // Another reload on the page reads advanced settings on before the grant answers.
+    act(() => lift(true));
+    await waitFor(() => expect(screen.queryByTestId('ms-shell-tools-locked')).toBeNull());
+    answer();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('ms-shell-mode-off')),
+    );
+    // Later, turned off from the Advanced card: focus stays there.
+    const advancedCard = screen.getByTestId('advanced-card');
+    advancedCard.focus();
+    act(() => lift(false));
+    await waitFor(() => expect(screen.getByTestId('ms-shell-tools-locked')).toBeInTheDocument());
+    expect(document.activeElement).toBe(advancedCard);
   });
 });
 

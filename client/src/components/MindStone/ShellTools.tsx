@@ -105,6 +105,8 @@ export default function ShellTools({
   const modes = useRef<HTMLFieldSetElement>(null);
   /** Where keyboard focus goes once the in-place unlock closes: back to its button, or to the choices. */
   const focusNext = useRef<'button' | 'choices' | null>(null);
+  /** Bumped when a grant ends, so focus moves even if the lock lifting elsewhere already closed the prompt. */
+  const [grantEnded, setGrantEnded] = useState(0);
 
   // Once the lock engages (advanced settings turned off, or ended), nothing started before it may go on:
   // the On the server warning and the retry prompt close, and the marker shows the saved mode.
@@ -138,7 +140,7 @@ export default function ShellTools({
       focusNext.current = null;
       unlockButton.current?.focus();
     }
-  }, [unlocking, locked]);
+  }, [unlocking, locked, grantEnded]);
 
   const load = useCallback(async () => {
     try {
@@ -269,6 +271,7 @@ export default function ShellTools({
               focusNext.current = 'choices';
               await onUnlocked?.();
               setUnlocking(false);
+              setGrantEnded((n) => n + 1);
             }}
             onCancel={() => {
               focusNext.current = 'button';
