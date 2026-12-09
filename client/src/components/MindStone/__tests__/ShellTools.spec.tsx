@@ -223,7 +223,14 @@ describe('locked while advanced settings are off (#178)', () => {
       // A screen reader hears why on the radio itself.
       expect(radio).toHaveAccessibleDescription('com_mindstone_shell_locked');
     }
-    // The current setting stays readable; only the others are dimmed.
+    // The current setting says so in words (a disabled radio's dot is faint in dark mode), and stays readable.
+    expect(screen.getByTestId('ms-shell-option-off')).toContainElement(
+      screen.getByTestId('ms-shell-current'),
+    );
+    expect(screen.getAllByTestId('ms-shell-current')).toHaveLength(1);
+    // The unlock button is a finger's target at phone width.
+    expect(screen.getByTestId('ms-shell-tools-unlock')).toHaveClass('min-h-11', 'sm:min-h-0');
+    // Only the others are dimmed.
     expect(screen.getByTestId('ms-shell-option-off')).not.toHaveClass('opacity-60');
     expect(screen.getByTestId('ms-shell-option-sandbox')).toHaveClass('opacity-60');
     expect(screen.getByTestId('ms-shell-option-server')).toHaveClass('opacity-60');
@@ -271,6 +278,7 @@ describe('locked while advanced settings are off (#178)', () => {
     await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
     expect(screen.queryByTestId('ms-shell-tools-locked')).toBeNull();
     expect(screen.getByTestId('ms-shell-modes')).toBeEnabled();
+    expect(screen.queryByTestId('ms-shell-current')).toBeNull();
   });
 
   it('centres each radio on the first line of its label', async () => {

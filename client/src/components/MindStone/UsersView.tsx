@@ -117,8 +117,9 @@ export function breakableEmail(email: string): ReactNode[] {
 }
 
 const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
+/** Inputs are at least 44 px tall at phone width too, like the buttons (#178). */
 const input =
-  'w-full rounded border border-border-medium bg-surface-primary px-2 py-1 text-sm text-text-primary';
+  'min-h-11 w-full rounded border border-border-medium bg-surface-primary px-2 py-1 text-sm text-text-primary sm:min-h-0';
 /** Every button is at least 44 px tall at phone width, a finger's target, and its usual size above it (#178). */
 const touch = 'min-h-11 sm:min-h-0';
 const primary = `${touch} rounded border border-transparent bg-surface-submit px-3 py-1 text-sm text-white hover:bg-surface-submit-hover disabled:opacity-50`;

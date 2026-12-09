@@ -3446,6 +3446,7 @@
   "com_mindstone_shell_unreadable": "Couldn't read the shell tools setting.",
   "com_mindstone_shell_locked": "Locked while advanced settings are off.",
   "com_mindstone_shell_unlock": "Turn on advanced settings",
+  "com_mindstone_shell_current": "Current setting",
   "com_mindstone_shell_unlock_hint": "Advanced settings stay on for one hour, for every Admin. Type \"{{0}}\" to turn them on.",
   "com_mindstone_web_title": "Web search and pages",
   "com_mindstone_web_hint": "The agent can read a public web page you give it, and search the web once a search provider is set. Only your own chats (an admin's) get these tools, and they can never reach this stack's own services or your internal network.",

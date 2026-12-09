@@ -602,6 +602,9 @@ describe('MindStone > Users first-run polish (#178)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add a user' }));
     for (const name of ['Create', 'Cancel'])
       expect(screen.getByRole('button', { name })).toHaveClass('min-h-11');
+    // The form's fields too.
+    for (const label of ['Name', 'Email', 'Username', 'Role'])
+      expect(screen.getByLabelText(label, { exact: true })).toHaveClass('min-h-11', 'sm:min-h-0');
   });
 
   it('Edit has the same width in every row: one grid cell, whatever the number of actions', async () => {
