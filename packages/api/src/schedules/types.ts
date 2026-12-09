@@ -61,6 +61,8 @@ export interface ScheduleUserContext {
   id: string;
   tenantId?: string;
   role?: string;
+  /** MindStone Console #160: an Admin disabled the account; its schedules wait until enabled. */
+  disabled?: boolean;
 }
 
 /**
@@ -316,6 +318,7 @@ export interface FireResult {
     | 'agent_deleted'
     | 'user_missing'
     | 'user_deleting'
+    | 'user_disabled'
     | 'permission_revoked'
     | 'project_deleted'
     | 'project_required'

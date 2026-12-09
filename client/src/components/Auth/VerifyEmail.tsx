@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { Button, Spinner } from '@librechat/client';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { Button, Spinner, ThemeSelector } from '@librechat/client';
+import { CompactAppearancePicker } from '~/components/MindStone/appearance/ThemeModeSelectors';
 import { useVerifyEmailMutation, useResendVerificationEmail } from '~/data-provider';
 import { useLocalize } from '~/hooks';
 
@@ -113,11 +114,14 @@ function RequestPasswordReset() {
   );
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-surface-primary pt-6 sm:pt-0">
-      <div className="absolute bottom-0 left-0 m-4">
-        <ThemeSelector />
+    <div className="flex min-h-screen flex-col bg-surface-primary pt-6 sm:pt-0">
+      <div className="flex flex-grow flex-col items-center justify-center">
+        {verificationStatus ? <VerificationSuccess /> : <VerificationInProgress />}
       </div>
-      {verificationStatus ? <VerificationSuccess /> : <VerificationInProgress />}
+      {/* In the page's flow (console #154), so it can't cover the message on a small screen. */}
+      <div className="m-4">
+        <CompactAppearancePicker />
+      </div>
     </div>
   );
 }

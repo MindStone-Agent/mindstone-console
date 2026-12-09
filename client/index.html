@@ -63,6 +63,23 @@
           : '#ffffff';
       }
 
+      /* The named theme (console #154), set before the app mounts so a reload doesn't flash Aviator
+       * before MindStone Classic. Only a stored choice is known here; the app applies the default. */
+      let msTheme = null;
+      try {
+        msTheme = localStorage.getItem('ms-theme');
+      } catch (e) {
+        msTheme = null;
+      }
+      if (msTheme === 'aviator' || msTheme === 'classic' || msTheme === 'high-contrast' || msTheme === 'brand') {
+        document.documentElement.setAttribute('data-ms-theme', msTheme);
+      }
+      if (msTheme === 'classic' && backgroundColor === '#0d0d0d') {
+        backgroundColor = '#030303';
+      } else if (msTheme === 'classic' && backgroundColor === '#ffffff') {
+        backgroundColor = '#fffdf8';
+      }
+
       loadingContainerStyle.innerHTML = `
         #loading-container {
           display: flex;

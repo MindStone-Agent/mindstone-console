@@ -87,6 +87,33 @@ const run = (): ActiveRun => ({
   conversationId: 'c1',
 });
 
+describe('the schedule owner (MindStone Console #160)', () => {
+  it('tells the fire path whether an Admin disabled the owner', async () => {
+    const findUserById = jest.fn();
+    const service = createSchedulesService({
+      methods: {} as unknown as SchedulesServiceDeps['methods'],
+      getAppConfig: jest.fn(async () => ({})),
+      findUserById,
+      findBalance: jest.fn(async () => null),
+      upsertBalance: jest.fn(async () => null),
+      initializeNullBalance: jest.fn(async () => null),
+      preflightMCP: jest.fn().mockResolvedValue([]),
+      resolveAgentFireAccess: jest.fn(async () => 'ok' as const),
+      getChatProject: jest.fn(async () => ({ _id: 'proj-1' })),
+      isUserDeleting: jest.fn(async () => false),
+      enqueueAgentTrigger: jest.fn(async () => undefined),
+      getTriggerDelivery: jest.fn(async () => null),
+    } as unknown as SchedulesServiceDeps);
+    findUserById.mockResolvedValueOnce({ _id: 'u1', role: 'USER', disabledAt: new Date() });
+    findUserById.mockResolvedValueOnce({ _id: 'u2', role: 'USER', disabledAt: null });
+
+    const disabled = await service.engineDeps.getUserContext('u1');
+    const enabled = await service.engineDeps.getUserContext('u2');
+
+    expect([disabled?.disabled, enabled?.disabled]).toEqual([true, false]);
+  });
+});
+
 describe('shutdown wiring', () => {
   it('carries the coordinator signal on the BASE deps so Run Now is gated too', async () => {
     const service = makeService(jest.fn(async (_userId: string) => []));
@@ -1387,6 +1414,31 @@ describe('quiesceUserSchedules drain wait', () => {
     // An approval that will never be consumed must not keep the account undeletable.
     expect(recordRunOutcome).toHaveBeenCalledWith(
       expect.objectContaining({ scheduleId: 's1', status: 'interrupted' }),
+    );
+  });
+
+  it.each([
+    [undefined, 'Account deleted while awaiting approval'],
+    ['deletion' as const, 'Account deleted while awaiting approval'],
+    ['disabled' as const, 'Account disabled while awaiting approval'],
+  ])('settles a paused row with the reason for its cause (%s)', async (cause, reason) => {
+    jest.useFakeTimers();
+    mockJobStore = {
+      getJob: jest.fn(async () => ({
+        status: 'requires_action',
+        scheduleId: 's1',
+        scheduledFor: '2026-01-01T00:00:00.000Z',
+        createdAt: 1,
+      })),
+    };
+    const service = makeService(
+      jest.fn<Promise<ActiveRun[]>, [string]>().mockResolvedValue([pausedRun()]),
+    );
+    const pending = service.quiesceUserSchedules('user-1', 'attempt-1', cause);
+    await jest.advanceTimersByTimeAsync(10_000);
+    await pending;
+    expect(recordRunOutcome).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduleId: 's1', status: 'interrupted', error: reason }),
     );
   });
 

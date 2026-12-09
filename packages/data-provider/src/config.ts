@@ -2266,6 +2266,8 @@ export type TStartupConfig = {
   logoUrlDark?: string;
   /** Runtime favicon: an https URL or a same-origin path (BRAND_FAVICON_URL). */
   faviconUrl?: string;
+  /** MindStone Console #154: the install's default named theme (MINDSTONE_DEFAULT_THEME); Aviator when unset. */
+  mindstoneDefaultTheme?: 'aviator' | 'classic';
   socialLogins?: string[];
   langfuseFanoutEnabled?: boolean;
   langfuseConnectionAccess?: boolean;
@@ -3704,6 +3706,14 @@ export enum ErrorTypes {
    * Authentication request was not sent from this application's origin
    */
   AUTH_CROSS_ORIGIN = 'auth_cross_origin',
+  /**
+   * MindStone Console #160: the account was disabled by an Admin
+   */
+  ACCOUNT_DISABLED = 'account_disabled',
+  /**
+   * MindStone Console #160: the account has a temporary password that must be changed first
+   */
+  PASSWORD_CHANGE_REQUIRED = 'password_change_required',
   /**
    * Model refused to respond (content policy violation)
    */

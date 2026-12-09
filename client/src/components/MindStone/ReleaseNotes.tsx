@@ -1,0 +1,90 @@
+/**
+ * A release's notes as formatted text (console #173). The notes come from GitHub through the
+ * gateway, so they are untrusted:
+ * - raw HTML is dropped (`skipHtml`), never rendered;
+ * - images are dropped, so nothing is loaded from outside;
+ * - a link is a link only when it is `https://`, and opens in a new tab with
+ *   `rel="noopener noreferrer"`; any other link (`javascript:`, `http:`, relative) is plain text.
+ * Headings render as small section labels, so "### Changed" doesn't look like a page title.
+ * Line breaks inside a paragraph are kept, as GitHub shows them, so plain-text notes read as written. In a
+ * list item that isn't a paragraph (a tight list), a line break folds into a space, as Markdown does.
+ */
+import remarkGfm from 'remark-gfm';
+import ReactMarkdown from 'react-markdown';
+import type { Components } from 'react-markdown';
+
+const HTTPS = /^https:\/\//i;
+
+function Heading({ children }: { children?: React.ReactNode }) {
+  return <h4 className="mt-3 text-xs font-semibold text-text-primary first:mt-0">{children}</h4>;
+}
+
+const components: Components = {
+  h1: ({ node: _n, children }) => <Heading>{children}</Heading>,
+  h2: ({ node: _n, children }) => <Heading>{children}</Heading>,
+  h3: ({ node: _n, children }) => <Heading>{children}</Heading>,
+  h4: ({ node: _n, children }) => <Heading>{children}</Heading>,
+  h5: ({ node: _n, children }) => <Heading>{children}</Heading>,
+  h6: ({ node: _n, children }) => <Heading>{children}</Heading>,
+  p: ({ node: _n, children }) => <p className="mt-2 whitespace-pre-line first:mt-0">{children}</p>,
+  ul: ({ node: _n, children }) => <ul className="mt-1 list-disc space-y-1 pl-5">{children}</ul>,
+  ol: ({ node: _n, children }) => <ol className="mt-1 list-decimal space-y-1 pl-5">{children}</ol>,
+  // No pre-line on list items: react-markdown puts a newline between an item's block children, and
+  // pre-line would show each one as a blank line in a nested or loose list.
+  li: ({ node: _n, children }) => <li>{children}</li>,
+  code: ({ node: _n, children }) => (
+    <code className="rounded bg-surface-tertiary px-1 font-mono text-[0.95em]">{children}</code>
+  ),
+  pre: ({ node: _n, children }) => (
+    <pre className="mt-2 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-tertiary p-2 [&_code]:bg-transparent [&_code]:p-0">
+      {children}
+    </pre>
+  ),
+  table: ({ node: _n, children }) => (
+    <div className="mt-2 overflow-x-auto">
+      <table className="border-collapse text-left">{children}</table>
+    </div>
+  ),
+  // The style carries a column's alignment (GFM's :-: and --:), so it is passed on.
+  th: ({ node: _n, style, children }) => (
+    <th style={style} className="border border-border-light px-2 py-1 font-semibold">
+      {children}
+    </th>
+  ),
+  td: ({ node: _n, style, children }) => (
+    <td style={style} className="border border-border-light px-2 py-1">
+      {children}
+    </td>
+  ),
+  a: ({ node: _n, href, children }) =>
+    typeof href === 'string' && HTTPS.test(href) ? (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-link underline hover:text-link-hover"
+      >
+        {children}
+      </a>
+    ) : (
+      <span>{children}</span>
+    ),
+};
+
+export default function ReleaseNotes({ notes }: { notes: string }) {
+  return (
+    <div
+      className="mt-2 max-h-80 overflow-auto break-words rounded bg-surface-secondary p-3 text-sm text-text-secondary"
+      data-testid="ms-release-notes"
+    >
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        skipHtml={true}
+        disallowedElements={['img']}
+        components={components}
+      >
+        {notes}
+      </ReactMarkdown>
+    </div>
+  );
+}

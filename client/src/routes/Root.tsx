@@ -30,6 +30,7 @@ import {
   useMindStoneNamesRefresh,
 } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { useUserTermsQuery, useGetStartupConfig, useGetEndpointsQuery } from '~/data-provider';
+import ChangePasswordScreen from '~/components/MindStone/ChangePasswordScreen';
 import KeyboardShortcutsDialog from '~/components/Nav/KeyboardShortcutsDialog';
 import KeyboardDeleteDialog from '~/components/Nav/KeyboardDeleteDialog';
 import { MobileDrawerScrim } from '~/components/UnifiedSidebar/mobile';
@@ -94,9 +95,11 @@ export default function Root() {
     },
     [setSidebarExpanded],
   );
-  const { isAuthenticated, logout } = useAuthContext();
+  const { isAuthenticated, logout, user } = useAuthContext();
+  /** MindStone Console #160: with a temporary password the server refuses all of these, so don't ask. */
+  const appReady = isAuthenticated && user?.mustChangePassword !== true;
   /** Releases feature-catalog queries after first paint on browser idle. */
-  useCatalogWarmup(isAuthenticated);
+  useCatalogWarmup(appReady);
 
   useDrawerSwipe({
     paneRef,
@@ -108,22 +111,22 @@ export default function Root() {
     onOpenChange: handleDrawerOpenChange,
   });
 
-  useHealthCheck(isAuthenticated);
+  useHealthCheck(appReady);
 
-  const assistantsMap = useAssistantsMap({ isAuthenticated });
-  const agentsMap = useAgentsMap({ isAuthenticated });
-  const fileMap = useFileMap({ isAuthenticated });
+  const assistantsMap = useAssistantsMap({ isAuthenticated: appReady });
+  const agentsMap = useAgentsMap({ isAuthenticated: appReady });
+  const fileMap = useFileMap({ isAuthenticated: appReady });
 
   /** Agent names on replies, the header and the list stay fresh on every page (MindStone-Agent #417). */
-  const { data: endpointsConfig } = useGetEndpointsQuery({ enabled: isAuthenticated });
-  useMindStoneNamesRefresh(isAuthenticated && endpointsConfig?.[MINDSTONE_ENDPOINT] != null);
+  const { data: endpointsConfig } = useGetEndpointsQuery({ enabled: appReady });
+  useMindStoneNamesRefresh(appReady && endpointsConfig?.[MINDSTONE_ENDPOINT] != null);
 
   const { data: config } = useGetStartupConfig();
   const { data: termsData } = useUserTermsQuery({
-    enabled: isAuthenticated && config?.interface?.termsOfService?.modalAcceptance === true,
+    enabled: appReady && config?.interface?.termsOfService?.modalAcceptance === true,
   });
 
-  useSearchEnabled(isAuthenticated);
+  useSearchEnabled(appReady);
 
   useEffect(() => {
     if (termsData) {
@@ -142,6 +145,11 @@ export default function Root() {
 
   if (!isAuthenticated) {
     return null;
+  }
+
+  /** MindStone Console #160: a temporary password must be changed before anything else. */
+  if (user?.mustChangePassword === true) {
+    return <ChangePasswordScreen />;
   }
 
   return (

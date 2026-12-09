@@ -12,6 +12,7 @@ const { sendOpenIDAuthResponse } = require('~/server/services/OpenIDRefreshRecov
 const getLogStores = require('~/cache/getLogStores');
 const { checkBan } = require('~/server/middleware');
 const { generateToken } = require('~/models');
+const { isDisabled, ACCOUNT_DISABLED_CODE } = require('~/server/services/MindStone/accountState');
 
 const domains = {
   client: process.env.DOMAIN_CLIENT,
@@ -35,6 +36,12 @@ function createOAuthHandler(redirectUri = domains.client) {
       await checkBan(req, res);
       if (req.banned) {
         return;
+      }
+
+      /** MindStone Console #160: a disabled account gets no tokens from any sign-in provider. */
+      if (isDisabled(req.user)) {
+        logger.warn(`[OAuth] Refused sign-in for a disabled account: ${req.user?.email}`);
+        return res.redirect(`${domains.client}/login?error=${ACCOUNT_DISABLED_CODE}`);
       }
 
       /** Check if this is an admin panel redirect (cross-origin or same-origin subpath) */

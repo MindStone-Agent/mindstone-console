@@ -370,6 +370,32 @@ describe('admin auth Google refresh route', () => {
     );
   });
 
+  it('canAccessAdmin refuses a disabled account before asking for capabilities (MindStone Console #160)', async () => {
+    const { hasCapability } = require('~/server/middleware/roles/capabilities');
+    let capturedDeps;
+    applyGoogleAdminRefresh.mockImplementationOnce(async (deps) => {
+      capturedDeps = deps;
+      return {
+        token: 'jwt',
+        refreshToken: 'r',
+        user: { id: 'u', _id: 'u', email: 'e@e.com', name: '', username: '', role: 'ADMIN' },
+        expiresAt: 0,
+      };
+    });
+
+    await request(app)
+      .post('/api/admin/oauth/refresh')
+      .send({ refresh_token: 'google-refresh', provider: 'google' });
+
+    hasCapability.mockClear();
+    const off = { id: 'user-1', role: 'ADMIN', disabledAt: new Date() };
+    expect(await capturedDeps.canAccessAdmin(off)).toBe(false);
+    expect(hasCapability).not.toHaveBeenCalled();
+    expect(
+      await capturedDeps.canAccessAdmin({ id: 'user-1', role: 'ADMIN', disabledAt: null }),
+    ).toBe(true);
+  });
+
   it('does not require OPENID_REUSE_TOKENS for the google provider', async () => {
     isEnabled.mockReturnValue(false);
 

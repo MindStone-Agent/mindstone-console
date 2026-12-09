@@ -98,4 +98,24 @@ describe('remote Agent API key authentication', () => {
     await authentication;
     expect(next).toHaveBeenCalledWith();
   });
+
+  it.each([
+    [{ disabledAt: new Date() }, 'account_disabled'],
+    [{ mustChangePassword: true }, 'password_change_required'],
+  ])('refuses a valid key for %p (MindStone Console #160)', async (state, code) => {
+    const userId = new Types.ObjectId();
+    const middleware = createRequireApiKeyAuth({
+      validateAgentApiKey: jest.fn().mockResolvedValue({ userId, keyId: new Types.ObjectId() }),
+      findUser: jest.fn().mockResolvedValue({ _id: userId, ...state }),
+      isPrincipalActive: jest.fn().mockResolvedValue(true),
+    });
+    const { res, status, json } = createResponse();
+    const next = jest.fn() as NextFunction;
+
+    await middleware(createRequest(), res, next);
+
+    expect(status).toHaveBeenCalledWith(403);
+    expect(json.mock.calls[0][0].error.code).toBe(code);
+    expect(next).not.toHaveBeenCalled();
+  });
 });

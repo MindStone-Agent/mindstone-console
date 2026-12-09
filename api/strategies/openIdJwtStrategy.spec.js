@@ -965,3 +965,50 @@ describe('openIdJwtStrategy – OPENID_EMAIL_CLAIM', () => {
     );
   });
 });
+
+describe('openIdJwtStrategy – disabled account (MindStone Console #160)', () => {
+  const payload = {
+    sub: 'oidc-123',
+    email: 'test@example.com',
+    iss: 'https://issuer.example.com',
+    exp: 9999999999,
+  };
+  const req = () => ({ headers: { authorization: 'Bearer raw-bearer-token' }, session: {} });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    updateUser.mockResolvedValue({});
+    openIdJwtLogin(mockOpenIdConfig);
+  });
+
+  it('refuses a disabled account on every request, with the disabled code', async () => {
+    findOpenIDUser.mockResolvedValue({
+      user: {
+        _id: { toString: () => 'user-off' },
+        role: SystemRoles.USER,
+        provider: 'openid',
+        disabledAt: new Date(),
+      },
+      error: null,
+      migration: false,
+    });
+    const { user, info } = await invokeVerify(req(), payload);
+    expect(user).toBe(false);
+    expect(info).toMatchObject({ code: 'account_disabled' });
+  });
+
+  it('lets an enabled account through', async () => {
+    findOpenIDUser.mockResolvedValue({
+      user: {
+        _id: { toString: () => 'user-on' },
+        role: SystemRoles.USER,
+        provider: 'openid',
+        disabledAt: null,
+      },
+      error: null,
+      migration: false,
+    });
+    const { user } = await invokeVerify(req(), payload);
+    expect(user.id).toBe('user-on');
+  });
+});

@@ -116,4 +116,14 @@ describe('settings registry', () => {
       expect(entry?.show?.({ ...settingsContext, hasStatefulCodeSessions: false })).toBe(false);
     });
   });
+
+  it('offers Change password to local accounts only, and Account details to everyone (console #169)', () => {
+    const password = registry.find((e) => e.id === 'password');
+    const details = registry.find((e) => e.id === 'accountDetails');
+    expect(password?.tab).toBe(SettingsTabValues.ACCOUNT);
+    expect(password?.show?.(settingsContext)).toBe(true);
+    expect(password?.show?.({ ...settingsContext, isLocalProvider: false })).toBe(false);
+    expect(details?.tab).toBe(SettingsTabValues.ACCOUNT);
+    expect(details?.show).toBeUndefined();
+  });
 });

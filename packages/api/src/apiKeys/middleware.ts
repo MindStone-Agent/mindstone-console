@@ -3,6 +3,7 @@ import { ResourceType, PermissionBits, hasPermissions } from 'librechat-data-pro
 import type { Request, Response, NextFunction, RequestHandler } from 'express';
 import type { IUser } from '@librechat/data-schemas';
 import type { Types } from 'mongoose';
+import { accountRefusal } from '~/mindstone/accountState';
 import { getRemoteAgentPermissions } from './service';
 
 export interface ApiKeyAuthDependencies {
@@ -105,6 +106,14 @@ export function createRequireApiKeyAuth(deps: ApiKeyAuthDependencies) {
             type: 'invalid_request_error',
             code: 'account_deletion_in_progress',
           },
+        });
+      }
+      /** MindStone Console #160: a disabled account's keys stop working, and a temporary password
+       *  must be changed in the Console first. */
+      const refusal = accountRefusal(user);
+      if (refusal) {
+        return res.status(403).json({
+          error: { message: refusal.message, type: 'invalid_request_error', code: refusal.code },
         });
       }
       req.user = user as IUser & { id: string };
