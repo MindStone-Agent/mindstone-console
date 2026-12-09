@@ -136,7 +136,7 @@ check(
     modeNow: 'sandbox',
   });
   check(
-    kinds(plan) === 'report' && /edited by hand/.test(plan[0].what),
+    kinds(plan) === 'report' && /edited by hand/.test(plan[0]?.what ?? ''),
     'custom, changed: reported, never PUT',
   );
 }
@@ -158,7 +158,7 @@ check(
       advancedBefore: true,
       advancedNow: true,
       modeNow: undefined,
-    })[0].what,
+    })[0]?.what ?? '',
   ),
   'custom, unreadable now: reported as unreadable',
 );

@@ -373,6 +373,42 @@ describe('keyboard focus through the in-place unlock (#178)', () => {
   });
 });
 
+describe('when the lock lifts elsewhere with the prompt open (#178)', () => {
+  it('the prompt closes for good: turned off again later, it stays closed and focus stays put', async () => {
+    const { rerender } = render(
+      <>
+        <button type="button" data-testid="advanced-card" />
+        <ShellTools advanced={false} />
+      </>,
+    );
+    await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+    fireEvent.click(screen.getByTestId('ms-shell-tools-unlock'));
+    expect(screen.getByTestId('ms-shell-tools-unlock-form')).toBeInTheDocument();
+    // Turned on from the Advanced card instead of the prompt.
+    const advancedCard = screen.getByTestId('advanced-card');
+    advancedCard.focus();
+    rerender(
+      <>
+        <button type="button" data-testid="advanced-card" />
+        <ShellTools advanced={true} />
+      </>,
+    );
+    await waitFor(() => expect(screen.queryByTestId('ms-shell-tools-unlock-form')).toBeNull());
+    // Then turned off again from it.
+    rerender(
+      <>
+        <button type="button" data-testid="advanced-card" />
+        <ShellTools advanced={false} />
+      </>,
+    );
+    await waitFor(() => expect(screen.getByTestId('ms-shell-tools-locked')).toBeInTheDocument());
+    expect(screen.queryByTestId('ms-shell-tools-unlock-form')).toBeNull();
+    expect(screen.getByTestId('ms-shell-tools-unlock')).not.toHaveAttribute('hidden');
+    expect(screen.getByTestId('ms-shell-tools-unlock')).toHaveAttribute('aria-expanded', 'false');
+    expect(document.activeElement).toBe(screen.getByTestId('advanced-card'));
+  });
+});
+
 describe('when the lock engages mid-change (#178)', () => {
   it('closes the On the server warning and marks the saved mode, not the one in flight', async () => {
     const { rerender } = render(<ShellTools advanced={true} />);

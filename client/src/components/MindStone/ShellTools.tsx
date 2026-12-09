@@ -108,8 +108,13 @@ export default function ShellTools({
 
   // Once the lock engages (advanced settings turned off, or ended), nothing started before it may go on:
   // the On the server warning and the retry prompt close, and the marker shows the saved mode.
+  // Once the lock lifts (here or on the Advanced card), the in-place prompt has nothing left to do, so it
+  // closes and can't come back, or take focus, if advanced settings are turned off again later.
   useEffect(() => {
-    if (!locked) return;
+    if (!locked) {
+      setUnlocking(false);
+      return;
+    }
     setConfirmServer(false);
     setPending(null);
     setAskAdvanced(null);

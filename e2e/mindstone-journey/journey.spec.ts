@@ -3296,15 +3296,16 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
       }
       expect(await advancedOn(), 'advanced settings are off for the check').toBe(false);
       // The lock is the gateway's own rule: a change is refused for advanced settings, whatever the mode. The
-      // same mode is sent, so a wrong acceptance changes nothing; for a setting edited by hand ("custom"), which
-      // the route can't send, it's "off", and a wrong acceptance is caught by the finally's restore plan.
-      {
-        const probe = ['off', 'sandbox', 'server'].includes(previous) ? previous : 'off';
+      // same mode is sent, so a wrong acceptance changes nothing. A setting edited by hand ("custom") is never
+      // probed: the route can't send it, so any PUT would replace it if the lock were missing, and a hand edit
+      // must never be put at risk. The refusal is proven on every other run, where the mode is off, sandbox
+      // or server.
+      if (['off', 'sandbox', 'server'].includes(previous)) {
         const refused = await consoleApi<{ code?: string; errors?: { path?: string }[] }>(
           page,
           'PUT',
           '/api/mindstone/admin/tools/shell',
-          { mode: probe },
+          { mode: previous },
         );
         evidence.refusedWhileOff = { status: refused.status, code: refused.json?.code };
         expect(refused.status, 'PUT tools/shell is refused while advanced settings are off').toBe(
@@ -3314,6 +3315,10 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
           refused.json?.errors?.some((e) => e.path === 'tools.shell'),
           'the refusal names tools.shell',
         ).toBe(true);
+      } else {
+        evidence.refusedWhileOff = {
+          skipped: `the previous setting was ${previous} (edited by hand): any PUT would replace it`,
+        };
       }
       await navigate(page, '/mindstone');
       await card.scrollIntoViewIfNeeded();
