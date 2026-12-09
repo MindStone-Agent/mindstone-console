@@ -26,7 +26,7 @@ const {
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
 const { usernameSchema, passwordSchema, MIN_PASSWORD_LENGTH } = require('~/strategies/validators');
-const { deleteUserAccount } = require('~/server/controllers/UserController');
+const { deleteUserAccount, stopAccountWork } = require('~/server/controllers/UserController');
 const { getAppConfig } = require('~/server/services/Config');
 const users = require('~/server/services/MindStone/users');
 const db = require('~/models');
@@ -347,6 +347,17 @@ router.post('/:id/disable', requireManage, (req, res) =>
       });
       const updated = await db.updateUser(target._id.toString(), { disabledAt: new Date() });
       await users.revokeSessions(target._id);
+      // #164: then stop what it has running, the way deletion does. Marked disabled first, so
+      // nothing new can start while this runs.
+      try {
+        await stopAccountWork({ userId: target._id.toString(), tenantId: target.tenantId });
+      } catch (error) {
+        logger.error('[mindstone-users] disable could not confirm running work stopped', error);
+        return res.status(500).json({
+          error:
+            "The account is disabled and signed out, but its running work couldn't all be confirmed stopped, so some may still finish. The server log has the details.",
+        });
+      }
       return res.json({ user: users.toListItem(updated) });
     } catch (error) {
       logger.error('[mindstone-users] disable failed', error?.message);

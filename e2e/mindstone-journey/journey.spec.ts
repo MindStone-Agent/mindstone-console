@@ -63,6 +63,7 @@ import {
   controlForConversation,
   memoryStoreFilesWith,
   messageText,
+  conversationId,
   navigate,
   note,
   probeGatewayAdmin,
@@ -3477,6 +3478,10 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
     });
 
     let temporary = '';
+    // #164: long enough to still be streaming when the Admin disables (the harness stub streams
+    // it slowly; a real model takes a while too).
+    const LONG_REPLY = 'Count from 1 to 1000, one number per line, then write DONE.';
+    let longConvo = '';
     await test.step('U2: the Admin adds a User on the Users page and gets a temporary password, shown once', async () => {
       await navigate(page, '/mindstone/users');
       await expect(page.getByRole('heading', { level: 1, name: 'Users', exact: true })).toBeVisible(
@@ -3516,11 +3521,28 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
       expectAnswer(reply, 'J16 the new User chats');
     });
 
-    await test.step('U4: disabled, the open session ends at sign-in with the reason; signing in says so too', async () => {
+    await test.step('U4: disabled mid-reply, the reply stops; the open session ends at sign-in with the reason; signing in says so too', async () => {
+      // #164: a reply is streaming when the Admin disables the account. It must stop, and nothing
+      // more is written to it (checked after U5 enables the account again).
+      await navigate(user, '/c/new');
+      const input = user.getByRole('textbox', { name: 'Message input' });
+      await expect(input).toBeVisible({ timeout: 30_000 });
+      await input.fill(LONG_REPLY);
+      await input.press('Enter');
+      await user.waitForURL((url) => conversationId(url.toString()) !== undefined, {
+        timeout: 60_000,
+      });
+      longConvo = conversationId(user.url())!;
+      const stop = user.getByRole('button', { name: 'Stop generating' });
+      await expect(stop, 'the long reply is streaming').toBeVisible({ timeout: 60_000 });
       await navigate(page, '/mindstone/users');
       await row().getByRole('button', { name: 'Disable' }).click();
       await row().getByRole('button', { name: 'Disable account' }).click();
       await expect(page.getByRole('status')).toContainText(`Disabled ${email}`);
+      // Disable answers once the reply has stopped, so the open page has stopped streaming too.
+      await expect(stop, 'the reply stopped when the account was disabled').toHaveCount(0, {
+        timeout: 30_000,
+      });
       await navigate(user, '/c/new');
       await user.waitForURL(/\/login/, { timeout: 60_000 });
       await expect(user.getByText(DISABLED).first()).toBeVisible({ timeout: 30_000 });
@@ -3534,6 +3556,38 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
       await expect(page.getByRole('status')).toContainText(`Enabled ${email}`);
       await signInAs(own);
       await user.waitForURL(/\/c\//, { timeout: 60_000 });
+      // #164: the reply that was streaming at Disable stopped there; nothing more was written.
+      const longReply = async () => {
+        const { status, json } = await consoleApi<StoredMessage[]>(
+          user,
+          'GET',
+          `/api/messages/${encodeURIComponent(longConvo)}`,
+        );
+        expect(status, 'the conversation is readable again').toBe(200);
+        const reply = json.find((m) => !m.isCreatedByUser);
+        return reply ? messageText(reply) : '';
+      };
+      // The generation itself is gone, not only the page's stream: unstopped, it would run on for
+      // a while yet.
+      const active = await consoleApi<{ activeJobIds?: string[] }>(
+        user,
+        'GET',
+        '/api/agents/chat/active',
+      );
+      expect(active.status).toBe(200);
+      expect(active.json.activeJobIds ?? [], 'the reply is no longer generating').not.toContain(
+        longConvo,
+      );
+      const first = await longReply();
+      await user.waitForTimeout(5_000);
+      const later = await longReply();
+      expect(later, 'nothing more is written to the stopped reply').toBe(first);
+      expect(first, 'the stopped reply never reached its end').not.toContain('DONE');
+      expect(first, 'the stopped reply never reached its last number').not.toMatch(/\b1000\b/);
+      note(
+        testInfo,
+        `J16: the reply was stopped at Disable; saved reply: ${first ? `${first.split('\n').filter(Boolean).length} lines` : 'none'}`,
+      );
       await row().getByRole('button', { name: 'Reset password' }).click();
       await row().getByRole('button', { name: 'Reset password' }).click();
       await expect(page.getByTestId('ms-users-temp-password')).toBeVisible({ timeout: 30_000 });

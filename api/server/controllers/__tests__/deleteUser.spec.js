@@ -172,7 +172,7 @@ jest.mock('~/cache', () => ({
   getLogStores: jest.fn(),
 }));
 
-const { deleteUserController } = require('~/server/controllers/UserController');
+const { deleteUserController, stopAccountWork } = require('~/server/controllers/UserController');
 const { deleteOwnedAgentCheckpoints } = require('@librechat/api');
 
 function createRes() {
@@ -457,5 +457,48 @@ describe('deleteUserController - 2FA enforcement', () => {
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.send).toHaveBeenCalledWith({ message: 'User deleted' });
     expect(mockDeleteMessages).toHaveBeenCalled();
+  });
+});
+
+describe('stopAccountWork (MindStone Console #164: disabling stops running work)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("stops trigger deliveries, delegations, then only this account's generations, and waits for them", async () => {
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine', 'theirs']);
+    mockGetAgentJob.mockImplementation(async (streamId) =>
+      streamId === 'mine'
+        ? { metadata: { userId: 'user1', tenantId: 'tenant-1' }, createdAt: 123 }
+        : { metadata: { userId: 'someone-else', tenantId: 'tenant-1' }, createdAt: 456 },
+    );
+    mockAbortJob.mockResolvedValueOnce({ success: true });
+
+    await stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' });
+
+    expect(mockDrainAgentTriggerDeliveriesForUser).toHaveBeenCalledWith('user1');
+    expect(mockCancelAndDrainSubagentThreads).toHaveBeenCalledWith('user1', 'tenant-1');
+    expect(mockAbortJob.mock.calls).toEqual([
+      ['mine', { expectedCreatedAt: 123, awaitProviderDrain: true }],
+    ]);
+    expect(mockDrainAgentTriggerDeliveriesForUser.mock.invocationCallOrder[0]).toBeLessThan(
+      mockAbortJob.mock.invocationCallOrder[0],
+    );
+    expect(mockCancelAndDrainSubagentThreads.mock.invocationCallOrder[0]).toBeLessThan(
+      mockAbortJob.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('throws when a generation cannot be confirmed stopped', async () => {
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine']);
+    mockGetAgentJob.mockResolvedValue({
+      metadata: { userId: 'user1', tenantId: 'tenant-1' },
+      createdAt: 123,
+    });
+    mockAbortJob.mockResolvedValueOnce({ success: false });
+
+    await expect(stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' })).rejects.toThrow(
+      'Agent generations could not be confirmed stopped',
+    );
   });
 });

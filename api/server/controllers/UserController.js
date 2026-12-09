@@ -396,6 +396,59 @@ const updateUserPluginsController = async (req, res) => {
 };
 
 /**
+ * Stops the account's running generations (replies, agent runs, scheduled runs) and waits until
+ * each has stopped and what it had written is saved, so nothing more is written after. Throws
+ * when one can't be confirmed stopped.
+ */
+const stopUserGenerations = async (userId, tenantId) => {
+  const activeAgentRuns = await GenerationJobManager.getAccountCleanupJobIdsForUser(
+    userId,
+    tenantId,
+  );
+  const activeAgentJobs = await Promise.all(
+    activeAgentRuns.map(async (streamId) => ({
+      streamId,
+      job: await GenerationJobManager.getCleanupJob(streamId),
+    })),
+  );
+  const ownedAgentJobs = activeAgentJobs.filter(
+    ({ job }) =>
+      job?.metadata?.userId === userId &&
+      (!job.metadata.tenantId || job.metadata.tenantId === tenantId),
+  );
+  const stopResults = await Promise.all(
+    ownedAgentJobs.map(({ streamId, job }) =>
+      GenerationJobManager.abortJob(streamId, {
+        expectedCreatedAt: job.createdAt,
+        awaitProviderDrain: true,
+      }),
+    ),
+  );
+  if (stopResults.some((result) => !isStopConfirmed(result))) {
+    throw new Error('Agent generations could not be confirmed stopped');
+  }
+  await Promise.all(
+    ownedAgentJobs.map(({ streamId, job }) =>
+      waitForGenerationPersistence(streamId, job.createdAt, (id) =>
+        GenerationJobManager.getCleanupJob(id),
+      ),
+    ),
+  );
+};
+
+/**
+ * MindStone Console #164: stops everything an account has running, with the same steps account
+ * deletion uses: its trigger deliveries, its detached subagent tasks (delegations), then its
+ * generations. Disabling calls it after the account is marked disabled, so nothing new starts
+ * meanwhile (new requests, triggers and scheduled chats are refused for a disabled account).
+ */
+const stopAccountWork = async ({ userId, tenantId }) => {
+  await drainAgentTriggerDeliveriesForUser(userId);
+  await subagentThreadTaskStore.cancelAndDrainForOwner(userId, tenantId);
+  await stopUserGenerations(userId, tenantId);
+};
+
+/**
  * Deletes an account and everything it owns: conversations, messages, sessions, files, agents,
  * memories, prompts, skills, MCP servers, groups, ACL entries, schedules and code environments.
  * Shared by a person deleting their own account and by an Admin deleting a user (MindStone
@@ -436,39 +489,7 @@ const deleteUserAccount = async (req) => {
     if (!(await quiesceUserSchedules(user.id, scheduleSuspensionToken))) {
       throw new Error('Scheduled executions could not be confirmed stopped');
     }
-    const activeAgentRuns = await GenerationJobManager.getAccountCleanupJobIdsForUser(
-      user.id,
-      tenantId,
-    );
-    const activeAgentJobs = await Promise.all(
-      activeAgentRuns.map(async (streamId) => ({
-        streamId,
-        job: await GenerationJobManager.getCleanupJob(streamId),
-      })),
-    );
-    const ownedAgentJobs = activeAgentJobs.filter(
-      ({ job }) =>
-        job?.metadata?.userId === user.id &&
-        (!job.metadata.tenantId || job.metadata.tenantId === tenantId),
-    );
-    const stopResults = await Promise.all(
-      ownedAgentJobs.map(({ streamId, job }) =>
-        GenerationJobManager.abortJob(streamId, {
-          expectedCreatedAt: job.createdAt,
-          awaitProviderDrain: true,
-        }),
-      ),
-    );
-    if (stopResults.some((result) => !isStopConfirmed(result))) {
-      throw new Error('Agent generations could not be confirmed stopped');
-    }
-    await Promise.all(
-      ownedAgentJobs.map(({ streamId, job }) =>
-        waitForGenerationPersistence(streamId, job.createdAt, (id) =>
-          GenerationJobManager.getCleanupJob(id),
-        ),
-      ),
-    );
+    await stopUserGenerations(user.id, tenantId);
 
     const appConfig =
       req.config ??
@@ -656,6 +677,7 @@ module.exports = {
   acceptTermsController,
   deleteUserController,
   deleteUserAccount,
+  stopAccountWork,
   verifyEmailController,
   updateUserPluginsController,
   resendVerificationController,
