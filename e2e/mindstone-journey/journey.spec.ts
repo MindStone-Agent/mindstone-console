@@ -93,7 +93,6 @@ import {
   answeredInConversation,
   stoppedReplyEvidence,
   shellTurnEvidence,
-  gatewayDelete,
   j12Decision,
   parityReasons,
   pickAlternateModel,
@@ -3349,11 +3348,10 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
     if (r.status !== 200) throw new Error(`GET /api/mindstone/admin/models answered HTTP ${r.status}`);
     return (r.json?.registered ?? []).map((p) => p.providerId);
   };
-  // The Console's proxy lists no secrets and removes none, so these two go to the gateway directly.
-  const asHarness = { userId: 'uat-harness', role: 'admin' as const };
+  // Through the Console's proxy, as the Secrets page lists and removes them.
   const stubSecrets = async () => {
-    const r = await gatewayJson<{ secrets?: { name?: string }[] }>('/admin/secrets', asHarness);
-    if (r.status !== 200) throw new Error(`GET /admin/secrets (gateway) answered HTTP ${r.status}`);
+    const r = await consoleApi<{ secrets?: { name?: string }[] }>(page, 'GET', '/api/mindstone/admin/secrets');
+    if (r.status !== 200) throw new Error(`GET /api/mindstone/admin/secrets answered HTTP ${r.status}`);
     return (r.json?.secrets ?? []).map((x) => String(x.name ?? '')).filter((name) => name.startsWith('enterprise-azure.'));
   };
   const advancedOn = async () => {
@@ -3590,14 +3588,15 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
         if (!gone) failures.push(`enterprise-azure is still registered (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
       }
       // The key Save endpoint stored: only names J11 added (one stored before J11 keeps its name, with the stub's key in
-      // it, which can't be put back). Removing a secret needs advanced settings, so this comes before turning them off.
-      const added = (await stubSecrets()).filter((name) => !secretsBefore.includes(name));
+      // it, which can't be put back), and only once the endpoint is gone, so nothing is left registered without its key.
+      // Removing a secret needs advanced settings, so this comes before turning them off.
+      const added = failures.length ? [] : (await stubSecrets()).filter((name) => !secretsBefore.includes(name));
       for (const name of added) {
-        const r = await gatewayDelete<{ error?: string }>(`/admin/secrets/${encodeURIComponent(name)}`, asHarness);
+        const r = await consoleApi<{ error?: string }>(page, 'DELETE', `/api/mindstone/admin/secrets/${encodeURIComponent(name)}`);
         lines.push(`secret ${name} removed: HTTP ${r.status}`);
         if (r.status !== 200) failures.push(`the secret ${name} is still stored (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
       }
-      const left = (await stubSecrets()).filter((name) => !secretsBefore.includes(name));
+      const left = added.length ? (await stubSecrets()).filter((name) => !secretsBefore.includes(name)) : [];
       if (left.length && !failures.some((f) => f.startsWith('the secret'))) failures.push(`secrets still stored: ${left.join(', ')}`);
       if (!advancedBefore && (await advancedOn())) {
         const r = await consoleApi<{ error?: string }>(page, 'POST', '/api/mindstone/admin/permissions/advanced', { enabled: false });

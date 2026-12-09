@@ -1277,8 +1277,10 @@ export type ShellTurnVerdict = {
 
 /**
  * J15: what the gateway recorded for the turn that asked the agent to run a command (lib/shell-evidence.js), from
- * the conversation's Pi session file. The session file can land a moment after the reply, so it waits up to
- * `waitMs` for the turn to appear; after that it is "unclassified", with what was missing.
+ * the conversation's Pi session file. The session file can land a moment after the reply, so it waits up to `waitMs`
+ * (5 s for a reply that has the value) for the turn to appear; after that it is "unclassified", with what was missing. It never
+ * throws: evidence that can't be read (a copy out of the stack that fails) is "unclassified" too, so it can't decide
+ * J15's verdict, which is the reply's alone.
  */
 export async function shellTurnEvidence(
   conversationId: string,
@@ -1288,12 +1290,19 @@ export async function shellTurnEvidence(
   waitMs = 20_000,
 ): Promise<ShellTurnVerdict & { conversationId: string; sessionFile?: string }> {
   const started = Date.now();
+  // A reply with the value has passed already: its record is still read, but waited for 5 s at most.
+  const limit = Boolean(want) && reply.includes(want) ? Math.min(waitMs, 5_000) : waitMs;
   for (;;) {
-    const session = piSessionForConversation(conversationId);
+    let session: { sessionFile?: string; records: unknown[]; why?: string };
+    try {
+      session = piSessionForConversation(conversationId);
+    } catch (error) {
+      session = { records: [], why: `the gateway's record couldn't be read: ${error instanceof Error ? error.message : String(error)}` };
+    }
     const verdict = session.why
       ? { kind: 'unclassified' as const, why: session.why, calls: [], otherTools: [] }
       : shellTurnVerdict({ records: session.records, marker, want, reply });
-    if (verdict.kind !== 'unclassified' || Date.now() - started >= waitMs) {
+    if (verdict.kind !== 'unclassified' || Date.now() - started >= limit) {
       return { ...verdict, conversationId, sessionFile: session.sessionFile ? path.basename(session.sessionFile) : undefined };
     }
     await new Promise((resolve) => setTimeout(resolve, 1_000));
@@ -1720,33 +1729,6 @@ export async function newUserAccount(browser: Browser, testInfo: TestInfo, label
 export async function consoleProbe(page: Page, method: string, route: string, body?: unknown): Promise<ProbeResult> {
   const { status, json } = await consoleApi(page, method, route, body);
   return { method, path: route, status, json };
-}
-
-/**
- * DELETE a gateway admin route from node as a given caller, the way gatewayPostJson posts: J11 removes the stub
- * endpoint's stored key (DELETE /admin/secrets/<name>, MindStone-Agent #88), a route the Console's proxy doesn't
- * open. Times out like probeGatewayAdmin.
- */
-export async function gatewayDelete<T = unknown>(
-  route: string,
-  caller: { userId: string; role: 'admin' | 'user' },
-): Promise<{ status: number; json: T }> {
-  const base = process.env.UAT_GATEWAY_URL;
-  if (!base) throw new Error('UAT_GATEWAY_URL is not set (run through run-journey.sh)');
-  const headers = Object.fromEntries([
-    headerFromFile('UAT_GATEWAY_AUTH_HEADER_FILE'),
-    headerFromFile('UAT_GATEWAY_ADMIN_HEADER_FILE'),
-    ['x-mindstone-user-id', caller.userId],
-    ['x-mindstone-user-role', caller.role],
-  ]);
-  const response = await stall.nodeFetch(`${base}${route}`, { method: 'DELETE', headers, timeoutMs: API_TIMEOUT_MS }).catch(stallRecorded);
-  let json: unknown;
-  try {
-    json = JSON.parse(response.text);
-  } catch {
-    json = response.text;
-  }
-  return { status: response.status, json: json as T };
 }
 
 /**
