@@ -3597,11 +3597,42 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
   });
   const userContext = await browser.newContext({ baseURL: process.env.UAT_CONSOLE_URL });
   const user = await userContext.newPage();
-  const signInAs = async (password: string) => {
+  // The User page's /api/auth traffic, kept for the evidence (166h-g3: a refused sign-in left no line in the Console's
+  // log, and the failure screenshot showed only the Admin's page). A body with a token is recorded as "(token)".
+  const authLog: string[] = [];
+  const authStarted = Date.now();
+  const authPath = (url: string) => new URL(url).pathname;
+  user.on('request', (r) => {
+    if (authPath(r.url()).startsWith('/api/auth/')) authLog.push(`${Date.now() - authStarted} ms -> ${r.method()} ${authPath(r.url())}`);
+  });
+  user.on('response', async (r) => {
+    if (!authPath(r.url()).startsWith('/api/auth/')) return;
+    const body = (await r.text().catch(() => '')).replace(/\s+/g, ' ').trim();
+    authLog.push(`${Date.now() - authStarted} ms <- ${r.status()} ${authPath(r.url())} ${body.includes('"token"') ? '(token)' : body.slice(0, 200)}`);
+  });
+  /** J16's sign-in, as a person does it; returns what POST /api/auth/login answered. */
+  const signInAs = async (password: string): Promise<{ status: number; body: string }> => {
     await navigate(user, '/login');
     await user.getByLabel('Email').fill(email);
     await fillSecret(user.getByLabel('Password'), password);
+    const answered = user.waitForResponse((r) => r.request().method() === 'POST' && authPath(r.url()) === '/api/auth/login', {
+      timeout: 30_000,
+    });
     await user.getByTestId('login-button').click();
+    const response = await answered;
+    const body = (await response.text().catch(() => '')).replace(/\s+/g, ' ').trim();
+    return { status: response.status(), body: body.includes('"token"') ? '(token)' : body.slice(0, 300) };
+  };
+  /**
+   * Fails unless the sign-in (or the password change, which shares the limiter) got `want`; a 429 is named as the
+   * Console's login limiter, not the account state.
+   */
+  const expectLogin = (got: { status: number; body: string }, want: number, what: string) => {
+    const limiter =
+      got.status === 429
+        ? ": the Console's login limiter refused it (LOGIN_MAX, 7 sign-ins and password changes per 5 minutes per IP by default), so the run signed in too often from one IP"
+        : '';
+    expect(got.status, `${what}: answered ${got.status} ${got.body}${limiter}`).toBe(want);
   };
   try {
     await test.step('U1: there is no sign-up: /register goes to sign-in, no Sign up link, and the register API refuses', async () => {
@@ -3646,14 +3677,22 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
     });
 
     await test.step('U3: the User signs in with it, must choose a password, then chats', async () => {
-      await signInAs(temporary);
+      expectLogin(await signInAs(temporary), 200, 'U3: the temporary password signs in');
       await expect(user.getByTestId('ms-change-password')).toBeVisible({ timeout: 60_000 });
       const blocked = await consoleProbe(user, 'GET', '/api/convos');
       expect(blocked.status, 'everything but the change is refused meanwhile').toBe(403);
       await fillSecret(user.getByLabel('Temporary password'), temporary);
       await fillSecret(user.getByLabel('New password', { exact: true }), own);
       await fillSecret(user.getByLabel('New password again'), own);
+      // Behind the same login limiter as sign-in (mindstonePassword.js): its answer is checked the same way.
+      const saved = user.waitForResponse((r) => r.request().method() === 'POST' && authPath(r.url()) === '/api/user/password', {
+        timeout: 30_000,
+      });
       await user.getByRole('button', { name: 'Save password' }).click();
+      const savedResponse = await saved;
+      const savedBody = (await savedResponse.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 300);
+      authLog.push(`${Date.now() - authStarted} ms <- ${savedResponse.status()} /api/user/password ${savedBody}`);
+      expectLogin({ status: savedResponse.status(), body: savedBody }, 200, 'U3: choosing a password (POST /api/user/password)');
       await user.waitForURL(/\/c\/new/, { timeout: 60_000 });
       await expect(user.getByTestId('ms-change-password')).toHaveCount(0);
       expect(
@@ -3720,7 +3759,11 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
       await navigate(user, '/c/new');
       await user.waitForURL(/\/login/, { timeout: 60_000 });
       await expect(user.getByText(DISABLED).first()).toBeVisible({ timeout: 30_000 });
-      await signInAs(own);
+      // The refusal must be the account's: the disabled message is already on screen from the redirect above, so the
+      // page alone can't tell it from any other refusal (a 429 passed this step in 166h-g3's repro).
+      const refused = await signInAs(own);
+      expectLogin(refused, 403, 'U4: signing in to the disabled account is refused as disabled');
+      expect(refused.body, 'U4: the refusal is the disabled account (code account_disabled)').toContain('account_disabled');
       await expect(user.getByText(DISABLED).first()).toBeVisible({ timeout: 30_000 });
       await shot(user, testInfo, 'u4-disabled-sign-in');
     });
@@ -3728,7 +3771,7 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
     await test.step('U5: enabled, the User signs in; after a reset the open page asks for a new password', async () => {
       await row().getByRole('button', { name: 'Enable' }).click();
       await expect(page.getByRole('status')).toContainText(`Enabled ${email}`);
-      await signInAs(own);
+      expectLogin(await signInAs(own), 200, 'U5: the enabled account signs in');
       await user.waitForURL(/\/c\//, { timeout: 60_000 });
       if (midReply) {
         // #164: the reply that was streaming at Disable stopped there; nothing more was written.
@@ -3816,7 +3859,12 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
         `J16: ${email} created with a temporary password, changed it, disabled (session ended, sign-in refused), enabled, reset (open page switched), deleted; register API 403`,
       );
     });
+  } catch (error) {
+    // The User's page as it was, next to the Admin's that afterEach takes.
+    await shot(user, testInfo, 'user-at-failure').catch(() => undefined);
+    throw error;
   } finally {
+    await attachText(testInfo, 'user-auth-log.txt', authLog.join('\n') || '(no /api/auth requests)').catch(() => undefined);
     await userContext.close();
   }
 });
