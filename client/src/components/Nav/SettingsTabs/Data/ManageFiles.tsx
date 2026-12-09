@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Label, Button } from '@librechat/client';
+import ChatAttachmentsScope from '~/components/MindStone/ChatAttachmentsScope';
 import { MyFilesModal } from '~/components/Chat/Input/Files/MyFilesModal';
 import { useLocalize } from '~/hooks';
 
@@ -9,13 +10,16 @@ export const ManageFiles = () => {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   return (
-    <div className="flex items-center justify-between">
-      <Label id="manage-files-label">{localize('com_sidepanel_manage_files')}</Label>
+    <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-col gap-1">
+        <Label>{localize('com_mindstone_chat_attachments')}</Label>
+        <ChatAttachmentsScope className="text-xs" />
+      </div>
       <Button
         ref={triggerRef}
         variant="outline"
         onClick={() => setOpen(true)}
-        aria-labelledby="manage-files-label"
+        aria-label={localize('com_mindstone_chat_attachments_manage')}
       >
         {localize('com_ui_manage')}
       </Button>

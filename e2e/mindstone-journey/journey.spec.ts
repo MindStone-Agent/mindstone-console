@@ -140,7 +140,7 @@ const ISSUES = {
 const TYPED_PHRASE = 'Enable advanced settings ';
 
 /** The links in /mindstone's status section today (the setup link reads "Run guided setup again" once set up). */
-const TODAY_STATUS_LINKS = ['Run guided setup again', 'Diagnostics', 'Approvals', 'Skills', 'Documents'];
+const TODAY_STATUS_LINKS = ['Run guided setup again', 'Diagnostics', 'Approvals', 'Skills', 'Knowledge base'];
 
 /**
  * Left out of the comparison: links inside the #102 checklist items (a step's
@@ -1273,6 +1273,7 @@ test('J9 memory recall across chats: a fact told in one chat is recalled in a fr
 const J13_PAGES: { id: string; heading: string }[] = [
   { id: 'personas', heading: 'Personas' },
   { id: 'skills', heading: 'Skills' },
+  { id: 'documents', heading: 'Knowledge base' },
   { id: 'memory', heading: 'Memory' },
   { id: 'approvals', heading: 'Approvals' },
   { id: 'providers', heading: 'Model providers' },
@@ -1285,8 +1286,14 @@ const J13_BARE_MODEL_ID = /\bmindstone\/[\w.-]+/i;
 const J13_MEMORY_SUMMARY = /^(Working\. \d+ memory sources are indexed and searchable\.|Nothing is stored yet\.|The memory store reports a problem\.|The gateway hasn't reported the memory store's status yet\.)/;
 /** Setup's placeholder IDENTITY.md title, which the menu shows as "MindStone" until the agent has a name (MindStone-Agent #185). */
 const J13_PLACEHOLDER_TITLE = /Identity Pending/i;
+/** What the knowledge base page and every chat attachments list must say about their scope (console #153). */
+const J13_KB_POINTS = ['What goes here:', 'How the agent uses it:', 'Not chat attachments:', 'Personas:'];
+const J13_KB_NOT_ATTACHMENTS = "a file you attach in a chat is sent with that message. It isn't added to the knowledge base.";
+const J13_ATTACHMENTS_SCOPE = 'Files you attached to chat messages. Each one is sent with the message it was attached to.';
+const J13_ATTACHMENTS_REUSE = 'Click a file to attach it to this chat too.';
+const J13_ATTACHMENTS_KB_ADMIN = 'To give the agent a reference document to draw on in your chats, add it to the knowledge base. A persona that lists shared knowledge bases uses this one only if it lists it.';
 
-test('J13 MindStone navigation: every page one click from the chat page, the Memory page, agent names in the model menu, Personas at 400px, Theme and Mode', async ({}, testInfo) => {
+test('J13 MindStone navigation: every page one click from the chat page, the Memory page, agent names in the model menu, Personas at 400px, knowledge base vs chat attachments, Theme and Mode', async ({}, testInfo) => {
   await ensureSignedIn(page, { stayIfSignedIn: true });
 
   await test.step('N1: from the chat page, each MindStone page opens from the sidebar (the rail tab, then its link)', async () => {
@@ -1386,6 +1393,63 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
     } finally {
       await page.setViewportSize(size ?? { width: 1366, height: 900 });
     }
+  });
+
+  await test.step('N5: the knowledge base and chat attachments each say their scope, and link to each other (console #153)', async () => {
+    // The knowledge base page: its help says what goes there, how it's used, how chat attachments differ, and personas.
+    // Open a sidebar panel as a person would. A pressed tab isn't an open panel: N4 closed the sidebar at 400px, and
+    // at this width it stays closed (the rail's toggle reads "open"), with the tab still pressed. Clicking the tab of
+    // a closed panel opens it.
+    // Read the sidebar only once it has rendered: right after a navigation neither toggle exists yet, and reading
+    // "no open button" then as "the sidebar is open" skipped the click (Gauge's 155g-g2 run). So it retries until the
+    // panel is open, clicking the tab only while the sidebar shows closed or another panel is chosen.
+    const openPanel = async (testId: string) => {
+      const panelTab = page.getByTestId(testId);
+      const openButton = page.getByTestId('open-sidebar-button');
+      const closeButton = page.getByTestId('close-sidebar-button');
+      await expect(async () => {
+        if (
+          (await openButton.isVisible()) ||
+          (await panelTab.getAttribute('aria-pressed')) !== 'true'
+        ) {
+          await panelTab.click();
+        }
+        await expect(closeButton).toBeVisible({ timeout: 2_000 });
+      }, 'the sidebar panel is open').toPass({ timeout: 30_000 });
+    };
+    await navigate(page, '/c/new');
+    await openPanel('nav-panel-mindstone');
+    await page.getByTestId('mindstone-section').getByTestId('mindstone-nav-documents').click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Knowledge base', exact: true })).toBeVisible({ timeout: 30_000 });
+    const help = page.getByRole('region', { name: 'About the knowledge base' });
+    await expect(help, 'the help block at the top of the page').toBeVisible();
+    for (const point of J13_KB_POINTS) await expect(help, `the help says "${point}"`).toContainText(point);
+    await expect(help).toContainText(J13_KB_NOT_ATTACHMENTS);
+    await shot(page, testInfo, 'n5-knowledge-base');
+    // Its link opens the Chat attachments dialog, which says their scope.
+    await help.getByRole('button', { name: 'See your chat attachments' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: 'Chat attachments' }), 'the dialog is Chat attachments').toBeVisible({ timeout: 30_000 });
+    await expect(dialog.getByTestId('ms-chat-attachments-scope')).toContainText(J13_ATTACHMENTS_SCOPE);
+    await expect(dialog.getByRole('link', { name: 'Open the knowledge base' }), 'no link back to the page it was opened from').toHaveCount(0);
+    await shot(page, testInfo, 'n5-attachments-dialog');
+    await page.keyboard.press('Escape');
+    await expect(dialog, 'the dialog closes').toBeHidden();
+
+    // The side panel's list, from the chat page: its scope, that a click attaches a file here, and (for an Admin) the way back.
+    await navigate(page, '/c/new');
+    const files = page.getByTestId('nav-panel-files');
+    await expect(files, 'the Chat attachments tab on the sidebar rail').toBeVisible({ timeout: 30_000 });
+    await expect(files, "the tab's name").toHaveAccessibleName(/Chat attachments/);
+    await openPanel('nav-panel-files');
+    const scope = page.getByTestId('ms-chat-attachments-scope');
+    await expect(scope).toContainText(J13_ATTACHMENTS_SCOPE);
+    await expect(scope).toContainText(J13_ATTACHMENTS_REUSE);
+    await expect(scope).toContainText(J13_ATTACHMENTS_KB_ADMIN);
+    await shot(page, testInfo, 'n5-attachments-panel');
+    await scope.getByRole('link', { name: 'Open the knowledge base' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Knowledge base', exact: true })).toBeVisible({ timeout: 30_000 });
+    note(testInfo, `N5: knowledge base help (${J13_KB_POINTS.length} points), the Chat attachments dialog and side panel scope, and the link back, all shown`);
   });
 
   await test.step('N6: Theme and Mode (console #154): switched in Settings, applied, kept after a reload and on the server', async () => {

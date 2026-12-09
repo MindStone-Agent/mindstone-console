@@ -79,6 +79,23 @@ const type = (testId: string, value: string) =>
   fireEvent.change(screen.getByTestId(testId), { target: { value } });
 
 describe('persona editor (MindStone-Agent #125)', () => {
+  it("lists the Knowledge base page's shared knowledge base by the Console's name, with its id (console #153)", async () => {
+    serve({
+      globalKbs: [
+        { id: 'documents', name: 'Documents', indexed: true, entryCount: 2, sourceCount: 1 },
+        { id: 'g1', name: 'Plant handbook', indexed: true, entryCount: 3, sourceCount: 1 },
+      ],
+    });
+    await renderEditor();
+    const shared = (await screen.findByTestId('ms-pe-global-kb-documents')).closest('label');
+    expect(shared).toHaveTextContent('com_mindstone_docs_shared_name');
+    expect(shared).toHaveTextContent('documents');
+    expect(shared).not.toHaveTextContent('Documents');
+    const other = screen.getByTestId('ms-pe-global-kb-g1').closest('label');
+    expect(other).toHaveTextContent('Plant handbook');
+    expect(other).not.toHaveTextContent('com_mindstone_docs_shared_name');
+  });
+
   afterEach(() => {
     mockGet.mockReset();
     mockPost.mockReset();
