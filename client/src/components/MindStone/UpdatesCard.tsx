@@ -169,7 +169,11 @@ const DEFAULT_REPO = 'MindStone-Agent/MindStone-Agent';
 export function noUpdaterKey(
   installer: UpdatesView['installer'],
   mode: NonNullable<UpdatesView['updater']>['mode'],
-): string {
+):
+  | 'com_mindstone_updates_no_updater_windows'
+  | 'com_mindstone_updates_updater_off'
+  | 'com_mindstone_updates_updater_not_running'
+  | 'com_mindstone_updates_no_updater' {
   if (installer === 'ps1') return 'com_mindstone_updates_no_updater_windows';
   if (mode === 'off') return 'com_mindstone_updates_updater_off';
   if (mode === 'on') return 'com_mindstone_updates_updater_not_running';
