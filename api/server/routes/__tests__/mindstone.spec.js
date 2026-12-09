@@ -249,8 +249,9 @@ describe('MindStone admin proxy', () => {
   });
 
   afterAll(async () => {
-    await new Promise((resolve) => proxyServer.close(resolve));
+    // The agent first: if the server never listened, close() throws, and the non-keep-alive agent must not leak.
     http.globalAgent = savedAgent;
+    await new Promise((resolve) => proxyServer.close(resolve));
     for (const [key, value] of Object.entries(savedEnv)) {
       if (value === undefined) {
         delete process.env[key];
@@ -1252,6 +1253,9 @@ describe('MindStone admin proxy', () => {
         .set('x-test-caller', 'manage')
         .send(body);
 
+    // A drift tripwire, not a cross-repo guarantee: it fails when this list and the committed copy of the gateway's
+    // differ, so a change here fails until the copy is updated; a change on the gateway side is caught only by the
+    // gateway's own copy of this list. Keep the two repos in step by hand.
     it('uses the same host-only key list as the gateway (a committed copy of its list)', () => {
       const { HOST_ONLY_KEYS } = require('../hostOnlyKeys');
       const gatewayCopy = require('./fixtures/gateway-host-only-keys.json');
@@ -1311,6 +1315,29 @@ describe('MindStone admin proxy', () => {
         .set('content-type', 'application/json')
         .send(raw);
       expect(response.status).toBe(422);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    // The contract the Settings page's section editor relies on (configPatch.ts, #415 review round 3): it sends only
+    // what the admin changed, so a host-set value it shows is omitted and passes; echoed back, it is refused.
+    it('passes a section editor save that leaves the host-set values out, and refuses one that echoes them', async () => {
+      const omitted = await patchChannels({
+        synapse: { allowedSenders: ['alice', 'bob'] },
+        telegram: { allowedSenders: ['111', '222'] },
+        email: { enabled: true },
+      });
+      expect(omitted.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      fetchMock.mockClear();
+      const echoed = await patchChannels({
+        synapse: {
+          baseUrl: 'http://synapse.internal:8080',
+          tokenFile: 'secrets/synapse.token',
+          allowedSenders: ['alice', 'bob'],
+        },
+      });
+      expect(echoed.status).toBe(422);
+      expect(echoed.body.error).toContain('channels.synapse.baseUrl');
       expect(fetchMock).not.toHaveBeenCalled();
     });
 

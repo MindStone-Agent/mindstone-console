@@ -3257,7 +3257,8 @@ test('J0 user-journey scaffolding: a second account signs in; one API probe as t
  * - S1 Settings: the Admin fills the Microsoft Teams card (app ID, tenant ID, client secret, owner, the stub's service
  *   URL under Advanced) and saves. (API probe) GET admin/config reads it back, the secret masked: appId, tenantId,
  *   tokenFile secrets/teams-app.secret, on, the owner allowed, the secret's value nowhere. The stub's token and OpenID
- *   metadata URLs are not on the card (they exist only for a stub): set through the same admin proxy, a deviation.
+ *   metadata URLs are not on the card (they exist only for a stub): written into the gateway's config file on the host,
+ *   a recorded deviation (the admin API and the proxy refuse them; J26 checks the proxy's 422).
  * - S2 Test: the card's Test passes (a real client-credentials request, to the stub's token endpoint). (API probe) the
  *   test route as a non-admin role is refused, and as the Admin it answers ok (the positive control).
  * - S3 restart: the gateway is restarted through the admin proxy (as the card asks) and the connector runs.
@@ -3265,7 +3266,8 @@ test('J0 user-journey scaffolding: a second account signs in; one API probe as t
  *   reaches the stub), from someone not allowed (acknowledged, no reply, denied), and one with no token (refused 401).
  * - S5 status: (API probe) GET admin/status counts at least 2 inbound, 1 denied, 1 rejected, and the Teams card on
  *   Settings shows the gateway's numbers.
- * Afterwards Teams is turned off again (free, through the same route). Native install only; in the gate only with
+ * Afterwards the host's Teams section and stored secret are put back exactly from a snapshot taken before anything
+ * changed (removed when they weren't there). Native install only; in the gate only with
  * UAT_EXPECT_TEAMS_SETUP=1; never in the DEMO SUBSET.
  */
 test('J26 Microsoft Teams set up in the Console: saved on Settings, tested, a message answered, one refused, the counts shown', async ({}, testInfo) => {
@@ -3285,17 +3287,25 @@ test('J26 Microsoft Teams set up in the Console: saved on Settings, tested, a me
   // one the card won't save), set on the host after the card's save, and the snapshot restored at the end.
   const secret = readSecretFile('UAT_TEAMS_SECRET_FILE'); // before anything changes
   const hostSnapshot = teamsHostSnapshot();
+  // An early restore that throws is recorded, as the finally's is, and the original error is kept.
+  const restoreEarly = () => {
+    try {
+      restoreTeamsHost(hostSnapshot);
+    } catch (restoreError) {
+      recordRestoreFailure('J26', `the Teams section or its secret could not be put back (${restoreError instanceof Error ? restoreError.message.split('\n')[0] : String(restoreError)})`);
+    }
+  };
   try {
     setTeamsHostSettings({ tokenUrl: null, openIdMetadataUrl: null, allowedServiceUrls: null });
     await ensureSignedIn(page, { stayIfSignedIn: true });
     await navigate(page, '/mindstone');
   } catch (error) {
-    restoreTeamsHost(hostSnapshot);
+    restoreEarly();
     throw error;
   }
   const card = page.getByTestId('ms-teams');
   if (!(await appears(card, 15_000))) {
-    restoreTeamsHost(hostSnapshot);
+    restoreEarly();
     const why = 'no Microsoft Teams card on Settings';
     if (expectTeams) throw new Error(`${why}, and UAT_EXPECT_TEAMS_SETUP=1 requires it`);
     test.fixme(true, `PENDING ${ISSUES.teamsSetup}: ${why}. Not gated (set UAT_EXPECT_TEAMS_SETUP=1 to require it).`);

@@ -17,6 +17,7 @@ import AgentDescriptions from './AgentDescriptions';
 import RestartGateway from './RestartGateway';
 import UpdatesCard from './UpdatesCard';
 import { linkableStep } from './steps';
+import { changedOnly } from './configPatch';
 import ShellTools from './ShellTools';
 import YourSetup from './YourSetup';
 import AboutYou from './AboutYou';
@@ -152,11 +153,12 @@ export default function MindStoneSettingsView() {
   const save = async () => {
     if (draftError) return;
     try {
-      // The gateway refuses the save (412) if the config changed since this page read it.
+      // The gateway refuses the save (412) if the config changed since this page read it. Only what the admin
+      // changed is sent (configPatch.ts), so the host's own settings shown in the section aren't sent back.
       const query = etag ? `?ifMatch=${encodeURIComponent(etag)}` : '';
       const result = (await request.patch(
         `${BASE}/config/${section}${query}`,
-        JSON.parse(draft),
+        changedOnly(config?.[section], JSON.parse(draft)),
       )) as {
         changed: string[];
         restartRequired: boolean;
