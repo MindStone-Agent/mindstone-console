@@ -85,7 +85,7 @@ function safeAssetUrl(value) {
 
 /**
  * @param {Record<string, string | undefined>} [env]
- * @returns {{ brandTheme?: Record<string, string>, logoUrl?: string, logoUrlDark?: string, faviconUrl?: string }}
+ * @returns {{ brandTheme?: Record<string, string>, logoUrl?: string, logoUrlDark?: string, faviconUrl?: string, mindstoneDefaultTheme?: 'aviator' | 'classic' }}
  */
 function getBrandConfig(env = process.env) {
   const brandTheme = {};
@@ -124,6 +124,19 @@ function getBrandConfig(env = process.env) {
       result[field] = url;
     } else {
       warnOnce(`${key} must be an https URL or a path on this server starting with "/"; ignored`);
+    }
+  }
+  // The install's default named theme (console #154): Aviator unless set. A brand, where set, is the
+  // default anyway; this decides for installs without one.
+  const defaultTheme = env.MINDSTONE_DEFAULT_THEME;
+  if (defaultTheme !== undefined && defaultTheme !== '') {
+    const normalized = defaultTheme.trim().toLowerCase();
+    if (normalized === 'aviator' || normalized === 'classic') {
+      result.mindstoneDefaultTheme = normalized;
+    } else {
+      warnOnce(
+        'MINDSTONE_DEFAULT_THEME must be "aviator" or "classic"; ignored, so the default is Aviator',
+      );
     }
   }
   return result;

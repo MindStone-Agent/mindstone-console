@@ -80,7 +80,12 @@ const {
   settleAgentEventActorSuspension,
   isAgentTriggerPrincipalActive,
   isSubagentOwnerAdmissible,
+  isAccountDisabled,
 } = require('~/models');
+const {
+  ACCOUNT_DISABLED_CODE,
+  ACCOUNT_DISABLED_MESSAGE,
+} = require('~/server/services/MindStone/accountState');
 const {
   acquireEventChildGenerationLease,
 } = require('~/server/services/Endpoints/agents/eventChildLease');
@@ -1789,6 +1794,14 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
       throw Object.assign(new Error('Account deletion is in progress'), {
         code: 'ACCOUNT_DELETION_IN_PROGRESS',
         status: 409,
+      });
+    }
+    /** MindStone Console #164: the same fence for an account an Admin disables. A disable that
+     * lands first refuses this run; one that lands after this read finds the job in its stop. */
+    if (await isAccountDisabled(userId)) {
+      throw Object.assign(new Error(ACCOUNT_DISABLED_MESSAGE), {
+        code: ACCOUNT_DISABLED_CODE,
+        status: 403,
       });
     }
     if (req._agentEventBindingParentConversationId != null) {

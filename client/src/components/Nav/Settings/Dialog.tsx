@@ -6,8 +6,10 @@ import { SettingsTabValues } from 'librechat-data-provider';
 import { Dialog, DialogPanel, DialogTitle, Transition, TransitionChild } from '@headlessui/react';
 import type { TDialogProps } from '~/common';
 import type { SettingsTab } from './types';
+import { CloseSettingsContext } from '~/components/MindStone/closeSettings';
 import { useSettingsContext } from './context';
 import { useLocalize } from '~/hooks';
+import ScrollCue from './ScrollCue';
 import Sidebar from './Sidebar';
 import Content from './Content';
 import { TABS } from './types';
@@ -31,6 +33,13 @@ export default function SettingsDialog({ open, onOpenChange }: TDialogProps) {
     ? activeTab
     : SettingsTabValues.GENERAL;
   const activeMeta = TABS.find((t) => t.id === effectiveTab);
+
+  /** A link inside a tab that leads to a page closes Settings through this (console #153). */
+  const content = (
+    <CloseSettingsContext.Provider value={() => onOpenChange(false)}>
+      <Content activeTab={effectiveTab} query={query} ctx={ctx} />
+    </CloseSettingsContext.Provider>
+  );
 
   const selectTab = (tab: SettingsTab) => {
     setActiveTab(tab);
@@ -118,19 +127,19 @@ export default function SettingsDialog({ open, onOpenChange }: TDialogProps) {
                   />
                 )}
                 {showContent && (
-                  <div className="flex-1 overflow-y-auto md:pr-1">
+                  <ScrollCue className="flex-1 overflow-y-auto md:pr-1">
                     {searching ? (
-                      <Content activeTab={effectiveTab} query={query} ctx={ctx} />
+                      content
                     ) : (
                       <Tabs.Content
                         value={effectiveTab}
                         tabIndex={-1}
                         className="focus:outline-none"
                       >
-                        <Content activeTab={effectiveTab} query={query} ctx={ctx} />
+                        {content}
                       </Tabs.Content>
                     )}
-                  </div>
+                  </ScrollCue>
                 )}
               </Tabs.Root>
             </DialogPanel>

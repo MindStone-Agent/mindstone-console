@@ -92,6 +92,18 @@ export function createSharedLinkAccessMiddleware(deps: SharedLinkAccessDeps) {
       return;
     }
 
+    /** MindStone Console #160: a disabled account's shared links stop with it. It reads as not
+     *  found, so a link doesn't say whether its owner exists or is disabled. */
+    const ownerDisabled = await runAsSystem(async () => {
+      const User = mg.models.User as Model<{ disabledAt?: Date | null }> | undefined;
+      const owner = User ? await User.findById(rawShare.user).select('disabledAt').lean() : null;
+      return owner?.disabledAt != null;
+    });
+    if (ownerDisabled) {
+      res.status(404).json({ message: 'Shared link not found' });
+      return;
+    }
+
     const continueRequest = (): void => {
       const sharedRequest = req as SharedLinkAccessRequest;
       sharedRequest.shareResourceId = resourceId;

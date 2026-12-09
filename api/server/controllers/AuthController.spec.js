@@ -35,6 +35,7 @@ jest.mock('~/server/services/AuthService', () => ({
   resetPassword: jest.fn(),
   setAuthTokens: jest.fn(),
   registerUser: jest.fn(),
+  refreshLocalSession: jest.fn(),
 }));
 jest.mock('~/strategies', () => ({ getOpenIdConfig: jest.fn(), getOpenIdEmail: jest.fn() }));
 jest.mock('openid-client', () => ({ refreshTokenGrant: jest.fn() }));
@@ -134,9 +135,10 @@ const {
   setCloudFrontAuthCookies,
   setAuthTokens,
   registerUser,
+  refreshLocalSession,
 } = require('~/server/services/AuthService');
 const { getOpenIdConfig, getOpenIdEmail } = require('~/strategies');
-const { deleteSession, getUserById, findSession, updateUser, deleteTokens } = require('~/models');
+const { deleteSession, getUserById, updateUser, deleteTokens } = require('~/models');
 const {
   createRefreshTokenBridgeFlightKey,
   deleteRefreshTokenBridges,
@@ -2300,7 +2302,7 @@ describe('refreshController – LibreChat path', () => {
     process.env.JWT_REFRESH_SECRET = refreshSecret;
     process.env.NODE_ENV = 'test';
     setAuthTokens.mockResolvedValue('local-app-token');
-    findSession.mockResolvedValue({ expiration: new Date(Date.now() + 60_000) });
+    refreshLocalSession.mockResolvedValue({ token: 'local-app-token', grace: false });
 
     const refreshToken = jwt.sign({ id: 'local-user-id' }, refreshSecret, {
       expiresIn: '1h',
@@ -2347,11 +2349,8 @@ describe('refreshController – LibreChat path', () => {
     await refreshController(req, res);
 
     const sentPayload = res.send.mock.calls[0][0];
-    expect(setAuthTokens).toHaveBeenCalledWith(
-      'local-user-id',
-      res,
-      { expiration: expect.any(Date) },
-      req,
+    expect(refreshLocalSession).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'local-user-id', req, res }),
     );
     expect(sentPayload).toEqual({
       token: 'local-app-token',
@@ -2379,7 +2378,7 @@ describe('refreshController – LibreChat path', () => {
     await refreshController(req, res);
 
     const sentPayload = res.send.mock.calls[0][0];
-    expect(findSession).not.toHaveBeenCalled();
+    expect(refreshLocalSession).not.toHaveBeenCalled();
     expect(setAuthTokens).toHaveBeenCalledWith('local-user-id', res, null, req);
     expect(sentPayload).toEqual({
       token: 'local-app-token',
@@ -2389,6 +2388,24 @@ describe('refreshController – LibreChat path', () => {
       },
     });
   });
+  it.each(['test', 'CI'])(
+    'a disabled account gets no new token (NODE_ENV=%s), and the refusal carries its code (MindStone Console #160)',
+    async (nodeEnv) => {
+      process.env.NODE_ENV = nodeEnv;
+      res.json = jest.fn().mockReturnThis();
+      getUserById.mockResolvedValue({ _id: 'local-user-id', disabledAt: new Date() });
+
+      await refreshController(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith({
+        message: 'This account is disabled. Ask your Admin to enable it.',
+        code: 'account_disabled',
+      });
+      expect(refreshLocalSession).not.toHaveBeenCalled();
+      expect(setAuthTokens).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('registrationController - invite consumption', () => {

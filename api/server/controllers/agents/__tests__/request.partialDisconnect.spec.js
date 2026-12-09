@@ -119,6 +119,7 @@ jest.mock('~/models', () => ({
   getMessages: (...args) => mockGetMessages(...args),
   getConvo: (...args) => mockGetConvo(...args),
   isAgentTriggerPrincipalActive: (...args) => mockIsAgentTriggerPrincipalActive(...args),
+  isAccountDisabled: async () => false,
 }));
 
 const AgentController = require('../request');

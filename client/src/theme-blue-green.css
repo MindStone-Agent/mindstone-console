@@ -38,8 +38,12 @@ html {
   --ring-primary: var(--palette-teal);
   --text-primary: var(--palette-navy-ink);
   --text-secondary: 61 79 99; /* #3D4F63 */
-  --text-secondary-alt: 88 107 128; /* #586B80 */
-  --text-tertiary: 88 107 128;
+  --text-secondary-alt: 82 99 119; /* #526377: darkened from #586B80 for AA on the hover and selected fills (#154) */
+  --text-tertiary: 82 99 119;
+  /* These three come from style.css (LibreChat's base); darkened for AA on the hover and selected fills (#154). */
+  --text-muted: 93 98 108; /* #5D626C, from #696E79 */
+  --text-warning: 158 73 8; /* #9E4908, from #B45309 */
+  --text-destructive: 189 33 33; /* #BD2121, from #DC2626 */
   --link: var(--palette-blue);
   --link-hover: var(--palette-navy);
   --surface-primary: 255 255 255;
@@ -58,7 +62,7 @@ html {
   --border-light: 213 227 240; /* #D5E3F0 */
   --border-medium: 185 207 229; /* #B9CFE5: blue-tinted card borders */
   --border-medium-alt: 185 207 229;
-  --border-heavy: 139 168 201; /* #8BA8C9 */
+  --border-heavy: 98 128 160; /* #6280A0: darkened from #8BA8C9 for 3:1 on every light surface (#154) */
   --status-info: var(--palette-blue);
   --status-info-subtle: 234 242 251; /* #EAF2FB */
   --status-info-border: var(--palette-blue-soft);
@@ -70,7 +74,7 @@ html {
 .dark {
   /* Dark: navy surfaces (navy-panel cards on a navy-ink page, a deep navy sidebar), green and teal actions. */
   --presentation: var(--palette-navy-ink);
-  --accent-primary: var(--palette-green);
+  --accent-primary: 28 200 170; /* #1CC8AA: palette-green lightened for 4.5:1 on the hover and selected fills (#154) */
   --accent-primary-hover: var(--palette-mint);
   --ring-primary: var(--palette-green);
   --text-primary: var(--palette-light);
@@ -78,7 +82,8 @@ html {
   --text-secondary-alt: var(--palette-blue-soft);
   --text-tertiary: var(--palette-blue-soft);
   --text-muted: var(--palette-blue-soft);
-  --link: var(--palette-green);
+  --text-destructive: 250 150 150; /* #FA9696: style.css's #F87171 lightened for 4.5:1 on every dark surface (#154) */
+  --link: 28 200 170; /* #1CC8AA, as accent-primary */
   --link-hover: var(--palette-mint);
   --header-primary: var(--palette-navy-panel);
   --header-hover: var(--palette-navy-line);
@@ -102,7 +107,7 @@ html {
   --border-light: 28 46 69; /* #1C2E45 */
   --border-medium: var(--palette-navy-line);
   --border-medium-alt: var(--palette-navy-line);
-  --border-heavy: var(--palette-blue-mid);
+  --border-heavy: 109 146 196; /* #6D92C4: palette-blue-mid lightened for 3:1 on every dark surface (#154) */
   --status-info: var(--palette-blue-soft);
   --status-info-subtle: var(--palette-navy-raise);
   --status-info-border: var(--palette-blue-mid);
@@ -161,4 +166,10 @@ html:not(.high-contrast) :is(#send-button, #during-run-send-button):not(:disable
 .dark .webkit-dark-styles,
 .dark .webkit-dark-styles:focus {
   -webkit-box-shadow: 0 0 0 50vh rgb(var(--palette-navy-panel)) inset;
+}
+/* High contrast dark (its colors are inline on <html>): the fields take its own surface, the color
+   their floating labels sit on, not Aviator's navy (#154: the sign-in pages now offer High contrast). */
+html.dark.high-contrast .webkit-dark-styles,
+html.dark.high-contrast .webkit-dark-styles:focus {
+  -webkit-box-shadow: 0 0 0 50vh rgb(var(--surface-primary)) inset;
 }

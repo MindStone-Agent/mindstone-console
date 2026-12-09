@@ -2,12 +2,12 @@ import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom';
 import {
   Login,
   VerifyEmail,
-  Registration,
   ResetPassword,
   ApiErrorWatcher,
   TwoFactorScreen,
   RequestPasswordReset,
 } from '~/components/Auth';
+import AppearanceServerSync from '~/components/MindStone/appearance/AppearanceServerSync';
 import MindStoneDiagnosticsView from '~/components/MindStone/DiagnosticsView';
 import MindStoneOnboardingView from '~/components/MindStone/OnboardingView';
 import MindStoneApprovalsView from '~/components/MindStone/ApprovalsView';
@@ -19,6 +19,7 @@ import MindStoneSecretsView from '~/components/MindStone/SecretsView';
 import MindStoneModelsView from '~/components/MindStone/ModelsView';
 import MindStoneSkillsView from '~/components/MindStone/SkillsView';
 import MindStoneMemoryView from '~/components/MindStone/MemoryView';
+import MindStoneUsersView from '~/components/MindStone/UsersView';
 import MindStoneUsageView from '~/components/MindStone/UsageView';
 import MindStoneMcpView from '~/components/MindStone/McpView';
 import { OAuthSuccess, OAuthError } from '~/components/OAuth';
@@ -40,6 +41,8 @@ const AuthLayout = () => (
       <Outlet />
     </WithRum>
     <ApiErrorWatcher />
+    {/* Saves and loads a signed-in person's Theme and Mode (console #154). */}
+    <AppearanceServerSync />
   </AuthContextProvider>
 );
 
@@ -98,8 +101,9 @@ export const router = createBrowserRouter(
       errorElement: <RouteErrorBoundary />,
       children: [
         {
+          /** MindStone Console #160: no sign-up page; Admins create accounts, so /register goes to sign-in. */
           path: 'register',
-          element: <Registration />,
+          element: <Navigate to="/login" replace={true} />,
         },
         {
           path: 'forgot-password',
@@ -184,6 +188,15 @@ export const router = createBrowserRouter(
               element: (
                 <MindStoneAdminRoute>
                   <MindStoneApprovalsView />
+                </MindStoneAdminRoute>
+              ),
+            },
+            {
+              /** MindStone Users (console #160). The server routes enforce admin. */
+              path: 'mindstone/users',
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneUsersView />
                 </MindStoneAdminRoute>
               ),
             },

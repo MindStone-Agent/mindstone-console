@@ -1,5 +1,5 @@
 /**
- * J25's judging (MindStone-Agent #407: the agent saves what the owner tells it to), shared with
+ * J27's judging (MindStone-Agent #407: the agent saves what the owner tells it to), shared with
  * lib/agent-saves.selftest.mjs so the self-test runs the same code.
  *
  * - savedQuotesReasons: every quote the owner gave is a learned memory the agent saved itself (`source: agent_save`,

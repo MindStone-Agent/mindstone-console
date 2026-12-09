@@ -7,7 +7,10 @@ describe('Label', () => {
     render(<Label htmlFor="field">Name</Label>);
     const label = screen.getByText('Name');
 
-    expect(label).toHaveClass('block', 'w-full', 'break-all', 'leading-none', 'text-sm');
+    expect(label).toHaveClass('block', 'w-full', 'leading-none', 'text-sm');
+    // Words wrap whole (console #169): never break-all, which split "JSON" at phone width.
+    expect(label).toHaveClass('[overflow-wrap:anywhere]');
+    expect(label).not.toHaveClass('break-all');
     expect(label).toHaveClass('text-text-primary', 'peer-disabled:opacity-70');
   });
 

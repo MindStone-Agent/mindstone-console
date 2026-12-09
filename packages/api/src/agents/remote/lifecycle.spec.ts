@@ -69,6 +69,27 @@ describe('Agent execution enrollment', () => {
     expect(enrollment.signal.aborted).toBe(false);
   });
 
+  it('retires a run when the account was disabled before the post-registration recheck (MindStone Console #164)', async () => {
+    const beginProviderExecution = jest.spyOn(manager, 'beginProviderExecution');
+
+    await expect(
+      enrollAgentExecution(
+        {
+          ...enrollmentParams('chatcmpl-disabled'),
+          isPrincipalActive: jest.fn().mockResolvedValue(true),
+          isAccountDisabled: jest.fn().mockResolvedValue(true),
+        },
+        { manager },
+      ),
+    ).rejects.toMatchObject<Partial<AgentExecutionAdmissionError>>({
+      code: 'account_disabled',
+      status: 403,
+    });
+
+    expect(beginProviderExecution).not.toHaveBeenCalled();
+    await expect(manager.getCleanupBlockingJobIdsForUser('user-1')).resolves.toEqual([]);
+  });
+
   it('retires a run when account deletion wins the post-registration recheck', async () => {
     const beginProviderExecution = jest.spyOn(manager, 'beginProviderExecution');
 

@@ -763,6 +763,26 @@ describe('User Methods - Database Tests', () => {
     });
   });
 
+  describe('isAccountDisabled (MindStone Console #164)', () => {
+    test('is true only while an Admin has the account disabled, and leaves the deletion predicates alone', async () => {
+      const user = await User.create({
+        name: 'Disabled Check',
+        email: 'disabled-check@example.com',
+        provider: 'local',
+      });
+      const userId = user._id.toString();
+
+      await expect(methods.isAccountDisabled(userId)).resolves.toBe(false);
+      await User.updateOne({ _id: userId }, { $set: { disabledAt: new Date() } });
+      await expect(methods.isAccountDisabled(userId)).resolves.toBe(true);
+      // Usage and task results are still written for a disabled account: these stay true.
+      await expect(methods.isAgentTriggerPrincipalActive(userId)).resolves.toBe(true);
+      await expect(methods.isSubagentOwnerAdmissible(userId)).resolves.toBe(true);
+      await User.updateOne({ _id: userId }, { $set: { disabledAt: null } });
+      await expect(methods.isAccountDisabled(userId)).resolves.toBe(false);
+    });
+  });
+
   describe('agent trigger account-deletion fence', () => {
     test('blocks trigger admission until the owning deletion attempt releases it', async () => {
       const user = await User.create({
@@ -1214,6 +1234,42 @@ describe('User Methods - Database Tests', () => {
       expect(cache.get).toHaveBeenCalledWith(indexKey);
       expect(cache.delete).toHaveBeenCalledWith('auth-cache-key-a');
       expect(cache.delete).toHaveBeenCalledWith(indexKey);
+    });
+  });
+
+  describe('updateUserAppearance', () => {
+    test("sets Theme and Mode only, and leaves an unverified account's expiry alone", async () => {
+      const expiresAt = new Date(Date.now() + 86_400_000);
+      const user = await User.create({
+        email: 'appearance@example.com',
+        provider: 'local',
+        expiresAt,
+        personalization: { memories: false, themeMode: 'light' },
+      });
+
+      const updated = await methods.updateUserAppearance(user._id?.toString() ?? '', {
+        theme: 'classic',
+      });
+
+      expect(updated?.personalization).toMatchObject({
+        memories: false,
+        theme: 'classic',
+        themeMode: 'light',
+      });
+      expect(updated?.expiresAt?.getTime()).toBe(expiresAt.getTime());
+    });
+
+    test('refuses a value outside the schema', async () => {
+      const user = await User.create({ email: 'appearance-bad@example.com', provider: 'local' });
+      await expect(
+        methods.updateUserAppearance(user._id?.toString() ?? '', { theme: 'neon' }),
+      ).rejects.toThrow();
+    });
+
+    test('returns null for a missing user, or nothing to set', async () => {
+      const userId = new mongoose.Types.ObjectId().toString();
+      await expect(methods.updateUserAppearance(userId, { theme: 'aviator' })).resolves.toBeNull();
+      await expect(methods.updateUserAppearance(userId, {})).resolves.toBeNull();
     });
   });
 

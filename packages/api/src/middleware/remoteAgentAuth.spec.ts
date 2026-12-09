@@ -504,6 +504,23 @@ describe('createRemoteAgentAuth', () => {
       expect(mockNext).not.toHaveBeenCalled();
     });
 
+    it.each([
+      [{ disabledAt: new Date() }, 'account_disabled'],
+      [{ mustChangePassword: true }, 'password_change_required'],
+    ])('refuses an OIDC principal for %p (MindStone Console #160)', async (state, code) => {
+      setupOidcMocks({ sub: 'sub123', email: 'agent@test.com', exp: 9999999999 });
+      const deps = makeDeps();
+      deps.findUser = makeFindUser(makeUser(state));
+      const req = makeReq({ authorization: `Bearer ${FAKE_TOKEN}` });
+      const { res, status, json } = makeRes();
+
+      await createRemoteAgentAuth(asDeps(deps))(req as Request, res, mockNext);
+
+      expect(status).toHaveBeenCalledWith(403);
+      expect(json.mock.calls[0][0].code).toBe(code);
+      expect(mockNext).not.toHaveBeenCalled();
+    });
+
     it('restores tenant context from the OIDC user before continuing', async () => {
       setupOidcMocks({ sub: 'sub123', email: 'agent@test.com' });
       const deps = makeDeps();

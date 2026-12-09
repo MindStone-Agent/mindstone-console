@@ -758,6 +758,73 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     expect(retriedHeaders.get('Authorization')).toBe('Bearer fresh-token');
   });
 
+  it('shares one refresh request between the boot refresh and a 401 recovery that overlap (#149)', async () => {
+    expect.assertions(4);
+    setTokenHeader('expired-token');
+    const refreshResponse = createDeferred<{ token: string }>();
+
+    mockAdapter.mockImplementation((config: RetryableAdapterConfig) => {
+      if (config.url?.includes('/api/auth/refresh') === true) {
+        return refreshResponse.promise.then((data) => createAdapterResponse(config, data));
+      }
+      if (config._retry === true) {
+        return createAdapterResponse(config, { ok: true });
+      }
+      return create401Error(config);
+    });
+
+    /** The app's boot refresh calls request.refreshToken directly, outside the interceptor. */
+    const bootA = dataRequest.refreshToken();
+    const bootB = dataRequest.refreshToken();
+    const recovered = axios.get('/api/messages');
+    await waitForAdapterCall('/api/auth/refresh');
+    for (let i = 0; i < 5; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    refreshResponse.resolve({ token: 'new-token' });
+
+    const [a, b, response] = await Promise.all([bootA, bootB, recovered]);
+    expect(a).toEqual({ token: 'new-token' });
+    expect(b).toBe(a);
+    expect(response.data).toEqual({ ok: true });
+    expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
+  });
+
+  it('a failed boot refresh recovers through a retry refresh without waiting on itself', async () => {
+    expect.assertions(2);
+    setTokenHeader('expired-token');
+    let plainRefreshes = 0;
+    mockAdapter.mockImplementation((config: RetryableAdapterConfig) => {
+      if (config.url?.includes('/api/auth/refresh?retry=true') === true) {
+        return createAdapterResponse(config, { token: 'retried-token' });
+      }
+      if (config.url?.includes('/api/auth/refresh') === true) {
+        plainRefreshes += 1;
+        return plainRefreshes === 1
+          ? create401Error(config)
+          : createAdapterResponse(config, { token: 'retried-token' });
+      }
+      return createAdapterResponse(config, { ok: true });
+    });
+
+    const outcome = await Promise.race([
+      dataRequest.refreshToken(),
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 1_000)),
+    ]);
+    expect(outcome).toEqual({ token: 'retried-token' });
+    expect(getCallsForUrl('/api/auth/refresh?retry=true')).toHaveLength(1);
+  });
+
+  it('sends a new refresh once the previous one has settled', async () => {
+    expect.assertions(1);
+    mockAdapter.mockImplementation((config: InternalAxiosRequestConfig) =>
+      createAdapterResponse(config, { token: 'next-token' }),
+    );
+    await dataRequest.refreshToken();
+    await dataRequest.refreshToken();
+    expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(2);
+  });
+
   it('does not wait on the in-flight recovery when the refresh request itself fails', async () => {
     expect.assertions(3);
     setTokenHeader(createJwt(Date.now() + 60_000));
@@ -774,5 +841,64 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     expect(response.data).toEqual({ ok: true });
     expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
     expect(getCallsForUrl('/api/messages')).toHaveLength(1);
+  });
+});
+
+describe('axios 401 interceptor — a disabled account (MindStone Console #160)', () => {
+  it('goes straight to sign-in with the reason, without trying a refresh it cannot win', async () => {
+    expect.assertions(2);
+    setTokenHeader('some-token');
+    setWindowLocation({
+      href: 'http://localhost/c/some-conversation',
+      pathname: '/c/some-conversation',
+      search: '',
+      hash: '',
+    } as Partial<Location>);
+
+    mockAdapter.mockRejectedValueOnce({
+      response: { status: 401, data: { message: 'disabled', code: 'account_disabled' } },
+      config: { url: '/api/messages', headers: {} },
+    });
+
+    try {
+      await axios.get('/api/messages');
+    } catch {
+      // expected rejection
+    }
+
+    expect(getCallsForUrl('api/auth/refresh')).toHaveLength(0);
+    expect(window.location.href).toBe('/login?error=account_disabled');
+  });
+});
+
+describe('axios interceptor — a password that became temporary (MindStone Console #160)', () => {
+  it('tells the app once per refused request, and never retries or redirects', async () => {
+    setTokenHeader('some-token');
+    const heard = jest.fn();
+    window.addEventListener('mindstone:password-change-required', heard);
+    mockAdapter.mockRejectedValue({
+      response: { status: 403, data: { code: 'password_change_required' } },
+      config: { url: '/api/convos', headers: {} },
+    });
+    const hrefBefore = window.location.href;
+    await Promise.allSettled([axios.get('/api/convos'), axios.get('/api/tags')]);
+    window.removeEventListener('mindstone:password-change-required', heard);
+    mockAdapter.mockReset();
+    expect(heard).toHaveBeenCalledTimes(2);
+    expect(getCallsForUrl('api/auth/refresh')).toHaveLength(0);
+    expect(window.location.href).toBe(hrefBefore);
+  });
+
+  it('other 403s say nothing', async () => {
+    setTokenHeader('some-token');
+    const heard = jest.fn();
+    window.addEventListener('mindstone:password-change-required', heard);
+    mockAdapter.mockRejectedValueOnce({
+      response: { status: 403, data: { message: 'Forbidden' } },
+      config: { url: '/api/convos', headers: {} },
+    });
+    await axios.get('/api/convos').catch(() => undefined);
+    window.removeEventListener('mindstone:password-change-required', heard);
+    expect(heard).not.toHaveBeenCalled();
   });
 });
