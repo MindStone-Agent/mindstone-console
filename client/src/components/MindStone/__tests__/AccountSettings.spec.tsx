@@ -38,7 +38,9 @@ describe('Settings > Account (console #169)', () => {
     expect(screen.queryByTestId('ms-account-password')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
     const form = screen.getByTestId('ms-account-password');
-    expect(form).toHaveTextContent('each is signed out within about 15 minutes');
+    expect(form).toHaveTextContent(
+      'each is signed out when its sign-in token expires, 15 minutes by default',
+    );
     expect(screen.getByLabelText('Current password')).toHaveAttribute('type', 'password');
     expect(screen.queryByLabelText('Temporary password')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
