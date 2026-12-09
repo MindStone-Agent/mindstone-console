@@ -55,6 +55,12 @@ export interface IUser extends Document {
   termsAcceptedAt?: Date | null;
   /** Internal fence that prevents agent-trigger admission during account deletion. */
   agentTriggerDeletionStartedAt?: Date;
+  /** MindStone Console #160: when an Admin disabled the account (null while enabled). */
+  disabledAt?: Date | null;
+  /** MindStone Console #160: the password is temporary and must be changed first. */
+  mustChangePassword?: boolean;
+  /** MindStone Console #160: the last sign-in (a new session). */
+  lastLoginAt?: Date | null;
   /** Expiring fences closing subagent admission while bulk deletions drain. */
   subagentAdmissionFences?: Array<{
     token: string;
@@ -63,6 +69,10 @@ export interface IUser extends Document {
   personalization?: {
     memories?: boolean;
     statefulCodeEnvironment?: StatefulCodeEnvironment;
+    /** The person's named theme (MindStone Console #154). */
+    theme?: 'aviator' | 'classic' | 'high-contrast' | 'brand';
+    /** The person's light/dark mode (MindStone Console #154). */
+    themeMode?: 'light' | 'dark' | 'system';
   };
   favorites?: TUserFavorite[];
   /** Display order for the sidebar's Pinned section: favorite and pinned-chat
@@ -114,6 +124,10 @@ export interface UpdateUserRequest {
   personalization?: {
     memories?: boolean;
     statefulCodeEnvironment?: StatefulCodeEnvironment;
+    /** The person's named theme (MindStone Console #154). */
+    theme?: 'aviator' | 'classic' | 'high-contrast' | 'brand';
+    /** The person's light/dark mode (MindStone Console #154). */
+    themeMode?: 'light' | 'dark' | 'system';
   };
   skillStates?: Record<string, boolean>;
 }

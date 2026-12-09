@@ -15,6 +15,7 @@ import {
 } from '../auth/openidRoleSync';
 import { clearOidcAccessTokenCache, extractBearerToken, verifyOidcAccessToken } from '../auth/oidc';
 import { findOpenIDUser, getOpenIdEmail, normalizeOpenIdIssuer } from '../auth/openid';
+import { accountRefusal } from '~/mindstone/accountState';
 import { tenantContextMiddleware } from './tenant';
 
 export interface RemoteAgentAuthDeps {
@@ -506,6 +507,13 @@ export function createRemoteAgentAuth({
           error: 'Account deletion is in progress',
           code: 'ACCOUNT_DELETION_IN_PROGRESS',
         });
+        return;
+      }
+
+      /** MindStone Console #160: a disabled account, or one with a temporary password, is refused. */
+      const refusal = accountRefusal(userResolution.user);
+      if (refusal) {
+        res.status(403).json({ error: refusal.message, code: refusal.code });
         return;
       }
 

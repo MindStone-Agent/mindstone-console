@@ -52,10 +52,23 @@ const TERMINAL_JOB_OUTCOMES: Record<string, ScheduleRunOutcomeStatus | undefined
   aborted: 'interrupted',
 };
 
-/** Reason text recorded when account-deletion quiesce settles a run itself. */
-const QUIESCE_SETTLE_ERRORS: Partial<Record<ScheduleRunOutcomeStatus, string>> = {
-  interrupted: 'Account deleted while awaiting approval',
-  error: 'Run ended in error',
+/**
+ * Why a user's schedules are being quiesced: the account is being deleted, or it was disabled
+ * (MindStone Console #164) and comes back on Enable. Only the reason a quiesce records on a run it
+ * settles itself differs; a live run it aborts is normally recorded by its own generation first.
+ */
+export type QuiesceCause = 'deletion' | 'disabled';
+
+/** Reason text recorded when a quiesce settles a run itself, by cause. */
+const QUIESCE_SETTLE_ERRORS: Record<
+  QuiesceCause,
+  Partial<Record<ScheduleRunOutcomeStatus, string>>
+> = {
+  deletion: { interrupted: 'Account deleted while awaiting approval', error: 'Run ended in error' },
+  disabled: {
+    interrupted: 'Account disabled while awaiting approval',
+    error: 'Run ended in error',
+  },
 };
 
 /** Short schedule-document fence spanning capacity admission -> approval CAS. */
@@ -141,9 +154,12 @@ export interface SchedulesServiceDeps {
     ) => Promise<number>;
   };
   getAppConfig: (options?: GetAppConfigOptions) => Promise<AppConfig | undefined>;
-  findUserById: (
-    userId: string | Types.ObjectId,
-  ) => Promise<{ _id: Types.ObjectId; tenantId?: string; role?: string } | null>;
+  findUserById: (userId: string | Types.ObjectId) => Promise<{
+    _id: Types.ObjectId;
+    tenantId?: string;
+    role?: string;
+    disabledAt?: Date | null;
+  } | null>;
   /** Reads the balance record together with the credits unexpired in-flight reservations hold. */
   findBalance: (userId: string) => Promise<IBalance | null>;
   /**
@@ -261,7 +277,7 @@ export interface SchedulesService {
    * must NOT proceed to destructive deletion — the durable barrier keeps refusing new work
    * while a later pass finishes the cascade.
    */
-  quiesceUserSchedules: (userId: string, token: string) => Promise<boolean>;
+  quiesceUserSchedules: (userId: string, token: string, cause?: QuiesceCause) => Promise<boolean>;
   /**
    * Reverses a quiesce whose account deletion was cancelled, re-enabling and re-arming only
    * the rows this exact attempt suspended. Safe to call even if quiesce never suspended a
@@ -449,7 +465,12 @@ export function createSchedulesService(
       if (user == null) {
         return null;
       }
-      return { id: user._id.toString(), tenantId: user.tenantId, role: user.role };
+      return {
+        id: user._id.toString(),
+        tenantId: user.tenantId,
+        role: user.role,
+        disabled: user.disabledAt != null,
+      };
     },
     hasScheduleAccess: async (user) => {
       const role = await methods.getRoleByName(user.role);
@@ -1557,7 +1578,11 @@ export function createSchedulesService(
    * The suspension is reversible so a cancelled deletion can restore it (see
    * restoreUserSchedulesFromDeletion) rather than stranding a live user with erased rows.
    */
-  async function quiesceUserSchedules(userId: string, token: string): Promise<boolean> {
+  async function quiesceUserSchedules(
+    userId: string,
+    token: string,
+    cause: QuiesceCause = 'deletion',
+  ): Promise<boolean> {
     await methods.suspendUserSchedulesForDeletion(userId, token);
     const active = await methods.getActiveRunsForUser(userId);
     const unconfirmed: string[] = [];
@@ -1629,7 +1654,7 @@ export function createSchedulesService(
         // approval will never be consumed for a deleted account — `interrupted`. Without
         // this a single paused run blocked the account's deletion permanently.
         const settledStatus = retainedOutcome ?? 'interrupted';
-        const settledError = QUIESCE_SETTLE_ERRORS[settledStatus];
+        const settledError = QUIESCE_SETTLE_ERRORS[cause][settledStatus];
         const settled = await methods
           .recordRunOutcome({
             scheduleId: run.scheduleId,

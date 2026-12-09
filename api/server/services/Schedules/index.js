@@ -26,7 +26,7 @@ function getService() {
     methods,
     getAppConfig,
     findUserById: (userId) =>
-      mongoose.models.User.findById(userId).select('_id tenantId role').lean(),
+      mongoose.models.User.findById(userId).select('_id tenantId role disabledAt').lean(),
     findBalance: (userId) => methods.findBalanceByUser(userId, { includeReservedCredits: true }),
     upsertBalance: (userId, { set, setOnInsert }) =>
       methods.upsertBalanceFields(userId, set ?? {}, setOnInsert ?? {}),

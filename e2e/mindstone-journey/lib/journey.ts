@@ -321,7 +321,7 @@ export async function ensureSignedIn(page: Page, options: { stayIfSignedIn?: boo
 }
 
 /** Whether the page's refresh cookie still gets an access token (a signed-in session). */
-async function hasSession(page: Page): Promise<boolean> {
+export async function hasSession(page: Page): Promise<boolean> {
   return accessToken(page)
     .then(() => true)
     .catch((error: unknown) => {
@@ -356,7 +356,7 @@ function pageRequest(
 
 /** The Console's own access token (from its refresh cookie), for reading what the UI shows. */
 export async function accessToken(page: Page, options: { deadline?: number } = {}): Promise<string> {
-  const { text } = await pageRequest(
+  const { status, text } = await pageRequest(
     page,
     { method: 'POST', url: '/api/auth/refresh', headers: { 'Content-Type': 'application/json' }, body: '{}' },
     options.deadline,
@@ -367,7 +367,16 @@ export async function accessToken(page: Page, options: { deadline?: number } = {
   } catch {
     // not JSON: no token
   }
-  if (!token) throw new Error('no access token from /api/auth/refresh: not signed in?');
+  if (!token) {
+    // What the server answered, so a failure says why (expired, refused, rate-limited, an error page): the status and
+    // the body's first 200 characters, with anything token-shaped (a JWT, or a long opaque string) removed.
+    const body = text
+      .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]*/g, '<jwt>')
+      .replace(/[A-Za-z0-9_\-]{32,}/g, '<redacted>')
+      .replace(/\s+/g, ' ')
+      .slice(0, 200);
+    throw new Error(`no access token from /api/auth/refresh: not signed in? (HTTP ${status}: ${body || 'empty body'})`);
+  }
   return token;
 }
 
@@ -832,6 +841,8 @@ type SessionEntry = {
     event?: string;
     mode?: string;
     personaContext?: { injected?: boolean; personaId?: string };
+    /** A reply the gateway kept when the client went away mid-reply (console #164, J16). */
+    stopped?: boolean;
   };
 };
 
@@ -1202,20 +1213,45 @@ export function recallForConversation(conversationId: string, token: string): Re
 }
 
 /**
+ * The Pi session file a Console conversation's latest reply points to, read as JSONL (lines that aren't JSON are
+ * skipped). `why` says what was missing when there is no reply, no session file, or it can't be read.
+ */
+function piSessionForConversation(conversationId: string): { sessionFile?: string; records: unknown[]; why?: string } {
+  const assistants = conversationEntries(conversationId).filter((e) => e.role === 'assistant') as Array<SessionEntry & TranscriptLine>;
+  if (!assistants.length) return { records: [], why: `the gateway transcript has no reply for conversation ${conversationId} (UAT_TRANSCRIPT_DIR)` };
+  const pi = assistants[assistants.length - 1]?.metadata?.providerDiagnostics?.piSession;
+  if (!pi?.sessionFile) return { records: [], why: "the conversation's latest reply names no Pi session file" };
+  let sessionFile: string;
+  try {
+    sessionFile = stackFiles.hostPath(pi.sessionFile);
+  } catch (error) {
+    return { records: [], why: `the Pi session file ${path.basename(pi.sessionFile)} couldn't be copied out: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  if (!fs.existsSync(sessionFile)) return { sessionFile, records: [], why: `the Pi session file ${path.basename(sessionFile)} isn't there` };
+  const records: unknown[] = [];
+  try {
+    for (const line of fs.readFileSync(sessionFile, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        records.push(JSON.parse(line));
+      } catch {
+        // not JSON
+      }
+    }
+  } catch (error) {
+    return { sessionFile, records: [], why: `the Pi session file couldn't be read: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  return { sessionFile, records };
+}
+
+/**
  * The tool names a Console conversation's turns called, from the Pi session
  * file its latest reply points to (`toolCall` blocks). Undefined when there
  * is no reply, no session file, or it can't be read.
  */
 export function toolCallsForConversation(conversationId: string): string[] | undefined {
-  const assistants = conversationEntries(conversationId).filter((e) => e.role === 'assistant') as Array<SessionEntry & TranscriptLine>;
-  const pi = assistants[assistants.length - 1]?.metadata?.providerDiagnostics?.piSession;
-  let sessionFile: string | undefined;
-  try {
-    sessionFile = pi?.sessionFile ? stackFiles.hostPath(pi.sessionFile) : undefined;
-  } catch {
-    return undefined;
-  }
-  if (!sessionFile || !fs.existsSync(sessionFile)) return undefined;
+  const session = piSessionForConversation(conversationId);
+  if (session.why) return undefined;
   const names: string[] = [];
   const visit = (value: unknown, depth: number) => {
     if (!value || typeof value !== 'object' || depth > 8) return;
@@ -1223,19 +1259,54 @@ export function toolCallsForConversation(conversationId: string): string[] | und
     if (record.type === 'toolCall' && typeof record.name === 'string') names.push(record.name);
     for (const child of Object.values(record)) visit(child, depth + 1);
   };
-  try {
-    for (const line of fs.readFileSync(sessionFile, 'utf8').split('\n')) {
-      if (!line.trim()) continue;
-      try {
-        visit(JSON.parse(line), 0);
-      } catch {
-        // not JSON
-      }
-    }
-  } catch {
-    return undefined;
-  }
+  for (const record of session.records) visit(record, 0);
   return names;
+}
+
+// J15's turn classification (lib/shell-evidence.js), shared with lib/shell-evidence.selftest.mjs.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { classifyShellTurn } = require('./shell-evidence.js') as {
+  classifyShellTurn: (arg: { records: unknown[]; marker: string; want: string; reply: string }) => ShellTurnVerdict;
+};
+export type ShellTurnVerdict = {
+  kind: 'ok' | 'a' | 'b' | 'c' | 'unclassified';
+  why: string;
+  calls: { id?: string; arguments: unknown; result: { isError: boolean; output: string } | null }[];
+  otherTools: string[];
+};
+
+/**
+ * J15: what the gateway recorded for the turn that asked the agent to run a command (lib/shell-evidence.js), from
+ * the conversation's Pi session file. The session file can land a moment after the reply, so it waits up to `waitMs`
+ * (5 s for a reply that has the value) for the turn to appear; after that it is "unclassified", with what was missing. It never
+ * throws: evidence that can't be read (a copy out of the stack that fails) is "unclassified" too, so it can't decide
+ * J15's verdict, which is the reply's alone.
+ */
+export async function shellTurnEvidence(
+  conversationId: string,
+  marker: string,
+  want: string,
+  reply: string,
+  waitMs = 20_000,
+): Promise<ShellTurnVerdict & { conversationId: string; sessionFile?: string }> {
+  const started = Date.now();
+  // A reply with the value has passed already: its record is still read, but waited for 5 s at most.
+  const limit = Boolean(want) && reply.includes(want) ? Math.min(waitMs, 5_000) : waitMs;
+  for (;;) {
+    let session: { sessionFile?: string; records: unknown[]; why?: string };
+    try {
+      session = piSessionForConversation(conversationId);
+    } catch (error) {
+      session = { records: [], why: `the gateway's record couldn't be read: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    const verdict: ShellTurnVerdict = session.why
+      ? { kind: 'unclassified', why: session.why, calls: [], otherTools: [] }
+      : classifyShellTurn({ records: session.records, marker, want, reply });
+    if (verdict.kind !== 'unclassified' || Date.now() - started >= limit) {
+      return { ...verdict, conversationId, sessionFile: session.sessionFile ? path.basename(session.sessionFile) : undefined };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
 }
 
 /**
@@ -1550,8 +1621,34 @@ const userJourney = require('./user-journey.js') as {
     control: { path: string; expectation: ProbeExpectation };
     refused: { path: string; expectation: ProbeExpectation };
   };
+  stoppedReplyReasons: (entries: SessionEntry[], reachedEnd: (text: string) => boolean) => string[];
+  redactAuthBody: (text: string, max?: number) => string;
+  j16RouteReasons: (arg: {
+    provider: string;
+    chosen?: string;
+    route?: { mode?: string; defaultModel?: string };
+  }) => string[];
 };
-export const { REFUSED_STATUSES, stackModeDecision, probeReasons, scaffoldExpectations } = userJourney;
+export const { REFUSED_STATUSES, stackModeDecision, probeReasons, scaffoldExpectations, j16RouteReasons, redactAuthBody } =
+  userJourney;
+
+/**
+ * J16 (console #164): whether the gateway's own record shows a conversation's reply was stopped (lib/user-journey.js
+ * stoppedReplyReasons), with the conversation's entries as role and marker only, no text.
+ */
+export function stoppedReplyEvidence(
+  conversationId: string,
+  reachedEnd: (text: string) => boolean,
+): { reasons: string[]; outline: string[] } {
+  const entries = conversationEntries(conversationId);
+  return {
+    reasons: userJourney.stoppedReplyReasons(entries, reachedEnd),
+    outline: entries.map(
+      (e, i) =>
+        `${i} ${e.role}${e.metadata?.stopped === true ? ' stopped' : ''}${e.runId ? ` run ${e.runId}` : ''}`,
+    ),
+  };
+}
 
 // J26's judging (MindStone-Agent #405 part 1, Microsoft Teams set up in the Console), shared with
 // lib/teams-setup.selftest.mjs.

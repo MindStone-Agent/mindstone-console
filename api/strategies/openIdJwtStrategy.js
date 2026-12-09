@@ -21,6 +21,11 @@ const {
 } = require('@librechat/api');
 const { updateUser, findUser, isAgentTriggerPrincipalActive } = require('~/models');
 const getLogStores = require('~/cache/getLogStores');
+const {
+  isDisabled,
+  ACCOUNT_DISABLED_CODE,
+  ACCOUNT_DISABLED_MESSAGE,
+} = require('~/server/services/MindStone/accountState');
 
 function decodeJwtExpiry(token) {
   try {
@@ -194,6 +199,11 @@ const openIdJwtLogin = (openIdConfig) => {
           return;
         }
 
+        /** MindStone Console #160: a disabled account's open session dies on its next request. */
+        if (isDisabled(user)) {
+          done(null, false, { message: ACCOUNT_DISABLED_MESSAGE, code: ACCOUNT_DISABLED_CODE });
+          return;
+        }
         if (user) {
           user.id = user._id.toString();
           if (!(await runAsSystem(() => isAgentTriggerPrincipalActive(user.id)))) {

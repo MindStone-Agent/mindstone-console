@@ -22,6 +22,11 @@ import SkillPicker from './SkillPicker';
 import { useLocalize } from '~/hooks';
 
 const BASE = '/api/mindstone/admin';
+/**
+ * The shared knowledge base the Knowledge base page fills (console #153). The gateway names it
+ * "Documents" in its kb.json, so this list shows the Console's name for it instead; its id stays beside it.
+ */
+const SHARED_KB_ID = 'documents';
 
 function errorText(error: unknown): string | undefined {
   const data = (error as { response?: { data?: { error?: unknown } } })?.response?.data;
@@ -393,7 +398,9 @@ export default function PersonaEditor({
                       })
                     }
                   />
-                  {visibleText(kb.name)}{' '}
+                  {kb.id === SHARED_KB_ID
+                    ? localize('com_mindstone_docs_shared_name')
+                    : visibleText(kb.name)}{' '}
                   {kb.error && (
                     <span className="text-xs text-status-error">
                       {localize('com_mindstone_pe_kb_broken')}

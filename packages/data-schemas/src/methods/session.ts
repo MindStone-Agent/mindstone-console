@@ -16,6 +16,22 @@ export class SessionError extends Error {
 /** Default refresh token expiry: 7 days in milliseconds */
 export const DEFAULT_REFRESH_TOKEN_EXPIRY: number = 1000 * 60 * 60 * 24 * 7;
 
+/**
+ * At most this many replaced refresh tokens are kept per session. Entries outlive their grace
+ * window on purpose, so a late reuse is still recognised (and revokes the session); the cap bounds
+ * storage, and a token older than the last few rotations is simply not found.
+ */
+const MAX_ROTATED_REFRESH_TOKENS = 5;
+
+/** An error's name and code, without its message (which may quote a query holding a hash). */
+const describeDbError = (error: unknown): { name?: string; code?: unknown } => {
+  if (error == null || typeof error !== 'object') {
+    return {};
+  }
+  const { name, code } = error as { name?: string; code?: unknown };
+  return { name, code };
+};
+
 // Factory function that takes mongoose instance and returns the methods
 export function createSessionMethods(mongoose: typeof import('mongoose')): {
   findSession: (
@@ -38,6 +54,15 @@ export function createSessionMethods(mongoose: typeof import('mongoose')): {
   ) => Promise<t.ISession>;
   countActiveSessions: (userId: string) => Promise<number>;
   generateRefreshToken: (session: t.ISession) => Promise<string>;
+  rotateRefreshToken: (
+    session: t.ISession,
+    presentedRefreshToken: string,
+    options: t.RotateRefreshTokenOptions,
+  ) => Promise<string | null>;
+  findSessionByRotatedRefreshToken: (params: {
+    userId: string;
+    refreshToken: string;
+  }) => Promise<t.ISession | null>;
   deleteAllUserSessions: (
     userId: string | { userId: string },
     options?: t.DeleteAllSessionsOptions,
@@ -317,6 +342,94 @@ export function createSessionMethods(mongoose: typeof import('mongoose')): {
   }
 
   /**
+   * Replaces the session's refresh token, atomically: the update applies only while the session
+   * still holds `presentedRefreshToken`, so of two refreshes racing with the same token exactly
+   * one rotates. The loser gets `null` (it must not issue a second, competing refresh token; the
+   * caller decides whether the grace window covers it). The replaced token is kept, hashed, with
+   * a grace deadline `graceMs` ahead and a hash of the rotating request's user agent; it stays in
+   * the list past the deadline, for reuse detection, until MAX_ROTATED_REFRESH_TOKENS newer
+   * entries push it out. With `graceMs` 0 nothing is kept (grace and reuse detection are off).
+   */
+  async function rotateRefreshToken(
+    session: t.ISession,
+    presentedRefreshToken: string,
+    options: t.RotateRefreshTokenOptions,
+  ): Promise<string | null> {
+    if (!session || !session._id || !session.user || !session.expiration) {
+      throw new SessionError('Invalid session object', 'INVALID_SESSION');
+    }
+
+    try {
+      const Session = mongoose.models.Session;
+      const now = Date.now();
+      const presentedHash = await hashToken(presentedRefreshToken);
+      const refreshToken = await signPayload({
+        payload: { id: session.user, sessionId: session._id },
+        secret: process.env.JWT_REFRESH_SECRET!,
+        expirationTime: Math.floor((session.expiration.getTime() - now) / 1000),
+      });
+      const refreshTokenHash = await hashToken(refreshToken);
+
+      const kept = (session.rotatedRefreshTokens ?? []).filter(
+        (entry) => entry.hash !== refreshTokenHash,
+      );
+      if (options.graceMs > 0 && presentedHash !== refreshTokenHash) {
+        kept.push({
+          hash: presentedHash,
+          graceUntil: new Date(now + options.graceMs),
+          ...(options.userAgent ? { userAgentHash: await hashToken(options.userAgent) } : {}),
+        });
+      }
+      const rotatedRefreshTokens = kept.slice(-MAX_ROTATED_REFRESH_TOKENS);
+
+      const updated = await Session.findOneAndUpdate(
+        { _id: session._id, refreshTokenHash: presentedHash },
+        {
+          $set: {
+            refreshTokenHash,
+            rotatedRefreshTokens,
+          },
+        },
+        { new: true },
+      ).exec();
+
+      return updated ? refreshToken : null;
+    } catch (error) {
+      /** Name and code only: a driver error can echo the filter, which holds a token hash. */
+      logger.error('[rotateRefreshToken] Error rotating refresh token', describeDbError(error));
+      throw new SessionError('Failed to rotate refresh token', 'ROTATE_TOKEN_FAILED');
+    }
+  }
+
+  /**
+   * Finds the live session that recently replaced `refreshToken`, whether or not its grace window
+   * has passed (the caller judges the window, so a refusal can say why). Logout uses it too, so a
+   * tab that has not yet seen a rotation still ends its session.
+   */
+  async function findSessionByRotatedRefreshToken(params: {
+    userId: string;
+    refreshToken: string;
+  }): Promise<t.ISession | null> {
+    if (!params.userId || !params.refreshToken) {
+      return null;
+    }
+    try {
+      const Session = mongoose.models.Session;
+      return await Session.findOne({
+        user: params.userId,
+        'rotatedRefreshTokens.hash': await hashToken(params.refreshToken),
+        expiration: { $gt: new Date() },
+      }).exec();
+    } catch (error) {
+      logger.error(
+        '[findSessionByRotatedRefreshToken] Error finding session',
+        describeDbError(error),
+      );
+      throw new SessionError('Failed to find session', 'FIND_SESSION_FAILED');
+    }
+  }
+
+  /**
    * Counts active sessions for a user
    */
   async function countActiveSessions(userId: string): Promise<number> {
@@ -346,6 +459,8 @@ export function createSessionMethods(mongoose: typeof import('mongoose')): {
     updateExpiration,
     countActiveSessions,
     generateRefreshToken,
+    rotateRefreshToken,
+    findSessionByRotatedRefreshToken,
     deleteAllUserSessions,
   };
 }

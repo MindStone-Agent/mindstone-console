@@ -80,20 +80,22 @@ EXPECT_SHELL_TOOLS="${UAT_EXPECT_SHELL_TOOLS:-0}"
 # J26 (Microsoft Teams set up in the Console, MindStone-Agent #405 part 1) is in the gate only with
 # UAT_EXPECT_TEAMS_SETUP=1. It runs natively only, against the stub Bot Connector this script starts.
 EXPECT_TEAMS_SETUP="${UAT_EXPECT_TEAMS_SETUP:-0}"
-# The user journeys (MindStone-Agent #387, scaffolding #388): J16 to J24, each in the gate only with its flag, run on
+# The user journeys (MindStone-Agent #387, scaffolding #388): J17 to J25, each in the gate only with its flag, run on
 # the stack install only (lib/gate.sh GATE_USER_JOURNEYS). J0, the scaffolding's own journey, is required on the stack
-# install. In the order lib/gate.sh's gate_user_* functions take them:
+# install, and so is J16, the Users journey (console #160), which UAT_EXPECT_USERS=1 requires on any install
+# (lib/gate.sh gate_users_*). In the order lib/gate.sh's gate_user_* functions take them:
 USER_JOURNEY_FLAGS="UAT_EXPECT_WEB_ACCESS UAT_EXPECT_MULTIUSER UAT_EXPECT_USER_POLICY UAT_EXPECT_USER_SKILLS UAT_EXPECT_PERSONA_REQUESTS UAT_EXPECT_SIGNIN_PROVIDER UAT_EXPECT_AGENT_SANDBOX"
 USER_JOURNEY_VALUES=()
 for f in ${USER_JOURNEY_FLAGS}; do USER_JOURNEY_VALUES+=("${!f:-0}"); done
+EXPECT_USERS="${UAT_EXPECT_USERS:-0}"
 # Every row the gate needs, each exactly once and each PASS.
-REQUIRED_STEPS="$(gate_required_steps "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_required "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_teams_setup_required "${EXPECT_TEAMS_SETUP}")"
+REQUIRED_STEPS="$(gate_required_steps "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_required "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_required "${INSTALL_MODE}" "${EXPECT_USERS}")$(gate_teams_setup_required "${EXPECT_TEAMS_SETUP}")"
 # The demo subset: everything but the features still being built (J7 Skill Builder, J8 persona drafting).
 # J9 (memory recall across chats) is on the demo path, so it stays in: while it is PENDING, the subset is NOT PASSED.
 DEMO_STEPS="$(gate_demo_steps)"
 OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS}"
 # The steps each verdict leaves out, Playwright's exit and stalls included.
-GATE_UNCOUNTED="$(gate_uncounted "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_uncounted "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_teams_setup_uncounted "${EXPECT_TEAMS_SETUP}")"
+GATE_UNCOUNTED="$(gate_uncounted "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_uncounted "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_uncounted "${INSTALL_MODE}" "${EXPECT_USERS}")$(gate_teams_setup_uncounted "${EXPECT_TEAMS_SETUP}")"
 DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED}"
 T0=$(date +%s)
 GW_PORT=""
@@ -177,6 +179,7 @@ for f in ${USER_JOURNEY_FLAGS}; do
   [[ "${!f:-0}" == 0 || "${!f:-0}" == 1 ]] || die "${f} must be 0 or 1, not ${!f}"
 done
 [[ "${UAT_SELFTEST_BREAK_SCAFFOLD:-0}" == 0 || "${UAT_SELFTEST_BREAK_SCAFFOLD:-0}" == 1 ]] || die "UAT_SELFTEST_BREAK_SCAFFOLD must be 0 or 1, not ${UAT_SELFTEST_BREAK_SCAFFOLD}"
+[[ "${UAT_J0_SESSION_TRAIL:-0}" == 0 || "${UAT_J0_SESSION_TRAIL:-0}" == 1 ]] || die "UAT_J0_SESSION_TRAIL must be 0 or 1, not ${UAT_J0_SESSION_TRAIL}"
 [[ "${INSTALL_MODE}" == native || "${INSTALL_MODE}" == stack ]] || die "UAT_INSTALL must be native or stack, not ${INSTALL_MODE}"
 if [[ "${INSTALL_MODE}" == stack ]]; then
   # The stack's own defaults are a live install's ports: a harness range must never reach them.
@@ -219,7 +222,7 @@ need() { command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
 user_journeys_on() {
   local f on=()
   for f in ${USER_JOURNEY_FLAGS}; do [[ "${!f:-0}" == 1 ]] && on+=("\`${f}=1\`"); done
-  if [[ ${#on[@]} -gt 0 ]]; then printf '%s' "${on[*]}"; else printf 'none (J16 to J24 are not in the gate)'; fi
+  if [[ ${#on[@]} -gt 0 ]]; then printf '%s' "${on[*]}"; else printf 'none (J17 to J25 are not in the gate)'; fi
 }
 
 # The environment every MindStone-Agent command runs in: a scratch HOME (so
@@ -523,18 +526,7 @@ summary() {
   fi
   # The gate: every required row exactly once and PASS; no unknown rows; Playwright exit 0; run exit 0;
   # an unmodified harness (or an explicit, flagged override); no self-test sabotage.
-  # row_reasons <steps...>: why those rows don't all pass (missing, duplicated, or not PASS).
-  row_reasons() {
-    local rid cnt st
-    for rid in "$@"; do
-      cnt=$(awk -F'\t' -v id="$rid" '$1==id' "${STEPS_TSV}" 2>/dev/null | wc -l | tr -d ' ')
-      st=$(awk -F'\t' -v id="$rid" '$1==id{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
-      if [[ "${cnt}" == 0 ]]; then printf '%s\n' "${rid} MISSING"
-      elif [[ "${cnt}" != 1 ]]; then printf '%s\n' "${rid} x${cnt}"
-      elif [[ "${st}" != PASS ]]; then printf '%s\n' "${rid} ${st}"
-      fi
-    done
-  }
+  # row_reasons (lib/gate.sh): why those rows don't all pass (missing, duplicated, or not PASS).
   local common=() gate_only=() demo_only=() line
   while IFS=$'\t' read -r id _ || [[ -n "${id}" ]]; do
     [[ -z "${id}" ]] && continue
@@ -552,6 +544,7 @@ summary() {
   # when that step itself is uncounted: the steps after it ran on changed settings.
   while IFS= read -r line; do [[ -n "${line}" ]] && common+=("not put back by ${line}"); done < <(restore_failures "${EVIDENCE}/restore-failures.tsv")
   [[ -n "${UAT_SELFTEST_BLANK_MESSAGES:-}" && "${UAT_SELFTEST_BLANK_MESSAGES}" != 0 ]] && common+=("self-test sabotage on (UAT_SELFTEST_BLANK_MESSAGES=${UAT_SELFTEST_BLANK_MESSAGES})")
+  [[ "${UAT_J0_SESSION_TRAIL:-0}" == 1 ]] && common+=("J0 session trail on (UAT_J0_SESSION_TRAIL=1, diagnosis only: its checks renew the Admin's cookie and can mask a refresh race)")
   [[ "${UAT_SELFTEST_BREAK_SCAFFOLD:-0}" == 1 ]] && common+=("self-test sabotage on (UAT_SELFTEST_BREAK_SCAFFOLD=1: J0's refused probe is expected to answer 200)")
   # A user-journey flag on for a journey that isn't written yet, or off the stack install (lib/gate.sh): never a vacuous pass.
   while IFS= read -r line; do [[ -n "${line}" ]] && gate_only+=("${line}"); done < <(gate_user_reasons "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")
@@ -578,8 +571,8 @@ summary() {
     common+=("harness tree dirty (set UAT_ALLOW_DIRTY_HARNESS=1 to override, flagged in SUMMARY)")
   fi
   local demo_reasons=()
-  while IFS= read -r line; do [[ -n "${line}" ]] && reasons+=("${line}"); done < <(row_reasons ${REQUIRED_STEPS})
-  while IFS= read -r line; do [[ -n "${line}" ]] && demo_reasons+=("${line}"); done < <(row_reasons ${DEMO_STEPS})
+  while IFS= read -r line; do [[ -n "${line}" ]] && reasons+=("${line}"); done < <(row_reasons "${STEPS_TSV}" ${REQUIRED_STEPS})
+  while IFS= read -r line; do [[ -n "${line}" ]] && demo_reasons+=("${line}"); done < <(row_reasons "${STEPS_TSV}" ${DEMO_STEPS})
   if [[ ${#common[@]} -gt 0 ]]; then reasons+=("${common[@]}"); demo_reasons+=("${common[@]}"); fi
   if [[ ${#gate_only[@]} -gt 0 ]]; then reasons+=("${gate_only[@]}"); fi
   if [[ ${#demo_only[@]} -gt 0 ]]; then demo_reasons+=("${demo_only[@]}"); fi
@@ -595,6 +588,9 @@ summary() {
   local j0_status j0_line
   j0_status=$(awk -F'\t' '$1=="J0"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
   j0_line="J0 user-journey scaffolding (a second account, API probes): ${j0_status:-MISSING}; $([[ "${INSTALL_MODE}" == stack ]] && echo "in the gate (stack install)" || echo "not in the gate (it runs on the stack install, UAT_INSTALL=stack)"); never in the DEMO SUBSET"
+  local j16_status j16_line
+  j16_status=$(awk -F'\t' '$1=="J16"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
+  j16_line="J16 Users (no sign-up; the Admin's account changes; disable stops work): ${j16_status:-MISSING}; $([[ "${INSTALL_MODE}" == stack ]] && echo "in the gate (stack install)" || { [[ "${EXPECT_USERS}" == 1 ]] && echo "in the gate (UAT_EXPECT_USERS=1)" || echo "not in the gate (it is on the stack install, or set UAT_EXPECT_USERS=1)"; }); never in the DEMO SUBSET"
   local j14_status j14_line
   j14_status=$(awk -F'\t' '$1=="J14"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
   j14_line="J14 usage and cost report (My usage, Usage): ${j14_status:-MISSING}; $([[ "${EXPECT_USAGE}" == 1 ]] && echo "in the gate (UAT_EXPECT_USAGE=1)" || echo "not in the gate (set UAT_EXPECT_USAGE=1 to require it)"); never in the DEMO SUBSET"
@@ -646,6 +642,7 @@ summary() {
   log "$(colour_for "${j15_status:-MISSING}")${j15_line}${c_reset}"
   log "$(colour_for "${j26_status:-MISSING}")${j26_line}${c_reset}"
   log "$(colour_for "${j0_status:-MISSING}")${j0_line}${c_reset}"
+  log "$(colour_for "${j16_status:-MISSING}")${j16_line}${c_reset}"
   local ran_by="${UAT_RAN_BY:-unnamed (set UAT_RAN_BY)}"
   local fingerprint
   fingerprint=$(printf '%s@%s' "${USER:-?}" "$(hostname 2>/dev/null)" | shasum -a 256 2>/dev/null | cut -c1-12)
@@ -676,6 +673,8 @@ summary() {
     echo
     echo "**${j26_line}.**"
     echo "**${j0_line}.**"
+    echo
+    echo "**${j16_line}.**"
     echo
     echo "Setup flow driven: **$(cut -f2 "${EVIDENCE}/journey-flow.txt" 2>/dev/null || echo 'not detected (J2 did not get that far)')** (\`$(cut -f1 "${EVIDENCE}/journey-flow.txt" 2>/dev/null || echo none)\`)."
     echo
@@ -788,6 +787,7 @@ CONSOLE_URL="http://localhost:${CONSOLE_PORT}"
   echo "expect_teams_setup=${EXPECT_TEAMS_SETUP}"
   for f in ${USER_JOURNEY_FLAGS}; do printf '%s=%s\n' "$(printf '%s' "${f#UAT_}" | tr 'A-Z' 'a-z')" "${!f:-0}"; done
   echo "selftest_break_scaffold=${UAT_SELFTEST_BREAK_SCAFFOLD:-0}"
+  echo "j0_session_trail=${UAT_J0_SESSION_TRAIL:-0}"
   echo "node=$(node --version)"; echo "docker=$(docker --version 2>/dev/null)"; echo "os=$(uname -sm)"
   echo "started=$(date -u +%FT%TZ)"
 } >"${EVIDENCE}/run.env"
@@ -1289,7 +1289,8 @@ CURRENT_STEP=X5
 # the recall index's vector sizes and its flag's gate wiring (lib/settings-parity.selftest.mjs).
 # And the user journeys' scaffolding: J0's probes, the stack-mode decision and the user-journey flags' gate wiring
 # (lib/user-journey.selftest.mjs), always without UAT_SELFTEST_BREAK_SCAFFOLD, which is J0's switch.
-x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0; x5_uj=0; x5_teams=0
+# And J15's turn classification: no bash call (a), output differs (b), refused or errored (c) (lib/shell-evidence.selftest.mjs).
+x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0; x5_uj=0; x5_sh=0; x5_teams=0
 NODE_PATH="${PW_NODE_PATH}" node "${HERE}/lib/screen-check.selftest.mjs" >"${LOG_DIR}/screen-check-selftest.log" 2>&1 || x5_screen=$?
 NODE_PATH="${PW_NODE_PATH}" UAT_PORT_MIN="${PORT_MIN}" UAT_PORT_MAX="${PORT_MAX}" \
   node "${HERE}/lib/stall.selftest.mjs" >"${LOG_DIR}/stall-selftest.log" 2>&1 || x5_stall=$?
@@ -1298,11 +1299,12 @@ UAT_PORT_MIN="${PORT_MIN}" UAT_PORT_MAX="${PORT_MAX}" \
 node "${HERE}/lib/persona-builder.selftest.mjs" >"${LOG_DIR}/persona-builder-selftest.log" 2>&1 || x5_pb=$?
 node "${HERE}/lib/settings-parity.selftest.mjs" >"${LOG_DIR}/settings-parity-selftest.log" 2>&1 || x5_sp=$?
 env -u UAT_SELFTEST_BREAK_SCAFFOLD node "${HERE}/lib/user-journey.selftest.mjs" >"${LOG_DIR}/user-journey-selftest.log" 2>&1 || x5_uj=$?
+node "${HERE}/lib/shell-evidence.selftest.mjs" >"${LOG_DIR}/shell-evidence-selftest.log" 2>&1 || x5_sh=$?
 node "${HERE}/lib/teams-setup.selftest.mjs" >"${LOG_DIR}/teams-setup-selftest.log" 2>&1 || x5_teams=$?
-x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/teams-setup-selftest.log")"
-x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/teams-setup-selftest.log")"
-if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_teams}" == 0 ]]; then
-  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate) and J26's (a saved secret in the config, a reply to a refused sender or missing counts fail)" \
+x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-evidence-selftest.log"); $(tail -n 1 "${LOG_DIR}/teams-setup-selftest.log")"
+x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/shell-evidence-selftest.log"), $(rel "${LOG_DIR}/teams-setup-selftest.log")"
+if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_sh}" == 0 && "${x5_teams}" == 0 ]]; then
+  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate; J16 FAIL or MISSING fails the stack gate), J15's (a miss is classified as no bash call, output differs, or refused) and J26's (a saved secret in the config, a reply to a refused sender or missing counts fail)" \
     "${x5_evidence}" "${x5_notes}"
 else
   x5_failed=()
@@ -1312,6 +1314,7 @@ else
   [[ "${x5_pb}" == 0 ]] || x5_failed+=("J10's pieces failed their self-test")
   [[ "${x5_sp}" == 0 ]] || x5_failed+=("J12's pieces failed their self-test")
   [[ "${x5_uj}" == 0 ]] || x5_failed+=("the user journeys' scaffolding failed its self-test")
+  [[ "${x5_sh}" == 0 ]] || x5_failed+=("J15's turn classification failed its self-test")
   [[ "${x5_teams}" == 0 ]] || x5_failed+=("J26's judging failed its self-test")
   record X5 FAIL "$(IFS=';'; echo "${x5_failed[*]}" | sed 's/;/; /g')" "${x5_evidence}" "${x5_notes}"
 fi
@@ -1431,6 +1434,7 @@ set +e
   UAT_EXPECT_SETTINGS_PARITY="${EXPECT_SETTINGS_PARITY}" \
   UAT_EXPECT_USAGE="${EXPECT_USAGE}" \
   UAT_EXPECT_SHELL_TOOLS="${EXPECT_SHELL_TOOLS}" \
+  UAT_EXPECT_USERS="${EXPECT_USERS}" \
   UAT_EXPECT_TEAMS_SETUP="${EXPECT_TEAMS_SETUP}" \
   UAT_TEAMS_STUB_URL="${TEAMS_STUB_URL}" \
   UAT_TEAMS_APP_ID="${TEAMS_APP_ID}" \

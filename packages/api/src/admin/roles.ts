@@ -33,6 +33,13 @@ const CONTROL_CHAR_RE = /\p{Cc}/u;
  */
 const RESERVED_ROLE_NAMES = new Set(['members', 'permissions']);
 
+/**
+ * MindStone Console #160: the Admin role is given and taken only on the Users page, which holds
+ * the rules for it (Admins only, never yourself, never the last enabled Admin, one change at a
+ * time, every change audited). This page refuses Admin membership changes rather than repeat them.
+ */
+const ADMIN_ROLE_ON_USERS_PAGE = 'Give or take away the Admin role on the Users page.';
+
 function validateNameParam(name: string): string | null {
   if (!name || typeof name !== 'string') {
     return 'name parameter is required';
@@ -544,6 +551,10 @@ export function createAdminRolesHandlers(deps: AdminRolesDeps): {
         return res.status(200).json({ success: true });
       }
 
+      if (name === SystemRoles.ADMIN || user.role === SystemRoles.ADMIN) {
+        return res.status(403).json({ error: ADMIN_ROLE_ON_USERS_PAGE });
+      }
+
       if (user.role === SystemRoles.ADMIN && name !== SystemRoles.ADMIN) {
         const adminCount = await countUsersByRole(SystemRoles.ADMIN);
         if (adminCount <= 1) {
@@ -591,6 +602,10 @@ export function createAdminRolesHandlers(deps: AdminRolesDeps): {
 
       if (isSystemRoleName(name) && name !== SystemRoles.ADMIN) {
         return res.status(403).json({ error: 'Cannot remove members from a system role' });
+      }
+
+      if (name === SystemRoles.ADMIN) {
+        return res.status(403).json({ error: ADMIN_ROLE_ON_USERS_PAGE });
       }
 
       const existing = await getRoleByName(name);

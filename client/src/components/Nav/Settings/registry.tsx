@@ -15,15 +15,16 @@ import {
   AutoSendTextSelector,
   DecibelSelector,
 } from '../SettingsTabs/Speech/STT';
+import { AccountDetails, AccountPassword } from '~/components/MindStone/AccountSettings';
 import DisplayUsernameMessages from '../SettingsTabs/Account/DisplayUsernameMessages';
 import ConversationModeSwitch from '../SettingsTabs/Speech/ConversationModeSwitch';
+import { toggleControl, ThemeSetting, ModeSetting, LangSetting } from './controls';
 import EnableTwoFactorItem from '../SettingsTabs/Account/TwoFactorAuthentication';
 import LangfuseConnection from '../SettingsTabs/Integrations/LangfuseConnection';
 import ClockFormatSelector from '../SettingsTabs/General/ClockFormatSelector';
 import ImportConversations from '../SettingsTabs/Data/ImportConversations';
 import WeekStartSelector from '../SettingsTabs/General/WeekStartSelector';
 import { ArchiveAllChats } from '../SettingsTabs/Data/ArchiveAllChats';
-import { toggleControl, ThemeSetting, LangSetting } from './controls';
 import BackupCodesItem from '../SettingsTabs/Account/BackupCodesItem';
 import { EngineSTTSetting, EngineTTSSetting } from './SpeechControls';
 import FontSizeSelector from '../SettingsTabs/Chat/FontSizeSelector';
@@ -64,15 +65,24 @@ export const registry: SettingEntry[] = [
     section: 'appearance',
     labelKey: 'com_nav_theme',
     keywords: [
-      'dark',
-      'light',
       'appearance',
       'color',
       'contrast',
       'high contrast',
       'accessibility',
+      'aviator',
+      'mindstone classic',
+      'gold',
     ],
     Component: ThemeSetting,
+  },
+  {
+    id: 'themeMode',
+    tab: GENERAL,
+    section: 'appearance',
+    labelKey: 'com_mindstone_theme_mode',
+    keywords: ['dark', 'light', 'system', 'appearance', 'dark mode', 'light mode'],
+    Component: ModeSetting,
   },
   {
     id: 'language',
@@ -638,7 +648,7 @@ export const registry: SettingEntry[] = [
     id: 'manageFiles',
     tab: DATA,
     section: 'data',
-    labelKey: 'com_ui_settings_label_manage_files',
+    labelKey: 'com_mindstone_chat_attachments',
     keywords: ['file', 'files', 'upload', 'uploads', 'storage', 'attachments'],
     Component: ManageFiles,
   },
@@ -705,6 +715,14 @@ export const registry: SettingEntry[] = [
 
   // Account · Profile
   {
+    // Who you are signed in as (console #169).
+    id: 'accountDetails',
+    tab: ACCOUNT,
+    section: 'profile',
+    labelKey: 'com_ui_settings_label_account_details',
+    Component: AccountDetails,
+  },
+  {
     id: 'avatar',
     tab: ACCOUNT,
     section: 'profile',
@@ -712,6 +730,15 @@ export const registry: SettingEntry[] = [
     Component: Avatar,
   },
   // Account · Security
+  {
+    // Change your own password, which every local account can do since console #160 (#169).
+    id: 'password',
+    tab: ACCOUNT,
+    section: 'security',
+    labelKey: 'com_ui_settings_label_password',
+    show: (ctx) => ctx.isLocalProvider,
+    Component: AccountPassword,
+  },
   {
     id: 'twoFactor',
     tab: ACCOUNT,

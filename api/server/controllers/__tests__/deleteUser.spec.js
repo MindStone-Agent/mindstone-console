@@ -45,6 +45,7 @@ jest.mock('librechat-data-provider', () => ({
   CacheKeys: {},
   Constants: { mcp_delimiter: '::', mcp_prefix: 'mcp_' },
   FileSources: {},
+  SystemRoles: { ADMIN: 'ADMIN', USER: 'USER' },
 }));
 
 jest.mock('@librechat/api', () => ({
@@ -154,12 +155,22 @@ jest.mock('~/server/services/Agents/triggers', () => ({
   purgeAgentTriggerDeliveriesForUser: (...args) => mockPurgeAgentTriggerDeliveriesForUser(...args),
 }));
 
+const mockAccountUsers = {
+  withAdminChangeLock: (fn) => fn(),
+  countOtherEnabledAdmins: jest.fn(async () => 1),
+  auditAccountChange: jest.fn(async () => null),
+  actorFromRequest: (req) => ({ type: 'user', id: String(req.user?.id) }),
+};
+jest.mock('~/server/services/MindStone/users', () => mockAccountUsers);
+
 jest.mock('~/server/services/Endpoints/agents/subagentThreadStore', () => ({
   cancelAndDrainForOwner: (...args) => mockCancelAndDrainSubagentThreads(...args),
 }));
 
+const mockRestoreUserSchedules = jest.fn();
 jest.mock('~/server/services/Schedules', () => ({
   quiesceUserSchedules: (...args) => mockQuiesceUserSchedules(...args),
+  restoreUserSchedulesFromDeletion: (...args) => mockRestoreUserSchedules(...args),
 }));
 
 jest.mock('~/server/services/Config', () => ({
@@ -172,7 +183,11 @@ jest.mock('~/cache', () => ({
   getLogStores: jest.fn(),
 }));
 
-const { deleteUserController } = require('~/server/controllers/UserController');
+const {
+  deleteUserController,
+  stopAccountWork,
+  resumeAccountSchedules,
+} = require('~/server/controllers/UserController');
 const { deleteOwnedAgentCheckpoints } = require('@librechat/api');
 
 function createRes() {
@@ -457,5 +472,173 @@ describe('deleteUserController - 2FA enforcement', () => {
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.send).toHaveBeenCalledWith({ message: 'User deleted' });
     expect(mockDeleteMessages).toHaveBeenCalled();
+  });
+});
+
+describe('stopAccountWork (MindStone Console #164: disabling stops running work)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockQuiesceUserSchedules.mockResolvedValue(true);
+  });
+
+  it("pauses the account's schedules, stopping each scheduled run with its stamp, before stopping generations", async () => {
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine']);
+    mockGetAgentJob.mockResolvedValue({
+      metadata: { userId: 'user1', tenantId: 'tenant-1' },
+      createdAt: 123,
+    });
+    mockAbortJob.mockResolvedValueOnce({ success: true });
+
+    await stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' });
+
+    expect(mockQuiesceUserSchedules.mock.calls).toEqual([
+      ['user1', 'account-disabled:user1', 'disabled'],
+    ]);
+    expect(mockQuiesceUserSchedules.mock.invocationCallOrder[0]).toBeLessThan(
+      mockAbortJob.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('still stops generations when scheduled runs cannot be confirmed stopped, then says so', async () => {
+    mockQuiesceUserSchedules.mockResolvedValueOnce(false);
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine']);
+    mockGetAgentJob.mockResolvedValue({
+      metadata: { userId: 'user1', tenantId: 'tenant-1' },
+      createdAt: 123,
+    });
+    mockAbortJob.mockResolvedValueOnce({ success: true });
+
+    await expect(stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' })).rejects.toThrow(
+      'Could not confirm these stopped: scheduled runs',
+    );
+    expect(mockAbortJob).toHaveBeenCalledTimes(1);
+  });
+
+  it('resumeAccountSchedules restores exactly the rows the Disable paused, and passes on a failure', async () => {
+    mockRestoreUserSchedules.mockResolvedValueOnce(undefined);
+    await resumeAccountSchedules('user1');
+    expect(mockRestoreUserSchedules.mock.calls).toEqual([['user1', 'account-disabled:user1']]);
+    mockRestoreUserSchedules.mockRejectedValueOnce(new Error('restore failed'));
+    await expect(resumeAccountSchedules('user1')).rejects.toThrow('restore failed');
+  });
+
+  it("stops trigger deliveries, delegations, then only this account's generations, and waits for them", async () => {
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine', 'theirs']);
+    mockGetAgentJob.mockImplementation(async (streamId) =>
+      streamId === 'mine'
+        ? { metadata: { userId: 'user1', tenantId: 'tenant-1' }, createdAt: 123 }
+        : { metadata: { userId: 'someone-else', tenantId: 'tenant-1' }, createdAt: 456 },
+    );
+    mockAbortJob.mockResolvedValueOnce({ success: true });
+
+    await stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' });
+
+    expect(mockDrainAgentTriggerDeliveriesForUser).toHaveBeenCalledWith('user1');
+    expect(mockCancelAndDrainSubagentThreads).toHaveBeenCalledWith('user1', 'tenant-1');
+    expect(mockAbortJob.mock.calls).toEqual([
+      ['mine', { expectedCreatedAt: 123, awaitProviderDrain: true }],
+    ]);
+    expect(mockDrainAgentTriggerDeliveriesForUser.mock.invocationCallOrder[0]).toBeLessThan(
+      mockAbortJob.mock.invocationCallOrder[0],
+    );
+    expect(mockCancelAndDrainSubagentThreads.mock.invocationCallOrder[0]).toBeLessThan(
+      mockAbortJob.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('still stops delegations and generations when the trigger drain fails, then says what failed', async () => {
+    mockDrainAgentTriggerDeliveriesForUser.mockRejectedValueOnce(new Error('drain timed out'));
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine']);
+    mockGetAgentJob.mockResolvedValue({
+      metadata: { userId: 'user1', tenantId: 'tenant-1' },
+      createdAt: 123,
+    });
+    mockAbortJob.mockResolvedValueOnce({ success: true });
+
+    await expect(stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' })).rejects.toThrow(
+      'Could not confirm these stopped: trigger deliveries',
+    );
+    expect(mockCancelAndDrainSubagentThreads).toHaveBeenCalledWith('user1', 'tenant-1');
+    expect(mockAbortJob).toHaveBeenCalledWith('mine', {
+      expectedCreatedAt: 123,
+      awaitProviderDrain: true,
+    });
+  });
+
+  it('cancels delegations once more after the generations stop, for a child admitted meanwhile', async () => {
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine']);
+    mockGetAgentJob.mockResolvedValue({
+      metadata: { userId: 'user1', tenantId: 'tenant-1' },
+      createdAt: 123,
+    });
+    mockAbortJob.mockResolvedValueOnce({ success: true });
+
+    await stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' });
+
+    expect(mockCancelAndDrainSubagentThreads).toHaveBeenCalledTimes(2);
+    expect(mockCancelAndDrainSubagentThreads.mock.invocationCallOrder[1]).toBeGreaterThan(
+      mockAbortJob.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('throws when a generation cannot be confirmed stopped', async () => {
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine']);
+    mockGetAgentJob.mockResolvedValue({
+      metadata: { userId: 'user1', tenantId: 'tenant-1' },
+      createdAt: 123,
+    });
+    mockAbortJob.mockResolvedValueOnce({ success: false });
+
+    await expect(stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' })).rejects.toThrow(
+      'Could not confirm these stopped: generations',
+    );
+  });
+});
+
+describe('deleting your own account, where that is allowed (MindStone Console #160)', () => {
+  const selfReq = (role) => ({
+    user: { id: 'user1', _id: 'user1', email: 'a@b.com', role, tenantId: 'tenant-1' },
+    body: {},
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetUserById.mockResolvedValue({ _id: 'user1', twoFactorEnabled: false });
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValue([]);
+  });
+
+  it('refuses the only active Admin, and deletes nothing', async () => {
+    mockAccountUsers.countOtherEnabledAdmins.mockResolvedValueOnce(0);
+    const res = createRes();
+    await deleteUserController(selfReq('ADMIN'), res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(mockAccountUsers.auditAccountChange).not.toHaveBeenCalled();
+    expect(mockDeleteMessages).not.toHaveBeenCalled();
+  });
+
+  it('is recorded as started before anything is removed, then as finished', async () => {
+    const res = createRes();
+    await deleteUserController(selfReq('USER'), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    const calls = mockAccountUsers.auditAccountChange.mock.calls.map(([entry]) => [
+      entry.action,
+      entry.outcome,
+      entry.failClosed,
+    ]);
+    expect(calls).toEqual([
+      ['user.deleted', 'pending', true],
+      ['user.deleted', 'success', false],
+    ]);
+    expect(mockAccountUsers.auditAccountChange.mock.invocationCallOrder[0]).toBeLessThan(
+      mockDeleteMessages.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('removes nothing when the audit log cannot record it', async () => {
+    mockAccountUsers.auditAccountChange.mockRejectedValueOnce(new Error('audit down'));
+    const res = createRes();
+    await deleteUserController(selfReq('USER'), res);
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(mockDeleteMessages).not.toHaveBeenCalled();
   });
 });

@@ -1,11 +1,14 @@
-import { useContext, useCallback } from 'react';
+import { useCallback } from 'react';
 import Cookies from 'js-cookie';
 import { useRecoilState } from 'recoil';
-import { ThemeContext } from '@librechat/client';
 import type { ComponentType } from 'react';
 import type { TranslationKeys } from '~/hooks';
-import { ThemeSelector, LangSelector } from '~/components/Appearance';
+import {
+  ModeChoiceSelector,
+  ThemeChoiceSelector,
+} from '~/components/MindStone/appearance/ThemeModeSelectors';
 import ToggleSwitch from '../SettingsTabs/ToggleSwitch';
+import { LangSelector } from '~/components/Appearance';
 import store from '~/store';
 
 export function toggleControl(opts: {
@@ -26,10 +29,13 @@ export function toggleControl(opts: {
   return Control;
 }
 
+/** Theme and Mode are two settings (console #154); each saves through the AppearanceProvider. */
 export function ThemeSetting() {
-  const { theme, setTheme } = useContext(ThemeContext);
-  const onChange = useCallback((value: string) => setTheme(value), [setTheme]);
-  return <ThemeSelector theme={theme} onChange={onChange} />;
+  return <ThemeChoiceSelector />;
+}
+
+export function ModeSetting() {
+  return <ModeChoiceSelector />;
 }
 
 export function LangSetting() {

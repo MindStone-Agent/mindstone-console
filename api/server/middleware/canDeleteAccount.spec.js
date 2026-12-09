@@ -71,7 +71,7 @@ describe('canDeleteAccount', () => {
       process.env.ALLOW_ACCOUNT_DELETION = 'false';
     });
 
-    it('allows admin with ACCESS_ADMIN grant (real DB check)', async () => {
+    it('blocks an Admin with the ACCESS_ADMIN grant too: off means off for everyone (MindStone Console #160)', async () => {
       const admin = await User.create({
         name: 'Admin',
         email: 'admin@test.com',
@@ -88,11 +88,13 @@ describe('canDeleteAccount', () => {
       });
 
       const next = jest.fn();
+      const res = makeRes();
       const req = { user: { id: admin._id.toString(), role: SystemRoles.ADMIN } };
 
-      await canDeleteAccount(req, makeRes(), next);
+      await canDeleteAccount(req, res, next);
 
-      expect(next).toHaveBeenCalled();
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(403);
     });
 
     it('blocks regular user without ACCESS_ADMIN grant', async () => {
@@ -133,7 +135,7 @@ describe('canDeleteAccount', () => {
       expect(res.status).toHaveBeenCalledWith(403);
     });
 
-    it('allows user-level grant (not just role-level)', async () => {
+    it('blocks a user-level ACCESS_ADMIN grant too (MindStone Console #160)', async () => {
       const user = await User.create({
         name: 'Privileged User',
         email: 'priv@test.com',
@@ -150,11 +152,13 @@ describe('canDeleteAccount', () => {
       });
 
       const next = jest.fn();
+      const res = makeRes();
       const req = { user: { id: user._id.toString(), role: SystemRoles.USER } };
 
-      await canDeleteAccount(req, makeRes(), next);
+      await canDeleteAccount(req, res, next);
 
-      expect(next).toHaveBeenCalled();
+      expect(next).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(403);
     });
 
     it('blocks when user is undefined — does not throw', async () => {

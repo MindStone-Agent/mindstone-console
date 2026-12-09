@@ -135,6 +135,7 @@ export function createUserMethods(
     recoveredAt: Date,
   ) => Promise<'acquired' | 'in_progress' | 'missing'>;
   cancelAgentTriggerUserDeletion: (userId: string, startedAt: Date) => Promise<boolean>;
+  isAccountDisabled: (userId: string) => Promise<boolean>;
   isAgentTriggerPrincipalActive: (userId: string) => Promise<boolean>;
   fenceSubagentAdmission: (userId: string, token: string, fencedUntil: Date) => Promise<void>;
   renewSubagentAdmission: (userId: string, token: string, fencedUntil: Date) => Promise<boolean>;
@@ -151,6 +152,10 @@ export function createUserMethods(
   updateUserStatefulCodeEnvironment: (
     userId: string,
     environment: StatefulCodeEnvironment,
+  ) => Promise<IUser | null>;
+  updateUserAppearance: (
+    userId: string,
+    appearance: { theme?: string; themeMode?: string },
   ) => Promise<IUser | null>;
 } {
   /**
@@ -481,6 +486,18 @@ export function createUserMethods(
     return false;
   }
 
+  /**
+   * MindStone Console #164: whether an Admin has disabled the account. Admission paths recheck it
+   * after their job exists, beside the account-deletion fence, so work already past sign-in when
+   * the account is disabled can't start (and a job created before the disable is in the stop's
+   * snapshot). It is kept apart from the deletion predicates on purpose: those also gate writes
+   * (usage, task results) that must still happen for an account that will be enabled again.
+   */
+  async function isAccountDisabled(userId: string): Promise<boolean> {
+    const User = mongoose.models.User;
+    return (await User.exists({ _id: userId, disabledAt: { $ne: null } })) != null;
+  }
+
   async function isAgentTriggerPrincipalActive(userId: string): Promise<boolean> {
     const User = mongoose.models.User;
     return (
@@ -649,6 +666,31 @@ export function createUserMethods(
     const updated = await User.findByIdAndUpdate(
       userId,
       { $set: { 'personalization.statefulCodeEnvironment': environment } },
+      { new: true, runValidators: true },
+    ).lean<IUser>();
+    if (updated) {
+      await invalidateAuthUserDocCache(userId);
+    }
+    return updated;
+  }
+
+  /**
+   * Sets the person's Theme and/or Mode (MindStone Console #154) and nothing else. Unlike updateUser,
+   * it leaves expiresAt alone, so saving a theme never stops an unverified account from expiring.
+   */
+  async function updateUserAppearance(
+    userId: string,
+    appearance: { theme?: string; themeMode?: string },
+  ): Promise<IUser | null> {
+    const $set: Record<string, string> = {};
+    if (appearance.theme !== undefined) $set['personalization.theme'] = appearance.theme;
+    if (appearance.themeMode !== undefined)
+      $set['personalization.themeMode'] = appearance.themeMode;
+    if (Object.keys($set).length === 0) return null;
+    const User = mongoose.models.User;
+    const updated = await User.findByIdAndUpdate(
+      userId,
+      { $set },
       { new: true, runValidators: true },
     ).lean<IUser>();
     if (updated) {
@@ -839,6 +881,7 @@ export function createUserMethods(
     beginAgentTriggerUserDeletion,
     recoverStaleAgentTriggerUserDeletion,
     cancelAgentTriggerUserDeletion,
+    isAccountDisabled,
     isAgentTriggerPrincipalActive,
     fenceSubagentAdmission,
     renewSubagentAdmission,
@@ -848,6 +891,7 @@ export function createUserMethods(
     updateUserPlugins,
     toggleUserMemories,
     updateUserStatefulCodeEnvironment,
+    updateUserAppearance,
   };
 }
 

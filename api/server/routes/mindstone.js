@@ -302,6 +302,9 @@ function requireForMethod(req, res, next) {
  * reading the gateway config). The bytes come from the gateway's GET /admin/files/<id> and go to the
  * browser as a download, never shown inline: the type only from the allow-list below, always an
  * attachment, nosniff, a sandbox CSP, no caching. The name in the path is decoration; the id decides.
+ * The types are the gateway's list (MindStone-Agent file-store.ts SERVED_TYPES) and octet-stream, matched
+ * exactly; a text type here (csv, txt, md, json) is saved, never rendered or run, because of the
+ * attachment and nosniff.
  */
 const FILE_ID = /^[0-9a-f]{32}$/;
 const FILE_TYPES = new Set([
@@ -314,6 +317,8 @@ const FILE_TYPES = new Set([
   'text/csv',
   'text/plain',
   'text/markdown',
+  // A tool's generated data, such as a scenario file (MindStone-Agent #426).
+  'application/json',
   'application/zip',
   'application/octet-stream',
 ]);

@@ -73,6 +73,8 @@ const subagentThreadTaskStore = createSubagentThreadTaskStore(
   },
   {
     isOwnerActive: db.isSubagentOwnerAdmissible,
+    /** MindStone Console #164: no new child for an account an Admin has disabled. */
+    isOwnerDisabled: db.isAccountDisabled,
     fenceOwnerAdmission: db.fenceSubagentAdmission,
     renewOwnerAdmission: db.renewSubagentAdmission,
     releaseOwnerAdmission: db.releaseSubagentAdmission,
