@@ -440,10 +440,9 @@ router.get(['/files/:id', '/files/:id/:name'], requireRead, async (req, res) => 
 
 // Express 5 path syntax: a named wildcard, whose value is an array of segments.
 /**
- * Microsoft Teams (#405): the Console saves only what its card shows. Where the connector sends its client secret,
- * whose signing keys it trusts and which env var or file it reads are set on the gateway host, and the gateway
- * refuses them too; this is a second layer (fixes a credential-exposure issue reported privately,
- * GHSA-95v5-rhf2-g45c). The card sends these keys only as null (clearing a host value), which passes.
+ * Microsoft Teams (#405): the Console saves only what its card shows; these settings are set on the gateway host, and
+ * the gateway refuses them too (MindStone-Agent #415 review). The card sends them only as null (clearing a host
+ * value), which passes.
  */
 const TEAMS_HOST_ONLY = [
   'tokenUrl',
