@@ -92,7 +92,12 @@ try {
   threw = true;
 }
 check(threw, 'control: that record makes shellTurnVerdict itself throw');
-const safe = classifyShellTurn({ records: [ask, hostile, say('x')], marker, want, reply: 'x' });
+let safe;
+try {
+  safe = classifyShellTurn({ records: [ask, hostile, say('x')], marker, want, reply: 'x' });
+} catch (error) {
+  safe = { kind: 'threw', why: String(error) };
+}
 check(safe.kind === 'unclassified' && /couldn't be classified/.test(safe.why), "classifyShellTurn: a record that throws is unclassified, it doesn't throw");
 check(classifyShellTurn({ records: [ask, call('t1', cmd), result('t1', want), say(want)], marker, want, reply: want }).kind === 'ok', 'classifyShellTurn: otherwise the same verdict');
 
