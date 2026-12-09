@@ -201,6 +201,26 @@ describe('MindStone > Users (console #160)', () => {
     await waitFor(() => expect(auditReads()).toBeGreaterThan(before));
   });
 
+  it('a refusal still reads as the server said it when the reload after it fails too', async () => {
+    mockDelete.mockRejectedValue({
+      response: {
+        data: { error: "The delete didn't finish. If the account is still listed, try again." },
+      },
+    });
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    mockGet.mockRejectedValue({ response: { data: { error: 'Could not list the users.' } } });
+    fireEvent.click(button('pat@example.com', 'Delete') as HTMLElement);
+    fireEvent.change(
+      within(row('pat@example.com')).getByLabelText('Type pat@example.com to confirm'),
+      { target: { value: 'pat@example.com' } },
+    );
+    fireEvent.click(within(row('pat@example.com')).getByRole('button', { name: 'Delete account' }));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(4));
+    expect(await screen.findByRole('status')).toHaveTextContent("The delete didn't finish.");
+    expect(screen.getByRole('status')).not.toHaveTextContent('Could not list the users.');
+  });
+
   it('disable asks first and says nothing they own is deleted; reset shows the new temporary password', async () => {
     mockPost.mockImplementation(async (url: string) =>
       url.endsWith('/reset-password') ? { temporaryPassword: 'Reset-pass-XYZ_123' } : {},

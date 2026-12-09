@@ -252,10 +252,11 @@ export default function MindStoneUsersView() {
       close();
       await load(query, Math.max(PAGE, items?.length ?? PAGE));
     } catch (error) {
-      setMessage({ ok: false, text: errorText(error) ?? localize('com_mindstone_not_changed') });
-      // A refused change can still have changed something (a delete that didn't finish), and the
-      // list and Account changes should show it.
+      // A refused change can still have changed something (a delete that didn't finish), so the
+      // list and Account changes reload. The refusal is set after, so it's what the Admin reads
+      // even when that reload fails too.
       await load(query, Math.max(PAGE, items?.length ?? PAGE));
+      setMessage({ ok: false, text: errorText(error) ?? localize('com_mindstone_not_changed') });
     } finally {
       setBusy(false);
     }
