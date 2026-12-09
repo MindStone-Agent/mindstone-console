@@ -491,7 +491,9 @@ describe('stopAccountWork (MindStone Console #164: disabling stops running work)
 
     await stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' });
 
-    expect(mockQuiesceUserSchedules.mock.calls).toEqual([['user1', 'account-disabled:user1']]);
+    expect(mockQuiesceUserSchedules.mock.calls).toEqual([
+      ['user1', 'account-disabled:user1', 'disabled'],
+    ]);
     expect(mockQuiesceUserSchedules.mock.invocationCallOrder[0]).toBeLessThan(
       mockAbortJob.mock.invocationCallOrder[0],
     );

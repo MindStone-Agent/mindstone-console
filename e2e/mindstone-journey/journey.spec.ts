@@ -3482,8 +3482,8 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
     // #164: long enough for a real model to still be writing when the Admin disables. The
     // gateway's mock provider answers at once, so a mock run notes MOCK for this part instead.
     const LONG_REPLY = 'Count from 1 to 1000, one number per line, then write DONE.';
-    /** The long reply's end: its last number or DONE, on a line of its own. */
-    const REPLY_END = /^\s*(?:1000|DONE)\s*$/m;
+    /** The long reply's end: its last number or DONE, leading a line (a list mark or punctuation allowed). */
+    const REPLY_END = /^\W*(?:1000|DONE)\b/m;
     const midReply = PROVIDER !== 'mock';
     let longConvo = '';
     await test.step('U2: the Admin adds a User on the Users page and gets a temporary password, shown once', async () => {
@@ -3546,7 +3546,7 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
             message: 'the long reply has started to show',
             timeout: 60_000,
           })
-          .toMatch(/^\s*3\s*$/m);
+          .toMatch(/\b3\b/);
       } else {
         note(
           testInfo,

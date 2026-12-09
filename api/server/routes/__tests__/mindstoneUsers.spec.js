@@ -605,6 +605,37 @@ describe('Users routes (console #160)', () => {
     expect((await db.getUserById(userId)).disabledAt ?? null).toBeNull();
   });
 
+  it('a Delete waits for a stop still running, and passes on that the account is disabled', async () => {
+    let finishStop;
+    mockStopAccountWork.mockImplementationOnce(
+      () => new Promise((resolve) => (finishStop = resolve)),
+    );
+    const disabling = request(app)
+      .post(`/api/mindstone-users/${userId}/disable`)
+      .set(as(adminId))
+      .then((r) => r);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    let deleteStartedAt = 0;
+    mockDeleteUserAccount.mockImplementationOnce(async ({ user }) => {
+      deleteStartedAt = Date.now();
+      await mongoose.models.User.deleteOne({ _id: user._id });
+    });
+    const deleting = request(app)
+      .delete(`/api/mindstone-users/${userId}`)
+      .set(as(adminId))
+      .send({ confirm: 'user@example.com' })
+      .then((r) => r);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(deleteStartedAt).toBe(0);
+    const stopFinishedAt = Date.now();
+    finishStop();
+    expect((await disabling).status).toBe(200);
+    expect((await deleting).status).toBe(200);
+    expect(deleteStartedAt).toBeGreaterThanOrEqual(stopFinishedAt);
+    // Delete keeps a disabled account's schedules under the Disable's pause (UserController).
+    expect(mockDeleteUserAccount.mock.calls[0][0].user.disabledAt).toBeInstanceOf(Date);
+  });
+
   it('Stop running work ends the sessions too, so it also retries a revoke that failed', async () => {
     await db.updateUser(userId, { disabledAt: new Date() });
     await db.createSession(userId);

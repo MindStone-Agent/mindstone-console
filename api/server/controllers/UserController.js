@@ -462,7 +462,7 @@ const stopAccountWork = async ({ userId, tenantId: accountTenantId }) => {
   const tenantId = accountTenantId || undefined;
   const failures = [];
   const pauseSchedules = async () => {
-    if (!(await quiesceUserSchedules(userId, disabledScheduleToken(userId)))) {
+    if (!(await quiesceUserSchedules(userId, disabledScheduleToken(userId), 'disabled'))) {
       throw new Error('Scheduled runs could not be confirmed stopped');
     }
   };
@@ -504,6 +504,7 @@ const resumeAccountSchedules = (userId) =>
 const deleteUserAccount = async (req) => {
   const { user } = req;
   const tenantId = user.tenantId || undefined;
+  const accountDisabled = user.disabledAt != null;
   let triggerDeletionFence;
   let scheduleSuspensionToken;
   let userDeleted = false;
@@ -530,7 +531,10 @@ const deleteUserAccount = async (req) => {
     // A later cascade step (or this drain) can still fail and cancel the deletion, and the
     // catch below restores exactly this attempt's rows — so a failed deletion never leaves
     // a live user with silently disabled, erasure-eligible schedules.
-    scheduleSuspensionToken = randomUUID();
+    // A disabled account's schedules are already paused under its own token (#164). Deleting it
+    // pauses under that same token, so the rows are never taken over, and a failed deletion
+    // leaves them paused for Enable to restore rather than turning them back on.
+    scheduleSuspensionToken = accountDisabled ? disabledScheduleToken(user.id) : randomUUID();
     if (!(await quiesceUserSchedules(user.id, scheduleSuspensionToken))) {
       throw new Error('Scheduled executions could not be confirmed stopped');
     }
@@ -624,7 +628,8 @@ const deleteUserAccount = async (req) => {
     // by this older snapshot, and where a second deletion attempt could re-suspend these
     // rows under a new token — making this restore a no-op and stranding the disabled
     // snapshot permanently.
-    if (scheduleSuspensionToken != null && !userDeleted) {
+    // A disabled account's schedules stay paused: Enable restores them (#164).
+    if (scheduleSuspensionToken != null && !userDeleted && !accountDisabled) {
       try {
         await restoreUserSchedulesFromDeletion(user.id, scheduleSuspensionToken);
       } catch (restoreError) {

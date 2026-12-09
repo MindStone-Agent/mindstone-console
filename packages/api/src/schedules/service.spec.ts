@@ -46,6 +46,7 @@ function makeService(
   getActiveRunsForUser: jest.Mock<Promise<ActiveRun[]>, [string]>,
   getAppConfig?: SchedulesServiceDeps['getAppConfig'],
   enqueueAgentTrigger: SchedulesServiceDeps['enqueueAgentTrigger'] = jest.fn(async () => undefined),
+  extraMethods: Record<string, jest.Mock> = {},
 ): ReturnType<typeof createSchedulesService> {
   recordRunOutcome = jest.fn(async () => undefined);
   const methods = {
@@ -57,6 +58,7 @@ function makeService(
     getScheduleRunAbortState: jest.fn(async () => null),
     markRunAbortPersisted: jest.fn(async () => undefined),
     recordRunOutcome,
+    ...extraMethods,
   };
   const deps = {
     methods,
@@ -1414,6 +1416,72 @@ describe('quiesceUserSchedules drain wait', () => {
     // An approval that will never be consumed must not keep the account undeletable.
     expect(recordRunOutcome).toHaveBeenCalledWith(
       expect.objectContaining({ scheduleId: 's1', status: 'interrupted' }),
+    );
+  });
+
+  it.each([
+    [undefined, 'Account deleted while awaiting approval'],
+    ['deletion' as const, 'Account deleted while awaiting approval'],
+    ['disabled' as const, 'Account disabled while awaiting approval'],
+  ])('settles a paused row with the reason for its cause (%s)', async (cause, reason) => {
+    jest.useFakeTimers();
+    mockJobStore = {
+      getJob: jest.fn(async () => ({
+        status: 'requires_action',
+        scheduleId: 's1',
+        scheduledFor: '2026-01-01T00:00:00.000Z',
+        createdAt: 1,
+      })),
+    };
+    const service = makeService(
+      jest.fn<Promise<ActiveRun[]>, [string]>().mockResolvedValue([pausedRun()]),
+    );
+    const pending = service.quiesceUserSchedules('user-1', 'attempt-1', cause);
+    await jest.advanceTimersByTimeAsync(10_000);
+    await pending;
+    expect(recordRunOutcome).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduleId: 's1', status: 'interrupted', error: reason }),
+    );
+  });
+
+  it.each([
+    [undefined, 'Schedule deleted while the run was active'],
+    ['disabled' as const, 'Account disabled while the run was active'],
+  ])('records a live run it aborts with the reason for its cause (%s)', async (cause, reason) => {
+    jest.useFakeTimers();
+    mockJobStore = {
+      getJob: jest.fn(async () => ({
+        status: 'running',
+        scheduleId: 's1',
+        scheduledFor: '2026-01-01T00:00:00.000Z',
+        createdAt: 1,
+      })),
+      deleteJob: jest.fn(async () => undefined),
+    } as unknown as typeof mockJobStore;
+    const manager = jest.requireMock('../stream/GenerationJobManager').GenerationJobManager;
+    manager.abortJob = jest.fn(async () => ({
+      success: true,
+      signalDelivered: true,
+      jobData: { status: 'running' },
+    }));
+    // Recording the outcome reads the schedule and tries the deferred erase.
+    const service = makeService(
+      jest
+        .fn<Promise<ActiveRun[]>, [string]>()
+        .mockResolvedValueOnce([{ ...run(), status: 'started' }])
+        .mockResolvedValue([]),
+      undefined,
+      undefined,
+      {
+        getScheduleById: jest.fn(async () => null),
+        eraseScheduleIfDrained: jest.fn(async () => undefined),
+      },
+    );
+    const pending = service.quiesceUserSchedules('user-1', 'attempt-1', cause);
+    await jest.advanceTimersByTimeAsync(10_000);
+    await expect(pending).resolves.toBe(true);
+    expect(recordRunOutcome).toHaveBeenCalledWith(
+      expect.objectContaining({ scheduleId: 's1', status: 'interrupted', error: reason }),
     );
   });
 

@@ -47,7 +47,7 @@ const probe = (status, json = {}, route = '/api/x') => ({ method: 'GET', path: r
 const passes = (result, expectation) => probeReasons(result, expectation).length === 0;
 
 // --- stoppedReplyReasons (J16, console #164): the gateway's record of a stopped reply ---
-const end = (text) => /^\s*(?:1000|DONE)\s*$/m.test(text);
+const end = (text) => /^\W*(?:1000|DONE)\b/m.test(text);
 const user = { sessionKey: 'k:c1', role: 'user', text: 'Count from 1 to 1000, one number per line, then write DONE.' };
 const stoppedEntry = { sessionKey: 'k:c1', role: 'assistant', text: '1\n2\n3\n4', metadata: { stopped: true } };
 const finished = { sessionKey: 'k:c1', role: 'assistant', text: '1\n2\n...\n999\n1000\nDONE', metadata: {} };
@@ -61,6 +61,7 @@ check(/no assistant entry is marked stopped/.test(stoppedReplyReasons([user], en
 check(/no assistant entry is marked stopped/.test(stoppedReplyReasons([user, { ...stoppedEntry, metadata: { stopped: 'true' } }], end).join()), 'stopped reply: stopped must be exactly true');
 check(/reached the reply's end/.test(stoppedReplyReasons([user, { ...stoppedEntry, text: '1\n2\n1000\nDONE' }], end).join()), "stopped reply: a stopped entry that holds the end fails (the stop came too late to prove anything)");
 check(/reached the reply's end/.test(stoppedReplyReasons([user, stoppedEntry, finished], end).join()), 'stopped reply: a stopped entry beside a finished one fails');
+check(['1\n2\n1000.', '- 999\n- 1000', '1\n2\nDONE.'].every((text) => /reached the reply's end/.test(stoppedReplyReasons([user, { ...stoppedEntry, text }], end).join())), 'stopped reply: the end with punctuation or a list mark still counts as the end');
 
 // --- probeReasons ---
 check(passes(probe(200), { status: 200 }), 'probe: the expected status passes');

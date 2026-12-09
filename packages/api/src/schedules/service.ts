@@ -52,10 +52,28 @@ const TERMINAL_JOB_OUTCOMES: Record<string, ScheduleRunOutcomeStatus | undefined
   aborted: 'interrupted',
 };
 
-/** Reason text recorded when account-deletion quiesce settles a run itself. */
-const QUIESCE_SETTLE_ERRORS: Partial<Record<ScheduleRunOutcomeStatus, string>> = {
-  interrupted: 'Account deleted while awaiting approval',
-  error: 'Run ended in error',
+/**
+ * Why a user's schedules are being quiesced: the account is being deleted, or it was disabled
+ * (MindStone Console #164) and comes back on Enable. Only the reason text recorded on a run differs.
+ */
+export type QuiesceCause = 'deletion' | 'disabled';
+
+/** Reason text recorded when a quiesce settles a run itself, by cause. */
+const QUIESCE_SETTLE_ERRORS: Record<
+  QuiesceCause,
+  Partial<Record<ScheduleRunOutcomeStatus, string>>
+> = {
+  deletion: { interrupted: 'Account deleted while awaiting approval', error: 'Run ended in error' },
+  disabled: {
+    interrupted: 'Account disabled while awaiting approval',
+    error: 'Run ended in error',
+  },
+};
+
+/** Reason text recorded on a run a quiesce aborted while it was active, by cause. */
+const QUIESCE_ABORT_ERRORS: Record<QuiesceCause, string> = {
+  deletion: 'Schedule deleted while the run was active',
+  disabled: 'Account disabled while the run was active',
 };
 
 /** Short schedule-document fence spanning capacity admission -> approval CAS. */
@@ -264,7 +282,7 @@ export interface SchedulesService {
    * must NOT proceed to destructive deletion — the durable barrier keeps refusing new work
    * while a later pass finishes the cascade.
    */
-  quiesceUserSchedules: (userId: string, token: string) => Promise<boolean>;
+  quiesceUserSchedules: (userId: string, token: string, cause?: QuiesceCause) => Promise<boolean>;
   /**
    * Reverses a quiesce whose account deletion was cancelled, re-enabling and re-arming only
    * the rows this exact attempt suspended. Safe to call even if quiesce never suspended a
@@ -1259,7 +1277,7 @@ export function createSchedulesService(
   async function abortActiveRun(
     run: { scheduleId: string; scheduledFor: Date; conversationId?: string },
     preserve: boolean,
-    options?: { stampRenewal?: boolean; settleAfterAbort?: boolean },
+    options?: { stampRenewal?: boolean; settleAfterAbort?: boolean; error?: string },
   ): Promise<boolean> {
     if (!run.conversationId) {
       return false;
@@ -1307,7 +1325,7 @@ export function createSchedulesService(
       scheduledFor: run.scheduledFor,
       status: 'interrupted',
       conversationId: run.conversationId,
-      error: 'Schedule deleted while the run was active',
+      error: options?.error ?? QUIESCE_ABORT_ERRORS.deletion,
     });
     if (!recorded) {
       return false;
@@ -1565,7 +1583,11 @@ export function createSchedulesService(
    * The suspension is reversible so a cancelled deletion can restore it (see
    * restoreUserSchedulesFromDeletion) rather than stranding a live user with erased rows.
    */
-  async function quiesceUserSchedules(userId: string, token: string): Promise<boolean> {
+  async function quiesceUserSchedules(
+    userId: string,
+    token: string,
+    cause: QuiesceCause = 'deletion',
+  ): Promise<boolean> {
     await methods.suspendUserSchedulesForDeletion(userId, token);
     const active = await methods.getActiveRunsForUser(userId);
     const unconfirmed: string[] = [];
@@ -1637,7 +1659,7 @@ export function createSchedulesService(
         // approval will never be consumed for a deleted account — `interrupted`. Without
         // this a single paused run blocked the account's deletion permanently.
         const settledStatus = retainedOutcome ?? 'interrupted';
-        const settledError = QUIESCE_SETTLE_ERRORS[settledStatus];
+        const settledError = QUIESCE_SETTLE_ERRORS[cause][settledStatus];
         const settled = await methods
           .recordRunOutcome({
             scheduleId: run.scheduleId,
@@ -1667,7 +1689,7 @@ export function createSchedulesService(
       }
       // Not settleable here (a live generation, or an unknown job): abort it and let the
       // bounded drain below wait for its own terminal outcome to land.
-      const aborted = await abortActiveRun(run, false);
+      const aborted = await abortActiveRun(run, false, { error: QUIESCE_ABORT_ERRORS[cause] });
       if (!aborted && run.conversationId) {
         unconfirmed.push(run.conversationId);
       }
