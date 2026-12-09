@@ -140,6 +140,18 @@ describe('MindStone > Users (console #160)', () => {
     expect(screen.queryByTestId('ms-users-temp-password')).toBeNull();
   });
 
+  it('an account that signs in with single sign-on shows its provider and offers no Reset password', async () => {
+    const sso = person({ id: 'sso', name: 'Sam', email: 'sam@example.com', provider: 'openid' });
+    serve([ME, PAT, sso]);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-sam@example.com');
+    expect(row('sam@example.com')).toHaveTextContent('Signs in with openid');
+    expect(screen.getByText(/Users chat with the agents\./)).toBeInTheDocument();
+    expect(button('sam@example.com', 'Reset password')).toBeNull();
+    expect(row('pat@example.com')).not.toHaveTextContent('Signs in with');
+    expect(button('pat@example.com', 'Reset password')).not.toBeNull();
+  });
+
   it('a refusal shows the server’s own words', async () => {
     mockPost.mockRejectedValue({
       response: { data: { error: 'Another account already uses that email.' } },
@@ -162,6 +174,7 @@ describe('MindStone > Users (console #160)', () => {
     await screen.findByTestId('ms-user-pat@example.com');
     fireEvent.click(button('pat@example.com', 'Delete') as HTMLElement);
     expect(row('pat@example.com')).toHaveTextContent('conversations, agents, files, memories');
+    expect(row('pat@example.com')).toHaveTextContent('shared links, schedules');
     expect(row('pat@example.com')).toHaveTextContent('disable the account instead');
     const go = within(row('pat@example.com')).getByRole('button', { name: 'Delete account' });
     expect(go).toBeDisabled();

@@ -348,7 +348,7 @@ router.get('/', async function (req, res) {
     }
 
     const adminPanelURL = process.env.ADMIN_PANEL_URL;
-    if (adminPanelURL || !payload.allowAccountDeletion) {
+    if (adminPanelURL) {
       try {
         const userId = req.user.id ?? req.user._id?.toString();
         if (userId) {
@@ -358,9 +358,6 @@ router.get('/', async function (req, res) {
           );
           if (hasAdminAccess && adminPanelURL) {
             payload.adminPanelURL = adminPanelURL;
-          }
-          if (hasAdminAccess && !payload.allowAccountDeletion) {
-            payload.allowAccountDeletion = true;
           }
         }
       } catch (err) {

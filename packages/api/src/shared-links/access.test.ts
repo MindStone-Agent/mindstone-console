@@ -537,4 +537,35 @@ describe('canAccessSharedLink', () => {
       expect((res._json as Record<string, string>).message).toContain('migration');
     });
   });
+
+  describe('a disabled owner (MindStone Console #160)', () => {
+    test('a public link stops working when its owner is disabled, and works again when enabled', async () => {
+      const User = mongoose.models.User;
+      await User.create({
+        _id: userId,
+        name: 'Owner',
+        email: `owner-${Date.now()}@example.com`,
+        provider: 'local',
+        disabledAt: new Date(),
+      });
+      const link = await createTestLink();
+      await grantPublicViewer(link._id);
+      process.env.ALLOW_SHARED_LINKS_PUBLIC = 'true';
+      const open = async () => {
+        const res = createRes();
+        const next = jest.fn();
+        await canAccessSharedLink(
+          createReq({ params: { shareId: link.shareId } }),
+          res,
+          next as unknown as NextFunction,
+        );
+        return { status: res._status, next: next.mock.calls.length };
+      };
+
+      expect(await open()).toEqual({ status: 404, next: 0 });
+      await User.updateOne({ _id: userId }, { $set: { disabledAt: null } });
+      expect(await open()).toEqual({ status: 0, next: 1 });
+      await User.deleteOne({ _id: userId });
+    });
+  });
 });

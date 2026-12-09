@@ -99,6 +99,8 @@ function toListItem(user) {
     /** The real role: an account can hold a custom role an Admin made under Roles. */
     role: user.role || SystemRoles.USER,
     status: user.disabledAt ? 'disabled' : 'active',
+    /** How the account signs in: 'local', or a single sign-on provider (openid, ldap, ...). */
+    provider: user.provider || 'local',
     mustChangePassword: Boolean(user.mustChangePassword),
     createdAt: user.createdAt ? new Date(user.createdAt).toISOString() : null,
     lastLoginAt: user.lastLoginAt ? new Date(user.lastLoginAt).toISOString() : null,

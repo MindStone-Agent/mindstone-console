@@ -23,6 +23,8 @@ export type UserItem = {
   username: string;
   role: Role;
   status: 'active' | 'disabled';
+  /** 'local', or the single sign-on provider the account signs in with. */
+  provider?: string;
   mustChangePassword: boolean;
   createdAt: string | null;
   lastLoginAt: string | null;
@@ -71,6 +73,9 @@ function errorText(error: unknown): string | undefined {
   const data = (error as { response?: { data?: { error?: unknown } } })?.response?.data;
   return typeof data?.error === 'string' ? data.error : undefined;
 }
+
+/** An account that signs in with single sign-on keeps its password with that provider. */
+const isSso = (u: UserItem) => (u.provider ?? 'local') !== 'local';
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : null);
 
@@ -484,6 +489,13 @@ export default function MindStoneUsersView() {
                         {u.mustChangePassword && (
                           <> · {localize('com_mindstone_users_must_change')}</>
                         )}
+                        {isSso(u) && (
+                          <>
+                            {' '}
+                            ·{' '}
+                            {localize('com_mindstone_users_signs_in_with', { 0: u.provider ?? '' })}
+                          </>
+                        )}
                       </p>
                       <p className="text-xs text-text-secondary">
                         {localize('com_mindstone_users_created_at', { 0: when(u.createdAt) ?? '' })}
@@ -505,14 +517,16 @@ export default function MindStoneUsersView() {
                         >
                           {localize('com_mindstone_users_edit')}
                         </button>
-                        <button
-                          type="button"
-                          className={secondary}
-                          disabled={busy}
-                          onClick={() => setMode({ kind: 'reset', id: u.id })}
-                        >
-                          {localize('com_mindstone_users_reset')}
-                        </button>
+                        {!isSso(u) && (
+                          <button
+                            type="button"
+                            className={secondary}
+                            disabled={busy}
+                            onClick={() => setMode({ kind: 'reset', id: u.id })}
+                          >
+                            {localize('com_mindstone_users_reset')}
+                          </button>
+                        )}
                         {!self &&
                           (u.status === 'disabled' ? (
                             <button

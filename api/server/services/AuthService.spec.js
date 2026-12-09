@@ -84,6 +84,7 @@ jest.mock('@librechat/api', () => {
 });
 jest.mock('~/models', () => ({
   findUser: jest.fn(),
+  deleteAllUserSessions: jest.fn(),
   findToken: jest.fn(),
   createUser: jest.fn(),
   updateUser: jest.fn(),
@@ -149,6 +150,7 @@ let storeOpenIDSession;
 let requestPasswordReset;
 let registerUser;
 let resetPassword;
+let deleteAllUserSessions;
 let resendVerificationEmail;
 let setAuthTokens;
 let setCloudFrontAuthCookies;
@@ -182,6 +184,7 @@ jest.isolateModules(() => {
     deleteSession,
     createToken,
     deleteTokens,
+    deleteAllUserSessions,
   } = require('~/models'));
   ({ getAppConfig } = require('~/server/services/Config'));
   ({ sendEmail } = require('~/server/utils'));
@@ -1006,6 +1009,20 @@ describe('resetPassword', () => {
       token: resetHash,
       type: 'password_reset',
     });
+  });
+
+  it('clears a temporary password and ends every session from before the reset (MindStone Console #160)', async () => {
+    const resetHash = bcrypt.hashSync('reset-token', 10);
+    findToken.mockResolvedValue({ token: resetHash, userId: 'user-reset', type: 'password_reset' });
+    updateUser.mockResolvedValue({ email: 'user@example.com' });
+
+    await resetPassword('user-reset', 'reset-token', 'new-password');
+
+    expect(updateUser).toHaveBeenCalledWith(
+      'user-reset',
+      expect.objectContaining({ mustChangePassword: false }),
+    );
+    expect(deleteAllUserSessions).toHaveBeenCalledWith({ userId: 'user-reset' });
   });
 
   it('should accept legacy reset tokens without affecting verification-shaped tokens', async () => {

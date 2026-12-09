@@ -43,6 +43,7 @@ const {
   generateToken,
   deleteUserById,
   rotateRefreshToken,
+  deleteAllUserSessions,
   generateRefreshToken,
   findSessionByRotatedRefreshToken,
 } = require('~/models');
@@ -596,7 +597,10 @@ const resetPassword = async (userId, token, password) => {
   }
 
   const hash = bcrypt.hashSync(password, 10);
-  const user = await updateUser(userId, { password: hash });
+  /** MindStone Console #160: a password the person chose themselves clears a temporary one, and
+   *  every session from before the reset ends, as an Admin's reset does. */
+  const user = await updateUser(userId, { password: hash, mustChangePassword: false });
+  await deleteAllUserSessions({ userId });
 
   if (checkEmailConfig()) {
     await sendEmail({

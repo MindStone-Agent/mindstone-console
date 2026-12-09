@@ -123,6 +123,14 @@ jest.mock('~/server/services/Agents/triggers', () => ({
   purgeAgentTriggerDeliveriesForUser: (...args) => mockPurgeAgentTriggerDeliveriesForUser(...args),
 }));
 
+const mockAccountUsers = {
+  withAdminChangeLock: (fn) => fn(),
+  countOtherEnabledAdmins: jest.fn(async () => 1),
+  auditAccountChange: jest.fn(async () => null),
+  actorFromRequest: (req) => ({ type: 'user', id: String(req.user?.id) }),
+};
+jest.mock('~/server/services/MindStone/users', () => mockAccountUsers);
+
 jest.mock('~/server/services/Endpoints/agents/subagentThreadStore', () => ({
   cancelAndDrainForOwner: (...args) => mockCancelAndDrainSubagentThreads(...args),
 }));

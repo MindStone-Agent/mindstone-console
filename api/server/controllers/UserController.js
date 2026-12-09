@@ -15,7 +15,13 @@ const {
   revokeUserCodeEnvironmentWorkers,
   finalizeMCPAuthorizationMutation,
 } = require('@librechat/api');
-const { Tools, Constants, FileSources, ResourceType } = require('librechat-data-provider');
+const {
+  Tools,
+  Constants,
+  FileSources,
+  SystemRoles,
+  ResourceType,
+} = require('librechat-data-provider');
 const { updateUserPluginAuth, deleteUserPluginAuth } = require('~/server/services/PluginService');
 const { verifyOTPOrBackupCode } = require('~/server/services/twoFactorService');
 const { verifyEmail, resendVerificationEmail } = require('~/server/services/AuthService');
@@ -28,6 +34,7 @@ const {
 } = require('~/server/services/MCPAuthorizationFenceRetry');
 const { processDeleteRequest } = require('~/server/services/Files/process');
 const subagentThreadTaskStore = require('~/server/services/Endpoints/agents/subagentThreadStore');
+const accountUsers = require('~/server/services/MindStone/users');
 const {
   drainAgentTriggerDeliveriesForUser,
   prepareAgentTriggerUserPurge,
@@ -613,7 +620,38 @@ const deleteUserController = async (req, res) => {
       }
     }
 
-    await deleteUserAccount(req);
+    /** MindStone Console #160: where people may delete their own account (it is off on a stack
+     *  install), the Users page's rules hold here too: the last active Admin can't go, the change
+     *  runs one at a time with the Users page's, and it's audited as started, then finished or not. */
+    const refused = await accountUsers.withAdminChangeLock(async () => {
+      if (
+        user.role === SystemRoles.ADMIN &&
+        (await accountUsers.countOtherEnabledAdmins(user.id)) < 1
+      ) {
+        return "You're the only active Admin, so you can't delete your account. Make another Admin first.";
+      }
+      const record = (outcome, failClosed = false) =>
+        accountUsers.auditAccountChange({
+          action: 'user.deleted',
+          actor: accountUsers.actorFromRequest(req),
+          target: user,
+          outcome,
+          failClosed,
+          metadata: { self: true },
+        });
+      await record('pending', true);
+      try {
+        await deleteUserAccount(req);
+      } catch (error) {
+        await record('failure');
+        throw error;
+      }
+      await record('success');
+      return null;
+    });
+    if (refused) {
+      return res.status(409).json({ message: refused });
+    }
     logger.info(`User deleted account. Email: ${user.email} ID: ${user.id}`);
     res.status(200).send({ message: 'User deleted' });
   } catch (err) {
