@@ -447,7 +447,9 @@ describe('MindStone > Users at phone width (console #169)', () => {
     const name = within(row('byhand.g8u3.person@corp.example.com')).getByTestId('ms-user-username');
     expect(name).toHaveTextContent('byhandg8u377');
     expect(name).toHaveAttribute('title', 'byhandg8u377');
-    expect(name).toHaveClass('inline-block', 'truncate');
+    expect(name).toHaveClass('min-w-0', 'truncate');
+    // A flex item, so the ellipsis applies; the label beside it never shrinks.
+    expect(name.parentElement).toHaveClass('inline-flex', 'max-w-full');
     expect(name.querySelector('wbr')).toBeNull();
     expect(name.className).not.toMatch(/break-all/);
   });
@@ -474,8 +476,234 @@ describe('MindStone > Users at phone width (console #169)', () => {
     );
     expect(actions).toHaveClass('grid', 'grid-cols-2', 'sm:flex');
     expect(within(actions).getAllByRole('button')).toHaveLength(4);
-    // With an odd number of actions the first spans both columns, so Delete, last, is never alone.
-    expect(actions).toHaveClass('[&>:first-child:nth-last-child(odd)]:col-span-2');
+    // #178: every action is one cell (Edit never spans both), and Delete, last, has its own row.
+    expect(actions.className).not.toMatch(/col-span-2/);
     expect(within(actions).getAllByRole('button').at(-1)).toHaveTextContent('Delete');
+    expect(within(actions).getAllByRole('button').at(-1)).toHaveClass('col-span-2', 'mt-2');
+  });
+});
+
+describe('MindStone > Users first-run polish (#178)', () => {
+  const OFF = person({
+    id: 'off',
+    name: 'Off Person',
+    email: 'off@example.com',
+    status: 'disabled',
+    createdAt: '2026-12-01T10:04:37.000Z',
+    lastLoginAt: '2026-12-09T14:22:51.000Z',
+  });
+  const ADMIN2 = person({ id: 'a2', name: 'Second Admin', email: 'a2@example.com', role: 'ADMIN' });
+
+  const disablePat = async () => {
+    mockPost.mockResolvedValue({});
+    fireEvent.click(button('pat@example.com', 'Disable')!);
+    fireEvent.click(button('pat@example.com', 'Disable account')!);
+    return screen.findByTestId('ms-users-banner');
+  };
+
+  it('shows the result of a change as a banner: icon, success colours, status role, dismiss', async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    const banner = await disablePat();
+    expect(banner).toHaveTextContent('Disabled pat@example.com and signed them out everywhere.');
+    expect(banner).toHaveAttribute('data-tone', 'success');
+    expect(banner).toHaveClass('border-status-success-border', 'bg-status-success-subtle');
+    expect(banner.querySelector('svg')).toHaveClass('text-status-success');
+    expect(banner.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    // The banner is inside the page's one status region, which stays mounted so a new result is announced.
+    const region = screen.getByRole('status');
+    expect(region).toContainElement(banner);
+    // The same text size as the intro, not larger.
+    expect(banner).toHaveClass('text-sm');
+  });
+
+  it('Dismiss removes it and moves focus to the accounts list, not the top of the page', async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    await disablePat();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(screen.queryByTestId('ms-users-banner')).toBeNull();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    expect(screen.getByRole('heading', { name: 'Accounts (2)' })).toHaveFocus();
+  });
+
+  it('an error stays until dismissed: no timer hides it, and opening a form leaves it', async () => {
+    jest.useFakeTimers();
+    try {
+      render(<MindStoneUsersView />);
+      await screen.findByTestId('ms-user-pat@example.com');
+      mockPost.mockRejectedValue({ response: { data: { error: 'The server said no.' } } });
+      fireEvent.click(button('pat@example.com', 'Disable')!);
+      fireEvent.click(button('pat@example.com', 'Disable account')!);
+      const banner = await screen.findByTestId('ms-users-banner');
+      expect(banner).toHaveAttribute('data-tone', 'error');
+      expect(banner).toHaveClass('border-status-error-border', 'bg-status-error-subtle');
+      expect(banner.querySelector('svg')).toHaveClass('text-status-error');
+      jest.advanceTimersByTime(10 * 60_000);
+      expect(screen.getByTestId('ms-users-banner')).toHaveTextContent('The server said no.');
+      // Opening another form is not a result: the error stays.
+      const add = screen.getByRole('button', { name: 'Add a user' });
+      await waitFor(() => expect(add).toBeEnabled());
+      fireEvent.click(add);
+      expect(screen.getByRole('heading', { name: 'Add a user' })).toBeInTheDocument();
+      expect(screen.getByTestId('ms-users-banner')).toHaveTextContent('The server said no.');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("a new action's result replaces the old banner", async () => {
+    serve([ME, PAT, OFF]);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-off@example.com');
+    await disablePat();
+    mockPost.mockResolvedValue({});
+    fireEvent.click(button('off@example.com', 'Enable')!);
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-users-banner')).toHaveTextContent('Enabled off@example.com.'),
+    );
+    expect(screen.getAllByTestId('ms-users-banner')).toHaveLength(1);
+    expect(screen.getByTestId('ms-users-banner')).not.toHaveTextContent('Disabled pat');
+  });
+
+  it('Delete has the destructive style and is set apart; the others keep the outline style', async () => {
+    serve([ME, PAT, OFF]);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-off@example.com');
+    for (const email of ['pat@example.com', 'off@example.com']) {
+      const del = button(email, 'Delete')!;
+      expect(del).toHaveClass('text-text-destructive', 'border-border-destructive');
+      expect(del).not.toHaveClass('border-accent-primary');
+      // Its own row at phone width, a wider gap above it.
+      expect(del).toHaveClass('col-span-2', 'mt-2', 'sm:ml-4');
+      expect(button(email, 'Edit')).toHaveClass('border-accent-primary');
+    }
+  });
+
+  it('for a disabled account, Enable is the primary button', async () => {
+    serve([ME, PAT, OFF]);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-off@example.com');
+    expect(button('off@example.com', 'Enable')).toHaveClass('bg-surface-submit', 'text-white');
+    expect(button('off@example.com', 'Stop running work')).toHaveClass('border-accent-primary');
+    expect(button('off@example.com', 'Stop running work')).not.toHaveClass('bg-surface-submit');
+  });
+
+  it('every button is at least 44 px tall at phone width', async () => {
+    serve([ME, PAT, OFF, ADMIN2], 2);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-off@example.com');
+    const buttons = [
+      screen.getByRole('button', { name: 'Add a user' }),
+      ...within(screen.getByTestId('ms-users-list')).getAllByRole('button'),
+    ];
+    expect(buttons.length).toBeGreaterThan(10);
+    for (const b of buttons) expect(b).toHaveClass('min-h-11', 'sm:min-h-0');
+    fireEvent.click(screen.getByRole('button', { name: 'Add a user' }));
+    for (const name of ['Create', 'Cancel'])
+      expect(screen.getByRole('button', { name })).toHaveClass('min-h-11');
+  });
+
+  it('Edit has the same width in every row: one grid cell, whatever the number of actions', async () => {
+    serve([ME, PAT, OFF, ADMIN2], 2);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-off@example.com');
+    const counts = ['me@example.com', 'pat@example.com', 'off@example.com', 'a2@example.com'].map(
+      (email) => {
+        const actions = within(row(email)).getByTestId('ms-user-actions');
+        expect(actions).toHaveClass('grid', 'grid-cols-2');
+        expect(actions.className).not.toMatch(/col-span/);
+        const edit = button(email, 'Edit')!;
+        expect(edit.className).not.toMatch(/col-span/);
+        return within(actions).getAllByRole('button').length;
+      },
+    );
+    // An Admin's own row (2), a disabled account (5) and the rest: Edit is the same in each.
+    expect(counts).toEqual([2, 4, 5, 4]);
+    const classes = new Set(
+      ['me@example.com', 'pat@example.com', 'off@example.com', 'a2@example.com'].map(
+        (email) => button(email, 'Edit')!.className,
+      ),
+    );
+    expect(classes.size).toBe(1);
+  });
+
+  it('the details column shrinks and wraps, keeping a gap from the actions', async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    const details = within(row('pat@example.com')).getByTestId('ms-user-details');
+    expect(details).toHaveClass('min-w-0', 'sm:flex-1');
+    expect(details.parentElement).toHaveClass('sm:flex-row', 'sm:gap-6');
+    expect(details.parentElement?.className).not.toMatch(/flex-wrap/);
+  });
+
+  it('puts each fact on its own line at every width, so no separator hangs beside the actions', async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    const details = within(row('pat@example.com')).getByTestId('ms-user-details');
+    const username = within(details).getByTestId('ms-user-username');
+    const emailLine = username.closest('p')!;
+    const dateLine = details.querySelector('span.whitespace-nowrap')!.parentElement!;
+    for (const line of [emailLine, dateLine]) {
+      expect(line).toHaveClass('flex', 'flex-col');
+      expect(line.className).not.toMatch(/sm:block/);
+      expect(line.textContent).not.toContain('·');
+    }
+  });
+
+  it('labels the username line', async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    const name = within(row('pat@example.com')).getByTestId('ms-user-username');
+    expect(name.previousElementSibling).toHaveTextContent('Username:');
+    expect(name).toHaveTextContent(/^person$/);
+  });
+
+  it('shows times without seconds, with the exact time (seconds and zone) in a tooltip', async () => {
+    serve([ME, OFF], 1, [
+      {
+        id: 'e1',
+        action: 'user.disabled',
+        at: '2026-12-09T14:30:12.000Z',
+        actor: 'me@example.com',
+        target: 'off@example.com',
+      },
+    ]);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-off@example.com');
+    const seconds = /\d:\d\d:\d\d/;
+    const [created, last] = [
+      ...row('off@example.com').querySelectorAll('span.whitespace-nowrap'),
+    ] as HTMLElement[];
+    expect(created.textContent).toMatch(/^Created \S/);
+    expect(created.textContent).not.toMatch(seconds);
+    expect(last.textContent).not.toMatch(seconds);
+    expect(created.title).toMatch(seconds);
+    expect(last.title).toMatch(seconds);
+    const time = screen.getByTestId('ms-users-audit').querySelector('time')!;
+    expect(time).toHaveAttribute('dateTime', '2026-12-09T14:30:12.000Z');
+    expect(time.textContent).not.toMatch(seconds);
+    expect(time.title).toMatch(seconds);
+    // The zone is in the tooltip: it ends with a zone name (UTC, GMT+1, CET...).
+    expect(time.title).toMatch(/(UTC|GMT|[A-Z]{2,5})[+-]?\d*$/);
+  });
+
+  it('the accounts heading ends level with the search field, at the same height', async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    const heading = screen.getByRole('heading', { name: 'Accounts (2)' });
+    expect(heading).toHaveClass('sm:flex', 'sm:h-9', 'sm:items-center');
+    expect(heading.parentElement).toHaveClass('sm:items-end');
+    expect(screen.getByRole('searchbox')).toHaveClass('sm:h-9');
+  });
+
+  it("centres the Add a user form's password radios on their label's first line", async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Add a user' }));
+    const radios = screen.getAllByRole('radio');
+    expect(radios).toHaveLength(2);
+    for (const radio of radios)
+      expect(radio.parentElement).toHaveClass('flex', 'h-5', 'items-center');
   });
 });

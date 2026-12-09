@@ -207,3 +207,82 @@ it('a refused save puts the radios back to the saved setting, then asks for adva
   expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked();
   expect(screen.getByTestId('ms-shell-mode-sandbox')).not.toBeChecked();
 });
+
+describe('locked while advanced settings are off (#178)', () => {
+  it('shows the radios disabled, with the reason tied to them, and sends nothing', async () => {
+    render(<ShellTools advanced={false} />);
+    await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+    const reason = screen.getByText('com_mindstone_shell_locked');
+    expect(reason.id).toBeTruthy();
+    const group = screen.getByTestId('ms-shell-modes');
+    expect(group).toBeDisabled();
+    expect(group).toHaveAttribute('aria-describedby', reason.id);
+    for (const mode of ['off', 'sandbox', 'server']) {
+      const radio = screen.getByTestId(`ms-shell-mode-${mode}`);
+      expect(radio).toBeDisabled();
+      // A screen reader hears why on the radio itself.
+      expect(radio).toHaveAccessibleDescription('com_mindstone_shell_locked');
+    }
+    // The current setting stays readable; only the others are dimmed.
+    expect(screen.getByTestId('ms-shell-option-off')).not.toHaveClass('opacity-60');
+    expect(screen.getByTestId('ms-shell-option-sandbox')).toHaveClass('opacity-60');
+    expect(screen.getByTestId('ms-shell-option-server')).toHaveClass('opacity-60');
+    fireEvent.click(screen.getByTestId('ms-shell-mode-sandbox'));
+    expect(mockPut).not.toHaveBeenCalled();
+  });
+
+  it('turns advanced settings on in place, from a control the keyboard reaches, then unlocks', async () => {
+    const onUnlocked = jest.fn();
+    const { rerender } = render(<ShellTools advanced={false} onUnlocked={onUnlocked} />);
+    await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+    const unlock = screen.getByRole('button', { name: 'com_mindstone_shell_unlock' });
+    // Outside the disabled group, so it stays enabled and focusable.
+    expect(unlock).toBeEnabled();
+    expect(unlock.closest('fieldset')).toBeNull();
+    unlock.focus();
+    expect(unlock).toHaveFocus();
+    fireEvent.click(unlock);
+    const form = screen.getByTestId('ms-shell-tools-unlock-form');
+    expect(form).toHaveTextContent('com_mindstone_shell_unlock_hint enable advanced settings');
+    fireEvent.change(screen.getByLabelText('com_mindstone_confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_turn_on' }));
+    await waitFor(() => expect(onUnlocked).toHaveBeenCalledTimes(1));
+    expect(mockPost).toHaveBeenCalledWith('/api/mindstone/admin/permissions/advanced', {
+      enabled: true,
+      confirm: 'enable advanced settings',
+    });
+    // Turning them on saves no mode by itself.
+    expect(mockPut).not.toHaveBeenCalled();
+    // The page reads its permissions again and passes them down: the radios work.
+    rerender(<ShellTools advanced={true} onUnlocked={onUnlocked} />);
+    expect(screen.queryByTestId('ms-shell-tools-locked')).toBeNull();
+    expect(screen.getByTestId('ms-shell-mode-sandbox')).toBeEnabled();
+    expect(screen.getByTestId('ms-shell-mode-sandbox')).not.toHaveAttribute('aria-describedby');
+    fireEvent.click(screen.getByTestId('ms-shell-mode-sandbox'));
+    await waitFor(() =>
+      expect(mockPut).toHaveBeenCalledWith('/api/mindstone/admin/tools/shell', { mode: 'sandbox' }),
+    );
+  });
+
+  it('with advanced settings on, nothing is locked', async () => {
+    render(<ShellTools advanced={true} />);
+    await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+    expect(screen.queryByTestId('ms-shell-tools-locked')).toBeNull();
+    expect(screen.getByTestId('ms-shell-modes')).toBeEnabled();
+  });
+
+  it('centres each radio on the first line of its label', async () => {
+    render(<ShellTools advanced={true} />);
+    await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+    for (const mode of ['off', 'sandbox', 'server']) {
+      // A box as tall as the label's line (text-sm: 20 px), centring the radio in it.
+      expect(screen.getByTestId(`ms-shell-mode-${mode}`).parentElement).toHaveClass(
+        'flex',
+        'h-5',
+        'items-center',
+      );
+    }
+  });
+});

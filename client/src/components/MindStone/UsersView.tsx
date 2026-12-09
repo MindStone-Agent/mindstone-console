@@ -5,8 +5,9 @@
  * The server holds every rule (not yourself, never the last Admin, sessions end, the audit log); this
  * page says them before an action and shows the server's words when one is refused.
  */
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { request } from 'librechat-data-provider';
+import { CircleAlert, CircleCheck, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { TranslationKeys } from '~/hooks';
 import { useAuthContext, useLocalize } from '~/hooks';
@@ -79,7 +80,31 @@ function errorText(error: unknown): string | undefined {
 /** An account that signs in with single sign-on keeps its password with that provider. */
 const isSso = (u: UserItem) => (u.provider ?? 'local') !== 'local';
 
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : null);
+/** A time as the page shows it: the date, hours and minutes, without seconds (#178). */
+export const when = (iso: string | null) =>
+  iso
+    ? new Date(iso).toLocaleString(undefined, {
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      })
+    : null;
+
+/** The same time in full, with seconds and the time zone, for a tooltip: what an incident review needs. */
+export const exactWhen = (iso: string | null) =>
+  iso
+    ? new Date(iso).toLocaleString(undefined, {
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+        timeZoneName: 'short',
+      })
+    : undefined;
 
 /**
  * An email that may wrap only after its "@" or before a "." (#169): the text with a <wbr> at each
@@ -94,11 +119,61 @@ export function breakableEmail(email: string): ReactNode[] {
 const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
 const input =
   'w-full rounded border border-border-medium bg-surface-primary px-2 py-1 text-sm text-text-primary';
-const primary =
-  'rounded bg-surface-submit px-3 py-1 text-sm text-white hover:bg-surface-submit-hover disabled:opacity-50';
-const secondary =
-  'rounded border border-accent-primary px-3 py-1 text-sm text-accent-primary hover:bg-surface-hover disabled:opacity-50';
-const danger = 'rounded bg-red-600 px-3 py-1 text-sm text-white disabled:opacity-50';
+/** Every button is at least 44 px tall at phone width, a finger's target, and its usual size above it (#178). */
+const touch = 'min-h-11 sm:min-h-0';
+const primary = `${touch} rounded border border-transparent bg-surface-submit px-3 py-1 text-sm text-white hover:bg-surface-submit-hover disabled:opacity-50`;
+const secondary = `${touch} rounded border border-accent-primary px-3 py-1 text-sm text-accent-primary hover:bg-surface-hover disabled:opacity-50`;
+/** The row's Delete: red text and outline, so it reads as the one that can't be undone (#178). */
+const destructive = `${touch} rounded border border-border-destructive px-3 py-1 text-sm text-text-destructive hover:bg-status-error-subtle disabled:opacity-50`;
+const danger = `${touch} rounded bg-red-600 px-3 py-1 text-sm text-white disabled:opacity-50`;
+
+/**
+ * The result of the last change, as a banner (#178): an icon, the success or error colours, and a
+ * dismiss button. It sits in a status region that is always mounted, so each new message is announced;
+ * a new result replaces it, and nothing hides it but Dismiss.
+ */
+function ResultBanner({
+  message,
+  onDismiss,
+}: {
+  message: { ok: boolean; text: string } | null;
+  onDismiss: () => void;
+}) {
+  const localize = useLocalize();
+  const Icon = message?.ok ? CircleCheck : CircleAlert;
+  return (
+    <div role="status" data-testid="ms-users-result">
+      {message && (
+        <div
+          className={`flex items-start gap-3 rounded-lg border py-2 pl-3 pr-1 text-sm sm:py-1 ${
+            message.ok
+              ? 'border-status-success-border bg-status-success-subtle'
+              : 'border-status-error-border bg-status-error-subtle'
+          }`}
+          data-testid="ms-users-banner"
+          data-tone={message.ok ? 'success' : 'error'}
+        >
+          <Icon
+            className={`mt-2.5 h-5 w-5 shrink-0 sm:mt-1.5 ${message.ok ? 'text-status-success' : 'text-status-error'}`}
+            aria-hidden="true"
+          />
+          <p className="min-w-0 flex-1 text-pretty break-words py-2 text-text-primary sm:py-1.5">
+            {message.text}
+          </p>
+          <button
+            type="button"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded text-text-secondary hover:bg-surface-hover sm:h-8 sm:w-8"
+            aria-label={localize('com_ui_dismiss')}
+            onClick={onDismiss}
+            data-testid="ms-users-banner-dismiss"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** A temporary password, shown once with a copy button. */
 function OneTimePassword({ email, password }: { email: string; password: string }) {
@@ -198,6 +273,7 @@ export default function MindStoneUsersView() {
   const [password, setPassword] = useState('');
   const [confirmText, setConfirmText] = useState('');
   const searchId = useId();
+  const listHeading = useRef<HTMLHeadingElement>(null);
 
   /** `quiet` reloads after a change: that change's own message stays, whatever the reload does. */
   const load = useCallback(
@@ -280,17 +356,16 @@ export default function MindStoneUsersView() {
     setBusy(false);
   };
 
+  // Opening a form leaves the last result in place: only the next result or Dismiss replaces it.
   const startCreate = () => {
     setForm({ name: '', email: '', username: '', role: 'USER' });
     setShown(null);
-    setMessage(null);
     setMode({ kind: 'create' });
   };
 
   const startEdit = (u: UserItem) => {
     setForm({ name: u.name, email: u.email, username: u.username, role: u.role });
     setShown(null);
-    setMessage(null);
     setMode({ kind: 'edit', id: u.id });
   };
 
@@ -389,11 +464,14 @@ export default function MindStoneUsersView() {
           {localize('com_mindstone_users_intro')}
         </p>
 
-        {message && (
-          <p role="status" className={message.ok ? 'text-status-success' : 'text-status-error'}>
-            {message.text}
-          </p>
-        )}
+        <ResultBanner
+          message={message}
+          onDismiss={() => {
+            setMessage(null);
+            // Focus goes to the list the banner reported on, not back to the top of the page.
+            listHeading.current?.focus();
+          }}
+        />
         {shown && <OneTimePassword email={shown.email} password={shown.password} />}
 
         {mode.kind === 'create' && (
@@ -412,21 +490,26 @@ export default function MindStoneUsersView() {
             <fieldset className="flex flex-col gap-1 text-sm">
               <legend className="mb-1">{localize('com_mindstone_users_password')}</legend>
               <label className="flex items-start gap-2">
-                <input
-                  type="radio"
-                  name="ms-users-password"
-                  checked={!typedPassword}
-                  onChange={() => setTypedPassword(false)}
-                />
+                {/* As tall as the label's first line, so the radio sits on its centre (#178). */}
+                <span className="flex h-5 shrink-0 items-center">
+                  <input
+                    type="radio"
+                    name="ms-users-password"
+                    checked={!typedPassword}
+                    onChange={() => setTypedPassword(false)}
+                  />
+                </span>
                 <span>{localize('com_mindstone_users_password_temp')}</span>
               </label>
               <label className="flex items-start gap-2">
-                <input
-                  type="radio"
-                  name="ms-users-password"
-                  checked={typedPassword}
-                  onChange={() => setTypedPassword(true)}
-                />
+                <span className="flex h-5 shrink-0 items-center">
+                  <input
+                    type="radio"
+                    name="ms-users-password"
+                    checked={typedPassword}
+                    onChange={() => setTypedPassword(true)}
+                  />
+                </span>
                 <span>{localize('com_mindstone_users_password_typed')}</span>
               </label>
               {typedPassword && (
@@ -454,8 +537,14 @@ export default function MindStoneUsersView() {
         )}
 
         <section className={card} aria-labelledby="ms-users-list">
-          <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-            <h2 id="ms-users-list" className="text-lg font-medium">
+          {/* The heading is as tall as the search field and ends level with it, so the two share a line (#178). */}
+          <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <h2
+              id="ms-users-list"
+              ref={listHeading}
+              tabIndex={-1}
+              className="text-lg font-medium focus:outline-none sm:flex sm:h-9 sm:items-center"
+            >
               {localize('com_mindstone_users_count', { 0: String(total) })}
             </h2>
             <label className="flex w-full flex-col gap-1 text-sm sm:w-64" htmlFor={searchId}>
@@ -463,7 +552,7 @@ export default function MindStoneUsersView() {
               <input
                 id={searchId}
                 type="search"
-                className={input}
+                className={`${input} h-11 sm:h-9`}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -482,8 +571,10 @@ export default function MindStoneUsersView() {
                   className="flex flex-col gap-2 py-3"
                   data-testid={`ms-user-${u.email}`}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
+                  {/* Above phone width the details and the actions share the row: the details shrink and wrap,
+                      and keep at least 24 px from the actions (#178). */}
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-6">
+                    <div className="min-w-0 sm:flex-1" data-testid="ms-user-details">
                       <p className="break-words font-medium">
                         {u.name}{' '}
                         {self && (
@@ -492,17 +583,22 @@ export default function MindStoneUsersView() {
                           </span>
                         )}
                       </p>
-                      <p className="flex flex-col break-words text-sm text-text-secondary sm:block">
-                        {/* The email may wrap, but only at "@" or "."; a username is never broken. At phone
-                            width each is on its own line, so no separator hangs at a line's end (#169). */}
+                      <p className="flex flex-col break-words text-sm text-text-secondary">
+                        {/* The email may wrap, but only at "@" or "."; a username is never broken. Each is on its
+                            own line at every width, so no separator hangs at a line's end, now that the details
+                            share the row with the actions above phone width (#169, #178). */}
                         <span>{breakableEmail(u.email)}</span>
-                        <span className="hidden sm:inline">{' · '}</span>
-                        <span
-                          className="inline-block max-w-full truncate align-bottom"
-                          title={u.username}
-                          data-testid="ms-user-username"
-                        >
-                          {u.username}
+                        <span className="inline-flex max-w-full items-baseline gap-1 align-bottom">
+                          <span className="shrink-0">
+                            {localize('com_mindstone_users_username_prefix')}
+                          </span>
+                          <span
+                            className="min-w-0 truncate"
+                            title={u.username}
+                            data-testid="ms-user-username"
+                          >
+                            {u.username}
+                          </span>
                         </span>
                       </p>
                       <p className="text-xs text-text-secondary">
@@ -526,16 +622,15 @@ export default function MindStoneUsersView() {
                           </>
                         )}
                       </p>
-                      {/* Each fact stays on one line, so a time is never left alone; at phone width each
-                          fact gets its own line (#169). */}
-                      <p className="flex flex-col text-xs text-text-secondary sm:block">
-                        <span className="whitespace-nowrap">
+                      {/* Each fact stays on one line, so a time is never left alone, and gets its own line at
+                          every width (#169, #178). */}
+                      <p className="flex flex-col text-xs text-text-secondary">
+                        <span className="whitespace-nowrap" title={exactWhen(u.createdAt)}>
                           {localize('com_mindstone_users_created_at', {
                             0: when(u.createdAt) ?? '',
                           })}
                         </span>
-                        <span className="hidden sm:inline">{' · '}</span>
-                        <span className="whitespace-nowrap">
+                        <span className="whitespace-nowrap" title={exactWhen(u.lastLoginAt)}>
                           {u.lastLoginAt
                             ? localize('com_mindstone_users_last_sign_in', {
                                 0: when(u.lastLoginAt) ?? '',
@@ -545,10 +640,11 @@ export default function MindStoneUsersView() {
                       </p>
                     </div>
                     {!active && (
-                      // At phone width the actions are a two-column grid, so they wrap as a group. With an
-                      // odd number the first (Edit) spans both columns, so Delete, last, is always paired (#169).
+                      // At phone width the actions are a two-column grid, every one a cell, so Edit is the same
+                      // width in every row; Delete has its own row, set apart. Above it they share the row with
+                      // the details, wrapping within their column, with Delete set apart at the end (#178).
                       <div
-                        className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap [&>:first-child:nth-last-child(odd)]:col-span-2"
+                        className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:max-w-[60%] sm:flex-wrap sm:justify-end"
                         data-testid="ms-user-actions"
                       >
                         <button
@@ -572,9 +668,10 @@ export default function MindStoneUsersView() {
                         {!self &&
                           (u.status === 'disabled' ? (
                             <>
+                              {/* For a disabled account, Enable is the next step (#178). */}
                               <button
                                 type="button"
-                                className={secondary}
+                                className={primary}
                                 disabled={busy}
                                 onClick={() => void enable(u)}
                               >
@@ -604,9 +701,10 @@ export default function MindStoneUsersView() {
                         {!self && !isOnlyAdmin(u) && (
                           <button
                             type="button"
-                            className={secondary}
+                            className={`${destructive} col-span-2 mt-2 sm:col-span-1 sm:ml-4 sm:mt-0`}
                             disabled={busy}
                             onClick={() => setMode({ kind: 'delete', id: u.id })}
+                            data-testid="ms-user-delete"
                           >
                             {localize('com_mindstone_users_delete')}
                           </button>
@@ -756,7 +854,13 @@ export default function MindStoneUsersView() {
             <ul className="flex flex-col gap-1 text-sm" data-testid="ms-users-audit">
               {audit.map((entry) => (
                 <li key={entry.id} className="break-words">
-                  <span className="text-text-secondary">{when(entry.at)}</span>{' '}
+                  <time
+                    className="text-text-secondary"
+                    dateTime={entry.at}
+                    title={exactWhen(entry.at)}
+                  >
+                    {when(entry.at)}
+                  </time>{' '}
                   {localize(auditLabel(entry), {
                     0: entry.actor,
                     1: entry.target,

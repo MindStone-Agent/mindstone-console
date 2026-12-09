@@ -15,6 +15,10 @@ import type { Components } from 'react-markdown';
 
 const HTTPS = /^https:\/\//i;
 
+/** An inline code span: one box that moves whole, wrapping inside only when wider than the line. */
+export const INLINE_CODE =
+  'inline-block max-w-full rounded bg-surface-tertiary px-1 align-baseline font-mono text-[0.95em] [overflow-wrap:anywhere]';
+
 function Heading({ children }: { children?: React.ReactNode }) {
   return <h4 className="mt-3 text-xs font-semibold text-text-primary first:mt-0">{children}</h4>;
 }
@@ -32,11 +36,13 @@ const components: Components = {
   // No pre-line on list items: react-markdown puts a newline between an item's block children, and
   // pre-line would show each one as a blank line in a nested or loose list.
   li: ({ node: _n, children }) => <li>{children}</li>,
-  code: ({ node: _n, children }) => (
-    <code className="rounded bg-surface-tertiary px-1 font-mono text-[0.95em]">{children}</code>
-  ),
+  // An inline code span is one box (#178): one that fits on a line moves to the next line whole instead
+  // of splitting into two pills, and one wider than the line wraps inside its own box, so it never
+  // overflows at phone width. No length threshold: what fits is decided by the line itself.
+  code: ({ node: _n, children }) => <code className={INLINE_CODE}>{children}</code>,
+  // A code block keeps its own lines: `[&_code]` undoes the inline span's box for the code inside.
   pre: ({ node: _n, children }) => (
-    <pre className="mt-2 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-tertiary p-2 [&_code]:bg-transparent [&_code]:p-0">
+    <pre className="mt-2 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-tertiary p-2 [&_code]:inline [&_code]:max-w-none [&_code]:bg-transparent [&_code]:p-0">
       {children}
     </pre>
   ),
@@ -77,14 +83,19 @@ export default function ReleaseNotes({ notes }: { notes: string }) {
       className="mt-2 max-h-80 overflow-auto break-words rounded bg-surface-secondary p-3 text-sm text-text-secondary"
       data-testid="ms-release-notes"
     >
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        skipHtml={true}
-        disallowedElements={['img']}
-        components={components}
-      >
-        {notes}
-      </ReactMarkdown>
+      {/* The box stays full width; the text is held to a readable line of 70 to 75 characters (#178). A ch is
+          the width of "0", wider than Inter's average letter: 72ch measured up to 91 characters a line, 60ch
+          holds about 75. */}
+      <div className="max-w-[60ch]" data-testid="ms-release-notes-text">
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          skipHtml={true}
+          disallowedElements={['img']}
+          components={components}
+        >
+          {notes}
+        </ReactMarkdown>
+      </div>
     </div>
   );
 }

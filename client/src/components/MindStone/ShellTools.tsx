@@ -2,11 +2,14 @@
  * Shell tools for the agent on the MindStone settings page: Off, In the sandbox (recommended) or On the
  * server (unsandboxed). It reads and sets the gateway's GET/PUT /admin/tools/shell (through the admin
  * proxy), which writes sandbox.enabled and routing.pi.gatewayBuiltinTools together and audits each change.
- * Every change needs advanced settings, asked inline. "On the server" asks for a second click under a
- * plain warning. "In the sandbox" is offered only when the gateway has a sandbox (the Docker stack).
- * Admin only, like the whole settings page; shell tools are for the Admin's chats.
+ * Every change needs advanced settings (the gateway refuses any PUT without them). While they are off the
+ * radios are disabled, with the reason beside them and a way to turn them on in place (#178); a grant that
+ * ends while the page is open is still asked for inline when the save is refused. "On the server" asks for
+ * a second click under a plain warning. "In the sandbox" is offered only when the gateway has a sandbox
+ * (the Docker stack). Admin only, like the whole settings page; shell tools are for the Admin's chats.
  */
 import { useCallback, useEffect, useState } from 'react';
+import { LockKeyhole } from 'lucide-react';
 import { request } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
 import AdvancedRetry, { refusalReason, unlocksWithAdvanced } from './AdvancedRetry';
@@ -20,6 +23,8 @@ const primary = 'rounded bg-surface-submit px-3 py-1 text-sm text-white disabled
 const secondary =
   'rounded border border-accent-primary px-3 py-1 text-sm text-accent-primary hover:bg-surface-hover disabled:opacity-50';
 const UNLOCK_PATHS = ['tools.shell'];
+/** Joins the classes that apply (kept local: `~/utils` loads far more than this card needs). */
+const classes = (...names: (string | false)[]) => names.filter(Boolean).join(' ');
 
 export type ShellMode = 'off' | 'sandbox' | 'server';
 export type ShellToolsState = {
@@ -73,7 +78,15 @@ function statusOf(error: unknown): number | undefined {
   return (error as { response?: { status?: number } })?.response?.status;
 }
 
-export default function ShellTools() {
+export default function ShellTools({
+  advanced,
+  onUnlocked,
+}: {
+  /** Whether advanced settings are on, as the page read them; undefined while unknown (nothing is locked). */
+  advanced?: boolean;
+  /** Reads the page's permissions again, once advanced settings were turned on here. */
+  onUnlocked?: () => void | Promise<void>;
+} = {}) {
   const localize = useLocalize();
   const [state, setState] = useState<ShellToolsState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -83,6 +96,11 @@ export default function ShellTools() {
   const [pending, setPending] = useState<ShellMode | null>(null);
   const [askAdvanced, setAskAdvanced] = useState<ShellMode | null>(null);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+  /** The in-place unlock, opened from the locked note. */
+  const [unlocking, setUnlocking] = useState(false);
+  /** Every change is refused without advanced settings, so the choices are shown locked (#178). */
+  const locked = advanced === false;
+  const current = state?.mode;
 
   const load = useCallback(async () => {
     try {
@@ -130,6 +148,8 @@ export default function ShellTools() {
   };
 
   const choose = (mode: ShellMode) => {
+    // Locked: the gateway would refuse it, so nothing is sent (the disabled group already stops a click).
+    if (locked) return;
     if (mode === current && !confirmServer && pending === null) return;
     setResult(null);
     setAskAdvanced(null);
@@ -145,8 +165,8 @@ export default function ShellTools() {
     void save(mode);
   };
 
-  const current = state?.mode;
   const busy = saving || state === null;
+  const lockedId = 'ms-shell-tools-locked';
 
   return (
     <section className={card} aria-labelledby="ms-shell-tools-title" data-testid="ms-shell-tools">
@@ -169,21 +189,77 @@ export default function ShellTools() {
           {localize('com_mindstone_shell_custom', { 0: state?.tools.join(', ') || '-' })}
         </p>
       )}
-      <fieldset className="flex flex-col gap-2" disabled={busy}>
+      {locked && (
+        // Outside the fieldset, so the way to turn them on stays reachable by keyboard.
+        <div
+          className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded border border-border-light bg-surface-secondary px-3 py-2 text-sm"
+          data-testid="ms-shell-tools-locked"
+        >
+          <LockKeyhole className="h-4 w-4 shrink-0 text-text-secondary" aria-hidden="true" />
+          {/* At least 12rem before the button wraps below, so the reason never squeezes to a word a line. */}
+          <p id={lockedId} className="min-w-[12rem] flex-1 text-text-secondary">
+            {localize('com_mindstone_shell_locked')}
+          </p>
+          {!unlocking && (
+            <button
+              type="button"
+              className={secondary}
+              onClick={() => setUnlocking(true)}
+              data-testid="ms-shell-tools-unlock"
+            >
+              {localize('com_mindstone_shell_unlock')}
+            </button>
+          )}
+        </div>
+      )}
+      {locked && unlocking && (
+        <div className="mb-3">
+          <AdvancedRetry
+            testId="ms-shell-tools-unlock-form"
+            text={localize('com_mindstone_shell_unlock_hint', { 0: CONFIRMATION })}
+            buttonLabel={localize('com_mindstone_turn_on')}
+            onGranted={async () => {
+              setUnlocking(false);
+              await onUnlocked?.();
+            }}
+            onCancel={() => setUnlocking(false)}
+          />
+        </div>
+      )}
+      <fieldset
+        className={classes('flex flex-col gap-2', locked && 'cursor-not-allowed')}
+        disabled={busy || locked}
+        aria-describedby={locked ? lockedId : undefined}
+        data-testid="ms-shell-modes"
+      >
         <legend className="sr-only">{localize('com_mindstone_shell_title')}</legend>
         {MODES.map((mode) => {
           const unavailable = mode === 'sandbox' && state !== null && !state.sandbox.available;
+          const checked = confirmServer ? mode === 'server' : (pending ?? current) === mode;
           return (
-            <label key={mode} className="flex items-start gap-2 text-sm">
-              <input
-                type="radio"
-                name="ms-shell-mode"
-                value={mode}
-                checked={confirmServer ? mode === 'server' : (pending ?? current) === mode}
-                disabled={unavailable}
-                onChange={() => choose(mode)}
-                data-testid={`ms-shell-mode-${mode}`}
-              />
+            // Locked, the choices that aren't set are dimmed; the current one stays readable, so the Admin still
+            // sees what is set.
+            <label
+              key={mode}
+              className={classes(
+                'flex items-start gap-2 text-sm',
+                locked && !checked && 'opacity-60',
+              )}
+              data-testid={`ms-shell-option-${mode}`}
+            >
+              {/* As tall as the label's first line, so the radio sits on its centre (#178). */}
+              <span className="flex h-5 shrink-0 items-center">
+                <input
+                  type="radio"
+                  name="ms-shell-mode"
+                  value={mode}
+                  checked={checked}
+                  disabled={unavailable}
+                  aria-describedby={locked ? lockedId : undefined}
+                  onChange={() => choose(mode)}
+                  data-testid={`ms-shell-mode-${mode}`}
+                />
+              </span>
               <span>
                 <span className="font-medium">{localize(LABEL[mode])}</span>
                 <span className="block text-text-secondary">

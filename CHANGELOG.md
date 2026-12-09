@@ -6,6 +6,14 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Changed
+- **First-run polish on the Updates card, the Users page and the shell tools card** (#178).
+  - **What's new** (the Updates card's release notes): the text is held to a readable line of 70 to 75 characters (`max-width: 60ch`; measured, since a `ch` in Inter is wider than its average letter) inside the full-width box. An inline code span is one box: one that fits moves to the next line whole (`npm run create-user` had split into two grey pills), and one wider than the line wraps inside its box, so it can't overflow at phone width. Code blocks keep their lines.
+  - **Users page:** the result of a change is a banner with an icon, the success or error colours, `role="status"` and a **Dismiss** button. It sits in a status region that stays mounted, a new result replaces it, nothing hides it but Dismiss (opening a form leaves it), and Dismiss moves focus to the accounts list. **Delete** has the destructive style (red text and outline) and is set apart from the other actions; for a disabled account, **Enable** is the primary button. Every button on the page is at least 44 px tall at phone width. At phone width each action is one cell of a two-column grid, so **Edit** is the same width in every row, and Delete has its own row. Above phone width the account details shrink and wrap beside the actions with at least 24 px between them, each fact (email, username, created, last sign-in) on its own line at every width so no separator hangs at a line's end. The username line is labelled ("Username:"), times show no seconds (the exact time, with seconds and time zone, is in each one's tooltip, and the audit list's times are `<time datetime>`), and **Accounts (N)** sits level with the search field. The Add a user form's password radios are centred on their labels.
+  - **Shell tools for the agent:** MindStone-Agent refuses every change without advanced settings (`PUT /admin/tools/shell`, 403 naming `tools.shell`), and the card said so but showed the three choices as if they could be picked. While advanced settings are off, the choices are now disabled, described by "Locked while advanced settings are off." (`aria-describedby`), with **Turn on advanced settings** in the card, which takes the phrase and unlocks them in place. A grant that ends while the page is open is still asked for inline when a save is refused. Each radio is centred on its label.
+  - Settings' **Advanced** heading says "For Admins", the product's term.
+  - The journey's J15 first checks the lock: with advanced settings off (it turns them off when an earlier step left them on), the gateway refuses a change and the card shows the choices disabled with the reason; it then turns them on from the card. Its `finally` turns advanced settings back off if they were off when it started.
+
 ## [0.2.4-beta] - 2026-12-09
 
 Tested with **MindStone-Agent 0.3.5-beta**.

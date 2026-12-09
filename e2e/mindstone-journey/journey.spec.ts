@@ -3267,7 +3267,80 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
   const choice = before.json.sandbox?.available === true ? 'sandbox' : 'server';
   note(testInfo, `shell tools before: ${previous}; driving: ${choice}`);
   const evidence: Record<string, unknown> = { previous, choice };
+  // Advanced settings, as J15 found them: put back at the end (after the shell mode, whose PUT needs them).
+  const advancedOn = async () => {
+    const r = await consoleApi<{ permissions?: { advancedSettings?: boolean } }>(
+      page,
+      'GET',
+      '/api/mindstone/admin/permissions',
+    );
+    return r.json?.permissions?.advancedSettings === true;
+  };
+  const advancedBefore = await advancedOn();
+  evidence.advancedBefore = advancedBefore;
   try {
+    await test.step('S0 (#178): with advanced settings off, the gateway refuses a change and the card shows the choices locked, with the reason', async () => {
+      // Earlier steps leave advanced settings on (they last an hour), so J15 turns them off to see the lock either way.
+      if (advancedBefore) {
+        const off = await consoleApi<{ error?: string }>(
+          page,
+          'POST',
+          '/api/mindstone/admin/permissions/advanced',
+          { enabled: false },
+        );
+        expect(
+          off.status,
+          `turning advanced settings off for the check (${off.json?.error ?? ''})`,
+        ).toBe(200);
+      }
+      // The lock is the gateway's own rule: a change is refused for advanced settings (a no-op mode, so a wrong
+      // acceptance changes nothing). A setting edited by hand ("custom") isn't sent: the route would replace it.
+      if (['off', 'sandbox', 'server'].includes(previous)) {
+        const refused = await consoleApi<{ code?: string; errors?: { path?: string }[] }>(
+          page,
+          'PUT',
+          '/api/mindstone/admin/tools/shell',
+          { mode: previous },
+        );
+        evidence.refusedWhileOff = { status: refused.status, code: refused.json?.code };
+        expect(refused.status, 'PUT tools/shell is refused while advanced settings are off').toBe(
+          403,
+        );
+        expect(
+          refused.json?.errors?.some((e) => e.path === 'tools.shell'),
+          'the refusal names tools.shell',
+        ).toBe(true);
+      }
+      await navigate(page, '/mindstone');
+      await card.scrollIntoViewIfNeeded();
+      const locked = card.getByTestId('ms-shell-tools-locked');
+      await expect(locked).toBeVisible({ timeout: 30_000 });
+      await expect(locked).toContainText('Locked while advanced settings are off.');
+      for (const mode of ['off', 'sandbox', 'server']) {
+        const radio = page.getByTestId(`ms-shell-mode-${mode}`);
+        await expect(radio, `${mode} is locked`).toBeDisabled();
+        await expect(radio, `${mode} says why`).toHaveAccessibleDescription(
+          'Locked while advanced settings are off.',
+        );
+      }
+      await shot(page, testInfo, 'shell-tools-locked');
+      // Turned on in place, from the card: the choices unlock without leaving it.
+      await card.getByRole('button', { name: 'Turn on advanced settings' }).click();
+      const unlock = card.getByTestId('ms-shell-tools-unlock-form');
+      await unlock.getByLabel('Confirmation').fill(TYPED_PHRASE);
+      await unlock.getByRole('button', { name: 'Turn on', exact: true }).click();
+      await expect(locked).toHaveCount(0, { timeout: 30_000 });
+      await expect(page.getByTestId(`ms-shell-mode-${choice}`)).toBeEnabled();
+      expect(await advancedOn(), 'advanced settings are on after the card turned them on').toBe(
+        true,
+      );
+      const refusedStatus = (evidence.refusedWhileOff as { status?: number } | undefined)?.status;
+      note(
+        testInfo,
+        `J15: locked with advanced settings off (PUT refused ${refusedStatus ?? 'not sent'}), turned on from the card`,
+      );
+    });
+
     await test.step(`S1: the Admin picks ${choice === 'sandbox' ? 'In the sandbox' : 'On the server'} on Settings`, async () => {
       await card.scrollIntoViewIfNeeded();
       await page.getByTestId(`ms-shell-mode-${choice}`).check();
@@ -3323,6 +3396,21 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
     } else {
       evidence.restore = { skipped: `the previous setting was ${previous}, which the route can't set` };
       recordRestoreFailure('J15', `shell tools left at ${choice}: the previous setting was ${previous} (edited by hand), which the shell tools route can't put back`);
+    }
+    // Advanced settings as J15 found them: off again if they were off (S0 turned them on from the card).
+    if (!advancedBefore && (await advancedOn())) {
+      const off = await consoleApi<{ error?: string }>(
+        page,
+        'POST',
+        '/api/mindstone/admin/permissions/advanced',
+        { enabled: false },
+      );
+      evidence.advancedRestore = { status: off.status };
+      if (await advancedOn())
+        recordRestoreFailure(
+          'J15',
+          `advanced settings left on (POST permissions/advanced -> ${off.status}); they were off`,
+        );
     }
     await attachText(testInfo, 'shell-tools-evidence.json', JSON.stringify(evidence, null, 2));
   }

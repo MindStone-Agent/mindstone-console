@@ -107,3 +107,40 @@ describe('ReleaseNotes (console #173)', () => {
     );
   });
 });
+
+describe('ReleaseNotes readability (#178)', () => {
+  it('holds the text to a readable line of 70 to 75 characters (60ch), inside the full-width box', () => {
+    render(<ReleaseNotes notes={notes} />);
+    const box = screen.getByTestId('ms-release-notes');
+    const text = screen.getByTestId('ms-release-notes-text');
+    expect(box.className).not.toMatch(/max-w-/);
+    expect(text).toHaveClass('max-w-[60ch]');
+    expect(box).toContainElement(screen.getByRole('heading', { name: 'Changed' }));
+    expect(text).toContainElement(screen.getByRole('heading', { name: 'Changed' }));
+  });
+
+  it('keeps an inline code span in one piece unless it is wider than the line', () => {
+    const { container } = render(
+      <ReleaseNotes
+        notes={
+          'Run `npm run create-user` to make one, or see `a/very/long/path/that/cannot/fit/on/one/line.md`.'
+        }
+      />,
+    );
+    const spans = [...container.querySelectorAll('code')];
+    expect(spans).toHaveLength(2);
+    for (const code of spans) {
+      // One box: it moves to the next line whole, and wraps inside only past the line's width.
+      expect(code).toHaveClass('inline-block', 'max-w-full', '[overflow-wrap:anywhere]');
+      // No fixed nowrap, which would push a long span out of the box at phone width.
+      expect(code).not.toHaveClass('whitespace-nowrap');
+    }
+  });
+
+  it('a code block keeps its lines: the inline box is undone inside pre', () => {
+    const { container } = render(<ReleaseNotes notes={'```\nline one\nline two\n```'} />);
+    const pre = container.querySelector('pre');
+    expect(pre).toHaveClass('whitespace-pre-wrap', '[&_code]:inline', '[&_code]:max-w-none');
+    expect(pre?.querySelector('code')).toHaveTextContent('line one line two');
+  });
+});
