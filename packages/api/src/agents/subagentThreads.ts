@@ -2756,7 +2756,7 @@ export class SubagentThreadTaskStore extends InMemorySubagentTaskStore {
     taskId: string,
     lease: TaskThreadLease,
   ): Promise<PreparedThread> {
-    if (!(await this.isOwnerActive(scope.userId)) || (await this.isOwnerDisabled(scope.userId))) {
+    if (!(await this.isOwnerActive(scope.userId))) {
       throw new SubagentThreadPublicError('The thread owner is unavailable.');
     }
     const [parent, existing] = await Promise.all([
