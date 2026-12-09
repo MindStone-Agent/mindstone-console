@@ -6,6 +6,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Changed
+- **J11 removes what it adds, J16 counts on stack installs, and J15 records what its turn did** (#164 follow-up). J11 now removes the stub key it stores and turns advanced settings back off if it turned them on, and puts back only what it may have changed, so a J11 that changed nothing can't fail the run on a read in its clean-up. An `enterprise-azure` endpoint registered before J11 can't be put back once Save endpoint overwrites it, so the run records that as a restore failure. J16 (Users) is now in the journey's gate on every stack install (and anywhere with `UAT_EXPECT_USERS=1`); browser access moves to J25. When J15's agent misses the command's value, the row now says what the gateway recorded for the turn: no bash call, a bash call whose output had the value but the reply didn't, a bash call whose output didn't have it either (the command quoted), or a refused or failed call (saved to `logs/j15-tool-call.json`). Every sign-in answer and response body J16 keeps shows `(token)` in place of a token.
+
 ### Fixed
 - **Signing in no longer waits on recording the sign-in time** (#165). #160 added the time of each new session to the account, for the Users page, and the sign-in waited for that write. The write now runs alongside, once the session exists, so it never delays or fails a sign-in; if it can't be saved, that is logged. The e2e server (`NODE_ENV=CI`) makes a new session on every page load's refresh, so the Lighthouse chat page had been paying for it: LCP median 4,114 ms before #160 and 4,434 ms after, over 24 runs each, with `/api/auth/refresh` alone 252 ms slower (one more write at the harness's 250 ms per database call). A real refresh doesn't make a new session and was never affected.
 
