@@ -3,11 +3,13 @@ import type { RequestHandler, Request, Response, NextFunction } from 'express';
 import type { AppConfig, IUser, UserMethods } from '@librechat/data-schemas';
 import type { TAgentsEndpoint } from 'librechat-data-provider';
 import type { JwtPayload } from 'jsonwebtoken';
+import type { AccountRefusal } from '~/mindstone/accountState';
 import type { GetAppConfigOptions } from '../app/service';
 import type { OidcAccessTokenConfig } from '../auth/oidc';
 import type { ServerRequest } from '~/types/http';
 import type { ContextRequest } from './tenant';
 import { extractBearerToken, verifyOidcAccessToken } from '../auth/oidc';
+import { accountRefusal } from '~/mindstone/accountState';
 import { tenantContextMiddleware } from './tenant';
 
 export interface AgentManagementAuthDeps {
@@ -26,7 +28,8 @@ type EnabledManagementOidc = ManagementOidc & { audience: string; issuer: string
 type PrincipalResolution =
   | { status: 'resolved'; user: IUser }
   | { status: 'missing' }
-  | { status: 'inactive' };
+  | { status: 'inactive' }
+  | { status: 'refused'; refusal: AccountRefusal };
 
 class AgentManagementAuthError extends Error {
   constructor(message: string) {
@@ -120,6 +123,12 @@ async function resolvePrincipal(
       return { status: 'inactive' };
     }
 
+    /** MindStone Console #160: a disabled account's machine clients stop working too. */
+    const refusal = accountRefusal(user);
+    if (refusal) {
+      return { status: 'refused', refusal };
+    }
+
     user.id = userId;
     return { status: 'resolved', user };
   });
@@ -189,6 +198,10 @@ export function createAgentManagementAuth(deps: AgentManagementAuthDeps): Reques
       if (principal.status === 'missing') {
         logger.warn('[agentManagementAuth] Client binding has no matching tenant user');
         sendAuthenticationError(res);
+        return;
+      }
+      if (principal.status === 'refused') {
+        res.status(403).json({ error: principal.refusal.message, code: principal.refusal.code });
         return;
       }
       if (principal.status === 'inactive') {

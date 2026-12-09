@@ -235,6 +235,42 @@ describe('MindStone > Users (console #160)', () => {
     );
   });
 
+  it('a delete that stopped partway does not read as a finished delete', async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.includes('/audit')) {
+        return {
+          entries: [
+            {
+              id: 'part',
+              action: 'user.deleted',
+              at: '2026-12-08T11:00:00.000Z',
+              actor: 'me@example.com',
+              target: 'pat@example.com',
+              metadata: { cleanup: 'incomplete', accountRemains: true },
+            },
+            {
+              id: 'done',
+              action: 'user.deleted',
+              at: '2026-12-08T10:00:00.000Z',
+              actor: 'me@example.com',
+              target: 'sam@example.com',
+              metadata: {},
+            },
+          ],
+          nextCursor: null,
+        };
+      }
+      return { users: [ME, PAT], total: 2, enabledAdmins: 1 };
+    });
+    render(<MindStoneUsersView />);
+    const audit = await screen.findByTestId('ms-users-audit');
+    await waitFor(() => expect(audit).toHaveTextContent('sam@example.com'));
+    const text = audit.textContent ?? '';
+    expect(text).toContain("me@example.com started deleting pat@example.com, and it didn't finish");
+    expect(text).not.toContain('me@example.com deleted pat@example.com');
+    expect(text).toContain('me@example.com deleted sam@example.com');
+  });
+
   it('older account changes load on request', async () => {
     mockGet.mockImplementation(async (url: string) => {
       if (url.includes('cursor=7')) {

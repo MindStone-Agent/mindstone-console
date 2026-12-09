@@ -295,6 +295,22 @@ describe('fireSchedule', () => {
     expect([...runs.values()][0].status).toBe('started');
   });
 
+  it('runs nothing for an owner an Admin disabled, and keeps the schedule (MindStone Console #160)', async () => {
+    const { methods, runs } = makeMethods();
+    const fetchMock = jest.fn(async () => okResponse());
+    global.fetch = fetchMock as never;
+    const deps = makeDeps(methods, { getUserContext: async () => ({ ...OWNER, disabled: true }) });
+
+    const result = await fireSchedule(deps, makeSchedule(), LIMITS, dueAt());
+
+    expect(result).toMatchObject({ fired: false, skipped: 'user_disabled' });
+    expect(runs.size).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(deps.enqueueTrigger).not.toHaveBeenCalled();
+    // Enabling the account again brings the schedule back, so it is not switched off.
+    expect(methods.disableSchedule).not.toHaveBeenCalled();
+  });
+
   it('refuses to fire a cadence the engine cannot read at all', async () => {
     // A cron cadence reaches the fire path with a stored timezone croner cannot use,
     // so the next run is uncomputable: disable without dispatching.

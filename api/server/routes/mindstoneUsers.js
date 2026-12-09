@@ -17,7 +17,12 @@
 const bcrypt = require('bcryptjs');
 const express = require('express');
 const { SystemRoles } = require('librechat-data-provider');
-const { logger, SystemCapabilities, isValidObjectIdString } = require('@librechat/data-schemas');
+const {
+  logger,
+  getTenantId,
+  SystemCapabilities,
+  isValidObjectIdString,
+} = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
 const { usernameSchema, passwordSchema, MIN_PASSWORD_LENGTH } = require('~/strategies/validators');
@@ -188,7 +193,9 @@ router.post('/', requireManage, async (req, res) => {
       return res.status(409).json({ error: conflict });
     }
     const password = typed ? body.password : users.temporaryPassword();
-    const appConfig = await getAppConfig({ role: req.user.role, userId: actorId(req) });
+    // The starting balance comes from the tenant's config, as registration reads it, not the Admin's.
+    const tenantId = getTenantId();
+    const appConfig = await getAppConfig(tenantId ? { tenantId } : {});
     let created;
     try {
       created = await db.createUser(
@@ -371,6 +378,7 @@ router.post('/:id/enable', requireManage, async (req, res) => {
 router.delete('/:id', requireManage, (req, res) =>
   users.withAdminChangeLock(async () => {
     let target;
+    let started = false;
     try {
       target = await loadTarget(req, res);
       if (!target) return;
@@ -391,6 +399,7 @@ router.delete('/:id', requireManage, (req, res) =>
         userId: id,
         tenantId: target.tenantId,
       });
+      started = true;
       await deleteUserAccount({
         user: { ...target, _id: target._id, id, email: target.email, role: target.role },
         body: {},
@@ -404,22 +413,25 @@ router.delete('/:id', requireManage, (req, res) =>
       return res.json({ deleted: true });
     } catch (error) {
       logger.error('[mindstone-users] delete failed', error?.message);
-      // The account can be gone even though a later cleanup step failed: record the delete anyway.
-      const gone =
-        target && !(await db.getUserById(target._id.toString(), '_id').catch(() => true));
-      if (gone) {
-        await users.auditAccountChange({
-          action: 'user.deleted',
-          actor: users.actorFromRequest(req),
-          target,
-          metadata: { cleanup: 'incomplete' },
-        });
-        return res.status(500).json({
-          error:
-            'The account was deleted, but part of the cleanup failed. The server log has the details.',
-        });
+      if (!started) {
+        return res.status(500).json({ error: 'Could not delete the user.' });
       }
-      return res.status(500).json({ error: 'Could not delete the user.' });
+      // The cascade removes data step by step, so a failure partway has already removed some of
+      // it. Record that, whether or not the account itself is gone yet.
+      const accountRemains = Boolean(
+        await db.getUserById(target._id.toString(), '_id').catch(() => true),
+      );
+      await users.auditAccountChange({
+        action: 'user.deleted',
+        actor: users.actorFromRequest(req),
+        target,
+        metadata: { cleanup: 'incomplete', accountRemains },
+      });
+      return res.status(500).json({
+        error: accountRemains
+          ? "The delete stopped partway: some of the account's data may be gone, and the account remains. Try the delete again. The server log has the details."
+          : 'The account was deleted, but part of the cleanup failed. The server log has the details.',
+      });
     }
   }),
 );

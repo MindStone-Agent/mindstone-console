@@ -33,6 +33,13 @@ const CONTROL_CHAR_RE = /\p{Cc}/u;
  */
 const RESERVED_ROLE_NAMES = new Set(['members', 'permissions']);
 
+/**
+ * MindStone Console #160: only an Admin gives or takes away the Admin role. A role granted
+ * manage:roles must not make itself, or anyone, an Admin; the Users page holds the same rule.
+ */
+const ONLY_ADMINS_GRANT_ADMIN = 'Only an Admin can give or take away the Admin role.';
+const actorIsAdmin = (req: ServerRequest): boolean => req.user?.role === SystemRoles.ADMIN;
+
 function validateNameParam(name: string): string | null {
   if (!name || typeof name !== 'string') {
     return 'name parameter is required';
@@ -114,6 +121,11 @@ export interface AdminRolesDeps {
     options?: { limit?: number; offset?: number },
   ) => Promise<IUser[]>;
   countUsersByRole: (roleName: string) => Promise<number>;
+  /**
+   * MindStone Console #160: Admins that can still sign in, other than `exceptUserId` when given.
+   * A disabled Admin can't govern, so it doesn't count toward keeping one.
+   */
+  countOtherEnabledAdmins: (exceptUserId?: string) => Promise<number>;
   /** Removes the per-principal config override (keyed by type + name, not ObjectId). */
   deleteConfig: (
     principalType: PrincipalType,
@@ -167,6 +179,7 @@ export function createAdminRolesHandlers(deps: AdminRolesDeps): {
     updateUsersRoleByIds,
     listUsersByRole,
     countUsersByRole,
+    countOtherEnabledAdmins,
     deleteConfig,
     deleteAclEntries,
     deleteGrantsForPrincipal,
@@ -544,9 +557,12 @@ export function createAdminRolesHandlers(deps: AdminRolesDeps): {
         return res.status(200).json({ success: true });
       }
 
+      if ((name === SystemRoles.ADMIN || user.role === SystemRoles.ADMIN) && !actorIsAdmin(req)) {
+        return res.status(403).json({ error: ONLY_ADMINS_GRANT_ADMIN });
+      }
+
       if (user.role === SystemRoles.ADMIN && name !== SystemRoles.ADMIN) {
-        const adminCount = await countUsersByRole(SystemRoles.ADMIN);
-        if (adminCount <= 1) {
+        if ((await countOtherEnabledAdmins(userId)) < 1) {
           return res.status(400).json({ error: 'Cannot remove the last admin user' });
         }
       }
@@ -557,7 +573,7 @@ export function createAdminRolesHandlers(deps: AdminRolesDeps): {
       }
 
       if (user.role === SystemRoles.ADMIN && name !== SystemRoles.ADMIN) {
-        const postCount = await countUsersByRole(SystemRoles.ADMIN);
+        const postCount = await countOtherEnabledAdmins();
         if (postCount === 0) {
           try {
             await updateUser(userId, { role: SystemRoles.ADMIN });
@@ -607,9 +623,12 @@ export function createAdminRolesHandlers(deps: AdminRolesDeps): {
         return res.status(400).json({ error: 'User is not a member of this role' });
       }
 
+      if (name === SystemRoles.ADMIN && !actorIsAdmin(req)) {
+        return res.status(403).json({ error: ONLY_ADMINS_GRANT_ADMIN });
+      }
+
       if (name === SystemRoles.ADMIN) {
-        const adminCount = await countUsersByRole(SystemRoles.ADMIN);
-        if (adminCount <= 1) {
+        if ((await countOtherEnabledAdmins(userId)) < 1) {
           return res.status(400).json({ error: 'Cannot remove the last admin user' });
         }
       }
@@ -620,7 +639,7 @@ export function createAdminRolesHandlers(deps: AdminRolesDeps): {
       }
 
       if (name === SystemRoles.ADMIN) {
-        const postCount = await countUsersByRole(SystemRoles.ADMIN);
+        const postCount = await countOtherEnabledAdmins();
         if (postCount === 0) {
           try {
             await updateUser(userId, { role: SystemRoles.ADMIN });
