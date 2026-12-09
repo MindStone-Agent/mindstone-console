@@ -180,6 +180,27 @@ describe('MindStone > Users (console #160)', () => {
     );
   });
 
+  it('a delete that does not finish says why and reloads the list and Account changes', async () => {
+    mockDelete.mockRejectedValue({
+      response: {
+        data: { error: "The delete didn't finish. If the account is still listed, try again." },
+      },
+    });
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    const auditReads = () =>
+      mockGet.mock.calls.filter(([url]) => String(url).includes('/audit')).length;
+    const before = auditReads();
+    fireEvent.click(button('pat@example.com', 'Delete') as HTMLElement);
+    fireEvent.change(
+      within(row('pat@example.com')).getByLabelText('Type pat@example.com to confirm'),
+      { target: { value: 'pat@example.com' } },
+    );
+    fireEvent.click(within(row('pat@example.com')).getByRole('button', { name: 'Delete account' }));
+    expect(await screen.findByRole('status')).toHaveTextContent("The delete didn't finish.");
+    await waitFor(() => expect(auditReads()).toBeGreaterThan(before));
+  });
+
   it('disable asks first and says nothing they own is deleted; reset shows the new temporary password', async () => {
     mockPost.mockImplementation(async (url: string) =>
       url.endsWith('/reset-password') ? { temporaryPassword: 'Reset-pass-XYZ_123' } : {},
@@ -235,27 +256,24 @@ describe('MindStone > Users (console #160)', () => {
     );
   });
 
-  it('a delete that did not finish does not read as a delete', async () => {
+  it('a delete reads as started, then as finished or not, never as done when it failed', async () => {
+    const entry = (id: string, target: string, outcome: string, at: string) => ({
+      id,
+      action: 'user.deleted',
+      outcome,
+      at,
+      actor: 'me@example.com',
+      target,
+    });
     mockGet.mockImplementation(async (url: string) => {
       if (url.includes('/audit')) {
+        // Newest first, as the server writes them: each delete is a pending entry, then its outcome.
         return {
           entries: [
-            {
-              id: 'failed',
-              action: 'user.deleted',
-              outcome: 'failure',
-              at: '2026-12-08T11:00:01.000Z',
-              actor: 'me@example.com',
-              target: 'pat@example.com',
-            },
-            {
-              id: 'done',
-              action: 'user.deleted',
-              outcome: 'success',
-              at: '2026-12-08T10:00:00.000Z',
-              actor: 'me@example.com',
-              target: 'sam@example.com',
-            },
+            entry('p2', 'pat@example.com', 'failure', '2026-12-08T11:00:01.000Z'),
+            entry('p1', 'pat@example.com', 'pending', '2026-12-08T11:00:00.000Z'),
+            entry('s2', 'sam@example.com', 'success', '2026-12-08T10:00:01.000Z'),
+            entry('s1', 'sam@example.com', 'pending', '2026-12-08T10:00:00.000Z'),
           ],
           nextCursor: null,
         };
@@ -265,11 +283,15 @@ describe('MindStone > Users (console #160)', () => {
     render(<MindStoneUsersView />);
     const audit = await screen.findByTestId('ms-users-audit');
     await waitFor(() => expect(audit).toHaveTextContent('sam@example.com'));
-    expect(audit).toHaveTextContent(
+    const lines = within(audit)
+      .getAllByRole('listitem')
+      .map((item) => (item.textContent ?? '').replace(/^.*?(me@example\.com)/, '$1'));
+    expect(lines).toEqual([
       "me@example.com tried to delete pat@example.com, and it didn't finish",
-    );
-    expect(audit).not.toHaveTextContent('me@example.com deleted pat@example.com');
-    expect(audit).toHaveTextContent('me@example.com deleted sam@example.com');
+      'me@example.com started deleting pat@example.com',
+      'me@example.com deleted sam@example.com',
+      'me@example.com started deleting sam@example.com',
+    ]);
   });
 
   it('older account changes load on request', async () => {

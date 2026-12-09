@@ -379,9 +379,8 @@ router.post('/:id/enable', requireManage, async (req, res) => {
 router.delete('/:id', requireManage, (req, res) =>
   users.withAdminChangeLock(async () => {
     let started = false;
-    let target;
     try {
-      target = await loadTarget(req, res);
+      const target = await loadTarget(req, res);
       if (!target) return;
       if (users.normalizeEmail(req.body?.confirm) !== users.normalizeEmail(target.email)) {
         return res.status(400).json({ error: "Type the account's email to confirm." });
@@ -400,37 +399,37 @@ router.delete('/:id', requireManage, (req, res) =>
         userId: id,
         tenantId: target.tenantId,
       });
-      // Recorded before anything is removed, as an edit, reset, disable or enable is: a delete the
-      // audit log can't record doesn't happen.
-      await users.auditAccountChange({
-        action: 'user.deleted',
-        actor: users.actorFromRequest(req),
-        target,
-        failClosed: true,
-      });
+      // The log is append-only, so each entry says only what is true when it's written. "Pending"
+      // goes first, before anything is removed, and a delete the log can't record doesn't happen.
+      // The outcome follows as a second entry.
+      const record = (outcome, failClosed = false) =>
+        users.auditAccountChange({
+          action: 'user.deleted',
+          actor: users.actorFromRequest(req),
+          target,
+          outcome,
+          failClosed,
+        });
+      await record('pending', true);
       started = true;
-      await deleteUserAccount({
-        user: { ...target, _id: target._id, id, email: target.email, role: target.role },
-        body: {},
-        config,
-      });
+      try {
+        await deleteUserAccount({
+          user: { ...target, _id: target._id, id, email: target.email, role: target.role },
+          body: {},
+          config,
+        });
+      } catch (error) {
+        await record('failure');
+        throw error;
+      }
+      await record('success');
       return res.json({ deleted: true });
     } catch (error) {
       logger.error('[mindstone-users] delete failed', error?.message);
-      if (!started) {
-        return res.status(500).json({ error: 'Could not delete the user.' });
-      }
-      // The entry written first can't be changed (the log is append-only), so a second one says
-      // this delete didn't finish.
-      await users.auditAccountChange({
-        action: 'user.deleted',
-        actor: users.actorFromRequest(req),
-        target,
-        outcome: 'failure',
-      });
       return res.status(500).json({
-        error:
-          "The delete didn't finish, so some or none of the account's data may be gone. Try again. The server log has the details.",
+        error: started
+          ? "The delete didn't finish. If the account is still listed, try again. The server log has the details."
+          : 'Could not delete the user.',
       });
     }
   }),

@@ -469,8 +469,11 @@ describe('Users routes (console #160)', () => {
       { fileStrategy: 'local' },
     ]);
     expect(await mongoose.models.User.findById(userId)).toBeNull();
-    const [entry] = await auditDocs();
-    expect(entry).toMatchObject({ action: 'user.deleted', target: { name: 'user@example.com' } });
+    const entries = await auditDocs();
+    expect(entries.map((e) => [e.action, e.outcome, e.target.name])).toEqual([
+      ['user.deleted', 'pending', 'user@example.com'],
+      ['user.deleted', 'success', 'user@example.com'],
+    ]);
   });
 
   it('the audit list shows only account changes, newest first', async () => {
@@ -497,7 +500,7 @@ describe('Users routes (console #160)', () => {
     expect(await mongoose.models.User.countDocuments({ _id: userId })).toBe(1);
   });
 
-  it('a delete that does not finish says so, and a second entry records that it failed', async () => {
+  it('a delete that does not finish says so, and is recorded as started, then failed', async () => {
     mockDeleteUserAccount.mockImplementationOnce(async () => {
       throw new Error('conversations removed, then the message store failed');
     });
@@ -506,12 +509,10 @@ describe('Users routes (console #160)', () => {
       .set(as(adminId))
       .send({ confirm: 'user@example.com' });
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(
-      /didn't finish, so some or none of the account's data may be gone/,
-    );
+    expect(res.body.error).toMatch(/didn't finish\. If the account is still listed, try again/);
     const entries = (await auditDocs()).filter((e) => e.action === 'user.deleted');
     expect(entries.map((e) => [e.target.id, e.outcome])).toEqual([
-      [userId, 'success'],
+      [userId, 'pending'],
       [userId, 'failure'],
     ]);
     const list = await request(app).get('/api/mindstone-users/audit').set(as(adminId));

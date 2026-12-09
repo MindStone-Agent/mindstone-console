@@ -3374,6 +3374,7 @@
   "com_mindstone_users_audit_enabled": "{{0}} enabled {{1}}",
   "com_mindstone_users_audit_deleted": "{{0}} deleted {{1}}",
   "com_mindstone_users_audit_delete_failed": "{{0}} tried to delete {{1}}, and it didn't finish",
+  "com_mindstone_users_audit_delete_started": "{{0}} started deleting {{1}}",
   "com_mindstone_users_audit_other": "{{0}} changed {{1}}",
   "com_mindstone_pw_title": "Choose your password",
   "com_mindstone_pw_intro": "Your Admin gave {{0}} a temporary password. Choose your own to continue.",

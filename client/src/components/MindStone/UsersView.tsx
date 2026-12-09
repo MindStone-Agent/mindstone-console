@@ -57,11 +57,15 @@ const ACTION_LABELS: Record<string, TranslationKeys> = {
   'user.deleted': 'com_mindstone_users_audit_deleted',
 };
 
-/** A delete that failed is recorded with a second entry, which must not read as a delete. */
+/** A delete is recorded as started, then as finished or not; each entry reads as what it says. */
+const DELETE_LABELS: Record<string, TranslationKeys> = {
+  pending: 'com_mindstone_users_audit_delete_started',
+  failure: 'com_mindstone_users_audit_delete_failed',
+};
+
 const auditLabel = (entry: AuditItem): TranslationKeys =>
-  entry.outcome === 'failure' && entry.action === 'user.deleted'
-    ? 'com_mindstone_users_audit_delete_failed'
-    : (ACTION_LABELS[entry.action] ?? 'com_mindstone_users_audit_other');
+  (entry.action === 'user.deleted' && DELETE_LABELS[entry.outcome ?? '']) ||
+  (ACTION_LABELS[entry.action] ?? 'com_mindstone_users_audit_other');
 
 function errorText(error: unknown): string | undefined {
   const data = (error as { response?: { data?: { error?: unknown } } })?.response?.data;
@@ -249,6 +253,9 @@ export default function MindStoneUsersView() {
       await load(query, Math.max(PAGE, items?.length ?? PAGE));
     } catch (error) {
       setMessage({ ok: false, text: errorText(error) ?? localize('com_mindstone_not_changed') });
+      // A refused change can still have changed something (a delete that didn't finish), and the
+      // list and Account changes should show it.
+      await load(query, Math.max(PAGE, items?.length ?? PAGE));
     } finally {
       setBusy(false);
     }
