@@ -481,8 +481,16 @@ YAML
   fi
   CURRENT_STEP=""
 
-  # --- the running stack ---
+  # --- the journey's login limit (a recorded deviation, above stack_admin_step) ---
   CURRENT_STEP=C3
+  if ! stack_login_limit; then
+    stack_compose logs --no-color --tail 80 console >"${LOG_DIR}/console.tail.log" 2>&1
+    record C3 FAIL "Console in the stack: the harness's LOGIN_MAX=${STACK_LOGIN_MAX} didn't reach a running Console" "${LOG_DIR}/stack-login-limit.log" \
+      "$(tail -n 1 "${LOG_DIR}/stack-login-limit.log" 2>/dev/null)"
+    die "the stack's Console with the harness's login limit"
+  fi
+
+  # --- the running stack ---
   # The installed files (compose.yml and the harness's compose.override.yml), resolved as the installer resolves them.
   if ! stack_guard "${STACK_DIR}" "${LOG_DIR}/compose-guard-installed.log"; then
     STACK_COMPOSE_OK=0
@@ -501,6 +509,36 @@ YAML
     record C3 FAIL "Console in the stack: running services [${running}], / ${code}" "${LOG_DIR}/console.tail.log"; die "the stack's Console isn't up"
   fi
   CURRENT_STEP=""
+}
+
+# --- The journey's one change to the Console's settings (a recorded deviation) -----------------
+# The Console keeps LibreChat's login limiter at its default: 7 sign-ins and password changes per 5 minutes per IP
+# (LOGIN_MAX, LOGIN_WINDOW). Every browser the journey drives comes from one IP, and J16 alone spends 5 of the 7, so a
+# run could reach the limit by timing alone: 166h-g3's U5 got an unlogged 429, and g2 passed by 0.6 s. So the
+# harness raises LOGIN_MAX in the install's console.env and recreates the Console, and records it as a deviation.
+# J16 still fails naming the limiter on any 429. When the installer sets LOGIN_MAX itself (mindstone-console #168),
+# the harness leaves it alone and records nothing, and this comes out.
+STACK_LOGIN_MAX=100
+stack_login_limit() {
+  local set_by_installer seen code i
+  set_by_installer=$(stack_env_value "${STACK_DIR}/console.env" LOGIN_MAX)
+  if [[ -n "${set_by_installer}" ]]; then
+    echo "console.env already sets LOGIN_MAX=${set_by_installer} (the installer): left as it is"
+    return 0
+  fi
+  printf '\n# The UAT harness (mindstone-console #166, until #168): the journey signs in from one IP more often than the\n# default login limit allows.\nLOGIN_MAX=%s\n' "${STACK_LOGIN_MAX}" >>"${STACK_DIR}/console.env"
+  stack_compose up -d --no-build --no-deps --force-recreate console >>"${LOG_DIR}/stack-login-limit.log" 2>&1 || return 1
+  code=000
+  for i in $(seq 1 60); do
+    code=$(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://127.0.0.1:${CONSOLE_PORT}" || true)
+    [[ "${code}" == 200 ]] && break
+    sleep 2
+  done
+  seen=$(stack_compose exec -T console printenv LOGIN_MAX 2>>"${LOG_DIR}/stack-login-limit.log" | tr -d '\r')
+  echo "console recreated: / ${code}, LOGIN_MAX in the container ${seen:-unset}" >>"${LOG_DIR}/stack-login-limit.log"
+  [[ "${code}" == 200 && "${seen}" == "${STACK_LOGIN_MAX}" ]] || return 1
+  deviation "**LOGIN_MAX=${STACK_LOGIN_MAX} in the stack's console.env** (the Console recreated to read it). The Console's default login limit is 7 sign-ins and password changes per 5 minutes per IP, the journey drives every browser from one IP, and J16 alone spends 5 of them, so a run could fail on the limit by timing alone (166h-g3). The product's default isn't what this run tested for that limit; mindstone-console #168 changes the product, and this comes out then. A 429 still fails J16, naming the limiter."
+  return 0
 }
 
 # --- A3: sign in as the admin install-stack.sh created (row C4) ---------------------------------
