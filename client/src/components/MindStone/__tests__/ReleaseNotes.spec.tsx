@@ -137,6 +137,13 @@ describe('ReleaseNotes readability (#178)', () => {
     }
   });
 
+  it('lets a path in inline code break after each slash, never inside a word', () => {
+    const { container } = render(<ReleaseNotes notes={'See `deploy/docker/compose.yml` now.'} />);
+    const code = container.querySelector('code')!;
+    expect(code.innerHTML).toBe('deploy/<wbr>docker/<wbr>compose.yml');
+    expect(code.textContent).toBe('deploy/docker/compose.yml');
+  });
+
   it('a code block keeps its lines: the inline box is undone inside pre', () => {
     const { container } = render(<ReleaseNotes notes={'```\nline one\nline two\n```'} />);
     const pre = container.querySelector('pre');

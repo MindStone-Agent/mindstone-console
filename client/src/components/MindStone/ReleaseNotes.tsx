@@ -19,6 +19,17 @@ const HTTPS = /^https:\/\//i;
 export const INLINE_CODE =
   'inline-block max-w-full rounded bg-surface-tertiary px-1 align-baseline font-mono text-[0.95em] [overflow-wrap:anywhere]';
 
+/**
+ * A path in code may break after each "/" (#178), so a long one wraps between its parts rather than inside
+ * a word ("fil" / "e"); overflow-wrap still breaks a part that is wider than the line by itself.
+ */
+export function breakAfterSlashes(children: React.ReactNode): React.ReactNode {
+  if (typeof children !== 'string' || !children.includes('/')) return children;
+  return children
+    .split(/(?<=\/)/)
+    .flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
+}
+
 function Heading({ children }: { children?: React.ReactNode }) {
   return <h4 className="mt-3 text-xs font-semibold text-text-primary first:mt-0">{children}</h4>;
 }
@@ -39,7 +50,9 @@ const components: Components = {
   // An inline code span is one box (#178): one that fits on a line moves to the next line whole instead
   // of splitting into two pills, and one wider than the line wraps inside its own box, so it never
   // overflows at phone width. No length threshold: what fits is decided by the line itself.
-  code: ({ node: _n, children }) => <code className={INLINE_CODE}>{children}</code>,
+  code: ({ node: _n, children }) => (
+    <code className={INLINE_CODE}>{breakAfterSlashes(children)}</code>
+  ),
   // A code block keeps its own lines: `[&_code]` undoes the inline span's box for the code inside.
   pre: ({ node: _n, children }) => (
     <pre className="mt-2 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-tertiary p-2 [&_code]:inline [&_code]:max-w-none [&_code]:bg-transparent [&_code]:p-0">
