@@ -6,6 +6,14 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Changed
+- **The Users page and Settings at phone width** (#169).
+  - **Users page:** a username is never broken: it stays whole, cut with an ellipsis if it doesn't fit, with the full value in its tooltip. An email wraps only after its `@` or before a `.`. At phone width the email, the username and the two date facts each get their own line, and the row's actions sit two by two, so Delete is never alone on a line.
+  - **Avatar initials** use a sans-serif font everywhere. They named only Verdana, so where it isn't installed (Linux, a headless browser) they fell back to serif.
+  - **Settings > Account** shows your name, email and username (an Admin changes them on MindStone > Users), and a local account can change its own password there (Current password, New password twice). Saving signs you out on every other device and browser.
+  - **Settings scrolls with a cue:** the panel fades at the bottom while there is more below, so a card cut off at the edge (Data & Privacy's Danger zone) no longer reads as the end.
+  - **Settings labels wrap whole words** at phone width ("Import conversations from a JSON file" had split "JSON").
+
 ## [0.2.3-beta] - 2026-12-09
 
 Tested with **MindStone-Agent 0.3.4-beta**.
