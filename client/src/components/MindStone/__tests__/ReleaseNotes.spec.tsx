@@ -109,12 +109,12 @@ describe('ReleaseNotes (console #173)', () => {
 });
 
 describe('ReleaseNotes readability (#178)', () => {
-  it('holds the text to a readable line of 70 to 75 characters (60ch), inside the full-width box', () => {
+  it('caps the text at about 75 characters a line (56ch), inside the full-width box', () => {
     render(<ReleaseNotes notes={notes} />);
     const box = screen.getByTestId('ms-release-notes');
     const text = screen.getByTestId('ms-release-notes-text');
     expect(box.className).not.toMatch(/max-w-/);
-    expect(text).toHaveClass('max-w-[60ch]');
+    expect(text).toHaveClass('max-w-[56ch]');
     expect(box).toContainElement(screen.getByRole('heading', { name: 'Changed' }));
     expect(text).toContainElement(screen.getByRole('heading', { name: 'Changed' }));
   });

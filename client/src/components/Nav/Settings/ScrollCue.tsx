@@ -6,10 +6,8 @@
  * Also used by the Updates card's release notes (#178), with the fade in that box's own colour.
  */
 import { useEffect, useState } from 'react';
+import { twMerge } from 'tailwind-merge';
 import type { HTMLAttributes, ReactNode } from 'react';
-
-/** Joins the classes that apply (kept local: `~/utils` loads far more than this needs). */
-const classes = (...names: (string | undefined)[]) => names.filter(Boolean).join(' ');
 
 /** Whether an element has content below what it shows (a pixel of slack for rounding). */
 export function hasMoreBelow(el: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>) {
@@ -25,7 +23,11 @@ export default function ScrollCue({
 }: {
   className?: string;
   children: ReactNode;
-  /** The fade's colour, the scroll area's own background, so it works in every theme and colour mode. */
+  /**
+   * The fade's colour, the scroll area's own background, so it works in every theme and colour mode. Merged
+   * with tailwind-merge (what `cn` uses, imported directly: `~/utils` loads far more than this needs), so a
+   * class given here replaces the default it conflicts with (a height, a colour) instead of racing it.
+   */
   fadeClassName?: string;
   cueTestId?: string;
 } & Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'children'>) {
@@ -65,13 +67,13 @@ export default function ScrollCue({
 
   return (
     // Scroll padding the height of the fade, so a control reached with Tab isn't left under it.
-    <div {...rest} ref={setEl} className={classes('scroll-pb-10', className)}>
+    <div {...rest} ref={setEl} className={twMerge('scroll-pb-10', className)}>
       {children}
       {more && (
         <div
           aria-hidden="true"
           data-testid={cueTestId}
-          className={classes(
+          className={twMerge(
             'pointer-events-none sticky bottom-0 -mt-10 h-10 bg-gradient-to-t to-transparent',
             fadeClassName,
           )}

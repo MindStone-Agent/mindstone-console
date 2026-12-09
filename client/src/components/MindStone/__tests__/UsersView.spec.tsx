@@ -436,7 +436,20 @@ describe('MindStone > Users at phone width (console #169)', () => {
 
   it('lets an email wrap only after its @ or before a dot', () => {
     const { container } = render(<>{breakableEmail('byhand.g8u3@corp.example.com')}</>);
-    expect(container.innerHTML).toBe('byhand<wbr>.g8u3@<wbr>corp<wbr>.example<wbr>.com');
+    // A <wbr> only after "@" and before each ".", and each piece one box (#178), so no other break.
+    const pieces = [...container.querySelectorAll('span')];
+    expect(pieces.map((p) => p.textContent)).toEqual([
+      'byhand',
+      '.g8u3@',
+      'corp',
+      '.example',
+      '.com',
+    ]);
+    for (const piece of pieces) expect(piece).toHaveClass('inline-block', 'max-w-full');
+    expect(container.querySelectorAll('wbr')).toHaveLength(4);
+    expect(container.innerHTML.replace(/<span[^>]*>|<\/span>/g, '')).toBe(
+      'byhand<wbr>.g8u3@<wbr>corp<wbr>.example<wbr>.com',
+    );
     expect(container.textContent).toBe('byhand.g8u3@corp.example.com');
   });
 
@@ -510,9 +523,13 @@ describe('MindStone > Users first-run polish (#178)', () => {
     expect(banner).toHaveClass('border-status-success-border', 'bg-status-success-subtle');
     expect(banner.querySelector('svg')).toHaveClass('text-status-success');
     expect(banner.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
-    // The banner is inside the page's one status region, which stays mounted so a new result is announced.
+    // Screen readers hear the words from the page's one status region, which stays mounted; the banner and
+    // its Dismiss button are outside it, so "Dismiss, button" isn't read out with every result.
     const region = screen.getByRole('status');
-    expect(region).toContainElement(banner);
+    expect(region).toHaveTextContent('Disabled pat@example.com and signed them out everywhere.');
+    expect(region).not.toContainElement(banner);
+    expect(region).toHaveClass('sr-only');
+    expect(within(region).queryByRole('button')).toBeNull();
     // The same text size as the intro, not larger.
     expect(banner).toHaveClass('text-sm');
   });
@@ -575,7 +592,7 @@ describe('MindStone > Users first-run polish (#178)', () => {
       expect(del).toHaveClass('text-text-destructive', 'border-border-destructive');
       expect(del).not.toHaveClass('border-accent-primary');
       // Its own row at phone width, a wider gap above it.
-      expect(del).toHaveClass('col-span-2', 'mt-2', 'sm:ml-4');
+      expect(del).toHaveClass('col-span-2', 'mt-2', 'sm:ml-auto');
       expect(button(email, 'Edit')).toHaveClass('border-accent-primary');
     }
   });
@@ -587,6 +604,91 @@ describe('MindStone > Users first-run polish (#178)', () => {
     expect(button('off@example.com', 'Enable')).toHaveClass('bg-surface-submit', 'text-white');
     expect(button('off@example.com', 'Stop running work')).toHaveClass('border-accent-primary');
     expect(button('off@example.com', 'Stop running work')).not.toHaveClass('bg-surface-submit');
+  });
+
+  it('keeps the last result on screen while the next change runs, until its result replaces it', async () => {
+    serve([ME, PAT, OFF]);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-off@example.com');
+    await disablePat();
+    let answer!: (value: unknown) => void;
+    mockPost.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    fireEvent.click(button('off@example.com', 'Enable')!);
+    // In flight: the old banner stays; the live region is emptied so the next words are read out.
+    expect(screen.getByTestId('ms-users-banner')).toHaveTextContent('Disabled pat@example.com');
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
+    answer({});
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-users-banner')).toHaveTextContent('Enabled off@example.com.'),
+    );
+    expect(screen.getByRole('status')).toHaveTextContent('Enabled off@example.com.');
+  });
+
+  it('the accounts heading shows a focus ring when Dismiss moves focus to it', async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    const heading = screen.getByRole('heading', { name: 'Accounts (2)' });
+    expect(heading).toHaveAttribute('tabindex', '-1');
+    expect(heading).toHaveClass('focus:ring-2', 'focus:ring-ring-primary');
+  });
+
+  it('addresses in the banner and the audit list break only after "@" or before "."', async () => {
+    const LONG = person({
+      id: 'long',
+      email: 'sam.rivera.longer-address@finance-department.example.com',
+    });
+    serve([ME, LONG], 1, [
+      {
+        id: 'e1',
+        action: 'user.disabled',
+        at: '2026-12-09T14:30:12.000Z',
+        actor: 'me@example.com',
+        target: LONG.email,
+      },
+    ]);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId(`ms-user-${LONG.email}`);
+    mockPost.mockResolvedValue({});
+    fireEvent.click(button(LONG.email, 'Disable')!);
+    fireEvent.click(button(LONG.email, 'Disable account')!);
+    const banner = await screen.findByTestId('ms-users-banner');
+    const entry = within(screen.getByTestId('ms-users-audit')).getAllByRole('listitem')[0];
+    for (const where of [banner, entry, row(LONG.email)]) {
+      const pieces = [...where.querySelectorAll('span.inline-block.max-w-full')].map(
+        (p) => p.textContent,
+      );
+      // "finance-department" is one piece: the hyphen inside it is never a break.
+      expect(pieces).toEqual(
+        expect.arrayContaining([
+          'sam',
+          '.rivera',
+          '.longer-address@',
+          'finance-department',
+          '.example',
+          '.com',
+        ]),
+      );
+    }
+    expect(banner).toHaveTextContent(`Disabled ${LONG.email} and signed them out everywhere.`);
+  });
+
+  it('above phone width the actions are a column of one width, starting at its left edge, so Edit lines up', async () => {
+    serve([ME, PAT, OFF]);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-off@example.com');
+    for (const email of ['me@example.com', 'pat@example.com', 'off@example.com']) {
+      const actions = within(row(email)).getByTestId('ms-user-actions');
+      expect(actions).toHaveClass('sm:w-[60%]', 'sm:shrink-0', 'sm:justify-start');
+      expect(actions.className).not.toMatch(/justify-end|max-w-/);
+      expect(within(actions).getAllByRole('button')[0]).toHaveTextContent('Edit');
+    }
+  });
+
+  it('the status line leaves no word alone on its last line', async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    const line = within(row('pat@example.com')).getByText(/Changes password at next sign-in/);
+    expect(line).toHaveClass('text-pretty');
   });
 
   it('every button is at least 44 px tall at phone width', async () => {

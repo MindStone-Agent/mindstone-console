@@ -8,7 +8,7 @@
  * a second click under a plain warning. "In the sandbox" is offered only when the gateway has a sandbox
  * (the Docker stack). Admin only, like the whole settings page; shell tools are for the Admin's chats.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { LockKeyhole } from 'lucide-react';
 import { request } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
@@ -101,6 +101,39 @@ export default function ShellTools({
   /** Every change is refused without advanced settings, so the choices are shown locked (#178). */
   const locked = advanced === false;
   const current = state?.mode;
+  const unlockButton = useRef<HTMLButtonElement>(null);
+  const modes = useRef<HTMLFieldSetElement>(null);
+  /** Where keyboard focus goes once the in-place unlock closes: back to its button, or to the choices. */
+  const focusNext = useRef<'button' | 'choices' | null>(null);
+
+  // Once the lock engages (advanced settings turned off, or ended), nothing started before it may go on:
+  // the On the server warning and the retry prompt close, and the marker shows the saved mode.
+  useEffect(() => {
+    if (!locked) return;
+    setConfirmServer(false);
+    setPending(null);
+    setAskAdvanced(null);
+  }, [locked]);
+
+  // Focus is moved after the render that shows its target, never left on the page body.
+  useEffect(() => {
+    if (unlocking) return;
+    if (focusNext.current === 'button' && locked) {
+      focusNext.current = null;
+      unlockButton.current?.focus();
+    } else if (focusNext.current === 'choices' && !locked) {
+      focusNext.current = null;
+      const choices = modes.current;
+      (
+        choices?.querySelector<HTMLInputElement>('input:checked:not(:disabled)') ??
+        choices?.querySelector<HTMLInputElement>('input:not(:disabled)')
+      )?.focus();
+    } else if (focusNext.current === 'choices' && locked) {
+      // The page read its permissions again and they're still off: back to the button.
+      focusNext.current = null;
+      unlockButton.current?.focus();
+    }
+  }, [unlocking, locked]);
 
   const load = useCallback(async () => {
     try {
@@ -173,7 +206,10 @@ export default function ShellTools({
       <h2 id="ms-shell-tools-title" className="mb-1 text-lg font-medium">
         {localize('com_mindstone_shell_title')}
       </h2>
-      <p className="mb-2 text-sm text-text-secondary">{localize('com_mindstone_shell_hint')}</p>
+      {/* Locked, the note below says advanced settings are needed: the hint doesn't say it twice. */}
+      <p className="mb-2 text-sm text-text-secondary">
+        {localize(locked ? 'com_mindstone_shell_hint_locked' : 'com_mindstone_shell_hint')}
+      </p>
       {loadError && (
         <p role="alert" className="mb-2 text-sm text-status-error">
           {loadError}
@@ -200,33 +236,44 @@ export default function ShellTools({
           <p id={lockedId} className="min-w-[12rem] flex-1 text-text-secondary">
             {localize('com_mindstone_shell_locked')}
           </p>
-          {!unlocking && (
-            <button
-              type="button"
-              className={`${secondary} min-h-11 sm:min-h-0`}
-              onClick={() => setUnlocking(true)}
-              data-testid="ms-shell-tools-unlock"
-            >
-              {localize('com_mindstone_shell_unlock')}
-            </button>
-          )}
+          {/* Stays mounted while the prompt is open (hidden, aria-expanded), so focus can come back to it. */}
+          <button
+            ref={unlockButton}
+            type="button"
+            className={`${secondary} min-h-11 sm:min-h-0`}
+            hidden={unlocking}
+            aria-expanded={unlocking}
+            aria-controls="ms-shell-tools-unlock-form"
+            onClick={() => setUnlocking(true)}
+            data-testid="ms-shell-tools-unlock"
+          >
+            {localize('com_mindstone_shell_unlock')}
+          </button>
         </div>
       )}
       {locked && unlocking && (
-        <div className="mb-3">
+        <div className="mb-3" id="ms-shell-tools-unlock-form">
           <AdvancedRetry
             testId="ms-shell-tools-unlock-form"
             text={localize('com_mindstone_shell_unlock_hint', { 0: CONFIRMATION })}
             buttonLabel={localize('com_mindstone_turn_on')}
+            focusOnOpen
             onGranted={async () => {
-              setUnlocking(false);
+              // The page reads its permissions again first, so the locked note never shows again in between;
+              // then focus goes to the choices, now unlocked.
+              focusNext.current = 'choices';
               await onUnlocked?.();
+              setUnlocking(false);
             }}
-            onCancel={() => setUnlocking(false)}
+            onCancel={() => {
+              focusNext.current = 'button';
+              setUnlocking(false);
+            }}
           />
         </div>
       )}
       <fieldset
+        ref={modes}
         className={classes('flex flex-col gap-2', locked && 'cursor-not-allowed')}
         disabled={busy || locked}
         aria-describedby={locked ? lockedId : undefined}
@@ -236,19 +283,24 @@ export default function ShellTools({
         {MODES.map((mode) => {
           const unavailable = mode === 'sandbox' && state !== null && !state.sandbox.available;
           const checked = confirmServer ? mode === 'server' : (pending ?? current) === mode;
+          /** Locked, the saved mode (what the gateway has), never a choice in flight. */
+          const isCurrent = current === mode;
           return (
-            // Locked, the choices that aren't set are dimmed; the current one stays readable, so the Admin still
-            // sees what is set.
+            // Locked, the radios of the modes that aren't set are dimmed and their names are secondary text;
+            // the explanations stay at full contrast (AA), since they say what each mode does.
             <label
               key={mode}
-              className={classes(
-                'flex items-start gap-2 text-sm',
-                locked && !checked && 'opacity-60',
-              )}
+              className="flex items-start gap-2 text-sm"
               data-testid={`ms-shell-option-${mode}`}
             >
               {/* As tall as the label's first line, so the radio sits on its centre (#178). */}
-              <span className="flex h-5 shrink-0 items-center">
+              <span
+                className={classes(
+                  'flex h-5 shrink-0 items-center',
+                  locked && !isCurrent && 'opacity-60',
+                )}
+                data-testid={`ms-shell-radio-${mode}`}
+              >
                 <input
                   type="radio"
                   name="ms-shell-mode"
@@ -264,8 +316,15 @@ export default function ShellTools({
                 {/* A disabled radio barely shows its dot in dark mode: while locked, the chosen one says so.
                     The marker moves to its own line whole when the label leaves no room, aligned with it. */}
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className="font-medium">{localize(LABEL[mode])}</span>
-                  {locked && checked && (
+                  <span
+                    className={classes(
+                      'font-medium',
+                      locked && !isCurrent && 'text-text-secondary',
+                    )}
+                  >
+                    {localize(LABEL[mode])}
+                  </span>
+                  {locked && isCurrent && (
                     <span
                       className="inline-block whitespace-nowrap rounded-full border border-border-medium px-2 py-px text-xs text-text-primary"
                       data-testid="ms-shell-current"
@@ -295,7 +354,7 @@ export default function ShellTools({
             <button
               type="button"
               className={primary}
-              disabled={saving}
+              disabled={saving || locked}
               onClick={() => void save('server')}
               data-testid="ms-shell-server-confirm"
             >

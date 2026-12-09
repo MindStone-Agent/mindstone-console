@@ -1259,7 +1259,8 @@ CURRENT_STEP=X5
 # And the user journeys' scaffolding: J0's probes, the stack-mode decision and the user-journey flags' gate wiring
 # (lib/user-journey.selftest.mjs), always without UAT_SELFTEST_BREAK_SCAFFOLD, which is J0's switch.
 # And J15's turn classification: no bash call (a), output differs (b), refused or errored (c) (lib/shell-evidence.selftest.mjs).
-x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0; x5_uj=0; x5_sh=0
+# And J15's restore plan: a step that failed part-way puts back only what changed (lib/shell-restore.selftest.mjs).
+x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0; x5_uj=0; x5_sh=0; x5_sr=0
 NODE_PATH="${PW_NODE_PATH}" node "${HERE}/lib/screen-check.selftest.mjs" >"${LOG_DIR}/screen-check-selftest.log" 2>&1 || x5_screen=$?
 NODE_PATH="${PW_NODE_PATH}" UAT_PORT_MIN="${PORT_MIN}" UAT_PORT_MAX="${PORT_MAX}" \
   node "${HERE}/lib/stall.selftest.mjs" >"${LOG_DIR}/stall-selftest.log" 2>&1 || x5_stall=$?
@@ -1269,10 +1270,11 @@ node "${HERE}/lib/persona-builder.selftest.mjs" >"${LOG_DIR}/persona-builder-sel
 node "${HERE}/lib/settings-parity.selftest.mjs" >"${LOG_DIR}/settings-parity-selftest.log" 2>&1 || x5_sp=$?
 env -u UAT_SELFTEST_BREAK_SCAFFOLD node "${HERE}/lib/user-journey.selftest.mjs" >"${LOG_DIR}/user-journey-selftest.log" 2>&1 || x5_uj=$?
 node "${HERE}/lib/shell-evidence.selftest.mjs" >"${LOG_DIR}/shell-evidence-selftest.log" 2>&1 || x5_sh=$?
-x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-evidence-selftest.log")"
-x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/shell-evidence-selftest.log")"
-if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_sh}" == 0 ]]; then
-  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate; J16 FAIL or MISSING fails the stack gate) and J15's (a miss is classified as no bash call, output differs, or refused)" \
+node "${HERE}/lib/shell-restore.selftest.mjs" >"${LOG_DIR}/shell-restore-selftest.log" 2>&1 || x5_sr=$?
+x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-evidence-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-restore-selftest.log")"
+x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/shell-evidence-selftest.log"), $(rel "${LOG_DIR}/shell-restore-selftest.log")"
+if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_sh}" == 0 && "${x5_sr}" == 0 ]]; then
+  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate; J16 FAIL or MISSING fails the stack gate) and J15's (a miss is classified as no bash call, output differs, or refused; a step that failed part-way puts back only what changed)" \
     "${x5_evidence}" "${x5_notes}"
 else
   x5_failed=()
@@ -1283,6 +1285,7 @@ else
   [[ "${x5_sp}" == 0 ]] || x5_failed+=("J12's pieces failed their self-test")
   [[ "${x5_uj}" == 0 ]] || x5_failed+=("the user journeys' scaffolding failed its self-test")
   [[ "${x5_sh}" == 0 ]] || x5_failed+=("J15's turn classification failed its self-test")
+  [[ "${x5_sr}" == 0 ]] || x5_failed+=("J15's restore plan failed its self-test")
   record X5 FAIL "$(IFS=';'; echo "${x5_failed[*]}" | sed 's/;/; /g')" "${x5_evidence}" "${x5_notes}"
 fi
 CURRENT_STEP=J

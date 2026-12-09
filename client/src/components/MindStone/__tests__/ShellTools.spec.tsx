@@ -4,6 +4,7 @@
  * settings inline and saves again; In the sandbox can't be picked when the gateway has no sandbox; an
  * install that lost its shell tools on update says so.
  */
+import { useState } from 'react';
 import { join } from 'path';
 import { readFileSync } from 'fs';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -232,10 +233,15 @@ describe('locked while advanced settings are off (#178)', () => {
     expect(screen.getByTestId('ms-shell-current')).toHaveClass('inline-block', 'whitespace-nowrap');
     // The unlock button is a finger's target at phone width.
     expect(screen.getByTestId('ms-shell-tools-unlock')).toHaveClass('min-h-11', 'sm:min-h-0');
-    // Only the others are dimmed.
-    expect(screen.getByTestId('ms-shell-option-off')).not.toHaveClass('opacity-60');
-    expect(screen.getByTestId('ms-shell-option-sandbox')).toHaveClass('opacity-60');
-    expect(screen.getByTestId('ms-shell-option-server')).toHaveClass('opacity-60');
+    // Only the other modes' radios are dimmed; every explanation stays at full contrast (AA).
+    expect(screen.getByTestId('ms-shell-radio-off')).not.toHaveClass('opacity-60');
+    expect(screen.getByTestId('ms-shell-radio-sandbox')).toHaveClass('opacity-60');
+    expect(screen.getByTestId('ms-shell-radio-server')).toHaveClass('opacity-60');
+    for (const mode of ['off', 'sandbox', 'server'])
+      expect(screen.getByTestId(`ms-shell-option-${mode}`).className).not.toMatch(/opacity/);
+    // The hint doesn't repeat what the locked note says.
+    expect(screen.getByText('com_mindstone_shell_hint_locked')).toBeInTheDocument();
+    expect(screen.queryByText('com_mindstone_shell_hint')).toBeNull();
     fireEvent.click(screen.getByTestId('ms-shell-mode-sandbox'));
     expect(mockPut).not.toHaveBeenCalled();
   });
@@ -294,5 +300,104 @@ describe('locked while advanced settings are off (#178)', () => {
         'items-center',
       );
     }
+  });
+});
+
+describe('keyboard focus through the in-place unlock (#178)', () => {
+  /** The page around the card: its permissions, read again once the card turns them on. */
+  function Host({ gate }: { gate: Promise<void> }) {
+    const [advanced, setAdvanced] = useState(false);
+    return (
+      <ShellTools
+        advanced={advanced}
+        onUnlocked={async () => {
+          await gate;
+          setAdvanced(true);
+        }}
+      />
+    );
+  }
+
+  it('opening focuses the phrase; Cancel puts focus back on the button', async () => {
+    render(<ShellTools advanced={false} />);
+    await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+    const unlock = screen.getByTestId('ms-shell-tools-unlock');
+    unlock.focus();
+    fireEvent.click(unlock);
+    expect(document.activeElement).toBe(screen.getByLabelText('com_mindstone_confirmation'));
+    // The button stays mounted, hidden, and says its prompt is open.
+    expect(unlock).toHaveAttribute('hidden');
+    expect(unlock).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_cancel' }));
+    await waitFor(() => expect(document.activeElement).toBe(unlock));
+    expect(unlock).not.toHaveAttribute('hidden');
+    expect(unlock).toHaveAttribute('aria-expanded', 'false');
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('after Turn on, the locked note never comes back while the page reloads, and focus lands on the current mode', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    render(<Host gate={gate} />);
+    await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+    fireEvent.click(screen.getByTestId('ms-shell-tools-unlock'));
+    fireEvent.change(screen.getByLabelText('com_mindstone_confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_turn_on' }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    // Granted, the page still reading: the prompt stays (busy), and the unlock button doesn't flash back.
+    expect(screen.getByTestId('ms-shell-tools-unlock-form')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'com_mindstone_shell_unlock' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'com_mindstone_turn_on' })).toBeDisabled();
+    release();
+    await waitFor(() => expect(screen.queryByTestId('ms-shell-tools-locked')).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('ms-shell-mode-off')),
+    );
+  });
+
+  it('when the page still reads them off after the grant, focus goes back to the button', async () => {
+    const onUnlocked = jest.fn(async () => undefined);
+    render(<ShellTools advanced={false} onUnlocked={onUnlocked} />);
+    await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+    fireEvent.click(screen.getByTestId('ms-shell-tools-unlock'));
+    fireEvent.change(screen.getByLabelText('com_mindstone_confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_turn_on' }));
+    await waitFor(() => expect(onUnlocked).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('ms-shell-tools-unlock')),
+    );
+  });
+});
+
+describe('when the lock engages mid-change (#178)', () => {
+  it('closes the On the server warning and marks the saved mode, not the one in flight', async () => {
+    const { rerender } = render(<ShellTools advanced={true} />);
+    await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+    fireEvent.click(screen.getByTestId('ms-shell-mode-server'));
+    expect(screen.getByTestId('ms-shell-server-warning')).toBeInTheDocument();
+    // Advanced settings turned off elsewhere on the page.
+    rerender(<ShellTools advanced={false} />);
+    await waitFor(() => expect(screen.queryByTestId('ms-shell-server-warning')).toBeNull());
+    expect(screen.getByTestId('ms-shell-option-off')).toContainElement(
+      screen.getByTestId('ms-shell-current'),
+    );
+    expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked();
+    expect(mockPut).not.toHaveBeenCalled();
+  });
+
+  it("the warning's confirm can't send a change while locked", async () => {
+    // Opened while unlocked, then locked within the same render: the confirm is disabled before any effect.
+    const { rerender } = render(<ShellTools advanced={true} />);
+    await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+    fireEvent.click(screen.getByTestId('ms-shell-mode-server'));
+    const confirm = screen.getByTestId('ms-shell-server-confirm');
+    expect(confirm).toBeEnabled();
+    rerender(<ShellTools advanced={false} />);
+    expect(screen.queryByTestId('ms-shell-server-confirm')).toBeNull();
+    expect(mockPut).not.toHaveBeenCalled();
   });
 });

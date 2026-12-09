@@ -1263,6 +1263,22 @@ export function toolCallsForConversation(conversationId: string): string[] | und
   return names;
 }
 
+// J15's restore plan (lib/shell-restore.js), shared with lib/shell-restore.selftest.mjs (#178).
+export type J15RestoreAction =
+  | { do: 'grant'; why: string }
+  | { do: 'put'; mode: string }
+  | { do: 'revoke'; why: string }
+  | { do: 'report'; what: string };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+export const { j15RestorePlan } = require('./shell-restore.js') as {
+  j15RestorePlan: (state: {
+    previous: string;
+    advancedBefore: boolean;
+    advancedNow: boolean;
+    modeNow: string | undefined;
+  }) => J15RestoreAction[];
+};
+
 // J15's turn classification (lib/shell-evidence.js), shared with lib/shell-evidence.selftest.mjs.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { classifyShellTurn } = require('./shell-evidence.js') as {

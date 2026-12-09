@@ -107,13 +107,29 @@ export const exactWhen = (iso: string | null) =>
     : undefined;
 
 /**
- * An email that may wrap only after its "@" or before a "." (#169): the text with a <wbr> at each
- * of those points. The line still breaks elsewhere only when one piece is wider than the column.
+ * An email that may wrap only after its "@" or before a "." (#169): a <wbr> at each of those points, and
+ * each piece an inline-block (#178), so the browser can't break one at its own hyphen ("finance-" /
+ * "department"). A piece breaks inside only when it alone is wider than the line.
  */
 export function breakableEmail(email: string): ReactNode[] {
-  return email
-    .split(/(?<=@)|(?=\.)/)
-    .flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
+  return email.split(/(?<=@)|(?=\.)/).flatMap((part, i) => {
+    const piece = (
+      <span key={`p${i}`} className="inline-block max-w-full [overflow-wrap:anywhere]">
+        {part}
+      </span>
+    );
+    return i === 0 ? [piece] : [<wbr key={i} />, piece];
+  });
+}
+
+/** An address in running text: the part before "@", "@", then a domain that ends in a letter or digit. */
+const EMAIL_IN_TEXT = /([A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]*[A-Za-z0-9])/;
+
+/** Text with every address in it made breakable the same way (the result banner, the audit list). */
+export function breakEmailsIn(text: string): ReactNode[] {
+  return text
+    .split(EMAIL_IN_TEXT)
+    .map((part, i) => (i % 2 === 1 ? <span key={i}>{breakableEmail(part)}</span> : part));
 }
 
 const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
@@ -130,20 +146,27 @@ const danger = `${touch} rounded bg-red-600 px-3 py-1 text-sm text-white disable
 
 /**
  * The result of the last change, as a banner (#178): an icon, the success or error colours, and a
- * dismiss button. It sits in a status region that is always mounted, so each new message is announced;
- * a new result replaces it, and nothing hides it but Dismiss.
+ * dismiss button. It stays while the next change runs and is replaced by that change's result, or closed
+ * with Dismiss. What screen readers hear is a separate status region that is always mounted and holds only
+ * the words, so each result is announced once, without "Dismiss, button" read out with it.
  */
 function ResultBanner({
   message,
+  announce,
   onDismiss,
 }: {
   message: { ok: boolean; text: string } | null;
+  /** The live region's text: emptied when a change starts, so a repeat of the same words is read again. */
+  announce: string;
   onDismiss: () => void;
 }) {
   const localize = useLocalize();
   const Icon = message?.ok ? CircleCheck : CircleAlert;
   return (
-    <div role="status" data-testid="ms-users-result">
+    <>
+      <p role="status" className="sr-only" data-testid="ms-users-result">
+        {announce}
+      </p>
       {message && (
         <div
           className={`flex items-start gap-3 rounded-lg border py-2 pl-3 pr-1 text-sm sm:py-1 ${
@@ -159,7 +182,7 @@ function ResultBanner({
             aria-hidden="true"
           />
           <p className="min-w-0 flex-1 text-pretty break-words py-2 text-text-primary sm:py-1.5">
-            {message.text}
+            {breakEmailsIn(message.text)}
           </p>
           <button
             type="button"
@@ -172,7 +195,7 @@ function ResultBanner({
           </button>
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -267,7 +290,13 @@ export default function MindStoneUsersView() {
   const [auditCursor, setAuditCursor] = useState<number | null>(null);
   const [mode, setMode] = useState<Mode>({ kind: 'none' });
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [message, setMessageState] = useState<{ ok: boolean; text: string } | null>(null);
+  const [announce, setAnnounce] = useState('');
+  /** Shows a result in the banner and has it read out; null closes the banner. */
+  const setMessage = useCallback((next: { ok: boolean; text: string } | null) => {
+    setMessageState(next);
+    setAnnounce(next?.text ?? '');
+  }, []);
   const [shown, setShown] = useState<{ email: string; password: string } | null>(null);
   const [form, setForm] = useState<Fields>({ name: '', email: '', username: '', role: 'USER' });
   const [typedPassword, setTypedPassword] = useState(false);
@@ -304,7 +333,7 @@ export default function MindStoneUsersView() {
         }
       }
     },
-    [localize],
+    [localize, setMessage],
   );
 
   useEffect(() => {
@@ -341,7 +370,9 @@ export default function MindStoneUsersView() {
   /** Runs one change; `done` gets the response. Refusals show the server's own words. */
   const run = async <T,>(action: () => Promise<T>, done: (result: T) => string) => {
     setBusy(true);
-    setMessage(null);
+    // The last result stays on screen until this one replaces it; the live region is emptied, so the new
+    // result is announced even when its words are the same.
+    setAnnounce('');
     setShown(null);
     try {
       const result = await action();
@@ -467,6 +498,7 @@ export default function MindStoneUsersView() {
 
         <ResultBanner
           message={message}
+          announce={announce}
           onDismiss={() => {
             setMessage(null);
             // Focus goes to the list the banner reported on, not back to the top of the page.
@@ -544,7 +576,7 @@ export default function MindStoneUsersView() {
               id="ms-users-list"
               ref={listHeading}
               tabIndex={-1}
-              className="text-lg font-medium focus:outline-none sm:flex sm:h-9 sm:items-center"
+              className="-mx-1 rounded px-1 text-lg font-medium focus:outline-none focus:ring-2 focus:ring-ring-primary sm:flex sm:h-9 sm:items-center"
             >
               {localize('com_mindstone_users_count', { 0: String(total) })}
             </h2>
@@ -602,7 +634,8 @@ export default function MindStoneUsersView() {
                           </span>
                         </span>
                       </p>
-                      <p className="text-xs text-text-secondary">
+                      {/* text-pretty: no fact's last word left alone on a line ("sign-in"). */}
+                      <p className="text-pretty text-xs text-text-secondary">
                         {roleLabel(u.role)}
                         {' · '}
                         <span className={u.status === 'disabled' ? 'text-status-error' : undefined}>
@@ -642,10 +675,11 @@ export default function MindStoneUsersView() {
                     </div>
                     {!active && (
                       // At phone width the actions are a two-column grid, every one a cell, so Edit is the same
-                      // width in every row; Delete has its own row, set apart. Above it they share the row with
-                      // the details, wrapping within their column, with Delete set apart at the end (#178).
+                      // width in every row; Delete has its own row, set apart. Above it they share the row with the
+                      // details in a column of the same width in every row, starting at its left edge, so Edit lines
+                      // up from row to row; Delete is pushed to the column's far end (#178).
                       <div
-                        className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:max-w-[60%] sm:flex-wrap sm:justify-end"
+                        className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-[60%] sm:shrink-0 sm:flex-wrap sm:justify-start"
                         data-testid="ms-user-actions"
                       >
                         <button
@@ -702,7 +736,7 @@ export default function MindStoneUsersView() {
                         {!self && !isOnlyAdmin(u) && (
                           <button
                             type="button"
-                            className={`${destructive} col-span-2 mt-2 sm:col-span-1 sm:ml-4 sm:mt-0`}
+                            className={`${destructive} col-span-2 mt-2 sm:col-span-1 sm:ml-auto sm:mt-0`}
                             disabled={busy}
                             onClick={() => setMode({ kind: 'delete', id: u.id })}
                             data-testid="ms-user-delete"
@@ -862,10 +896,12 @@ export default function MindStoneUsersView() {
                   >
                     {when(entry.at)}
                   </time>{' '}
-                  {localize(auditLabel(entry), {
-                    0: entry.actor,
-                    1: entry.target,
-                  })}
+                  {breakEmailsIn(
+                    localize(auditLabel(entry), {
+                      0: entry.actor,
+                      1: entry.target,
+                    }),
+                  )}
                 </li>
               ))}
             </ul>

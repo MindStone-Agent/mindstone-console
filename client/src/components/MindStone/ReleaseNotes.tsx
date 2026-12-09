@@ -102,10 +102,10 @@ export default function ReleaseNotes({ notes }: { notes: string }) {
       cueTestId="ms-release-notes-cue"
       data-testid="ms-release-notes"
     >
-      {/* The box stays full width; the text is held to a readable line of 70 to 75 characters (#178). A ch is
-          the width of "0", wider than Inter's average letter: 72ch measured up to 91 characters a line, 60ch
-          holds about 75. */}
-      <div className="max-w-[60ch]" data-testid="ms-release-notes-text">
+      {/* The box stays full width; the text is capped at about 75 characters a line (#178). A ch is the width
+          of "0", wider than Inter's average letter, so the cap is measured: on the published 0.3.5-beta and
+          0.2.4-beta notes, 56ch gives at most 74 to 76 characters a line, including spaces (60ch gave 84). */}
+      <div className="max-w-[56ch]" data-testid="ms-release-notes-text">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           skipHtml={true}

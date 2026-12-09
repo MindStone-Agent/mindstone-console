@@ -93,6 +93,7 @@ import {
   answeredInConversation,
   stoppedReplyEvidence,
   shellTurnEvidence,
+  j15RestorePlan,
   j12Decision,
   parityReasons,
   pickAlternateModel,
@@ -3293,14 +3294,17 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
           `turning advanced settings off for the check (${off.json?.error ?? ''})`,
         ).toBe(200);
       }
-      // The lock is the gateway's own rule: a change is refused for advanced settings (a no-op mode, so a wrong
-      // acceptance changes nothing). A setting edited by hand ("custom") isn't sent: the route would replace it.
-      if (['off', 'sandbox', 'server'].includes(previous)) {
+      expect(await advancedOn(), 'advanced settings are off for the check').toBe(false);
+      // The lock is the gateway's own rule: a change is refused for advanced settings, whatever the mode. The
+      // same mode is sent, so a wrong acceptance changes nothing; for a setting edited by hand ("custom"), which
+      // the route can't send, it's "off", and a wrong acceptance is caught by the finally's restore plan.
+      {
+        const probe = ['off', 'sandbox', 'server'].includes(previous) ? previous : 'off';
         const refused = await consoleApi<{ code?: string; errors?: { path?: string }[] }>(
           page,
           'PUT',
           '/api/mindstone/admin/tools/shell',
-          { mode: previous },
+          { mode: probe },
         );
         evidence.refusedWhileOff = { status: refused.status, code: refused.json?.code };
         expect(refused.status, 'PUT tools/shell is refused while advanced settings are off').toBe(
@@ -3386,32 +3390,47 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
       note(testInfo, `the agent ran the command: the reply has ${want}`);
     });
   } finally {
-    // Put back what the step changed, through the same route the card uses. A setting edited by hand
-    // ("custom") can't be put back through it: say so in restore-failures.tsv rather than pretend.
-    if (['off', 'sandbox', 'server'].includes(previous)) {
-      const restore = await consoleApi<Shell>(page, 'PUT', '/api/mindstone/admin/tools/shell', { mode: previous });
-      evidence.restore = { status: restore.status, mode: restore.json?.mode };
-      if (restore.status !== 200 || restore.json?.mode !== previous)
-        recordRestoreFailure('J15', `shell tools left at ${choice} (PUT tools/shell -> ${restore.status}, mode ${restore.json?.mode}; was ${previous})`);
-    } else {
-      evidence.restore = { skipped: `the previous setting was ${previous}, which the route can't set` };
-      recordRestoreFailure('J15', `shell tools left at ${choice}: the previous setting was ${previous} (edited by hand), which the shell tools route can't put back`);
-    }
-    // Advanced settings as J15 found them: off again if they were off (S0 turned them on from the card).
-    if (!advancedBefore && (await advancedOn())) {
-      const off = await consoleApi<{ error?: string }>(
-        page,
-        'POST',
-        '/api/mindstone/admin/permissions/advanced',
-        { enabled: false },
-      );
-      evidence.advancedRestore = { status: off.status };
-      if (await advancedOn())
-        recordRestoreFailure(
-          'J15',
-          `advanced settings left on (POST permissions/advanced -> ${off.status}); they were off`,
+    // Put back only what J15 changed, from what is true now (lib/shell-restore.js, self-tested in X5): the mode
+    // when it differs from what J15 found, under a grant if advanced settings are off (the PUT needs them), then
+    // advanced settings as J15 found them. A J15 that failed in S0 changed no mode, so nothing is PUT and no
+    // restore failure is recorded for it; advanced settings S0 turned off go back on.
+    const now = await consoleApi<Shell>(page, 'GET', '/api/mindstone/admin/tools/shell');
+    const modeNow = now.status === 200 && typeof now.json?.mode === 'string' ? now.json.mode : undefined;
+    const plan = j15RestorePlan({ previous, advancedBefore, advancedNow: await advancedOn(), modeNow });
+    const done: Record<string, unknown>[] = [];
+    for (const action of plan) {
+      if (action.do === 'grant' || action.do === 'revoke') {
+        const enabled = action.do === 'grant';
+        const r = await consoleApi<{ error?: string }>(
+          page,
+          'POST',
+          '/api/mindstone/admin/permissions/advanced',
+          enabled ? { enabled, confirm: TYPED_PHRASE } : { enabled },
         );
+        const ok = (await advancedOn()) === enabled;
+        done.push({ ...action, status: r.status, ok });
+        if (!ok)
+          recordRestoreFailure(
+            'J15',
+            `advanced settings left ${enabled ? 'off' : 'on'} (POST permissions/advanced -> ${r.status}); ${action.why}`,
+          );
+      } else if (action.do === 'put') {
+        const r = await consoleApi<Shell>(page, 'PUT', '/api/mindstone/admin/tools/shell', {
+          mode: action.mode,
+        });
+        const ok = r.status === 200 && r.json?.mode === action.mode;
+        done.push({ ...action, status: r.status, ok });
+        if (!ok)
+          recordRestoreFailure(
+            'J15',
+            `shell tools left at ${modeNow ?? 'an unread setting'} (PUT tools/shell -> ${r.status}, mode ${r.json?.mode}; was ${previous})`,
+          );
+      } else {
+        done.push(action);
+        recordRestoreFailure('J15', action.what);
+      }
     }
+    evidence.restore = { modeNow, plan: done };
     await attachText(testInfo, 'shell-tools-evidence.json', JSON.stringify(evidence, null, 2));
   }
 });

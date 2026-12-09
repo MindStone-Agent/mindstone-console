@@ -3428,6 +3428,7 @@
   "com_mindstone_plan_tool_turned_off": "The plan tool is off: no chat writes a plan, and plans are hidden until it's on again.",
   "com_mindstone_shell_title": "Shell tools for the agent",
   "com_mindstone_shell_hint": "Lets the agent run commands and read, write and edit files in the Admin's chats. Users of the Console get none. Changing it needs advanced settings.",
+  "com_mindstone_shell_hint_locked": "Lets the agent run commands and read, write and edit files in the Admin's chats. Users of the Console get none.",
   "com_mindstone_shell_off": "Off",
   "com_mindstone_shell_off_hint": "The agent has no shell or file tools.",
   "com_mindstone_shell_sandbox": "In the sandbox (recommended)",
