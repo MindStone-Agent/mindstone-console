@@ -517,6 +517,32 @@ describe('stopAccountWork (MindStone Console #164: disabling stops running work)
     });
   });
 
+  it('cancels delegations once more after the generations stop, for a child admitted meanwhile', async () => {
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine']);
+    mockGetAgentJob.mockResolvedValue({
+      metadata: { userId: 'user1', tenantId: 'tenant-1' },
+      createdAt: 123,
+    });
+    mockAbortJob.mockResolvedValueOnce({ success: true });
+
+    await stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' });
+
+    expect(mockCancelAndDrainSubagentThreads).toHaveBeenCalledTimes(2);
+    expect(mockCancelAndDrainSubagentThreads.mock.invocationCallOrder[1]).toBeGreaterThan(
+      mockAbortJob.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('ends early, stopping nothing more, once the account is enabled again', async () => {
+    const stillDisabled = jest.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+
+    await stopAccountWork({ userId: 'user1', tenantId: 'tenant-1', stillDisabled });
+
+    expect(mockDrainAgentTriggerDeliveriesForUser).toHaveBeenCalledTimes(1);
+    expect(mockCancelAndDrainSubagentThreads).not.toHaveBeenCalled();
+    expect(mockAbortJob).not.toHaveBeenCalled();
+  });
+
   it('throws when a generation cannot be confirmed stopped', async () => {
     mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine']);
     mockGetAgentJob.mockResolvedValue({

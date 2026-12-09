@@ -444,26 +444,31 @@ const stopUserGenerations = async (userId, tenantId) => {
 };
 
 /**
- * MindStone Console #164: stops everything an account has running, with the same steps account
- * deletion uses: its trigger deliveries, its detached subagent tasks (delegations), then its
- * generations. Disabling calls it after the account is marked disabled, so nothing new starts
- * meanwhile (new requests, triggers and scheduled chats are refused for a disabled account).
+ * MindStone Console #164: stops everything an account has running, with the steps account deletion
+ * uses: its trigger deliveries, its detached subagent tasks (delegations), then its generations,
+ * then delegations once more, for a child a stopping generation admitted meanwhile. Disabling calls
+ * it after the account is marked disabled; admission rechecks refuse a disabled account, so nothing
+ * new starts. `stillDisabled`, checked before each step, ends it early if an Admin enables the
+ * account meanwhile, so it never stops that person's new work. Each step runs even when an earlier
+ * one fails (unlike deletion, which gives up as a whole); the error names what wasn't confirmed.
  */
-const stopAccountWork = async ({ userId, tenantId: accountTenantId }) => {
+const stopAccountWork = async ({ userId, tenantId: accountTenantId, stillDisabled }) => {
   const tenantId = accountTenantId || undefined;
-  // Unlike deletion, which gives up as a whole, each step runs even when an earlier one fails:
-  // a stuck trigger delivery must not leave a reply running.
   const failures = [];
   for (const [step, run] of [
     ['trigger deliveries', () => drainAgentTriggerDeliveriesForUser(userId)],
     ['delegations', () => subagentThreadTaskStore.cancelAndDrainForOwner(userId, tenantId)],
     ['generations', () => stopUserGenerations(userId, tenantId)],
+    ['delegations', () => subagentThreadTaskStore.cancelAndDrainForOwner(userId, tenantId)],
   ]) {
+    if (stillDisabled && !(await stillDisabled())) {
+      return;
+    }
     try {
       await run();
     } catch (error) {
       logger.error(`[stopAccountWork] could not confirm ${step} stopped for ${userId}`, error);
-      failures.push(step);
+      if (!failures.includes(step)) failures.push(step);
     }
   }
   if (failures.length > 0) {

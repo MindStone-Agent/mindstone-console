@@ -135,6 +135,7 @@ export function createUserMethods(
     recoveredAt: Date,
   ) => Promise<'acquired' | 'in_progress' | 'missing'>;
   cancelAgentTriggerUserDeletion: (userId: string, startedAt: Date) => Promise<boolean>;
+  isAccountDisabled: (userId: string) => Promise<boolean>;
   isAgentTriggerPrincipalActive: (userId: string) => Promise<boolean>;
   fenceSubagentAdmission: (userId: string, token: string, fencedUntil: Date) => Promise<void>;
   renewSubagentAdmission: (userId: string, token: string, fencedUntil: Date) => Promise<boolean>;
@@ -486,18 +487,22 @@ export function createUserMethods(
   }
 
   /**
-   * True while the account may start work: not being deleted and, since MindStone Console #164,
-   * not disabled. Every admission recheck reads this, so disabling fences new work the way
-   * deletion does. `disabledAt: null` also matches an account without the field.
+   * MindStone Console #164: whether an Admin has disabled the account. Admission paths recheck it
+   * after their job exists, beside the account-deletion fence, so work already past sign-in when
+   * the account is disabled can't start (and a job created before the disable is in the stop's
+   * snapshot). It is kept apart from the deletion predicates on purpose: those also gate writes
+   * (usage, task results) that must still happen for an account that will be enabled again.
    */
+  async function isAccountDisabled(userId: string): Promise<boolean> {
+    const User = mongoose.models.User;
+    return (await User.exists({ _id: userId, disabledAt: { $ne: null } })) != null;
+  }
+
   async function isAgentTriggerPrincipalActive(userId: string): Promise<boolean> {
     const User = mongoose.models.User;
     return (
-      (await User.exists({
-        _id: userId,
-        agentTriggerDeletionStartedAt: { $exists: false },
-        disabledAt: null,
-      })) != null
+      (await User.exists({ _id: userId, agentTriggerDeletionStartedAt: { $exists: false } })) !=
+      null
     );
   }
 
@@ -584,14 +589,13 @@ export function createUserMethods(
     }
   }
 
-  /** True while this owner may admit a new child: not deleted or disabled (#164), no live fence. */
+  /** True while this owner may admit a new child: no account deletion, no live fence. */
   async function isSubagentOwnerAdmissible(userId: string): Promise<boolean> {
     const User = mongoose.models.User;
     return (
       (await User.exists({
         _id: userId,
         agentTriggerDeletionStartedAt: { $exists: false },
-        disabledAt: null,
         subagentAdmissionFences: { $not: { $elemMatch: { expiresAt: { $gt: new Date() } } } },
       })) != null
     );
@@ -877,6 +881,7 @@ export function createUserMethods(
     beginAgentTriggerUserDeletion,
     recoverStaleAgentTriggerUserDeletion,
     cancelAgentTriggerUserDeletion,
+    isAccountDisabled,
     isAgentTriggerPrincipalActive,
     fenceSubagentAdmission,
     renewSubagentAdmission,

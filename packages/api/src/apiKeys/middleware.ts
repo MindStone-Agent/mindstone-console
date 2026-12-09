@@ -99,14 +99,6 @@ export function createRequireApiKeyAuth(deps: ApiKeyAuthDependencies) {
       }
 
       user.id = (user._id as Types.ObjectId).toString();
-      /** MindStone Console #160: a disabled account's keys stop working, and a temporary password
-       *  must be changed in the Console first. */
-      const refusal = accountRefusal(user);
-      if (refusal) {
-        return res.status(403).json({
-          error: { message: refusal.message, type: 'invalid_request_error', code: refusal.code },
-        });
-      }
       if (!principalActive) {
         return res.status(409).json({
           error: {
@@ -114,6 +106,14 @@ export function createRequireApiKeyAuth(deps: ApiKeyAuthDependencies) {
             type: 'invalid_request_error',
             code: 'account_deletion_in_progress',
           },
+        });
+      }
+      /** MindStone Console #160: a disabled account's keys stop working, and a temporary password
+       *  must be changed in the Console first. */
+      const refusal = accountRefusal(user);
+      if (refusal) {
+        return res.status(403).json({
+          error: { message: refusal.message, type: 'invalid_request_error', code: refusal.code },
         });
       }
       req.user = user as IUser & { id: string };

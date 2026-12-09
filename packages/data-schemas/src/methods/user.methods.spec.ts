@@ -763,26 +763,27 @@ describe('User Methods - Database Tests', () => {
     });
   });
 
-  describe('agent trigger account-deletion fence', () => {
-    test('a disabled account admits no new work, and is admitted again once enabled (MindStone Console #164)', async () => {
+  describe('isAccountDisabled (MindStone Console #164)', () => {
+    test('is true only while an Admin has the account disabled, and leaves the deletion predicates alone', async () => {
       const user = await User.create({
-        name: 'Disabled Fence',
-        email: 'disabled-fence@example.com',
+        name: 'Disabled Check',
+        email: 'disabled-check@example.com',
         provider: 'local',
       });
       const userId = user._id.toString();
-      const admitted = async () => [
-        await methods.isAgentTriggerPrincipalActive(userId),
-        await methods.isSubagentOwnerAdmissible(userId),
-      ];
 
-      expect(await admitted()).toEqual([true, true]);
+      await expect(methods.isAccountDisabled(userId)).resolves.toBe(false);
       await User.updateOne({ _id: userId }, { $set: { disabledAt: new Date() } });
-      expect(await admitted()).toEqual([false, false]);
+      await expect(methods.isAccountDisabled(userId)).resolves.toBe(true);
+      // Usage and task results are still written for a disabled account: these stay true.
+      await expect(methods.isAgentTriggerPrincipalActive(userId)).resolves.toBe(true);
+      await expect(methods.isSubagentOwnerAdmissible(userId)).resolves.toBe(true);
       await User.updateOne({ _id: userId }, { $set: { disabledAt: null } });
-      expect(await admitted()).toEqual([true, true]);
+      await expect(methods.isAccountDisabled(userId)).resolves.toBe(false);
     });
+  });
 
+  describe('agent trigger account-deletion fence', () => {
     test('blocks trigger admission until the owning deletion attempt releases it', async () => {
       const user = await User.create({
         name: 'Trigger Fence',

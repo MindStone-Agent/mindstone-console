@@ -460,7 +460,7 @@ describe('Users routes (console #160)', () => {
     const res = await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId));
     expect(res.status).toBe(500);
     expect(res.body.error).toMatch(
-      /disabled and signed out, but some of what it had running couldn't be confirmed stopped/,
+      /disabled, but some of what it had running couldn't be confirmed stopped\. Use Stop running work/,
     );
     expect(res.body).toMatchObject({ code: 'stop_unconfirmed', user: { status: 'disabled' } });
     expect((await db.getUserById(userId)).disabledAt).toBeInstanceOf(Date);
@@ -495,6 +495,28 @@ describe('Users routes (console #160)', () => {
     expect(edit.status).toBe(200);
     finishStop();
     expect((await disablePromise).status).toBe(200);
+  });
+
+  it('a Disable whose sessions cannot all be ended still stops what the account has running', async () => {
+    const sessions = jest
+      .spyOn(db, 'deleteAllUserSessions')
+      .mockRejectedValueOnce(new Error('session store down'));
+    const res = await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId));
+    sessions.mockRestore();
+    expect(res.status).toBe(500);
+    expect(res.body).toMatchObject({ code: 'stop_unconfirmed', user: { status: 'disabled' } });
+    expect(mockStopAccountWork).toHaveBeenCalledTimes(1);
+  });
+
+  it('the stop is told to end early if the account is enabled again meanwhile', async () => {
+    let stillDisabled;
+    mockStopAccountWork.mockImplementationOnce(async (args) => {
+      stillDisabled = args.stillDisabled;
+    });
+    await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId)).expect(200);
+    expect(await stillDisabled()).toBe(true);
+    await request(app).post(`/api/mindstone-users/${userId}/enable`).set(as(adminId)).expect(200);
+    expect(await stillDisabled()).toBe(false);
   });
 
   it('a refused Disable stops nothing', async () => {

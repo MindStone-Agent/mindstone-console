@@ -3,16 +3,20 @@ import type { GenerationJob } from '~/types/stream';
 import { GenerationJobManager } from '~/stream';
 
 const ACCOUNT_DELETION_ERROR = 'Account deletion is in progress';
+const ACCOUNT_DISABLED_ERROR = 'This account is disabled. Ask your Admin to enable it.';
 const REMOTE_EXECUTION_ERROR = 'Remote agent execution failed';
 
-export class AgentExecutionAdmissionError extends Error {
-  readonly code: 'ACCOUNT_DELETION_IN_PROGRESS' | 'RUN_REPLACED';
-  readonly status = 409;
+type AdmissionErrorCode = 'ACCOUNT_DELETION_IN_PROGRESS' | 'RUN_REPLACED' | 'account_disabled';
 
-  constructor(message: string, code: 'ACCOUNT_DELETION_IN_PROGRESS' | 'RUN_REPLACED') {
+export class AgentExecutionAdmissionError extends Error {
+  readonly code: AdmissionErrorCode;
+  readonly status: number;
+
+  constructor(message: string, code: AdmissionErrorCode) {
     super(message);
     this.name = 'AgentExecutionAdmissionError';
     this.code = code;
+    this.status = code === 'account_disabled' ? 403 : 409;
   }
 }
 
@@ -23,6 +27,8 @@ export interface AgentExecutionEnrollmentParams {
   agentId: string;
   protocol: 'chat.completions' | 'responses';
   isPrincipalActive: (userId: string) => Promise<boolean>;
+  /** MindStone Console #164: rechecked after enrollment, beside the deletion fence. */
+  isAccountDisabled?: (userId: string) => Promise<boolean>;
 }
 
 interface AgentExecutionEnrollmentDeps {
@@ -201,7 +207,8 @@ export async function enrollAgentExecution(
   params: AgentExecutionEnrollmentParams,
   deps: AgentExecutionEnrollmentDeps = { manager: GenerationJobManager },
 ): Promise<AgentExecutionEnrollment> {
-  const { runId, userId, conversationId, agentId, protocol, isPrincipalActive } = params;
+  const { runId, userId, conversationId, agentId, protocol, isPrincipalActive, isAccountDisabled } =
+    params;
   const job = await deps.manager.createJob(runId, userId, conversationId, {
     initialMetadata: {
       agent_id: agentId,
@@ -221,6 +228,17 @@ export async function enrollAgentExecution(
   if (!active) {
     await retireRejectedEnrollment(deps.manager, job);
     throw new AgentExecutionAdmissionError(ACCOUNT_DELETION_ERROR, 'ACCOUNT_DELETION_IN_PROGRESS');
+  }
+  let disabled = false;
+  try {
+    disabled = (await isAccountDisabled?.(userId)) === true;
+  } catch (error) {
+    await retireRejectedEnrollment(deps.manager, job).catch(() => undefined);
+    throw error;
+  }
+  if (disabled) {
+    await retireRejectedEnrollment(deps.manager, job);
+    throw new AgentExecutionAdmissionError(ACCOUNT_DISABLED_ERROR, 'account_disabled');
   }
 
   return new AgentExecutionEnrollment(deps.manager, job);

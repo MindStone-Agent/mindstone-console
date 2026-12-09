@@ -69,11 +69,6 @@ const auditLabel = (entry: AuditItem): TranslationKeys =>
   (entry.action === 'user.deleted' && DELETE_LABELS[entry.outcome ?? '']) ||
   (ACTION_LABELS[entry.action] ?? 'com_mindstone_users_audit_other');
 
-function errorCode(error: unknown): string | undefined {
-  const data = (error as { response?: { data?: { code?: unknown } } })?.response?.data;
-  return typeof data?.code === 'string' ? data.code : undefined;
-}
-
 function errorText(error: unknown): string | undefined {
   const data = (error as { response?: { data?: { error?: unknown } } })?.response?.data;
   return typeof data?.error === 'string' ? data.error : undefined;
@@ -185,8 +180,6 @@ export default function MindStoneUsersView() {
   const [mode, setMode] = useState<Mode>({ kind: 'none' });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  /** #164: a disabled account whose running work couldn't be confirmed stopped; offers a retry. */
-  const [stopRetry, setStopRetry] = useState<UserItem | null>(null);
   const [shown, setShown] = useState<{ email: string; password: string } | null>(null);
   const [form, setForm] = useState<Fields>({ name: '', email: '', username: '', role: 'USER' });
   const [typedPassword, setTypedPassword] = useState(false);
@@ -260,7 +253,6 @@ export default function MindStoneUsersView() {
   const run = async <T,>(action: () => Promise<T>, done: (result: T) => string) => {
     setBusy(true);
     setMessage(null);
-    setStopRetry(null);
     setShown(null);
     try {
       const result = await action();
@@ -333,15 +325,15 @@ export default function MindStoneUsersView() {
 
   const disable = (u: UserItem) =>
     run(
-      async () => {
-        try {
-          return await request.post(`${BASE}/${u.id}/disable`, {});
-        } catch (error) {
-          if (errorCode(error) === 'stop_unconfirmed') setStopRetry(u);
-          throw error;
-        }
-      },
+      () => request.post(`${BASE}/${u.id}/disable`, {}),
       () => localize('com_mindstone_users_disabled_done', { 0: u.email }),
+    );
+
+  /** #164: stops what a disabled account still has running; how a stop that wasn't confirmed is retried. */
+  const stopWork = (u: UserItem) =>
+    run(
+      () => request.post(`${BASE}/${u.id}/disable`, {}),
+      () => localize('com_mindstone_users_stop_work_done', { 0: u.email }),
     );
 
   const enable = (u: UserItem) =>
@@ -388,19 +380,6 @@ export default function MindStoneUsersView() {
         {message && (
           <p role="status" className={message.ok ? 'text-status-success' : 'text-status-error'}>
             {message.text}
-            {!message.ok && stopRetry && (
-              <>
-                {' '}
-                <button
-                  type="button"
-                  className={secondary}
-                  disabled={busy}
-                  onClick={() => void disable(stopRetry)}
-                >
-                  {localize('com_mindstone_users_stop_retry')}
-                </button>
-              </>
-            )}
           </p>
         )}
         {shown && <OneTimePassword email={shown.email} password={shown.password} />}
@@ -557,14 +536,24 @@ export default function MindStoneUsersView() {
                         )}
                         {!self &&
                           (u.status === 'disabled' ? (
-                            <button
-                              type="button"
-                              className={secondary}
-                              disabled={busy}
-                              onClick={() => void enable(u)}
-                            >
-                              {localize('com_mindstone_users_enable')}
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                className={secondary}
+                                disabled={busy}
+                                onClick={() => void enable(u)}
+                              >
+                                {localize('com_mindstone_users_enable')}
+                              </button>
+                              <button
+                                type="button"
+                                className={secondary}
+                                disabled={busy}
+                                onClick={() => void stopWork(u)}
+                              >
+                                {localize('com_mindstone_users_stop_work')}
+                              </button>
+                            </>
                           ) : (
                             !isOnlyAdmin(u) && (
                               <button

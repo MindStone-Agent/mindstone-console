@@ -502,18 +502,18 @@ export function createRemoteAgentAuth({
         return;
       }
 
-      /** MindStone Console #160: a disabled account, or one with a temporary password, is refused. */
-      const refusal = accountRefusal(userResolution.user);
-      if (refusal) {
-        res.status(403).json({ error: refusal.message, code: refusal.code });
-        return;
-      }
-
       if (!(await isPrincipalActive(userResolution.user.id))) {
         res.status(409).json({
           error: 'Account deletion is in progress',
           code: 'ACCOUNT_DELETION_IN_PROGRESS',
         });
+        return;
+      }
+
+      /** MindStone Console #160: a disabled account, or one with a temporary password, is refused. */
+      const refusal = accountRefusal(userResolution.user);
+      if (refusal) {
+        res.status(403).json({ error: refusal.message, code: refusal.code });
         return;
       }
 

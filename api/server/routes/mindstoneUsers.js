@@ -360,8 +360,15 @@ router.post('/:id/disable', requireManage, async (req, res) => {
         failClosed: true,
       });
       const updated = await db.updateUser(target._id.toString(), { disabledAt: new Date() });
-      await users.revokeSessions(target._id);
+      // Disabled from here on, so its running work is stopped below even if ending its sessions
+      // fails (every request from a disabled account is refused anyway).
       disabled = { target, item: users.toListItem(updated) };
+      try {
+        await users.revokeSessions(target._id);
+      } catch (error) {
+        logger.error('[mindstone-users] disable could not end every session', error?.message);
+        disabled.unconfirmed = true;
+      }
       return false;
     } catch (error) {
       logger.error('[mindstone-users] disable failed', error?.message);
@@ -373,16 +380,21 @@ router.post('/:id/disable', requireManage, async (req, res) => {
   // #164: then stop what it has running, the way deletion does. The account is already disabled
   // and signed out, and every admission check refuses a disabled account, so nothing new starts
   // meanwhile. Outside the lock: stopping can wait on drains, and other changes shouldn't queue.
+  const userId = disabled.target._id.toString();
   try {
     await stopAccountWork({
-      userId: disabled.target._id.toString(),
+      userId,
       tenantId: disabled.target.tenantId,
+      stillDisabled: () => db.isAccountDisabled(userId),
     });
   } catch (error) {
     logger.error('[mindstone-users] disable could not confirm running work stopped', error);
+    disabled.unconfirmed = true;
+  }
+  if (disabled.unconfirmed) {
     return res.status(500).json({
       error:
-        "The account is disabled and signed out, but some of what it had running couldn't be confirmed stopped. Try stopping it again; the server log has the details.",
+        "The account is disabled, but some of what it had running couldn't be confirmed stopped. Use Stop running work on the account to try again; the server log has the details.",
       code: 'stop_unconfirmed',
       user: disabled.item,
     });

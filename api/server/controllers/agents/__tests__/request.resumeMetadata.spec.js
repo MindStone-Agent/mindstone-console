@@ -71,6 +71,7 @@ const mockGetMessages = jest.fn();
 const mockSaveMessage = jest.fn();
 const mockSaveConvo = jest.fn();
 const mockIsAgentTriggerPrincipalActive = jest.fn();
+const mockIsAccountDisabled = jest.fn().mockResolvedValue(false);
 const mockIsSubagentOwnerAdmissible = jest.fn();
 const mockAcquireEventChildGenerationLease = jest.fn();
 const mockIsScheduleFireRequest = jest.fn();
@@ -379,6 +380,7 @@ jest.mock('~/models', () => ({
   claimAgentEventActorSuspension: (...args) => mockClaimAgentEventActorSuspension(...args),
   settleAgentEventActorSuspension: (...args) => mockSettleAgentEventActorSuspension(...args),
   isAgentTriggerPrincipalActive: (...args) => mockIsAgentTriggerPrincipalActive(...args),
+  isAccountDisabled: (...args) => mockIsAccountDisabled(...args),
   isSubagentOwnerAdmissible: (...args) => mockIsSubagentOwnerAdmissible(...args),
 }));
 
@@ -1006,6 +1008,37 @@ describe('ResumableAgentController resume metadata', () => {
       status: 'started',
       generationProtocolVersion: 2,
     });
+  });
+
+  it('refuses a session whose account was disabled after it signed in, once its job exists (MindStone Console #164)', async () => {
+    mockIsAgentTriggerPrincipalActive.mockResolvedValue(true);
+    mockIsAccountDisabled.mockResolvedValueOnce(true);
+    const req = {
+      user: { id: 'user-123' },
+      body: {
+        text: 'Run after a slow admission.',
+        messageId: 'user-message',
+        clientRequestId: 'disabled-request',
+        conversationId: 'conversation-123',
+        endpointOption: { endpoint: 'agents', modelOptions: { model: 'gpt-4.1' } },
+      },
+      config: {},
+    };
+    const res = createResumableResponse();
+    const initializeClient = jest.fn();
+
+    await AgentController(req, res, jest.fn(), initializeClient, null);
+
+    expect(mockIsAccountDisabled).toHaveBeenCalledWith('user-123');
+    expect(mockGenerationJobManager.createJob.mock.invocationCallOrder[0]).toBeLessThan(
+      mockIsAccountDisabled.mock.invocationCallOrder[0],
+    );
+    expect(mockGenerationJobManager.beginProviderExecution).not.toHaveBeenCalled();
+    expect(initializeClient).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 403, code: 'account_disabled' }),
+    );
   });
 
   it('rejects any session fenced after authentication before generation execution starts', async () => {
