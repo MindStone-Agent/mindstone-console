@@ -401,7 +401,8 @@ router.delete('/:id', requireManage, (req, res) =>
       });
       // The log is append-only, so each entry says only what is true when it's written. "Pending"
       // goes first, before anything is removed, and a delete the log can't record doesn't happen.
-      // The outcome follows as a second entry, best-effort: the delete has already happened or not.
+      // The outcome follows as a second entry, best-effort: by then the delete has finished, or
+      // stopped partway or before it began.
       const record = (outcome, failClosed = false) =>
         users.auditAccountChange({
           action: 'user.deleted',

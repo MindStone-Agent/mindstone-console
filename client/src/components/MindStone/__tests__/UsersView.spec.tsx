@@ -201,6 +201,24 @@ describe('MindStone > Users (console #160)', () => {
     await waitFor(() => expect(auditReads()).toBeGreaterThan(before));
   });
 
+  it('a change that worked still says so when the reload after it fails', async () => {
+    mockDelete.mockResolvedValue({ deleted: true });
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    mockGet.mockRejectedValue({ response: { data: { error: 'Could not list the users.' } } });
+    fireEvent.click(button('pat@example.com', 'Delete') as HTMLElement);
+    fireEvent.change(
+      within(row('pat@example.com')).getByLabelText('Type pat@example.com to confirm'),
+      { target: { value: 'pat@example.com' } },
+    );
+    fireEvent.click(within(row('pat@example.com')).getByRole('button', { name: 'Delete account' }));
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(4));
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Deleted pat@example.com and everything the account owned.',
+    );
+    expect(screen.getByRole('status')).not.toHaveTextContent('Could not list the users.');
+  });
+
   it('a refusal still reads as the server said it when the reload after it fails too', async () => {
     mockDelete.mockRejectedValue({
       response: {

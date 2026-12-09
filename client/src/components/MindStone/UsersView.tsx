@@ -182,8 +182,9 @@ export default function MindStoneUsersView() {
   const [confirmText, setConfirmText] = useState('');
   const searchId = useId();
 
+  /** `quiet` reloads after a change: that change's own message stays, whatever the reload does. */
   const load = useCallback(
-    async (q: string, count = PAGE) => {
+    async (q: string, count = PAGE, quiet = false) => {
       try {
         const params = new URLSearchParams({ limit: String(count) });
         if (q.trim()) params.set('q', q.trim());
@@ -201,10 +202,12 @@ export default function MindStoneUsersView() {
         setAudit(changes.entries);
         setAuditCursor(changes.nextCursor ?? null);
       } catch (error) {
-        setMessage({
-          ok: false,
-          text: errorText(error) ?? localize('com_mindstone_users_load_failed'),
-        });
+        if (!quiet) {
+          setMessage({
+            ok: false,
+            text: errorText(error) ?? localize('com_mindstone_users_load_failed'),
+          });
+        }
       }
     },
     [localize],
@@ -250,16 +253,14 @@ export default function MindStoneUsersView() {
       const result = await action();
       setMessage({ ok: true, text: done(result) });
       close();
-      await load(query, Math.max(PAGE, items?.length ?? PAGE));
     } catch (error) {
-      // A refused change can still have changed something (a delete that didn't finish), so the
-      // list and Account changes reload. The refusal is set after, so it's what the Admin reads
-      // even when that reload fails too.
-      await load(query, Math.max(PAGE, items?.length ?? PAGE));
       setMessage({ ok: false, text: errorText(error) ?? localize('com_mindstone_not_changed') });
     } finally {
       setBusy(false);
     }
+    // Reload either way: a refused change can still have changed something (a delete that didn't
+    // finish). Quietly, so the change's own message is what the Admin reads. `load` never throws.
+    await load(query, Math.max(PAGE, items?.length ?? PAGE), true);
   };
 
   const startCreate = () => {
