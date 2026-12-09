@@ -60,10 +60,8 @@ check(/^\(b\) the bash tool's output has 951618a84cb117da but the reply doesn't:
 const bWrong = verdict([ask, call('t1', "printf '%s' 'other' | sha256sum"), result('t1', 'deadbeef  -'), say('deadbeef')], 'deadbeef');
 check(
   bWrong.kind === 'b' &&
-    /^\(b\) the bash tool ran, but no output holds 951618a84cb117da \(the command it ran: printf '%s' 'other' \| sha256sum\)/.test(bWrong.why) &&
-    !/wasn't the one asked for/.test(bWrong.why) &&
-    !/differs from the reply/.test(bWrong.why),
-  '(b): no output has the value: names the command it ran, and claims no cause (not another command, not output and reply differing)',
+    bWrong.why === `(b) the bash tool ran, but no output holds 951618a84cb117da (the command it ran: printf '%s' 'other' | sha256sum): output "deadbeef -", reply "deadbeef"`,
+  '(b): no output has the value: names the command it ran, and claims no cause (the whole sentence, so no cause can be added)',
 );
 const bMixed = verdict([ask, call('t1', cmd), result('t1', 'timeout', true), call('t2', cmd), result('t2', want), say('x')], 'x');
 check(bMixed.kind === 'b' && bMixed.calls.length === 2, '(b): one call errored and a retry ran: it ran, so (b), not (c)');

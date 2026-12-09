@@ -3302,7 +3302,7 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
       await attachText(testInfo, 'shell-reply.txt', reply.text);
       await shot(page, testInfo, 'shell-reply');
       // What the gateway recorded for this turn, read before the verdict so a miss names its cause in the row:
-      // (a) no bash call (the model answered on its own), (b) the tool ran but the reply lacks the value (or it ran another command), or
+      // (a) no bash call (the model answered on its own), (b) the tool ran but the reply lacks the value (quoting the command and its output), or
       // (c) the tool was refused or errored. The call and its result go to logs/j15-tool-call.json. It never
       // softens the verdict: anything but the command's value in the reply FAILs.
       const turn = await shellTurnEvidence(reply.conversationId, nonce, want, reply.text);
