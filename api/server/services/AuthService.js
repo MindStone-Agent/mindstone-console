@@ -851,8 +851,12 @@ const setAuthTokens = async (userId, res, _session = null, req = null) => {
       session = result.session;
       refreshToken = result.refreshToken;
       refreshTokenExpires = session.expiration.getTime();
-      /** A new session is a sign-in; the Users page shows when it last happened. */
-      await updateUser(userId, { lastLoginAt: new Date() });
+      /** A new session is a sign-in; the Users page shows when it last happened. Not awaited:
+       *  the stamp is display-only, so it never delays or fails the sign-in or a page load's
+       *  refresh (console #165). It runs only once the session exists. */
+      updateUser(userId, { lastLoginAt: new Date() }).catch((error) => {
+        logger.error('[setAuthTokens] Could not record the sign-in time:', error);
+      });
     }
 
     const sessionExpiry = math(process.env.SESSION_EXPIRY, DEFAULT_SESSION_EXPIRY);
