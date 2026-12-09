@@ -55,7 +55,7 @@ const TERMINAL_JOB_OUTCOMES: Record<string, ScheduleRunOutcomeStatus | undefined
 /**
  * Why a user's schedules are being quiesced: the account is being deleted, or it was disabled
  * (MindStone Console #164) and comes back on Enable. Only the reason a quiesce records on a run it
- * settles itself differs; a live run it aborts is recorded by its own generation first.
+ * settles itself differs; a live run it aborts is normally recorded by its own generation first.
  */
 export type QuiesceCause = 'deletion' | 'disabled';
 

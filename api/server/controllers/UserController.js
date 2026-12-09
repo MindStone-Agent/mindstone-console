@@ -452,7 +452,7 @@ const disabledScheduleToken = (userId) => `account-disabled:${userId}`;
 /**
  * MindStone Console #164: stops everything an account has running, with the steps account deletion
  * uses: its trigger deliveries, its detached subagent tasks (delegations), its schedules (paused,
- * and each scheduled run stamped before it is stopped, which keeps its record open until what it
+ * and each generating scheduled run stamped before it is stopped, which keeps its record open until what it
  * wrote is saved), then its generations, then delegations once more, for a child a stopping generation
  * admitted meanwhile. Disabling calls it after the account is marked disabled; admission rechecks
  * refuse a disabled account, so nothing new starts. Each step runs even when an earlier one fails
