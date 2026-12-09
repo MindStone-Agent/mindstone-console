@@ -3569,7 +3569,7 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
     throw error;
   } finally {
     // After a FAIL, a PENDING or a pass: the route first, then the endpoint J11 added, which can only go once nothing
-    // routes to it (one registered before J11 stays: its earlier key can't be put back), then the secrets J11 stored,
+    // routes to it (one registered before J11 stays, recorded as a restore failure: its earlier endpoint and key can't be put back), then the secrets J11 stored,
     // and last advanced settings, if J11 turned them on.
     const lines: string[] = [];
     const failures: string[] = [];
@@ -3589,7 +3589,9 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
           if (r.status >= 300 || back !== originalModel) failures.push(`routing.defaultModel is ${back}, not ${originalModel} (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
         }
         if (hadEndpoint) {
-          lines.push('enterprise-azure was registered before J11: left registered');
+          // Save endpoint overwrote it with the stub's endpoint and key, and its earlier ones can't be read back, so
+          // the install is changed: a restore failure, not a note.
+          failures.push('enterprise-azure was registered before J11, and Save endpoint pointed it at the stub with the stub key; its earlier endpoint and key can\'t be put back');
         } else if (!failures.length && (await registeredIds()).includes('enterprise-azure')) {
           const r = await consoleApi<{ error?: string }>(page, 'DELETE', '/api/mindstone/admin/providers/enterprise-azure');
           const gone = !(await registeredIds()).includes('enterprise-azure');
@@ -3608,7 +3610,9 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
         const left = added.length ? (await stubSecrets()).filter((name) => !secretsBefore.includes(name)) : [];
         if (left.length && !failures.some((f) => f.startsWith('the secret'))) failures.push(`secrets still stored: ${left.join(', ')}`);
       }
-      if (touched.advanced && !advancedBefore && (await advancedOn())) {
+      // touched.advanced alone proves they were off when J11 started (it typed the phrase), even if the earlier read
+      // went stale.
+      if (touched.advanced && (await advancedOn())) {
         const r = await consoleApi<{ error?: string }>(page, 'POST', '/api/mindstone/admin/permissions/advanced', { enabled: false });
         const off = !(await advancedOn());
         lines.push(`advanced settings turned back off: HTTP ${r.status}, ${off ? 'off' : 'still on'}`);

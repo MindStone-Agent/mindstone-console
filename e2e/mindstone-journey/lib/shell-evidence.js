@@ -12,7 +12,7 @@
  * - "ok": the reply has the command's value;
  * - "a": no bash tool call, so the model answered without running it (model output);
  * - "b": the tool ran and the reply doesn't have the value: either its output has it and the reply left it out, or
- *   no command it ran printed it (it ran some other command);
+ *   no command it ran printed it (the command and its output are quoted, without a guess at why);
  * - "c": every bash call was refused or errored (or has no result), and none printed the value, with the reason;
  * - "unclassified": the turn isn't in the session file, so nothing can be said.
  * It never decides pass or fail: J15 fails on the reply alone, in every case but "ok".
@@ -107,10 +107,11 @@ function shellTurnVerdict({ records, marker, want, reply }) {
   const shown = right ?? ran[ran.length - 1];
   const command = clip(shown.arguments && typeof shown.arguments === 'object' ? shown.arguments.command : shown.arguments);
   const seen = `output "${clip(shown.result.output)}", reply "${clip(text)}"`;
-  // Two different misses: the tool printed the value and the reply left it out, or no command it ran printed it.
+  // Two different misses: the tool printed the value and the reply left it out, or no command it ran printed it
+  // (why not, the row doesn't guess: the command and its output are quoted).
   const why = right
     ? `(b) the ${TOOL} tool's output has ${want} but the reply doesn't: ${seen}`
-    : `(b) the ${TOOL} tool ran, but no output holds ${want}, so the command it ran wasn't the one asked for (${command || 'none recorded'}): ${seen}`;
+    : `(b) the ${TOOL} tool ran, but no output holds ${want} (the command it ran: ${command || 'none recorded'}): ${seen}`;
   return { kind: 'b', why, ...base };
 }
 

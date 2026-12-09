@@ -2,7 +2,7 @@
 // - a reply holding the command's value is "ok", whatever the session file says;
 // - a turn with no bash call is (a), naming any other tools it called;
 // - a bash call whose result is an error (and whose output lacks the value), or that has no result, is (c), with the error text;
-// - a bash call that ran is (b), worded for which miss it was: the output had the value, or no output did (the command it ran);
+// - a bash call that ran is (b), worded for which miss it was: the output had the value, or no output did (the command it ran, no guess at why);
 // - classifyShellTurn, which J15 calls, never throws: a record that makes the classifier throw is "unclassified";
 // - only the turn whose user message holds the marker counts: a bash call in an earlier or a later turn doesn't;
 // - a session file without that turn is "unclassified", never one of (a), (b) or (c).
@@ -60,9 +60,10 @@ check(/^\(b\) the bash tool's output has 951618a84cb117da but the reply doesn't:
 const bWrong = verdict([ask, call('t1', "printf '%s' 'other' | sha256sum"), result('t1', 'deadbeef  -'), say('deadbeef')], 'deadbeef');
 check(
   bWrong.kind === 'b' &&
-    /^\(b\) the bash tool ran, but no output holds 951618a84cb117da, so the command it ran wasn't the one asked for \(printf '%s' 'other' \| sha256sum\)/.test(bWrong.why) &&
+    /^\(b\) the bash tool ran, but no output holds 951618a84cb117da \(the command it ran: printf '%s' 'other' \| sha256sum\)/.test(bWrong.why) &&
+    !/wasn't the one asked for/.test(bWrong.why) &&
     !/differs from the reply/.test(bWrong.why),
-  '(b): no output has the value: says it ran another command, names it, and never claims output and reply differ',
+  '(b): no output has the value: names the command it ran, and claims no cause (not another command, not output and reply differing)',
 );
 const bMixed = verdict([ask, call('t1', cmd), result('t1', 'timeout', true), call('t2', cmd), result('t2', want), say('x')], 'x');
 check(bMixed.kind === 'b' && bMixed.calls.length === 2, '(b): one call errored and a retry ran: it ran, so (b), not (c)');
