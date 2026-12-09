@@ -449,10 +449,26 @@ const stopUserGenerations = async (userId, tenantId) => {
  * generations. Disabling calls it after the account is marked disabled, so nothing new starts
  * meanwhile (new requests, triggers and scheduled chats are refused for a disabled account).
  */
-const stopAccountWork = async ({ userId, tenantId }) => {
-  await drainAgentTriggerDeliveriesForUser(userId);
-  await subagentThreadTaskStore.cancelAndDrainForOwner(userId, tenantId);
-  await stopUserGenerations(userId, tenantId);
+const stopAccountWork = async ({ userId, tenantId: accountTenantId }) => {
+  const tenantId = accountTenantId || undefined;
+  // Unlike deletion, which gives up as a whole, each step runs even when an earlier one fails:
+  // a stuck trigger delivery must not leave a reply running.
+  const failures = [];
+  for (const [step, run] of [
+    ['trigger deliveries', () => drainAgentTriggerDeliveriesForUser(userId)],
+    ['delegations', () => subagentThreadTaskStore.cancelAndDrainForOwner(userId, tenantId)],
+    ['generations', () => stopUserGenerations(userId, tenantId)],
+  ]) {
+    try {
+      await run();
+    } catch (error) {
+      logger.error(`[stopAccountWork] could not confirm ${step} stopped for ${userId}`, error);
+      failures.push(step);
+    }
+  }
+  if (failures.length > 0) {
+    throw new Error(`Could not confirm these stopped: ${failures.join(', ')}`);
+  }
 };
 
 /**

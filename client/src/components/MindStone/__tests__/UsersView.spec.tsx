@@ -268,6 +268,36 @@ describe('MindStone > Users (console #160)', () => {
     expect(screen.getByRole('status')).not.toHaveTextContent('Could not list the users.');
   });
 
+  it('a Disable whose running work could not be confirmed stopped offers to try stopping it again (#164)', async () => {
+    mockPost
+      .mockRejectedValueOnce({
+        response: {
+          data: {
+            error:
+              'The account is disabled and signed out, but some of what it had running could not be confirmed stopped.',
+            code: 'stop_unconfirmed',
+          },
+        },
+      })
+      .mockResolvedValueOnce({});
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    fireEvent.click(button('pat@example.com', 'Disable') as HTMLElement);
+    fireEvent.click(
+      within(row('pat@example.com')).getByRole('button', { name: 'Disable account' }),
+    );
+    const retry = await screen.findByRole('button', { name: 'Try stopping it again' });
+    fireEvent.click(retry);
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
+    expect(mockPost.mock.calls.map(([url]) => url)).toEqual([
+      '/api/mindstone-users/pat/disable',
+      '/api/mindstone-users/pat/disable',
+    ]);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Try stopping it again' })).toBeNull(),
+    );
+  });
+
   it('disable asks first and says nothing they own is deleted; reset shows the new temporary password', async () => {
     mockPost.mockImplementation(async (url: string) =>
       url.endsWith('/reset-password') ? { temporaryPassword: 'Reset-pass-XYZ_123' } : {},
@@ -282,6 +312,8 @@ describe('MindStone > Users (console #160)', () => {
     await waitFor(() =>
       expect(mockPost).toHaveBeenCalledWith('/api/mindstone-users/pat/disable', {}),
     );
+    expect(await screen.findByRole('status')).toHaveTextContent('Disabled pat@example.com');
+    await waitFor(() => expect(button('pat@example.com', 'Reset password')).not.toBeNull());
     fireEvent.click(button('pat@example.com', 'Reset password') as HTMLElement);
     fireEvent.click(within(row('pat@example.com')).getByRole('button', { name: 'Reset password' }));
     expect(await screen.findByTestId('ms-users-temp-password')).toHaveTextContent(

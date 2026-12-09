@@ -764,6 +764,25 @@ describe('User Methods - Database Tests', () => {
   });
 
   describe('agent trigger account-deletion fence', () => {
+    test('a disabled account admits no new work, and is admitted again once enabled (MindStone Console #164)', async () => {
+      const user = await User.create({
+        name: 'Disabled Fence',
+        email: 'disabled-fence@example.com',
+        provider: 'local',
+      });
+      const userId = user._id.toString();
+      const admitted = async () => [
+        await methods.isAgentTriggerPrincipalActive(userId),
+        await methods.isSubagentOwnerAdmissible(userId),
+      ];
+
+      expect(await admitted()).toEqual([true, true]);
+      await User.updateOne({ _id: userId }, { $set: { disabledAt: new Date() } });
+      expect(await admitted()).toEqual([false, false]);
+      await User.updateOne({ _id: userId }, { $set: { disabledAt: null } });
+      expect(await admitted()).toEqual([true, true]);
+    });
+
     test('blocks trigger admission until the owning deletion attempt releases it', async () => {
       const user = await User.create({
         name: 'Trigger Fence',

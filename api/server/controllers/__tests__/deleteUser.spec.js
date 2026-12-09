@@ -498,6 +498,25 @@ describe('stopAccountWork (MindStone Console #164: disabling stops running work)
     );
   });
 
+  it('still stops delegations and generations when the trigger drain fails, then says what failed', async () => {
+    mockDrainAgentTriggerDeliveriesForUser.mockRejectedValueOnce(new Error('drain timed out'));
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine']);
+    mockGetAgentJob.mockResolvedValue({
+      metadata: { userId: 'user1', tenantId: 'tenant-1' },
+      createdAt: 123,
+    });
+    mockAbortJob.mockResolvedValueOnce({ success: true });
+
+    await expect(stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' })).rejects.toThrow(
+      'Could not confirm these stopped: trigger deliveries',
+    );
+    expect(mockCancelAndDrainSubagentThreads).toHaveBeenCalledWith('user1', 'tenant-1');
+    expect(mockAbortJob).toHaveBeenCalledWith('mine', {
+      expectedCreatedAt: 123,
+      awaitProviderDrain: true,
+    });
+  });
+
   it('throws when a generation cannot be confirmed stopped', async () => {
     mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine']);
     mockGetAgentJob.mockResolvedValue({
@@ -507,7 +526,7 @@ describe('stopAccountWork (MindStone Console #164: disabling stops running work)
     mockAbortJob.mockResolvedValueOnce({ success: false });
 
     await expect(stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' })).rejects.toThrow(
-      'Agent generations could not be confirmed stopped',
+      'Could not confirm these stopped: generations',
     );
   });
 });

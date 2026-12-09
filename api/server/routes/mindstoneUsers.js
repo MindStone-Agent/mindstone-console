@@ -332,13 +332,17 @@ router.post('/:id/reset-password', requireManage, async (req, res) => {
   }
 });
 
-router.post('/:id/disable', requireManage, (req, res) =>
-  users.withAdminChangeLock(async () => {
+router.post('/:id/disable', requireManage, async (req, res) => {
+  /** Set once the account is disabled, now or before: then what it has running is stopped. */
+  let disabled;
+  const answered = await users.withAdminChangeLock(async () => {
     try {
       const target = await loadTarget(req, res);
-      if (!target) return;
+      if (!target) return true;
       if (target.disabledAt) {
-        return res.json({ user: users.toListItem(target) });
+        // Already disabled: nothing to change, but stopping again is how a failed stop is retried.
+        disabled = { target, item: users.toListItem(target) };
+        return false;
       }
       const refused = await users.guardAccountChange({
         actorId: actorId(req),
@@ -346,7 +350,8 @@ router.post('/:id/disable', requireManage, (req, res) =>
         change: 'disable',
       });
       if (refused) {
-        return res.status(refused.status).json({ error: refused.error });
+        res.status(refused.status).json({ error: refused.error });
+        return true;
       }
       await users.auditAccountChange({
         action: 'user.disabled',
@@ -356,24 +361,34 @@ router.post('/:id/disable', requireManage, (req, res) =>
       });
       const updated = await db.updateUser(target._id.toString(), { disabledAt: new Date() });
       await users.revokeSessions(target._id);
-      // #164: then stop what it has running, the way deletion does. Marked disabled first, so
-      // nothing new can start while this runs.
-      try {
-        await stopAccountWork({ userId: target._id.toString(), tenantId: target.tenantId });
-      } catch (error) {
-        logger.error('[mindstone-users] disable could not confirm running work stopped', error);
-        return res.status(500).json({
-          error:
-            "The account is disabled and signed out, but its running work couldn't all be confirmed stopped, so some may still finish. The server log has the details.",
-        });
-      }
-      return res.json({ user: users.toListItem(updated) });
+      disabled = { target, item: users.toListItem(updated) };
+      return false;
     } catch (error) {
       logger.error('[mindstone-users] disable failed', error?.message);
-      return res.status(500).json({ error: 'Could not disable the user.' });
+      res.status(500).json({ error: 'Could not disable the user.' });
+      return true;
     }
-  }),
-);
+  });
+  if (answered) return;
+  // #164: then stop what it has running, the way deletion does. The account is already disabled
+  // and signed out, and every admission check refuses a disabled account, so nothing new starts
+  // meanwhile. Outside the lock: stopping can wait on drains, and other changes shouldn't queue.
+  try {
+    await stopAccountWork({
+      userId: disabled.target._id.toString(),
+      tenantId: disabled.target.tenantId,
+    });
+  } catch (error) {
+    logger.error('[mindstone-users] disable could not confirm running work stopped', error);
+    return res.status(500).json({
+      error:
+        "The account is disabled and signed out, but some of what it had running couldn't be confirmed stopped. Try stopping it again; the server log has the details.",
+      code: 'stop_unconfirmed',
+      user: disabled.item,
+    });
+  }
+  return res.json({ user: disabled.item });
+});
 
 router.post('/:id/enable', requireManage, async (req, res) => {
   try {

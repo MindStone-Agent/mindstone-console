@@ -119,14 +119,14 @@ async function resolvePrincipal(
       return { status: 'missing' };
     }
 
-    if (!(await deps.isPrincipalActive(userId))) {
-      return { status: 'inactive' };
-    }
-
     /** MindStone Console #160: a disabled account's machine clients stop working too. */
     const refusal = accountRefusal(user);
     if (refusal) {
       return { status: 'refused', refusal };
+    }
+
+    if (!(await deps.isPrincipalActive(userId))) {
+      return { status: 'inactive' };
     }
 
     user.id = userId;

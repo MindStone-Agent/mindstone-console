@@ -340,6 +340,19 @@ describe('createAgentManagementAuth', () => {
     expect(next).not.toHaveBeenCalled();
   });
 
+  it('a disabled account still gets account_disabled when the active check refuses it too (#164)', async () => {
+    const deps = createDeps({
+      findUser: jest.fn().mockResolvedValue(createUser({ disabledAt: new Date() })),
+      isPrincipalActive: jest.fn().mockResolvedValue(false),
+    });
+    const res = createResponse();
+
+    await runMiddleware(deps, createRequest(), res, jest.fn());
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'account_disabled' }));
+  });
+
   it('checks the deletion fence after resolving the bound User', async () => {
     let resolveUser: ((user: IUser) => void) | undefined;
     const findUser = jest.fn(

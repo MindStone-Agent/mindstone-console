@@ -485,11 +485,19 @@ export function createUserMethods(
     return false;
   }
 
+  /**
+   * True while the account may start work: not being deleted and, since MindStone Console #164,
+   * not disabled. Every admission recheck reads this, so disabling fences new work the way
+   * deletion does. `disabledAt: null` also matches an account without the field.
+   */
   async function isAgentTriggerPrincipalActive(userId: string): Promise<boolean> {
     const User = mongoose.models.User;
     return (
-      (await User.exists({ _id: userId, agentTriggerDeletionStartedAt: { $exists: false } })) !=
-      null
+      (await User.exists({
+        _id: userId,
+        agentTriggerDeletionStartedAt: { $exists: false },
+        disabledAt: null,
+      })) != null
     );
   }
 
@@ -576,13 +584,14 @@ export function createUserMethods(
     }
   }
 
-  /** True while this owner may admit a new child: no account deletion, no live fence. */
+  /** True while this owner may admit a new child: not deleted or disabled (#164), no live fence. */
   async function isSubagentOwnerAdmissible(userId: string): Promise<boolean> {
     const User = mongoose.models.User;
     return (
       (await User.exists({
         _id: userId,
         agentTriggerDeletionStartedAt: { $exists: false },
+        disabledAt: null,
         subagentAdmissionFences: { $not: { $elemMatch: { expiresAt: { $gt: new Date() } } } },
       })) != null
     );

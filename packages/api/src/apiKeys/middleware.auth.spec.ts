@@ -118,4 +118,19 @@ describe('remote Agent API key authentication', () => {
     expect(json.mock.calls[0][0].error.code).toBe(code);
     expect(next).not.toHaveBeenCalled();
   });
+
+  it('a disabled account still gets account_disabled when the active check refuses it too (#164)', async () => {
+    const userId = new Types.ObjectId();
+    const middleware = createRequireApiKeyAuth({
+      validateAgentApiKey: jest.fn().mockResolvedValue({ userId, keyId: new Types.ObjectId() }),
+      findUser: jest.fn().mockResolvedValue({ _id: userId, disabledAt: new Date() }),
+      isPrincipalActive: jest.fn().mockResolvedValue(false),
+    });
+    const { res, status, json } = createResponse();
+
+    await middleware(createRequest(), res, jest.fn() as NextFunction);
+
+    expect(status).toHaveBeenCalledWith(403);
+    expect(json.mock.calls[0][0].error.code).toBe('account_disabled');
+  });
 });

@@ -521,6 +521,20 @@ describe('createRemoteAgentAuth', () => {
       expect(mockNext).not.toHaveBeenCalled();
     });
 
+    it('a disabled account still gets account_disabled when the active check refuses it too (#164)', async () => {
+      setupOidcMocks({ sub: 'sub123', email: 'agent@test.com', exp: 9999999999 });
+      const deps = makeDeps();
+      deps.findUser = makeFindUser(makeUser({ disabledAt: new Date() }));
+      deps.isPrincipalActive = jest.fn().mockResolvedValue(false);
+      const req = makeReq({ authorization: `Bearer ${FAKE_TOKEN}` });
+      const { res, status, json } = makeRes();
+
+      await createRemoteAgentAuth(asDeps(deps))(req as Request, res, mockNext);
+
+      expect(status).toHaveBeenCalledWith(403);
+      expect(json.mock.calls[0][0].code).toBe('account_disabled');
+    });
+
     it('restores tenant context from the OIDC user before continuing', async () => {
       setupOidcMocks({ sub: 'sub123', email: 'agent@test.com' });
       const deps = makeDeps();

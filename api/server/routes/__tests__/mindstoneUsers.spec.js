@@ -460,10 +460,41 @@ describe('Users routes (console #160)', () => {
     const res = await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId));
     expect(res.status).toBe(500);
     expect(res.body.error).toMatch(
-      /disabled and signed out, but its running work couldn't all be confirmed stopped/,
+      /disabled and signed out, but some of what it had running couldn't be confirmed stopped/,
     );
+    expect(res.body).toMatchObject({ code: 'stop_unconfirmed', user: { status: 'disabled' } });
     expect((await db.getUserById(userId)).disabledAt).toBeInstanceOf(Date);
     expect((await auditDocs()).map((e) => e.action)).toEqual(['user.disabled']);
+  });
+
+  it('disabling an account that is already disabled stops its running work again, which is how a failed stop is retried', async () => {
+    mockStopAccountWork.mockRejectedValueOnce(new Error('timed out'));
+    await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId)).expect(500);
+    const again = await request(app)
+      .post(`/api/mindstone-users/${userId}/disable`)
+      .set(as(adminId))
+      .expect(200);
+    expect(again.body.user.status).toBe('disabled');
+    expect(mockStopAccountWork).toHaveBeenCalledTimes(2);
+    // Nothing changed the second time, so only one disable is recorded.
+    expect((await auditDocs()).map((e) => e.action)).toEqual(['user.disabled']);
+  });
+
+  it('a slow stop does not hold up other account changes', async () => {
+    let finishStop;
+    mockStopAccountWork.mockImplementationOnce(
+      () => new Promise((resolve) => (finishStop = resolve)),
+    );
+    const disabling = request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId));
+    const disablePromise = disabling.then((r) => r);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const edit = await request(app)
+      .patch(`/api/mindstone-users/${adminId}`)
+      .set(as(adminId))
+      .send({ name: 'Renamed while a stop runs' });
+    expect(edit.status).toBe(200);
+    finishStop();
+    expect((await disablePromise).status).toBe(200);
   });
 
   it('a refused Disable stops nothing', async () => {
