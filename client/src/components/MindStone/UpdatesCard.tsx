@@ -2,8 +2,8 @@
  * Updates (MindStone-Agent #322): this install's versions, the newest MindStone-Agent
  * release the gateway's last check saw, its notes, and Check now. Admin pages only.
  *
- * The release notes come from GitHub through the gateway and are shown as plain
- * text, never rendered as HTML or Markdown.
+ * The release notes come from GitHub through the gateway and are untrusted: they are
+ * formatted as Markdown with no HTML, no images and https links only (ReleaseNotes, #173).
  *
  * Updating from here (#322 part C): with the host updater running (install-stack.sh
  * --with-updater), Update asks it for the newer release. The gateway only records
@@ -14,6 +14,7 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Constants, request } from 'librechat-data-provider';
+import ReleaseNotes from './ReleaseNotes';
 import { useLocalize } from '~/hooks';
 
 const UPDATES_URL = '/api/mindstone/admin/updates';
@@ -573,12 +574,8 @@ export default function UpdatesCard({ className }: { className: string }) {
               <summary className="cursor-pointer text-text-secondary">
                 {localize('com_mindstone_updates_notes', { 0: latest.version })}
               </summary>
-              {latest.notes && (
-                // Untrusted text from the release: shown as text, never as HTML or Markdown.
-                <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-secondary p-2 font-sans text-xs">
-                  {latest.notes}
-                </pre>
-              )}
+              {/* Untrusted text from the release: formatted, with no HTML, images or non-https links (#173). */}
+              {latest.notes && <ReleaseNotes notes={latest.notes} />}
               {latest.url && latest.url.startsWith('https://github.com/') && (
                 <a
                   href={latest.url}
