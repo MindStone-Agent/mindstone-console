@@ -222,13 +222,14 @@ html {
   --status-verified: 37 99 235;
   --text-on-status: var(--white);
 
-  /* Categorical series scale — slot order is the CVD-safety mechanism. Series 1, 4 and 7 are a
-     step darker (same hue) so their badges' text meets 4.5:1 on its own 10% tint (console #159). */
+  /* Categorical series scale — slot order is the CVD-safety mechanism. Series 1 to 5 and 7 are a
+     step darker than LibreChat's (same hue), so each meets AA where the Console renders it: badge
+     text 4.5:1 on its own tint; icons, marks and edges 3:1, on hovered and selected rows too (#159). */
   --series-1: 5 104 179;
-  --series-2: 233 86 13;
-  --series-3: 0 148 142;
+  --series-2: 214 79 12;
+  --series-3: 0 138 133;
   --series-4: 140 94 4;
-  --series-5: 216 90 142;
+  --series-5: 213 79 135;
   --series-6: 126 35 205;
   --series-7: 1 118 1;
   --series-8: 63 81 181;
@@ -343,14 +344,15 @@ html {
   --status-verified: 26 127 216;
   --text-on-status: var(--white);
 
-  /* Categorical series scale — same hues, stepped for the dark surface. Series 1 and 6 are a step
-     lighter (same hue) so their badges' text meets 4.5:1 on its own 10% tint (console #159). */
+  /* Categorical series scale — same hues, stepped for the dark surface. Series 1, 2, 3, 5 and 6 are
+     a step lighter than LibreChat's (same hue), so each meets AA where the Console renders it (badge
+     text 4.5:1 on its own tint; icons, marks and edges 3:1, on hovered and selected rows too; #159). */
   --series-1: 24 151 246;
-  --series-2: 217 87 35;
-  --series-3: 6 158 152;
+  --series-2: 225 116 72;
+  --series-3: 6 164 158;
   --series-4: 200 133 12;
-  --series-5: 213 82 130;
-  --series-6: 177 114 254;
+  --series-5: 215 89 135;
+  --series-6: 178 115 254;
   --series-7: 80 167 49;
   --series-8: 120 130 190;
 

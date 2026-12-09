@@ -114,10 +114,10 @@ export const defaultTheme: IThemeRGB = {
    *  indigo(8) sits beside green(7) because blue separates from green under
    *  protanopia/deuteranopia where red would not. */
   'rgb-series-1': '5 104 179', // #0568b3 (cerulean; a step darker for badge contrast, #159)
-  'rgb-series-2': '233 86 13', // #e9560d (orange)
-  'rgb-series-3': '0 148 142', // #00948e (aqua)
+  'rgb-series-2': '214 79 12', // #d64f0c (orange; a step darker for 3:1 on hovered and selected rows, #159)
+  'rgb-series-3': '0 138 133', // #008a85 (aqua; a step darker for 3:1 on hovered and selected rows, #159)
   'rgb-series-4': '140 94 4', // #8c5e04 (amber; a step darker for badge contrast, #159)
-  'rgb-series-5': '216 90 142', // #d85a8e (magenta)
+  'rgb-series-5': '213 79 135', // #d54f87 (magenta; a step darker for 3:1 on hovered and selected rows, #159)
   'rgb-series-6': '126 35 205', // #7e23cd (violet)
   'rgb-series-7': '1 118 1', // #017601 (green; a step darker for badge contrast, #159)
   'rgb-series-8': '63 81 181', // #3f51b5 (indigo)

@@ -140,37 +140,222 @@ const NON_TEXT_PAIRS: [string, string][] = NON_TEXT_COLORS.flatMap((fg) =>
 const SUBMIT_FILLS: string[] = ['--surface-submit', '--surface-submit-hover'];
 
 /**
- * The chart series colors where the Console renders them (console #159). The series used are read
- * from the components themselves, so a badge, icon or mark added later is checked too. The bar is
- * the rendered pairs, not every series on every surface.
+ * The chart series colors where the Console renders them (console #159). Every file that renders a
+ * series color is listed here with the role each of its series classes plays, and the inventory test
+ * below fails on a series class anywhere in the client that no entry covers, so a badge, icon, mark or
+ * border added later has to be classified (and is then checked). Each entry names the series it
+ * expects, so a pattern that stops matching fails instead of checking nothing.
  */
 const readFrom = (file: string) => fs.readFileSync(path.resolve(SRC, file), 'utf8');
-const seriesIn = (files: string[], pattern: RegExp): number[] => {
+
+type SeriesRole =
+  /** Series text on a 10% tint of the same color: 4.5:1 against the tint over each surface it sits on. */
+  | 'badge-text'
+  /** The badge's own 10% tint, checked as part of 'badge-text'. */
+  | 'badge-tint'
+  /** An icon drawn in a series color: 3:1 on what it sits on. */
+  | 'icon'
+  /** A solid series fill that carries data (a bar, a segment, a file-type disc): 3:1 on what it sits on. */
+  | 'mark'
+  /** A series edge that shows state or outlines a segment: 3:1 against what is beside it. */
+  | 'edge'
+  /** Carries nothing on its own; the reason is in `why`. */
+  | 'decorative';
+
+/** A background a series use sits on or beside: a surface, or a tint of the series over a surface. */
+type SeriesBg = string | { tint: number; over: string };
+
+type SeriesUse = {
+  file: string;
+  role: SeriesRole;
+  /** What it sits on (badges, icons, marks) or beside (edges), hovered, selected and pressed included. */
+  on?: SeriesBg[];
+  /** Matches one series class (variant prefixes stripped), the series number in group 1. */
+  token: RegExp;
+  expect: number[];
+  why?: string;
+};
+
+const PACKAGES = '../../packages/client/src';
+/** A pressed option (OptionToggle): its fill inside, hovered or not, and the row or card around it. */
+const TOGGLE_EDGE_BESIDE: SeriesBg[] = [
+  '--surface-active',
+  '--surface-active-alt',
+  '--surface-primary',
+  '--surface-primary-alt',
+  '--surface-secondary',
+  '--surface-dialog',
+];
+const SERIES_USES: SeriesUse[] = [
+  // Badges: the action and principal-type labels. The principal badge keeps the popover surface
+  // under its tint on a hovered row (PeoplePickerSearchItem.spec checks the backing).
+  {
+    file: 'components/SidePanel/Agents/ActionsTable/Columns.tsx',
+    role: 'badge-text',
+    on: ['--surface-dialog', '--surface-secondary'],
+    token: /^text-series-(\d)$/,
+    expect: [1, 4, 6, 7],
+  },
+  {
+    file: 'components/SidePanel/Agents/ActionsTable/Columns.tsx',
+    role: 'badge-tint',
+    token: /^bg-series-(\d)\/10$/,
+    expect: [1, 4, 6, 7],
+  },
+  {
+    file: 'components/Sharing/PeoplePicker/PeoplePickerSearchItem.tsx',
+    role: 'badge-text',
+    on: ['--surface-secondary'],
+    token: /^text-series-(\d)$/,
+    expect: [1, 6, 7],
+  },
+  {
+    file: 'components/Sharing/PeoplePicker/PeoplePickerSearchItem.tsx',
+    role: 'badge-tint',
+    token: /^bg-series-(\d)\/10$/,
+    expect: [1, 6, 7],
+  },
+  // Icons: prompt categories, and the favorite star on a tool card.
+  {
+    file: 'components/Prompts/utils/CategoryIcon.tsx',
+    role: 'icon',
+    on: [
+      '--surface-primary',
+      '--surface-primary-alt',
+      '--surface-secondary',
+      '--surface-tertiary',
+      '--surface-dialog',
+      '--surface-hover',
+    ],
+    token: /^text-series-(\d)$/,
+    expect: [1, 2, 4, 5, 6, 7],
+  },
+  {
+    file: 'components/SidePanel/Agents/Tools/ToolCard.tsx',
+    role: 'icon',
+    on: ['--surface-dialog', '--surface-tertiary', '--surface-hover'],
+    token: /^text-series-(\d)$/,
+    expect: [4],
+  },
+  // Marks: trace bars and fills, meter segments, file-type discs.
+  {
+    file: 'components/Chat/Trace/kinds.ts',
+    role: 'mark',
+    on: ['--presentation', '--surface-primary-alt', '--surface-hover', '--surface-active-alt'],
+    token: /^(?:bg|fill)-series-(\d)$/,
+    expect: [1, 2, 3, 4, 6],
+  },
+  {
+    file: `${PACKAGES}/components/SegmentedMeter.tsx`,
+    role: 'mark',
+    on: ['--surface-tertiary', '--surface-secondary'],
+    token: /^bg-series-(\d)$/,
+    expect: [1, 2, 3, 4, 5, 6, 7, 8],
+  },
+  {
+    file: 'components/Chat/Input/Files/SourceIcon.tsx',
+    role: 'mark',
+    on: ['--surface-hover-alt', '--surface-active'],
+    token: /^bg-series-(\d)$/,
+    expect: [1, 4],
+  },
+  // Edges: a pressed option, a checked tool badge, the meter's highlighted segment.
+  {
+    file: 'components/SidePanel/Agents/MCPToolItem.tsx',
+    role: 'edge',
+    on: TOGGLE_EDGE_BESIDE,
+    token: /^border-series-(\d)$/,
+    expect: [1, 3, 4, 6],
+  },
+  {
+    file: 'components/SidePanel/Agents/Tools/ItemDialog/sections/McpSection.tsx',
+    role: 'edge',
+    on: TOGGLE_EDGE_BESIDE,
+    token: /^border-series-(\d)$/,
+    expect: [1, 3, 4, 6],
+  },
+  {
+    file: 'components/Chat/Input/accents.ts',
+    role: 'edge',
+    on: [
+      { tint: 0.1, over: '--surface-chat' },
+      { tint: 0.2, over: '--surface-chat' },
+      '--surface-chat',
+    ],
+    token: /^border-series-(\d)$/,
+    expect: [1, 3, 4, 6, 7],
+  },
+  {
+    file: `${PACKAGES}/components/SegmentedMeter.tsx`,
+    role: 'edge',
+    on: ['--surface-tertiary', '--surface-secondary'],
+    token: /^ring-series-(\d)$/,
+    expect: [1, 2, 3, 4, 5, 6, 7, 8],
+  },
+  // Decorative.
+  {
+    file: 'components/Chat/Input/accents.ts',
+    role: 'decorative',
+    token: /^bg-series-(\d)\/(?:10|20)$/,
+    expect: [1, 3, 4, 6, 7],
+    why: "a checked tool badge's tint; the checked state is its edge (checked as an edge) and aria-checked",
+  },
+  {
+    file: `${PACKAGES}/components/SegmentedMeter.tsx`,
+    role: 'decorative',
+    token: /^bg-series-(\d)\/25$/,
+    expect: [1, 2, 3, 4, 5, 6, 7, 8],
+    why: "an outlined segment's fill; its ring carries the series (checked as an edge)",
+  },
+  {
+    file: 'components/Chat/Trace/kinds.ts',
+    role: 'decorative',
+    token: /^bg-series-(\d)\/30$/,
+    expect: [1, 2, 3, 4, 6],
+    why: 'the time-to-first-token lead-in of a bar; the bar itself is the mark, and the inspector gives the time as text',
+  },
+  {
+    file: 'components/Chat/Input/ChatForm.tsx',
+    role: 'decorative',
+    token: /^(?:bg-series-(\d)\/10|border-series-(\d)\/50|border-series-(\d))$/,
+    expect: [6],
+    why: 'the temporary-chat tint and edge on the composer, a quiet hint; the Temporary indicator (icon and label) and its pressed toggle show the mode',
+  },
+];
+
+/** Files that name series colors only to define or forward them (the theme plumbing), not to render one. */
+const SERIES_PLUMBING = new Set([
+  'style.css',
+  'theme-mindstone-classic.css',
+  'theme-blue-green.css',
+  `${PACKAGES}/theme/types/index.ts`,
+  `${PACKAGES}/theme/utils/createTailwindColors.js`,
+  `${PACKAGES}/theme/registry.ts`,
+  `${PACKAGES}/theme/themes/default.ts`,
+  `${PACKAGES}/theme/themes/dark.ts`,
+  `${PACKAGES}/theme/themes/highContrast.ts`,
+]);
+
+/** Every series class in a file, variant prefixes (`hover:`, `high-contrast:`) stripped. */
+const seriesTokens = (text: string): string[] =>
+  [...text.matchAll(/(?:[\w-]+:)*((?:[a-z]+-)+series-\d(?:\/\d+)?)\b/g)].map((m) => m[1]);
+
+const seriesOf = (use: SeriesUse): number[] => {
   const found = new Set<number>();
-  for (const file of files) {
-    for (const match of readFrom(file).matchAll(pattern)) found.add(Number(match[1]));
+  for (const t of seriesTokens(readFrom(use.file))) {
+    const m = t.match(use.token);
+    const n = m?.slice(1).find((g) => g !== undefined);
+    if (n !== undefined) found.add(Number(n));
   }
   return [...found].sort();
 };
-/** Badges: series text on a 10% tint of the same color, sitting on these surfaces. */
-const BADGE_SERIES = seriesIn(
-  [
-    'components/SidePanel/Agents/ActionsTable/Columns.tsx',
-    'components/Sharing/PeoplePicker/PeoplePickerSearchItem.tsx',
-  ],
-  /bg-series-(\d)\/10 text-series-\1\b/g,
-);
-/** Icons drawn in a series color (3:1). */
-const ICON_SERIES = seriesIn(
-  ['components/Prompts/utils/CategoryIcon.tsx', 'components/SidePanel/Agents/Tools/ToolCard.tsx'],
-  /text-series-(\d)\b/g,
-);
-/** Solid series marks: the meter's segments and the trace bars and fills (3:1). Tints are not marks. */
-const MARK_SERIES = seriesIn(
-  ['../../packages/client/src/components/SegmentedMeter.tsx', 'components/Chat/Trace/kinds.ts'],
-  /(?:bg|fill)-series-(\d)(?![\d/])/g,
-);
-const SERIES_SURFACES = ['--surface-primary', '--surface-secondary', '--surface-dialog'];
+/** Every pair a role draws: each series a use renders, on each background it lists. */
+const pairsOf = (role: SeriesRole) =>
+  SERIES_USES.filter((u) => u.role === role).flatMap((use) =>
+    seriesOf(use).flatMap((n) => (use.on ?? []).map((bg) => ({ n, bg, file: use.file }))),
+  );
+const bgName = (bg: SeriesBg) =>
+  typeof bg === 'string' ? bg : `${Math.round(bg.tint * 100)}% tint on ${bg.over}`;
 
 /** `fg` at `alpha` over `bg`, as the browser composites a Tailwind `/10` tint. */
 const over = (fg: Rgb, alpha: number, bg: Rgb): Rgb =>
@@ -200,29 +385,45 @@ describe.each(CASES)('%s, %s mode', (theme, mode) => {
     expect(fail(NON_TEXT_PAIRS, 3)).toEqual([]);
   });
 
+  const series = (n: number) => resolve(map, `--series-${n}`);
+  const bgOf = (n: number, bg: SeriesBg) =>
+    typeof bg === 'string' ? resolve(map, bg) : over(series(n), bg.tint, resolve(map, bg.over));
+  const below = (
+    pairs: ReturnType<typeof pairsOf>,
+    ratioOf: (n: number, bg: SeriesBg) => number,
+    min: number,
+    what: string,
+  ) => [
+    ...new Set(
+      pairs
+        .map(({ n, bg }) => [n, bg, ratioOf(n, bg)] as const)
+        .filter(([, , ratio]) => ratio < min)
+        .map(([n, bg, ratio]) => `series-${n} ${what} on ${bgName(bg)}: ${ratio.toFixed(2)}:1`),
+    ),
+  ];
+
   it('series badges meet 4.5:1: the text on its own 10% tint, over each surface they sit on', () => {
-    const low = BADGE_SERIES.flatMap((n) =>
-      SERIES_SURFACES.map((surface) => {
-        const fg = resolve(map, `--series-${n}`);
-        const ratio = contrast(fg, over(fg, 0.1, resolve(map, surface)));
-        return [n, surface, ratio] as const;
-      }),
-    )
-      .filter(([, , ratio]) => ratio < 4.5)
-      .map(([n, surface, ratio]) => `series-${n} badge on ${surface}: ${ratio.toFixed(2)}:1`);
+    const low = below(
+      pairsOf('badge-text'),
+      (n, bg) => contrast(series(n), over(series(n), 0.1, bgOf(n, bg))),
+      4.5,
+      'badge',
+    );
     expect(low).toEqual([]);
   });
 
-  it('series icons and marks meet 3:1 on each surface they sit on', () => {
-    const low = [...new Set([...ICON_SERIES, ...MARK_SERIES])]
-      .flatMap((n) =>
-        SERIES_SURFACES.map(
-          (surface) =>
-            [n, surface, contrast(resolve(map, `--series-${n}`), resolve(map, surface))] as const,
-        ),
-      )
-      .filter(([, , ratio]) => ratio < 3)
-      .map(([n, surface, ratio]) => `series-${n} on ${surface}: ${ratio.toFixed(2)}:1`);
+  it('series icons and marks meet 3:1 on what they sit on', () => {
+    const low = below(
+      [...pairsOf('icon'), ...pairsOf('mark')],
+      (n, bg) => contrast(series(n), bgOf(n, bg)),
+      3,
+      'mark',
+    );
+    expect(low).toEqual([]);
+  });
+
+  it('series edges meet 3:1 against what is beside them', () => {
+    const low = below(pairsOf('edge'), (n, bg) => contrast(series(n), bgOf(n, bg)), 3, 'edge');
     expect(low).toEqual([]);
   });
 
@@ -277,6 +478,44 @@ function hue([r, g, b]: Rgb): number {
   }
   return (h * 60 + 360) % 360;
 }
+
+/** Every source file under a directory, tests left out. */
+const sourceFiles = (dir: string): string[] =>
+  fs.readdirSync(path.resolve(SRC, dir), { withFileTypes: true }).flatMap((entry) => {
+    const rel = path.posix.join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === '__tests__' ? [] : sourceFiles(rel);
+    return /\.(tsx?|jsx?|css)$/.test(entry.name) && !/\.(spec|test)\./.test(entry.name)
+      ? [rel]
+      : [];
+  });
+
+describe('Where the series colors are rendered (console #159)', () => {
+  it.each(SERIES_USES.map((u) => [u.file, u.role, u] as const))(
+    '%s (%s) uses exactly the series it lists',
+    (_file, _role, use) => {
+      expect(seriesOf(use)).toEqual(use.expect);
+    },
+  );
+
+  it('every decorative use says why', () => {
+    expect(SERIES_USES.filter((u) => u.role === 'decorative' && !u.why?.trim())).toEqual([]);
+  });
+
+  it('every series class in the client is classified', () => {
+    const unclassified = ['.', PACKAGES].flatMap((root) =>
+      sourceFiles(root)
+        .map((file) => (root === '.' ? file.replace(/^\.\//, '') : file))
+        .filter((file) => !SERIES_PLUMBING.has(file))
+        .flatMap((file) => {
+          const uses = SERIES_USES.filter((u) => u.file === file);
+          return seriesTokens(readFrom(file))
+            .filter((t) => !uses.some((u) => u.token.test(t)))
+            .map((t) => `${file}: ${t}`);
+        }),
+    );
+    expect([...new Set(unclassified)]).toEqual([]);
+  });
+});
 
 describe.each(['light', 'dark'] as Mode[])('Aviator series colors, %s mode', (mode) => {
   it('keep the hue they had before #159 (within 1 degree)', () => {
