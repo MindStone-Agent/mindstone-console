@@ -73,6 +73,20 @@ describe('ReleaseNotes (console #173)', () => {
     expect(container.innerHTML).not.toMatch(/javascript:|data:text|href="http:|href="\/admin/);
   });
 
+  it('keeps nested and loose lists free of blank lines: no list element keeps line breaks', () => {
+    const { container } = render(
+      <ReleaseNotes
+        notes={'- **One** thing\n  - sub a\n  - sub b\n- Two\n\n- loose a\n\n- loose b'}
+      />,
+    );
+    expect(container.querySelectorAll('li').length).toBeGreaterThanOrEqual(4);
+    // react-markdown puts a newline between a list item's block children; pre-line on a list
+    // element would show each one as an empty line.
+    for (const element of container.querySelectorAll('ul, ol, li')) {
+      expect(element.className).not.toMatch(/whitespace-pre/);
+    }
+  });
+
   it('still shows plain-text notes, line by line', () => {
     render(<ReleaseNotes notes={'Fixed the sign-in page.\nAdded the Users page.'} />);
     const notesBox = screen.getByTestId('ms-release-notes');

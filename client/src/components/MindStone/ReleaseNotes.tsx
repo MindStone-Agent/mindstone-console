@@ -28,14 +28,27 @@ const components: Components = {
   p: ({ node: _n, children }) => <p className="mt-2 whitespace-pre-line first:mt-0">{children}</p>,
   ul: ({ node: _n, children }) => <ul className="mt-1 list-disc space-y-1 pl-5">{children}</ul>,
   ol: ({ node: _n, children }) => <ol className="mt-1 list-decimal space-y-1 pl-5">{children}</ol>,
-  li: ({ node: _n, children }) => <li className="whitespace-pre-line">{children}</li>,
+  // No pre-line on list items: react-markdown puts a newline between an item's block children, and
+  // pre-line would show each one as a blank line in a nested or loose list.
+  li: ({ node: _n, children }) => <li>{children}</li>,
   code: ({ node: _n, children }) => (
     <code className="rounded bg-surface-tertiary px-1 font-mono text-[0.95em]">{children}</code>
   ),
   pre: ({ node: _n, children }) => (
-    <pre className="mt-2 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-tertiary p-2">
+    <pre className="mt-2 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-tertiary p-2 [&_code]:bg-transparent [&_code]:p-0">
       {children}
     </pre>
+  ),
+  table: ({ node: _n, children }) => (
+    <div className="mt-2 overflow-x-auto">
+      <table className="border-collapse text-left">{children}</table>
+    </div>
+  ),
+  th: ({ node: _n, children }) => (
+    <th className="border border-border-light px-2 py-1 font-semibold">{children}</th>
+  ),
+  td: ({ node: _n, children }) => (
+    <td className="border border-border-light px-2 py-1">{children}</td>
   ),
   a: ({ node: _n, href, children }) =>
     typeof href === 'string' && HTTPS.test(href) ? (
