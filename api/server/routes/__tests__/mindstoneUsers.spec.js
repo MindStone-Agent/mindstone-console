@@ -497,7 +497,7 @@ describe('Users routes (console #160)', () => {
     expect(await mongoose.models.User.countDocuments({ _id: userId })).toBe(1);
   });
 
-  it('a delete that stops partway says so, and its entry was already written', async () => {
+  it('a delete that does not finish says so, and a second entry records that it failed', async () => {
     mockDeleteUserAccount.mockImplementationOnce(async () => {
       throw new Error('conversations removed, then the message store failed');
     });
@@ -506,9 +506,16 @@ describe('Users routes (console #160)', () => {
       .set(as(adminId))
       .send({ confirm: 'user@example.com' });
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/didn't finish: some of the account's data may already be gone/);
+    expect(res.body.error).toMatch(
+      /didn't finish, so some or none of the account's data may be gone/,
+    );
     const entries = (await auditDocs()).filter((e) => e.action === 'user.deleted');
-    expect(entries.map((e) => e.target.id)).toEqual([userId]);
+    expect(entries.map((e) => [e.target.id, e.outcome])).toEqual([
+      [userId, 'success'],
+      [userId, 'failure'],
+    ]);
+    const list = await request(app).get('/api/mindstone-users/audit').set(as(adminId));
+    expect(list.body.entries[0]).toMatchObject({ action: 'user.deleted', outcome: 'failure' });
   });
 
   it('a delete that fails before the audit entry removes nothing and is not audited', async () => {

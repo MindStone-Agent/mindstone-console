@@ -34,6 +34,7 @@ type AuditItem = {
   at: string;
   actor: string;
   target: string;
+  outcome?: string;
 };
 
 type Fields = { name: string; email: string; username: string; role: Role };
@@ -55,6 +56,12 @@ const ACTION_LABELS: Record<string, TranslationKeys> = {
   'user.enabled': 'com_mindstone_users_audit_enabled',
   'user.deleted': 'com_mindstone_users_audit_deleted',
 };
+
+/** A delete that failed is recorded with a second entry, which must not read as a delete. */
+const auditLabel = (entry: AuditItem): TranslationKeys =>
+  entry.outcome === 'failure' && entry.action === 'user.deleted'
+    ? 'com_mindstone_users_audit_delete_failed'
+    : (ACTION_LABELS[entry.action] ?? 'com_mindstone_users_audit_other');
 
 function errorText(error: unknown): string | undefined {
   const data = (error as { response?: { data?: { error?: unknown } } })?.response?.data;
@@ -675,7 +682,7 @@ export default function MindStoneUsersView() {
               {audit.map((entry) => (
                 <li key={entry.id} className="break-words">
                   <span className="text-text-secondary">{when(entry.at)}</span>{' '}
-                  {localize(ACTION_LABELS[entry.action] ?? 'com_mindstone_users_audit_other', {
+                  {localize(auditLabel(entry), {
                     0: entry.actor,
                     1: entry.target,
                   })}

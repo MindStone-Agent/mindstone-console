@@ -235,6 +235,43 @@ describe('MindStone > Users (console #160)', () => {
     );
   });
 
+  it('a delete that did not finish does not read as a delete', async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.includes('/audit')) {
+        return {
+          entries: [
+            {
+              id: 'failed',
+              action: 'user.deleted',
+              outcome: 'failure',
+              at: '2026-12-08T11:00:01.000Z',
+              actor: 'me@example.com',
+              target: 'pat@example.com',
+            },
+            {
+              id: 'done',
+              action: 'user.deleted',
+              outcome: 'success',
+              at: '2026-12-08T10:00:00.000Z',
+              actor: 'me@example.com',
+              target: 'sam@example.com',
+            },
+          ],
+          nextCursor: null,
+        };
+      }
+      return { users: [ME, PAT], total: 2, enabledAdmins: 1 };
+    });
+    render(<MindStoneUsersView />);
+    const audit = await screen.findByTestId('ms-users-audit');
+    await waitFor(() => expect(audit).toHaveTextContent('sam@example.com'));
+    expect(audit).toHaveTextContent(
+      "me@example.com tried to delete pat@example.com, and it didn't finish",
+    );
+    expect(audit).not.toHaveTextContent('me@example.com deleted pat@example.com');
+    expect(audit).toHaveTextContent('me@example.com deleted sam@example.com');
+  });
+
   it('older account changes load on request', async () => {
     mockGet.mockImplementation(async (url: string) => {
       if (url.includes('cursor=7')) {

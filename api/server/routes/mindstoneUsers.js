@@ -166,6 +166,7 @@ router.get('/audit', requireRead, async (req, res) => {
       at: entry.timestamp,
       actor: entry.actor?.name ?? '',
       target: entry.target?.name ?? '',
+      outcome: entry.outcome,
       metadata: entry.metadata ?? {},
     }));
     return res.json({ entries, nextCursor: page.nextCursor ?? null });
@@ -378,8 +379,9 @@ router.post('/:id/enable', requireManage, async (req, res) => {
 router.delete('/:id', requireManage, (req, res) =>
   users.withAdminChangeLock(async () => {
     let started = false;
+    let target;
     try {
-      const target = await loadTarget(req, res);
+      target = await loadTarget(req, res);
       if (!target) return;
       if (users.normalizeEmail(req.body?.confirm) !== users.normalizeEmail(target.email)) {
         return res.status(400).json({ error: "Type the account's email to confirm." });
@@ -415,10 +417,20 @@ router.delete('/:id', requireManage, (req, res) =>
       return res.json({ deleted: true });
     } catch (error) {
       logger.error('[mindstone-users] delete failed', error?.message);
+      if (!started) {
+        return res.status(500).json({ error: 'Could not delete the user.' });
+      }
+      // The entry written first can't be changed (the log is append-only), so a second one says
+      // this delete didn't finish.
+      await users.auditAccountChange({
+        action: 'user.deleted',
+        actor: users.actorFromRequest(req),
+        target,
+        outcome: 'failure',
+      });
       return res.status(500).json({
-        error: started
-          ? "The delete didn't finish: some of the account's data may already be gone. Try again. The server log has the details."
-          : 'Could not delete the user.',
+        error:
+          "The delete didn't finish, so some or none of the account's data may be gone. Try again. The server log has the details.",
       });
     }
   }),

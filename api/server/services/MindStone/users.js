@@ -109,7 +109,14 @@ function toListItem(user) {
  * Writes one audit entry for an account change. `actor` is the signed-in Admin (or a system actor for
  * the CLI). `metadata` must never hold a password; only field names and roles go in.
  */
-async function auditAccountChange({ action, actor, target, metadata, failClosed = false }) {
+async function auditAccountChange({
+  action,
+  actor,
+  target,
+  metadata,
+  outcome,
+  failClosed = false,
+}) {
   const entry = {
     action,
     actor,
@@ -119,6 +126,7 @@ async function auditAccountChange({ action, actor, target, metadata, failClosed 
       name: target.email ?? target.name ?? '',
     },
     ...(metadata ? { metadata } : {}),
+    ...(outcome ? { outcome } : {}),
     ...(actor?.tenantId ? { tenantId: actor.tenantId } : {}),
   };
   try {
