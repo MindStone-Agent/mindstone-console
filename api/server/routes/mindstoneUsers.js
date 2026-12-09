@@ -27,7 +27,11 @@ const {
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
 const { usernameSchema, passwordSchema, MIN_PASSWORD_LENGTH } = require('~/strategies/validators');
-const { deleteUserAccount, stopAccountWork } = require('~/server/controllers/UserController');
+const {
+  deleteUserAccount,
+  stopAccountWork,
+  resumeAccountSchedules,
+} = require('~/server/controllers/UserController');
 const { getAppConfig } = require('~/server/services/Config');
 const users = require('~/server/services/MindStone/users');
 const db = require('~/models');
@@ -414,12 +418,21 @@ router.post('/:id/disable', requireManage, async (req, res) => {
   }
 });
 
-/** #164: in the account's own turn, stops a disabled account's work again. */
-function stopInTurn(target) {
+/**
+ * #164: in the account's own turn, stops a disabled account's work again. The Admin's use of it is
+ * recorded first, the way other account changes are: no record, no stop.
+ */
+function stopInTurn(target, actor) {
   return users.withAccountLock(target._id, async () => {
     const current = await db.getUserById(target._id.toString(), '_id disabledAt');
     if (!current) return 'missing';
     if (!current.disabledAt) return 'enabled';
+    await users.auditAccountChange({
+      action: 'user.work_stopped',
+      actor,
+      target,
+      failClosed: true,
+    });
     return (await cutOff(target)) ? 'stopped' : 'unconfirmed';
   });
 }
@@ -429,7 +442,7 @@ router.post('/:id/stop-work', requireManage, async (req, res) => {
   try {
     const target = await loadTarget(req, res);
     if (!target) return;
-    const outcome = await stopInTurn(target);
+    const outcome = await stopInTurn(target, users.actorFromRequest(req));
     if (outcome === 'missing') {
       return res.status(404).json({ error: 'No such user.' });
     }
@@ -460,6 +473,9 @@ router.post('/:id/enable', requireManage, async (req, res) => {
     const updated = await users.withAccountLock(found._id, async () => {
       const target = await db.getUserById(found._id.toString(), LIST_FIELDS + ' tenantId');
       if (!target || !target.disabledAt) return target;
+      // The schedules the Disable paused come back first. If they can't, nothing is recorded,
+      // the account stays disabled, and Enable can be tried again.
+      await resumeAccountSchedules(target._id.toString());
       await users.auditAccountChange({
         action: 'user.enabled',
         actor: users.actorFromRequest(req),

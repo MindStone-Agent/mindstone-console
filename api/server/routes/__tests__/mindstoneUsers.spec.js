@@ -27,9 +27,11 @@ jest.mock('~/server/middleware', () => ({
 
 const mockDeleteUserAccount = jest.fn();
 const mockStopAccountWork = jest.fn();
+const mockResumeAccountSchedules = jest.fn();
 jest.mock('~/server/controllers/UserController', () => ({
   deleteUserAccount: (...args) => mockDeleteUserAccount(...args),
   stopAccountWork: (...args) => mockStopAccountWork(...args),
+  resumeAccountSchedules: (...args) => mockResumeAccountSchedules(...args),
 }));
 
 jest.mock('~/server/services/Config', () => ({
@@ -103,6 +105,7 @@ beforeEach(async () => {
     await mongoose.models[name].deleteMany({});
   }
   mockDeleteUserAccount.mockReset();
+  mockResumeAccountSchedules.mockReset();
   mockDeleteUserAccount.mockImplementation(async ({ user }) => {
     await mongoose.models.User.deleteOne({ _id: user._id });
   });
@@ -467,7 +470,7 @@ describe('Users routes (console #160)', () => {
     expect((await auditDocs()).map((e) => e.action)).toEqual(['user.disabled']);
   });
 
-  it('Stop running work retries a stop that was not confirmed, with nothing more recorded', async () => {
+  it('Stop running work retries a stop that was not confirmed, and the audit log records who used it', async () => {
     mockStopAccountWork.mockRejectedValueOnce(new Error('timed out'));
     await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId)).expect(500);
     const again = await request(app)
@@ -476,7 +479,58 @@ describe('Users routes (console #160)', () => {
       .expect(200);
     expect(again.body.user.status).toBe('disabled');
     expect(mockStopAccountWork).toHaveBeenCalledTimes(2);
+    expect(
+      (await auditDocs()).map((e) => [e.action, e.actor?.name, e.target?.name, e.target?.id]),
+    ).toEqual([
+      ['user.disabled', 'admin@example.com', 'user@example.com', userId],
+      ['user.work_stopped', 'admin@example.com', 'user@example.com', userId],
+    ]);
+  });
+
+  it('Stop running work that the audit log cannot record stops nothing', async () => {
+    await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId)).expect(200);
+    await db.createSession(userId);
+    const spy = jest.spyOn(db, 'recordAuditEntry').mockRejectedValueOnce(new Error('audit down'));
+    const res = await request(app)
+      .post(`/api/mindstone-users/${userId}/stop-work`)
+      .set(as(adminId));
+    spy.mockRestore();
+    expect([res.status, res.body.error]).toEqual([
+      500,
+      'Could not stop what the account has running.',
+    ]);
+    expect(mockStopAccountWork).toHaveBeenCalledTimes(1);
+    expect(await mongoose.models.Session.countDocuments({ user: userId })).toBe(1);
     expect((await auditDocs()).map((e) => e.action)).toEqual(['user.disabled']);
+  });
+
+  it('Enable turns the schedules the Disable paused back on before the account is enabled', async () => {
+    await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId)).expect(200);
+    let disabledAtResume;
+    mockResumeAccountSchedules.mockImplementationOnce(async () => {
+      disabledAtResume = (await db.getUserById(userId)).disabledAt instanceof Date;
+    });
+    await request(app).post(`/api/mindstone-users/${userId}/enable`).set(as(adminId)).expect(200);
+    expect(mockResumeAccountSchedules.mock.calls).toEqual([[userId]]);
+    expect(disabledAtResume).toBe(true);
+  });
+
+  it("an Enable whose schedules can't be turned back on leaves the account disabled, with nothing recorded", async () => {
+    await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId)).expect(200);
+    mockResumeAccountSchedules.mockRejectedValueOnce(new Error('restore failed'));
+    const res = await request(app).post(`/api/mindstone-users/${userId}/enable`).set(as(adminId));
+    expect([res.status, res.body.error]).toEqual([500, 'Could not enable the user.']);
+    expect((await db.getUserById(userId)).disabledAt).toBeInstanceOf(Date);
+    expect((await auditDocs()).map((e) => e.action)).toEqual(['user.disabled']);
+    // Tried again, it works.
+    await request(app).post(`/api/mindstone-users/${userId}/enable`).set(as(adminId)).expect(200);
+    expect(mockResumeAccountSchedules).toHaveBeenCalledTimes(2);
+    expect((await db.getUserById(userId)).disabledAt ?? null).toBeNull();
+  });
+
+  it('enabling an account that is not disabled turns nothing back on', async () => {
+    await request(app).post(`/api/mindstone-users/${userId}/enable`).set(as(adminId)).expect(200);
+    expect(mockResumeAccountSchedules).not.toHaveBeenCalled();
   });
 
   it('Stop running work refuses an account that is not disabled, and never disables it', async () => {

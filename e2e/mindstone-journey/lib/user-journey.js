@@ -103,4 +103,32 @@ function scaffoldExpectations({ email, broken = false }) {
   };
 }
 
-module.exports = { REFUSED_STATUSES, NOT_FOUND, stackModeDecision, probeReasons, scaffoldExpectations };
+/**
+ * J16 (console #164): whether the gateway's own record shows a reply was stopped, from the conversation's gateway
+ * transcript entries. When the Console goes away mid-reply, the gateway writes what was shown as an assistant entry
+ * marked metadata.stopped (MindStone-Agent, the chat route's keepStoppedReply). A reply that finished, or was cut
+ * short another way (an output cap), has no such entry. `reachedEnd` tests an entry's text for the reply's end.
+ * Returns why the record doesn't show a stop; empty when it does.
+ */
+function stoppedReplyReasons(entries, reachedEnd) {
+  const list = Array.isArray(entries) ? entries : [];
+  if (!list.length) return ['the gateway transcript has no entries for this conversation (UAT_TRANSCRIPT_DIR)'];
+  const assistants = list.filter((e) => e?.role === 'assistant');
+  const reasons = [];
+  if (!assistants.some((e) => e.metadata?.stopped === true)) {
+    reasons.push(`no assistant entry is marked stopped (${assistants.length} assistant entries)`);
+  }
+  if (assistants.some((e) => reachedEnd(String(e.text ?? '')))) {
+    reasons.push("an assistant entry reached the reply's end");
+  }
+  return reasons;
+}
+
+module.exports = {
+  REFUSED_STATUSES,
+  NOT_FOUND,
+  stackModeDecision,
+  probeReasons,
+  scaffoldExpectations,
+  stoppedReplyReasons,
+};

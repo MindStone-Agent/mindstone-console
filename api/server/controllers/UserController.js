@@ -444,19 +444,32 @@ const stopUserGenerations = async (userId, tenantId) => {
 };
 
 /**
+ * The suspension token a disabled account's schedules are paused under. One per account, so a
+ * retried stop takes no new snapshot and Enable restores exactly the rows the Disable paused.
+ */
+const disabledScheduleToken = (userId) => `account-disabled:${userId}`;
+
+/**
  * MindStone Console #164: stops everything an account has running, with the steps account deletion
- * uses: its trigger deliveries, its detached subagent tasks (delegations), then its generations,
- * then delegations once more, for a child a stopping generation admitted meanwhile. Disabling calls
- * it after the account is marked disabled; admission rechecks refuse a disabled account, so nothing
- * new starts. Each step runs even when an earlier one fails (unlike deletion, which gives up as a
- * whole); the error names what wasn't confirmed.
+ * uses: its trigger deliveries, its detached subagent tasks (delegations), its schedules (paused,
+ * and each scheduled run stamped before it is stopped, which keeps its record open until what it
+ * wrote is saved), then its generations, then delegations once more, for a child a stopping generation
+ * admitted meanwhile. Disabling calls it after the account is marked disabled; admission rechecks
+ * refuse a disabled account, so nothing new starts. Each step runs even when an earlier one fails
+ * (unlike deletion, which gives up as a whole); the error names what wasn't confirmed.
  */
 const stopAccountWork = async ({ userId, tenantId: accountTenantId }) => {
   const tenantId = accountTenantId || undefined;
   const failures = [];
+  const pauseSchedules = async () => {
+    if (!(await quiesceUserSchedules(userId, disabledScheduleToken(userId)))) {
+      throw new Error('Scheduled runs could not be confirmed stopped');
+    }
+  };
   for (const [step, run] of [
     ['trigger deliveries', () => drainAgentTriggerDeliveriesForUser(userId)],
     ['delegations', () => subagentThreadTaskStore.cancelAndDrainForOwner(userId, tenantId)],
+    ['scheduled runs', pauseSchedules],
     ['generations', () => stopUserGenerations(userId, tenantId)],
     ['delegations', () => subagentThreadTaskStore.cancelAndDrainForOwner(userId, tenantId)],
   ]) {
@@ -471,6 +484,14 @@ const stopAccountWork = async ({ userId, tenantId: accountTenantId }) => {
     throw new Error(`Could not confirm these stopped: ${failures.join(', ')}`);
   }
 };
+
+/**
+ * MindStone Console #164: turns a disabled account's schedules back on as they were before the
+ * Disable paused them. Enabling calls it before the account is marked enabled; it throws when the
+ * schedules can't all be restored, so the account stays disabled and Enable can be tried again.
+ */
+const resumeAccountSchedules = (userId) =>
+  restoreUserSchedulesFromDeletion(userId, disabledScheduleToken(userId));
 
 /**
  * Deletes an account and everything it owns: conversations, messages, sessions, files, agents,
@@ -733,6 +754,7 @@ module.exports = {
   deleteUserController,
   deleteUserAccount,
   stopAccountWork,
+  resumeAccountSchedules,
   verifyEmailController,
   updateUserPluginsController,
   resendVerificationController,

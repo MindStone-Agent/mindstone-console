@@ -78,6 +78,8 @@ export const AUDIT_ACTIONS = [
   'user.disabled',
   'user.enabled',
   'user.deleted',
+  /** #164: an Admin used Stop running work on a disabled account. */
+  'user.work_stopped',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
 
@@ -93,6 +95,7 @@ export const AUDIT_ACTION_CATEGORY: Record<AuditAction, AuditCategory> = {
   'user.disabled': 'user',
   'user.enabled': 'user',
   'user.deleted': 'user',
+  'user.work_stopped': 'user',
 };
 
 /** Result of the audited operation. Kept first-class instead of being encoded

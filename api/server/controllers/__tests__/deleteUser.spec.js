@@ -167,8 +167,10 @@ jest.mock('~/server/services/Endpoints/agents/subagentThreadStore', () => ({
   cancelAndDrainForOwner: (...args) => mockCancelAndDrainSubagentThreads(...args),
 }));
 
+const mockRestoreUserSchedules = jest.fn();
 jest.mock('~/server/services/Schedules', () => ({
   quiesceUserSchedules: (...args) => mockQuiesceUserSchedules(...args),
+  restoreUserSchedulesFromDeletion: (...args) => mockRestoreUserSchedules(...args),
 }));
 
 jest.mock('~/server/services/Config', () => ({
@@ -181,7 +183,11 @@ jest.mock('~/cache', () => ({
   getLogStores: jest.fn(),
 }));
 
-const { deleteUserController, stopAccountWork } = require('~/server/controllers/UserController');
+const {
+  deleteUserController,
+  stopAccountWork,
+  resumeAccountSchedules,
+} = require('~/server/controllers/UserController');
 const { deleteOwnedAgentCheckpoints } = require('@librechat/api');
 
 function createRes() {
@@ -472,6 +478,46 @@ describe('deleteUserController - 2FA enforcement', () => {
 describe('stopAccountWork (MindStone Console #164: disabling stops running work)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockQuiesceUserSchedules.mockResolvedValue(true);
+  });
+
+  it("pauses the account's schedules, stopping each scheduled run with its stamp, before stopping generations", async () => {
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine']);
+    mockGetAgentJob.mockResolvedValue({
+      metadata: { userId: 'user1', tenantId: 'tenant-1' },
+      createdAt: 123,
+    });
+    mockAbortJob.mockResolvedValueOnce({ success: true });
+
+    await stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' });
+
+    expect(mockQuiesceUserSchedules.mock.calls).toEqual([['user1', 'account-disabled:user1']]);
+    expect(mockQuiesceUserSchedules.mock.invocationCallOrder[0]).toBeLessThan(
+      mockAbortJob.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('still stops generations when scheduled runs cannot be confirmed stopped, then says so', async () => {
+    mockQuiesceUserSchedules.mockResolvedValueOnce(false);
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine']);
+    mockGetAgentJob.mockResolvedValue({
+      metadata: { userId: 'user1', tenantId: 'tenant-1' },
+      createdAt: 123,
+    });
+    mockAbortJob.mockResolvedValueOnce({ success: true });
+
+    await expect(stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' })).rejects.toThrow(
+      'Could not confirm these stopped: scheduled runs',
+    );
+    expect(mockAbortJob).toHaveBeenCalledTimes(1);
+  });
+
+  it('resumeAccountSchedules restores exactly the rows the Disable paused, and passes on a failure', async () => {
+    mockRestoreUserSchedules.mockResolvedValueOnce(undefined);
+    await resumeAccountSchedules('user1');
+    expect(mockRestoreUserSchedules.mock.calls).toEqual([['user1', 'account-disabled:user1']]);
+    mockRestoreUserSchedules.mockRejectedValueOnce(new Error('restore failed'));
+    await expect(resumeAccountSchedules('user1')).rejects.toThrow('restore failed');
   });
 
   it("stops trigger deliveries, delegations, then only this account's generations, and waits for them", async () => {

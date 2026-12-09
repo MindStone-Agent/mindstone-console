@@ -29,7 +29,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const { REFUSED_STATUSES, NOT_FOUND, stackModeDecision, probeReasons, scaffoldExpectations } = require('./user-journey.js');
+const { REFUSED_STATUSES, NOT_FOUND, stackModeDecision, probeReasons, scaffoldExpectations, stoppedReplyReasons } = require('./user-journey.js');
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 let failures = 0;
@@ -45,6 +45,22 @@ function check(ok, what) {
 
 const probe = (status, json = {}, route = '/api/x') => ({ method: 'GET', path: route, status, json });
 const passes = (result, expectation) => probeReasons(result, expectation).length === 0;
+
+// --- stoppedReplyReasons (J16, console #164): the gateway's record of a stopped reply ---
+const end = (text) => /^\s*(?:1000|DONE)\s*$/m.test(text);
+const user = { sessionKey: 'k:c1', role: 'user', text: 'Count from 1 to 1000, one number per line, then write DONE.' };
+const stoppedEntry = { sessionKey: 'k:c1', role: 'assistant', text: '1\n2\n3\n4', metadata: { stopped: true } };
+const finished = { sessionKey: 'k:c1', role: 'assistant', text: '1\n2\n...\n999\n1000\nDONE', metadata: {} };
+const capped = { sessionKey: 'k:c1', role: 'assistant', text: '1\n2\n3\n4\n5', metadata: {} };
+check(stoppedReplyReasons([user, stoppedEntry], end).length === 0, 'stopped reply: an assistant entry marked stopped, short of the end, passes');
+check(stoppedReplyReasons([user, { ...stoppedEntry, text: "Sure, here's 1 to 1000, then DONE:\n1\n2" }], end).length === 0, 'stopped reply: a preamble that names 1000 and DONE is not the end');
+check(/no assistant entry is marked stopped/.test(stoppedReplyReasons([user, finished], end)[0] ?? '') && stoppedReplyReasons([user, finished], end).length === 2, 'stopped reply: a reply that finished fails, unmarked and at its end');
+check(/no assistant entry is marked stopped/.test(stoppedReplyReasons([user, capped], end).join()), 'stopped reply: a reply cut short without a stop (an output cap) fails');
+check(/no entries/.test(stoppedReplyReasons([], end)[0] ?? '') && /no entries/.test(stoppedReplyReasons(undefined, end)[0] ?? ''), 'stopped reply: no transcript fails, naming UAT_TRANSCRIPT_DIR');
+check(/no assistant entry is marked stopped/.test(stoppedReplyReasons([user], end)[0] ?? ''), 'stopped reply: a turn with no reply fails');
+check(/no assistant entry is marked stopped/.test(stoppedReplyReasons([user, { ...stoppedEntry, metadata: { stopped: 'true' } }], end).join()), 'stopped reply: stopped must be exactly true');
+check(/reached the reply's end/.test(stoppedReplyReasons([user, { ...stoppedEntry, text: '1\n2\n1000\nDONE' }], end).join()), "stopped reply: a stopped entry that holds the end fails (the stop came too late to prove anything)");
+check(/reached the reply's end/.test(stoppedReplyReasons([user, stoppedEntry, finished], end).join()), 'stopped reply: a stopped entry beside a finished one fails');
 
 // --- probeReasons ---
 check(passes(probe(200), { status: 200 }), 'probe: the expected status passes');

@@ -57,6 +57,7 @@ const ACTION_LABELS: Record<string, TranslationKeys> = {
   'user.disabled': 'com_mindstone_users_audit_disabled',
   'user.enabled': 'com_mindstone_users_audit_enabled',
   'user.deleted': 'com_mindstone_users_audit_deleted',
+  'user.work_stopped': 'com_mindstone_users_audit_work_stopped',
 };
 
 /** A delete is recorded as started, then as finished or not; each entry reads as what it says. */
