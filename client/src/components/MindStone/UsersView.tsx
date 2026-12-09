@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useId, useState } from 'react';
 import { request } from 'librechat-data-provider';
+import type { ReactNode } from 'react';
 import type { TranslationKeys } from '~/hooks';
 import { useAuthContext, useLocalize } from '~/hooks';
 
@@ -79,6 +80,16 @@ function errorText(error: unknown): string | undefined {
 const isSso = (u: UserItem) => (u.provider ?? 'local') !== 'local';
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : null);
+
+/**
+ * An email that may wrap only after its "@" or before a "." (#169): the text with a <wbr> at each
+ * of those points. The line still breaks elsewhere only when one piece is wider than the column.
+ */
+export function breakableEmail(email: string): ReactNode[] {
+  return email
+    .split(/(?<=@)|(?=\.)/)
+    .flatMap((part, i) => (i === 0 ? [part] : [<wbr key={i} />, part]));
+}
 
 const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
 const input =
@@ -481,8 +492,17 @@ export default function MindStoneUsersView() {
                           </span>
                         )}
                       </p>
-                      <p className="break-all text-sm text-text-secondary">
-                        {u.email} · {u.username}
+                      <p className="break-words text-sm text-text-secondary">
+                        {/* The email may wrap, but only at "@" or "."; a username is never broken (#169). */}
+                        <span>{breakableEmail(u.email)}</span>
+                        {' · '}
+                        <span
+                          className="inline-block max-w-full truncate align-bottom"
+                          title={u.username}
+                          data-testid="ms-user-username"
+                        >
+                          {u.username}
+                        </span>
                       </p>
                       <p className="text-xs text-text-secondary">
                         {roleLabel(u.role)}
@@ -505,18 +525,30 @@ export default function MindStoneUsersView() {
                           </>
                         )}
                       </p>
+                      {/* Each fact stays on one line, so a time is never left alone (#169). */}
                       <p className="text-xs text-text-secondary">
-                        {localize('com_mindstone_users_created_at', { 0: when(u.createdAt) ?? '' })}
+                        <span className="whitespace-nowrap">
+                          {localize('com_mindstone_users_created_at', {
+                            0: when(u.createdAt) ?? '',
+                          })}
+                        </span>
                         {' · '}
-                        {u.lastLoginAt
-                          ? localize('com_mindstone_users_last_sign_in', {
-                              0: when(u.lastLoginAt) ?? '',
-                            })
-                          : localize('com_mindstone_users_never_signed_in')}
+                        <span className="whitespace-nowrap">
+                          {u.lastLoginAt
+                            ? localize('com_mindstone_users_last_sign_in', {
+                                0: when(u.lastLoginAt) ?? '',
+                              })
+                            : localize('com_mindstone_users_never_signed_in')}
+                        </span>
                       </p>
                     </div>
                     {!active && (
-                      <div className="flex flex-wrap gap-2">
+                      // At phone width the actions are a two-column grid, so they wrap as a group and
+                      // Delete never sits alone on a line of its own (#169).
+                      <div
+                        className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap"
+                        data-testid="ms-user-actions"
+                      >
                         <button
                           type="button"
                           className={secondary}
