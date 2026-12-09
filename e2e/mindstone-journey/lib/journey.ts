@@ -1213,20 +1213,45 @@ export function recallForConversation(conversationId: string, token: string): Re
 }
 
 /**
+ * The Pi session file a Console conversation's latest reply points to, read as JSONL (lines that aren't JSON are
+ * skipped). `why` says what was missing when there is no reply, no session file, or it can't be read.
+ */
+function piSessionForConversation(conversationId: string): { sessionFile?: string; records: unknown[]; why?: string } {
+  const assistants = conversationEntries(conversationId).filter((e) => e.role === 'assistant') as Array<SessionEntry & TranscriptLine>;
+  if (!assistants.length) return { records: [], why: `the gateway transcript has no reply for conversation ${conversationId} (UAT_TRANSCRIPT_DIR)` };
+  const pi = assistants[assistants.length - 1]?.metadata?.providerDiagnostics?.piSession;
+  if (!pi?.sessionFile) return { records: [], why: "the conversation's latest reply names no Pi session file" };
+  let sessionFile: string;
+  try {
+    sessionFile = stackFiles.hostPath(pi.sessionFile);
+  } catch (error) {
+    return { records: [], why: `the Pi session file ${path.basename(pi.sessionFile)} couldn't be copied out: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  if (!fs.existsSync(sessionFile)) return { sessionFile, records: [], why: `the Pi session file ${path.basename(sessionFile)} isn't there` };
+  const records: unknown[] = [];
+  try {
+    for (const line of fs.readFileSync(sessionFile, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        records.push(JSON.parse(line));
+      } catch {
+        // not JSON
+      }
+    }
+  } catch (error) {
+    return { sessionFile, records: [], why: `the Pi session file couldn't be read: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  return { sessionFile, records };
+}
+
+/**
  * The tool names a Console conversation's turns called, from the Pi session
  * file its latest reply points to (`toolCall` blocks). Undefined when there
  * is no reply, no session file, or it can't be read.
  */
 export function toolCallsForConversation(conversationId: string): string[] | undefined {
-  const assistants = conversationEntries(conversationId).filter((e) => e.role === 'assistant') as Array<SessionEntry & TranscriptLine>;
-  const pi = assistants[assistants.length - 1]?.metadata?.providerDiagnostics?.piSession;
-  let sessionFile: string | undefined;
-  try {
-    sessionFile = pi?.sessionFile ? stackFiles.hostPath(pi.sessionFile) : undefined;
-  } catch {
-    return undefined;
-  }
-  if (!sessionFile || !fs.existsSync(sessionFile)) return undefined;
+  const session = piSessionForConversation(conversationId);
+  if (session.why) return undefined;
   const names: string[] = [];
   const visit = (value: unknown, depth: number) => {
     if (!value || typeof value !== 'object' || depth > 8) return;
@@ -1234,19 +1259,45 @@ export function toolCallsForConversation(conversationId: string): string[] | und
     if (record.type === 'toolCall' && typeof record.name === 'string') names.push(record.name);
     for (const child of Object.values(record)) visit(child, depth + 1);
   };
-  try {
-    for (const line of fs.readFileSync(sessionFile, 'utf8').split('\n')) {
-      if (!line.trim()) continue;
-      try {
-        visit(JSON.parse(line), 0);
-      } catch {
-        // not JSON
-      }
-    }
-  } catch {
-    return undefined;
-  }
+  for (const record of session.records) visit(record, 0);
   return names;
+}
+
+// J15's turn classification (lib/shell-evidence.js), shared with lib/shell-evidence.selftest.mjs.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { shellTurnVerdict } = require('./shell-evidence.js') as {
+  shellTurnVerdict: (arg: { records: unknown[]; marker: string; want: string; reply: string }) => ShellTurnVerdict;
+};
+export type ShellTurnVerdict = {
+  kind: 'ok' | 'a' | 'b' | 'c' | 'unclassified';
+  why: string;
+  calls: { id?: string; arguments: unknown; result: { isError: boolean; output: string } | null }[];
+  otherTools: string[];
+};
+
+/**
+ * J15: what the gateway recorded for the turn that asked the agent to run a command (lib/shell-evidence.js), from
+ * the conversation's Pi session file. The session file can land a moment after the reply, so it waits up to
+ * `waitMs` for the turn to appear; after that it is "unclassified", with what was missing.
+ */
+export async function shellTurnEvidence(
+  conversationId: string,
+  marker: string,
+  want: string,
+  reply: string,
+  waitMs = 20_000,
+): Promise<ShellTurnVerdict & { conversationId: string; sessionFile?: string }> {
+  const started = Date.now();
+  for (;;) {
+    const session = piSessionForConversation(conversationId);
+    const verdict = session.why
+      ? { kind: 'unclassified' as const, why: session.why, calls: [], otherTools: [] }
+      : shellTurnVerdict({ records: session.records, marker, want, reply });
+    if (verdict.kind !== 'unclassified' || Date.now() - started >= waitMs) {
+      return { ...verdict, conversationId, sessionFile: session.sessionFile ? path.basename(session.sessionFile) : undefined };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+  }
 }
 
 /**
@@ -1669,6 +1720,33 @@ export async function newUserAccount(browser: Browser, testInfo: TestInfo, label
 export async function consoleProbe(page: Page, method: string, route: string, body?: unknown): Promise<ProbeResult> {
   const { status, json } = await consoleApi(page, method, route, body);
   return { method, path: route, status, json };
+}
+
+/**
+ * DELETE a gateway admin route from node as a given caller, the way gatewayPostJson posts: J11 removes the stub
+ * endpoint's stored key (DELETE /admin/secrets/<name>, MindStone-Agent #88), a route the Console's proxy doesn't
+ * open. Times out like probeGatewayAdmin.
+ */
+export async function gatewayDelete<T = unknown>(
+  route: string,
+  caller: { userId: string; role: 'admin' | 'user' },
+): Promise<{ status: number; json: T }> {
+  const base = process.env.UAT_GATEWAY_URL;
+  if (!base) throw new Error('UAT_GATEWAY_URL is not set (run through run-journey.sh)');
+  const headers = Object.fromEntries([
+    headerFromFile('UAT_GATEWAY_AUTH_HEADER_FILE'),
+    headerFromFile('UAT_GATEWAY_ADMIN_HEADER_FILE'),
+    ['x-mindstone-user-id', caller.userId],
+    ['x-mindstone-user-role', caller.role],
+  ]);
+  const response = await stall.nodeFetch(`${base}${route}`, { method: 'DELETE', headers, timeoutMs: API_TIMEOUT_MS }).catch(stallRecorded);
+  let json: unknown;
+  try {
+    json = JSON.parse(response.text);
+  } catch {
+    json = response.text;
+  }
+  return { status: response.status, json: json as T };
 }
 
 /**

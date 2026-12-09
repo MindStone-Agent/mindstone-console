@@ -92,6 +92,8 @@ import {
   uiResponse,
   answeredInConversation,
   stoppedReplyEvidence,
+  shellTurnEvidence,
+  gatewayDelete,
   j12Decision,
   parityReasons,
   pickAlternateModel,
@@ -190,12 +192,14 @@ test.beforeAll(async ({ browser }) => {
   page = await context.newPage();
 });
 
-// GUARD: Playwright charges an error in this hook to the worker's LAST test, which is J11 (checked: the
-// json report puts it in J11's result, located at this hook's line). Where J11 isn't counted (no
-// UAT_EXPECT_ENTERPRISE, and always for the DEMO SUBSET), J11's excuse must not cover it: lib/gate-rows.mjs
-// excuses a failure only when every error is located inside the test's own lines, so an error from here (or
-// from afterEach, which is charged to each test, J10 included) still fails the verdicts. Keep hooks above the
-// tests, and J11 last. Never swallow an error here.
+// GUARD: Playwright charges an error in this hook to the worker's LAST test. Tests run in file order (one worker):
+// J1 to J9, J13, J12, J10, J14, J0, J15, J11, then J16, so the last test is J16 (it was J11 until the Users journey
+// was added after it). J16 stays last so the accounts it makes, disables and deletes come after every Admin
+// journey; it starts from whatever J11 leaves, which is why J11 puts back what it changes and J16 checks its route
+// first (U0). An excuse must never cover this hook's error, whichever test is last and whether or not it is counted:
+// lib/gate-rows.mjs excuses a failure only when every error is located inside the test's own lines, so an error from
+// here (or from afterEach, which is charged to each test) still fails the verdicts. Keep hooks above the tests. Never
+// swallow an error here.
 test.afterAll(async () => {
   await context?.close();
 });
@@ -3183,9 +3187,9 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
  * J0, the user journeys' scaffolding (MindStone-Agent #388): no product feature of its own. It proves the pieces J16
  * onward build on, on the stack install: a second USER account made and signed in (newUserAccount, as J14 U5), one
  * "(API probe)" as that account that must succeed and one that must be refused (consoleProbe and expectProbe, as J14
- * U6), with the refusal's positive control first: the same route as the Admin answers 200. Off the stack install it is PENDING (stackModeDecision, the same gate J16 onward use). With
+ * U6), with the refusal's positive control first: the same route as the Admin answers 200. Off the stack install it is PENDING (stackModeDecision, the same gate J17 onward use). With
  * UAT_SELFTEST_BREAK_SCAFFOLD=1 the refused probe is expected to answer 200, so J0 must FAIL (run-journey.sh never
- * passes such a run). Runs after J14 and before J11, which stays the worker's last test.
+ * passes such a run). Runs after J14, before J15, J11 and J16 (the worker's last test).
  */
 test('J0 user-journey scaffolding: a second account signs in; one API probe as that account succeeds, one is refused', async ({ browser }, testInfo) => {
   const decision = stackModeDecision({ journey: 'J0', installMode: process.env.UAT_INSTALL });
@@ -3297,7 +3301,15 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
       evidence.reply = reply.text.slice(0, 2000);
       await attachText(testInfo, 'shell-reply.txt', reply.text);
       await shot(page, testInfo, 'shell-reply');
-      expect(reply.text, `the reply has the command's output (${want}), which only running it gives`).toContain(want);
+      // What the gateway recorded for this turn, read before the verdict so a miss names its cause in the row:
+      // (a) no bash call (the model answered on its own), (b) the tool ran but the reply differs from its output, or
+      // (c) the tool was refused or errored. The call and its result go to logs/j15-tool-call.json. It never
+      // softens the verdict: anything but the command's value in the reply FAILs.
+      const turn = await shellTurnEvidence(reply.conversationId, nonce, want, reply.text);
+      evidence.turn = { kind: turn.kind, why: turn.why };
+      await attachText(testInfo, 'tool-call.json', JSON.stringify({ nonce, want, reply: reply.text.slice(0, 2000), ...turn }, null, 2));
+      note(testInfo, `J15 turn: ${turn.why}`);
+      expect(reply.text, `the reply has the command's output (${want}), which only running it gives; the turn: ${turn.why}`).toContain(want);
       note(testInfo, `the agent ran the command: the reply has ${want}`);
     });
   } finally {
@@ -3322,80 +3334,11 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
   testInfo.annotations.push({ type: 'label', description: expectEnterprise ? 'gated: UAT_EXPECT_ENTERPRISE=1' : 'not gated' });
   await ensureSignedIn(page);
 
-  // Guided setup again, from the settings page's own link, through Access (turned on with the phrase if it's off).
-  await test.step('guided setup, from the settings page', async () => {
-    await navigate(page, '/mindstone');
-    await expect(page.getByRole('heading', { name: 'MindStone settings' })).toBeVisible();
-    await page.locator('section[aria-labelledby="ms-onboarding"] a[href="/mindstone/onboarding"]').first().click();
-    await expect(page).toHaveURL(/\/mindstone\/onboarding$/);
-    const access = await page.waitForFunction(
-      () => {
-        const card = document.querySelector('section[aria-labelledby="ms-onb-access"]');
-        if (!card) return undefined;
-        const hasInput = Boolean(card.querySelector('input[aria-label="Confirmation"]'));
-        const hasNext = Array.from(card.querySelectorAll('button')).some((b) => b.textContent?.trim() === 'Next');
-        return hasInput || hasNext ? { hasInput, hasNext } : undefined;
-      },
-      undefined,
-      { timeout: 30_000 },
-    );
-    const state = (await access.jsonValue()) as { hasInput: boolean; hasNext: boolean };
-    if (state.hasNext) {
-      note(testInfo, 'advanced settings already on: Next');
-      await page.locator('section[aria-labelledby="ms-onb-access"]').getByRole('button', { name: 'Next' }).click();
-    } else {
-      note(testInfo, 'advanced settings off: typed the phrase and turned them on');
-      await page.getByRole('textbox', { name: 'Confirmation' }).fill(TYPED_PHRASE);
-      await page.getByRole('button', { name: 'Turn on' }).click();
-    }
-    await expect(page.getByRole('heading', { name: 'Connect a model provider' })).toBeVisible();
-  });
-
-  // Is the feature here? Positive first: the provider step rendered its choices; only then does "no Azure choice" mean something.
-  const provider = page.locator('section[aria-labelledby="ms-onb-provider"]');
-  await expect(provider.getByRole('radio').first(), 'the provider step lists its choices').toBeVisible({ timeout: 30_000 });
-  const choices = (await provider.locator('label:has(input[type="radio"])').allTextContents()).map((s) => s.trim());
-  const azure = provider.getByRole('radio', { name: AZURE_CHOICE });
-  const kindOffered = (await azure.count()) > 0;
-  if (kindOffered) await azure.first().check();
-  const formPresent = await appears(page.getByTestId(AZURE_FORM), kindOffered ? 10_000 : 1_000);
-  await shot(page, testInfo, 'provider');
-  const listed = await consoleApi<{ enterprise?: { kind: string }[] }>(page, 'GET', '/api/mindstone/admin/models');
-  const gatewayKinds = (listed.json?.enterprise ?? []).map((k) => k.kind);
-  note(testInfo, `provider step: ${choices.join(', ')}; the gateway lists enterprise kinds: ${gatewayKinds.join(', ') || 'none'}`);
-  const decision = j11Decision({ kindOffered, formPresent, expectEnterprise, gatewayOffers: gatewayKinds.includes('azure-openai') });
-  if (decision.verdict === 'pending') {
-    test.fixme(
-      true,
-      `PENDING ${ISSUES.enterprise}: ${decision.why}. Not gated (set UAT_EXPECT_ENTERPRISE=1 to require it). ` +
-        'Done when: the provider step (and settings) offer Azure OpenAI in Microsoft Foundry with a form (Endpoint, Deployment names, API key, Save endpoint); ' +
-        "saving it against the harness's stub Azure endpoint shows the setup's Test, whose result (ms-ent-test-result) is a success with the stub's token, " +
-        'and the stub logged an authenticated POST <endpoint>/responses?api-version=v1 (the key in api-key); choosing its deployment as the model makes ' +
-        "a chat's reply come from the stub (its token on screen, the chat's own message in the stub's log); and no gateway credential ever reaches the endpoint.",
-    );
-    return;
-  }
-  if (decision.verdict === 'fail') throw new Error(decision.why);
-
-  // The real test. It needs finished setup (J2) and the stub run-journey.sh started.
-  requireSetupDone();
-  const stub = enterpriseStub();
-  if (!stub) throw new Error('no stub Azure endpoint: run J11 through run-journey.sh (UAT_ENT_STUB_URL, UAT_ENT_TOKEN, UAT_ENT_KEY_FILE, UAT_ENT_STUB_LOG)');
-  expect(await stubHealth(stub.url), 'the stub Azure endpoint answers its health route').toBe(200);
-  const model = `enterprise-azure/${stub.deployment}`;
-  const proofs: Record<string, unknown> = {};
-  /** The last check on every path that doesn't FAIL: nothing in the stub's whole log leaked, including after the last proof. */
-  const expectNoLeaks = async (when: string) => {
-    const leaks = stubLeakReasons(stub.log);
-    proofs.finalLeakCheck = { when, leaks };
-    await attachText(testInfo, 'stub-proof.json', JSON.stringify(proofs, null, 2));
-    expect(leaks, `${when}: no request in the stub's whole log carried a gateway credential, or the key outside api-key`).toEqual([]);
-  };
-
-  // What J11 changes, as it was before: the default route (the Model step below saves the stub's deployment) and the
-  // registered providers (Save endpoint adds enterprise-azure). The finally puts both back, the way J12 does, so J16
-  // and later journeys run on the run's own model, not the stub (console #166).
-  // Both reads throw unless they answered 200: a failed read must not pass for "no route" or "no endpoint".
+  // What J11 changes, as it was before: the default route (the Model step saves the stub's deployment), the registered
+  // providers (Save endpoint adds enterprise-azure), the stored secrets (Save endpoint stores the key as
+  // enterprise-azure.<field>) and advanced settings (turned on with the phrase if they're off). The finally puts each
+  // back, the way J12 does, so J16 and later journeys run on the install as J11 found it (console #166).
+  // Every read throws unless it answered 200: a failed read must not pass for "no route", "no endpoint" or "off".
   const readJ11Config = async () => {
     const r = await consoleApi<{ config?: { routing?: { defaultModel?: string } }; etag?: string }>(page, 'GET', '/api/mindstone/admin/config');
     if (r.status !== 200) throw new Error(`GET /api/mindstone/admin/config answered HTTP ${r.status}`);
@@ -3406,12 +3349,100 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
     if (r.status !== 200) throw new Error(`GET /api/mindstone/admin/models answered HTTP ${r.status}`);
     return (r.json?.registered ?? []).map((p) => p.providerId);
   };
+  // The Console's proxy lists no secrets and removes none, so these two go to the gateway directly.
+  const asHarness = { userId: 'uat-harness', role: 'admin' as const };
+  const stubSecrets = async () => {
+    const r = await gatewayJson<{ secrets?: { name?: string }[] }>('/admin/secrets', asHarness);
+    if (r.status !== 200) throw new Error(`GET /admin/secrets (gateway) answered HTTP ${r.status}`);
+    return (r.json?.secrets ?? []).map((x) => String(x.name ?? '')).filter((name) => name.startsWith('enterprise-azure.'));
+  };
+  const advancedOn = async () => {
+    const r = await consoleApi<{ permissions?: { advancedSettings?: boolean } }>(page, 'GET', '/api/mindstone/admin/permissions');
+    if (r.status !== 200) throw new Error(`GET /api/mindstone/admin/permissions answered HTTP ${r.status}`);
+    return r.json?.permissions?.advancedSettings === true;
+  };
   const originalModel = (await readJ11Config()).config?.routing?.defaultModel;
   const hadEndpoint = (await registeredIds()).includes('enterprise-azure');
-  note(testInfo, `before J11's changes: routing.defaultModel ${originalModel}; enterprise-azure ${hadEndpoint ? 'already registered' : 'not registered'}`);
+  const secretsBefore = await stubSecrets();
+  const advancedBefore = await advancedOn();
+  note(
+    testInfo,
+    `before J11's changes: routing.defaultModel ${originalModel}; enterprise-azure ${hadEndpoint ? 'already registered' : 'not registered'}; ` +
+      `stored enterprise-azure secrets: ${secretsBefore.join(', ') || 'none'}; advanced settings ${advancedBefore ? 'on' : 'off'}`,
+  );
   /** The error that ended J11 early, if one did (a failed put-back is reported next to it). */
   let failure: unknown;
   try {
+    // Guided setup again, from the settings page's own link, through Access (turned on with the phrase if it's off).
+    await test.step('guided setup, from the settings page', async () => {
+      await navigate(page, '/mindstone');
+      await expect(page.getByRole('heading', { name: 'MindStone settings' })).toBeVisible();
+      await page.locator('section[aria-labelledby="ms-onboarding"] a[href="/mindstone/onboarding"]').first().click();
+      await expect(page).toHaveURL(/\/mindstone\/onboarding$/);
+      const access = await page.waitForFunction(
+        () => {
+          const card = document.querySelector('section[aria-labelledby="ms-onb-access"]');
+          if (!card) return undefined;
+          const hasInput = Boolean(card.querySelector('input[aria-label="Confirmation"]'));
+          const hasNext = Array.from(card.querySelectorAll('button')).some((b) => b.textContent?.trim() === 'Next');
+          return hasInput || hasNext ? { hasInput, hasNext } : undefined;
+        },
+        undefined,
+        { timeout: 30_000 },
+      );
+      const state = (await access.jsonValue()) as { hasInput: boolean; hasNext: boolean };
+      if (state.hasNext) {
+        note(testInfo, 'advanced settings already on: Next');
+        await page.locator('section[aria-labelledby="ms-onb-access"]').getByRole('button', { name: 'Next' }).click();
+      } else {
+        note(testInfo, 'advanced settings off: typed the phrase and turned them on');
+        await page.getByRole('textbox', { name: 'Confirmation' }).fill(TYPED_PHRASE);
+        await page.getByRole('button', { name: 'Turn on' }).click();
+      }
+      await expect(page.getByRole('heading', { name: 'Connect a model provider' })).toBeVisible();
+    });
+
+    // Is the feature here? Positive first: the provider step rendered its choices; only then does "no Azure choice" mean something.
+    const provider = page.locator('section[aria-labelledby="ms-onb-provider"]');
+    await expect(provider.getByRole('radio').first(), 'the provider step lists its choices').toBeVisible({ timeout: 30_000 });
+    const choices = (await provider.locator('label:has(input[type="radio"])').allTextContents()).map((s) => s.trim());
+    const azure = provider.getByRole('radio', { name: AZURE_CHOICE });
+    const kindOffered = (await azure.count()) > 0;
+    if (kindOffered) await azure.first().check();
+    const formPresent = await appears(page.getByTestId(AZURE_FORM), kindOffered ? 10_000 : 1_000);
+    await shot(page, testInfo, 'provider');
+    const listed = await consoleApi<{ enterprise?: { kind: string }[] }>(page, 'GET', '/api/mindstone/admin/models');
+    const gatewayKinds = (listed.json?.enterprise ?? []).map((k) => k.kind);
+    note(testInfo, `provider step: ${choices.join(', ')}; the gateway lists enterprise kinds: ${gatewayKinds.join(', ') || 'none'}`);
+    const decision = j11Decision({ kindOffered, formPresent, expectEnterprise, gatewayOffers: gatewayKinds.includes('azure-openai') });
+    if (decision.verdict === 'pending') {
+      test.fixme(
+        true,
+        `PENDING ${ISSUES.enterprise}: ${decision.why}. Not gated (set UAT_EXPECT_ENTERPRISE=1 to require it). ` +
+          'Done when: the provider step (and settings) offer Azure OpenAI in Microsoft Foundry with a form (Endpoint, Deployment names, API key, Save endpoint); ' +
+          "saving it against the harness's stub Azure endpoint shows the setup's Test, whose result (ms-ent-test-result) is a success with the stub's token, " +
+          'and the stub logged an authenticated POST <endpoint>/responses?api-version=v1 (the key in api-key); choosing its deployment as the model makes ' +
+          "a chat's reply come from the stub (its token on screen, the chat's own message in the stub's log); and no gateway credential ever reaches the endpoint.",
+      );
+      return;
+    }
+    if (decision.verdict === 'fail') throw new Error(decision.why);
+
+    // The real test. It needs finished setup (J2) and the stub run-journey.sh started.
+    requireSetupDone();
+    const stub = enterpriseStub();
+    if (!stub) throw new Error('no stub Azure endpoint: run J11 through run-journey.sh (UAT_ENT_STUB_URL, UAT_ENT_TOKEN, UAT_ENT_KEY_FILE, UAT_ENT_STUB_LOG)');
+    expect(await stubHealth(stub.url), 'the stub Azure endpoint answers its health route').toBe(200);
+    const model = `enterprise-azure/${stub.deployment}`;
+    const proofs: Record<string, unknown> = {};
+    /** The last check on every path that doesn't FAIL: nothing in the stub's whole log leaked, including after the last proof. */
+    const expectNoLeaks = async (when: string) => {
+      const leaks = stubLeakReasons(stub.log);
+      proofs.finalLeakCheck = { when, leaks };
+      await attachText(testInfo, 'stub-proof.json', JSON.stringify(proofs, null, 2));
+      expect(leaks, `${when}: no request in the stub's whole log carried a gateway credential, or the key outside api-key`).toEqual([]);
+    };
+
     await test.step('save the endpoint: Endpoint, Deployment names, API key (the fake per-run key)', async () => {
       const form = page.getByTestId(AZURE_FORM);
       await form.getByLabel(/^Endpoint/).fill(stub.endpoint);
@@ -3531,8 +3562,9 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
     failure = error;
     throw error;
   } finally {
-    // Whatever happened above (a FAIL, a PENDING, a pass): the route first, then the endpoint J11 added, which can
-    // only go once nothing routes to it. One registered before J11 stays: its earlier key can't be put back.
+    // After a FAIL, a PENDING or a pass: the route first, then the endpoint J11 added, which can only go once nothing
+    // routes to it (one registered before J11 stays: its earlier key can't be put back), then the secrets J11 stored,
+    // and last advanced settings, if J11 turned them on.
     const lines: string[] = [];
     const failures: string[] = [];
     try {
@@ -3557,6 +3589,22 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
         lines.push(`enterprise-azure removed: HTTP ${r.status}, ${gone ? 'gone' : 'still registered'}`);
         if (!gone) failures.push(`enterprise-azure is still registered (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
       }
+      // The key Save endpoint stored: only names J11 added (one stored before J11 keeps its name, with the stub's key in
+      // it, which can't be put back). Removing a secret needs advanced settings, so this comes before turning them off.
+      const added = (await stubSecrets()).filter((name) => !secretsBefore.includes(name));
+      for (const name of added) {
+        const r = await gatewayDelete<{ error?: string }>(`/admin/secrets/${encodeURIComponent(name)}`, asHarness);
+        lines.push(`secret ${name} removed: HTTP ${r.status}`);
+        if (r.status !== 200) failures.push(`the secret ${name} is still stored (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
+      }
+      const left = (await stubSecrets()).filter((name) => !secretsBefore.includes(name));
+      if (left.length && !failures.some((f) => f.startsWith('the secret'))) failures.push(`secrets still stored: ${left.join(', ')}`);
+      if (!advancedBefore && (await advancedOn())) {
+        const r = await consoleApi<{ error?: string }>(page, 'POST', '/api/mindstone/admin/permissions/advanced', { enabled: false });
+        const off = !(await advancedOn());
+        lines.push(`advanced settings turned back off: HTTP ${r.status}, ${off ? 'off' : 'still on'}`);
+        if (!off) failures.push(`advanced settings are still on (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
+      }
     } catch (error) {
       failures.push(`the put-back could not run: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -3575,6 +3623,9 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
   browser,
 }, testInfo) => {
   testInfo.setTimeout(10 * 60_000);
+  // In the gate on the stack install, as J0 is, and on any install with UAT_EXPECT_USERS=1 (lib/gate.sh gate_users_*).
+  const gated = process.env.UAT_INSTALL === 'stack' ? 'gated: stack install' : process.env.UAT_EXPECT_USERS === '1' ? 'gated: UAT_EXPECT_USERS=1' : 'not gated';
+  testInfo.annotations.push({ type: 'label', description: gated });
   await ensureSignedIn(page, { stayIfSignedIn: true });
   const stamp = Date.now().toString(36);
   const email = `uat-users-${stamp}@example.com`;
