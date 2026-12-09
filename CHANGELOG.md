@@ -2,9 +2,20 @@
 
 Everything that ships to `main` is recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Dates are UTC.
 
-The MindStone Console has its own version line, in the root `package.json`'s `version`. The LibreChat release it is based on is in `librechatVersion`, and both show in Settings > About. Every pull request to `main` adds its entry under **Unreleased**. A release moves those entries into a versioned section, tags `main` and publishes a GitHub release. Each release names the MindStone-Agent version it was tested with.
+The MindStone Console has its own version line, in the root `package.json`'s `version`. The LibreChat release it is based on is in `librechatVersion`, and both show in Settings > About. Every pull request to `main` adds its entry under **Unreleased**. A release moves those entries into a versioned section, tags `main` and publishes a GitHub release. Each release names the MindStone-Agent version it was tested with. A release's section, which is also its GitHub release note, opens with **What's new for you**: a short list in plain language of what an Admin gets, with no issue numbers or file names. The technical entries follow it, and the section names the MindStone-Agent version it was tested with once.
 
 ## [Unreleased]
+
+## [0.2.4-beta] - 2026-12-09
+
+Tested with **MindStone-Agent 0.3.5-beta**.
+
+### What's new for you
+- **The Users page works at phone width.** A username is never split across lines, and an account's actions sit two to a row, so Delete never sits apart from the rest.
+- **Settings > Account shows who you are signed in as**, and if you sign in with a password (not single sign-on) you can change it there. Saving ends your sessions on your other devices and browsers.
+- **Release notes on the Updates card read as formatted text**, with headings, lists and links, instead of raw Markdown.
+- **Settings shows when there is more below**, with a fade at the bottom of the panel.
+- **Smaller fixes:** avatar initials use the same font as the rest of the app, and Settings labels no longer split a word at phone width.
 
 ### Changed
 - **J11 removes what it adds, J16 counts on stack installs, and J15 records what its turn did** (#164 follow-up). J11 now removes the stub key it stores and turns advanced settings back off if it turned them on, and puts back only what it may have changed, so a J11 that changed nothing can't fail the run on a read in its clean-up. An `enterprise-azure` endpoint registered before J11 can't be put back once Save endpoint overwrites it, so the run records that as a restore failure. J16 (Users) is now in the journey's gate on every stack install (and anywhere with `UAT_EXPECT_USERS=1`); browser access moves to J25. When J15's agent misses the command's value, the row now says what the gateway recorded for the turn: no bash call, a bash call whose output had the value but the reply didn't, a bash call whose output didn't have it either (the command quoted), or a refused or failed call (saved to `logs/j15-tool-call.json`). Every sign-in answer and response body J16 keeps shows `(token)` in place of a token.
@@ -115,7 +126,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.3-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.4-beta...HEAD
+[0.2.4-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.3-beta...v0.2.4-beta
 [0.2.3-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.2-beta...v0.2.3-beta
 [0.2.1-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.0-beta...v0.2.1-beta
 [0.2.0-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.1.0-beta...v0.2.0-beta
