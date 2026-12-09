@@ -332,7 +332,7 @@ export default function MindStoneUsersView() {
   /** #164: stops what a disabled account still has running; how a stop that wasn't confirmed is retried. */
   const stopWork = (u: UserItem) =>
     run(
-      () => request.post(`${BASE}/${u.id}/disable`, {}),
+      () => request.post(`${BASE}/${u.id}/stop-work`, {}),
       () => localize('com_mindstone_users_stop_work_done', { 0: u.email }),
     );
 

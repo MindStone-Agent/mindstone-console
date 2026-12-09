@@ -460,24 +460,38 @@ describe('Users routes (console #160)', () => {
     const res = await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId));
     expect(res.status).toBe(500);
     expect(res.body.error).toMatch(
-      /disabled, but some of what it had running couldn't be confirmed stopped\. Use Stop running work/,
+      /disabled, but ending its sessions and stopping what it had running couldn't all be confirmed\. Use Stop running work/,
     );
     expect(res.body).toMatchObject({ code: 'stop_unconfirmed', user: { status: 'disabled' } });
     expect((await db.getUserById(userId)).disabledAt).toBeInstanceOf(Date);
     expect((await auditDocs()).map((e) => e.action)).toEqual(['user.disabled']);
   });
 
-  it('disabling an account that is already disabled stops its running work again, which is how a failed stop is retried', async () => {
+  it('Stop running work retries a stop that was not confirmed, with nothing more recorded', async () => {
     mockStopAccountWork.mockRejectedValueOnce(new Error('timed out'));
     await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId)).expect(500);
     const again = await request(app)
-      .post(`/api/mindstone-users/${userId}/disable`)
+      .post(`/api/mindstone-users/${userId}/stop-work`)
       .set(as(adminId))
       .expect(200);
     expect(again.body.user.status).toBe('disabled');
     expect(mockStopAccountWork).toHaveBeenCalledTimes(2);
-    // Nothing changed the second time, so only one disable is recorded.
     expect((await auditDocs()).map((e) => e.action)).toEqual(['user.disabled']);
+  });
+
+  it('Stop running work refuses an account that is not disabled, and never disables it', async () => {
+    await db.createSession(userId);
+    const res = await request(app)
+      .post(`/api/mindstone-users/${userId}/stop-work`)
+      .set(as(adminId));
+    expect([res.status, res.body.error]).toEqual([
+      409,
+      "This account isn't disabled, so nothing was stopped.",
+    ]);
+    expect(mockStopAccountWork).not.toHaveBeenCalled();
+    expect((await db.getUserById(userId)).disabledAt ?? null).toBeNull();
+    expect(await mongoose.models.Session.countDocuments({ user: userId })).toBe(1);
+    expect(await auditDocs()).toHaveLength(0);
   });
 
   it('a slow stop does not hold up other account changes', async () => {
@@ -506,17 +520,6 @@ describe('Users routes (console #160)', () => {
     expect(res.status).toBe(500);
     expect(res.body).toMatchObject({ code: 'stop_unconfirmed', user: { status: 'disabled' } });
     expect(mockStopAccountWork).toHaveBeenCalledTimes(1);
-  });
-
-  it('the stop is told to end early if the account is enabled again meanwhile', async () => {
-    let stillDisabled;
-    mockStopAccountWork.mockImplementationOnce(async (args) => {
-      stillDisabled = args.stillDisabled;
-    });
-    await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId)).expect(200);
-    expect(await stillDisabled()).toBe(true);
-    await request(app).post(`/api/mindstone-users/${userId}/enable`).set(as(adminId)).expect(200);
-    expect(await stillDisabled()).toBe(false);
   });
 
   it('a refused Disable stops nothing', async () => {

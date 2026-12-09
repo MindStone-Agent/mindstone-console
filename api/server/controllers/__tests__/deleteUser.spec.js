@@ -533,16 +533,6 @@ describe('stopAccountWork (MindStone Console #164: disabling stops running work)
     );
   });
 
-  it('ends early, stopping nothing more, once the account is enabled again', async () => {
-    const stillDisabled = jest.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
-
-    await stopAccountWork({ userId: 'user1', tenantId: 'tenant-1', stillDisabled });
-
-    expect(mockDrainAgentTriggerDeliveriesForUser).toHaveBeenCalledTimes(1);
-    expect(mockCancelAndDrainSubagentThreads).not.toHaveBeenCalled();
-    expect(mockAbortJob).not.toHaveBeenCalled();
-  });
-
   it('throws when a generation cannot be confirmed stopped', async () => {
     mockGetCleanupBlockingJobIdsForUser.mockResolvedValueOnce(['mine']);
     mockGetAgentJob.mockResolvedValue({

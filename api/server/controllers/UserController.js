@@ -448,11 +448,10 @@ const stopUserGenerations = async (userId, tenantId) => {
  * uses: its trigger deliveries, its detached subagent tasks (delegations), then its generations,
  * then delegations once more, for a child a stopping generation admitted meanwhile. Disabling calls
  * it after the account is marked disabled; admission rechecks refuse a disabled account, so nothing
- * new starts. `stillDisabled`, checked before each step, ends it early if an Admin enables the
- * account meanwhile, so it never stops that person's new work. Each step runs even when an earlier
- * one fails (unlike deletion, which gives up as a whole); the error names what wasn't confirmed.
+ * new starts. Each step runs even when an earlier one fails (unlike deletion, which gives up as a
+ * whole); the error names what wasn't confirmed.
  */
-const stopAccountWork = async ({ userId, tenantId: accountTenantId, stillDisabled }) => {
+const stopAccountWork = async ({ userId, tenantId: accountTenantId }) => {
   const tenantId = accountTenantId || undefined;
   const failures = [];
   for (const [step, run] of [
@@ -461,9 +460,6 @@ const stopAccountWork = async ({ userId, tenantId: accountTenantId, stillDisable
     ['generations', () => stopUserGenerations(userId, tenantId)],
     ['delegations', () => subagentThreadTaskStore.cancelAndDrainForOwner(userId, tenantId)],
   ]) {
-    if (stillDisabled && !(await stillDisabled())) {
-      return;
-    }
     try {
       await run();
     } catch (error) {

@@ -247,6 +247,11 @@ export interface SubagentThreadTaskStoreOptions extends InMemorySubagentTaskStor
   ownerDrainPollMs?: number;
   taskRoutingTtlMs?: number;
   isOwnerActive?: (userId: string) => Promise<boolean>;
+  /**
+   * MindStone Console #164: refuses a new child for an account an Admin has disabled. Kept apart
+   * from isOwnerActive, which also gates writing a running task's result.
+   */
+  isOwnerDisabled?: (userId: string) => Promise<boolean>;
   maxControlInvocations?: number;
   controlReceiptRetryMs?: number;
   shutdownControlReceiptBackoffMs?: number;
@@ -601,6 +606,7 @@ export class SubagentThreadTaskStore extends InMemorySubagentTaskStore {
   private readonly shutdownControlReceiptBackoffMs: number;
   private readonly ownerFenceGraceMs: number;
   private readonly isOwnerActive: (userId: string) => Promise<boolean>;
+  private readonly isOwnerDisabled: (userId: string) => Promise<boolean>;
   private readonly fenceOwnerAdmission?: (
     userId: string,
     token: string,
@@ -653,6 +659,7 @@ export class SubagentThreadTaskStore extends InMemorySubagentTaskStore {
     );
     this.ownerFenceGraceMs = positiveInteger(options.ownerFenceGraceMs, OWNER_FENCE_GRACE_MS);
     this.isOwnerActive = options.isOwnerActive ?? (async () => true);
+    this.isOwnerDisabled = options.isOwnerDisabled ?? (async () => false);
     this.fenceOwnerAdmission = options.fenceOwnerAdmission;
     this.renewOwnerAdmission = options.renewOwnerAdmission;
     this.releaseOwnerAdmission = options.releaseOwnerAdmission;
@@ -2749,7 +2756,7 @@ export class SubagentThreadTaskStore extends InMemorySubagentTaskStore {
     taskId: string,
     lease: TaskThreadLease,
   ): Promise<PreparedThread> {
-    if (!(await this.isOwnerActive(scope.userId))) {
+    if (!(await this.isOwnerActive(scope.userId)) || (await this.isOwnerDisabled(scope.userId))) {
       throw new SubagentThreadPublicError('The thread owner is unavailable.');
     }
     const [parent, existing] = await Promise.all([
@@ -2846,6 +2853,11 @@ export class SubagentThreadTaskStore extends InMemorySubagentTaskStore {
           threadId,
         }))
       ) {
+        throw new SubagentThreadDeletedError('The thread owner is unavailable.');
+      }
+      /** #164: and a child is never admitted for a disabled account. Its lease is visible now, so
+       * a disable that lands after this read finds it in the stop's last delegation pass. */
+      if (await this.isOwnerDisabled(scope.userId)) {
         throw new SubagentThreadDeletedError('The thread owner is unavailable.');
       }
       logger.debug('[subagentThreads] Child-thread preparation entered stage', {

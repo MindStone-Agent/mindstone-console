@@ -277,7 +277,7 @@ describe('MindStone > Users (console #160)', () => {
     expect(button('pat@example.com', 'Stop running work')).toBeNull();
     fireEvent.click(button('off@example.com', 'Stop running work') as HTMLElement);
     await waitFor(() =>
-      expect(mockPost).toHaveBeenCalledWith('/api/mindstone-users/off/disable', {}),
+      expect(mockPost).toHaveBeenCalledWith('/api/mindstone-users/off/stop-work', {}),
     );
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Stopped what off@example.com had running.',

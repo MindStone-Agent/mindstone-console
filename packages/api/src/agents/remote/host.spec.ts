@@ -61,6 +61,28 @@ describe('executeAgentRun', () => {
     expect(manager.markProviderExecutionDrained).toHaveBeenCalledWith('run-1', 10, 'provider-1');
   });
 
+  it('refuses a run for an account an Admin has disabled, before it executes (MindStone Console #164)', async () => {
+    const execute = jest.fn(async () => 'done');
+
+    await expect(
+      executeAgentRun({
+        envelope: createEnvelope(),
+        runId: 'run-1',
+        conversationId: 'conversation-1',
+        isPrincipalActive: async () => true,
+        isAccountDisabled: async () => true,
+        execute,
+      }),
+    ).rejects.toMatchObject({ code: 'account_disabled', status: 403 });
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(manager.completeJob).toHaveBeenCalledWith(
+      'run-1',
+      'This account is disabled. Ask your Admin to enable it.',
+      10,
+    );
+  });
+
   it('aborts the enrolled run when the transport closes', async () => {
     let closeListener: (() => void) | undefined;
     const connection: AgentExecutionConnection = {

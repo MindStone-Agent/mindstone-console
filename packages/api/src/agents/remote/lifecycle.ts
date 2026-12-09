@@ -199,8 +199,9 @@ export class AgentExecutionEnrollment {
 async function retireRejectedEnrollment(
   manager: GenerationJobManagerClass,
   job: GenerationJob,
+  reason = ACCOUNT_DELETION_ERROR,
 ): Promise<void> {
-  await manager.completeJob(job.streamId, ACCOUNT_DELETION_ERROR, job.createdAt);
+  await manager.completeJob(job.streamId, reason, job.createdAt);
 }
 
 export async function enrollAgentExecution(
@@ -237,7 +238,7 @@ export async function enrollAgentExecution(
     throw error;
   }
   if (disabled) {
-    await retireRejectedEnrollment(deps.manager, job);
+    await retireRejectedEnrollment(deps.manager, job, ACCOUNT_DISABLED_ERROR);
     throw new AgentExecutionAdmissionError(ACCOUNT_DISABLED_ERROR, 'account_disabled');
   }
 

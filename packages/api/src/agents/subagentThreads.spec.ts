@@ -807,6 +807,20 @@ describe('SubagentThreadTaskStore', () => {
     expect(messages.every((message) => message.tenantId === tenantId)).toBe(true);
   });
 
+  it('admits no child for an account an Admin has disabled (MindStone Console #164)', async () => {
+    const userId = 'disabled-owner-user';
+    const parentConversationId = randomUUID();
+    await saveParent(userId, parentConversationId);
+    const store = new SubagentThreadTaskStore(methods, { isOwnerDisabled: async () => true });
+    const config = buildSubagentThreadTaskConfig(store, { userId, parentConversationId });
+    const run = jest.fn(taskRequest(config.scopeId).run);
+
+    const started = store.start(taskRequest(config.scopeId, { run }));
+    await waitForSettled(store, config.scopeId, started);
+
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('fails without leaving an orphan when parent persistence rejects', async () => {
     const userId = 'parent-gate-failure-user';
     const parentConversationId = randomUUID();
