@@ -36,11 +36,17 @@ export const TEAMS_TOKEN_FILE = `secrets/${TEAMS_SECRET}`;
 export const TEAMS_GUIDE_URL =
   'https://github.com/MindStone-Agent/MindStone-Agent/blob/main/docs/operations/TEAMS_SETUP.md';
 /** Teams' Bot Connector hosts, one per cloud (public, GCC, GCC High, DoD), as Microsoft documents them. */
+/** The inline advanced-settings prompt's button, by what it does once they are on. */
+const RETRY_LABELS = {
+  save: 'com_mindstone_turn_on_and_save',
+  on: 'com_mindstone_turn_on_and_save',
+  test: 'com_mindstone_teams_turn_on_and_test',
+  secret: 'com_mindstone_teams_turn_on_advanced',
+} as const;
+
 export const TEAMS_SERVICE_HOSTS = [
   'smba.trafficmanager.net',
   'smba.infra.gcc.teams.microsoft.com',
-  'smba.infra.gov.teams.microsoft.us',
-  'smba.infra.dod.teams.microsoft.us',
 ];
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -107,7 +113,10 @@ export function badIds(ids: string[]): string[] {
   return ids.filter((id) => !GUID.test(id));
 }
 
-/** Whether a service URL is one the gateway accepts: https on a Teams Bot Connector host, or a loopback stub. */
+/**
+ * Whether a service URL is one the card saves: https on a Teams Bot Connector host (public, GCC; GCC High and DoD
+ * aren't supported yet). A local test stub is set on the gateway host, never from here.
+ */
 export function isTeamsServiceUrl(value: string): boolean {
   let url: URL;
   try {
@@ -116,8 +125,6 @@ export function isTeamsServiceUrl(value: string): boolean {
     return false;
   }
   if (url.username || url.password || url.search || url.hash) return false;
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
-  if (['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return true;
   return url.protocol === 'https:' && url.port === '' && TEAMS_SERVICE_HOSTS.includes(url.hostname);
 }
 
@@ -219,7 +226,12 @@ export default function TeamsConnector({
     null,
   );
   /** What to run again once advanced settings are on. */
-  const [retry, setRetry] = useState<'save' | 'on' | 'test' | null>(null);
+  /**
+   * What the inline advanced-settings prompt does once they are on: retry the save, turning Teams on, or the test;
+   * or, after a refused secret write ('secret'), only ask for the secret again (the card doesn't keep it, so a retried
+   * save would store nothing new and report "saved").
+   */
+  const [retry, setRetry] = useState<'save' | 'on' | 'test' | 'secret' | null>(null);
   const [test, setTest] = useState<{ ok: boolean; detail: string } | null>(null);
   const [restart, setRestart] = useState(false);
   /** A secret this card stored that the saved settings don't refer to yet (the save after it was refused). */
@@ -310,6 +322,8 @@ export default function TeamsConnector({
     setResult(null);
     setRetry(null);
     let secretRefused = false;
+    // A new secret replaced the stored one, in place: whatever happens to the settings, the gateway uses it.
+    let secretReplaced = false;
     try {
       if (typed) {
         try {
@@ -321,6 +335,8 @@ export default function TeamsConnector({
           throw error;
         }
         setSecretStored(true);
+        // Live at once only when the saved settings already read this file (a host env var would still win).
+        secretReplaced = saved?.tokenFile === TEAMS_TOKEN_FILE && !saved?.tokenEnv;
       }
       const referSecret = Boolean(typed) || secretStored;
       const response = await patchChannels({
@@ -354,10 +370,19 @@ export default function TeamsConnector({
     } catch (error) {
       failed(error, 'save');
       if (secretRefused) {
-        // The secret wasn't stored, and the field is empty again: it has to be typed again.
+        // The secret wasn't stored, and the field is empty again: it has to be typed again. Turning advanced
+        // settings on then only asks for it again: a retried save without it would store nothing new.
+        if (statusOf(error) === 403) setRetry('secret');
         setResult((shown) =>
           shown
             ? { ...shown, text: `${shown.text} ${localize('com_mindstone_teams_secret_again')}` }
+            : shown,
+        );
+      } else if (secretReplaced) {
+        // The new secret replaced the old one before the settings were refused: say so.
+        setResult((shown) =>
+          shown
+            ? { ...shown, text: `${shown.text} ${localize('com_mindstone_teams_secret_replaced')}` }
             : shown,
         );
       }
@@ -512,7 +537,9 @@ export default function TeamsConnector({
           <input
             className={input}
             type="password"
-            autoComplete="new-password"
+            autoComplete="off"
+            data-lpignore="true"
+            data-1p-ignore=""
             value={secret}
             onChange={(event) => setSecret(event.target.value)}
             data-testid="ms-teams-secret"
@@ -634,13 +661,14 @@ export default function TeamsConnector({
         <AdvancedRetry
           testId="ms-teams-retry"
           text={localize('com_mindstone_teams_needs_advanced', { 0: CONFIRMATION })}
-          buttonLabel={localize(
-            retry === 'test'
-              ? 'com_mindstone_teams_turn_on_and_test'
-              : 'com_mindstone_turn_on_and_save',
-          )}
+          buttonLabel={localize(RETRY_LABELS[retry])}
           disabled={busy}
           onGranted={() => {
+            if (retry === 'secret') {
+              setRetry(null);
+              setResult({ ok: false, text: localize('com_mindstone_teams_secret_again') });
+              return;
+            }
             if (retry === 'save') return save();
             if (retry === 'on') return setEnabled(true);
             return runTest();

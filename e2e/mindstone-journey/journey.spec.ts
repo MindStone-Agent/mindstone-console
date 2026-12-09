@@ -125,6 +125,9 @@ import {
   redactAuthBody,
   gatewayProbe,
   teamsDecision,
+  teamsHostSnapshot,
+  setTeamsHostSettings,
+  restoreTeamsHost,
   savedTeamsReasons,
   repliesReasons,
   statusReasons,
@@ -3277,10 +3280,16 @@ test('J26 Microsoft Teams set up in the Console: saved on Settings, tested, a me
     return;
   }
   requireSetupDone();
+  // What the gateway host sets for Teams, before anything changes, so the finally puts it back exactly (#150
+  // review L4). The stub's URLs are host settings: cleared here before the card loads (a loopback service URL is
+  // one the card won't save), set on the host after the card's save, and the snapshot restored at the end.
+  const hostSnapshot = teamsHostSnapshot();
+  setTeamsHostSettings({ tokenUrl: null, openIdMetadataUrl: null, allowedServiceUrls: null });
   await ensureSignedIn(page, { stayIfSignedIn: true });
   await navigate(page, '/mindstone');
   const card = page.getByTestId('ms-teams');
   if (!(await appears(card, 15_000))) {
+    restoreTeamsHost(hostSnapshot);
     const why = 'no Microsoft Teams card on Settings';
     if (expectTeams) throw new Error(`${why}, and UAT_EXPECT_TEAMS_SETUP=1 requires it`);
     test.fixme(true, `PENDING ${ISSUES.teamsSetup}: ${why}. Not gated (set UAT_EXPECT_TEAMS_SETUP=1 to require it).`);
@@ -3297,7 +3306,7 @@ test('J26 Microsoft Teams set up in the Console: saved on Settings, tested, a me
   const evidence: Record<string, unknown> = { appId, tenantId, owner, other, stubUrl };
   const before = await consoleApi<{ config?: { channels?: Record<string, unknown> } }>(page, 'GET', '/api/mindstone/admin/config');
   const previous = before.json?.config?.channels?.teams;
-  evidence.previous = previous === undefined ? 'none' : 'a Teams section was already saved';
+  evidence.previous = previous === undefined ? 'none' : 'a Teams section was already saved (restored exactly at the end)';
   /** Advanced settings expire after an hour: the card asks inline, as the other cards do. */
   const grantIfAsked = async (button: string) => {
     const ask = card.getByTestId('ms-teams-retry');
@@ -3342,8 +3351,7 @@ test('J26 Microsoft Teams set up in the Console: saved on Settings, tested, a me
       await card.getByTestId('ms-teams-tenant-id').fill(tenantId);
       await fillSecret(card.getByTestId('ms-teams-secret'), secret);
       await card.getByTestId('ms-teams-owners').fill(owner);
-      await card.getByTestId('ms-teams-advanced').locator('summary').click();
-      await card.getByTestId('ms-teams-service-urls').fill(serviceUrl);
+      // The stub's service URL is a loopback address: not one the card saves (the gateway host sets it, below).
       await card.getByTestId('ms-teams-save').click();
       await grantIfAsked('Turn on and save');
       await expect(card.getByTestId('ms-teams-result').getByRole('status')).toHaveText(/^Teams settings saved/, { timeout: 30_000 });
@@ -3354,12 +3362,14 @@ test('J26 Microsoft Teams set up in the Console: saved on Settings, tested, a me
       expectProbe(read, { status: 200, excludes: [secret] }, 'J26 S1: the Admin reads the config back');
       const reasons = savedTeamsReasons({ json: read.json, appId, tenantId, owner, secret });
       if (reasons.length) throw new Error(`J26 S1: ${reasons.join('; ')}`);
-      // The stub's own token and OpenID metadata URLs (loopback): not on the card, set through the same admin proxy.
-      const plumbing = await consoleApi(page, 'PATCH', '/api/mindstone/admin/config/channels', {
-        teams: { tokenUrl: `${stubUrl}/tenant/oauth2/v2.0/token`, openIdMetadataUrl: `${stubUrl}/v1/.well-known/openidconfiguration` },
-      });
-      if (plumbing.status !== 200) throw new Error(`J26 S1: pointing the connector at the stub's token and metadata URLs answered ${plumbing.status}`);
-      note(testInfo, 'J26 S1: saved on the card and read back (appId, tenantId, tokenFile, owner, on; secret masked); deviation: the stub token and metadata URLs set through the admin proxy');
+      // The stub's own token, OpenID metadata and service URLs (loopback): host settings the admin API refuses
+      // (MindStone-Agent #415 review), so set in the gateway's config.json as the host would. The gateway accepts
+      // them because run-journey.sh starts it with MINDSTONE_TEAMS_ALLOW_STUB=1.
+      setTeamsHostSettings({ tokenUrl: `${stubUrl}/tenant/oauth2/v2.0/token`, openIdMetadataUrl: `${stubUrl}/v1/.well-known/openidconfiguration`, allowedServiceUrls: [serviceUrl] });
+      // The Console's proxy refuses the same settings too (a second layer).
+      const throughConsole = await consoleApi(page, 'PATCH', '/api/mindstone/admin/config/channels', { teams: { tokenUrl: `${stubUrl}/tenant/oauth2/v2.0/token` } });
+      if (throughConsole.status !== 422) throw new Error(`J26 S1: the Console proxy let a Teams token URL through (${throughConsole.status})`);
+      note(testInfo, 'J26 S1: saved on the card and read back (appId, tenantId, tokenFile, owner, on; secret masked); deviation: the stub token, metadata and service URLs set in the gateway host config.json (the admin API and the Console proxy refuse them: the proxy answered 422)');
     });
 
     await test.step('S2: Test passes on the card; the test route refuses a non-admin role and answers the Admin', async () => {
@@ -3439,10 +3449,15 @@ test('J26 Microsoft Teams set up in the Console: saved on Settings, tested, a me
       note(testInfo, `J26 S5: inbound ${shown.inbound}, denied ${shown.denied}, rejected ${shown.rejected} on the card, as the gateway says`);
     });
   } finally {
-    // Teams off again through the same route (free); a section saved before this step keeps its settings, off.
-    const restore = await consoleApi(page, 'PATCH', '/api/mindstone/admin/config/channels', { teams: { enabled: false } }).catch((error: unknown) => ({ status: 0, json: String(error) }));
-    evidence.restore = { status: restore.status };
-    if (restore.status !== 200) recordRestoreFailure('J26', `Microsoft Teams left on (PATCH config/channels -> ${restore.status}); it runs after the next gateway restart`);
+    // The host's Teams section and stored secret put back exactly as they were (none: removed), so no loopback trust
+    // path outlives the run. The connector J26 started keeps running until the next restart, as before.
+    try {
+      restoreTeamsHost(hostSnapshot);
+      evidence.restore = { ok: true, section: hostSnapshot.section === undefined ? 'removed' : 'restored' };
+    } catch (error) {
+      evidence.restore = { ok: false };
+      recordRestoreFailure('J26', `the Teams section or its secret could not be put back (${error instanceof Error ? error.message.split('\n')[0] : String(error)}); it runs after the next gateway restart`);
+    }
     await attachText(testInfo, 'j26-teams-evidence.json', JSON.stringify(evidence, null, 2));
   }
 });

@@ -439,6 +439,41 @@ router.get(['/files/:id', '/files/:id/:name'], requireRead, async (req, res) => 
 });
 
 // Express 5 path syntax: a named wildcard, whose value is an array of segments.
+/**
+ * Microsoft Teams (#405): the Console saves only what its card shows. Where the connector sends its client secret,
+ * whose signing keys it trusts and which env var or file it reads are set on the gateway host, and the gateway
+ * refuses them too; this is a second layer (fixes a credential-exposure issue reported privately,
+ * GHSA-95v5-rhf2-g45c). The card sends these keys only as null (clearing a host value), which passes.
+ */
+const TEAMS_HOST_ONLY = [
+  'tokenUrl',
+  'openIdMetadataUrl',
+  'tokenEnv',
+  'appIdEnv',
+  'appIdFile',
+  'tenantIdEnv',
+  'tenantIdFile',
+];
+const TEAMS_STORED_SECRET = 'secrets/teams-app.secret';
+function teamsPatchProblem(path, body) {
+  const teams = path === 'config/channels' ? body?.teams : undefined;
+  if (!teams || typeof teams !== 'object' || Array.isArray(teams)) {
+    return undefined;
+  }
+  const set = TEAMS_HOST_ONLY.find((key) => Object.hasOwn(teams, key) && teams[key] !== null);
+  if (set) {
+    return `channels.teams.${set} is set on the gateway host`;
+  }
+  if (
+    Object.hasOwn(teams, 'tokenFile') &&
+    teams.tokenFile !== null &&
+    teams.tokenFile !== TEAMS_STORED_SECRET
+  ) {
+    return `channels.teams.tokenFile must be ${TEAMS_STORED_SECRET}`;
+  }
+  return undefined;
+}
+
 router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) => {
   // Nothing here may be cached: the config is masked, but it is still the config.
   res.set('Cache-Control', 'no-store');
@@ -453,6 +488,12 @@ router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) =>
   );
   if (!allowed) {
     return res.status(404).json({ ok: false, error: 'unknown MindStone admin endpoint' });
+  }
+  if (req.method === 'PATCH') {
+    const problem = teamsPatchProblem(path, req.body);
+    if (problem) {
+      return res.status(422).json({ ok: false, error: problem });
+    }
   }
   const base = gatewayBase();
   const token = process.env.MINDSTONE_GATEWAY_TOKEN;
@@ -660,6 +701,7 @@ router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) =>
 });
 
 module.exports = router;
+module.exports.teamsPatchProblem = teamsPatchProblem;
 module.exports.LONG_WAIT = LONG_WAIT;
 module.exports.exceptKbDocumentUpload = exceptKbDocumentUpload;
 module.exports.KB_DOCUMENT_BODY_BYTES = KB_DOCUMENT_BODY_BYTES;

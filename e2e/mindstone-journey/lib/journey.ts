@@ -135,6 +135,7 @@ const stackFiles = require('./stack-files.js') as {
   hostPath: (file: string) => string;
   removeInGateway: (relative: string) => boolean;
   doctorInGateway: () => { ok: boolean; output: string } | undefined;
+  stackMode: () => boolean;
 };
 
 /**
@@ -994,6 +995,33 @@ export function gatewayDataDir(): string {
 }
 
 /**
+ * J26 (MindStone-Agent #415 review): what the gateway host sets for Teams, read and written in the native install's
+ * own config.json, as an operator would. The admin API refuses these settings (the stub's token, signing-key and
+ * service URLs; where the secret is read from), so J26 never sends them through the Console. `snapshot` is the raw
+ * `channels.teams` section and the stored client secret's bytes, or undefined for each that wasn't there.
+ */
+export type TeamsHostSnapshot = { section: unknown; secret: string | undefined };
+
+function nativeDataDir(): string {
+  if (stackFiles.stackMode()) throw new Error("J26 writes the gateway host's config.json, which only the native install has");
+  return dataDir();
+}
+
+export function teamsHostSnapshot(): TeamsHostSnapshot {
+  return teamsSetup.teamsHostSnapshotAt(nativeDataDir());
+}
+
+/** Merges `settings` into the host's channels.teams (null removes a key); written through a temporary file. */
+export function setTeamsHostSettings(settings: Record<string, unknown>): void {
+  teamsSetup.setTeamsHostSettingsAt(nativeDataDir(), settings);
+}
+
+/** Puts channels.teams and the stored client secret back exactly as the snapshot had them; throws when it can't. */
+export function restoreTeamsHost(snapshot: TeamsHostSnapshot): void {
+  teamsSetup.restoreTeamsHostAt(nativeDataDir(), snapshot);
+}
+
+/**
  * Deletes an agent's USER.md from the gateway's data dir (J12's restore, when there was none before: no admin route
  * removes USER.md). `userPath` is the agent's config value, relative to the config; only a file named USER.md under
  * <dataDir>/agents/ is ever removed. Returns the removed file's path relative to the data dir, or undefined when
@@ -1659,6 +1687,9 @@ const teamsSetup = require('./teams-setup-evidence.js') as {
   repliesReasons: (arg: { sent: unknown; allowedConversation: string; deniedConversation: string }) => string[];
   statusReasons: (arg: { row: unknown; inbound: number; denied: number; rejected: number }) => string[];
   panelReasons: (arg: { shown: Record<string, string>; row: unknown }) => string[];
+  teamsHostSnapshotAt: (dataDir: string) => { section: unknown; secret: string | undefined };
+  setTeamsHostSettingsAt: (dataDir: string, settings: Record<string, unknown>) => void;
+  restoreTeamsHostAt: (dataDir: string, snapshot: { section: unknown; secret: string | undefined }) => void;
 };
 export const { teamsDecision, savedTeamsReasons, repliesReasons, statusReasons, panelReasons } = teamsSetup;
 

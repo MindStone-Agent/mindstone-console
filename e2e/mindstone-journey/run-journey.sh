@@ -251,7 +251,10 @@ mindstone() { (cd "${MSA_DIR}" && msa_env ./node_modules/.bin/mindstone "$@"); }
 # environment has MINDSTONE_ENTERPRISE_PRIVATE_HOSTS=1, never from the Console. J11's stub Azure endpoint is
 # on 127.0.0.1, so the gateway the harness starts has it; no other command gets it. The CLI passes its
 # environment to the gateway it spawns. (A gateway without #126 ignores it.)
-gateway_cmd() { (cd "${MSA_DIR}" && msa_env MINDSTONE_ENTERPRISE_PRIVATE_HOSTS=1 ./node_modules/.bin/mindstone gateway "$@"); }
+# J26 likewise: MindStone-Agent #415 accepts a loopback stand-in for Microsoft (the stub Bot Connector's token,
+# signing-key and service URLs) only when the gateway's environment has MINDSTONE_TEAMS_ALLOW_STUB=1. A gateway
+# without #415 ignores it.
+gateway_cmd() { (cd "${MSA_DIR}" && msa_env MINDSTONE_ENTERPRISE_PRIVATE_HOSTS=1 MINDSTONE_TEAMS_ALLOW_STUB=1 ./node_modules/.bin/mindstone gateway "$@"); }
 
 # stop_ent_stub: stops J11's stub Azure endpoint, if this run started it (only that process: its PID, and only
 # while that PID is still the stub from this checkout), then anything left listening on its port that is.
@@ -1382,7 +1385,7 @@ if [[ "${INSTALL_MODE}" == native && -f "${MSA_DIR}/scripts/stub-teams-server.mj
   done
   if [[ -n "${TEAMS_STUB_URL}" ]]; then
     log "  J26 stub Bot Connector on port ${TEAMS_STUB_PORT} (per-run app id, fake per-run client secret)"
-    deviation "J26: MindStone-Agent's stub Bot Connector (\`scripts/stub-teams-server.mjs\`) listens on 127.0.0.1:${TEAMS_STUB_PORT} and stands in for Microsoft (Entra's token endpoint, the Bot Framework keys, the Bot Connector). Its token and OpenID metadata URLs aren't on the Teams card (they exist only for a stub), so J26 sets them through the Console's admin proxy."
+    deviation "J26: MindStone-Agent's stub Bot Connector (\`scripts/stub-teams-server.mjs\`) listens on 127.0.0.1:${TEAMS_STUB_PORT} and stands in for Microsoft (Entra's token endpoint, the Bot Framework keys, the Bot Connector). The gateway accepts a loopback stand-in only because the harness starts it with \`MINDSTONE_TEAMS_ALLOW_STUB=1\`. Its token, OpenID metadata and service URLs are host settings the admin API and the Console refuse, so J26 writes them into the gateway's config.json, as the host would, and puts the Teams section and its stored secret back exactly as they were at the end."
   else
     log "  ${c_yellow}J26 stub Bot Connector didn't start (${LOG_DIR}/j26-teams-stub.log)${c_reset}"
     stop_teams_stub

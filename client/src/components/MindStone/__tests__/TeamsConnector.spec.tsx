@@ -31,6 +31,8 @@ const SECRET = 'Zq8Q~not-a-real-secret-0123456789';
 
 let advanced: boolean;
 let testAnswer: { status: number; body: Json };
+/** A refusal the stand-in gives the next settings save (after the permission check), or none. */
+let patchRefusal: { status: number; data: Json } | null;
 const secrets: Record<string, string> = {};
 const patches: Array<{ url: string; body: Json }> = [];
 
@@ -46,6 +48,20 @@ const mockPost = jest.fn(async (url: string, body: Json) => {
     return { ok: true };
   }
   if (url === `${BASE}/secrets/teams-app.secret`) {
+    // The gateway's rule: replacing a stored secret needs the advanced-settings permission.
+    if (secrets['teams-app.secret'] !== undefined && !advanced) {
+      throw {
+        response: {
+          status: 403,
+          data: {
+            ok: false,
+            error:
+              "replacing a secret or setting a connector's token needs the advanced-settings permission",
+            code: 'advanced',
+          },
+        },
+      };
+    }
     secrets['teams-app.secret'] = String(body.value);
     return { ok: true, tokenFile: TEAMS_TOKEN_FILE };
   }
@@ -78,6 +94,7 @@ const mockPatch = jest.fn(async (url: string, body: Json) => {
       },
     };
   }
+  if (patchRefusal) throw { response: patchRefusal };
   return { ok: true, changed: ['channels.teams.enabled'], restartRequired: true };
 });
 
@@ -129,6 +146,7 @@ beforeEach(() => {
     body: { ok: true, test: { ok: true, detail: 'bot token acquired' } },
   };
   patches.length = 0;
+  patchRefusal = null;
   delete secrets['teams-app.secret'];
   jest.clearAllMocks();
 });
@@ -140,17 +158,21 @@ describe('helpers', () => {
   it('flags entries that are not GUIDs, a wildcard and an email among them', () => {
     expect(badIds([OWNER, '*', 'someone@example.com'])).toEqual(['*', 'someone@example.com']);
   });
-  it('accepts only https on a Teams Bot Connector host, or a loopback stub', () => {
+  it('accepts only https on a Teams Bot Connector host (public, GCC); never a loopback stub', () => {
     for (const url of [
       'https://smba.trafficmanager.net/teams/',
+      'https://smba.trafficmanager.net/',
       'https://smba.infra.gcc.teams.microsoft.com/teams',
-      'https://smba.infra.gov.teams.microsoft.us/teams',
-      'https://smba.infra.dod.teams.microsoft.us/teams',
-      'http://127.0.0.1:19874/teams/',
     ]) {
       expect(isTeamsServiceUrl(url)).toBe(true);
     }
     for (const url of [
+      // GCC High and DoD aren't supported yet; a local stub is set on the gateway host, never from the card.
+      'https://smba.infra.gov.teams.microsoft.us/teams',
+      'https://smba.infra.dod.teams.microsoft.us/teams',
+      'http://127.0.0.1:19874/teams/',
+      'https://localhost:8443/',
+      'http://[::1]:8080/',
       'http://smba.trafficmanager.net/teams/',
       'https://smba.trafficmanager.net.example.com/',
       'https://example.com/teams/',
@@ -350,6 +372,44 @@ describe('saved settings', () => {
     expect(teams.allowedSenders).toEqual([OWNER]);
   });
 
+  it('rotating the secret with advanced settings off never reports saved without storing the new secret', async () => {
+    secrets['teams-app.secret'] = 'OLD-SECRET';
+    advanced = false;
+    const { onSaved, container } = renderCard(savedConfig());
+    type('ms-teams-secret', SECRET);
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    const retry = await screen.findByTestId('ms-teams-retry');
+    expect(screen.getByRole('alert').textContent).toContain('com_mindstone_teams_secret_again');
+    fireEvent.change(within(retry).getByRole('textbox'), {
+      target: { value: 'enable advanced settings' },
+    });
+    // The prompt only turns advanced settings on: the secret has to be typed again before anything is saved.
+    fireEvent.click(within(retry).getByText('com_mindstone_teams_turn_on_advanced'));
+    await waitFor(() => expect(screen.queryByTestId('ms-teams-retry')).toBeNull());
+    expect(screen.getByRole('alert').textContent).toContain('com_mindstone_teams_secret_again');
+    expect(screen.queryByText(/com_mindstone_teams_saved/)).toBeNull();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(patches).toHaveLength(0);
+    expect(secrets['teams-app.secret']).toBe('OLD-SECRET');
+    expect(container.innerHTML).not.toContain(SECRET);
+  });
+
+  it('says the new secret is in use when the settings are refused after it was stored', async () => {
+    secrets['teams-app.secret'] = 'OLD-SECRET';
+    patchRefusal = { status: 422, data: { ok: false, error: 'the change does not validate' } };
+    const { onSaved } = renderCard(savedConfig());
+    type('ms-teams-secret', SECRET);
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain(
+        'com_mindstone_teams_secret_replaced',
+      ),
+    );
+    expect(screen.getByRole('alert').textContent).toContain('com_mindstone_not_saved');
+    expect(secrets['teams-app.secret']).toBe(SECRET);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
   it('keeps it off when it was off', async () => {
     const { onSaved } = renderCard(savedConfig({ enabled: false }));
     fireEvent.click(screen.getByTestId('ms-teams-save'));
@@ -435,6 +495,21 @@ describe('Test', () => {
     expect(shown.textContent).toContain('invalid_client');
     expect(shown.textContent).toContain('Bearer ***');
     expect(shown.textContent).not.toContain('abcdefgh12345678');
+  });
+
+  it('masks a Microsoft Entra client secret and a bare JWT in what the gateway answers', async () => {
+    const entra = 'abC8Q~0123456789abcdefghijklmnopqrstuvwx';
+    const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJhdWQiOiJ4eXoifQ.c2lnbmF0dXJlMTIzNDU2';
+    testAnswer = {
+      status: 200,
+      body: { ok: true, test: { ok: false, detail: `failed with ${entra} and ${jwt}` } },
+    };
+    renderCard(savedConfig());
+    fireEvent.click(screen.getByTestId('ms-teams-test'));
+    const shown = await screen.findByTestId('ms-teams-test-result');
+    expect(shown.textContent).not.toContain(entra);
+    expect(shown.textContent).not.toContain(jwt);
+    expect(shown.textContent).toContain('failed with *** and ***');
   });
 
   it('asks for advanced settings, then tests', async () => {

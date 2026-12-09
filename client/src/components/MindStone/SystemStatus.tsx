@@ -104,6 +104,8 @@ const SECRET_SHAPES: RegExp[] = [
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g, // Slack tokens
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g, // GitHub tokens
   /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+  /(?<![A-Za-z0-9_~.-])[A-Za-z0-9_~.-]{3}\dQ~[A-Za-z0-9_~.-]{31,34}(?![A-Za-z0-9_~.-])/g, // Microsoft Entra client secret
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, // a JWT (a Bot Connector token)
 ];
 const masked = (value: unknown): string => {
   let out = text(value).replace(/(\/\/)[^/\s@]+@/g, '$1***@'); // URL user info

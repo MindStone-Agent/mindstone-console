@@ -2,10 +2,10 @@
  * J26's judging (MindStone-Agent #405 part 1: Microsoft Teams set up in the Console), shared with
  * lib/teams-setup.selftest.mjs so the self-test runs the same code.
  *
- * - teamsDecision: J26 runs on the native install only. The Teams connector accepts a stub Bot Connector only on a
- *   loopback address (its token and OpenID metadata URLs: http to loopback, or Microsoft's own hosts), and in the stack
- *   the gateway's container doesn't reach the harness's stub as loopback. So natively: run (when the stub started);
- *   on the stack, or with no stub: FAIL with UAT_EXPECT_TEAMS_SETUP=1, else PENDING.
+ * - teamsDecision: J26 runs on the native install only. The gateway accepts a stand-in for Microsoft only on a loopback
+ *   address with MINDSTONE_TEAMS_ALLOW_STUB=1 in its environment, and the stub runs on the harness host's loopback,
+ *   which the stack's gateway container can't reach (the README says what a stack run would take). So natively: run
+ *   (when the stub started); on the stack, or with no stub: FAIL with UAT_EXPECT_TEAMS_SETUP=1, else PENDING.
  * - savedTeamsReasons: what GET /api/mindstone/admin/config reads back after the Admin saved the card: the app and
  *   tenant ids as typed, the secret referred to as secrets/teams-app.secret, the owner allowed, on, and the secret's
  *   value nowhere in the answer.
@@ -22,7 +22,7 @@ function teamsDecision({ installMode, flagOn, stubUrl }) {
   const flag = 'UAT_EXPECT_TEAMS_SETUP';
   let why = '';
   if ((installMode || 'native') !== 'native') {
-    why = `J26 runs on the native install only (the Teams connector takes a stub Bot Connector only on loopback, which the stack's gateway container can't reach), and this run is ${installMode}`;
+    why = `J26 runs on the native install only (the gateway takes a stand-in for Microsoft only on loopback, and the stub runs on this host's loopback, which the stack's gateway container can't reach), and this run is ${installMode}`;
   } else if (!stubUrl) {
     why = 'the stub Bot Connector (MindStone-Agent scripts/stub-teams-server.mjs) did not start';
   }
@@ -108,8 +108,64 @@ function panelReasons({ shown, row }) {
   return reasons;
 }
 
+/**
+ * The gateway host's Teams settings in a native install's data dir (#150 review L4; MindStone-Agent #415 review): J26
+ * writes the stub's URLs there, since the admin API refuses them, and puts the section and the stored secret back
+ * exactly at the end. teamsHostSnapshotAt keeps the raw `channels.teams` section and the secret's bytes (undefined
+ * for either that isn't there); setTeamsHostSettingsAt merges settings in (null removes a key);
+ * restoreTeamsHostAt writes the snapshot back, removing what wasn't there. The rest of config.json is left as it is.
+ */
+const fs = require('node:fs');
+const pathModule = require('node:path');
+
+function readHostConfig(dataDir) {
+  return JSON.parse(fs.readFileSync(pathModule.join(dataDir, 'config.json'), 'utf8'));
+}
+
+function writeHostConfig(dataDir, config) {
+  const file = pathModule.join(dataDir, 'config.json');
+  const mode = fs.statSync(file).mode & 0o777;
+  const temp = `${file}.j26-${process.pid}`;
+  fs.writeFileSync(temp, `${JSON.stringify(config, null, 2)}\n`, { mode });
+  fs.renameSync(temp, file);
+}
+
+function teamsHostSnapshotAt(dataDir) {
+  const secretPath = pathModule.join(dataDir, SECRET_REF);
+  return {
+    section: readHostConfig(dataDir).channels?.teams,
+    secret: fs.existsSync(secretPath) ? fs.readFileSync(secretPath, 'utf8') : undefined,
+  };
+}
+
+function setTeamsHostSettingsAt(dataDir, settings) {
+  const config = readHostConfig(dataDir);
+  const channels = { ...(config.channels ?? {}) };
+  const teams = { ...(channels.teams ?? {}) };
+  for (const [key, value] of Object.entries(settings)) {
+    if (value === null) delete teams[key];
+    else teams[key] = value;
+  }
+  channels.teams = teams;
+  writeHostConfig(dataDir, { ...config, channels });
+}
+
+function restoreTeamsHostAt(dataDir, snapshot) {
+  const config = readHostConfig(dataDir);
+  const channels = { ...(config.channels ?? {}) };
+  if (snapshot.section === undefined) delete channels.teams;
+  else channels.teams = snapshot.section;
+  writeHostConfig(dataDir, { ...config, channels });
+  const secretPath = pathModule.join(dataDir, SECRET_REF);
+  if (snapshot.secret === undefined) fs.rmSync(secretPath, { force: true });
+  else fs.writeFileSync(secretPath, snapshot.secret, { mode: 0o600 });
+}
+
 module.exports = {
   SECRET_REF,
+  teamsHostSnapshotAt,
+  setTeamsHostSettingsAt,
+  restoreTeamsHostAt,
   teamsDecision,
   savedTeamsReasons,
   repliesReasons,

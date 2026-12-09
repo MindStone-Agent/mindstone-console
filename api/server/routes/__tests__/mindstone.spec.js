@@ -1228,6 +1228,60 @@ describe('MindStone admin proxy', () => {
     );
   });
 
+  describe('Microsoft Teams: what only the gateway host sets (MindStone-Agent #415 review)', () => {
+    const patchChannels = (teams) =>
+      request(app)
+        .patch('/api/mindstone/admin/config/channels')
+        .set('x-test-caller', 'manage')
+        .send({ teams });
+
+    it.each([
+      ['tokenUrl', 'https://other.example/t'],
+      ['openIdMetadataUrl', 'https://other.example/meta'],
+      ['tokenEnv', 'SOME_VARIABLE'],
+      ['appIdEnv', 'SOME_VARIABLE'],
+      ['appIdFile', '/some/file'],
+      ['tenantIdEnv', 'SOME_VARIABLE'],
+      ['tenantIdFile', '/some/file'],
+      ['tokenFile', 'secrets/other.secret'],
+      ['tokenFile', '/some/file'],
+    ])(
+      'refuses channels.teams.%s set to a value, and never asks the gateway',
+      async (key, value) => {
+        const response = await patchChannels({ enabled: false, [key]: value });
+        expect(response.status).toBe(422);
+        expect(response.body.error).toContain(`channels.teams.${key}`);
+        expect(JSON.stringify(response.body)).not.toContain(value);
+        expect(fetchMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it("passes the card's own save: the stored secret by name, and the host keys cleared with null", async () => {
+      const response = await patchChannels({
+        enabled: true,
+        appId: '11111111-2222-3333-4444-555555555555',
+        tenantId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+        appIdEnv: null,
+        appIdFile: null,
+        tenantIdEnv: null,
+        tenantIdFile: null,
+        tokenFile: 'secrets/teams-app.secret',
+        tokenEnv: null,
+      });
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves other sections and other connectors alone', async () => {
+      const response = await request(app)
+        .patch('/api/mindstone/admin/config/channels')
+        .set('x-test-caller', 'manage')
+        .send({ telegram: { tokenFile: 'secrets/telegram-bot.token' } });
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('calls the gateway with its own credentials and the session user, not the browser headers', async () => {
     await request(app)
       .patch('/api/mindstone/admin/config/memory?ifMatch=%22abc123%22')
