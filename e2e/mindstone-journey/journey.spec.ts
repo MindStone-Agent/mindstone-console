@@ -3395,12 +3395,17 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
   // What J11 changes, as it was before: the default route (the Model step below saves the stub's deployment) and the
   // registered providers (Save endpoint adds enterprise-azure). The finally puts both back, the way J12 does, so J16
   // and later journeys run on the run's own model, not the stub (console #166).
-  const readJ11Config = async () =>
-    (await consoleApi<{ config?: { routing?: { defaultModel?: string } }; etag?: string }>(page, 'GET', '/api/mindstone/admin/config')).json;
-  const registeredIds = async () =>
-    ((await consoleApi<{ registered?: { providerId: string }[] }>(page, 'GET', '/api/mindstone/admin/models')).json?.registered ?? []).map(
-      (p) => p.providerId,
-    );
+  // Both reads throw unless they answered 200: a failed read must not pass for "no route" or "no endpoint".
+  const readJ11Config = async () => {
+    const r = await consoleApi<{ config?: { routing?: { defaultModel?: string } }; etag?: string }>(page, 'GET', '/api/mindstone/admin/config');
+    if (r.status !== 200) throw new Error(`GET /api/mindstone/admin/config answered HTTP ${r.status}`);
+    return r.json;
+  };
+  const registeredIds = async () => {
+    const r = await consoleApi<{ registered?: { providerId: string }[] }>(page, 'GET', '/api/mindstone/admin/models');
+    if (r.status !== 200) throw new Error(`GET /api/mindstone/admin/models answered HTTP ${r.status}`);
+    return (r.json?.registered ?? []).map((p) => p.providerId);
+  };
   const originalModel = (await readJ11Config()).config?.routing?.defaultModel;
   const hadEndpoint = (await registeredIds()).includes('enterprise-azure');
   note(testInfo, `before J11's changes: routing.defaultModel ${originalModel}; enterprise-azure ${hadEndpoint ? 'already registered' : 'not registered'}`);
