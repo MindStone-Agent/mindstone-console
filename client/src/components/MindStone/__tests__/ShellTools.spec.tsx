@@ -426,7 +426,7 @@ describe("when the lock lifts elsewhere while the card's own grant is in flight 
     }
     let answer!: () => void;
     mockPost.mockImplementationOnce(
-      () => new Promise<Json>((resolve) => (answer = () => resolve({ ok: true }))),
+      () => new Promise<{ ok: boolean }>((resolve) => (answer = () => resolve({ ok: true }))),
     );
     render(<Host />);
     await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
