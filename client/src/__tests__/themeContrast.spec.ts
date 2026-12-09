@@ -142,10 +142,12 @@ const SUBMIT_FILLS: string[] = ['--surface-submit', '--surface-submit-hover'];
 /**
  * The chart series colors where the Console renders them (console #159). Every file that renders a
  * series color is listed here with the role each of its series classes plays and what it sits on.
- * The inventory test below fails on a series class anywhere in the client that no entry covers, and
+ * The inventory test below fails on a series class anywhere in the client (tests, the theme plumbing
+ * and the out-of-scope files listed below aside) that no entry covers, and
  * on the other ways it can be written that a pattern can see: `series-${…}`, `'series-' + …`, a bare
  * `'series-N'` string, and the raw `--series-N` variable. A class assembled any other way (`.join`,
- * `.concat`) gets past it. A new series class has to be classified, and is then checked. Each entry names the series it expects,
+ * `.concat`) gets past it. A new series class has to be classified, and unless it is decorative it
+ * is then checked. Each entry names the series it expects,
  * so a pattern that stops matching fails instead of checking nothing.
  *
  * What a test can't see: WHERE a component renders. The `on` lists were read from each component's
