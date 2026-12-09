@@ -51,9 +51,19 @@ export type UpdatesView = {
   updater?: {
     installed?: boolean;
     lastSeen?: string | null;
+    /**
+     * Whether the installer turned the host updater on or off (MindStone-Agent #453): it is on by default, and
+     * `--without-updater` turns it off. Null or absent on a stack the installer didn't make, or a gateway from
+     * before #453.
+     */
+    mode?: 'on' | 'off' | null;
+    /** False only when the updater's heartbeat says this Linux user doesn't linger: it stops at logout. */
+    linger?: false;
     status?: {
       state?: string;
       version?: string;
+      /** The version the run updated from (MindStone-Agent #453). */
+      fromVersion?: string;
       requestedBy?: string;
       startedAt?: string;
       finishedAt?: string;
@@ -124,7 +134,13 @@ export function runText(
     case 'rolling_back':
       return localize('com_mindstone_updates_run_rolling_back', { 0: version });
     case 'succeeded':
-      return localize('com_mindstone_updates_run_succeeded', { 0: version, 1: at });
+      return status.fromVersion
+        ? localize('com_mindstone_updates_run_succeeded_from', {
+            0: version,
+            1: at,
+            2: status.fromVersion,
+          })
+        : localize('com_mindstone_updates_run_succeeded', { 0: version, 1: at });
     case 'rolled_back':
       return localize('com_mindstone_updates_run_rolled_back', {
         0: version,
@@ -144,6 +160,21 @@ export function runText(
 }
 
 const DEFAULT_REPO = 'MindStone-Agent/MindStone-Agent';
+
+/**
+ * Why there's no Update button, by the installer's choice (MindStone-Agent #453): turned off with
+ * --without-updater, on but not checking in, or unknown (a stack the installer didn't make, or a gateway from
+ * before #453). Windows has no host updater yet.
+ */
+export function noUpdaterKey(
+  installer: UpdatesView['installer'],
+  mode: NonNullable<UpdatesView['updater']>['mode'],
+): string {
+  if (installer === 'ps1') return 'com_mindstone_updates_no_updater_windows';
+  if (mode === 'off') return 'com_mindstone_updates_updater_off';
+  if (mode === 'on') return 'com_mindstone_updates_updater_not_running';
+  return 'com_mindstone_updates_no_updater';
+}
 
 /**
  * The update command for a release pair, as the installer that made the install is run (it isn't kept in the install
@@ -433,7 +464,12 @@ export default function UpdatesCard({ className }: { className: string }) {
               )}
               {updater?.installed && !local && !underWay && confirming && (
                 <div data-testid="ms-updates-confirm" className="mt-2 flex flex-col gap-2">
-                  <p>{localize('com_mindstone_updates_confirm', { 0: latest.version })}</p>
+                  <p>
+                    {localize('com_mindstone_updates_confirm', {
+                      0: latest.version,
+                      1: view.current?.version ?? localize('com_mindstone_updates_unknown'),
+                    })}
+                  </p>
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -454,6 +490,13 @@ export default function UpdatesCard({ className }: { className: string }) {
                     </button>
                   </div>
                 </div>
+              )}
+              {/* On Linux without lingering, the updater stops when its user logs out (MindStone-Agent #453):
+                  only an explicit false says so. A macOS heartbeat has no such field. */}
+              {updater?.installed && !local && updater.linger === false && (
+                <p className="mt-2 text-text-secondary" data-testid="ms-updates-linger">
+                  {localize('com_mindstone_updates_linger')}
+                </p>
               )}
               {local && (
                 <>
@@ -508,12 +551,20 @@ export default function UpdatesCard({ className }: { className: string }) {
                     )}
                   </p>
                   <p className="mt-2 text-text-secondary" data-testid="ms-updates-no-updater">
-                    {localize(
-                      view.installer === 'ps1'
-                        ? 'com_mindstone_updates_no_updater_windows'
-                        : 'com_mindstone_updates_no_updater',
-                    )}
+                    {localize(noUpdaterKey(view.installer, updater?.mode))}
                   </p>
+                  {view.installer !== 'ps1' && updater?.mode === 'on' && (
+                    <p
+                      className="mt-1 text-text-secondary"
+                      data-testid="ms-updates-not-running-fix"
+                    >
+                      {localize(
+                        updater.linger === false
+                          ? 'com_mindstone_updates_linger_not_running'
+                          : 'com_mindstone_updates_not_running_log',
+                      )}
+                    </p>
+                  )}
                 </>
               )}
               {!local && !updater?.installed && !command && (
