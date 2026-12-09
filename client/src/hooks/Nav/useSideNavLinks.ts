@@ -197,7 +197,7 @@ export default function useSideNavLinks({
     }
 
     links.push({
-      title: 'com_sidepanel_attach_files',
+      title: 'com_mindstone_chat_attachments',
       label: '',
       icon: AttachmentIcon,
       id: 'files',

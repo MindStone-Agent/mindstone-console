@@ -321,10 +321,10 @@ export default function DataTable<TData, TValue>({ columns, data }: DataTablePro
           size="sm"
           className="w-full"
           onClick={() => setShowFilesModal(true)}
-          aria-label={localize('com_sidepanel_manage_files')}
+          aria-label={localize('com_mindstone_chat_attachments_manage')}
         >
           <ArrowUpLeft className="h-4 w-4" aria-hidden="true" />
-          <span className="ml-2">{localize('com_sidepanel_manage_files')}</span>
+          <span className="ml-2">{localize('com_mindstone_chat_attachments_manage')}</span>
         </Button>
 
         <div
