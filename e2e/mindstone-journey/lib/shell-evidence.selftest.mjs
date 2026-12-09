@@ -1,8 +1,9 @@
 // Offline self-test of J15's turn classification (lib/shell-evidence.js); no Console, no gateway. It requires that
 // - a reply holding the command's value is "ok", whatever the session file says;
 // - a turn with no bash call is (a), naming any other tools it called;
-// - a bash call whose result is an error, or that has no result, is (c), with the error text;
-// - a bash call that ran is (b), with its output and the reply; when no output holds the value, the command it ran;
+// - a bash call whose result is an error (and whose output lacks the value), or that has no result, is (c), with the error text;
+// - a bash call that ran is (b), worded for which miss it was: the output had the value, or no output did (the command it ran);
+// - classifyShellTurn, which J15 calls, never throws: a record that makes the classifier throw is "unclassified";
 // - only the turn whose user message holds the marker counts: a bash call in an earlier or a later turn doesn't;
 // - a session file without that turn is "unclassified", never one of (a), (b) or (c).
 // Run by run-journey.sh with X5.
@@ -11,7 +12,7 @@
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { shellTurnVerdict } = require('./shell-evidence.js');
+const { shellTurnVerdict, classifyShellTurn } = require('./shell-evidence.js');
 
 let failures = 0;
 let checks = 0;
@@ -55,10 +56,18 @@ check(c.calls.length === 1 && c.calls[0].result.isError === true && c.calls[0].a
 // (b)
 const b = verdict([ask, call('t1', cmd), result('t1', `${want}\n`), say('The hash is 0000aaaa0000aaaa.')], 'The hash is 0000aaaa0000aaaa.');
 check(b.kind === 'b' && b.why.includes(`output "${want}"`) && b.why.includes('reply "The hash is 0000aaaa0000aaaa."') && !/no output holds/.test(b.why), '(b): the output had the value, the reply did not');
+check(/^\(b\) the bash tool's output has 951618a84cb117da but the reply doesn't: /.test(b.why), '(b): says the output had the value and the reply left it out');
 const bWrong = verdict([ask, call('t1', "printf '%s' 'other' | sha256sum"), result('t1', 'deadbeef  -'), say('deadbeef')], 'deadbeef');
-check(bWrong.kind === 'b' && /no output holds 951618a84cb117da \(the command it ran: printf '%s' 'other' \| sha256sum\)/.test(bWrong.why), '(b): no output has the value: the command it ran is named');
+check(
+  bWrong.kind === 'b' &&
+    /^\(b\) the bash tool ran, but no output holds 951618a84cb117da, so the command it ran wasn't the one asked for \(printf '%s' 'other' \| sha256sum\)/.test(bWrong.why) &&
+    !/differs from the reply/.test(bWrong.why),
+  '(b): no output has the value: says it ran another command, names it, and never claims output and reply differ',
+);
 const bMixed = verdict([ask, call('t1', cmd), result('t1', 'timeout', true), call('t2', cmd), result('t2', want), say('x')], 'x');
 check(bMixed.kind === 'b' && bMixed.calls.length === 2, '(b): one call errored and a retry ran: it ran, so (b), not (c)');
+const bErrored = verdict([ask, call('t1', cmd), result('t1', `${want}\nexit status 1`, true), say('It failed.')], 'It failed.');
+check(bErrored.kind === 'b' && /output has 951618a84cb117da but the reply doesn't/.test(bErrored.why), '(b): an errored call whose output has the value ran: (b), not (c)');
 
 // The turn, and only the turn
 const earlier = [user('an earlier turn'), call('e1', cmd), result('e1', want), say(want)];
@@ -73,6 +82,19 @@ check(u.kind === 'unclassified' && /no user message holding j15-abc-123/.test(u.
 check(verdict([], 'x').kind === 'unclassified' && verdict(undefined, 'x').kind === 'unclassified', 'unclassified: an empty or missing file');
 check(shellTurnVerdict({ records: [ask, say('x')], marker: '', want, reply: 'x' }).kind === 'unclassified', 'unclassified: no marker never matches every turn');
 check(verdict([{ type: 'model_change', provider: 'p' }, 'not an object', null, ask, say('x')], 'x').kind === 'a', 'records that are not messages are skipped');
+
+// J15 calls classifyShellTurn, which never throws: a record that makes the classifier throw is "unclassified".
+const hostile = msg({ role: 'assistant', content: [{ type: 'toolCall', id: 'h1', name: { toString: 1, valueOf: 1 } }] });
+let threw = false;
+try {
+  verdict([ask, hostile, say('x')], 'x');
+} catch {
+  threw = true;
+}
+check(threw, 'control: that record makes shellTurnVerdict itself throw');
+const safe = classifyShellTurn({ records: [ask, hostile, say('x')], marker, want, reply: 'x' });
+check(safe.kind === 'unclassified' && /couldn't be classified/.test(safe.why), "classifyShellTurn: a record that throws is unclassified, it doesn't throw");
+check(classifyShellTurn({ records: [ask, call('t1', cmd), result('t1', want), say(want)], marker, want, reply: want }).kind === 'ok', 'classifyShellTurn: otherwise the same verdict');
 
 console.log(`shell evidence self-test: ${checks - failures}/${checks} checks passed${failures ? `, ${failures} FAILED` : ''}`);
 process.exit(failures ? 1 : 0);

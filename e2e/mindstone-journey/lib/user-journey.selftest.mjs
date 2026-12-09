@@ -278,6 +278,8 @@ try {
   check(reasons().join('|') === 'J16 MISSING', 'verdict: a stack run with no J16 row is a gate failure ("J16 MISSING"), not a skip');
   fs.writeFileSync(tsv, rows((id) => (id === 'J16' ? 'PENDING' : 'PASS')));
   check(reasons().join('|') === 'J16 PENDING', 'verdict: a PENDING J16 on the stack install fails the gate too');
+  fs.writeFileSync(tsv, rows(() => 'PASS') + 'J16\tPASS\tJ16 title\t\t\n');
+  check(reasons().join('|') === 'J16 x2', 'verdict: two J16 rows, both PASS, fail the gate ("J16 x2"), never pass as one');
   // Playwright's exit 1 from J16 alone is not excused on the stack install (J16 isn't uncounted), and is natively.
   const spec = (title, line, status, errors = []) => ({ title, file: 'journey.spec.ts', line, ok: status === 'passed', tests: [{ results: [{ status, errors }] }] });
   const err = { message: 'x', location: { file: '/abs/e2e/mindstone-journey/journey.spec.ts', line: 3700, column: 3 } };

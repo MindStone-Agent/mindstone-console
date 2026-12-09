@@ -1265,8 +1265,8 @@ export function toolCallsForConversation(conversationId: string): string[] | und
 
 // J15's turn classification (lib/shell-evidence.js), shared with lib/shell-evidence.selftest.mjs.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { shellTurnVerdict } = require('./shell-evidence.js') as {
-  shellTurnVerdict: (arg: { records: unknown[]; marker: string; want: string; reply: string }) => ShellTurnVerdict;
+const { classifyShellTurn } = require('./shell-evidence.js') as {
+  classifyShellTurn: (arg: { records: unknown[]; marker: string; want: string; reply: string }) => ShellTurnVerdict;
 };
 export type ShellTurnVerdict = {
   kind: 'ok' | 'a' | 'b' | 'c' | 'unclassified';
@@ -1299,9 +1299,9 @@ export async function shellTurnEvidence(
     } catch (error) {
       session = { records: [], why: `the gateway's record couldn't be read: ${error instanceof Error ? error.message : String(error)}` };
     }
-    const verdict = session.why
-      ? { kind: 'unclassified' as const, why: session.why, calls: [], otherTools: [] }
-      : shellTurnVerdict({ records: session.records, marker, want, reply });
+    const verdict: ShellTurnVerdict = session.why
+      ? { kind: 'unclassified', why: session.why, calls: [], otherTools: [] }
+      : classifyShellTurn({ records: session.records, marker, want, reply });
     if (verdict.kind !== 'unclassified' || Date.now() - started >= limit) {
       return { ...verdict, conversationId, sessionFile: session.sessionFile ? path.basename(session.sessionFile) : undefined };
     }

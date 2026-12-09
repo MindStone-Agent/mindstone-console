@@ -11,8 +11,9 @@
  * shellTurnVerdict sorts the turn into one of:
  * - "ok": the reply has the command's value;
  * - "a": no bash tool call, so the model answered without running it (model output);
- * - "b": the tool ran and its output differs from the reply;
- * - "c": every bash call was refused or errored (or has no result), with the reason;
+ * - "b": the tool ran and the reply doesn't have the value: either its output has it and the reply left it out, or
+ *   no command it ran printed it (it ran some other command);
+ * - "c": every bash call was refused or errored (or has no result), and none printed the value, with the reason;
  * - "unclassified": the turn isn't in the session file, so nothing can be said.
  * It never decides pass or fail: J15 fails on the reply alone, in every case but "ok".
  */
@@ -95,7 +96,9 @@ function shellTurnVerdict({ records, marker, want, reply }) {
     const others = otherTools.length ? `; it called only ${otherTools.join(', ')}` : '';
     return { kind: 'a', why: `(a) no ${TOOL} tool call: the model answered without running it (model output)${others}`, ...base };
   }
-  const ran = calls.filter((call) => call.result && !call.result.isError);
+  // A call ran if it succeeded, or if its output holds the value anyway (a command that printed it, then exited
+  // non-zero): that output came from running it, so it isn't (c).
+  const ran = calls.filter((call) => call.result && (!call.result.isError || (want && call.result.output.includes(want))));
   if (!ran.length) {
     const reasons = calls.map((call) => (call.result ? `errored: ${clip(call.result.output) || 'no output'}` : 'no result recorded'));
     return { kind: 'c', why: `(c) the ${TOOL} tool was refused or errored: ${reasons.join('; ')}`, ...base };
@@ -103,12 +106,38 @@ function shellTurnVerdict({ records, marker, want, reply }) {
   const right = ran.find((call) => call.result.output.includes(want));
   const shown = right ?? ran[ran.length - 1];
   const command = clip(shown.arguments && typeof shown.arguments === 'object' ? shown.arguments.command : shown.arguments);
-  const wrongOutput = right ? '' : `; no output holds ${want} (the command it ran: ${command || 'none recorded'})`;
-  return {
-    kind: 'b',
-    why: `(b) the ${TOOL} tool ran and its output differs from the reply: output "${clip(shown.result.output)}", reply "${clip(text)}"${wrongOutput}`,
-    ...base,
-  };
+  const seen = `output "${clip(shown.result.output)}", reply "${clip(text)}"`;
+  // Two different misses: the tool printed the value and the reply left it out, or no command it ran printed it.
+  const why = right
+    ? `(b) the ${TOOL} tool's output has ${want} but the reply doesn't: ${seen}`
+    : `(b) the ${TOOL} tool ran, but no output holds ${want}, so the command it ran wasn't the one asked for (${command || 'none recorded'}): ${seen}`;
+  return { kind: 'b', why, ...base };
 }
 
-module.exports = { TOOL, shellTurnVerdict, turnMessages, textOf };
+/**
+ * shellTurnVerdict that never throws: a record malformed enough to throw is evidence that can't be read, so it is
+ * "unclassified", never a verdict. J15 calls this one.
+ */
+function classifyShellTurn(args) {
+  try {
+    return shellTurnVerdict(args);
+  } catch (error) {
+    return {
+      kind: 'unclassified',
+      why: `the gateway's record couldn't be classified: ${clip(error instanceof Error ? error.message : safeString(error))}`,
+      calls: [],
+      otherTools: [],
+    };
+  }
+}
+
+/** String(value), or a placeholder for a value whose conversion throws. */
+function safeString(value) {
+  try {
+    return String(value);
+  } catch {
+    return '(unprintable)';
+  }
+}
+
+module.exports = { TOOL, shellTurnVerdict, classifyShellTurn, turnMessages, textOf };

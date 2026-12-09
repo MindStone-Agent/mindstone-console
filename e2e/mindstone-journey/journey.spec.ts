@@ -3302,7 +3302,7 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
       await attachText(testInfo, 'shell-reply.txt', reply.text);
       await shot(page, testInfo, 'shell-reply');
       // What the gateway recorded for this turn, read before the verdict so a miss names its cause in the row:
-      // (a) no bash call (the model answered on its own), (b) the tool ran but the reply differs from its output, or
+      // (a) no bash call (the model answered on its own), (b) the tool ran but the reply lacks the value (or it ran another command), or
       // (c) the tool was refused or errored. The call and its result go to logs/j15-tool-call.json. It never
       // softens the verdict: anything but the command's value in the reply FAILs.
       const turn = await shellTurnEvidence(reply.conversationId, nonce, want, reply.text);
@@ -3371,6 +3371,10 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
   );
   /** The error that ended J11 early, if one did (a failed put-back is reported next to it). */
   let failure: unknown;
+  // What J11 may have changed, each set just before the click that can change it, so the finally reads and puts back
+  // only those: a J11 that changed nothing (a PENDING before Save endpoint, with advanced settings already on) makes
+  // no put-back reads, and a read that fails then can't be charged to it as a restore failure.
+  const touched = { advanced: false, endpoint: false };
   try {
     // Guided setup again, from the settings page's own link, through Access (turned on with the phrase if it's off).
     await test.step('guided setup, from the settings page', async () => {
@@ -3395,6 +3399,7 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
         await page.locator('section[aria-labelledby="ms-onb-access"]').getByRole('button', { name: 'Next' }).click();
       } else {
         note(testInfo, 'advanced settings off: typed the phrase and turned them on');
+        touched.advanced = true;
         await page.getByRole('textbox', { name: 'Confirmation' }).fill(TYPED_PHRASE);
         await page.getByRole('button', { name: 'Turn on' }).click();
       }
@@ -3451,6 +3456,8 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
       // The screenshot must show dots, not the key.
       await expect(keyInput, 'the API key field is a password field (masked in the screenshot)').toHaveAttribute('type', 'password');
       await shot(page, testInfo, 'form');
+      // Save endpoint registers the endpoint and stores its key; every later change (the Model step's route) follows it.
+      touched.endpoint = true;
       await form.getByRole('button', { name: 'Save endpoint' }).click();
       const done = page.getByTestId('ms-onb-enterprise-done');
       const saved = await appears(done, 60_000);
@@ -3567,39 +3574,41 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
     const lines: string[] = [];
     const failures: string[] = [];
     try {
-      const now = await readJ11Config();
-      const current = now.config?.routing?.defaultModel;
-      if (current === originalModel) {
-        lines.push(`routing.defaultModel ${current}: as before`);
-      } else if (originalModel === undefined) {
-        failures.push(`routing.defaultModel is ${current}; it had no value before J11, and the harness can't unset it`);
-      } else {
-        const query = now.etag ? `?ifMatch=${encodeURIComponent(now.etag)}` : '';
-        const r = await consoleApi<{ error?: string }>(page, 'PATCH', `/api/mindstone/admin/config/routing${query}`, { defaultModel: originalModel });
-        const back = (await readJ11Config()).config?.routing?.defaultModel;
-        lines.push(`routing.defaultModel ${current} put back to ${originalModel}: HTTP ${r.status}, now ${back}`);
-        if (r.status >= 300 || back !== originalModel) failures.push(`routing.defaultModel is ${back}, not ${originalModel} (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
+      if (touched.endpoint) {
+        const now = await readJ11Config();
+        const current = now.config?.routing?.defaultModel;
+        if (current === originalModel) {
+          lines.push(`routing.defaultModel ${current}: as before`);
+        } else if (originalModel === undefined) {
+          failures.push(`routing.defaultModel is ${current}; it had no value before J11, and the harness can't unset it`);
+        } else {
+          const query = now.etag ? `?ifMatch=${encodeURIComponent(now.etag)}` : '';
+          const r = await consoleApi<{ error?: string }>(page, 'PATCH', `/api/mindstone/admin/config/routing${query}`, { defaultModel: originalModel });
+          const back = (await readJ11Config()).config?.routing?.defaultModel;
+          lines.push(`routing.defaultModel ${current} put back to ${originalModel}: HTTP ${r.status}, now ${back}`);
+          if (r.status >= 300 || back !== originalModel) failures.push(`routing.defaultModel is ${back}, not ${originalModel} (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
+        }
+        if (hadEndpoint) {
+          lines.push('enterprise-azure was registered before J11: left registered');
+        } else if (!failures.length && (await registeredIds()).includes('enterprise-azure')) {
+          const r = await consoleApi<{ error?: string }>(page, 'DELETE', '/api/mindstone/admin/providers/enterprise-azure');
+          const gone = !(await registeredIds()).includes('enterprise-azure');
+          lines.push(`enterprise-azure removed: HTTP ${r.status}, ${gone ? 'gone' : 'still registered'}`);
+          if (!gone) failures.push(`enterprise-azure is still registered (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
+        }
+        // The key Save endpoint stored: only names J11 added (one stored before J11 keeps its name, with the stub's key in
+        // it, which can't be put back), and only once the endpoint is gone, so nothing is left registered without its key.
+        // Removing a secret needs advanced settings, so this comes before turning them off.
+        const added = failures.length ? [] : (await stubSecrets()).filter((name) => !secretsBefore.includes(name));
+        for (const name of added) {
+          const r = await consoleApi<{ error?: string }>(page, 'DELETE', `/api/mindstone/admin/secrets/${encodeURIComponent(name)}`);
+          lines.push(`secret ${name} removed: HTTP ${r.status}`);
+          if (r.status !== 200) failures.push(`the secret ${name} is still stored (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
+        }
+        const left = added.length ? (await stubSecrets()).filter((name) => !secretsBefore.includes(name)) : [];
+        if (left.length && !failures.some((f) => f.startsWith('the secret'))) failures.push(`secrets still stored: ${left.join(', ')}`);
       }
-      if (hadEndpoint) {
-        lines.push('enterprise-azure was registered before J11: left registered');
-      } else if (!failures.length && (await registeredIds()).includes('enterprise-azure')) {
-        const r = await consoleApi<{ error?: string }>(page, 'DELETE', '/api/mindstone/admin/providers/enterprise-azure');
-        const gone = !(await registeredIds()).includes('enterprise-azure');
-        lines.push(`enterprise-azure removed: HTTP ${r.status}, ${gone ? 'gone' : 'still registered'}`);
-        if (!gone) failures.push(`enterprise-azure is still registered (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
-      }
-      // The key Save endpoint stored: only names J11 added (one stored before J11 keeps its name, with the stub's key in
-      // it, which can't be put back), and only once the endpoint is gone, so nothing is left registered without its key.
-      // Removing a secret needs advanced settings, so this comes before turning them off.
-      const added = failures.length ? [] : (await stubSecrets()).filter((name) => !secretsBefore.includes(name));
-      for (const name of added) {
-        const r = await consoleApi<{ error?: string }>(page, 'DELETE', `/api/mindstone/admin/secrets/${encodeURIComponent(name)}`);
-        lines.push(`secret ${name} removed: HTTP ${r.status}`);
-        if (r.status !== 200) failures.push(`the secret ${name} is still stored (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
-      }
-      const left = added.length ? (await stubSecrets()).filter((name) => !secretsBefore.includes(name)) : [];
-      if (left.length && !failures.some((f) => f.startsWith('the secret'))) failures.push(`secrets still stored: ${left.join(', ')}`);
-      if (!advancedBefore && (await advancedOn())) {
+      if (touched.advanced && !advancedBefore && (await advancedOn())) {
         const r = await consoleApi<{ error?: string }>(page, 'POST', '/api/mindstone/admin/permissions/advanced', { enabled: false });
         const off = !(await advancedOn());
         lines.push(`advanced settings turned back off: HTTP ${r.status}, ${off ? 'off' : 'still on'}`);
@@ -3608,7 +3617,8 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
     } catch (error) {
       failures.push(`the put-back could not run: ${error instanceof Error ? error.message : String(error)}`);
     }
-    note(testInfo, `J11 put back in the finally: ${lines.join('; ') || 'nothing to put back'}`);
+    const untouched = !touched.endpoint && !touched.advanced;
+    note(testInfo, `J11 put back in the finally: ${lines.join('; ') || (untouched ? 'nothing to put back (J11 changed nothing)' : 'nothing to put back')}`);
     if (failures.length) {
       // A restore failure, whatever J11's own verdict, as J12's is (restore-failures.tsv).
       recordRestoreFailure('J11', failures.join('; '));

@@ -183,7 +183,7 @@ row_reasons() {
 }
 
 # restore_failures <restore-failures.tsv>: the steps that could not put back what they changed (J10's active
-# persona, J11's default model and endpoint, J12's default model, memory setting and USER.md), one "<step>: <what>" line each. Each one counts
+# persona, J11's default model, endpoint, stored key and advanced settings, J12's default model, memory setting and USER.md), one "<step>: <what>" line each. Each one counts
 # against the gate AND the DEMO SUBSET, whatever that step's own verdict: an uncounted step must not silently
 # change what the counted steps after it run on.
 restore_failures() {
