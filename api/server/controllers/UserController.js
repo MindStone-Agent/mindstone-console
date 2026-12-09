@@ -535,7 +535,8 @@ const deleteUserAccount = async (req) => {
     // pauses under that same token, so the rows are never taken over, and a failed deletion
     // leaves them paused for Enable to restore rather than turning them back on.
     scheduleSuspensionToken = accountDisabled ? disabledScheduleToken(user.id) : randomUUID();
-    if (!(await quiesceUserSchedules(user.id, scheduleSuspensionToken))) {
+    const quiesceCause = accountDisabled ? 'disabled' : 'deletion';
+    if (!(await quiesceUserSchedules(user.id, scheduleSuspensionToken, quiesceCause))) {
       throw new Error('Scheduled executions could not be confirmed stopped');
     }
     await stopUserGenerations(user.id, tenantId);

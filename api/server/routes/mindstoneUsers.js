@@ -496,7 +496,8 @@ router.post('/:id/enable', requireManage, async (req, res) => {
 
 // #164: in the account's turn too, so a Delete never overlaps an Enable or a stop of the same account.
 router.delete('/:id', requireManage, (req, res) =>
-  users.withAccountLock(req.params.id, () =>
+  // Keyed as the other account actions key it (the stored id is lowercase hex).
+  users.withAccountLock(String(req.params.id).toLowerCase(), () =>
     users.withAdminChangeLock(async () => {
       let started = false;
       try {

@@ -54,7 +54,8 @@ const TERMINAL_JOB_OUTCOMES: Record<string, ScheduleRunOutcomeStatus | undefined
 
 /**
  * Why a user's schedules are being quiesced: the account is being deleted, or it was disabled
- * (MindStone Console #164) and comes back on Enable. Only the reason text recorded on a run differs.
+ * (MindStone Console #164) and comes back on Enable. Only the reason a quiesce records on a run it
+ * settles itself differs; a live run it aborts is recorded by its own generation first.
  */
 export type QuiesceCause = 'deletion' | 'disabled';
 
@@ -68,12 +69,6 @@ const QUIESCE_SETTLE_ERRORS: Record<
     interrupted: 'Account disabled while awaiting approval',
     error: 'Run ended in error',
   },
-};
-
-/** Reason text recorded on a run a quiesce aborted while it was active, by cause. */
-const QUIESCE_ABORT_ERRORS: Record<QuiesceCause, string> = {
-  deletion: 'Schedule deleted while the run was active',
-  disabled: 'Account disabled while the run was active',
 };
 
 /** Short schedule-document fence spanning capacity admission -> approval CAS. */
@@ -1277,7 +1272,7 @@ export function createSchedulesService(
   async function abortActiveRun(
     run: { scheduleId: string; scheduledFor: Date; conversationId?: string },
     preserve: boolean,
-    options?: { stampRenewal?: boolean; settleAfterAbort?: boolean; error?: string },
+    options?: { stampRenewal?: boolean; settleAfterAbort?: boolean },
   ): Promise<boolean> {
     if (!run.conversationId) {
       return false;
@@ -1325,7 +1320,7 @@ export function createSchedulesService(
       scheduledFor: run.scheduledFor,
       status: 'interrupted',
       conversationId: run.conversationId,
-      error: options?.error ?? QUIESCE_ABORT_ERRORS.deletion,
+      error: 'Schedule deleted while the run was active',
     });
     if (!recorded) {
       return false;
@@ -1689,7 +1684,7 @@ export function createSchedulesService(
       }
       // Not settleable here (a live generation, or an unknown job): abort it and let the
       // bounded drain below wait for its own terminal outcome to land.
-      const aborted = await abortActiveRun(run, false, { error: QUIESCE_ABORT_ERRORS[cause] });
+      const aborted = await abortActiveRun(run, false);
       if (!aborted && run.conversationId) {
         unconfirmed.push(run.conversationId);
       }

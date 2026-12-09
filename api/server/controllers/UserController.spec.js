@@ -502,7 +502,11 @@ describe('deleteUserController', () => {
     );
     expect(mockDrainAgentTriggerDeliveriesForUser).toHaveBeenCalledWith(userId.toString());
     expect(mockCancelAndDrainSubagentThreads).toHaveBeenCalledWith(userId.toString(), undefined);
-    expect(mockQuiesceUserSchedules).toHaveBeenCalledWith(userId.toString(), expect.any(String));
+    expect(mockQuiesceUserSchedules).toHaveBeenCalledWith(
+      userId.toString(),
+      expect.any(String),
+      'deletion',
+    );
     expect(beginAgentTriggerUserDeletion.mock.invocationCallOrder[0]).toBeLessThan(
       mockPrepareAgentTriggerUserPurge.mock.invocationCallOrder[0],
     );
@@ -923,6 +927,7 @@ describe('deleteUserController', () => {
     expect(mockQuiesceUserSchedules.mock.calls[0]).toEqual([
       userIdString,
       `account-disabled:${userIdString}`,
+      'disabled',
     ]);
     // Still disabled, so nothing is turned back on: Enable restores them.
     expect(mockRestoreUserSchedules).not.toHaveBeenCalled();
