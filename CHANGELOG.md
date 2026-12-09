@@ -6,6 +6,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Fixed
+- **The Static checks dependency scan reads only the repository's own sources** (#180). The step "Extract Dependencies Used in Source Code" runs when a manifest, the lockfile or any `api`/`client` source changes (most pull requests), and its five greps crawled the installed `node_modules` too, minified files included, with no folder excluded. It stalled the 0.2.4-beta release PR three times (over 13 minutes once). Its lists also took in every import found inside installed packages, so a dependency that only another package imports was counted as used and the unused-dependency check could never report it. Now every grep skips `node_modules`, `dist`, `build`, `coverage` and `.git` (none of them holds tracked source), and the step has a 5-minute timeout so a stall fails visibly. Replayed locally with the workflow's own steps and depcheck 1.4.7: the five lists with `node_modules` present now equal the old scan's on a clean checkout, the scan takes 6 seconds instead of 133, the unused-dependency result on main is unchanged (none), and a planted dependency that only installed packages import (`anser`) is now reported, where the old scan hid it.
+
 ## [0.2.4-beta] - 2026-12-09
 
 Tested with **MindStone-Agent 0.3.5-beta**.
