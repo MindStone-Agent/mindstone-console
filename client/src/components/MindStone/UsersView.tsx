@@ -634,8 +634,8 @@ export default function MindStoneUsersView() {
                           </span>
                         </span>
                       </p>
-                      {/* text-pretty: no fact's last word left alone on a line ("sign-in"). */}
-                      <p className="text-pretty text-xs text-text-secondary">
+                      {/* Balanced, so when it wraps no word is left alone on the last line ("sign-in"). */}
+                      <p className="text-balance text-xs text-text-secondary">
                         {roleLabel(u.role)}
                         {' · '}
                         <span className={u.status === 'disabled' ? 'text-status-error' : undefined}>

@@ -688,7 +688,7 @@ describe('MindStone > Users first-run polish (#178)', () => {
     render(<MindStoneUsersView />);
     await screen.findByTestId('ms-user-pat@example.com');
     const line = within(row('pat@example.com')).getByText(/Changes password at next sign-in/);
-    expect(line).toHaveClass('text-pretty');
+    expect(line).toHaveClass('text-balance');
   });
 
   it('every button is at least 44 px tall at phone width', async () => {
