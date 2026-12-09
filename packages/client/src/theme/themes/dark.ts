@@ -132,7 +132,7 @@ export const darkTheme: IThemeRGB = {
   'rgb-series-3': '6 164 158', // #06a49e (aqua; a step lighter for 3:1 on hovered and selected rows, #159)
   'rgb-series-4': '200 133 12', // #c8850c (amber)
   'rgb-series-5': '215 89 135', // #d75987 (magenta; a step lighter for 3:1 on hovered and selected rows, #159)
-  'rgb-series-6': '178 115 254', // #b273fe (violet; a step lighter for badge contrast and on hovered and selected rows, #159)
+  'rgb-series-6': '177 114 254', // #b172fe (violet; a step lighter for badge contrast, #159)
   'rgb-series-7': '80 167 49', // #50a731 (green)
   'rgb-series-8': '120 130 190', // #8082be (indigo)
 
