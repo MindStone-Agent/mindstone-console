@@ -421,6 +421,8 @@ const executeOpenAIChatCompletion = async (envelope, { req, res }) => {
     /** Conversation delete-all uses the shared owner-admission fence. Remote
      * execution must observe it after durable enrollment and before provider work. */
     isPrincipalActive: db.isSubagentOwnerAdmissible,
+    /** MindStone Console #164: and refused for an account an Admin has disabled. */
+    isAccountDisabled: db.isAccountDisabled,
     beforeSettle: (execution) => {
       if (!artifactWritesCovered && artifactPromises.length > 0) {
         execution.track(

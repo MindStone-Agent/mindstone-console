@@ -40,6 +40,7 @@ describe('MindStone sidebar section (#53)', () => {
         '/mindstone/documents',
         '/mindstone/memory',
         '/mindstone/approvals',
+        '/mindstone/users',
         '/mindstone',
       ]),
     );

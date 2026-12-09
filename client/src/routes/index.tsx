@@ -2,7 +2,6 @@ import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom';
 import {
   Login,
   VerifyEmail,
-  Registration,
   ResetPassword,
   ApiErrorWatcher,
   TwoFactorScreen,
@@ -20,6 +19,7 @@ import MindStoneSecretsView from '~/components/MindStone/SecretsView';
 import MindStoneModelsView from '~/components/MindStone/ModelsView';
 import MindStoneSkillsView from '~/components/MindStone/SkillsView';
 import MindStoneMemoryView from '~/components/MindStone/MemoryView';
+import MindStoneUsersView from '~/components/MindStone/UsersView';
 import MindStoneUsageView from '~/components/MindStone/UsageView';
 import MindStoneMcpView from '~/components/MindStone/McpView';
 import { OAuthSuccess, OAuthError } from '~/components/OAuth';
@@ -101,8 +101,9 @@ export const router = createBrowserRouter(
       errorElement: <RouteErrorBoundary />,
       children: [
         {
+          /** MindStone Console #160: no sign-up page; Admins create accounts, so /register goes to sign-in. */
           path: 'register',
-          element: <Registration />,
+          element: <Navigate to="/login" replace={true} />,
         },
         {
           path: 'forgot-password',
@@ -187,6 +188,15 @@ export const router = createBrowserRouter(
               element: (
                 <MindStoneAdminRoute>
                   <MindStoneApprovalsView />
+                </MindStoneAdminRoute>
+              ),
+            },
+            {
+              /** MindStone Users (console #160). The server routes enforce admin. */
+              path: 'mindstone/users',
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneUsersView />
                 </MindStoneAdminRoute>
               ),
             },

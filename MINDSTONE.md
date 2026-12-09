@@ -34,7 +34,7 @@ This repository is **MindStone Console**, the web interface for [MindStone-Agent
 | Model providers (MindStone-Agent #126, #98) | A `/mindstone/providers` page: the providers, a live Test for each, API keys for hosted providers, and enterprise endpoints to add or remove. Setting a key, adding, testing and removing need advanced settings. |
 | Models (#92) | A `/mindstone/models` page: the default model, each agent's model, the vision model and conversation length, each saved as a patch of one config section. The session reload size sits under Advanced and needs advanced settings. |
 | MCP servers (#68) | A `/mindstone/mcp` page: add an HTTPS tool server, look at its tools with the text the agent would be told, and allow them one at a time. Every change needs advanced settings. |
-| Documents (#91) | A `/mindstone/documents` page: add `.md` and `.txt` files to the shared knowledge base `documents`, see its documents and index state, and remove an uploaded one (`KbDocuments.tsx`, also used for a persona's knowledge bases). |
+| Knowledge base (#91, renamed from Documents in #153) | A `/mindstone/documents` page: add `.md` and `.txt` files to the shared knowledge base `documents`, see its documents and index state, and remove an uploaded one (`KbDocuments.tsx`, also used for a persona's knowledge bases). Its help block says what goes there, how the agent uses it, how chat attachments differ and how personas use it. LibreChat's file list is labeled **Chat attachments**, with a scope note (`ChatAttachmentsScope.tsx`) in the side panel, its dialog and Settings > Data. |
 | Stopped before any reply (#93, #97) | A reply stopped before its first word says "Stopped before any reply" instead of showing an empty bubble (`StoppedBeforeReply.tsx`). |
 | Diagnostics | The gateway's doctor report and its log. |
 | Restart | Restart the gateway from the settings page. The gateway checks which supervisor it runs under before exiting. |
@@ -53,7 +53,7 @@ Use the files in `mindstone/` only. The repo root's `docker-compose.yml`, `deplo
 1. Start the MindStone-Agent gateway with chat completions enabled and token auth (its default port is 19789).
 2. `cd mindstone && cp .env.example .env`, fill in the secrets and the gateway token. For the settings page, also set `MINDSTONE_ADMIN_TOKEN`, and on the gateway set `gateway.admin.tokenSha256` to its SHA-256, so the gateway never holds the credential itself. Hash it from its file (`printf %s "$(cat <file>)" | shasum -a 256`), never by pasting it. The settings page needs an admin with `read:configs` (to view) and `manage:configs` (to change), platform-wide; the default ADMIN role has both.
 3. `docker compose up -d --build`. The page is published on 127.0.0.1:3080 only.
-4. Create the admin: `docker compose exec console npm run create-user <email> "<name>" <username>` (it asks for the password). The first account created is the admin, and later ones are users. Registration from the page is off (`ALLOW_REGISTRATION=false`); turn it on only on a network you trust, since the first account to register becomes the admin.
+4. Create the admin: `docker compose exec console npm run create-user <email> "<name>" <username>` (it asks for the password). The first account created is the admin, and later ones are users. There is no sign-up page, whatever `ALLOW_REGISTRATION` says. After the first account, an Admin adds people on MindStone > Users.
 5. Open http://localhost:3080 and sign in.
 
 ## License

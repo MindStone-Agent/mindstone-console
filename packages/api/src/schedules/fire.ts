@@ -278,6 +278,13 @@ export async function fireSchedule(
       return { fired: false, skipped: 'disabled' as const };
     }
 
+    // MindStone Console #160: a disabled owner runs nothing. The occurrence is consumed, not the
+    // schedule, so enabling the account brings its schedules back.
+    if (user.disabled) {
+      await advance();
+      return { fired: false, skipped: 'user_disabled' as const };
+    }
+
     // Account-deletion barrier, re-checked at the DISPATCH boundary. Admission (the
     // create/update/run-now handlers) is the primary gate, but there is always a window
     // between admission and persistence, so the owner is re-checked immediately before a

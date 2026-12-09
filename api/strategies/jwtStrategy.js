@@ -3,6 +3,11 @@ const { logger, runAsSystem } = require('@librechat/data-schemas');
 const { SystemRoles } = require('librechat-data-provider');
 const { Strategy: JwtStrategy, ExtractJwt } = require('passport-jwt');
 const { getUserById, updateUser } = require('~/models');
+const {
+  isDisabled,
+  ACCOUNT_DISABLED_CODE,
+  ACCOUNT_DISABLED_MESSAGE,
+} = require('~/server/services/MindStone/accountState');
 
 const AGENT_TRIGGER_ADMISSION_PATHS = ['/api/agents/chat/agents', '/api/agents/chat/steer/deliver'];
 
@@ -45,6 +50,11 @@ const jwtLogin = () =>
             message: 'Account deletion is in progress',
             code: 'ACCOUNT_DELETION_IN_PROGRESS',
           });
+          return;
+        }
+        /** MindStone Console #160: a disabled account's open session dies on its next request. */
+        if (isDisabled(user)) {
+          done(null, false, { message: ACCOUNT_DISABLED_MESSAGE, code: ACCOUNT_DISABLED_CODE });
           return;
         }
         if (user) {

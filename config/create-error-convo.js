@@ -245,6 +245,10 @@ const ERROR_CASES = [
   payloadCase('Authentication rejected from another site', {
     code: ErrorTypes.AUTH_CROSS_ORIGIN,
   }),
+  payloadCase('Account disabled by an Admin', { code: ErrorTypes.ACCOUNT_DISABLED }),
+  payloadCase('Temporary password not yet changed', {
+    code: ErrorTypes.PASSWORD_CHANGE_REQUIRED,
+  }),
 
   /* ---------- violations ---------- */
   payloadCase('Account banned', { type: ViolationTypes.BAN }),

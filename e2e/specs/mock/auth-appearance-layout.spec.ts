@@ -1,39 +1,69 @@
 import { expect, test } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 /**
- * The Theme and Color mode picker on the sign-in page (console #154) must never cover the form. With
- * its visible labels it wraps to two rows on a small phone, so it sits in the page's flow below the
- * form rather than absolutely over the page.
+ * The Theme and Color mode picker on the signed-out pages (console #154) must never cover what the page
+ * is for. With its visible labels it wraps to two rows on a small phone, so it sits in the page's flow
+ * below the content rather than absolutely over the page. Checked at 320x568 on every page that shows
+ * it: sign-in, forgot password (both in AuthLayout) and email verification (its own layout).
  */
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 320, height: 568 } });
 
-test('sign-in page at 320x568: the appearance picker leaves the form usable', async ({ page }) => {
-  await page.goto('/login');
+/** `target`'s center belongs to it (nothing is painted over it), and `content` and the picker never overlap. */
+async function expectPickerClear(page: Page, target: Locator, content: Locator, what: string) {
   const picker = page.getByTestId('ms-compact-appearance');
   await expect(picker).toBeVisible();
-  const form = page.locator('form').first();
-  const button = page.getByTestId('login-button');
-  await expect(button).toBeVisible();
+  await expect(target).toBeVisible();
 
-  // The point at the center of Continue belongs to the button, not to the picker.
-  await button.scrollIntoViewIfNeeded();
-  const onTop = await button.evaluate((el) => {
+  await target.scrollIntoViewIfNeeded();
+  const onTop = await target.evaluate((el) => {
     const rect = el.getBoundingClientRect();
     const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
     return hit !== null && (hit === el || el.contains(hit));
   });
-  expect(onTop, 'nothing covers the Continue button').toBe(true);
+  expect(onTop, `nothing covers ${what}`).toBe(true);
 
-  // The picker and the form don't overlap anywhere.
-  const formBox = await form.boundingBox();
+  const contentBox = await content.boundingBox();
   const pickerBox = await picker.boundingBox();
-  expect(formBox && pickerBox, 'both have a box').toBeTruthy();
-  if (formBox && pickerBox) {
+  expect(contentBox && pickerBox, 'both have a box').toBeTruthy();
+  if (contentBox && pickerBox) {
     const overlaps =
-      formBox.x < pickerBox.x + pickerBox.width &&
-      pickerBox.x < formBox.x + formBox.width &&
-      formBox.y < pickerBox.y + pickerBox.height &&
-      pickerBox.y < formBox.y + formBox.height;
-    expect(overlaps, 'the picker does not overlap the sign-in form').toBe(false);
+      contentBox.x < pickerBox.x + pickerBox.width &&
+      pickerBox.x < contentBox.x + contentBox.width &&
+      contentBox.y < pickerBox.y + pickerBox.height &&
+      pickerBox.y < contentBox.y + contentBox.height;
+    expect(overlaps, `the picker does not overlap ${what}`).toBe(false);
   }
+}
+
+test('sign-in page at 320x568: the appearance picker leaves the form usable', async ({ page }) => {
+  await page.goto('/login');
+  await expectPickerClear(
+    page,
+    page.getByTestId('login-button'),
+    page.locator('form').first(),
+    'the sign-in form and its Continue button',
+  );
+});
+
+test('forgot-password page at 320x568: the appearance picker leaves the form usable', async ({
+  page,
+}) => {
+  await page.goto('/forgot-password');
+  await expectPickerClear(
+    page,
+    page.getByRole('button', { name: 'Continue with password reset' }),
+    page.getByRole('form', { name: 'Password reset form' }),
+    'the password reset form and its Continue button',
+  );
+});
+
+test('email verification page at 320x568: the appearance picker leaves the message readable', async ({
+  page,
+}) => {
+  // With no token in the link, the page says so and offers nothing else to click.
+  await page.goto('/verify');
+  const heading = page.getByRole('heading', { level: 1 });
+  await expect(heading).not.toHaveText(/in progress/i, { timeout: 15_000 });
+  await expectPickerClear(page, heading, heading, 'the verification message');
 });

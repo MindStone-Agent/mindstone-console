@@ -135,6 +135,7 @@ export function createUserMethods(
     recoveredAt: Date,
   ) => Promise<'acquired' | 'in_progress' | 'missing'>;
   cancelAgentTriggerUserDeletion: (userId: string, startedAt: Date) => Promise<boolean>;
+  isAccountDisabled: (userId: string) => Promise<boolean>;
   isAgentTriggerPrincipalActive: (userId: string) => Promise<boolean>;
   fenceSubagentAdmission: (userId: string, token: string, fencedUntil: Date) => Promise<void>;
   renewSubagentAdmission: (userId: string, token: string, fencedUntil: Date) => Promise<boolean>;
@@ -483,6 +484,18 @@ export function createUserMethods(
       return true;
     }
     return false;
+  }
+
+  /**
+   * MindStone Console #164: whether an Admin has disabled the account. Admission paths recheck it
+   * after their job exists, beside the account-deletion fence, so work already past sign-in when
+   * the account is disabled can't start (and a job created before the disable is in the stop's
+   * snapshot). It is kept apart from the deletion predicates on purpose: those also gate writes
+   * (usage, task results) that must still happen for an account that will be enabled again.
+   */
+  async function isAccountDisabled(userId: string): Promise<boolean> {
+    const User = mongoose.models.User;
+    return (await User.exists({ _id: userId, disabledAt: { $ne: null } })) != null;
   }
 
   async function isAgentTriggerPrincipalActive(userId: string): Promise<boolean> {
@@ -868,6 +881,7 @@ export function createUserMethods(
     beginAgentTriggerUserDeletion,
     recoverStaleAgentTriggerUserDeletion,
     cancelAgentTriggerUserDeletion,
+    isAccountDisabled,
     isAgentTriggerPrincipalActive,
     fenceSubagentAdmission,
     renewSubagentAdmission,

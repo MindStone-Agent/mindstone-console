@@ -331,6 +331,8 @@ export type TUser = {
     /** The person's light/dark mode (MindStone Console #154). */
     themeMode?: 'light' | 'dark' | 'system';
   };
+  /** MindStone Console #160: the password is temporary and must be changed before anything else. */
+  mustChangePassword?: boolean;
   createdAt: string;
   updatedAt: string;
 };

@@ -184,3 +184,32 @@ describe('jwtStrategy', () => {
     );
   });
 });
+
+describe('jwtStrategy – disabled account (MindStone Console #160)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    updateUser.mockResolvedValue({});
+    jwtLogin();
+  });
+
+  it('refuses a disabled account on every request, so an open session dies on its next one', async () => {
+    getUserById.mockResolvedValue({
+      _id: { toString: () => 'user-off' },
+      role: SystemRoles.USER,
+      disabledAt: new Date(),
+    });
+    const { user, info } = await invokeVerify({ id: 'user-off' });
+    expect(user).toBe(false);
+    expect(info).toMatchObject({ code: 'account_disabled' });
+  });
+
+  it('lets an enabled account through', async () => {
+    getUserById.mockResolvedValue({
+      _id: { toString: () => 'user-on' },
+      role: SystemRoles.USER,
+      disabledAt: null,
+    });
+    const { user } = await invokeVerify({ id: 'user-on' });
+    expect(user.id).toBe('user-on');
+  });
+});

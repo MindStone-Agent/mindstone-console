@@ -413,6 +413,7 @@ const startServer = async () => {
   app.use('/api/mindstone-usage', routes.mindstoneUsage);
   app.use('/api/mindstone-plan', routes.mindstonePlan);
   app.use('/api/mindstone-appearance', routes.mindstoneAppearance);
+  app.use('/api/mindstone-users', routes.mindstoneUsers);
   app.use('/api/admin/groups', routes.adminGroups);
   app.use('/api/admin/roles', routes.adminRoles);
   app.use('/api/admin/skills', routes.adminSkills);
@@ -421,6 +422,8 @@ const startServer = async () => {
   app.use('/api/actions', routes.actions);
   app.use('/api/keys', routes.keys);
   app.use('/api/api-keys', routes.apiKeys);
+  /** MindStone Console #160: ahead of /api/user, which would otherwise take the path. */
+  app.use('/api/user/password', routes.mindstonePassword);
   app.use('/api/user', routes.user);
   app.use('/api/search', routes.search);
   app.use('/api/messages', routes.messages);

@@ -897,3 +897,69 @@ describe('requireRumProxyAuth', () => {
     expect(res.end).toHaveBeenCalled();
   });
 });
+
+describe('requireJwtAuth account state (MindStone Console #160)', () => {
+  /** Resolves 'next' when the request goes on, or the refusal sent. */
+  function run(user, originalUrl, extra = {}) {
+    return new Promise((resolve) => {
+      const req = mockReq(user, { originalUrl, ...extra });
+      const res = mockRes();
+      res.json.mockImplementation((body) => {
+        resolve({ status: res.status.mock.calls[0]?.[0], body });
+        return res;
+      });
+      requireJwtAuth(req, res, () => resolve('next'));
+    });
+  }
+
+  const temp = { _id: 'user-temp', id: 'user-temp', mustChangePassword: true };
+
+  it('a temporary password reaches only who-am-I, changing it, sign-out, refresh and config', async () => {
+    for (const url of ['/api/user', '/api/user/password', '/api/auth/logout', '/api/config?x=1']) {
+      expect([url, await run(temp, url)]).toEqual([url, 'next']);
+    }
+    for (const url of [
+      '/api/convos',
+      '/api/agents/chat',
+      '/api/mindstone-users',
+      '/api/user/terms',
+    ]) {
+      expect([url, await run(temp, url)]).toEqual([
+        url,
+        {
+          status: 403,
+          body: {
+            message: 'Change your temporary password to continue.',
+            code: 'password_change_required',
+          },
+        },
+      ]);
+    }
+  });
+
+  it('an account without a temporary password goes everywhere', async () => {
+    const user = { _id: 'user-ok', id: 'user-ok', mustChangePassword: false };
+    expect(await run(user, '/api/convos')).toBe('next');
+  });
+
+  it('a disabled account’s refusal carries its code, so the client can say why', async () => {
+    const result = await run(null, '/api/convos', {
+      _mockStrategies: {
+        jwt: { user: false, info: { message: 'disabled', code: 'account_disabled' }, status: 401 },
+      },
+    });
+    expect(result).toEqual({
+      status: 401,
+      body: { message: 'disabled', code: 'account_disabled' },
+    });
+  });
+
+  it('other strategy codes are not passed on', async () => {
+    const result = await run(null, '/api/convos', {
+      _mockStrategies: {
+        jwt: { user: false, info: { message: 'nope', code: 'SOMETHING_ELSE' }, status: 401 },
+      },
+    });
+    expect(result).toEqual({ status: 401, body: { message: 'nope' } });
+  });
+});

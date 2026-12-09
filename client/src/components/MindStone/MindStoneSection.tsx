@@ -17,6 +17,7 @@ import {
   Settings,
   BarChart3,
   CheckSquare,
+  Users,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { TranslationKeys } from '~/hooks';
@@ -33,6 +34,7 @@ export const MINDSTONE_PAGES: { to: string; label: TranslationKeys; icon: Lucide
   { to: '/mindstone/providers', label: 'com_mindstone_prov_title', icon: Server },
   { to: '/mindstone/models', label: 'com_mindstone_models_title', icon: Cpu },
   { to: '/mindstone/mcp', label: 'com_mindstone_mcp_title', icon: Plug },
+  { to: '/mindstone/users', label: 'com_mindstone_users_title', icon: Users },
   { to: '/mindstone/usage', label: 'com_mindstone_usage_title', icon: BarChart3 },
   { to: '/mindstone', label: 'com_mindstone_settings_title', icon: Settings },
 ];

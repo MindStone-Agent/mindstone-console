@@ -253,12 +253,18 @@ const startAuthRecovery = (retryRefresh?: boolean) => {
   return state.refreshPromise;
 };
 
-const redirectToLoginOnce = () => {
+/** MindStone Console #160: dispatched on window when the server says the password must be changed first. */
+export const PASSWORD_CHANGE_REQUIRED_EVENT = 'mindstone:password-change-required';
+
+/** `reason`: an error code the sign-in page explains (MindStone Console #160: `account_disabled`). */
+const redirectToLoginOnce = (reason?: string) => {
   if (isAuthRedirectInProgress()) {
     return;
   }
 
-  const href = endpoints.apiBaseUrl() + endpoints.buildLoginRedirectUrl();
+  const href =
+    endpoints.apiBaseUrl() +
+    (reason ? `/login?error=${encodeURIComponent(reason)}` : endpoints.buildLoginRedirectUrl());
   setAuthRedirectStartedAt();
   window.dispatchEvent(new CustomEvent(AUTH_REDIRECT_EVENT, { detail: { href } }));
   window.location.href = href;
@@ -408,6 +414,22 @@ if (typeof window !== 'undefined') {
       }
 
       if (isAuthRedirectInProgress()) {
+        return Promise.reject(error);
+      }
+
+      /** MindStone Console #160: the password became a temporary one (an Admin reset it); the app
+       *  shows the change-password screen. Setting a flag, so a burst of these can't loop. */
+      if (
+        error.response.status === 403 &&
+        error.response.data?.code === 'password_change_required'
+      ) {
+        window.dispatchEvent(new CustomEvent(PASSWORD_CHANGE_REQUIRED_EVENT));
+        return Promise.reject(error);
+      }
+
+      /** MindStone Console #160: a disabled account can't refresh its way back; say why at sign-in. */
+      if (error.response.status === 401 && error.response.data?.code === 'account_disabled') {
+        redirectToLoginOnce('account_disabled');
         return Promise.reject(error);
       }
 

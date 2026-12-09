@@ -8,7 +8,7 @@ const mockSendOpenIDAuthResponse = jest.fn();
 const mockGetLogStores = jest.fn();
 const mockCheckBan = jest.fn();
 const mockGenerateToken = jest.fn();
-const mockLogger = { info: jest.fn(), error: jest.fn() };
+const mockLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
 jest.mock('librechat-data-provider', () => ({
   CacheKeys: { ADMIN_OAUTH_EXCHANGE: 'admin-oauth-exchange' },
@@ -240,4 +240,38 @@ describe('createOAuthHandler', () => {
       expect.any(Number),
     );
   });
+});
+
+describe('createOAuthHandler and a disabled account (MindStone Console #160)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockCheckBan.mockResolvedValue(undefined);
+    mockIsEnabled.mockImplementation((value) => value === 'true' || value === true);
+  });
+
+  it.each([
+    ['the admin panel exchange', true, 'false'],
+    ['token reuse (OPENID_REUSE_TOKENS)', false, 'true'],
+    ['a normal sign-in', false, 'false'],
+  ])(
+    '%s gives a disabled account no tokens and sends it to sign-in with the reason',
+    async (_, adminPanel, reuse) => {
+      process.env.OPENID_REUSE_TOKENS = reuse;
+      mockIsAdminPanelRedirect.mockReturnValue(adminPanel);
+      const req = buildReq();
+      req.user.disabledAt = new Date();
+      const res = buildRes();
+      await createOAuthHandler('http://admin.example.com/auth/openid/callback')(
+        req,
+        res,
+        jest.fn(),
+      );
+      expect(res.redirect).toHaveBeenCalledTimes(1);
+      expect(res.redirect.mock.calls[0][0]).toMatch(/\/login\?error=account_disabled$/);
+      expect(mockSetAuthTokens).not.toHaveBeenCalled();
+      expect(mockSendOpenIDAuthResponse).not.toHaveBeenCalled();
+      expect(mockGenerateToken).not.toHaveBeenCalled();
+      expect(mockGenerateAdminExchangeCode).not.toHaveBeenCalled();
+    },
+  );
 });

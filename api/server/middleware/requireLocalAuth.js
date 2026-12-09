@@ -9,7 +9,8 @@ const requireLocalAuth = (req, res, next) => {
     }
     if (!user) {
       logger.debug('[requireLocalAuth] Error: No user');
-      return res.status(404).send(info);
+      /** MindStone Console #160: a disabled account is refused with 403, not "not found". */
+      return res.status(info?.status === 403 ? 403 : 404).send(info);
     }
     if (info && info.message) {
       logger.debug('[requireLocalAuth] Error: ' + info.message);

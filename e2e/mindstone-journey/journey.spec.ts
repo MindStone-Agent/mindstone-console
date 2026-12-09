@@ -63,6 +63,7 @@ import {
   controlForConversation,
   memoryStoreFilesWith,
   messageText,
+  conversationId,
   navigate,
   note,
   probeGatewayAdmin,
@@ -90,6 +91,8 @@ import {
   personaTurnForConversation,
   uiResponse,
   answeredInConversation,
+  stoppedReplyEvidence,
+  shellTurnEvidence,
   j12Decision,
   parityReasons,
   pickAlternateModel,
@@ -118,6 +121,8 @@ import {
   expectProbe,
   stackModeDecision,
   scaffoldExpectations,
+  j16RouteReasons,
+  redactAuthBody,
 } from './lib/journey';
 import type { FlowName, IndexVector, ParityRow, PersonaTurnEvidence, Reply, StoredMessage } from './lib/journey';
 
@@ -140,7 +145,7 @@ const ISSUES = {
 const TYPED_PHRASE = 'Enable advanced settings ';
 
 /** The links in /mindstone's status section today (the setup link reads "Run guided setup again" once set up). */
-const TODAY_STATUS_LINKS = ['Run guided setup again', 'Diagnostics', 'Approvals', 'Skills', 'Documents'];
+const TODAY_STATUS_LINKS = ['Run guided setup again', 'Diagnostics', 'Approvals', 'Skills', 'Knowledge base'];
 
 /**
  * Left out of the comparison: links inside the #102 checklist items (a step's
@@ -187,12 +192,14 @@ test.beforeAll(async ({ browser }) => {
   page = await context.newPage();
 });
 
-// GUARD: Playwright charges an error in this hook to the worker's LAST test, which is J11 (checked: the
-// json report puts it in J11's result, located at this hook's line). Where J11 isn't counted (no
-// UAT_EXPECT_ENTERPRISE, and always for the DEMO SUBSET), J11's excuse must not cover it: lib/gate-rows.mjs
-// excuses a failure only when every error is located inside the test's own lines, so an error from here (or
-// from afterEach, which is charged to each test, J10 included) still fails the verdicts. Keep hooks above the
-// tests, and J11 last. Never swallow an error here.
+// GUARD: Playwright charges an error in this hook to the worker's LAST test. Tests run in file order (one worker):
+// J1 to J9, J13, J12, J10, J14, J0, J15, J11, then J16, so the last test is J16 (it was J11 until the Users journey
+// was added after it). J16 stays last so the accounts it makes, disables and deletes come after every Admin
+// journey; it starts from whatever J11 leaves, which is why J11 puts back what it changes and J16 checks its route
+// first (U0). An excuse must never cover this hook's error, whichever test is last and whether or not it is counted:
+// lib/gate-rows.mjs excuses a failure only when every error is located inside the test's own lines, so an error from
+// here (or from afterEach, which is charged to each test) still fails the verdicts. Keep hooks above the tests. Never
+// swallow an error here.
 test.afterAll(async () => {
   await context?.close();
 });
@@ -1273,9 +1280,11 @@ test('J9 memory recall across chats: a fact told in one chat is recalled in a fr
 const J13_PAGES: { id: string; heading: string }[] = [
   { id: 'personas', heading: 'Personas' },
   { id: 'skills', heading: 'Skills' },
+  { id: 'documents', heading: 'Knowledge base' },
   { id: 'memory', heading: 'Memory' },
   { id: 'approvals', heading: 'Approvals' },
   { id: 'providers', heading: 'Model providers' },
+  { id: 'users', heading: 'Users' },
   { id: 'mindstone', heading: 'MindStone settings' },
 ];
 /** A model id as the gateway lists it, which the menu must not show once the Console knows the agent's name. */
@@ -1284,8 +1293,14 @@ const J13_BARE_MODEL_ID = /\bmindstone\/[\w.-]+/i;
 const J13_MEMORY_SUMMARY = /^(Working\. \d+ memory sources are indexed and searchable\.|Nothing is stored yet\.|The memory store reports a problem\.|The gateway hasn't reported the memory store's status yet\.)/;
 /** Setup's placeholder IDENTITY.md title, which the menu shows as "MindStone" until the agent has a name (MindStone-Agent #185). */
 const J13_PLACEHOLDER_TITLE = /Identity Pending/i;
+/** What the knowledge base page and every chat attachments list must say about their scope (console #153). */
+const J13_KB_POINTS = ['What goes here:', 'How the agent uses it:', 'Not chat attachments:', 'Personas:'];
+const J13_KB_NOT_ATTACHMENTS = "a file you attach in a chat is sent with that message. It isn't added to the knowledge base.";
+const J13_ATTACHMENTS_SCOPE = 'Files you attached to chat messages. Each one is sent with the message it was attached to.';
+const J13_ATTACHMENTS_REUSE = 'Click a file to attach it to this chat too.';
+const J13_ATTACHMENTS_KB_ADMIN = 'To give the agent a reference document to draw on in your chats, add it to the knowledge base. A persona that lists shared knowledge bases uses this one only if it lists it.';
 
-test('J13 MindStone navigation: every page one click from the chat page, the Memory page, agent names in the model menu, Personas at 400px, Theme and Mode', async ({}, testInfo) => {
+test('J13 MindStone navigation: every page one click from the chat page, the Memory page, agent names in the model menu, Personas at 400px, knowledge base vs chat attachments, Theme and Mode', async ({}, testInfo) => {
   await ensureSignedIn(page, { stayIfSignedIn: true });
 
   await test.step('N1: from the chat page, each MindStone page opens from the sidebar (the rail tab, then its link)', async () => {
@@ -1385,6 +1400,63 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
     } finally {
       await page.setViewportSize(size ?? { width: 1366, height: 900 });
     }
+  });
+
+  await test.step('N5: the knowledge base and chat attachments each say their scope, and link to each other (console #153)', async () => {
+    // The knowledge base page: its help says what goes there, how it's used, how chat attachments differ, and personas.
+    // Open a sidebar panel as a person would. A pressed tab isn't an open panel: N4 closed the sidebar at 400px, and
+    // at this width it stays closed (the rail's toggle reads "open"), with the tab still pressed. Clicking the tab of
+    // a closed panel opens it.
+    // Read the sidebar only once it has rendered: right after a navigation neither toggle exists yet, and reading
+    // "no open button" then as "the sidebar is open" skipped the click (Gauge's 155g-g2 run). So it retries until the
+    // panel is open, clicking the tab only while the sidebar shows closed or another panel is chosen.
+    const openPanel = async (testId: string) => {
+      const panelTab = page.getByTestId(testId);
+      const openButton = page.getByTestId('open-sidebar-button');
+      const closeButton = page.getByTestId('close-sidebar-button');
+      await expect(async () => {
+        if (
+          (await openButton.isVisible()) ||
+          (await panelTab.getAttribute('aria-pressed')) !== 'true'
+        ) {
+          await panelTab.click();
+        }
+        await expect(closeButton).toBeVisible({ timeout: 2_000 });
+      }, 'the sidebar panel is open').toPass({ timeout: 30_000 });
+    };
+    await navigate(page, '/c/new');
+    await openPanel('nav-panel-mindstone');
+    await page.getByTestId('mindstone-section').getByTestId('mindstone-nav-documents').click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Knowledge base', exact: true })).toBeVisible({ timeout: 30_000 });
+    const help = page.getByRole('region', { name: 'About the knowledge base' });
+    await expect(help, 'the help block at the top of the page').toBeVisible();
+    for (const point of J13_KB_POINTS) await expect(help, `the help says "${point}"`).toContainText(point);
+    await expect(help).toContainText(J13_KB_NOT_ATTACHMENTS);
+    await shot(page, testInfo, 'n5-knowledge-base');
+    // Its link opens the Chat attachments dialog, which says their scope.
+    await help.getByRole('button', { name: 'See your chat attachments' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: 'Chat attachments' }), 'the dialog is Chat attachments').toBeVisible({ timeout: 30_000 });
+    await expect(dialog.getByTestId('ms-chat-attachments-scope')).toContainText(J13_ATTACHMENTS_SCOPE);
+    await expect(dialog.getByRole('link', { name: 'Open the knowledge base' }), 'no link back to the page it was opened from').toHaveCount(0);
+    await shot(page, testInfo, 'n5-attachments-dialog');
+    await page.keyboard.press('Escape');
+    await expect(dialog, 'the dialog closes').toBeHidden();
+
+    // The side panel's list, from the chat page: its scope, that a click attaches a file here, and (for an Admin) the way back.
+    await navigate(page, '/c/new');
+    const files = page.getByTestId('nav-panel-files');
+    await expect(files, 'the Chat attachments tab on the sidebar rail').toBeVisible({ timeout: 30_000 });
+    await expect(files, "the tab's name").toHaveAccessibleName(/Chat attachments/);
+    await openPanel('nav-panel-files');
+    const scope = page.getByTestId('ms-chat-attachments-scope');
+    await expect(scope).toContainText(J13_ATTACHMENTS_SCOPE);
+    await expect(scope).toContainText(J13_ATTACHMENTS_REUSE);
+    await expect(scope).toContainText(J13_ATTACHMENTS_KB_ADMIN);
+    await shot(page, testInfo, 'n5-attachments-panel');
+    await scope.getByRole('link', { name: 'Open the knowledge base' }).click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Knowledge base', exact: true })).toBeVisible({ timeout: 30_000 });
+    note(testInfo, `N5: knowledge base help (${J13_KB_POINTS.length} points), the Chat attachments dialog and side panel scope, and the link back, all shown`);
   });
 
   await test.step('N6: Theme and Mode (console #154): switched in Settings, applied, kept after a reload and on the server', async () => {
@@ -3115,9 +3187,9 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
  * J0, the user journeys' scaffolding (MindStone-Agent #388): no product feature of its own. It proves the pieces J16
  * onward build on, on the stack install: a second USER account made and signed in (newUserAccount, as J14 U5), one
  * "(API probe)" as that account that must succeed and one that must be refused (consoleProbe and expectProbe, as J14
- * U6), with the refusal's positive control first: the same route as the Admin answers 200. Off the stack install it is PENDING (stackModeDecision, the same gate J16 onward use). With
+ * U6), with the refusal's positive control first: the same route as the Admin answers 200. Off the stack install it is PENDING (stackModeDecision, the same gate J17 onward use). With
  * UAT_SELFTEST_BREAK_SCAFFOLD=1 the refused probe is expected to answer 200, so J0 must FAIL (run-journey.sh never
- * passes such a run). Runs after J14 and before J11, which stays the worker's last test.
+ * passes such a run). Runs after J14, before J15, J11 and J16 (the worker's last test).
  */
 test('J0 user-journey scaffolding: a second account signs in; one API probe as that account succeeds, one is refused', async ({ browser }, testInfo) => {
   const decision = stackModeDecision({ journey: 'J0', installMode: process.env.UAT_INSTALL });
@@ -3229,7 +3301,15 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
       evidence.reply = reply.text.slice(0, 2000);
       await attachText(testInfo, 'shell-reply.txt', reply.text);
       await shot(page, testInfo, 'shell-reply');
-      expect(reply.text, `the reply has the command's output (${want}), which only running it gives`).toContain(want);
+      // What the gateway recorded for this turn, read before the verdict so a miss names its cause in the row:
+      // (a) no bash call (the model answered on its own), (b) the tool ran but the reply lacks the value (quoting the command and its output), or
+      // (c) the tool was refused or errored. The call and its result go to logs/j15-tool-call.json. It never
+      // softens the verdict: anything but the command's value in the reply FAILs.
+      const turn = await shellTurnEvidence(reply.conversationId, nonce, want, reply.text);
+      evidence.turn = { kind: turn.kind, why: turn.why };
+      await attachText(testInfo, 'tool-call.json', JSON.stringify({ nonce, want, reply: reply.text.slice(0, 2000), ...turn }, null, 2));
+      note(testInfo, `J15 turn: ${turn.why}`);
+      expect(reply.text, `the reply has the command's output (${want}), which only running it gives; the turn: ${turn.why}`).toContain(want);
       note(testInfo, `the agent ran the command: the reply has ${want}`);
     });
   } finally {
@@ -3254,189 +3334,601 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
   testInfo.annotations.push({ type: 'label', description: expectEnterprise ? 'gated: UAT_EXPECT_ENTERPRISE=1' : 'not gated' });
   await ensureSignedIn(page);
 
-  // Guided setup again, from the settings page's own link, through Access (turned on with the phrase if it's off).
-  await test.step('guided setup, from the settings page', async () => {
-    await navigate(page, '/mindstone');
-    await expect(page.getByRole('heading', { name: 'MindStone settings' })).toBeVisible();
-    await page.locator('section[aria-labelledby="ms-onboarding"] a[href="/mindstone/onboarding"]').first().click();
-    await expect(page).toHaveURL(/\/mindstone\/onboarding$/);
-    const access = await page.waitForFunction(
-      () => {
-        const card = document.querySelector('section[aria-labelledby="ms-onb-access"]');
-        if (!card) return undefined;
-        const hasInput = Boolean(card.querySelector('input[aria-label="Confirmation"]'));
-        const hasNext = Array.from(card.querySelectorAll('button')).some((b) => b.textContent?.trim() === 'Next');
-        return hasInput || hasNext ? { hasInput, hasNext } : undefined;
-      },
-      undefined,
-      { timeout: 30_000 },
-    );
-    const state = (await access.jsonValue()) as { hasInput: boolean; hasNext: boolean };
-    if (state.hasNext) {
-      note(testInfo, 'advanced settings already on: Next');
-      await page.locator('section[aria-labelledby="ms-onb-access"]').getByRole('button', { name: 'Next' }).click();
-    } else {
-      note(testInfo, 'advanced settings off: typed the phrase and turned them on');
-      await page.getByRole('textbox', { name: 'Confirmation' }).fill(TYPED_PHRASE);
-      await page.getByRole('button', { name: 'Turn on' }).click();
-    }
-    await expect(page.getByRole('heading', { name: 'Connect a model provider' })).toBeVisible();
-  });
-
-  // Is the feature here? Positive first: the provider step rendered its choices; only then does "no Azure choice" mean something.
-  const provider = page.locator('section[aria-labelledby="ms-onb-provider"]');
-  await expect(provider.getByRole('radio').first(), 'the provider step lists its choices').toBeVisible({ timeout: 30_000 });
-  const choices = (await provider.locator('label:has(input[type="radio"])').allTextContents()).map((s) => s.trim());
-  const azure = provider.getByRole('radio', { name: AZURE_CHOICE });
-  const kindOffered = (await azure.count()) > 0;
-  if (kindOffered) await azure.first().check();
-  const formPresent = await appears(page.getByTestId(AZURE_FORM), kindOffered ? 10_000 : 1_000);
-  await shot(page, testInfo, 'provider');
-  const listed = await consoleApi<{ enterprise?: { kind: string }[] }>(page, 'GET', '/api/mindstone/admin/models');
-  const gatewayKinds = (listed.json?.enterprise ?? []).map((k) => k.kind);
-  note(testInfo, `provider step: ${choices.join(', ')}; the gateway lists enterprise kinds: ${gatewayKinds.join(', ') || 'none'}`);
-  const decision = j11Decision({ kindOffered, formPresent, expectEnterprise, gatewayOffers: gatewayKinds.includes('azure-openai') });
-  if (decision.verdict === 'pending') {
-    test.fixme(
-      true,
-      `PENDING ${ISSUES.enterprise}: ${decision.why}. Not gated (set UAT_EXPECT_ENTERPRISE=1 to require it). ` +
-        'Done when: the provider step (and settings) offer Azure OpenAI in Microsoft Foundry with a form (Endpoint, Deployment names, API key, Save endpoint); ' +
-        "saving it against the harness's stub Azure endpoint shows the setup's Test, whose result (ms-ent-test-result) is a success with the stub's token, " +
-        'and the stub logged an authenticated POST <endpoint>/responses?api-version=v1 (the key in api-key); choosing its deployment as the model makes ' +
-        "a chat's reply come from the stub (its token on screen, the chat's own message in the stub's log); and no gateway credential ever reaches the endpoint.",
-    );
-    return;
-  }
-  if (decision.verdict === 'fail') throw new Error(decision.why);
-
-  // The real test. It needs finished setup (J2) and the stub run-journey.sh started.
-  requireSetupDone();
-  const stub = enterpriseStub();
-  if (!stub) throw new Error('no stub Azure endpoint: run J11 through run-journey.sh (UAT_ENT_STUB_URL, UAT_ENT_TOKEN, UAT_ENT_KEY_FILE, UAT_ENT_STUB_LOG)');
-  expect(await stubHealth(stub.url), 'the stub Azure endpoint answers its health route').toBe(200);
-  const model = `enterprise-azure/${stub.deployment}`;
-  const proofs: Record<string, unknown> = {};
-  /** The last check on every path that doesn't FAIL: nothing in the stub's whole log leaked, including after the last proof. */
-  const expectNoLeaks = async (when: string) => {
-    const leaks = stubLeakReasons(stub.log);
-    proofs.finalLeakCheck = { when, leaks };
-    await attachText(testInfo, 'stub-proof.json', JSON.stringify(proofs, null, 2));
-    expect(leaks, `${when}: no request in the stub's whole log carried a gateway credential, or the key outside api-key`).toEqual([]);
+  // What J11 changes, as it was before: the default route (the Model step saves the stub's deployment), the registered
+  // providers (Save endpoint adds enterprise-azure), the stored secrets (Save endpoint stores the key as
+  // enterprise-azure.<field>) and advanced settings (turned on with the phrase if they're off). The finally puts each
+  // back, the way J12 does, so J16 and later journeys run on the install as J11 found it (console #166).
+  // Every read throws unless it answered 200: a failed read must not pass for "no route", "no endpoint" or "off".
+  const readJ11Config = async () => {
+    const r = await consoleApi<{ config?: { routing?: { defaultModel?: string } }; etag?: string }>(page, 'GET', '/api/mindstone/admin/config');
+    if (r.status !== 200) throw new Error(`GET /api/mindstone/admin/config answered HTTP ${r.status}`);
+    return r.json;
   };
+  const registeredIds = async () => {
+    const r = await consoleApi<{ registered?: { providerId: string }[] }>(page, 'GET', '/api/mindstone/admin/models');
+    if (r.status !== 200) throw new Error(`GET /api/mindstone/admin/models answered HTTP ${r.status}`);
+    return (r.json?.registered ?? []).map((p) => p.providerId);
+  };
+  // Through the Console's proxy, as the Secrets page lists and removes them.
+  const stubSecrets = async () => {
+    const r = await consoleApi<{ secrets?: { name?: string }[] }>(page, 'GET', '/api/mindstone/admin/secrets');
+    if (r.status !== 200) throw new Error(`GET /api/mindstone/admin/secrets answered HTTP ${r.status}`);
+    return (r.json?.secrets ?? []).map((x) => String(x.name ?? '')).filter((name) => name.startsWith('enterprise-azure.'));
+  };
+  const advancedOn = async () => {
+    const r = await consoleApi<{ permissions?: { advancedSettings?: boolean } }>(page, 'GET', '/api/mindstone/admin/permissions');
+    if (r.status !== 200) throw new Error(`GET /api/mindstone/admin/permissions answered HTTP ${r.status}`);
+    return r.json?.permissions?.advancedSettings === true;
+  };
+  const originalModel = (await readJ11Config()).config?.routing?.defaultModel;
+  const hadEndpoint = (await registeredIds()).includes('enterprise-azure');
+  const secretsBefore = await stubSecrets();
+  const advancedBefore = await advancedOn();
+  note(
+    testInfo,
+    `before J11's changes: routing.defaultModel ${originalModel}; enterprise-azure ${hadEndpoint ? 'already registered' : 'not registered'}; ` +
+      `stored enterprise-azure secrets: ${secretsBefore.join(', ') || 'none'}; advanced settings ${advancedBefore ? 'on' : 'off'}`,
+  );
+  /** The error that ended J11 early, if one did (a failed put-back is reported next to it). */
+  let failure: unknown;
+  // What J11 may have changed, each set just before the click that can change it, so the finally reads and puts back
+  // only those: a J11 that changed nothing (a PENDING before Save endpoint, with advanced settings already on) makes
+  // no put-back reads, and a read that fails then can't be charged to it as a restore failure.
+  const touched = { advanced: false, endpoint: false };
+  try {
+    // Guided setup again, from the settings page's own link, through Access (turned on with the phrase if it's off).
+    await test.step('guided setup, from the settings page', async () => {
+      await navigate(page, '/mindstone');
+      await expect(page.getByRole('heading', { name: 'MindStone settings' })).toBeVisible();
+      await page.locator('section[aria-labelledby="ms-onboarding"] a[href="/mindstone/onboarding"]').first().click();
+      await expect(page).toHaveURL(/\/mindstone\/onboarding$/);
+      const access = await page.waitForFunction(
+        () => {
+          const card = document.querySelector('section[aria-labelledby="ms-onb-access"]');
+          if (!card) return undefined;
+          const hasInput = Boolean(card.querySelector('input[aria-label="Confirmation"]'));
+          const hasNext = Array.from(card.querySelectorAll('button')).some((b) => b.textContent?.trim() === 'Next');
+          return hasInput || hasNext ? { hasInput, hasNext } : undefined;
+        },
+        undefined,
+        { timeout: 30_000 },
+      );
+      const state = (await access.jsonValue()) as { hasInput: boolean; hasNext: boolean };
+      if (state.hasNext) {
+        note(testInfo, 'advanced settings already on: Next');
+        await page.locator('section[aria-labelledby="ms-onb-access"]').getByRole('button', { name: 'Next' }).click();
+      } else {
+        note(testInfo, 'advanced settings off: typed the phrase and turned them on');
+        touched.advanced = true;
+        await page.getByRole('textbox', { name: 'Confirmation' }).fill(TYPED_PHRASE);
+        await page.getByRole('button', { name: 'Turn on' }).click();
+      }
+      await expect(page.getByRole('heading', { name: 'Connect a model provider' })).toBeVisible();
+    });
 
-  await test.step('save the endpoint: Endpoint, Deployment names, API key (the fake per-run key)', async () => {
-    const form = page.getByTestId(AZURE_FORM);
-    await form.getByLabel(/^Endpoint/).fill(stub.endpoint);
-    await form.getByLabel(/^Deployment names/).fill(stub.deployment);
-    const keyInput = form.getByLabel(/^API key/);
-    await fillSecret(keyInput, readSecretFile('UAT_ENT_KEY_FILE'));
-    // The screenshot must show dots, not the key.
-    await expect(keyInput, 'the API key field is a password field (masked in the screenshot)').toHaveAttribute('type', 'password');
-    await shot(page, testInfo, 'form');
-    await form.getByRole('button', { name: 'Save endpoint' }).click();
-    const done = page.getByTestId('ms-onb-enterprise-done');
-    const saved = await appears(done, 60_000);
-    const status = ((await page.getByRole('status').first().textContent().catch(() => '')) ?? '').trim();
-    await shot(page, testInfo, 'saved');
-    expect(saved, `the endpoint was saved (ms-onb-enterprise-done); the page says: "${status}"`).toBe(true);
-    note(testInfo, `saved: "${status}"`);
-  });
+    // Is the feature here? Positive first: the provider step rendered its choices; only then does "no Azure choice" mean something.
+    const provider = page.locator('section[aria-labelledby="ms-onb-provider"]');
+    await expect(provider.getByRole('radio').first(), 'the provider step lists its choices').toBeVisible({ timeout: 30_000 });
+    const choices = (await provider.locator('label:has(input[type="radio"])').allTextContents()).map((s) => s.trim());
+    const azure = provider.getByRole('radio', { name: AZURE_CHOICE });
+    const kindOffered = (await azure.count()) > 0;
+    if (kindOffered) await azure.first().check();
+    const formPresent = await appears(page.getByTestId(AZURE_FORM), kindOffered ? 10_000 : 1_000);
+    await shot(page, testInfo, 'provider');
+    const listed = await consoleApi<{ enterprise?: { kind: string }[] }>(page, 'GET', '/api/mindstone/admin/models');
+    const gatewayKinds = (listed.json?.enterprise ?? []).map((k) => k.kind);
+    note(testInfo, `provider step: ${choices.join(', ')}; the gateway lists enterprise kinds: ${gatewayKinds.join(', ') || 'none'}`);
+    const decision = j11Decision({ kindOffered, formPresent, expectEnterprise, gatewayOffers: gatewayKinds.includes('azure-openai') });
+    if (decision.verdict === 'pending') {
+      test.fixme(
+        true,
+        `PENDING ${ISSUES.enterprise}: ${decision.why}. Not gated (set UAT_EXPECT_ENTERPRISE=1 to require it). ` +
+          'Done when: the provider step (and settings) offer Azure OpenAI in Microsoft Foundry with a form (Endpoint, Deployment names, API key, Save endpoint); ' +
+          "saving it against the harness's stub Azure endpoint shows the setup's Test, whose result (ms-ent-test-result) is a success with the stub's token, " +
+          'and the stub logged an authenticated POST <endpoint>/responses?api-version=v1 (the key in api-key); choosing its deployment as the model makes ' +
+          "a chat's reply come from the stub (its token on screen, the chat's own message in the stub's log); and no gateway credential ever reaches the endpoint.",
+      );
+      return;
+    }
+    if (decision.verdict === 'fail') throw new Error(decision.why);
 
-  await test.step("Test: a success with the stub's token, and the stub saw the authenticated call", async () => {
-    const done = page.getByTestId('ms-onb-enterprise-done');
-    const since = Date.now();
-    await done.getByRole('button', { name: 'Test', exact: true }).click();
-    const result = page.getByTestId('ms-ent-test-result');
-    await expect(result).toBeVisible({ timeout: 120_000 });
-    const text = ((await result.textContent()) ?? '').trim();
-    await shot(page, testInfo, 'test-result');
-    note(testInfo, `Test: "${text}"`);
-    expect(text, 'the Test result is a success ("<model> answered in N ms: <reply>")').toMatch(/ answered in \d+ ms: /);
-    expect(text, "the Test's reply is the stub's (its per-run token)").toContain(stub.token);
-    // UI text alone is not proof: the stub must have answered an authenticated Responses API call, and the
-    // request number the result shows must be that logged request.
-    const requestN = Number(text.match(/\(request #(\d+)/)?.[1] ?? NaN);
-    expect(requestN, 'the Test result names the stub request that answered it ("request #<n>")').toBeGreaterThan(0);
-    const proof = await waitForStubProof(page, stub.log, { sinceMs: since, requestN });
-    proofs.test = { matched: proof.matched, sinceTheClick: proof.recent, reasons: proof.reasons };
-    expect(proof.reasons, 'the stub logged the Test: an authenticated POST <endpoint>/responses?api-version=v1, streamed, answered with the token').toEqual([]);
-    note(testInfo, `stub: Test call #${proof.matched?.n} ${proof.matched?.method} ${proof.matched?.path}?api-version=${proof.matched?.apiVersion}, key ok`);
-  });
+    // The real test. It needs finished setup (J2) and the stub run-journey.sh started.
+    requireSetupDone();
+    const stub = enterpriseStub();
+    if (!stub) throw new Error('no stub Azure endpoint: run J11 through run-journey.sh (UAT_ENT_STUB_URL, UAT_ENT_TOKEN, UAT_ENT_KEY_FILE, UAT_ENT_STUB_LOG)');
+    expect(await stubHealth(stub.url), 'the stub Azure endpoint answers its health route').toBe(200);
+    const model = `enterprise-azure/${stub.deployment}`;
+    const proofs: Record<string, unknown> = {};
+    /** The last check on every path that doesn't FAIL: nothing in the stub's whole log leaked, including after the last proof. */
+    const expectNoLeaks = async (when: string) => {
+      const leaks = stubLeakReasons(stub.log);
+      proofs.finalLeakCheck = { when, leaks };
+      await attachText(testInfo, 'stub-proof.json', JSON.stringify(proofs, null, 2));
+      expect(leaks, `${when}: no request in the stub's whole log carried a gateway credential, or the key outside api-key`).toEqual([]);
+    };
 
-  // The enterprise model for chat: the chat's model menu lists agents, not provider models, so the model the agent
-  // chats with is chosen where the UI chooses it, guided setup's Model step (saved as the route's default model).
-  const offered = await test.step('choose its deployment as the model (guided setup, Model step)', async () => {
-    await page.getByTestId('ms-onb-enterprise-done').getByRole('button', { name: 'Save and continue' }).click();
-    await expect(page.getByRole('heading', { name: 'Choose the model' })).toBeVisible();
-    const select = page.getByRole('combobox', { name: 'Choose the model' });
-    const values = (await select.count())
-      ? await select.locator('option').evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value).filter(Boolean))
-      : [];
-    await attachText(testInfo, 'model-options.txt', values.join('\n'));
-    const wanted = values.find((v) => v === model) ?? '';
-    await shot(page, testInfo, 'model');
-    if (!wanted) return { values };
-    await select.selectOption(wanted);
-    await page.getByRole('button', { name: 'Save and continue' }).click();
-    await expect(page.getByRole('heading', { name: 'Choose a base persona' }), 'the model was saved (setup moved on)').toBeVisible({ timeout: 30_000 });
-    const config = await consoleApi<{ config?: { routing?: { mode?: string; defaultModel?: string } } }>(page, 'GET', '/api/mindstone/admin/config');
-    const routing = config.json.config?.routing ?? {};
-    note(testInfo, `routing: ${routing.mode} ${routing.defaultModel}`);
-    expect(routing.defaultModel, 'the chosen deployment is the default route').toBe(model);
-    return { values, chosen: wanted };
-  });
-  if (!offered.chosen) {
-    await expectNoLeaks('before the chat part goes PENDING');
-    test.fixme(
-      true,
-      `PENDING ${ISSUES.enterprise} (chat part): the endpoint was saved and its Test proved against the stub, but the Model step doesn't offer ${model} ` +
-        `(it offers: ${offered.values.join(', ') || 'nothing'}), so a chat can't be pointed at it from the UI. ` +
-        `Done when: the Model step lists ${model}, and a chat after choosing it is answered by the stub.`,
-    );
-    return;
+    await test.step('save the endpoint: Endpoint, Deployment names, API key (the fake per-run key)', async () => {
+      const form = page.getByTestId(AZURE_FORM);
+      await form.getByLabel(/^Endpoint/).fill(stub.endpoint);
+      await form.getByLabel(/^Deployment names/).fill(stub.deployment);
+      const keyInput = form.getByLabel(/^API key/);
+      await fillSecret(keyInput, readSecretFile('UAT_ENT_KEY_FILE'));
+      // The screenshot must show dots, not the key.
+      await expect(keyInput, 'the API key field is a password field (masked in the screenshot)').toHaveAttribute('type', 'password');
+      await shot(page, testInfo, 'form');
+      // Save endpoint registers the endpoint and stores its key; every later change (the Model step's route) follows it.
+      touched.endpoint = true;
+      await form.getByRole('button', { name: 'Save endpoint' }).click();
+      const done = page.getByTestId('ms-onb-enterprise-done');
+      const saved = await appears(done, 60_000);
+      const status = ((await page.getByRole('status').first().textContent().catch(() => '')) ?? '').trim();
+      await shot(page, testInfo, 'saved');
+      expect(saved, `the endpoint was saved (ms-onb-enterprise-done); the page says: "${status}"`).toBe(true);
+      note(testInfo, `saved: "${status}"`);
+    });
+
+    await test.step("Test: a success with the stub's token, and the stub saw the authenticated call", async () => {
+      const done = page.getByTestId('ms-onb-enterprise-done');
+      const since = Date.now();
+      await done.getByRole('button', { name: 'Test', exact: true }).click();
+      const result = page.getByTestId('ms-ent-test-result');
+      await expect(result).toBeVisible({ timeout: 120_000 });
+      const text = ((await result.textContent()) ?? '').trim();
+      await shot(page, testInfo, 'test-result');
+      note(testInfo, `Test: "${text}"`);
+      expect(text, 'the Test result is a success ("<model> answered in N ms: <reply>")').toMatch(/ answered in \d+ ms: /);
+      expect(text, "the Test's reply is the stub's (its per-run token)").toContain(stub.token);
+      // UI text alone is not proof: the stub must have answered an authenticated Responses API call, and the
+      // request number the result shows must be that logged request.
+      const requestN = Number(text.match(/\(request #(\d+)/)?.[1] ?? NaN);
+      expect(requestN, 'the Test result names the stub request that answered it ("request #<n>")').toBeGreaterThan(0);
+      const proof = await waitForStubProof(page, stub.log, { sinceMs: since, requestN });
+      proofs.test = { matched: proof.matched, sinceTheClick: proof.recent, reasons: proof.reasons };
+      expect(proof.reasons, 'the stub logged the Test: an authenticated POST <endpoint>/responses?api-version=v1, streamed, answered with the token').toEqual([]);
+      note(testInfo, `stub: Test call #${proof.matched?.n} ${proof.matched?.method} ${proof.matched?.path}?api-version=${proof.matched?.apiVersion}, key ok`);
+    });
+
+    // The enterprise model for chat: the chat's model menu lists agents, not provider models, so the model the agent
+    // chats with is chosen where the UI chooses it, guided setup's Model step (saved as the route's default model).
+    const offered = await test.step('choose its deployment as the model (guided setup, Model step)', async () => {
+      await page.getByTestId('ms-onb-enterprise-done').getByRole('button', { name: 'Save and continue' }).click();
+      await expect(page.getByRole('heading', { name: 'Choose the model' })).toBeVisible();
+      const select = page.getByRole('combobox', { name: 'Choose the model' });
+      const values = (await select.count())
+        ? await select.locator('option').evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value).filter(Boolean))
+        : [];
+      await attachText(testInfo, 'model-options.txt', values.join('\n'));
+      const wanted = values.find((v) => v === model) ?? '';
+      await shot(page, testInfo, 'model');
+      if (!wanted) return { values };
+      await select.selectOption(wanted);
+      await page.getByRole('button', { name: 'Save and continue' }).click();
+      await expect(page.getByRole('heading', { name: 'Choose a base persona' }), 'the model was saved (setup moved on)').toBeVisible({ timeout: 30_000 });
+      const config = await consoleApi<{ config?: { routing?: { mode?: string; defaultModel?: string } } }>(page, 'GET', '/api/mindstone/admin/config');
+      const routing = config.json.config?.routing ?? {};
+      note(testInfo, `routing: ${routing.mode} ${routing.defaultModel}`);
+      expect(routing.defaultModel, 'the chosen deployment is the default route').toBe(model);
+      return { values, chosen: wanted };
+    });
+    if (!offered.chosen) {
+      await expectNoLeaks('before the chat part goes PENDING');
+      test.fixme(
+        true,
+        `PENDING ${ISSUES.enterprise} (chat part): the endpoint was saved and its Test proved against the stub, but the Model step doesn't offer ${model} ` +
+          `(it offers: ${offered.values.join(', ') || 'nothing'}), so a chat can't be pointed at it from the UI. ` +
+          `Done when: the Model step lists ${model}, and a chat after choosing it is answered by the stub.`,
+      );
+      return;
+    }
+
+    await test.step("a chat is answered through the endpoint: the stub's token on screen, the chat's message in the stub's log", async () => {
+      await navigate(page, '/c/new');
+      await ensureMindStoneModel(page, testInfo);
+      // The stub echoes a [nonce:<value>] marker's value, and its own request number, in its reply.
+      const nonce = `ent-${Date.now().toString(36)}`;
+      const since = Date.now();
+      const reply = await sendAndWaitForReply(page, `Enterprise endpoint check [nonce:${nonce}]: please reply in one short sentence.`);
+      await attachText(testInfo, 'reply.txt', replyLog(reply));
+      await shot(page, testInfo, 'chat-reply');
+      await gatewayExcerpt(testInfo, 40);
+      // Everything that says where the reply came from, gathered before any assertion, so a failure names it:
+      // the stub's log (did the chat reach it?) and the gateway transcript (which provider and model Pi called).
+      const requestN = Number(reply.text.match(/\(request #(\d+)/)?.[1] ?? NaN);
+      const proof = await waitForStubProof(page, stub.log, { sinceMs: since, nonce, requestN: requestN > 0 ? requestN : undefined });
+      const answered = answeredBy(reply.text);
+      const calledBy = `${answered?.provider ?? '?'}/${answered?.model ?? '?'}${answered?.modelFallbackMessage ? ` (fallback: ${answered.modelFallbackMessage})` : ''}`;
+      proofs.chat = { nonce, matched: proof.matched, sinceTheMessage: proof.recent, reasons: proof.reasons, answeredBy: answered ?? { found: false } };
+      await attachText(testInfo, 'stub-proof.json', JSON.stringify(proofs, null, 2));
+      note(
+        testInfo,
+        `chat ${reply.conversationId}: "${reply.text.slice(0, 120)}"; the stub ${proof.matched ? `answered it (call #${proof.matched.n})` : 'got no request for it'}; ` +
+          `the Pi session called ${calledBy}`,
+      );
+      const where = `the saved route is ${model}; the Pi session called ${calledBy}; the stub: ${proof.reasons.join('; ') || 'answered it'}`;
+      expectAnswer(reply, 'the chat through the enterprise endpoint');
+      expect(proof.reasons, `the stub logged the chat: an authenticated, streamed POST <endpoint>/responses?api-version=v1 carrying the chat's own message (${where})`).toEqual([]);
+      expect(reply.text, `the reply is the stub's, with its per-run token (${where})`).toContain(stub.token);
+      expect(
+        reply.text,
+        "the reply is the stub's answer to this exact request: the logged request's number and the chat's own nonce",
+      ).toContain(`request #${proof.matched?.n}, nonce ${nonce}`);
+      await expectOnScreen(page, stub.token, "the stub's token in the reply", { role: 'assistant', messageId: reply.messageId });
+      await expectOnScreen(page, nonce, "the chat's nonce, echoed by the stub, in the reply", { role: 'assistant', messageId: reply.messageId });
+    });
+
+    await test.step('settings: the Model providers page lists it', async () => {
+      await navigate(page, '/mindstone');
+      await page.locator('section[aria-labelledby="ms-onboarding"]').getByRole('link', { name: 'Model providers' }).click();
+      await expect(page).toHaveURL(/\/mindstone\/providers$/);
+      await expect(page.getByTestId('ms-provider-enterprise-azure'), 'the Model providers page lists enterprise-azure').toBeVisible({ timeout: 30_000 });
+      await shot(page, testInfo, 'providers');
+    });
+    await expectNoLeaks('at the end of J11');
+  } catch (error) {
+    failure = error;
+    throw error;
+  } finally {
+    // After a FAIL, a PENDING or a pass: the route first, then the endpoint J11 added, which can only go once nothing
+    // routes to it (one registered before J11 stays, recorded as a restore failure: its earlier endpoint and key can't be put back), then the secrets J11 stored,
+    // and last advanced settings, if J11 turned them on.
+    const lines: string[] = [];
+    const failures: string[] = [];
+    try {
+      if (touched.endpoint) {
+        const now = await readJ11Config();
+        const current = now.config?.routing?.defaultModel;
+        if (current === originalModel) {
+          lines.push(`routing.defaultModel ${current}: as before`);
+        } else if (originalModel === undefined) {
+          failures.push(`routing.defaultModel is ${current}; it had no value before J11, and the harness can't unset it`);
+        } else {
+          const query = now.etag ? `?ifMatch=${encodeURIComponent(now.etag)}` : '';
+          const r = await consoleApi<{ error?: string }>(page, 'PATCH', `/api/mindstone/admin/config/routing${query}`, { defaultModel: originalModel });
+          const back = (await readJ11Config()).config?.routing?.defaultModel;
+          lines.push(`routing.defaultModel ${current} put back to ${originalModel}: HTTP ${r.status}, now ${back}`);
+          if (r.status >= 300 || back !== originalModel) failures.push(`routing.defaultModel is ${back}, not ${originalModel} (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
+        }
+        if (hadEndpoint) {
+          // Save endpoint overwrote it with the stub's endpoint and key, and its earlier ones can't be read back, so
+          // the install is changed: a restore failure, not a note.
+          failures.push('enterprise-azure was registered before J11, and Save endpoint pointed it at the stub with the stub key; its earlier endpoint and key can\'t be put back');
+        } else if (!failures.length && (await registeredIds()).includes('enterprise-azure')) {
+          const r = await consoleApi<{ error?: string }>(page, 'DELETE', '/api/mindstone/admin/providers/enterprise-azure');
+          const gone = !(await registeredIds()).includes('enterprise-azure');
+          lines.push(`enterprise-azure removed: HTTP ${r.status}, ${gone ? 'gone' : 'still registered'}`);
+          if (!gone) failures.push(`enterprise-azure is still registered (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
+        }
+        // The key Save endpoint stored: only names J11 added (one stored before J11 keeps its name, with the stub's key in
+        // it, which can't be put back), and only once the endpoint is gone, so nothing is left registered without its key.
+        // Removing a secret needs advanced settings, so this comes before turning them off.
+        const added = failures.length ? [] : (await stubSecrets()).filter((name) => !secretsBefore.includes(name));
+        for (const name of added) {
+          const r = await consoleApi<{ error?: string }>(page, 'DELETE', `/api/mindstone/admin/secrets/${encodeURIComponent(name)}`);
+          lines.push(`secret ${name} removed: HTTP ${r.status}`);
+          if (r.status !== 200) failures.push(`the secret ${name} is still stored (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
+        }
+        const left = added.length ? (await stubSecrets()).filter((name) => !secretsBefore.includes(name)) : [];
+        if (left.length && !failures.some((f) => f.startsWith('the secret'))) failures.push(`secrets still stored: ${left.join(', ')}`);
+      }
+      // touched.advanced alone proves they were off when J11 started (it typed the phrase), even if the earlier read
+      // went stale.
+      if (touched.advanced && (await advancedOn())) {
+        const r = await consoleApi<{ error?: string }>(page, 'POST', '/api/mindstone/admin/permissions/advanced', { enabled: false });
+        const off = !(await advancedOn());
+        lines.push(`advanced settings turned back off: HTTP ${r.status}, ${off ? 'off' : 'still on'}`);
+        if (!off) failures.push(`advanced settings are still on (HTTP ${r.status} ${r.json?.error ?? ''})`.trim());
+      }
+    } catch (error) {
+      failures.push(`the put-back could not run: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    const untouched = !touched.endpoint && !touched.advanced;
+    note(testInfo, `J11 put back in the finally: ${lines.join('; ') || (untouched ? 'nothing to put back (J11 changed nothing)' : 'nothing to put back')}`);
+    if (failures.length) {
+      // A restore failure, whatever J11's own verdict, as J12's is (restore-failures.tsv).
+      recordRestoreFailure('J11', failures.join('; '));
+      const what = `J11 could not put things back: ${failures.join('; ')}`;
+      if (failure === undefined) throw new Error(what);
+      throw new Error(`${failure instanceof Error ? failure.message : String(failure)} | AND ${what}`);
+    }
   }
+});
 
-  await test.step("a chat is answered through the endpoint: the stub's token on screen, the chat's message in the stub's log", async () => {
-    await navigate(page, '/c/new');
-    await ensureMindStoneModel(page, testInfo);
-    // The stub echoes a [nonce:<value>] marker's value, and its own request number, in its reply.
-    const nonce = `ent-${Date.now().toString(36)}`;
-    const since = Date.now();
-    const reply = await sendAndWaitForReply(page, `Enterprise endpoint check [nonce:${nonce}]: please reply in one short sentence.`);
-    await attachText(testInfo, 'reply.txt', replyLog(reply));
-    await shot(page, testInfo, 'chat-reply');
-    await gatewayExcerpt(testInfo, 40);
-    // Everything that says where the reply came from, gathered before any assertion, so a failure names it:
-    // the stub's log (did the chat reach it?) and the gateway transcript (which provider and model Pi called).
-    const requestN = Number(reply.text.match(/\(request #(\d+)/)?.[1] ?? NaN);
-    const proof = await waitForStubProof(page, stub.log, { sinceMs: since, nonce, requestN: requestN > 0 ? requestN : undefined });
-    const answered = answeredBy(reply.text);
-    const calledBy = `${answered?.provider ?? '?'}/${answered?.model ?? '?'}${answered?.modelFallbackMessage ? ` (fallback: ${answered.modelFallbackMessage})` : ''}`;
-    proofs.chat = { nonce, matched: proof.matched, sinceTheMessage: proof.recent, reasons: proof.reasons, answeredBy: answered ?? { found: false } };
-    await attachText(testInfo, 'stub-proof.json', JSON.stringify(proofs, null, 2));
-    note(
-      testInfo,
-      `chat ${reply.conversationId}: "${reply.text.slice(0, 120)}"; the stub ${proof.matched ? `answered it (call #${proof.matched.n})` : 'got no request for it'}; ` +
-        `the Pi session called ${calledBy}`,
-    );
-    const where = `the saved route is ${model}; the Pi session called ${calledBy}; the stub: ${proof.reasons.join('; ') || 'answered it'}`;
-    expectAnswer(reply, 'the chat through the enterprise endpoint');
-    expect(proof.reasons, `the stub logged the chat: an authenticated, streamed POST <endpoint>/responses?api-version=v1 carrying the chat's own message (${where})`).toEqual([]);
-    expect(reply.text, `the reply is the stub's, with its per-run token (${where})`).toContain(stub.token);
-    expect(
-      reply.text,
-      "the reply is the stub's answer to this exact request: the logged request's number and the chat's own nonce",
-    ).toContain(`request #${proof.matched?.n}, nonce ${nonce}`);
-    await expectOnScreen(page, stub.token, "the stub's token in the reply", { role: 'assistant', messageId: reply.messageId });
-    await expectOnScreen(page, nonce, "the chat's nonce, echoed by the stub, in the reply", { role: 'assistant', messageId: reply.messageId });
+test('J16 Users (console #160): no sign-up; the Admin creates a User, who changes the temporary password and chats; disable, enable, reset and delete', async ({
+  browser,
+}, testInfo) => {
+  testInfo.setTimeout(10 * 60_000);
+  // In the gate on the stack install, as J0 is, and on any install with UAT_EXPECT_USERS=1 (lib/gate.sh gate_users_*).
+  const gated = process.env.UAT_INSTALL === 'stack' ? 'gated: stack install' : process.env.UAT_EXPECT_USERS === '1' ? 'gated: UAT_EXPECT_USERS=1' : 'not gated';
+  testInfo.annotations.push({ type: 'label', description: gated });
+  await ensureSignedIn(page, { stayIfSignedIn: true });
+  const stamp = Date.now().toString(36);
+  const email = `uat-users-${stamp}@example.com`;
+  const own = `Uat-own-${stamp}-${Math.random().toString(36).slice(2, 8)}`;
+  const DISABLED = 'This account is disabled. Ask your Admin to enable it.';
+  const row = () => page.getByTestId(`ms-user-${email}`);
+  // Checked before any account is made (console #166): on a real model, the default route must be the run's own model.
+  // A route an earlier journey left on the enterprise stub or the mock answers at once with canned text, so U3 would
+  // pass on the stub's reply and U4's mid-reply disable would time out with nothing streaming.
+  const route = await test.step("U0: the default route is the run's real model, not the enterprise stub or the mock", async () => {
+    const config = await consoleApi<{ config?: { routing?: { mode?: string; defaultModel?: string } } }>(page, 'GET', '/api/mindstone/admin/config');
+    expect(config.status, 'GET /api/mindstone/admin/config').toBe(200);
+    const routing = config.json.config?.routing ?? {};
+    if (PROVIDER !== 'mock') requireSetupDone();
+    const chosen = readState().chosenModel;
+    note(testInfo, `J16 route: ${routing.mode} ${routing.defaultModel}; the run's model: ${PROVIDER === 'mock' ? 'the mock' : chosen}`);
+    const reasons = j16RouteReasons({ provider: PROVIDER, chosen, route: routing });
+    expect(reasons, `J16 runs on the run's own model, as set up in J2 (${reasons.join('; ')})`).toEqual([]);
+    return { chosen: chosen ?? '', saved: routing.defaultModel };
   });
+  const userContext = await browser.newContext({ baseURL: process.env.UAT_CONSOLE_URL });
+  const user = await userContext.newPage();
+  // The User page's /api/auth traffic, kept for the evidence (166h-g3: a refused sign-in left no line in the Console's
+  // log, and the failure screenshot showed only the Admin's page). Every token in a body is "(token)" (redactAuthBody).
+  const authLog: string[] = [];
+  const authStarted = Date.now();
+  const authPath = (url: string) => new URL(url).pathname;
+  user.on('request', (r) => {
+    if (authPath(r.url()).startsWith('/api/auth/')) authLog.push(`${Date.now() - authStarted} ms -> ${r.method()} ${authPath(r.url())}`);
+  });
+  user.on('response', async (r) => {
+    if (!authPath(r.url()).startsWith('/api/auth/')) return;
+    authLog.push(`${Date.now() - authStarted} ms <- ${r.status()} ${authPath(r.url())} ${redactAuthBody(await r.text().catch(() => ''), 200)}`);
+  });
+  /** J16's sign-in, as a person does it; returns what POST /api/auth/login answered. */
+  const signInAs = async (password: string): Promise<{ status: number; body: string }> => {
+    await navigate(user, '/login');
+    await user.getByLabel('Email').fill(email);
+    await fillSecret(user.getByLabel('Password'), password);
+    const answered = user.waitForResponse((r) => r.request().method() === 'POST' && authPath(r.url()) === '/api/auth/login', {
+      timeout: 30_000,
+    });
+    await user.getByTestId('login-button').click();
+    const response = await answered;
+    return { status: response.status(), body: redactAuthBody(await response.text().catch(() => '')) };
+  };
+  /**
+   * Fails unless the sign-in (or the password change, which shares the limiter) got `want`; a 429 is named as the
+   * Console's login limiter, not the account state.
+   */
+  const expectLogin = (got: { status: number; body: string }, want: number, what: string) => {
+    const limiter =
+      got.status === 429
+        ? ": the Console's login limiter refused it (LOGIN_MAX, 7 sign-ins and password changes per 5 minutes per IP by default), so the run signed in too often from one IP"
+        : '';
+    expect(got.status, `${what}: answered ${got.status} ${got.body}${limiter}`).toBe(want);
+  };
+  try {
+    await test.step('U1: there is no sign-up: /register goes to sign-in, no Sign up link, and the register API refuses', async () => {
+      await navigate(user, '/register');
+      await user.waitForURL(/\/login/, { timeout: 30_000 });
+      await expect(user.getByRole('link', { name: /sign up/i }), 'no Sign up link').toHaveCount(0);
+      const refused = await user.request.post('/api/auth/register', {
+        data: {
+          name: 'Self',
+          email: `self-${stamp}@example.com`,
+          password: own,
+          confirm_password: own,
+        },
+      });
+      expect(refused.status(), 'the register API refuses (installers use create-user)').toBe(403);
+    });
 
-  await test.step('settings: the Model providers page lists it', async () => {
-    await navigate(page, '/mindstone');
-    await page.locator('section[aria-labelledby="ms-onboarding"]').getByRole('link', { name: 'Model providers' }).click();
-    await expect(page).toHaveURL(/\/mindstone\/providers$/);
-    await expect(page.getByTestId('ms-provider-enterprise-azure'), 'the Model providers page lists enterprise-azure').toBeVisible({ timeout: 30_000 });
-    await shot(page, testInfo, 'providers');
-  });
-  await expectNoLeaks('at the end of J11');
+    let temporary = '';
+    // #164: long enough for a real model to still be writing when the Admin disables. The
+    // gateway's mock provider answers at once, so a mock run notes MOCK for this part instead.
+    const LONG_REPLY = 'Count from 1 to 1000, one number per line, then write DONE.';
+    /** The long reply's end: its last number or DONE, leading a line (a list mark or punctuation allowed). */
+    const REPLY_END = /^\W*(?:1000|DONE)\b/m;
+    const midReply = PROVIDER !== 'mock';
+    let longConvo = '';
+    await test.step('U2: the Admin adds a User on the Users page and gets a temporary password, shown once', async () => {
+      await navigate(page, '/mindstone/users');
+      await expect(page.getByRole('heading', { level: 1, name: 'Users', exact: true })).toBeVisible(
+        { timeout: 30_000 },
+      );
+      await page.getByRole('button', { name: 'Add a user' }).click();
+      await page.getByLabel('Name', { exact: true }).fill('UAT Users');
+      await page.getByLabel('Email', { exact: true }).fill(email);
+      await page.getByLabel('Username', { exact: true }).fill(`uatusers${stamp}`);
+      await page.getByRole('button', { name: 'Create' }).click();
+      const shown = page.getByTestId('ms-users-temp-password');
+      await expect(shown).toBeVisible({ timeout: 30_000 });
+      temporary = ((await shown.locator('code').textContent()) ?? '').trim();
+      expect(temporary, 'an 18-character temporary password').toMatch(/^[A-Za-z0-9_-]{18}$/);
+      await expect(row()).toContainText('Changes password at next sign-in');
+      await shot(page, testInfo, 'u2-users-created');
+    });
+
+    await test.step('U3: the User signs in with it, must choose a password, then chats', async () => {
+      expectLogin(await signInAs(temporary), 200, 'U3: the temporary password signs in');
+      await expect(user.getByTestId('ms-change-password')).toBeVisible({ timeout: 60_000 });
+      const blocked = await consoleProbe(user, 'GET', '/api/convos');
+      expect(blocked.status, 'everything but the change is refused meanwhile').toBe(403);
+      await fillSecret(user.getByLabel('Temporary password'), temporary);
+      await fillSecret(user.getByLabel('New password', { exact: true }), own);
+      await fillSecret(user.getByLabel('New password again'), own);
+      // Behind the same login limiter as sign-in (mindstonePassword.js): its answer is checked the same way.
+      const saved = user.waitForResponse((r) => r.request().method() === 'POST' && authPath(r.url()) === '/api/user/password', {
+        timeout: 30_000,
+      });
+      await user.getByRole('button', { name: 'Save password' }).click();
+      const savedResponse = await saved;
+      // It answers with a new token: redacted like every other body the evidence keeps.
+      const savedBody = redactAuthBody(await savedResponse.text().catch(() => ''));
+      authLog.push(`${Date.now() - authStarted} ms <- ${savedResponse.status()} /api/user/password ${savedBody}`);
+      expectLogin({ status: savedResponse.status(), body: savedBody }, 200, 'U3: choosing a password (POST /api/user/password)');
+      await user.waitForURL(/\/c\/new/, { timeout: 60_000 });
+      await expect(user.getByTestId('ms-change-password')).toHaveCount(0);
+      expect(
+        (await consoleProbe(user, 'GET', '/api/convos')).status,
+        'the app answers after the change',
+      ).toBe(200);
+      // And the new User chats.
+      await ensureMindStoneModel(user, testInfo);
+      // The code first, so the reply's opening words are this reply's own when the gateway transcript is searched.
+      const reply = await sendAndWaitForReply(user, `Start your reply with the code ${stamp}, then say hello to a new account.`);
+      await attachText(testInfo, 'j16-u3-reply.txt', replyLog(reply));
+      expectAnswer(reply, 'J16 the new User chats');
+      if (PROVIDER !== 'mock') {
+        // From the run's real model, never a stub: the enterprise stub's reply carries its per-run token, and the
+        // gateway transcript names the provider and model the Pi session called.
+        const stubToken = enterpriseStub()?.token;
+        if (stubToken) expect(reply.text, "the User's reply is not the enterprise stub's").not.toContain(stubToken);
+        const answered = answeredBy(reply.text);
+        await attachText(testInfo, 'j16-u3-answered-by.json', JSON.stringify(answered ?? { found: false }, null, 2));
+        note(testInfo, `J16 U3 answered by ${answered?.provider ?? '?'}/${answered?.model ?? '?'}; the run's model ${route.chosen}`);
+        const reasons = modelMatchReasons({ chosen: route.chosen, saved: route.saved, answered });
+        expect(reasons, `the User's reply came from the run's model ${route.chosen} (${reasons.join('; ')})`).toEqual([]);
+      }
+    });
+
+    await test.step('U4: disabled mid-reply, the reply stops; the open session ends at sign-in with the reason; signing in says so too', async () => {
+      // #164: a reply is streaming when the Admin disables the account. It must stop, and nothing
+      // more is written to it (checked after U5 enables the account again).
+      const stop = user.getByRole('button', { name: 'Stop generating' });
+      if (midReply) {
+        await navigate(user, '/c/new');
+        const input = user.getByRole('textbox', { name: 'Message input' });
+        await expect(input).toBeVisible({ timeout: 30_000 });
+        await input.fill(LONG_REPLY);
+        await input.press('Enter');
+        await user.waitForURL((url) => conversationId(url.toString()) !== undefined, {
+          timeout: 60_000,
+        });
+        longConvo = conversationId(user.url())!;
+        await expect(stop, 'the long reply is streaming').toBeVisible({ timeout: 60_000 });
+        // Some of it is on screen: the gateway keeps what was shown of a stopped reply, and only then.
+        await expect
+          .poll(async () => (await user.locator('.message-content').last().innerText()).trim(), {
+            message: 'the long reply has started to show',
+            timeout: 60_000,
+          })
+          .toMatch(/\b3\b/);
+      } else {
+        note(
+          testInfo,
+          'J16 MOCK: the mock provider answers at once, so disabling mid-reply (#164) needs a real model',
+        );
+      }
+      await navigate(page, '/mindstone/users');
+      await row().getByRole('button', { name: 'Disable' }).click();
+      await row().getByRole('button', { name: 'Disable account' }).click();
+      await expect(page.getByRole('status')).toContainText(`Disabled ${email}`);
+      if (midReply) {
+        // The page's stream ends too. The server-side proof is in U5 (the generation is gone).
+        await expect(stop, 'the reply stopped when the account was disabled').toHaveCount(0, {
+          timeout: 30_000,
+        });
+      }
+      await navigate(user, '/c/new');
+      await user.waitForURL(/\/login/, { timeout: 60_000 });
+      await expect(user.getByText(DISABLED).first()).toBeVisible({ timeout: 30_000 });
+      // The refusal must be the account's: the disabled message is already on screen from the redirect above, so the
+      // page alone can't tell it from any other refusal (a 429 passed this step in 166h-g3's repro).
+      const refused = await signInAs(own);
+      expectLogin(refused, 403, 'U4: signing in to the disabled account is refused as disabled');
+      expect(refused.body, 'U4: the refusal is the disabled account (code account_disabled)').toContain('account_disabled');
+      await expect(user.getByText(DISABLED).first()).toBeVisible({ timeout: 30_000 });
+      await shot(user, testInfo, 'u4-disabled-sign-in');
+    });
+
+    await test.step('U5: enabled, the User signs in; after a reset the open page asks for a new password', async () => {
+      await row().getByRole('button', { name: 'Enable' }).click();
+      await expect(page.getByRole('status')).toContainText(`Enabled ${email}`);
+      expectLogin(await signInAs(own), 200, 'U5: the enabled account signs in');
+      await user.waitForURL(/\/c\//, { timeout: 60_000 });
+      if (midReply) {
+        // #164: the reply that was streaming at Disable stopped there; nothing more was written.
+        const longReply = async () => {
+          const { status, json } = await consoleApi<StoredMessage[]>(
+            user,
+            'GET',
+            `/api/messages/${encodeURIComponent(longConvo)}`,
+          );
+          expect(status, 'the conversation is readable again').toBe(200);
+          const reply = json.find((m) => !m.isCreatedByUser);
+          return reply ? messageText(reply) : '';
+        };
+        // The generation itself is gone, not only the page's stream: unstopped, it would run on for
+        // a while yet.
+        const active = await consoleApi<{ activeJobIds?: string[] }>(
+          user,
+          'GET',
+          '/api/agents/chat/active',
+        );
+        expect(active.status).toBe(200);
+        expect(active.json.activeJobIds ?? [], 'the reply is no longer generating').not.toContain(
+          longConvo,
+        );
+        const first = await longReply();
+        await user.waitForTimeout(5_000);
+        const later = await longReply();
+        expect(later, 'nothing more is written to the stopped reply').toBe(first);
+        expect(first, 'the stopped reply never reached its end').not.toMatch(REPLY_END);
+        // The gateway's own record: the reply was stopped (marked so in its transcript) short of its end. The page and
+        // the saved reply can't show that alone: a stopped reply isn't saved, and a reply an output cap cut short
+        // looks the same on both.
+        const judge = () => stoppedReplyEvidence(longConvo, (text) => REPLY_END.test(text));
+        let stopped = judge();
+        await expect
+          .poll(() => (stopped = judge()).reasons, {
+            message: 'the gateway transcript shows the reply stopped short of its end',
+            timeout: 30_000,
+          })
+          .toEqual([]);
+        await attachText(testInfo, 'j16-stopped-transcript.txt', stopped.outline.join('\n'));
+        note(
+          testInfo,
+          `J16: the reply was stopped at Disable; saved reply: ${first ? `${first.split('\n').filter(Boolean).length} lines` : 'none'}`,
+        );
+      }
+      await row().getByRole('button', { name: 'Reset password' }).click();
+      await row().getByRole('button', { name: 'Reset password' }).click();
+      await expect(page.getByTestId('ms-users-temp-password')).toBeVisible({ timeout: 30_000 });
+      // Any request from the open page is refused now; the page may already have made one. A click makes sure.
+      await user
+        .getByTestId('new-chat-button')
+        .first()
+        .click({ timeout: 5_000 })
+        .catch(() => undefined);
+      await expect(
+        user.getByTestId('ms-change-password'),
+        "the User's open page switches to Choose your password",
+      ).toBeVisible({ timeout: 30_000 });
+    });
+
+    await test.step('U6: deleted only with the email typed out; every change is in the audit list', async () => {
+      await row().getByRole('button', { name: 'Delete' }).click();
+      const go = row().getByRole('button', { name: 'Delete account' });
+      await expect(go).toBeDisabled();
+      await row().getByLabel(`Type ${email} to confirm`).fill(email);
+      await go.click();
+      await expect(page.getByRole('status')).toContainText(`Deleted ${email}`);
+      await expect(row()).toHaveCount(0);
+      const audit = page.getByTestId('ms-users-audit');
+      for (const action of [
+        'created',
+        'disabled',
+        'enabled',
+        'reset the password for',
+        'deleted',
+      ]) {
+        await expect(audit, `the audit list says who ${action} the account`).toContainText(
+          `${action} ${email}`,
+        );
+      }
+      await shot(page, testInfo, 'u6-users-audit');
+      note(
+        testInfo,
+        `J16: ${email} created with a temporary password, changed it, disabled (session ended, sign-in refused), enabled, reset (open page switched), deleted; register API 403`,
+      );
+    });
+  } catch (error) {
+    // The User's page as it was, next to the Admin's that afterEach takes.
+    await shot(user, testInfo, 'user-at-failure').catch(() => undefined);
+    throw error;
+  } finally {
+    await attachText(testInfo, 'user-auth-log.txt', authLog.join('\n') || '(no /api/auth requests)').catch(() => undefined);
+    await userContext.close();
+  }
 });

@@ -14,6 +14,8 @@ export interface ExecuteAgentRunParams<Result> {
   conversationId: string;
   connection?: AgentExecutionConnection;
   isPrincipalActive: (userId: string) => Promise<boolean>;
+  /** MindStone Console #164: refused at enrollment for an account an Admin has disabled. */
+  isAccountDisabled?: (userId: string) => Promise<boolean>;
   execute: (execution: AgentExecutionEnrollment) => Promise<Result>;
   handleExecutionError?: (error: unknown, signal?: AbortSignal) => Result | Promise<Result>;
   beforeSettle?: (
@@ -34,6 +36,7 @@ export async function executeAgentRun<Result>({
   conversationId,
   connection,
   isPrincipalActive,
+  isAccountDisabled,
   execute,
   handleExecutionError,
   beforeSettle,
@@ -57,6 +60,7 @@ export async function executeAgentRun<Result>({
       agentId,
       protocol: envelope.protocol,
       isPrincipalActive,
+      isAccountDisabled,
     });
     if (responseClosed || connection?.isClosed() === true) {
       execution.abort();

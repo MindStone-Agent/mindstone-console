@@ -760,7 +760,7 @@ describe('GET /api/config', () => {
       expect(mockHasCapability).toHaveBeenCalled();
     });
 
-    it('should override allowAccountDeletion to true for users with ACCESS_ADMIN capability', async () => {
+    it('keeps allowAccountDeletion off for users with ACCESS_ADMIN too, so Settings shows no Delete account (MindStone Console #160)', async () => {
       process.env.ALLOW_ACCOUNT_DELETION = 'false';
       mockGetAppConfig.mockResolvedValue(baseAppConfig);
       mockHasCapability.mockResolvedValue(true);
@@ -768,8 +768,7 @@ describe('GET /api/config', () => {
 
       const response = await request(app).get('/api/config');
 
-      expect(response.body.allowAccountDeletion).toBe(true);
-      expect(mockHasCapability).toHaveBeenCalled();
+      expect(response.body.allowAccountDeletion).toBe(false);
     });
 
     it('should not call hasCapability when allowAccountDeletion is already true', async () => {

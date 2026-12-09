@@ -10,7 +10,7 @@
 # - J12, settings parity: every setup choice changed from Settings (MindStone-Agent #140): UAT_EXPECT_SETTINGS_PARITY=1;
 # - J14, the usage and cost report (MindStone-Agent #323): UAT_EXPECT_USAGE=1;
 # - J15, shell tools: the Admin turns them on in Settings and the agent runs a command: UAT_EXPECT_SHELL_TOOLS=1.
-# The user journeys (J0, and J16 to J24 behind their own flags) are wired at the end of this file, and
+# The user journeys (J0; J16, Users; and J17 to J25 behind their own flags) are wired at the end of this file, and
 # self-tested by lib/user-journey.selftest.mjs.
 # Where one isn't counted, nothing of it counts: not its row, not Playwright's exit code when only
 # uncounted steps failed (on their own errors: lib/gate-rows.mjs), not a stall in it.
@@ -77,15 +77,34 @@ stalls_counted() {
 # J0 is the scaffolding's own journey: a second account signs in, one API probe as that account succeeds and one is
 # refused. It runs on the stack install, where it is a required row; natively it is PENDING and uncounted. Never in
 # the DEMO SUBSET.
-# J16 to J24 run on the stack install only, each in the gate only with its flag. Each entry is
+# J16 is the Users journey (console #160; disabling stops work, #164): no sign-up page, the Admin's account changes,
+# disable and delete. Users is the enterprise account boundary and must never regress in a row nobody counts, so J16 is
+# in the gate on the stack install, as J0 is, and on any other install with UAT_EXPECT_USERS=1 (gate_users_*). Never in
+# the DEMO SUBSET. Its mid-reply step needs a real model: a mock run notes MOCK for it.
+# J17 to J25 run on the stack install only, each in the gate only with its flag (J17 to J24 reserved for their issues;
+# J25, browser access, was J16 until the Users journey took that id). Each entry is
 # <flag>:<journeys, comma-separated>:<issue>, in the order the gate_user_* functions take the flags:
-GATE_USER_JOURNEYS="UAT_EXPECT_WEB_ACCESS:J16:#389 UAT_EXPECT_MULTIUSER:J17,J18:#391 UAT_EXPECT_USER_POLICY:J19:#395 UAT_EXPECT_USER_SKILLS:J20,J21:#397 UAT_EXPECT_PERSONA_REQUESTS:J22:#398 UAT_EXPECT_SIGNIN_PROVIDER:J23:#393 UAT_EXPECT_AGENT_SANDBOX:J24:#396"
+GATE_USER_JOURNEYS="UAT_EXPECT_WEB_ACCESS:J25:#389 UAT_EXPECT_MULTIUSER:J17,J18:#391 UAT_EXPECT_USER_POLICY:J19:#395 UAT_EXPECT_USER_SKILLS:J20,J21:#397 UAT_EXPECT_PERSONA_REQUESTS:J22:#398 UAT_EXPECT_SIGNIN_PROVIDER:J23:#393 UAT_EXPECT_AGENT_SANDBOX:J24:#396"
 # The journeys not written yet. A flag that asks for one fails the gate, by name; each issue takes its own journeys
 # out of this list in the change that adds them to journey.spec.ts.
-GATE_UNWRITTEN_JOURNEYS="J16 J17 J18 J19 J20 J21 J22 J23 J24"
+GATE_UNWRITTEN_JOURNEYS="J17 J18 J19 J20 J21 J22 J23 J24 J25"
 # Always known rows (never "unknown row"), and never in the DEMO SUBSET.
-GATE_OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS} J0 J16 J17 J18 J19 J20 J21 J22 J23 J24"
-GATE_DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED} J0 J16 J17 J18 J19 J20 J21 J22 J23 J24"
+GATE_OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS} J0 J16 J17 J18 J19 J20 J21 J22 J23 J24 J25"
+GATE_DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED} J0 J16 J17 J18 J19 J20 J21 J22 J23 J24 J25"
+
+# gate_users_required <install native|stack> <expect_users 0|1>: " J16" on the stack install or with
+# UAT_EXPECT_USERS=1, else nothing.
+gate_users_required() {
+  [[ "$1" == stack || "${2:-0}" == 1 ]] && printf ' J16'
+  return 0
+}
+
+# gate_users_uncounted <install> <expect_users 0|1>: " J16" when the gate leaves it out (off the stack install
+# without UAT_EXPECT_USERS=1), else nothing.
+gate_users_uncounted() {
+  [[ "$1" == stack || "${2:-0}" == 1 ]] || printf ' J16'
+  return 0
+}
 
 # _gate_user_each <callback> <flag values x7>: calls <callback> <flag> <value> <journeys, space-separated> <issue>
 # for each entry of GATE_USER_JOURNEYS, with the flag's value (an empty value is 0).
@@ -127,7 +146,7 @@ gate_user_uncounted() {
 
 # gate_user_reasons <install> <flags x7>: why the flags fail the gate before any journey runs, one line each:
 # a flag on for a journey that isn't written yet ("expected J17, but it isn't implemented"), and a flag on
-# off the stack install (J16 onward run on the stack install only). Never a vacuous pass.
+# off the stack install (J17 onward run on the stack install only). Never a vacuous pass.
 gate_user_reasons() {
   local install="$1"
   shift
@@ -146,8 +165,25 @@ gate_user_reasons() {
   return 0
 }
 
+# row_reasons <steps.tsv> <step ...>: why those rows don't all pass, one line each: "<id> MISSING" (no row: a
+# required step that didn't run is a failure, never a skip), "<id> x<n>" (more than one row) or "<id> <status>" (a
+# row that isn't PASS). Nothing when every row is there once and PASS.
+row_reasons() {
+  local file="$1" rid cnt st
+  shift
+  for rid in "$@"; do
+    cnt=$(awk -F'\t' -v id="$rid" '$1==id' "${file}" 2>/dev/null | wc -l | tr -d ' ')
+    st=$(awk -F'\t' -v id="$rid" '$1==id{print $2; exit}' "${file}" 2>/dev/null)
+    if [[ "${cnt}" == 0 ]]; then printf '%s\n' "${rid} MISSING"
+    elif [[ "${cnt}" != 1 ]]; then printf '%s\n' "${rid} x${cnt}"
+    elif [[ "${st}" != PASS ]]; then printf '%s\n' "${rid} ${st}"
+    fi
+  done
+  return 0
+}
+
 # restore_failures <restore-failures.tsv>: the steps that could not put back what they changed (J10's active
-# persona, J12's default model, memory setting and USER.md), one "<step>: <what>" line each. Each one counts
+# persona, J11's default model, endpoint, stored key and advanced settings, J12's default model, memory setting and USER.md), one "<step>: <what>" line each. Each one counts
 # against the gate AND the DEMO SUBSET, whatever that step's own verdict: an uncounted step must not silently
 # change what the counted steps after it run on.
 restore_failures() {
