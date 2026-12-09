@@ -87,6 +87,14 @@ describe('ReleaseNotes (console #173)', () => {
     }
   });
 
+  it("keeps a table column's alignment", () => {
+    const { container } = render(
+      <ReleaseNotes notes={'| L | C | R |\n|:--|:-:|--:|\n| a | b | c |'} />,
+    );
+    const cells = [...container.querySelectorAll('td')] as HTMLElement[];
+    expect(cells.map((cell) => cell.style.textAlign)).toEqual(['left', 'center', 'right']);
+  });
+
   it('still shows plain-text notes, line by line', () => {
     render(<ReleaseNotes notes={'Fixed the sign-in page.\nAdded the Users page.'} />);
     const notesBox = screen.getByTestId('ms-release-notes');

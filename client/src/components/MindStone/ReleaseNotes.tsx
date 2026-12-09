@@ -6,7 +6,8 @@
  * - a link is a link only when it is `https://`, and opens in a new tab with
  *   `rel="noopener noreferrer"`; any other link (`javascript:`, `http:`, relative) is plain text.
  * Headings render as small section labels, so "### Changed" doesn't look like a page title.
- * Line breaks inside a paragraph are kept, as GitHub shows them, so plain-text notes read as written.
+ * Line breaks inside a paragraph are kept, as GitHub shows them, so plain-text notes read as written. In a
+ * list item that isn't a paragraph (a tight list), a line break folds into a space, as Markdown does.
  */
 import remarkGfm from 'remark-gfm';
 import ReactMarkdown from 'react-markdown';
@@ -44,11 +45,16 @@ const components: Components = {
       <table className="border-collapse text-left">{children}</table>
     </div>
   ),
-  th: ({ node: _n, children }) => (
-    <th className="border border-border-light px-2 py-1 font-semibold">{children}</th>
+  // The style carries a column's alignment (GFM's :-: and --:), so it is passed on.
+  th: ({ node: _n, style, children }) => (
+    <th style={style} className="border border-border-light px-2 py-1 font-semibold">
+      {children}
+    </th>
   ),
-  td: ({ node: _n, children }) => (
-    <td className="border border-border-light px-2 py-1">{children}</td>
+  td: ({ node: _n, style, children }) => (
+    <td style={style} className="border border-border-light px-2 py-1">
+      {children}
+    </td>
   ),
   a: ({ node: _n, href, children }) =>
     typeof href === 'string' && HTTPS.test(href) ? (
