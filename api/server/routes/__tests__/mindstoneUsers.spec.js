@@ -602,7 +602,10 @@ describe('Users routes (console #160)', () => {
       .post(`/api/mindstone-users/${userId}/disable`)
       .set(as(adminId))
       .then((r) => r);
-    while (!wrote) await new Promise((resolve) => setTimeout(resolve, 10));
+    for (let waited = 0; !wrote; waited += 10) {
+      if (waited > 5000) throw new Error('the Disable never reached its write');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     let enabledAt = 0;
     const enabling = request(app)
       .post(`/api/mindstone-users/${userId}/enable`)
@@ -612,10 +615,15 @@ describe('Users routes (console #160)', () => {
         return r;
       });
     await new Promise((resolve) => setTimeout(resolve, 200));
+    // Still waiting: the Disable holds the account's turn from before its write.
+    expect(enabledAt).toBe(0);
     releaseWrite();
-    expect((await disabling).body.user.status).toBe('disabled');
-    expect((await enabling).status).toBe(200);
-    update.mockRestore();
+    try {
+      expect((await disabling).body.user.status).toBe('disabled');
+      expect((await enabling).status).toBe(200);
+    } finally {
+      update.mockRestore();
+    }
     // The Disable stopped the work before the Enable went through, never the other way round.
     expect(mockStopAccountWork).toHaveBeenCalledTimes(1);
     expect(enabledAt).toBeGreaterThanOrEqual(stopFinishedAt);
@@ -632,11 +640,17 @@ describe('Users routes (console #160)', () => {
       .set(as(adminId))
       .then((r) => r);
     await new Promise((resolve) => setTimeout(resolve, 200));
+    let stoppedAt = 0;
     const stopping = request(app)
       .post(`/api/mindstone-users/${userId}/stop-work`)
       .set(as(adminId))
-      .then((r) => r);
+      .then((r) => {
+        stoppedAt = Date.now();
+        return r;
+      });
     await new Promise((resolve) => setTimeout(resolve, 200));
+    // Still waiting behind the stop, so the 404 below comes from the turn, not from loading it.
+    expect(stoppedAt).toBe(0);
     await mongoose.models.User.deleteOne({ _id: userId });
     finishStop();
     expect((await disabling).status).toBe(200);
