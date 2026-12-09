@@ -516,8 +516,9 @@ YAML
 # (LOGIN_MAX, LOGIN_WINDOW). Every browser the journey drives comes from one IP, and J16 alone spends 5 of the 7, so a
 # run could reach the limit by timing alone: 166h-g3's U5 got an unlogged 429, and g2 passed by 0.6 s. So the
 # harness raises LOGIN_MAX in the install's console.env and recreates the Console, and records it as a deviation.
-# J16 still fails naming the limiter on any 429. When the installer sets LOGIN_MAX itself (mindstone-console #168),
-# the harness leaves it alone and records nothing, and this comes out.
+# J16 still fails naming the limiter on any 429. When mindstone-console #168 lets the Admin set the limit (from the
+# Console or the TUI), the harness sets it that way and this comes out. Until then, a console.env that already sets
+# LOGIN_MAX is left as it is and nothing is recorded.
 STACK_LOGIN_MAX=100
 stack_login_limit() {
   local set_by_installer seen code i
@@ -537,7 +538,7 @@ stack_login_limit() {
   seen=$(stack_compose exec -T console printenv LOGIN_MAX 2>>"${LOG_DIR}/stack-login-limit.log" | tr -d '\r')
   echo "console recreated: / ${code}, LOGIN_MAX in the container ${seen:-unset}" >>"${LOG_DIR}/stack-login-limit.log"
   [[ "${code}" == 200 && "${seen}" == "${STACK_LOGIN_MAX}" ]] || return 1
-  deviation "**LOGIN_MAX=${STACK_LOGIN_MAX} in the stack's console.env** (the Console recreated to read it). The Console's default login limit is 7 sign-ins and password changes per 5 minutes per IP, the journey drives every browser from one IP, and J16 alone spends 5 of them, so a run could fail on the limit by timing alone (166h-g3). The product's default isn't what this run tested for that limit; mindstone-console #168 changes the product, and this comes out then. A 429 still fails J16, naming the limiter."
+  deviation "**LOGIN_MAX=${STACK_LOGIN_MAX} in the stack's console.env** (the Console recreated to read it). The Console's default login limit is 7 sign-ins and password changes per 5 minutes per IP, the journey drives every browser from one IP, and J16 alone spends 5 of them, so a run could fail on the limit by timing alone (166h-g3). The product's default isn't what this run tested for that limit; when mindstone-console #168 lets the Admin set the limit, the harness sets it that way and this comes out. A 429 still fails J16, naming the limiter."
   return 0
 }
 
