@@ -42,7 +42,7 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
     mockDelete.mockReset();
   });
 
-  it('shows both versions, the available update, the install command and the notes as text', async () => {
+  it('shows both versions, the available update, the install command and the formatted notes', async () => {
     mockGet.mockResolvedValue(newer);
     const { container } = render(<UpdatesCard className="card" />);
     expect(await screen.findByTestId('ms-updates-available')).toBeInTheDocument();
@@ -53,12 +53,12 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
     expect(screen.getByTestId('ms-updates-command')).toHaveTextContent(
       'curl -fsSL https://raw.githubusercontent.com/MindStone-Agent/MindStone-Agent/v0.3.0-beta/install-stack.sh | bash -s -- --ref v0.3.0-beta --console-ref v0.2.0-beta',
     );
-    // The release notes are untrusted: shown as text, never as markup.
-    expect(
-      screen.getByText(/<img src=x onerror=alert\(1\)> \*\*Bold\*\* notes/),
-    ).toBeInTheDocument();
+    // The release notes are untrusted: formatted as Markdown, with their HTML dropped (#173).
+    const notes = screen.getByTestId('ms-release-notes');
+    expect(notes.querySelector('strong')).toHaveTextContent('Bold');
+    expect(notes).toHaveTextContent('Bold notes');
     expect(container.querySelector('img')).toBeNull();
-    expect(container.querySelector('strong')).toBeNull();
+    expect(notes.textContent).not.toMatch(/onerror|<img/);
     const link = screen.getByRole('link', { name: 'com_mindstone_updates_release_link' });
     expect(link).toHaveAttribute('href', newer.latest.url);
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
