@@ -3,8 +3,8 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { UserItem } from '../UsersView';
+import MindStoneUsersView, { breakableEmail } from '../UsersView';
 import english from '~/locales/en/translation.json';
-import MindStoneUsersView from '../UsersView';
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
@@ -422,5 +422,60 @@ describe('MindStone > Users (console #160)', () => {
       'me@example.com disabled pat@example.com',
     );
     expect(screen.queryByRole('button', { name: 'Show older changes' })).toBeNull();
+  });
+});
+
+describe('MindStone > Users at phone width (console #169)', () => {
+  const LONG = person({
+    id: 'long',
+    name: 'Long Name',
+    email: 'byhand.g8u3.person@corp.example.com',
+    username: 'byhandg8u377',
+    lastLoginAt: '2026-12-09T15:00:00.000Z',
+  });
+
+  it('lets an email wrap only after its @ or before a dot', () => {
+    const { container } = render(<>{breakableEmail('byhand.g8u3@corp.example.com')}</>);
+    expect(container.innerHTML).toBe('byhand<wbr>.g8u3@<wbr>corp<wbr>.example<wbr>.com');
+    expect(container.textContent).toBe('byhand.g8u3@corp.example.com');
+  });
+
+  it('keeps a username whole: one unbreakable piece, cut with an ellipsis, the full value in its tooltip', async () => {
+    serve([ME, LONG]);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-byhand.g8u3.person@corp.example.com');
+    const name = within(row('byhand.g8u3.person@corp.example.com')).getByTestId('ms-user-username');
+    expect(name).toHaveTextContent('byhandg8u377');
+    expect(name).toHaveAttribute('title', 'byhandg8u377');
+    expect(name).toHaveClass('inline-block', 'truncate');
+    expect(name.querySelector('wbr')).toBeNull();
+    expect(name.className).not.toMatch(/break-all/);
+  });
+
+  it('keeps each date fact on one line', async () => {
+    serve([ME, LONG]);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-byhand.g8u3.person@corp.example.com');
+    const facts = [
+      ...row('byhand.g8u3.person@corp.example.com').querySelectorAll('span.whitespace-nowrap'),
+    ];
+    expect(facts.map((f) => f.textContent)).toEqual([
+      expect.stringMatching(/^Created \S/),
+      expect.stringMatching(/^Last signed in \S/),
+    ]);
+  });
+
+  it('lays the actions out two to a row at phone width, as a group', async () => {
+    serve([ME, LONG]);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-byhand.g8u3.person@corp.example.com');
+    const actions = within(row('byhand.g8u3.person@corp.example.com')).getByTestId(
+      'ms-user-actions',
+    );
+    expect(actions).toHaveClass('grid', 'grid-cols-2', 'sm:flex');
+    expect(within(actions).getAllByRole('button')).toHaveLength(4);
+    // With an odd number of actions the first spans both columns, so Delete, last, is never alone.
+    expect(actions).toHaveClass('[&>:first-child:nth-last-child(odd)]:col-span-2');
+    expect(within(actions).getAllByRole('button').at(-1)).toHaveTextContent('Delete');
   });
 });

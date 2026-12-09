@@ -44,7 +44,9 @@ const Label: React.ForwardRefExoticComponent<
     {...props}
     {...{
       className: cn(
-        'block w-full break-all peer-disabled:cursor-not-allowed peer-disabled:opacity-70',
+        // Wrap at spaces, and inside a word only when one word is wider than the row: break-all split
+        // ordinary words at phone width ("a J / SON file", console #169).
+        'block w-full [overflow-wrap:anywhere] peer-disabled:cursor-not-allowed peer-disabled:opacity-70',
         labelVariants({ variant }),
         className,
       ),

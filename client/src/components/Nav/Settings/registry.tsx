@@ -15,6 +15,7 @@ import {
   AutoSendTextSelector,
   DecibelSelector,
 } from '../SettingsTabs/Speech/STT';
+import { AccountDetails, AccountPassword } from '~/components/MindStone/AccountSettings';
 import DisplayUsernameMessages from '../SettingsTabs/Account/DisplayUsernameMessages';
 import ConversationModeSwitch from '../SettingsTabs/Speech/ConversationModeSwitch';
 import { toggleControl, ThemeSetting, ModeSetting, LangSetting } from './controls';
@@ -714,6 +715,14 @@ export const registry: SettingEntry[] = [
 
   // Account · Profile
   {
+    // Who you are signed in as (console #169).
+    id: 'accountDetails',
+    tab: ACCOUNT,
+    section: 'profile',
+    labelKey: 'com_ui_settings_label_account_details',
+    Component: AccountDetails,
+  },
+  {
     id: 'avatar',
     tab: ACCOUNT,
     section: 'profile',
@@ -721,6 +730,15 @@ export const registry: SettingEntry[] = [
     Component: Avatar,
   },
   // Account · Security
+  {
+    // Change your own password, which every local account can do since console #160 (#169).
+    id: 'password',
+    tab: ACCOUNT,
+    section: 'security',
+    labelKey: 'com_ui_settings_label_password',
+    show: (ctx) => ctx.isLocalProvider,
+    Component: AccountPassword,
+  },
   {
     id: 'twoFactor',
     tab: ACCOUNT,
