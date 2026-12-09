@@ -1741,6 +1741,35 @@ describe('setAuthTokens and account state (MindStone Console #160)', () => {
     expect(updateUser).toHaveBeenCalledWith('user-1', { lastLoginAt: expect.any(Date) });
   });
 
+  it('the sign-in time never holds up the token (console #165)', async () => {
+    getUserById.mockResolvedValue({ _id: 'user-1' });
+    updateUser.mockReturnValue(new Promise(() => {}));
+    const outcome = await Promise.race([
+      setAuthTokens('user-1', mockResponse()),
+      new Promise((resolve) => setTimeout(() => resolve('waited on the sign-in time'), 200)),
+    ]);
+    expect(outcome).toBe('mock-access-token');
+    expect(updateUser).toHaveBeenCalledWith('user-1', { lastLoginAt: expect.any(Date) });
+  });
+
+  it('a sign-in time that cannot be saved does not fail the sign-in', async () => {
+    getUserById.mockResolvedValue({ _id: 'user-1' });
+    updateUser.mockRejectedValue(new Error('write failed'));
+    await expect(setAuthTokens('user-1', mockResponse())).resolves.toBe('mock-access-token');
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(logger.error).toHaveBeenCalledWith(
+      '[setAuthTokens] Could not record the sign-in time:',
+      expect.any(Error),
+    );
+  });
+
+  it('no session, no sign-in time', async () => {
+    getUserById.mockResolvedValue({ _id: 'user-1' });
+    createSession.mockRejectedValue(new Error('session write failed'));
+    await expect(setAuthTokens('user-1', mockResponse())).rejects.toThrow('session write failed');
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+
   it('reusing an existing session is not a sign-in', async () => {
     getUserById.mockResolvedValue({ _id: 'user-1' });
     const session = { _id: 'session-1', expiration: new Date(Date.now() + 60000) };
