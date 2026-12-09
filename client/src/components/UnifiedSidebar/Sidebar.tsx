@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useLayoutEffect, useRef } from 'react';
 import type { NavLink } from '~/common';
 import SidePanelNav from '~/components/SidePanel/Nav';
 import ExpandedPanel from './ExpandedPanel';
@@ -27,9 +27,29 @@ function Sidebar({
   onResizeStart: (e: React.MouseEvent) => void;
   onResizeKeyboard: (direction: 'shrink' | 'grow') => void;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
+  /** Whether focus was last inside the panel. Making it inert can blur it to the body before this effect runs. */
+  const focusInPanel = useRef(false);
+  useLayoutEffect(() => {
+    if (expanded) {
+      return;
+    }
+    const active = document.activeElement;
+    const lostFocus =
+      (active != null && panelRef.current?.contains(active)) ||
+      (focusInPanel.current && (active == null || active === document.body));
+    focusInPanel.current = false;
+    if (lostFocus) {
+      /** Closed with focus inside, hand it to the rail toggle that reopens the panel, not the page body. */
+      containerRef.current
+        ?.querySelector<HTMLElement>('[data-testid="open-sidebar-button"]')
+        ?.focus();
+    }
+  }, [expanded]);
   return (
     <>
-      <div className="flex h-full w-full overflow-hidden">
+      <div ref={containerRef} className="flex h-full w-full overflow-hidden">
         <ExpandedPanel
           links={links}
           expanded={expanded}
@@ -38,6 +58,16 @@ function Sidebar({
           onLeaveInsights={onLeaveInsights}
         />
         <nav
+          ref={panelRef}
+          onFocus={() => {
+            focusInPanel.current = true;
+          }}
+          onBlur={(e) => {
+            /** A blur to nowhere (null) is what inert does; keep the flag so the effect can hand focus on. */
+            if (e.relatedTarget != null && !e.currentTarget.contains(e.relatedTarget as Node)) {
+              focusInPanel.current = false;
+            }
+          }}
           className={cn(
             /** The resize separator to the right is transparent until hovered, so
              *  the panel has no resting right edge. That is deliberate in the
@@ -49,6 +79,9 @@ function Sidebar({
           )}
           style={{ transition: expanded ? 'opacity 200ms ease 80ms' : 'opacity 150ms ease' }}
           aria-hidden={!expanded}
+          /** Closed, the panel is squeezed under the page, invisible and click-through, but its links stayed in the
+           *  tab order (and aria-hidden over focusable content). Inert takes them out, as the phone drawer does. */
+          inert={!expanded ? '' : undefined}
         >
           <SidePanelNav links={links} />
         </nav>
