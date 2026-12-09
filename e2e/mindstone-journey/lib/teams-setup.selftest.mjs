@@ -253,28 +253,76 @@ check(
   };
   // A section and a secret that were there before: put back byte for byte, and the rest of the config untouched.
   let dir = fresh();
-  const before = { enabled: false, appId: 'a', tokenFile: 'secrets/teams-app.secret', allowedServiceUrls: ['https://smba.trafficmanager.net/'] };
-  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ routing: { mode: 'x' }, channels: { telegram: { enabled: false }, teams: before } }), { mode: 0o600 });
+  const before = {
+    enabled: false,
+    appId: 'a',
+    tokenFile: 'secrets/teams-app.secret',
+    allowedServiceUrls: ['https://smba.trafficmanager.net/'],
+  };
+  fs.writeFileSync(
+    path.join(dir, 'config.json'),
+    JSON.stringify({
+      routing: { mode: 'x' },
+      channels: { telegram: { enabled: false }, teams: before },
+    }),
+    { mode: 0o600 },
+  );
   fs.writeFileSync(path.join(dir, 'secrets', 'teams-app.secret'), 'OLD-SECRET\n');
   let snapshot = teamsHostSnapshotAt(dir);
-  setTeamsHostSettingsAt(dir, { tokenUrl: `${STUB}/t`, openIdMetadataUrl: `${STUB}/m`, allowedServiceUrls: null });
-  check(config(dir).channels.teams.tokenUrl === `${STUB}/t` && config(dir).channels.teams.allowedServiceUrls === undefined && config(dir).channels.teams.appId === 'a', 'host settings: merged in, null removes a key');
+  setTeamsHostSettingsAt(dir, {
+    tokenUrl: `${STUB}/t`,
+    openIdMetadataUrl: `${STUB}/m`,
+    allowedServiceUrls: null,
+  });
+  check(
+    config(dir).channels.teams.tokenUrl === `${STUB}/t` &&
+      config(dir).channels.teams.allowedServiceUrls === undefined &&
+      config(dir).channels.teams.appId === 'a',
+    'host settings: merged in, null removes a key',
+  );
   fs.writeFileSync(path.join(dir, 'secrets', 'teams-app.secret'), 'J26-SECRET\n');
   restoreTeamsHostAt(dir, snapshot);
-  check(JSON.stringify(config(dir).channels.teams) === JSON.stringify(before), 'host settings: a section that was there is put back exactly');
-  check(secretOf(dir) === 'OLD-SECRET\n', 'host settings: the stored secret that was there is put back');
-  check(config(dir).routing.mode === 'x' && config(dir).channels.telegram.enabled === false, 'host settings: the rest of the config is untouched');
-  check((fs.statSync(path.join(dir, 'config.json')).mode & 0o777) === 0o600, 'host settings: the config keeps its mode');
+  check(
+    JSON.stringify(config(dir).channels.teams) === JSON.stringify(before),
+    'host settings: a section that was there is put back exactly',
+  );
+  check(
+    secretOf(dir) === 'OLD-SECRET\n',
+    'host settings: the stored secret that was there is put back',
+  );
+  check(
+    config(dir).routing.mode === 'x' && config(dir).channels.telegram.enabled === false,
+    'host settings: the rest of the config is untouched',
+  );
+  check(
+    (fs.statSync(path.join(dir, 'config.json')).mode & 0o777) === 0o600,
+    'host settings: the config keeps its mode',
+  );
   fs.rmSync(dir, { recursive: true, force: true });
   // Nothing there before: the section and the secret J26 made are removed (no loopback setting outlives the run).
   dir = fresh();
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ channels: {} }));
   snapshot = teamsHostSnapshotAt(dir);
-  check(snapshot.section === undefined && snapshot.secret === undefined, 'host settings: an empty snapshot');
+  check(
+    snapshot.section === undefined && snapshot.secret === undefined,
+    'host settings: an empty snapshot',
+  );
+  setTeamsHostSettingsAt(dir, {
+    tokenUrl: null,
+    openIdMetadataUrl: null,
+    allowedServiceUrls: null,
+  });
+  check(
+    config(dir).channels.teams === undefined,
+    'host settings: clearing keys on an install with no Teams section creates none (it would read as on)',
+  );
   setTeamsHostSettingsAt(dir, { tokenUrl: `${STUB}/t` });
   fs.writeFileSync(path.join(dir, 'secrets', 'teams-app.secret'), 'J26-SECRET\n');
   restoreTeamsHostAt(dir, snapshot);
-  check(config(dir).channels.teams === undefined && secretOf(dir) === undefined, 'host settings: what J26 added is removed');
+  check(
+    config(dir).channels.teams === undefined && secretOf(dir) === undefined,
+    'host settings: what J26 added is removed',
+  );
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

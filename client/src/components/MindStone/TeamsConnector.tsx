@@ -35,7 +35,6 @@ export const TEAMS_TOKEN_FILE = `secrets/${TEAMS_SECRET}`;
 /** The full guide for the Microsoft side, in the gateway's repository. */
 export const TEAMS_GUIDE_URL =
   'https://github.com/MindStone-Agent/MindStone-Agent/blob/main/docs/operations/TEAMS_SETUP.md';
-/** Teams' Bot Connector hosts, one per cloud (public, GCC, GCC High, DoD), as Microsoft documents them. */
 /** The inline advanced-settings prompt's button, by what it does once they are on. */
 const RETRY_LABELS = {
   save: 'com_mindstone_turn_on_and_save',
@@ -225,7 +224,6 @@ export default function TeamsConnector({
   const [result, setResult] = useState<{ ok: boolean; text: string; details?: string[] } | null>(
     null,
   );
-  /** What to run again once advanced settings are on. */
   /**
    * What the inline advanced-settings prompt does once they are on: retry the save, turning Teams on, or the test;
    * or, after a refused secret write ('secret'), only ask for the secret again (the card doesn't keep it, so a retried

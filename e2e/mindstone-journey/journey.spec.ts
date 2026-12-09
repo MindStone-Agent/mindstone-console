@@ -3283,10 +3283,16 @@ test('J26 Microsoft Teams set up in the Console: saved on Settings, tested, a me
   // What the gateway host sets for Teams, before anything changes, so the finally puts it back exactly (#150
   // review L4). The stub's URLs are host settings: cleared here before the card loads (a loopback service URL is
   // one the card won't save), set on the host after the card's save, and the snapshot restored at the end.
+  const secret = readSecretFile('UAT_TEAMS_SECRET_FILE'); // before anything changes
   const hostSnapshot = teamsHostSnapshot();
-  setTeamsHostSettings({ tokenUrl: null, openIdMetadataUrl: null, allowedServiceUrls: null });
-  await ensureSignedIn(page, { stayIfSignedIn: true });
-  await navigate(page, '/mindstone');
+  try {
+    setTeamsHostSettings({ tokenUrl: null, openIdMetadataUrl: null, allowedServiceUrls: null });
+    await ensureSignedIn(page, { stayIfSignedIn: true });
+    await navigate(page, '/mindstone');
+  } catch (error) {
+    restoreTeamsHost(hostSnapshot);
+    throw error;
+  }
   const card = page.getByTestId('ms-teams');
   if (!(await appears(card, 15_000))) {
     restoreTeamsHost(hostSnapshot);
@@ -3297,16 +3303,14 @@ test('J26 Microsoft Teams set up in the Console: saved on Settings, tested, a me
   }
   const gatewayUrl = process.env.UAT_GATEWAY_URL ?? '';
   const appId = process.env.UAT_TEAMS_APP_ID ?? '';
-  const secret = readSecretFile('UAT_TEAMS_SECRET_FILE');
   const guid = () => randomUUID();
   const tenantId = guid();
   const owner = guid();
   const other = guid();
   const serviceUrl = `${stubUrl}/teams/`;
   const evidence: Record<string, unknown> = { appId, tenantId, owner, other, stubUrl };
-  const before = await consoleApi<{ config?: { channels?: Record<string, unknown> } }>(page, 'GET', '/api/mindstone/admin/config');
-  const previous = before.json?.config?.channels?.teams;
-  evidence.previous = previous === undefined ? 'none' : 'a Teams section was already saved (restored exactly at the end)';
+  // What was there before J26 changed anything: the host snapshot, not a read taken after the host write.
+  evidence.previous = hostSnapshot.section === undefined ? 'none' : 'a Teams section was already saved (restored exactly at the end)';
   /** Advanced settings expire after an hour: the card asks inline, as the other cards do. */
   const grantIfAsked = async (button: string) => {
     const ask = card.getByTestId('ms-teams-retry');

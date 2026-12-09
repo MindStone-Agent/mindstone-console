@@ -141,11 +141,14 @@ function teamsHostSnapshotAt(dataDir) {
 function setTeamsHostSettingsAt(dataDir, settings) {
   const config = readHostConfig(dataDir);
   const channels = { ...(config.channels ?? {}) };
+  const existed = channels.teams !== undefined;
   const teams = { ...(channels.teams ?? {}) };
   for (const [key, value] of Object.entries(settings)) {
     if (value === null) delete teams[key];
     else teams[key] = value;
   }
+  // Clearing keys on an install with no Teams section must not create one: a section with no `enabled` is on.
+  if (!existed && Object.keys(teams).length === 0) return;
   channels.teams = teams;
   writeHostConfig(dataDir, { ...config, channels });
 }

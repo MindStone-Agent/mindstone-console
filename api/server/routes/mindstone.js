@@ -17,6 +17,7 @@ const mongoSanitize = require('express-mongo-sanitize');
 const { logger, SystemCapabilities } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
+const { HOST_ONLY_KEYS } = require('./hostOnlyKeys');
 
 const router = express.Router();
 
@@ -438,41 +439,53 @@ router.get(['/files/:id', '/files/:id/:name'], requireRead, async (req, res) => 
   }
 });
 
-// Express 5 path syntax: a named wildcard, whose value is an array of segments.
+const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 /**
- * Microsoft Teams (#405): the Console saves only what its card shows; these settings are set on the gateway host, and
- * the gateway refuses them too (MindStone-Agent #415 review). The card sends them only as null (clearing a host
- * value), which passes.
+ * What a PATCH of the channels section may not carry (MindStone-Agent #415 review): a host-only setting
+ * (hostOnlyKeys.js) given a value other than the token file the Console's own card stores for that connector, a
+ * prototype key, or an array where a section or the channels object belongs. null (clearing a host value) passes.
+ * The gateway refuses the same settings: this is a second layer. Names the setting, never its value.
  */
-const TEAMS_HOST_ONLY = [
-  'tokenUrl',
-  'openIdMetadataUrl',
-  'tokenEnv',
-  'appIdEnv',
-  'appIdFile',
-  'tenantIdEnv',
-  'tenantIdFile',
-];
-const TEAMS_STORED_SECRET = 'secrets/teams-app.secret';
-function teamsPatchProblem(path, body) {
-  const teams = path === 'config/channels' ? body?.teams : undefined;
-  if (!teams || typeof teams !== 'object' || Array.isArray(teams)) {
+function channelsPatchProblem(path, body) {
+  if (path !== 'config/channels' || body === undefined || body === null) {
     return undefined;
   }
-  const set = TEAMS_HOST_ONLY.find((key) => Object.hasOwn(teams, key) && teams[key] !== null);
-  if (set) {
-    return `channels.teams.${set} is set on the gateway host`;
+  if (typeof body !== 'object' || Array.isArray(body)) {
+    return 'channels must be an object';
   }
-  if (
-    Object.hasOwn(teams, 'tokenFile') &&
-    teams.tokenFile !== null &&
-    teams.tokenFile !== TEAMS_STORED_SECRET
-  ) {
-    return `channels.teams.tokenFile must be ${TEAMS_STORED_SECRET}`;
+  for (const [channel, section] of Object.entries(body)) {
+    if (PROTOTYPE_KEYS.has(channel)) {
+      return `channels.${channel} is not allowed`;
+    }
+    if (section === null) {
+      continue;
+    }
+    if (typeof section !== 'object' || Array.isArray(section)) {
+      return `channels.${channel} must be an object`;
+    }
+    const files = Object.hasOwn(HOST_ONLY_KEYS.consoleTokenFiles, channel)
+      ? HOST_ONLY_KEYS.consoleTokenFiles[channel]
+      : {};
+    for (const [key, value] of Object.entries(section)) {
+      if (PROTOTYPE_KEYS.has(key)) {
+        return `channels.${channel}.${key} is not allowed`;
+      }
+      if (value === null) {
+        continue;
+      }
+      const hostOnly =
+        HOST_ONLY_KEYS.settingKeys.includes(key) ||
+        HOST_ONLY_KEYS.suffixes.some((suffix) => key.endsWith(suffix));
+      if (hostOnly && !(Object.hasOwn(files, key) && files[key] === value)) {
+        return `channels.${channel}.${key} is set on the gateway host`;
+      }
+    }
   }
   return undefined;
 }
 
+// Express 5 path syntax: a named wildcard, whose value is an array of segments.
 router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) => {
   // Nothing here may be cached: the config is masked, but it is still the config.
   res.set('Cache-Control', 'no-store');
@@ -489,7 +502,7 @@ router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) =>
     return res.status(404).json({ ok: false, error: 'unknown MindStone admin endpoint' });
   }
   if (req.method === 'PATCH') {
-    const problem = teamsPatchProblem(path, req.body);
+    const problem = channelsPatchProblem(path, req.body);
     if (problem) {
       return res.status(422).json({ ok: false, error: problem });
     }
@@ -700,7 +713,7 @@ router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) =>
 });
 
 module.exports = router;
-module.exports.teamsPatchProblem = teamsPatchProblem;
+module.exports.channelsPatchProblem = channelsPatchProblem;
 module.exports.LONG_WAIT = LONG_WAIT;
 module.exports.exceptKbDocumentUpload = exceptKbDocumentUpload;
 module.exports.KB_DOCUMENT_BODY_BYTES = KB_DOCUMENT_BODY_BYTES;

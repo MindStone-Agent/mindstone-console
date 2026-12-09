@@ -512,6 +512,29 @@ describe('Test', () => {
     expect(shown.textContent).toContain('failed with *** and ***');
   });
 
+  it('masks them before a full stop, a hyphen or a tilde, and a JWT after "_" or a digit; plain text stays', async () => {
+    const entra = 'abC8Q~0123456789abcdefghijklmnopqrstuvwx';
+    const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJhdWQiOiJ4eXoifQ.c2lnbmF0dXJlMTIzNDU2';
+    const plain =
+      'AADSTS7000215 at https://login.microsoftonline.com/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/oauth2/v2.0/token, version 1.2.3, eyJust a word';
+    testAnswer = {
+      status: 200,
+      body: {
+        ok: true,
+        test: {
+          ok: false,
+          detail: `invalid ${entra}. ${entra}-old ${entra}~ token_${jwt} 9${jwt} ${plain}`,
+        },
+      },
+    };
+    renderCard(savedConfig());
+    fireEvent.click(screen.getByTestId('ms-teams-test'));
+    const shown = await screen.findByTestId('ms-teams-test-result');
+    expect(shown.textContent).not.toContain(entra);
+    expect(shown.textContent).not.toContain(jwt);
+    expect(shown.textContent).toContain(plain);
+  });
+
   it('asks for advanced settings, then tests', async () => {
     advanced = false;
     renderCard(savedConfig());
