@@ -6,6 +6,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Changed
+- **Release notes on the Updates card are formatted** (#173). MindStone settings > Updates > What's new showed the release's Markdown as raw text (`### Changed`, `**bold**`). It now shows headings (as small section labels), lists, bold, code and links, in a scrollable box. The notes come from GitHub, so they are treated as untrusted: HTML and images are dropped, and a link is a link only when it is `https://` (opening in a new tab); any other link shows as plain text. Plain-text notes still show, line by line.
+
 ## [0.2.3-beta] - 2026-12-09
 
 Tested with **MindStone-Agent 0.3.4-beta**.
