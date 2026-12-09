@@ -113,13 +113,13 @@ export const defaultTheme: IThemeRGB = {
    *  adjacent normal-vision ΔE 19.0. Slot order is the CVD-safety mechanism:
    *  indigo(8) sits beside green(7) because blue separates from green under
    *  protanopia/deuteranopia where red would not. */
-  'rgb-series-1': '5 110 189', // #056ebd (cerulean)
+  'rgb-series-1': '5 104 179', // #0568b3 (cerulean; a step darker for badge contrast, #159)
   'rgb-series-2': '233 86 13', // #e9560d (orange)
   'rgb-series-3': '0 148 142', // #00948e (aqua)
-  'rgb-series-4': '182 123 5', // #b67b05 (amber)
+  'rgb-series-4': '140 94 4', // #8c5e04 (amber; a step darker for badge contrast, #159)
   'rgb-series-5': '216 90 142', // #d85a8e (magenta)
   'rgb-series-6': '126 35 205', // #7e23cd (violet)
-  'rgb-series-7': '1 131 1', // #018301 (green)
+  'rgb-series-7': '1 118 1', // #017601 (green; a step darker for badge contrast, #159)
   'rgb-series-8': '63 81 181', // #3f51b5 (indigo)
 
   /** Unchecked switch track. 3.03:1 against the white page and the

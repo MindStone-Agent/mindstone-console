@@ -139,6 +139,43 @@ const NON_TEXT_PAIRS: [string, string][] = NON_TEXT_COLORS.flatMap((fg) =>
 /** The submit fills, and the text on them: white, unless the theme sets --text-on-submit. */
 const SUBMIT_FILLS: string[] = ['--surface-submit', '--surface-submit-hover'];
 
+/**
+ * The chart series colors where the Console renders them (console #159). The series used are read
+ * from the components themselves, so a badge, icon or mark added later is checked too. The bar is
+ * the rendered pairs, not every series on every surface.
+ */
+const readFrom = (file: string) => fs.readFileSync(path.resolve(SRC, file), 'utf8');
+const seriesIn = (files: string[], pattern: RegExp): number[] => {
+  const found = new Set<number>();
+  for (const file of files) {
+    for (const match of readFrom(file).matchAll(pattern)) found.add(Number(match[1]));
+  }
+  return [...found].sort();
+};
+/** Badges: series text on a 10% tint of the same color, sitting on these surfaces. */
+const BADGE_SERIES = seriesIn(
+  [
+    'components/SidePanel/Agents/ActionsTable/Columns.tsx',
+    'components/Sharing/PeoplePicker/PeoplePickerSearchItem.tsx',
+  ],
+  /bg-series-(\d)\/10 text-series-\1\b/g,
+);
+/** Icons drawn in a series color (3:1). */
+const ICON_SERIES = seriesIn(
+  ['components/Prompts/utils/CategoryIcon.tsx', 'components/SidePanel/Agents/Tools/ToolCard.tsx'],
+  /text-series-(\d)\b/g,
+);
+/** Solid series marks: the meter's segments and the trace bars and fills (3:1). Tints are not marks. */
+const MARK_SERIES = seriesIn(
+  ['../../packages/client/src/components/SegmentedMeter.tsx', 'components/Chat/Trace/kinds.ts'],
+  /(?:bg|fill)-series-(\d)(?![\d/])/g,
+);
+const SERIES_SURFACES = ['--surface-primary', '--surface-secondary', '--surface-dialog'];
+
+/** `fg` at `alpha` over `bg`, as the browser composites a Tailwind `/10` tint. */
+const over = (fg: Rgb, alpha: number, bg: Rgb): Rgb =>
+  fg.map((c, i) => Math.round(c * alpha + bg[i] * (1 - alpha))) as Rgb;
+
 const CASES: [Theme, Mode][] = [
   ['aviator', 'light'],
   ['aviator', 'dark'],
@@ -163,12 +200,110 @@ describe.each(CASES)('%s, %s mode', (theme, mode) => {
     expect(fail(NON_TEXT_PAIRS, 3)).toEqual([]);
   });
 
+  it('series badges meet 4.5:1: the text on its own 10% tint, over each surface they sit on', () => {
+    const low = BADGE_SERIES.flatMap((n) =>
+      SERIES_SURFACES.map((surface) => {
+        const fg = resolve(map, `--series-${n}`);
+        const ratio = contrast(fg, over(fg, 0.1, resolve(map, surface)));
+        return [n, surface, ratio] as const;
+      }),
+    )
+      .filter(([, , ratio]) => ratio < 4.5)
+      .map(([n, surface, ratio]) => `series-${n} badge on ${surface}: ${ratio.toFixed(2)}:1`);
+    expect(low).toEqual([]);
+  });
+
+  it('series icons and marks meet 3:1 on each surface they sit on', () => {
+    const low = [...new Set([...ICON_SERIES, ...MARK_SERIES])]
+      .flatMap((n) =>
+        SERIES_SURFACES.map(
+          (surface) =>
+            [n, surface, contrast(resolve(map, `--series-${n}`), resolve(map, surface))] as const,
+        ),
+      )
+      .filter(([, , ratio]) => ratio < 3)
+      .map(([n, surface, ratio]) => `series-${n} on ${surface}: ${ratio.toFixed(2)}:1`);
+    expect(low).toEqual([]);
+  });
+
   it('the text on the submit fills meets 4.5:1', () => {
     const text = map['--text-on-submit'] === undefined ? WHITE : resolve(map, '--text-on-submit');
     const low = SUBMIT_FILLS.map((bg) => [bg, contrast(text, resolve(map, bg))] as const)
       .filter(([, ratio]) => ratio < 4.5)
       .map(([bg, ratio]) => `text on ${bg}: ${ratio.toFixed(2)}:1`);
     expect(low).toEqual([]);
+  });
+});
+
+/**
+ * #159: a series color changed for contrast keeps its hue, so the chart palette still reads as the
+ * same set of colors. These are the values before #159, from style.css.
+ */
+const SERIES_BEFORE_159: Record<Mode, Rgb[]> = {
+  light: [
+    [5, 110, 189],
+    [233, 86, 13],
+    [0, 148, 142],
+    [182, 123, 5],
+    [216, 90, 142],
+    [126, 35, 205],
+    [1, 131, 1],
+    [63, 81, 181],
+  ],
+  dark: [
+    [9, 140, 238],
+    [217, 87, 35],
+    [6, 158, 152],
+    [200, 133, 12],
+    [213, 82, 130],
+    [171, 104, 254],
+    [80, 167, 49],
+    [120, 130, 190],
+  ],
+};
+
+function hue([r, g, b]: Rgb): number {
+  const [rn, gn, bn] = [r / 255, g / 255, b / 255];
+  const max = Math.max(rn, gn, bn);
+  const d = max - Math.min(rn, gn, bn);
+  if (d === 0) return 0;
+  let h: number;
+  if (max === rn) {
+    h = ((gn - bn) / d) % 6;
+  } else if (max === gn) {
+    h = (bn - rn) / d + 2;
+  } else {
+    h = (rn - gn) / d + 4;
+  }
+  return (h * 60 + 360) % 360;
+}
+
+describe.each(['light', 'dark'] as Mode[])('Aviator series colors, %s mode', (mode) => {
+  it('keep the hue they had before #159 (within 1 degree)', () => {
+    const map = tokens('aviator', mode);
+    const drift = SERIES_BEFORE_159[mode]
+      .map(
+        (before, i) =>
+          [i + 1, Math.abs(hue(resolve(map, `--series-${i + 1}`)) - hue(before))] as const,
+      )
+      .filter(([, degrees]) => Math.min(degrees, 360 - degrees) > 1)
+      .map(([n, degrees]) => `series-${n} hue moved ${degrees.toFixed(1)} degrees`);
+    expect(drift).toEqual([]);
+  });
+});
+
+describe.each([
+  ['light', 'default.ts'],
+  ['dark', 'dark.ts'],
+] as [Mode, string][])('the theme objects, %s mode', (mode, file) => {
+  it('carry the same series colors as style.css, which custom themes fall back to', () => {
+    const source = readFrom(`../../packages/client/src/theme/themes/${file}`);
+    const inObject = [1, 2, 3, 4, 5, 6, 7, 8].map(
+      (n) => source.match(new RegExp(`'rgb-series-${n}': '([0-9 ]+)'`))?.[1],
+    );
+    const map = tokens('aviator', mode);
+    const inCss = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => resolve(map, `--series-${n}`).join(' '));
+    expect(inObject).toEqual(inCss);
   });
 });
 

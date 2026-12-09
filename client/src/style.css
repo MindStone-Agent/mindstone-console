@@ -222,14 +222,15 @@ html {
   --status-verified: 37 99 235;
   --text-on-status: var(--white);
 
-  /* Categorical series scale — slot order is the CVD-safety mechanism */
-  --series-1: 5 110 189;
+  /* Categorical series scale — slot order is the CVD-safety mechanism. Series 1, 4 and 7 are a
+     step darker (same hue) so their badges' text meets 4.5:1 on its own 10% tint (console #159). */
+  --series-1: 5 104 179;
   --series-2: 233 86 13;
   --series-3: 0 148 142;
-  --series-4: 182 123 5;
+  --series-4: 140 94 4;
   --series-5: 216 90 142;
   --series-6: 126 35 205;
-  --series-7: 1 131 1;
+  --series-7: 1 118 1;
   --series-8: 63 81 181;
 
   /* Code syntax highlighting */
@@ -342,13 +343,14 @@ html {
   --status-verified: 26 127 216;
   --text-on-status: var(--white);
 
-  /* Categorical series scale — same hues, stepped for the dark surface */
-  --series-1: 9 140 238;
+  /* Categorical series scale — same hues, stepped for the dark surface. Series 1 and 6 are a step
+     lighter (same hue) so their badges' text meets 4.5:1 on its own 10% tint (console #159). */
+  --series-1: 24 151 246;
   --series-2: 217 87 35;
   --series-3: 6 158 152;
   --series-4: 200 133 12;
   --series-5: 213 82 130;
-  --series-6: 171 104 254;
+  --series-6: 177 114 254;
   --series-7: 80 167 49;
   --series-8: 120 130 190;
 
