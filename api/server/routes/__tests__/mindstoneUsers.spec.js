@@ -562,6 +562,28 @@ describe('Users routes (console #160)', () => {
     expect(mockStopAccountWork).toHaveBeenCalledTimes(1);
   });
 
+  it('an Enable that waited behind a stop answers 404 when the account was deleted meanwhile', async () => {
+    let finishStop;
+    mockStopAccountWork.mockImplementationOnce(
+      () => new Promise((resolve) => (finishStop = resolve)),
+    );
+    const disabling = request(app)
+      .post(`/api/mindstone-users/${userId}/disable`)
+      .set(as(adminId))
+      .then((r) => r);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const enabling = request(app)
+      .post(`/api/mindstone-users/${userId}/enable`)
+      .set(as(adminId))
+      .then((r) => r);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await mongoose.models.User.deleteOne({ _id: userId });
+    finishStop();
+    expect((await disabling).status).toBe(200);
+    const enabled = await enabling;
+    expect([enabled.status, enabled.body.error]).toEqual([404, 'No such user.']);
+  });
+
   it('a refused Disable stops nothing', async () => {
     await request(app).post(`/api/mindstone-users/${adminId}/disable`).set(as(adminId)).expect(403);
     expect(mockStopAccountWork).not.toHaveBeenCalled();

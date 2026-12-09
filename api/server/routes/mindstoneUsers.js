@@ -359,57 +359,67 @@ const CUT_OFF_UNCONFIRMED =
   "The account is disabled, but ending its sessions and stopping what it had running couldn't all be confirmed. Use Stop running work on the account to try again; the server log has the details.";
 
 router.post('/:id/disable', requireManage, async (req, res) => {
-  let disabled;
-  const answered = await users.withAdminChangeLock(async () => {
-    try {
-      const target = await loadTarget(req, res);
-      if (!target) return true;
-      if (target.disabledAt) {
-        res.json({ user: users.toListItem(target) });
-        return true;
-      }
-      const refused = await users.guardAccountChange({
-        actorId: actorId(req),
-        target,
-        change: 'disable',
+  try {
+    const found = await loadTarget(req, res);
+    if (!found) return;
+    // #164: the whole Disable runs in this account's turn, so an Enable can't land between marking
+    // it disabled and stopping its work, and a stop never reaches work started after an Enable.
+    await users.withAccountLock(found._id, async () => {
+      let disabled;
+      const answered = await users.withAdminChangeLock(async () => {
+        const target = await db.getUserById(found._id.toString(), LIST_FIELDS + ' tenantId');
+        if (!target) {
+          res.status(404).json({ error: 'No such user.' });
+          return true;
+        }
+        if (target.disabledAt) {
+          res.json({ user: users.toListItem(target) });
+          return true;
+        }
+        const refused = await users.guardAccountChange({
+          actorId: actorId(req),
+          target,
+          change: 'disable',
+        });
+        if (refused) {
+          res.status(refused.status).json({ error: refused.error });
+          return true;
+        }
+        await users.auditAccountChange({
+          action: 'user.disabled',
+          actor: users.actorFromRequest(req),
+          target,
+          failClosed: true,
+        });
+        const updated = await db.updateUser(target._id.toString(), { disabledAt: new Date() });
+        disabled = { target, item: users.toListItem(updated) };
+        return false;
       });
-      if (refused) {
-        res.status(refused.status).json({ error: refused.error });
-        return true;
+      if (answered) return;
+      // Disabled now, and admission rechecks refuse a disabled account, so nothing new starts.
+      // Outside the Users lock: stopping can wait on drains, and other changes shouldn't queue.
+      if (!(await cutOff(disabled.target))) {
+        res
+          .status(500)
+          .json({ error: CUT_OFF_UNCONFIRMED, code: 'stop_unconfirmed', user: disabled.item });
+        return;
       }
-      await users.auditAccountChange({
-        action: 'user.disabled',
-        actor: users.actorFromRequest(req),
-        target,
-        failClosed: true,
-      });
-      const updated = await db.updateUser(target._id.toString(), { disabledAt: new Date() });
-      disabled = { target, item: users.toListItem(updated) };
-      return false;
-    } catch (error) {
-      logger.error('[mindstone-users] disable failed', error?.message);
+      res.json({ user: disabled.item });
+    });
+  } catch (error) {
+    logger.error('[mindstone-users] disable failed', error?.message);
+    if (!res.headersSent) {
       res.status(500).json({ error: 'Could not disable the user.' });
-      return true;
     }
-  });
-  if (answered) return;
-  // Disabled from here on, and admission rechecks refuse a disabled account, so nothing new starts.
-  // Outside the Users lock (stopping can wait on drains), but in this account's own turn, so an
-  // Enable waits for it and it never reaches work started after an Enable.
-  const outcome = await stopInTurn(disabled.target);
-  if (outcome === 'unconfirmed') {
-    return res
-      .status(500)
-      .json({ error: CUT_OFF_UNCONFIRMED, code: 'stop_unconfirmed', user: disabled.item });
   }
-  return res.json({ user: disabled.item });
 });
 
-/** #164: in the account's own turn, stops its work only if it is still disabled. */
+/** #164: in the account's own turn, stops a disabled account's work again. */
 function stopInTurn(target) {
   return users.withAccountLock(target._id, async () => {
     const current = await db.getUserById(target._id.toString(), '_id disabledAt');
-    if (!current?.disabledAt) return 'enabled';
+    if (!current) return 'missing';
+    if (!current.disabledAt) return 'enabled';
     return (await cutOff(target)) ? 'stopped' : 'unconfirmed';
   });
 }
@@ -420,6 +430,9 @@ router.post('/:id/stop-work', requireManage, async (req, res) => {
     const target = await loadTarget(req, res);
     if (!target) return;
     const outcome = await stopInTurn(target);
+    if (outcome === 'missing') {
+      return res.status(404).json({ error: 'No such user.' });
+    }
     if (outcome === 'enabled') {
       return res
         .status(409)
@@ -446,7 +459,7 @@ router.post('/:id/enable', requireManage, async (req, res) => {
     // #164: in this account's turn, so a stop still running finishes before the person is back.
     const updated = await users.withAccountLock(found._id, async () => {
       const target = await db.getUserById(found._id.toString(), LIST_FIELDS + ' tenantId');
-      if (!target?.disabledAt) return target;
+      if (!target || !target.disabledAt) return target;
       await users.auditAccountChange({
         action: 'user.enabled',
         actor: users.actorFromRequest(req),
@@ -455,6 +468,9 @@ router.post('/:id/enable', requireManage, async (req, res) => {
       });
       return db.updateUser(target._id.toString(), { disabledAt: null });
     });
+    if (!updated) {
+      return res.status(404).json({ error: 'No such user.' });
+    }
     return res.json({ user: users.toListItem(updated) });
   } catch (error) {
     logger.error('[mindstone-users] enable failed', error?.message);

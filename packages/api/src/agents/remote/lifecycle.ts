@@ -224,7 +224,7 @@ export async function enrollAgentExecution(
   try {
     active = await isPrincipalActive(userId);
   } catch (error) {
-    await retireRejectedEnrollment(deps.manager, job).catch(() => undefined);
+    await retireRejectedEnrollment(deps.manager, job, ACCOUNT_CHECK_ERROR).catch(() => undefined);
     throw error;
   }
   if (!active) {

@@ -83,6 +83,26 @@ describe('executeAgentRun', () => {
     );
   });
 
+  it('records that the account could not be checked when the check itself fails', async () => {
+    await expect(
+      executeAgentRun({
+        envelope: createEnvelope(),
+        runId: 'run-1',
+        conversationId: 'conversation-1',
+        isPrincipalActive: async () => {
+          throw new Error('database unavailable');
+        },
+        execute: jest.fn(async () => 'done'),
+      }),
+    ).rejects.toThrow('database unavailable');
+
+    expect(manager.completeJob).toHaveBeenCalledWith(
+      'run-1',
+      'Could not check the account before running.',
+      10,
+    );
+  });
+
   it('aborts the enrolled run when the transport closes', async () => {
     let closeListener: (() => void) | undefined;
     const connection: AgentExecutionConnection = {
