@@ -228,6 +228,8 @@ describe('locked while advanced settings are off (#178)', () => {
       screen.getByTestId('ms-shell-current'),
     );
     expect(screen.getAllByTestId('ms-shell-current')).toHaveLength(1);
+    // One piece: it moves to the next line whole rather than splitting its outline.
+    expect(screen.getByTestId('ms-shell-current')).toHaveClass('inline-block', 'whitespace-nowrap');
     // The unlock button is a finger's target at phone width.
     expect(screen.getByTestId('ms-shell-tools-unlock')).toHaveClass('min-h-11', 'sm:min-h-0');
     // Only the others are dimmed.

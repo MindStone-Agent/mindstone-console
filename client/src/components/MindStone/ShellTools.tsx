@@ -265,7 +265,7 @@ export default function ShellTools({
                 {/* A disabled radio barely shows its dot in dark mode: while locked, the chosen one says so. */}
                 {locked && checked && (
                   <span
-                    className="ml-2 rounded-full border border-border-medium px-2 py-0.5 text-xs text-text-primary"
+                    className="ml-2 inline-block whitespace-nowrap rounded-full border border-border-medium px-2 py-0.5 text-xs text-text-primary"
                     data-testid="ms-shell-current"
                   >
                     {localize('com_mindstone_shell_current')}
