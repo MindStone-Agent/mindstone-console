@@ -4,6 +4,7 @@
  * the tab held only the avatar and two-factor sign-in, so it read as mostly empty.
  */
 import { useState } from 'react';
+import { Button } from '@librechat/client';
 import { useAuthContext, useLocalize } from '~/hooks';
 import ChangePasswordForm from './ChangePasswordForm';
 
@@ -43,13 +44,9 @@ export function AccountPassword() {
     return (
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm">{localize('com_mindstone_account_password')}</span>
-        <button
-          type="button"
-          className="rounded-lg border border-border-medium px-3 py-1.5 text-sm hover:bg-surface-hover"
-          onClick={() => setOpen(true)}
-        >
+        <Button variant="outline" onClick={() => setOpen(true)}>
           {localize('com_mindstone_account_password_change')}
-        </button>
+        </Button>
       </div>
     );
   }

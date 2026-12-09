@@ -4,6 +4,7 @@ import english from '~/locales/en/translation.json';
 
 const mockPost = jest.fn();
 jest.mock('librechat-data-provider', () => ({
+  ...jest.requireActual('librechat-data-provider'),
   request: { post: (...args: unknown[]) => mockPost(...args) },
 }));
 const mockOpenApp = jest.fn();

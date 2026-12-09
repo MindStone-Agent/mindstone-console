@@ -492,10 +492,13 @@ export default function MindStoneUsersView() {
                           </span>
                         )}
                       </p>
-                      <p className="break-words text-sm text-text-secondary">
-                        {/* The email may wrap, but only at "@" or "."; a username is never broken (#169). */}
+                      <p className="flex flex-col break-words text-sm text-text-secondary sm:block">
+                        {/* The email may wrap, but only at "@" or "."; a username is never broken. At phone
+                            width each is on its own line, so no separator hangs at a line's end (#169). */}
                         <span>{breakableEmail(u.email)}</span>
-                        {' · '}
+                        <span className="hidden sm:inline" aria-hidden="true">
+                          {' · '}
+                        </span>
                         <span
                           className="inline-block max-w-full truncate align-bottom"
                           title={u.username}
@@ -525,14 +528,17 @@ export default function MindStoneUsersView() {
                           </>
                         )}
                       </p>
-                      {/* Each fact stays on one line, so a time is never left alone (#169). */}
-                      <p className="text-xs text-text-secondary">
+                      {/* Each fact stays on one line, so a time is never left alone; at phone width each
+                          fact gets its own line (#169). */}
+                      <p className="flex flex-col text-xs text-text-secondary sm:block">
                         <span className="whitespace-nowrap">
                           {localize('com_mindstone_users_created_at', {
                             0: when(u.createdAt) ?? '',
                           })}
                         </span>
-                        {' · '}
+                        <span className="hidden sm:inline" aria-hidden="true">
+                          {' · '}
+                        </span>
                         <span className="whitespace-nowrap">
                           {u.lastLoginAt
                             ? localize('com_mindstone_users_last_sign_in', {
