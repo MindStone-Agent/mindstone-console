@@ -12,6 +12,7 @@
 import remarkGfm from 'remark-gfm';
 import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
+import ScrollCue from '~/components/Nav/Settings/ScrollCue';
 
 const HTTPS = /^https:\/\//i;
 
@@ -92,8 +93,13 @@ const components: Components = {
 
 export default function ReleaseNotes({ notes }: { notes: string }) {
   return (
-    <div
+    // The box scrolls past 20rem, and fades at the bottom while there is more below, in its own colour
+    // (light and dark), so notes cut off at the edge don't read as the end (#178). The fade spans the
+    // box's padding (-mx-3, translate-y-3), so no sliced line shows below or beside it.
+    <ScrollCue
       className="mt-2 max-h-80 overflow-auto break-words rounded bg-surface-secondary p-3 text-sm text-text-secondary"
+      fadeClassName="-mx-3 translate-y-3 from-surface-secondary"
+      cueTestId="ms-release-notes-cue"
       data-testid="ms-release-notes"
     >
       {/* The box stays full width; the text is held to a readable line of 70 to 75 characters (#178). A ch is
@@ -109,6 +115,6 @@ export default function ReleaseNotes({ notes }: { notes: string }) {
           {notes}
         </ReactMarkdown>
       </div>
-    </div>
+    </ScrollCue>
   );
 }

@@ -2,11 +2,14 @@
  * The Settings panel's scroll area, with a fade at the bottom while there is more below (console #169):
  * a card cut off at the panel's edge, such as Data & Privacy's Danger zone, read as the end of the
  * page. The fade is decorative (aria-hidden) and lets clicks through; it goes once the area is
- * scrolled to the end, or when everything fits.
+ * scrolled to the end, or when everything fits. It doesn't animate, so there is no motion to reduce.
+ * Also used by the Updates card's release notes (#178), with the fade in that box's own colour.
  */
 import { useEffect, useState } from 'react';
-import type { ReactNode } from 'react';
-import { cn } from '~/utils';
+import type { HTMLAttributes, ReactNode } from 'react';
+
+/** Joins the classes that apply (kept local: `~/utils` loads far more than this needs). */
+const classes = (...names: (string | undefined)[]) => names.filter(Boolean).join(' ');
 
 /** Whether an element has content below what it shows (a pixel of slack for rounding). */
 export function hasMoreBelow(el: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' | 'clientHeight'>) {
@@ -16,10 +19,16 @@ export function hasMoreBelow(el: Pick<HTMLElement, 'scrollHeight' | 'scrollTop' 
 export default function ScrollCue({
   className,
   children,
+  fadeClassName = 'from-surface-dialog',
+  cueTestId = 'settings-scroll-cue',
+  ...rest
 }: {
   className?: string;
   children: ReactNode;
-}) {
+  /** The fade's colour, the scroll area's own background, so it works in every theme and colour mode. */
+  fadeClassName?: string;
+  cueTestId?: string;
+} & Omit<HTMLAttributes<HTMLDivElement>, 'className' | 'children'>) {
   const [el, setEl] = useState<HTMLDivElement | null>(null);
   const [more, setMore] = useState(false);
 
@@ -56,13 +65,16 @@ export default function ScrollCue({
 
   return (
     // Scroll padding the height of the fade, so a control reached with Tab isn't left under it.
-    <div ref={setEl} className={cn('scroll-pb-10', className)}>
+    <div {...rest} ref={setEl} className={classes('scroll-pb-10', className)}>
       {children}
       {more && (
         <div
           aria-hidden="true"
-          data-testid="settings-scroll-cue"
-          className="pointer-events-none sticky bottom-0 -mt-10 h-10 bg-gradient-to-t from-surface-dialog to-transparent"
+          data-testid={cueTestId}
+          className={classes(
+            'pointer-events-none sticky bottom-0 -mt-10 h-10 bg-gradient-to-t to-transparent',
+            fadeClassName,
+          )}
         />
       )}
     </div>

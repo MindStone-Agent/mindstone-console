@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import ReleaseNotes from '../ReleaseNotes';
 
 const notes = [
@@ -149,5 +149,44 @@ describe('ReleaseNotes readability (#178)', () => {
     const pre = container.querySelector('pre');
     expect(pre).toHaveClass('whitespace-pre-wrap', '[&_code]:inline', '[&_code]:max-w-none');
     expect(pre?.querySelector('code')).toHaveTextContent('line one line two');
+  });
+});
+
+describe('ReleaseNotes scroll cue (#178)', () => {
+  /** Gives the box the sizes jsdom doesn't compute, then lets it read them. */
+  const sized = (box: HTMLElement, scrollHeight: number, clientHeight: number, scrollTop = 0) => {
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, value: scrollHeight });
+    Object.defineProperty(box, 'clientHeight', { configurable: true, value: clientHeight });
+    act(() => {
+      box.scrollTop = scrollTop;
+      box.dispatchEvent(new Event('scroll'));
+    });
+  };
+
+  it('fades the bottom of the notes box while there is more below, and not at the end', () => {
+    render(<ReleaseNotes notes={notes} />);
+    const box = screen.getByTestId('ms-release-notes');
+    expect(box).toHaveClass('max-h-80', 'overflow-auto');
+    sized(box, 900, 320);
+    const cue = screen.getByTestId('ms-release-notes-cue');
+    expect(box).toContainElement(cue);
+    // Decorative, and clicks go through to the notes.
+    expect(cue).toHaveAttribute('aria-hidden', 'true');
+    expect(cue).toHaveClass('pointer-events-none', 'sticky', 'bottom-0', 'bg-gradient-to-t');
+    // In the box's own colour, a theme token, so it matches in light and dark mode.
+    expect(cue).toHaveClass('from-surface-secondary');
+    expect(cue).not.toHaveClass('from-surface-dialog');
+    // Across the box's padding too (p-3), to its edges.
+    expect(cue).toHaveClass('-mx-3', 'translate-y-3');
+    // It doesn't move: nothing for reduced motion to stop.
+    expect(cue.className).not.toMatch(/transition|animate/);
+    sized(box, 900, 320, 580);
+    expect(screen.queryByTestId('ms-release-notes-cue')).toBeNull();
+  });
+
+  it('shows no fade when the notes fit', () => {
+    render(<ReleaseNotes notes={notes} />);
+    sized(screen.getByTestId('ms-release-notes'), 200, 200);
+    expect(screen.queryByTestId('ms-release-notes-cue')).toBeNull();
   });
 });
