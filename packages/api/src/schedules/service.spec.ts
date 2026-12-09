@@ -87,6 +87,33 @@ const run = (): ActiveRun => ({
   conversationId: 'c1',
 });
 
+describe('the schedule owner (MindStone Console #160)', () => {
+  it('tells the fire path whether an Admin disabled the owner', async () => {
+    const findUserById = jest.fn();
+    const service = createSchedulesService({
+      methods: {} as unknown as SchedulesServiceDeps['methods'],
+      getAppConfig: jest.fn(async () => ({})),
+      findUserById,
+      findBalance: jest.fn(async () => null),
+      upsertBalance: jest.fn(async () => null),
+      initializeNullBalance: jest.fn(async () => null),
+      preflightMCP: jest.fn().mockResolvedValue([]),
+      resolveAgentFireAccess: jest.fn(async () => 'ok' as const),
+      getChatProject: jest.fn(async () => ({ _id: 'proj-1' })),
+      isUserDeleting: jest.fn(async () => false),
+      enqueueAgentTrigger: jest.fn(async () => undefined),
+      getTriggerDelivery: jest.fn(async () => null),
+    } as unknown as SchedulesServiceDeps);
+    findUserById.mockResolvedValueOnce({ _id: 'u1', role: 'USER', disabledAt: new Date() });
+    findUserById.mockResolvedValueOnce({ _id: 'u2', role: 'USER', disabledAt: null });
+
+    const disabled = await service.engineDeps.getUserContext('u1');
+    const enabled = await service.engineDeps.getUserContext('u2');
+
+    expect([disabled?.disabled, enabled?.disabled]).toEqual([true, false]);
+  });
+});
+
 describe('shutdown wiring', () => {
   it('carries the coordinator signal on the BASE deps so Run Now is gated too', async () => {
     const service = makeService(jest.fn(async (_userId: string) => []));

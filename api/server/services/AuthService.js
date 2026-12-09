@@ -43,10 +43,12 @@ const {
   generateToken,
   deleteUserById,
   rotateRefreshToken,
+  deleteAllUserSessions,
   generateRefreshToken,
   findSessionByRotatedRefreshToken,
 } = require('~/models');
 const { registerSchema } = require('~/strategies/validators');
+const { isDisabled, AccountDisabledError } = require('~/server/services/MindStone/accountState');
 const { getAppConfig } = require('~/server/services/Config');
 const { sendEmail } = require('~/server/utils');
 
@@ -384,7 +386,11 @@ const registerUser = async (user, additionalData = {}) => {
     const errorMessage = errorsToString(result.error.errors);
     logger.info(
       'Route: register - Validation Error',
-      { name: 'Request params:', value: user },
+      // Never the password or its confirmation (console #160).
+      {
+        name: 'Request params:',
+        value: { email: user?.email, name: user?.name, username: user?.username },
+      },
       { name: 'Validation error:', value: errorMessage },
     );
 
@@ -408,9 +414,10 @@ const registerUser = async (user, additionalData = {}) => {
     const existingUser = await findUser({ email }, 'email _id');
 
     if (existingUser) {
+      // Never the request itself: it carries the password and its confirmation (console #160).
       logger.info(
         'Register User - Email in use',
-        { name: 'Request params:', value: user },
+        { name: 'Request params:', value: { email, name, username } },
         { name: 'Existing user:', value: existingUser },
       );
 
@@ -590,7 +597,10 @@ const resetPassword = async (userId, token, password) => {
   }
 
   const hash = bcrypt.hashSync(password, 10);
-  const user = await updateUser(userId, { password: hash });
+  /** MindStone Console #160: a password the person chose themselves clears a temporary one, and
+   *  every session from before the reset ends, as an Admin's reset does. */
+  const user = await updateUser(userId, { password: hash, mustChangePassword: false });
+  await deleteAllUserSessions({ userId });
 
   if (checkEmailConfig()) {
     await sendEmail({
@@ -827,6 +837,12 @@ const setAuthTokens = async (userId, res, _session = null, req = null) => {
     let refreshTokenExpires;
     const expiresIn = math(process.env.REFRESH_TOKEN_EXPIRY, DEFAULT_REFRESH_TOKEN_EXPIRY);
 
+    /** MindStone Console #160: read first, so a disabled account never gets a session. */
+    const user = await getUserById(userId);
+    if (isDisabled(user)) {
+      throw new AccountDisabledError();
+    }
+
     if (session && session._id && session.expiration != null) {
       refreshTokenExpires = session.expiration.getTime();
       refreshToken = await generateRefreshToken(session);
@@ -835,9 +851,10 @@ const setAuthTokens = async (userId, res, _session = null, req = null) => {
       session = result.session;
       refreshToken = result.refreshToken;
       refreshTokenExpires = session.expiration.getTime();
+      /** A new session is a sign-in; the Users page shows when it last happened. */
+      await updateUser(userId, { lastLoginAt: new Date() });
     }
 
-    const user = await getUserById(userId);
     const sessionExpiry = math(process.env.SESSION_EXPIRY, DEFAULT_SESSION_EXPIRY);
     const token = await generateToken(user, sessionExpiry);
 
@@ -846,7 +863,9 @@ const setAuthTokens = async (userId, res, _session = null, req = null) => {
 
     return token;
   } catch (error) {
-    logger.error('[setAuthTokens] Error in setting authentication tokens:', error);
+    if (!(error instanceof AccountDisabledError)) {
+      logger.error('[setAuthTokens] Error in setting authentication tokens:', error);
+    }
     throw error;
   }
 };

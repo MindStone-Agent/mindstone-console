@@ -15,7 +15,13 @@ const {
   revokeUserCodeEnvironmentWorkers,
   finalizeMCPAuthorizationMutation,
 } = require('@librechat/api');
-const { Tools, Constants, FileSources, ResourceType } = require('librechat-data-provider');
+const {
+  Tools,
+  Constants,
+  FileSources,
+  SystemRoles,
+  ResourceType,
+} = require('librechat-data-provider');
 const { updateUserPluginAuth, deleteUserPluginAuth } = require('~/server/services/PluginService');
 const { verifyOTPOrBackupCode } = require('~/server/services/twoFactorService');
 const { verifyEmail, resendVerificationEmail } = require('~/server/services/AuthService');
@@ -28,6 +34,7 @@ const {
 } = require('~/server/services/MCPAuthorizationFenceRetry');
 const { processDeleteRequest } = require('~/server/services/Files/process');
 const subagentThreadTaskStore = require('~/server/services/Endpoints/agents/subagentThreadStore');
+const accountUsers = require('~/server/services/MindStone/users');
 const {
   drainAgentTriggerDeliveriesForUser,
   prepareAgentTriggerUserPurge,
@@ -54,6 +61,8 @@ const PUBLIC_USER_RESPONSE_FIELDS = [
   'role',
   'plugins',
   'twoFactorEnabled',
+  /** MindStone Console #160: the client shows the change-password screen while this is true. */
+  'mustChangePassword',
   'termsAccepted',
   'personalization',
   'favorites',
@@ -393,7 +402,15 @@ const updateUserPluginsController = async (req, res) => {
   }
 };
 
-const deleteUserController = async (req, res) => {
+/**
+ * Deletes an account and everything it owns: conversations, messages, sessions, files, agents,
+ * memories, prompts, skills, MCP servers, groups, ACL entries, schedules and code environments.
+ * Shared by a person deleting their own account and by an Admin deleting a user (MindStone
+ * Console #160), so both get the same cascade. `req` needs `user` (the account being deleted),
+ * `body` and, where known, `config`. Throws when the deletion can't complete; a failed attempt
+ * restores the user's schedules and releases its fences, so the account stays usable.
+ */
+const deleteUserAccount = async (req) => {
   const { user } = req;
   const tenantId = user.tenantId || undefined;
   let triggerDeletionFence;
@@ -401,22 +418,6 @@ const deleteUserController = async (req, res) => {
   let userDeleted = false;
 
   try {
-    const existingUser = await db.getUserById(
-      user.id,
-      '+totpSecret +backupCodes _id twoFactorEnabled',
-    );
-    if (existingUser && existingUser.twoFactorEnabled) {
-      const { token, backupCode } = req.body;
-      const result = await verifyOTPOrBackupCode({ user: existingUser, token, backupCode });
-
-      if (!result.verified) {
-        const msg =
-          result.message ??
-          'TOTP token or backup code is required to delete account with 2FA enabled';
-        return res.status(result.status ?? 400).json({ message: msg });
-      }
-    }
-
     // Block new trigger admissions across replicas while preserving the user
     // principal so a transient cleanup failure remains retryable.
     triggerDeletionFence = new Date();
@@ -552,8 +553,6 @@ const deleteUserController = async (req, res) => {
       logger.error('[deleteUserController] code environment cache invalidation failed:', error);
     });
     await purgeAgentTriggerDeliveriesForUser(user.id);
-    logger.info(`User deleted account. Email: ${user.email} ID: ${user.id}`);
-    res.status(200).send({ message: 'User deleted' });
   } catch (err) {
     // The account survives this failed attempt, so its schedules must too: restore the
     // exact rows this attempt suspended (re-enabled/re-armed from their snapshot). Fenced
@@ -597,6 +596,65 @@ const deleteUserController = async (req, res) => {
         logger.error('[deleteUserController] Failed to release trigger deletion fence', fenceError);
       }
     }
+    throw err;
+  }
+};
+
+const deleteUserController = async (req, res) => {
+  const { user } = req;
+
+  try {
+    const existingUser = await db.getUserById(
+      user.id,
+      '+totpSecret +backupCodes _id twoFactorEnabled',
+    );
+    if (existingUser && existingUser.twoFactorEnabled) {
+      const { token, backupCode } = req.body;
+      const result = await verifyOTPOrBackupCode({ user: existingUser, token, backupCode });
+
+      if (!result.verified) {
+        const msg =
+          result.message ??
+          'TOTP token or backup code is required to delete account with 2FA enabled';
+        return res.status(result.status ?? 400).json({ message: msg });
+      }
+    }
+
+    /** MindStone Console #160: where people may delete their own account (it is off on a stack
+     *  install), the Users page's rules hold here too: the last active Admin can't go, the change
+     *  runs one at a time with the Users page's, and it's audited as started, then finished or not. */
+    const refused = await accountUsers.withAdminChangeLock(async () => {
+      if (
+        user.role === SystemRoles.ADMIN &&
+        (await accountUsers.countOtherEnabledAdmins(user.id)) < 1
+      ) {
+        return "You're the only active Admin, so you can't delete your account. Make another Admin first.";
+      }
+      const record = (outcome, failClosed = false) =>
+        accountUsers.auditAccountChange({
+          action: 'user.deleted',
+          actor: accountUsers.actorFromRequest(req),
+          target: user,
+          outcome,
+          failClosed,
+          metadata: { self: true },
+        });
+      await record('pending', true);
+      try {
+        await deleteUserAccount(req);
+      } catch (error) {
+        await record('failure');
+        throw error;
+      }
+      await record('success');
+      return null;
+    });
+    if (refused) {
+      return res.status(409).json({ message: refused });
+    }
+    logger.info(`User deleted account. Email: ${user.email} ID: ${user.id}`);
+    res.status(200).send({ message: 'User deleted' });
+  } catch (err) {
     logger.error('[deleteUserController]', err);
     return res.status(500).json({ message: 'Something went wrong.' });
   }
@@ -635,6 +693,7 @@ module.exports = {
   getTermsStatusController,
   acceptTermsController,
   deleteUserController,
+  deleteUserAccount,
   verifyEmailController,
   updateUserPluginsController,
   resendVerificationController,

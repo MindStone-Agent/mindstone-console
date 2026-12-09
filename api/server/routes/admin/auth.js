@@ -27,6 +27,7 @@ const {
 const { loginController } = require('~/server/controllers/auth/LoginController');
 const { hasCapability, requireCapability } = require('~/server/middleware/roles/capabilities');
 const { createOAuthHandler } = require('~/server/controllers/auth/oauth');
+const { isDisabled } = require('~/server/services/MindStone/accountState');
 const {
   findBalanceByUser,
   findUsers,
@@ -123,6 +124,10 @@ async function isEmailAllowedForUser(user) {
 function buildAdminRefreshClosures(sessionExpiry) {
   return {
     canAccessAdmin: async (user) => {
+      /** MindStone Console #160: a disabled account gets no admin token on refresh. */
+      if (isDisabled(user)) {
+        return false;
+      }
       try {
         return await hasCapability(
           {

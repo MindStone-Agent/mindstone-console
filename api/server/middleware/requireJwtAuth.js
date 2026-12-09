@@ -10,6 +10,12 @@ const {
   recordRumProxyRequest,
   getValidOpenIdReuseUserId,
 } = require('@librechat/api');
+const {
+  ACCOUNT_DISABLED_CODE,
+  PASSWORD_CHANGE_REQUIRED_CODE,
+  PASSWORD_CHANGE_REQUIRED_MESSAGE,
+  mayUseWithTemporaryPassword,
+} = require('~/server/services/MindStone/accountState');
 
 const hasPassportStrategy = (strategy) =>
   typeof passport._strategy === 'function' && passport._strategy(strategy) != null;
@@ -18,6 +24,8 @@ const getAuthenticatedUserId = (user) => user?.id?.toString?.() ?? user?._id?.to
 const refreshCloudFrontCookies =
   maybeRefreshCloudFrontAuthCookiesMiddleware ?? ((_req, _res, next) => next());
 const ACCOUNT_DELETION_CODE = 'ACCOUNT_DELETION_IN_PROGRESS';
+/** MindStone Console #160: refusal codes the client acts on. */
+const FORWARDED_CODES = new Set([ACCOUNT_DELETION_CODE, ACCOUNT_DISABLED_CODE]);
 
 const getAuthTokenSource = (req) => {
   const authorization = req.headers.authorization;
@@ -167,7 +175,7 @@ const requireJwtAuth = (req, res, next) => {
         logAuthenticationFailure({ strategy, info, status, err });
         return res.status(status || 401).json({
           message: info?.message || 'Unauthorized',
-          ...(info?.code === ACCOUNT_DELETION_CODE && { code: ACCOUNT_DELETION_CODE }),
+          ...(FORWARDED_CODES.has(info?.code) && { code: info.code }),
         });
       }
       if (strategy === 'openidJwt' && getAuthenticatedUserId(user) !== openIdReuseUserId) {
@@ -181,6 +189,13 @@ const requireJwtAuth = (req, res, next) => {
         }
         logAuthenticationFailure({ strategy, info, status: 401, err });
         return res.status(401).json({ message: 'Unauthorized' });
+      }
+      /** MindStone Console #160: a temporary password must be changed before anything else. */
+      if (user.mustChangePassword && !mayUseWithTemporaryPassword(req.originalUrl ?? req.url)) {
+        return res.status(403).json({
+          message: PASSWORD_CHANGE_REQUIRED_MESSAGE,
+          code: PASSWORD_CHANGE_REQUIRED_CODE,
+        });
       }
       req.user = user;
       req.authStrategy = strategy;

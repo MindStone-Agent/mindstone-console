@@ -135,6 +135,21 @@ const userSchema: Schema<IUser> = new Schema<IUser>(
       type: Date,
       select: false,
     },
+    /** MindStone Console #160: set while an Admin has disabled the account; no sign-in, no session. */
+    disabledAt: {
+      type: Date,
+      default: null,
+    },
+    /** MindStone Console #160: the password is a temporary one; it must be changed before anything else. */
+    mustChangePassword: {
+      type: Boolean,
+      default: false,
+    },
+    /** MindStone Console #160: the last time the person signed in (a new session, not a token refresh). */
+    lastLoginAt: {
+      type: Date,
+      default: null,
+    },
     subagentAdmissionFences: {
       type: [
         {

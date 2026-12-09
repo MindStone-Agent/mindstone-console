@@ -1,4 +1,5 @@
 const { logger } = require('@librechat/data-schemas');
+const { ACCOUNT_DISABLED_CODE } = require('~/server/services/MindStone/accountState');
 const { generate2FATempToken } = require('~/server/services/twoFactorService');
 const { setAuthTokens } = require('~/server/services/AuthService');
 
@@ -20,6 +21,10 @@ const loginController = async (req, res) => {
 
     return res.status(200).send({ token, user });
   } catch (err) {
+    /** MindStone Console #160: disabled while signing in. */
+    if (err?.code === ACCOUNT_DISABLED_CODE) {
+      return res.status(403).json({ message: err.message, code: err.code });
+    }
     logger.error('[loginController]', err);
     return res.status(500).json({ message: 'Something went wrong' });
   }

@@ -55,6 +55,12 @@ export interface IUser extends Document {
   termsAcceptedAt?: Date | null;
   /** Internal fence that prevents agent-trigger admission during account deletion. */
   agentTriggerDeletionStartedAt?: Date;
+  /** MindStone Console #160: when an Admin disabled the account (null while enabled). */
+  disabledAt?: Date | null;
+  /** MindStone Console #160: the password is temporary and must be changed first. */
+  mustChangePassword?: boolean;
+  /** MindStone Console #160: the last sign-in (a new session). */
+  lastLoginAt?: Date | null;
   /** Expiring fences closing subagent admission while bulk deletions drain. */
   subagentAdmissionFences?: Array<{
     token: string;

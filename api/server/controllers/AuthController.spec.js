@@ -2388,6 +2388,24 @@ describe('refreshController – LibreChat path', () => {
       },
     });
   });
+  it.each(['test', 'CI'])(
+    'a disabled account gets no new token (NODE_ENV=%s), and the refusal carries its code (MindStone Console #160)',
+    async (nodeEnv) => {
+      process.env.NODE_ENV = nodeEnv;
+      res.json = jest.fn().mockReturnThis();
+      getUserById.mockResolvedValue({ _id: 'local-user-id', disabledAt: new Date() });
+
+      await refreshController(req, res);
+
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith({
+        message: 'This account is disabled. Ask your Admin to enable it.',
+        code: 'account_disabled',
+      });
+      expect(refreshLocalSession).not.toHaveBeenCalled();
+      expect(setAuthTokens).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe('registrationController - invite consumption', () => {

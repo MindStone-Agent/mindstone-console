@@ -325,6 +325,21 @@ describe('createAgentManagementAuth', () => {
     });
   });
 
+  it.each([
+    [{ disabledAt: new Date() }, 'account_disabled'],
+    [{ mustChangePassword: true }, 'password_change_required'],
+  ])('refuses a bound User with %o (MindStone Console #160)', async (state, code) => {
+    const deps = createDeps({ findUser: jest.fn().mockResolvedValue(createUser(state)) });
+    const res = createResponse();
+    const next = jest.fn();
+
+    await runMiddleware(deps, createRequest(), res, next);
+
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code }));
+    expect(next).not.toHaveBeenCalled();
+  });
+
   it('checks the deletion fence after resolving the bound User', async () => {
     let resolveUser: ((user: IUser) => void) | undefined;
     const findUser = jest.fn(
