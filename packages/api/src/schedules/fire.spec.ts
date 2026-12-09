@@ -307,7 +307,9 @@ describe('fireSchedule', () => {
     expect(runs.size).toBe(0);
     expect(fetchMock).not.toHaveBeenCalled();
     expect(deps.enqueueTrigger).not.toHaveBeenCalled();
-    // Enabling the account again brings the schedule back, so it is not switched off.
+    // The occurrence is consumed (so the lease is let go) and the schedule stays on, so enabling
+    // the account again brings it back.
+    expect(methods.advanceSchedule).toHaveBeenCalledTimes(1);
     expect(methods.disableSchedule).not.toHaveBeenCalled();
   });
 

@@ -1,7 +1,7 @@
 /**
- * MindStone Console #160: the Admin role's members against a real database and the real capability
- * checks (the seeded Admin grants). A disabled Admin can't govern, so it doesn't count toward
- * keeping one. Only the JWT check is replaced: a test header names the signed-in account.
+ * MindStone Console #160: the Admin role is given and taken only on the Users page, so the roles
+ * page refuses Admin membership changes. A real database and the real capability checks (the seeded
+ * Admin grants); only the JWT check is replaced: a test header names the signed-in account.
  */
 const express = require('express');
 const request = require('supertest');
@@ -69,29 +69,48 @@ beforeEach(async () => {
   await mongoose.models.User.deleteMany({});
 });
 
-describe('Admin role members (MindStone Console #160)', () => {
-  it('the only enabled Admin cannot leave the Admin role, though a disabled Admin is on record', async () => {
-    const enabled = await makeAdmin('enabled@example.com');
-    await makeAdmin('disabled@example.com', new Date());
+describe('Admin role members on the roles page (MindStone Console #160)', () => {
+  const refused = 'Give or take away the Admin role on the Users page.';
 
-    const res = await request(app)
-      .delete(`/api/admin/roles/${SystemRoles.ADMIN}/members/${enabled}`)
-      .set(as(enabled));
+  it('refuses taking anyone out of the Admin role, the signed-in Admin included', async () => {
+    const admin = await makeAdmin('admin@example.com');
+    const other = await makeAdmin('other@example.com');
 
-    expect([res.status, res.body.error]).toEqual([400, 'Cannot remove the last admin user']);
-    expect(await roleOf(enabled)).toBe(SystemRoles.ADMIN);
+    for (const target of [admin, other]) {
+      const res = await request(app)
+        .delete(`/api/admin/roles/${SystemRoles.ADMIN}/members/${target}`)
+        .set(as(admin));
+      expect([res.status, res.body.error]).toEqual([403, refused]);
+    }
+    expect([await roleOf(admin), await roleOf(other)]).toEqual([
+      SystemRoles.ADMIN,
+      SystemRoles.ADMIN,
+    ]);
   });
 
-  it('a disabled Admin can be taken out of the Admin role while an enabled Admin remains', async () => {
-    const enabled = await makeAdmin('enabled@example.com');
-    const disabled = await makeAdmin('disabled@example.com', new Date());
+  it('refuses making anyone an Admin here', async () => {
+    const admin = await makeAdmin('admin@example.com');
+    const user = (
+      await db.createUser(
+        {
+          name: 'u',
+          email: 'u@example.com',
+          username: 'u',
+          provider: 'local',
+          role: SystemRoles.USER,
+        },
+        undefined,
+        true,
+        true,
+      )
+    )._id.toString();
 
     const res = await request(app)
-      .delete(`/api/admin/roles/${SystemRoles.ADMIN}/members/${disabled}`)
-      .set(as(enabled));
+      .post(`/api/admin/roles/${SystemRoles.ADMIN}/members`)
+      .set(as(admin))
+      .send({ userId: user });
 
-    expect(res.status).toBe(200);
-    expect(await roleOf(disabled)).toBe(SystemRoles.USER);
-    expect(await roleOf(enabled)).toBe(SystemRoles.ADMIN);
+    expect([res.status, res.body.error]).toEqual([403, refused]);
+    expect(await roleOf(user)).toBe(SystemRoles.USER);
   });
 });

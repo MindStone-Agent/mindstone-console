@@ -377,10 +377,9 @@ router.post('/:id/enable', requireManage, async (req, res) => {
 
 router.delete('/:id', requireManage, (req, res) =>
   users.withAdminChangeLock(async () => {
-    let target;
     let started = false;
     try {
-      target = await loadTarget(req, res);
+      const target = await loadTarget(req, res);
       if (!target) return;
       if (users.normalizeEmail(req.body?.confirm) !== users.normalizeEmail(target.email)) {
         return res.status(400).json({ error: "Type the account's email to confirm." });
@@ -399,38 +398,27 @@ router.delete('/:id', requireManage, (req, res) =>
         userId: id,
         tenantId: target.tenantId,
       });
+      // Recorded before anything is removed, as an edit, reset, disable or enable is: a delete the
+      // audit log can't record doesn't happen.
+      await users.auditAccountChange({
+        action: 'user.deleted',
+        actor: users.actorFromRequest(req),
+        target,
+        failClosed: true,
+      });
       started = true;
       await deleteUserAccount({
         user: { ...target, _id: target._id, id, email: target.email, role: target.role },
         body: {},
         config,
       });
-      await users.auditAccountChange({
-        action: 'user.deleted',
-        actor: users.actorFromRequest(req),
-        target,
-      });
       return res.json({ deleted: true });
     } catch (error) {
       logger.error('[mindstone-users] delete failed', error?.message);
-      if (!started) {
-        return res.status(500).json({ error: 'Could not delete the user.' });
-      }
-      // The cascade removes data step by step, so a failure partway has already removed some of
-      // it. Record that, whether or not the account itself is gone yet.
-      const accountRemains = Boolean(
-        await db.getUserById(target._id.toString(), '_id').catch(() => true),
-      );
-      await users.auditAccountChange({
-        action: 'user.deleted',
-        actor: users.actorFromRequest(req),
-        target,
-        metadata: { cleanup: 'incomplete', accountRemains },
-      });
       return res.status(500).json({
-        error: accountRemains
-          ? "The delete stopped partway: some of the account's data may be gone, and the account remains. Try the delete again. The server log has the details."
-          : 'The account was deleted, but part of the cleanup failed. The server log has the details.',
+        error: started
+          ? "The delete didn't finish: some of the account's data may already be gone. Try again. The server log has the details."
+          : 'Could not delete the user.',
       });
     }
   }),

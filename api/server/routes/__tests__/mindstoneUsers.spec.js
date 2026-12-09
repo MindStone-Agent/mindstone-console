@@ -483,26 +483,21 @@ describe('Users routes (console #160)', () => {
     ]);
   });
 
-  it('a delete whose cleanup fails after the account is gone is still audited, and says so', async () => {
-    mockDeleteUserAccount.mockImplementationOnce(async ({ user }) => {
-      await mongoose.models.User.deleteOne({ _id: user._id });
-      throw new Error('session store unreachable');
-    });
+  it('a delete is recorded before anything is removed, and one the audit log cannot record does not happen', async () => {
+    const recordAuditEntry = jest
+      .spyOn(db, 'recordAuditEntry')
+      .mockRejectedValueOnce(new Error('audit store down'));
     const res = await request(app)
       .delete(`/api/mindstone-users/${userId}`)
       .set(as(adminId))
       .send({ confirm: 'user@example.com' });
-    expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/was deleted, but part of the cleanup failed/);
-    const [entry] = await auditDocs();
-    expect(entry).toMatchObject({
-      action: 'user.deleted',
-      metadata: { cleanup: 'incomplete', accountRemains: false },
-    });
+    recordAuditEntry.mockRestore();
+    expect([res.status, res.body.error]).toEqual([500, 'Could not delete the user.']);
+    expect(mockDeleteUserAccount).not.toHaveBeenCalled();
+    expect(await mongoose.models.User.countDocuments({ _id: userId })).toBe(1);
   });
 
-  it('a delete that stops partway with the account still there is audited as unfinished', async () => {
-    // The cascade removes data before the account itself, so this has already lost data.
+  it('a delete that stops partway says so, and its entry was already written', async () => {
     mockDeleteUserAccount.mockImplementationOnce(async () => {
       throw new Error('conversations removed, then the message store failed');
     });
@@ -511,17 +506,12 @@ describe('Users routes (console #160)', () => {
       .set(as(adminId))
       .send({ confirm: 'user@example.com' });
     expect(res.status).toBe(500);
-    expect(res.body.error).toMatch(/stopped partway.*the account remains/);
-    const [entry] = await auditDocs();
-    expect(entry).toMatchObject({
-      action: 'user.deleted',
-      metadata: { cleanup: 'incomplete', accountRemains: true },
-    });
-    const list = await request(app).get('/api/mindstone-users/audit').set(as(adminId));
-    expect(list.body.entries[0].metadata).toEqual({ cleanup: 'incomplete', accountRemains: true });
+    expect(res.body.error).toMatch(/didn't finish: some of the account's data may already be gone/);
+    const entries = (await auditDocs()).filter((e) => e.action === 'user.deleted');
+    expect(entries.map((e) => e.target.id)).toEqual([userId]);
   });
 
-  it('a delete that fails before the cascade starts removes nothing and is not audited', async () => {
+  it('a delete that fails before the audit entry removes nothing and is not audited', async () => {
     const { getAppConfig } = require('~/server/services/Config');
     getAppConfig.mockRejectedValueOnce(new Error('config unavailable'));
     const res = await request(app)
