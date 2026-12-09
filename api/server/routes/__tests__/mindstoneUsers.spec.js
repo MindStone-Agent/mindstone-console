@@ -185,7 +185,7 @@ describe('Users routes (console #160)', () => {
     error.mockRestore();
   });
 
-  it('creates an account with a typed password: nothing shown back, no forced change', async () => {
+  it('creates an account with a typed password: nothing shown back, and they must change it too (no Admin keeps a way in)', async () => {
     const res = await request(app)
       .post('/api/mindstone-users')
       .set(as(adminId))
@@ -198,10 +198,28 @@ describe('Users routes (console #160)', () => {
       })
       .expect(201);
     expect(res.body.temporaryPassword).toBeUndefined();
-    expect(res.body.user).toMatchObject({ role: 'ADMIN', mustChangePassword: false });
+    expect(res.body.user).toMatchObject({ role: 'ADMIN', mustChangePassword: true });
     const [entry] = await auditDocs();
-    expect(entry.metadata).toEqual({ role: 'ADMIN', password: 'typed' });
+    expect(entry.metadata).toEqual({ role: 'ADMIN', password: 'set by Admin' });
     expect(JSON.stringify(entry)).not.toContain(PASSWORD);
+  });
+
+  it('does not reset the password of an account that signs in with single sign-on, and lists how each account signs in', async () => {
+    await mongoose.models.User.updateOne({ _id: userId }, { $set: { provider: 'openid' } });
+    const before = await mongoose.models.User.findById(userId).select('+password').lean();
+    const res = await request(app)
+      .post(`/api/mindstone-users/${userId}/reset-password`)
+      .set(as(adminId));
+    expect([res.status, res.body.error]).toEqual([
+      409,
+      'This account signs in with openid, so its password is set there, not here.',
+    ]);
+    const after = await mongoose.models.User.findById(userId).select('+password').lean();
+    expect(after.password).toBe(before.password);
+    expect(await auditDocs()).toHaveLength(0);
+    const list = await request(app).get('/api/mindstone-users').set(as(adminId));
+    const providers = Object.fromEntries(list.body.users.map((u) => [u.email, u.provider]));
+    expect(providers).toMatchObject({ 'user@example.com': 'openid', 'admin@example.com': 'local' });
   });
 
   it('refuses a duplicate email or username, a bad role, and a short password', async () => {

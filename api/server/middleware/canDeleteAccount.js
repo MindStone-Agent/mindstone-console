@@ -1,6 +1,5 @@
 const { isEnabled } = require('@librechat/api');
-const { logger, SystemCapabilities } = require('@librechat/data-schemas');
-const { hasCapability } = require('~/server/middleware/roles/capabilities');
+const { logger } = require('@librechat/data-schemas');
 
 /**
  * Checks if the user can delete their account
@@ -20,24 +19,8 @@ const canDeleteAccount = async (req, res, next = () => {}) => {
   if (isEnabled(ALLOW_ACCOUNT_DELETION)) {
     return next();
   }
-  let hasAdminAccess = false;
-  if (user) {
-    try {
-      const id = user.id ?? user._id?.toString();
-      if (id) {
-        hasAdminAccess = await hasCapability(
-          { id, role: user.role ?? '', tenantId: user.tenantId },
-          SystemCapabilities.ACCESS_ADMIN,
-        );
-      }
-    } catch (err) {
-      logger.warn(`[canDeleteAccount] capability check failed, denying: ${err.message}`);
-    }
-  }
-  if (hasAdminAccess) {
-    logger.debug(`[canDeleteAccount] ACCESS_ADMIN bypass for user ${user.id}`);
-    return next();
-  }
+  /** MindStone Console #160: off means off for everyone, Admins included. An Admin removes an
+   *  account on the Users page, with its guards, its lock and an audit entry. */
   logger.error(`[User] [Delete Account] [User cannot delete account] [User: ${user?.id}]`);
   return res.status(403).send({ message: 'You do not have permission to delete this account' });
 };

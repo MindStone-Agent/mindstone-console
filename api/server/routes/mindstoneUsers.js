@@ -51,7 +51,8 @@ router.use((req, res, next) => {
   next();
 });
 
-const LIST_FIELDS = 'name email username role disabledAt mustChangePassword createdAt lastLoginAt';
+const LIST_FIELDS =
+  'name email username role provider disabledAt mustChangePassword createdAt lastLoginAt';
 const MAX_LIMIT = 200;
 const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const isNonEmptyString = (value) => typeof value === 'string' && value.trim().length > 0;
@@ -205,7 +206,8 @@ router.post('/', requireManage, async (req, res) => {
           provider: 'local',
           emailVerified: true,
           password: await bcrypt.hash(password, 10),
-          mustChangePassword: !typed,
+          // A typed password must be changed too, so an Admin never keeps a way into the account.
+          mustChangePassword: true,
         },
         appConfig?.balance,
         true,
@@ -224,7 +226,7 @@ router.post('/', requireManage, async (req, res) => {
         action: 'user.created',
         actor: users.actorFromRequest(req),
         target: created,
-        metadata: { role: data.role, password: typed ? 'typed' : 'temporary' },
+        metadata: { role: data.role, password: typed ? 'set by Admin' : 'temporary' },
         failClosed: true,
       });
     } catch (error) {
@@ -304,6 +306,13 @@ router.post('/:id/reset-password', requireManage, async (req, res) => {
   try {
     const target = await loadTarget(req, res);
     if (!target) return;
+    // An account that signs in through single sign-on keeps its password with that provider. A
+    // local password would get around its sign-in rules (MFA, offboarding).
+    if ((target.provider || 'local') !== 'local') {
+      return res.status(409).json({
+        error: `This account signs in with ${target.provider}, so its password is set there, not here.`,
+      });
+    }
     await users.auditAccountChange({
       action: 'user.password_reset',
       actor: users.actorFromRequest(req),

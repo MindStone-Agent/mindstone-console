@@ -45,6 +45,7 @@ jest.mock('librechat-data-provider', () => ({
   CacheKeys: {},
   Constants: { mcp_delimiter: '::', mcp_prefix: 'mcp_' },
   FileSources: {},
+  SystemRoles: { ADMIN: 'ADMIN', USER: 'USER' },
 }));
 
 jest.mock('@librechat/api', () => ({
@@ -153,6 +154,14 @@ jest.mock('~/server/services/Agents/triggers', () => ({
   cancelAgentTriggerUserPurge: (...args) => mockCancelAgentTriggerUserPurge(...args),
   purgeAgentTriggerDeliveriesForUser: (...args) => mockPurgeAgentTriggerDeliveriesForUser(...args),
 }));
+
+const mockAccountUsers = {
+  withAdminChangeLock: (fn) => fn(),
+  countOtherEnabledAdmins: jest.fn(async () => 1),
+  auditAccountChange: jest.fn(async () => null),
+  actorFromRequest: (req) => ({ type: 'user', id: String(req.user?.id) }),
+};
+jest.mock('~/server/services/MindStone/users', () => mockAccountUsers);
 
 jest.mock('~/server/services/Endpoints/agents/subagentThreadStore', () => ({
   cancelAndDrainForOwner: (...args) => mockCancelAndDrainSubagentThreads(...args),
@@ -500,5 +509,53 @@ describe('stopAccountWork (MindStone Console #164: disabling stops running work)
     await expect(stopAccountWork({ userId: 'user1', tenantId: 'tenant-1' })).rejects.toThrow(
       'Agent generations could not be confirmed stopped',
     );
+  });
+});
+
+describe('deleting your own account, where that is allowed (MindStone Console #160)', () => {
+  const selfReq = (role) => ({
+    user: { id: 'user1', _id: 'user1', email: 'a@b.com', role, tenantId: 'tenant-1' },
+    body: {},
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockGetUserById.mockResolvedValue({ _id: 'user1', twoFactorEnabled: false });
+    mockGetCleanupBlockingJobIdsForUser.mockResolvedValue([]);
+  });
+
+  it('refuses the only active Admin, and deletes nothing', async () => {
+    mockAccountUsers.countOtherEnabledAdmins.mockResolvedValueOnce(0);
+    const res = createRes();
+    await deleteUserController(selfReq('ADMIN'), res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(mockAccountUsers.auditAccountChange).not.toHaveBeenCalled();
+    expect(mockDeleteMessages).not.toHaveBeenCalled();
+  });
+
+  it('is recorded as started before anything is removed, then as finished', async () => {
+    const res = createRes();
+    await deleteUserController(selfReq('USER'), res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    const calls = mockAccountUsers.auditAccountChange.mock.calls.map(([entry]) => [
+      entry.action,
+      entry.outcome,
+      entry.failClosed,
+    ]);
+    expect(calls).toEqual([
+      ['user.deleted', 'pending', true],
+      ['user.deleted', 'success', false],
+    ]);
+    expect(mockAccountUsers.auditAccountChange.mock.invocationCallOrder[0]).toBeLessThan(
+      mockDeleteMessages.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('removes nothing when the audit log cannot record it', async () => {
+    mockAccountUsers.auditAccountChange.mockRejectedValueOnce(new Error('audit down'));
+    const res = createRes();
+    await deleteUserController(selfReq('USER'), res);
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(mockDeleteMessages).not.toHaveBeenCalled();
   });
 });
