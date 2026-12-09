@@ -9,6 +9,7 @@ import type { SettingsTab } from './types';
 import { CloseSettingsContext } from '~/components/MindStone/closeSettings';
 import { useSettingsContext } from './context';
 import { useLocalize } from '~/hooks';
+import ScrollCue from './ScrollCue';
 import Sidebar from './Sidebar';
 import Content from './Content';
 import { TABS } from './types';
@@ -126,7 +127,7 @@ export default function SettingsDialog({ open, onOpenChange }: TDialogProps) {
                   />
                 )}
                 {showContent && (
-                  <div className="flex-1 overflow-y-auto md:pr-1">
+                  <ScrollCue className="flex-1 overflow-y-auto md:pr-1">
                     {searching ? (
                       content
                     ) : (
@@ -138,7 +139,7 @@ export default function SettingsDialog({ open, onOpenChange }: TDialogProps) {
                         {content}
                       </Tabs.Content>
                     )}
-                  </div>
+                  </ScrollCue>
                 )}
               </Tabs.Root>
             </DialogPanel>

@@ -23,7 +23,9 @@ const useAvatar = (user: TUser | undefined): string => {
 
     const avatar = createAvatar(initials, {
       seed,
-      fontFamily: ['Verdana'],
+      // A generic family last: the SVG is an <img>, so it can't use the page's fonts, and where Verdana
+      // isn't installed (Linux, a headless browser) the initials fell back to serif (console #169).
+      fontFamily: ['Verdana', 'Arial', 'Helvetica', 'sans-serif'],
       fontSize: 36,
       backgroundType: ['solid'],
       backgroundColor: [
