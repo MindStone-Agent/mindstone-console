@@ -8,7 +8,7 @@
 // (global setup, a worker crash).
 //
 // "Its own errors": Playwright charges an error in a hook to a test (an
-// afterAll error goes to the worker's LAST test, which is J11; an afterEach
+// afterAll error goes to the worker's LAST test, which is J16; an afterEach
 // error to each test). Such an error is located in the spec file, outside the
 // test's own lines. So a failed test is excused only when none of its errors
 // is located in its spec file outside [its line, the next test's line), unless
