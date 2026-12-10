@@ -111,18 +111,21 @@ check(
 );
 
 // The journey as it is, in both files that hold locators.
+let total = 0;
 for (const file of FILES) {
   const text = readFileSync(join(here, '..', file), 'utf8');
   const found = unpinned(text, file);
   for (const line of found) console.log(`     ${line}`);
   const count = buttonLocators(text).length;
-  // A file with none would pass by checking nothing (moved, emptied, or the pattern stopped matching): it fails.
-  check(count > 0, `${file}: has literal button locators to check (${count})`);
+  total += count;
   check(
     found.length === 0,
     `${file}: every literal button locator is exact or says why not (${count} locators)`,
   );
 }
+// None at all means the files moved or emptied, or the pattern stopped matching: that fails. One file may have none
+// (lib/journey.ts has a single one, and a test id there needs no check).
+check(total > 0, `the journey has literal button locators to check (${total})`);
 
 console.log(
   `locator names self-test: ${checks - failures}/${checks} checks passed${failures ? `, ${failures} FAILED` : ''}`,

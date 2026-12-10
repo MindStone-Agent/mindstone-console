@@ -1325,7 +1325,7 @@ test('J9 memory recall across chats: a fact told in one chat is recalled in a fr
     if (!restored.advancedRestored)
       recordRestoreFailure(
         'J9',
-        `advanced settings left on after the grant that put recall back (${restored.log.join('; ')})`,
+        `advanced settings not confirmed off after the grant that put recall back (${restored.log.join('; ')})`,
       );
   }
 });
@@ -1722,8 +1722,8 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
         const same = keys.every(
           (key) => found(key, back[key]) === found(key, original.memory[key]),
         );
-        // Advanced settings left on after the grant fail the restore too: the log's "NOT turned off again" line,
-        // already in `lines`, is then the recorded failure.
+        // Advanced settings not confirmed off after the grant fail the restore too: the log's last line ("NOT turned
+        // off again", or "unknown" when the read-back failed), already in `lines`, is then the recorded failure.
         ok &&= r.status < 300 && same && restored.advancedRestored;
         lines.push(
           `memory ${keys.map((key) => `${key} ${JSON.stringify(now.memory?.[key])}`).join(', ')} put back: HTTP ${r.status}, ${same ? 'as before' : `now ${JSON.stringify(back)}`}`,

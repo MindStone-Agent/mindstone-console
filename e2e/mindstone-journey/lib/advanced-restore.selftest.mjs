@@ -11,7 +11,8 @@
 // - an undo that is refused, or throws, returns advancedRestored false with a log line that says so, and the helper
 //   doesn't throw;
 // - an undo that answers 200 while advanced settings stay on, or a read-back that throws, counts as left on (the
-//   log says "unknown" when the read-back failed).
+//   log says "unknown" when the read-back failed, even with an empty error message, and "failed" for an undo that
+//   threw, never "answered").
 // Run by run-journey.sh with X5.
 //
 //   node advanced-restore.selftest.mjs
@@ -241,6 +242,61 @@ for (const status of [409, 412]) {
       ) &&
       !/NOT turned off again/.test(text),
     'a read-back that throws counts as left on, and the log says it is unknown',
+  );
+}
+
+// The read-back throws an error with no message: still "unknown", never "NOT turned off again".
+{
+  const g = gateway({ advanced: false, recall: false });
+  const io = g.io(() => g.setRecall(true));
+  const advancedOn = io.advancedOn;
+  let reads = 0;
+  io.advancedOn = async () => {
+    reads += 1;
+    if (reads > 1) throw new Error('');
+    return advancedOn();
+  };
+  const out = await restoreUnderGrant(io).catch((error) => ({ threw: error, log: [] }));
+  const text = out.log.join(' ');
+  check(
+    !out.threw &&
+      out.advancedRestored === false &&
+      g.advanced === false &&
+      /advanced settings unknown: the undo answered HTTP 200, but the read-back failed \(Error\)/.test(
+        text,
+      ) &&
+      !/NOT turned off again/.test(text),
+    'a read-back error with an empty message is still logged as unknown',
+  );
+}
+// The undo throws and the read-back throws: the log says the undo failed, not that it "answered".
+{
+  const g = gateway({ advanced: false, recall: false });
+  const io = g.io(() => g.setRecall(true));
+  const setAdvanced = io.setAdvanced;
+  const advancedOn = io.advancedOn;
+  let reads = 0;
+  io.setAdvanced = async (on) => {
+    if (!on)
+      throw new Error('STALL: POST /api/mindstone/admin/permissions/advanced no response in 30s');
+    return setAdvanced(on);
+  };
+  io.advancedOn = async () => {
+    reads += 1;
+    if (reads > 1)
+      throw new Error('STALL: GET /api/mindstone/admin/permissions no response in 30s');
+    return advancedOn();
+  };
+  const out = await restoreUnderGrant(io).catch((error) => ({ threw: error, log: [] }));
+  const text = out.log.join(' ');
+  check(
+    !out.threw &&
+      out.advancedRestored === false &&
+      /advanced settings unknown: the undo failed \(STALL: POST [^)]*\), but the read-back failed \(STALL: GET/.test(
+        text,
+      ) &&
+      !/answered/.test(text),
+    'an undo that throws is logged as failed, not as answered',
   );
 }
 
