@@ -128,11 +128,21 @@ export function breakableEmail(email: string): ReactNode[] {
 /** An address in running text: the part before "@", "@", then a domain that ends in a letter or digit. */
 const EMAIL_IN_TEXT = /([A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]*[A-Za-z0-9])/;
 
-/** Text with every address in it made breakable the same way (the result banner, the audit list). */
+/**
+ * Text with every address in it made breakable the same way (the result banner, the audit list). Each address is
+ * one inline box, so it moves to the next line whole when it fits there, and breaks after its "@" only when it is
+ * longer than the line (#178).
+ */
 export function breakEmailsIn(text: string): ReactNode[] {
-  return text
-    .split(EMAIL_IN_TEXT)
-    .map((part, i) => (i % 2 === 1 ? <span key={i}>{breakableEmail(part)}</span> : part));
+  return text.split(EMAIL_IN_TEXT).map((part, i) =>
+    i % 2 === 1 ? (
+      <span key={i} className="inline-block max-w-full">
+        {breakableEmail(part)}
+      </span>
+    ) : (
+      part
+    ),
+  );
 }
 
 const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
@@ -146,6 +156,9 @@ const secondary = `${touch} rounded border border-accent-primary px-3 py-1 text-
 /** The row's Delete: red text and outline, so it reads as the one that can't be undone (#178). */
 const destructive = `${touch} rounded border border-border-destructive px-3 py-1 text-sm text-text-destructive hover:bg-status-error-subtle disabled:opacity-50`;
 const danger = `${touch} rounded bg-red-600 px-3 py-1 text-sm text-white disabled:opacity-50`;
+/** A form's buttons (Create and Cancel, Save and Cancel, a confirm and Cancel): at phone width each is a half-row
+ *  cell, like the row actions; above it they keep their own widths (#178). */
+const formButtons = 'grid grid-cols-2 gap-2 sm:flex';
 
 /**
  * The result of the last change, as a banner (#178): an icon, the success or error colours, and a
@@ -211,7 +224,9 @@ function OneTimePassword({ email, password }: { email: string; password: string 
       className="flex flex-col gap-2 rounded border border-border-medium bg-surface-secondary p-3"
       data-testid="ms-users-temp-password"
     >
-      <p className="text-sm">{localize('com_mindstone_users_temp_shown_once', { 0: email })}</p>
+      <p className="text-pretty text-sm">
+        {localize('com_mindstone_users_temp_shown_once', { 0: email })}
+      </p>
       <div className="flex flex-wrap items-center gap-2">
         <code className="select-all break-all rounded bg-surface-primary px-2 py-1 font-mono text-sm">
           {password}
@@ -495,7 +510,7 @@ export default function MindStoneUsersView() {
             {localize('com_mindstone_users_add')}
           </button>
         </div>
-        <p className="text-sm text-text-secondary" data-testid="ms-users-intro">
+        <p className="text-pretty text-sm text-text-secondary" data-testid="ms-users-intro">
           {localize('com_mindstone_users_intro')}
         </p>
 
@@ -536,7 +551,7 @@ export default function MindStoneUsersView() {
                     onChange={() => setTypedPassword(false)}
                   />
                 </span>
-                <span>{localize('com_mindstone_users_password_temp')}</span>
+                <span className="text-pretty">{localize('com_mindstone_users_password_temp')}</span>
               </label>
               <label className="flex items-start gap-2">
                 <span className="flex h-5 shrink-0 items-center">
@@ -548,7 +563,9 @@ export default function MindStoneUsersView() {
                     onChange={() => setTypedPassword(true)}
                   />
                 </span>
-                <span>{localize('com_mindstone_users_password_typed')}</span>
+                <span className="text-pretty">
+                  {localize('com_mindstone_users_password_typed')}
+                </span>
               </label>
               {typedPassword && (
                 <input
@@ -563,7 +580,7 @@ export default function MindStoneUsersView() {
                 />
               )}
             </fieldset>
-            <div className="flex gap-2">
+            <div className={formButtons}>
               <button type="submit" className={primary} disabled={busy}>
                 {localize('com_mindstone_users_create')}
               </button>
@@ -699,11 +716,13 @@ export default function MindStoneUsersView() {
                     {!active && (
                       // At phone width the actions are a two-column grid, every one a cell (a lone last one spans
                       // the row), so Edit is the same width in every row; Delete has its own row, set apart. Wider,
-                      // they are one wrapping row under the details, Delete at its end; once the list is 50rem wide
-                      // they move beside the details in a column of one width (22rem, wrapping within it), so Edit
-                      // lines up row to row and the details keep the rest of the row for a long email (#178).
+                      // they are one row under the details, Delete at its end. Once the list is 50rem wide they move
+                      // beside the details in a column of one width: 31rem holds the longest set (Edit, Reset
+                      // password, Enable, Stop running work, Delete) on one line, so every account has one row of
+                      // actions, Edit and Delete each at one x down the list, and the details keep the rest of the
+                      // row (at least 17.5rem). A longer translation still wraps rather than overflowing (#178).
                       <div
-                        className="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-start [@container(min-width:50rem)]:w-[22rem] [@container(min-width:50rem)]:shrink-0"
+                        className="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-start [@container(min-width:50rem)]:w-[31rem] [@container(min-width:50rem)]:shrink-0"
                         data-testid="ms-user-actions"
                       >
                         <button
@@ -772,7 +791,7 @@ export default function MindStoneUsersView() {
                     )}
                   </div>
                   {(self || isOnlyAdmin(u)) && !active && (
-                    <p className="text-xs text-text-secondary">
+                    <p className="text-pretty text-xs text-text-secondary">
                       {localize(
                         self
                           ? 'com_mindstone_users_self_note'
@@ -795,7 +814,7 @@ export default function MindStoneUsersView() {
                         onChange={setForm}
                         disabledRole={roleLock(u, self)}
                       />
-                      <div className="flex gap-2">
+                      <div className={formButtons}>
                         <button type="submit" className={primary} disabled={busy}>
                           {localize('com_mindstone_users_save')}
                         </button>
@@ -808,10 +827,10 @@ export default function MindStoneUsersView() {
 
                   {mode.kind === 'reset' && active && (
                     <div className="flex flex-col gap-2 rounded bg-surface-secondary p-3">
-                      <p className="text-sm">
+                      <p className="text-pretty text-sm">
                         {localize('com_mindstone_users_reset_confirm', { 0: u.email })}
                       </p>
-                      <div className="flex gap-2">
+                      <div className={formButtons}>
                         <button
                           type="button"
                           className={primary}
@@ -829,10 +848,10 @@ export default function MindStoneUsersView() {
 
                   {mode.kind === 'disable' && active && (
                     <div className="flex flex-col gap-2 rounded bg-surface-secondary p-3">
-                      <p className="text-sm">
+                      <p className="text-pretty text-sm">
                         {localize('com_mindstone_users_disable_confirm', { 0: u.email })}
                       </p>
-                      <div className="flex gap-2">
+                      <div className={formButtons}>
                         <button
                           type="button"
                           className={danger}
@@ -857,7 +876,7 @@ export default function MindStoneUsersView() {
                         void remove(u);
                       }}
                     >
-                      <p className="text-sm">
+                      <p className="text-pretty text-sm">
                         {localize('com_mindstone_users_delete_confirm', { 0: u.email })}
                       </p>
                       <label className="flex flex-col gap-1 text-sm">
@@ -869,7 +888,7 @@ export default function MindStoneUsersView() {
                           onChange={(e) => setConfirmText(e.target.value)}
                         />
                       </label>
-                      <div className="flex gap-2">
+                      <div className={formButtons}>
                         <button
                           type="submit"
                           className={danger}

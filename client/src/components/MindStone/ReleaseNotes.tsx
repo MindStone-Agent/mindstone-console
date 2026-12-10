@@ -98,7 +98,9 @@ export default function ReleaseNotes({ notes }: { notes: string }) {
   const id = useId();
   const holder = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
-  /** Keeps the toggle while it has focus after Show less, even if the notes now fit, so focus isn't dropped. */
+  /** Keeps the toggle while it has focus after Show less, even if the notes now fit, so focus isn't dropped. Set
+   *  only when the toggle has focus as it is pressed: Safari doesn't focus a button on a mouse click, so there
+   *  is no focus to keep, and no blur would come to clear the flag (#178). */
   const [keep, setKeep] = useState(false);
   /** Whether the notes are taller than the box: then the box offers Show all (#178). */
   const [overflows, setOverflows] = useState(false);
@@ -153,8 +155,8 @@ export default function ReleaseNotes({ notes }: { notes: string }) {
           className="mt-2 min-h-11 rounded border border-accent-primary px-3 py-1 text-sm text-accent-primary hover:bg-surface-hover sm:min-h-0"
           aria-expanded={expanded}
           aria-controls={id}
-          onClick={() => {
-            setKeep(true);
+          onClick={(e) => {
+            setKeep(document.activeElement === e.currentTarget);
             setExpanded((open) => !open);
           }}
           onBlur={() => setKeep(false)}

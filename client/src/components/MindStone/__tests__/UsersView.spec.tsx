@@ -657,23 +657,70 @@ describe('MindStone > Users first-run polish (#178)', () => {
       );
     }
     expect(banner).toHaveTextContent(`Disabled ${LONG.email} and signed them out everywhere.`);
+    // In running text the whole address is one inline box too: it moves to the next line whole when it fits
+    // there, and breaks after its "@" only when it is longer than the line.
+    for (const where of [banner, entry]) {
+      const whole = [...where.querySelectorAll('span.inline-block.max-w-full')].map(
+        (p) => p.textContent,
+      );
+      expect(whole).toContain(LONG.email);
+    }
   });
 
-  it('above phone width the actions are a column of one width, starting at its left edge, so Edit lines up', async () => {
+  it('above phone width the actions are one row in a column of one width, Edit first and Delete last', async () => {
     serve([ME, PAT, OFF]);
     render(<MindStoneUsersView />);
     await screen.findByTestId('ms-user-off@example.com');
     for (const email of ['me@example.com', 'pat@example.com', 'off@example.com']) {
       const actions = within(row(email)).getByTestId('ms-user-actions');
       // Beside the details only once the list (an inline-size container) is 50rem wide; stacked below that.
+      // 31rem holds the longest set (Edit, Reset password, Enable, Stop running work, Delete) on one line, so
+      // no account's actions wrap and Delete keeps one place: the end of the row (measured in the PR's renders).
       expect(actions).toHaveClass(
-        '[@container(min-width:50rem)]:w-[22rem]',
+        '[@container(min-width:50rem)]:w-[31rem]',
         '[@container(min-width:50rem)]:shrink-0',
         'sm:justify-start',
       );
-      expect(actions.className).not.toMatch(/justify-end|max-w-|sm:w-/);
-      expect(within(actions).getAllByRole('button')[0]).toHaveTextContent('Edit');
+      expect(actions.className).not.toMatch(/justify-end|max-w-|sm:w-|w-\[22rem\]/);
+      const buttons = within(actions).getAllByRole('button');
+      expect(buttons[0]).toHaveTextContent('Edit');
+      if (email !== 'me@example.com') {
+        expect(buttons.at(-1)).toHaveTextContent('Delete');
+        expect(buttons.at(-1)).toHaveClass('sm:ml-auto');
+      }
     }
+    // The longest set, on the disabled account: five actions, Delete last.
+    expect(
+      within(within(row('off@example.com')).getByTestId('ms-user-actions'))
+        .getAllByRole('button')
+        .map((b) => b.textContent),
+    ).toEqual(['Edit', 'Reset password', 'Enable', 'Stop running work', 'Delete']);
+  });
+
+  it("a form's two buttons are half-row cells at phone width, like the row actions", async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    fireEvent.click(screen.getByRole('button', { name: 'Add a user' }));
+    const create = screen.getByRole('button', { name: 'Create' });
+    expect(create.parentElement).toHaveClass('grid', 'grid-cols-2', 'gap-2', 'sm:flex');
+    expect(create.parentElement).toContainElement(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(button('pat@example.com', 'Edit')!);
+    expect(screen.getByRole('button', { name: 'Save' }).parentElement).toHaveClass(
+      'grid',
+      'grid-cols-2',
+      'sm:flex',
+    );
+  });
+
+  it('the intro and the descriptions leave no word alone on a last line', async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    expect(screen.getByTestId('ms-users-intro')).toHaveClass('text-pretty');
+    expect(screen.getByText(/This is your account/)).toHaveClass('text-pretty');
+    fireEvent.click(screen.getByRole('button', { name: 'Add a user' }));
+    expect(screen.getByText(/Make a temporary password/)).toHaveClass('text-pretty');
+    expect(screen.getByText(/Type a password to give them/)).toHaveClass('text-pretty');
   });
 
   it('the status line leaves no word alone on its last line', async () => {

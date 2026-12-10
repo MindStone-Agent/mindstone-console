@@ -1,11 +1,9 @@
 // Offline check of the journey's button locators (#178): Playwright matches `getByRole('button', { name })` as a
 // case-insensitive substring unless `exact: true` is set, so "Turn on" also matched "Turn on advanced settings" once
-// the shell tools card added it, and J7 failed in strict mode. This fails when a locator without `exact: true`
-// names a button whose name is part of another known button's name:
-// - every literal button name the journey itself uses, and
-// - the Console's other buttons on the pages the journey drives (KNOWN_BUTTONS below; add a button here when a
-//   change adds one whose name contains, or is contained in, another).
-// It reads journey.spec.ts as text. A name built at runtime (a template) can't be checked and is skipped.
+// the shell tools card added it, and J7 failed in strict mode. A list of known button names would never be complete,
+// so the rule is structural: every button locator with a literal name sets `exact: true`, unless its line says
+// `// substring ok: <why>` (a deliberate substring match). A locator by test id needs neither. A name built at
+// runtime (a template, a variable or a regex) can't be read here and is not checked.
 // Run by run-journey.sh with X5.
 //
 //   node locator-names.selftest.mjs
@@ -15,24 +13,6 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const spec = readFileSync(join(here, '..', 'journey.spec.ts'), 'utf8');
-
-/** Buttons on the pages the journey drives that it doesn't click, but that share words with ones it does. */
-export const KNOWN_BUTTONS = [
-  'Turn on advanced settings',
-  'Turn on and save',
-  'Turn on and approve',
-  'Turn off',
-  'Show all',
-  'Show less',
-  'Show more',
-  'Show older changes',
-  'Dismiss',
-  'Disable account',
-  'Delete account',
-  'Reset password',
-  'Stop running work',
-  'Add a user',
-];
 
 /** Every `getByRole('button', { name: '…' … })` with a literal name, with its line and whether it is exact. */
 export function buttonLocators(text) {
@@ -50,24 +30,15 @@ export function buttonLocators(text) {
   return out;
 }
 
-/** The locators that would also match another known button. */
-export function collisions(text, extra = KNOWN_BUTTONS) {
-  const locators = buttonLocators(text);
-  const known = [...new Set([...locators.map((l) => l.name), ...extra])];
-  return locators
-    .filter((l) => !l.exact)
-    .flatMap((l) => {
-      const others = known.filter(
-        (k) =>
-          k.toLowerCase() !== l.name.toLowerCase() &&
-          k.toLowerCase().includes(l.name.toLowerCase()),
-      );
-      return others.length
-        ? [
-            `journey.spec.ts:${l.line} "${l.name}" also matches ${others.map((o) => `"${o}"`).join(', ')}: add exact: true`,
-          ]
-        : [];
-    });
+/** The locators that aren't exact and don't say why a substring match is wanted. */
+export function unpinned(text) {
+  const lines = text.split('\n');
+  return buttonLocators(text)
+    .filter((l) => !l.exact && !/\/\/ substring ok:/.test(lines[l.line - 1]))
+    .map(
+      (l) =>
+        `journey.spec.ts:${l.line} "${l.name}" is not exact: add exact: true (or "// substring ok: <why>")`,
+    );
 }
 
 let failures = 0;
@@ -81,24 +52,32 @@ function check(ok, what) {
   }
 }
 
-// The checker itself: it catches the J7 case, and lets an exact or a unique name through.
+// The checker itself.
 check(
-  collisions(`page.getByRole('button', { name: 'Turn on' }).click();`).length === 1,
-  'a substring locator for "Turn on" is caught (it also matches "Turn on advanced settings")',
+  unpinned(`page.getByRole('button', { name: 'Turn on' }).click();`).length === 1,
+  'the J7 case, "Turn on" without exact: true, is caught',
 );
 check(
-  collisions(`page.getByRole('button', { name: 'Turn on', exact: true }).click();`).length === 0,
+  unpinned(`page.getByRole('button', { name: 'Make active' }).click();`).length === 1,
+  'a name no other button has today is caught too: the rule does not depend on a list of names',
+);
+check(
+  unpinned(`page.getByRole('button', { name: 'Turn on', exact: true }).click();`).length === 0,
   'the same locator with exact: true passes',
 );
 check(
-  collisions(`page.getByRole('button', { name: 'Make active' })`).length === 0,
-  'a name no other button contains passes',
+  unpinned(
+    `page.getByRole('button', { name: 'Show' }).click(); // substring ok: any of Show all, Show less`,
+  ).length === 0,
+  'a deliberate substring match passes when its line says why',
 );
 check(
-  collisions(
-    `a.getByRole('button', { name: 'Delete' }); b.getByRole('button', { name: 'Delete account' });`,
-  ).length === 1,
-  'two names the journey uses: the shorter one, unpinned, is caught',
+  unpinned(`page.getByRole('button', { name: 'Show' }).click(); // substring`).length === 1,
+  'a comment that is not the opt-out does not count',
+);
+check(
+  unpinned(`page.getByTestId('ms-shell-tools-unlock').click();`).length === 0,
+  'a locator by test id needs neither',
 );
 check(
   buttonLocators(`x.getByRole('button', { name: \`\${n}\` })`).length === 0,
@@ -106,11 +85,11 @@ check(
 );
 
 // The journey as it is.
-const found = collisions(spec);
+const found = unpinned(spec);
 for (const line of found) console.log(`     ${line}`);
 check(
   found.length === 0,
-  `journey.spec.ts: no button locator also matches another known button (${buttonLocators(spec).length} locators)`,
+  `journey.spec.ts: every literal button locator is exact or says why not (${buttonLocators(spec).length} locators)`,
 );
 
 console.log(

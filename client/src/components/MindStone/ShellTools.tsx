@@ -215,7 +215,7 @@ export default function ShellTools({
         {localize('com_mindstone_shell_title')}
       </h2>
       {/* Locked, the note below says advanced settings are needed: the hint doesn't say it twice. */}
-      <p className="mb-2 text-sm text-text-secondary">
+      <p className="mb-2 text-pretty text-sm text-text-secondary">
         {localize(locked ? 'com_mindstone_shell_hint_locked' : 'com_mindstone_shell_hint')}
       </p>
       {loadError && (
@@ -241,7 +241,7 @@ export default function ShellTools({
         >
           <LockKeyhole className="h-4 w-4 shrink-0 text-text-secondary" aria-hidden="true" />
           {/* At least 12rem before the button wraps below, so the reason never squeezes to a word a line. */}
-          <p id={lockedId} className="min-w-[12rem] flex-1 text-text-secondary">
+          <p id={lockedId} className="min-w-[12rem] flex-1 text-pretty text-text-secondary">
             {localize('com_mindstone_shell_locked')}
           </p>
           {/* Stays mounted while the prompt is open (hidden, aria-expanded), so focus can come back to it. */}
@@ -285,8 +285,10 @@ export default function ShellTools({
         ref={modes}
         className={classes(
           'flex flex-col gap-2',
-          // Locked: a quiet background marks the whole group as not available, as well as the neutral radios.
-          locked && 'cursor-not-allowed rounded-lg bg-surface-secondary p-3',
+          // Locked: the group is a panel with the same edge and background as the note above it, and its radios,
+          // names and explanations are at half strength, the standard disabled look (#178).
+          locked &&
+            'cursor-not-allowed rounded border border-border-light bg-surface-secondary px-3 py-2',
         )}
         disabled={busy || locked}
         aria-disabled={locked || undefined}
@@ -300,11 +302,11 @@ export default function ShellTools({
           /** Locked, the saved mode (what the gateway has), never a choice in flight. */
           const isCurrent = current === mode;
           return (
-            // Locked, every mode's name is secondary text (still AA), so none reads as clickable; the chosen
-            // radio keeps its ring and dot (themed, 3:1 or more), and the explanations stay as they are.
+            // Locked, the radio, the name and the explanation are at half strength (WCAG exempts an inactive
+            // control from contrast); the "Current setting" chip stays at full strength, so the saved mode reads.
             <label
               key={mode}
-              className="flex items-start gap-2 text-sm"
+              className={classes('flex items-start gap-2 text-sm', locked && 'cursor-not-allowed')}
               data-testid={`ms-shell-option-${mode}`}
             >
               {/* As tall as the label's first line, so the radio sits on its centre (#178). */}
@@ -328,7 +330,7 @@ export default function ShellTools({
                 {/* While locked, the chosen mode also says so in words. The marker moves to its own line whole
                     when the label leaves no room, aligned with it. */}
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span className={classes('font-medium', locked && 'text-text-secondary')}>
+                  <span className={classes('font-medium', locked && 'opacity-50')}>
                     {localize(LABEL[mode])}
                   </span>
                   {locked && isCurrent && (
@@ -340,7 +342,12 @@ export default function ShellTools({
                     </span>
                   )}
                 </span>
-                <span className="block text-text-secondary">
+                <span
+                  className={classes(
+                    'block text-pretty text-text-secondary',
+                    locked && 'opacity-50',
+                  )}
+                >
                   {localize(HINT[mode])}
                   {unavailable && state?.sandbox.reason
                     ? ` ${localize('com_mindstone_shell_sandbox_unavailable', { 0: visibleText(state.sandbox.reason) })}`

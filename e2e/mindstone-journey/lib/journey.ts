@@ -1272,7 +1272,7 @@ export const { restoreUnderGrant } = require('./advanced-restore.js') as {
     write: () => Promise<RestoreWrite>;
     advancedOn: () => Promise<boolean>;
     setAdvanced: (on: boolean) => Promise<{ status: number }>;
-  }) => Promise<{ result: RestoreWrite; granted: boolean; log: string[] }>;
+  }) => Promise<{ result: RestoreWrite; granted: boolean; advancedRestored: boolean; log: string[] }>;
 };
 
 // J15's restore plan (lib/shell-restore.js), shared with lib/shell-restore.selftest.mjs (#178).

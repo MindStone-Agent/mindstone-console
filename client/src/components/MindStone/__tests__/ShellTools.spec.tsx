@@ -226,7 +226,7 @@ describe('locked while advanced settings are off (#178)', () => {
       // A screen reader hears why on the radio itself.
       expect(radio).toHaveAccessibleDescription('com_mindstone_shell_locked');
     }
-    // The current setting says so in words (a disabled radio's dot is faint in dark mode), and stays readable.
+    // The current setting says so in words, at full strength, while the locked radios are dimmed.
     expect(screen.getByTestId('ms-shell-option-off')).toContainElement(
       screen.getByTestId('ms-shell-current'),
     );
@@ -235,24 +235,38 @@ describe('locked while advanced settings are off (#178)', () => {
     expect(screen.getByTestId('ms-shell-current')).toHaveClass('inline-block', 'whitespace-nowrap');
     // The unlock button is a finger's target at phone width.
     expect(screen.getByTestId('ms-shell-tools-unlock')).toHaveClass('min-h-11', 'sm:min-h-0');
-    // Locked looks locked: aria-disabled and a quiet background on the group; the radios are the neutral locked
-    // ones (text-tertiary, 4.5:1 or more, the chosen one still showing its dot), not the live ones; every mode's
-    // name is secondary text (still AA); nothing is dimmed with opacity.
+    // Locked looks disabled, the standard way (WCAG exempts an inactive control from contrast): aria-disabled, a
+    // not-allowed cursor, and a panel with the locked note's edge and background; every radio, name and
+    // explanation at half strength, the same in both themes. The "Current setting" chip stays at full strength.
     expect(group).toHaveAttribute('aria-disabled', 'true');
-    expect(group).toHaveClass('cursor-not-allowed', 'bg-surface-secondary');
+    expect(group).toHaveClass(
+      'cursor-not-allowed',
+      'rounded',
+      'border',
+      'border-border-light',
+      'bg-surface-secondary',
+    );
+    const note = screen.getByTestId('ms-shell-tools-locked');
+    for (const c of ['rounded', 'border', 'border-border-light', 'bg-surface-secondary'])
+      expect(note).toHaveClass(c);
     for (const mode of ['off', 'sandbox', 'server']) {
       const option = screen.getByTestId(`ms-shell-option-${mode}`);
-      expect(option.innerHTML).not.toMatch(/opacity/);
+      expect(option).toHaveClass('cursor-not-allowed');
       const input = screen.getByTestId(`ms-shell-mode-${mode}`);
-      expect(input).toHaveClass(
-        'appearance-none',
-        'border-text-tertiary',
-        'checked:bg-text-tertiary',
+      expect(input).toHaveClass('appearance-none', 'opacity-50', 'cursor-not-allowed');
+      expect(input).not.toHaveClass('cursor-pointer');
+      // The gap between the chosen ring and dot is the locked group's surface, not the card's.
+      expect(input.className).toContain(
+        'checked:shadow-[inset_0_0_0_2px_rgb(var(--surface-secondary))]',
       );
-      expect(input).not.toHaveClass('border-border-heavy');
-      expect(input).not.toHaveClass('checked:bg-text-primary');
-      expect(option.querySelector('.font-medium')).toHaveClass('text-text-secondary');
+      expect(input.className).not.toContain('--surface-primary))]');
+      expect(option.querySelector('.font-medium')).toHaveClass('opacity-50');
+      expect(option.querySelector('span.block')).toHaveClass('opacity-50');
     }
+    const chip = screen.getByTestId('ms-shell-current');
+    expect(chip).toHaveClass('text-text-primary');
+    for (let el: HTMLElement | null = chip; el && el !== group; el = el.parentElement)
+      expect(el.className).not.toMatch(/opacity/);
     // The hint doesn't repeat what the locked note says.
     expect(screen.getByText('com_mindstone_shell_hint_locked')).toBeInTheDocument();
     expect(screen.queryByText('com_mindstone_shell_hint')).toBeNull();
@@ -298,10 +312,12 @@ describe('locked while advanced settings are off (#178)', () => {
   it('with advanced settings on, nothing is locked', async () => {
     render(<ShellTools advanced={true} />);
     await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
-    // Unlocked, the names are primary text again.
-    expect(screen.getByTestId('ms-shell-option-off').querySelector('.font-medium')).not.toHaveClass(
-      'text-text-secondary',
+    // Unlocked, nothing in the group is dimmed and the radios take the pointer.
+    expect(screen.getByTestId('ms-shell-modes').innerHTML).not.toMatch(
+      /opacity|cursor-not-allowed/,
     );
+    expect(screen.getByTestId('ms-shell-modes')).not.toHaveClass('border');
+    expect(screen.getByTestId('ms-shell-mode-off')).toHaveClass('cursor-pointer');
     expect(screen.queryByTestId('ms-shell-tools-locked')).toBeNull();
     expect(screen.getByTestId('ms-shell-modes')).toBeEnabled();
     expect(screen.getByTestId('ms-shell-modes')).not.toHaveAttribute('aria-disabled');

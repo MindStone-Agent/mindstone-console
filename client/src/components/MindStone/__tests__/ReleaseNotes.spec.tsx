@@ -259,3 +259,24 @@ it('keeps the toggle, and its focus, after Show less when the notes now fit (#17
   size(300, 300);
   expect(screen.queryByTestId('ms-release-notes-toggle')).toBeNull();
 });
+
+it('a click that leaves the toggle unfocused (Safari) keeps nothing: it goes once the notes fit (#178)', () => {
+  render(<ReleaseNotes notes={notes} />);
+  const box = () => screen.getByTestId('ms-release-notes');
+  const size = (scrollHeight: number, clientHeight: number) => {
+    Object.defineProperty(box(), 'scrollHeight', { configurable: true, value: scrollHeight });
+    Object.defineProperty(box(), 'clientHeight', { configurable: true, value: clientHeight });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+  };
+  size(900, 320);
+  // Safari: a mouse click on a button doesn't focus it, so no blur ever follows.
+  fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
+  size(300, 300);
+  const less = screen.getByRole('button', { name: 'Show less' });
+  expect(less).not.toHaveFocus();
+  fireEvent.click(less);
+  size(300, 300);
+  expect(screen.queryByTestId('ms-release-notes-toggle')).toBeNull();
+});

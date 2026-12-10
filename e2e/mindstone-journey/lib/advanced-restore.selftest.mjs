@@ -6,7 +6,10 @@
 // - a refusal that isn't for advanced settings (409, 412) is returned as it is, with no grant;
 // - a 403 with advanced settings already on is returned, not retried;
 // - a grant the gateway refuses leaves the write refused (the caller records it), and still turns them off again;
-// - a write that throws after the grant still turns advanced settings off again.
+// - a write that throws after the grant is returned as status 0, and advanced settings still end off;
+// - a grant that times out after the gateway applied it is still undone;
+// - an undo that is refused, or throws, returns advancedRestored false with a log line that says so, and the helper
+//   doesn't throw.
 // Run by run-journey.sh with X5.
 //
 //   node advanced-restore.selftest.mjs
@@ -115,13 +118,14 @@ for (const status of [409, 412]) {
     'a refused grant leaves the write refused for the caller to record, and advanced settings off',
   );
 }
-// The write throws after the grant.
+// The write throws after the grant: no throw out of the helper, and advanced settings still end off.
 {
   const g = gateway({ advanced: false, recall: false });
   let first = true;
   let threw = false;
+  let out;
   try {
-    await restoreUnderGrant(
+    out = await restoreUnderGrant(
       g.io(async () => {
         if (first) {
           first = false;
@@ -134,8 +138,66 @@ for (const status of [409, 412]) {
     threw = true;
   }
   check(
-    threw && g.advanced === false,
-    'a write that throws after the grant still turns advanced settings off again',
+    !threw && out?.result.status === 0 && out?.advancedRestored === true && g.advanced === false,
+    'a write that throws after the grant is returned as status 0, and advanced settings end off',
+  );
+}
+// The grant throws after the gateway applied it (a timeout): it is still undone.
+{
+  const g = gateway({ advanced: false, recall: false });
+  const io = g.io(() => g.setRecall(true));
+  const setAdvanced = io.setAdvanced;
+  io.setAdvanced = async (on) => {
+    if (on) {
+      g.advanced = true;
+      throw new Error('STALL: POST /api/mindstone/admin/permissions/advanced no response in 30s');
+    }
+    return setAdvanced(on);
+  };
+  const out = await restoreUnderGrant(io).catch((error) => ({ threw: error }));
+  check(
+    !out.threw && g.advanced === false && out.advancedRestored === true && out.result.status === 0,
+    'a grant that timed out after it was applied is still undone, and the write is reported as not made',
+  );
+}
+// The undo is refused (502): reported, not logged as done.
+{
+  const g = gateway({ advanced: false, recall: false });
+  const io = g.io(() => g.setRecall(true));
+  const setAdvanced = io.setAdvanced;
+  io.setAdvanced = async (on) => (on ? setAdvanced(on) : { status: 502 });
+  const out = await restoreUnderGrant(io).catch((error) => ({ threw: error, log: [] }));
+  check(
+    !out.threw &&
+      out.advancedRestored === false &&
+      g.advanced === true &&
+      /NOT turned off again \(HTTP 502\)/.test(out.log.join(' ')) &&
+      !/turned off again, as they were/.test(out.log.join(' ')),
+    'a refused undo returns advancedRestored false, with a log line that says so',
+  );
+}
+// The undo throws: reported, the log kept, and no throw out of the helper.
+{
+  const g = gateway({ advanced: false, recall: false });
+  const io = g.io(() => g.setRecall(true));
+  const setAdvanced = io.setAdvanced;
+  io.setAdvanced = async (on) => {
+    if (!on) throw new Error('no access token from /api/auth/refresh');
+    return setAdvanced(on);
+  };
+  let threw = false;
+  let out;
+  try {
+    out = await restoreUnderGrant(io);
+  } catch {
+    threw = true;
+  }
+  check(
+    !threw &&
+      out?.advancedRestored === false &&
+      /written again: HTTP 200/.test(out.log.join(' ')) &&
+      /NOT turned off again \(HTTP 0: no access token/.test(out.log.join(' ')),
+    'an undo that throws returns advancedRestored false and keeps the log',
   );
 }
 
