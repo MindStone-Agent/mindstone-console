@@ -848,7 +848,7 @@ describe('UpdatesCard: the host updater on by default (MindStone-Agent #453)', (
     });
     render(<UpdatesCard className="card" />);
     expect(await screen.findByTestId('ms-updates-run')).toHaveTextContent(
-      'com_mindstone_updates_run_running:0.3.0-beta',
+      exact('com_mindstone_updates_run_stalled:0.3.0-beta'),
     );
     expect(screen.getByTestId('ms-updates-no-updater')).toHaveTextContent(
       exact('com_mindstone_updates_updater_not_running'),

@@ -3270,6 +3270,7 @@
   "com_mindstone_updates_readme": "To update, run the installer you used again on the host with release {{0}}. The README's update steps show the command for macOS, Linux and Windows.",
   "com_mindstone_updates_run_running": "Updating to {{0}}: installing and checking that it comes up. This page follows it.",
   "com_mindstone_updates_run_rolling_back": "The update to {{0}} didn't come up healthy: going back to the previous version.",
+  "com_mindstone_updates_run_stalled": "The update to {{0}} stopped when the host updater stopped checking in. The updater marks it failed when it runs again, and you can ask again then.",
   "com_mindstone_updates_run_succeeded": "Updated to {{0}} at {{1}}.",
   "com_mindstone_updates_run_succeeded_from": "Updated from {{2}} to {{0}} at {{1}}.",
   "com_mindstone_updates_run_rolled_back": "The update to {{0}} was rolled back: {{1}}",

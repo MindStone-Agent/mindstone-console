@@ -126,9 +126,15 @@ function runClass(state: string): string {
 export function runText(
   status: NonNullable<NonNullable<UpdatesView['updater']>['status']>,
   localize: ReturnType<typeof useLocalize>,
+  stalled = false,
 ): string {
   const version = status.version ?? '?';
   const at = when(status.finishedAt ?? status.startedAt);
+  // A run whose updater stopped checking in has stopped (MindStone-Agent #453: the updater beats once a minute
+  // while it works); the updater marks it failed when it next runs.
+  if (stalled && (status.state === 'running' || status.state === 'rolling_back')) {
+    return localize('com_mindstone_updates_run_stalled', { 0: version });
+  }
   switch (status.state) {
     case 'running':
       return localize('com_mindstone_updates_run_running', { 0: version });
@@ -601,7 +607,11 @@ export default function UpdatesCard({ className }: { className: string }) {
                 data-testid="ms-updates-run"
                 className={runClass(updater.status.state)}
               >
-                {runText(updater.status, localize)}
+                {runText(
+                  updater.status,
+                  localize,
+                  busyRun && !updaterReady && updater.mode === 'on',
+                )}
               </p>
             )}
           {applyError && (
