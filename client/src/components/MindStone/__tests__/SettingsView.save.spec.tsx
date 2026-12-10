@@ -43,7 +43,7 @@ const CHANNELS = {
   loopback: { enabled: false, spoolDir: '/var/spool/mindstone' },
 };
 
-/** MindStone-Agent #415 review, round 3 (R3-M1): the section editor sends only what the admin changed. */
+/** #150 and MindStone-Agent #415 review, round 3 (R3-M1): the section editor sends only what the admin changed. */
 describe('MindStone settings: the section editor saves only what changed', () => {
   beforeEach(() => {
     mockGet.mockImplementation((url: string) => {
@@ -158,6 +158,18 @@ describe('changedOnly', () => {
   it('sends a value whole when its type changed, and a draft that is not an object as it is', () => {
     expect(changedOnly({ a: { b: 1 } }, { a: [1] })).toEqual({ a: [1] });
     expect(changedOnly(undefined, { a: 1 })).toEqual({ a: 1 });
+  });
+
+  it('keeps a key named __proto__ as a key, at the top and nested, so the proxy and the gateway refuse it', () => {
+    const top = changedOnly({}, JSON.parse('{"__proto__":{"x":1},"z":1}')) as Record<
+      string,
+      unknown
+    >;
+    expect(Object.keys(top)).toEqual(['__proto__', 'z']);
+    expect(JSON.stringify(top)).toBe('{"__proto__":{"x":1},"z":1}');
+    const nested = changedOnly({ a: {} }, JSON.parse('{"a":{"__proto__":{"x":1}}}'));
+    expect(JSON.stringify(nested)).toBe('{"a":{"__proto__":{"x":1}}}');
+    expect(({} as Record<string, unknown>).x).toBeUndefined();
   });
 
   it('never reads a stored key through the prototype', () => {

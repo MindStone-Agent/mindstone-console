@@ -249,14 +249,17 @@ describe('MindStone admin proxy', () => {
   });
 
   afterAll(async () => {
-    // The agent first: if the server never listened, close() throws, and the non-keep-alive agent must not leak.
+    // The agent and the env are put back even if the server never listened (close() would throw).
     http.globalAgent = savedAgent;
-    await new Promise((resolve) => proxyServer.close(resolve));
-    for (const [key, value] of Object.entries(savedEnv)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
+    try {
+      await new Promise((resolve) => proxyServer.close(resolve));
+    } finally {
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
       }
     }
   });
@@ -1318,7 +1321,7 @@ describe('MindStone admin proxy', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
-    // The contract the Settings page's section editor relies on (configPatch.ts, #415 review round 3): it sends only
+    // The contract the Settings page's section editor relies on (configPatch.ts, #150 and MindStone-Agent #415 review, round 3): it sends only
     // what the admin changed, so a host-set value it shows is omitted and passes; echoed back, it is refused.
     it('passes a section editor save that leaves the host-set values out, and refuses one that echoes them', async () => {
       const omitted = await patchChannels({
