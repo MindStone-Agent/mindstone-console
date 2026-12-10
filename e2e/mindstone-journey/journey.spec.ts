@@ -94,6 +94,7 @@ import {
   stoppedReplyEvidence,
   shellTurnEvidence,
   j15RestorePlan,
+  restoreUnderGrant,
   j12Decision,
   parityReasons,
   pickAlternateModel,
@@ -328,7 +329,7 @@ test('J2 guided setup in the UI: access, provider, model, persona, (memory, conn
     });
     await confirm.fill(TYPED_PHRASE);
     await shot(page, testInfo, 'access-typed');
-    const turnOn = page.getByRole('button', { name: 'Turn on' });
+    const turnOn = page.getByRole('button', { name: 'Turn on', exact: true });
     await expect(turnOn, `"${TYPED_PHRASE}" enables Turn on (${ISSUES.banner})`).toBeEnabled({ timeout: 5_000 });
     await turnOn.click();
     await expect(page.getByRole('heading', { name: 'Connect a model provider' })).toBeVisible();
@@ -819,8 +820,11 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
       // The notice's test id, not its wording (console #107 reworded it and broke this step).
       await expect(page.getByTestId('ms-skills-need-advanced')).toBeVisible();
       await navigate(page, '/mindstone');
-      await page.getByLabel('Confirmation').fill(TYPED_PHRASE);
-      await page.getByRole('button', { name: 'Turn on' }).click();
+      // The Advanced settings card's own field and button: Settings has other "Turn on…" buttons (the shell
+      // tools card's "Turn on advanced settings", #178), and a substring match fails in strict mode.
+      const advancedCard = page.locator('section[aria-labelledby="ms-advanced"]');
+      await advancedCard.getByLabel('Confirmation').fill(TYPED_PHRASE);
+      await advancedCard.getByRole('button', { name: 'Turn on', exact: true }).click();
     }
     await expect(state).toHaveText(/^On\b/);
     note(testInfo, 'advanced settings on');
@@ -947,7 +951,7 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
     await item.click();
     const detail = page.locator('section[aria-labelledby="ms-appr-detail"]');
     await expect(detail.getByTestId('ms-appr-skill-instructions')).toContainText(chatWord);
-    await detail.getByRole('button', { name: 'Approve' }).click();
+    await detail.getByRole('button', { name: 'Approve', exact: true }).click();
     await expect(detail).toContainText('Approving installs this skill');
     await detail.getByRole('button', { name: 'Yes, approve' }).click();
     await expect(page.getByRole('status')).toContainText('Approved.');
@@ -1272,8 +1276,45 @@ test('J9 memory recall across chats: a fact told in one chat is recalled in a fr
     note(testInfo, `negative control, chat 3 ${control.conversationId} with recall off: ${controlVerdict}; reply "${control.text.slice(0, 120)}"`);
     expect(controlEvidence.reasons, `the gateway transcript for chat 3 (${control.conversationId}), with recall off`).toEqual([]);
   } finally {
-    const restored = await setAutoRecall(true).catch((error: Error) => ({ status: 0, json: { error: error.message } }));
-    note(testInfo, `memory.autoRecall put back on: HTTP ${restored.status}${restored.status >= 300 || restored.status === 0 ? ` ${JSON.stringify(restored.json)}` : ''}`);
+    // Put back what J9 found (absent means on, #106). Turning recall back on needs advanced settings, so when they
+    // are off (an earlier step that turns them on failed) the write is made under a grant that is undone after
+    // (lib/advanced-restore.js); a restore that still fails is a restore failure, not only a note (#178).
+    const want = autoRecall !== false;
+    const advancedOn = async () =>
+      (
+        await consoleApi<{ permissions?: { advancedSettings?: boolean } }>(
+          page,
+          'GET',
+          '/api/mindstone/admin/permissions',
+        )
+      ).json?.permissions?.advancedSettings === true;
+    const setAdvanced = (on: boolean) =>
+      consoleApi(
+        page,
+        'POST',
+        '/api/mindstone/admin/permissions/advanced',
+        on ? { enabled: true, confirm: TYPED_PHRASE } : { enabled: false },
+      );
+    const restored = await restoreUnderGrant({
+      write: () => setAutoRecall(want),
+      advancedOn,
+      setAdvanced,
+    }).catch((error: Error) => ({
+      result: { status: 0, json: { error: error.message } },
+      granted: false,
+      log: [] as string[],
+    }));
+    const back = (await consoleApi<MemoryConfig>(page, 'GET', '/api/mindstone/admin/config')).json
+      .config?.memory?.autoRecall;
+    note(
+      testInfo,
+      `memory.autoRecall put back to ${want ? 'on' : 'off'}: HTTP ${restored.result.status}; now ${JSON.stringify(back)}${restored.log.length ? ` (${restored.log.join('; ')})` : ''}`,
+    );
+    if ((back !== false) !== want)
+      recordRestoreFailure(
+        'J9',
+        `memory.autoRecall left ${JSON.stringify(back)} (PATCH -> ${restored.result.status}); it was ${want ? 'on' : 'off'}`,
+      );
   }
 });
 
@@ -1629,15 +1670,49 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
       lines.push(`routing.defaultModel ${now.routing?.defaultModel} put back to ${original.routing.defaultModel}: HTTP ${r.status}, now ${back}`);
     }
     if (parts.includes('memory')) {
+      // What J12 found, exactly: an absent autoRecall is on (#106), so it is compared and put back as on.
+      const found = (key: 'vectorStore' | 'embeddingProvider' | 'autoRecall', value: unknown) =>
+        key === 'autoRecall' && value === undefined ? true : value;
       const keys = (['vectorStore', 'embeddingProvider', 'autoRecall'] as const).filter(
-        (key) => original.memory[key] !== undefined && now.memory?.[key] !== original.memory[key],
+        (key) =>
+          found(key, original.memory[key]) !== undefined &&
+          found(key, now.memory?.[key]) !== found(key, original.memory[key]),
       );
       if (keys.length) {
-        const r = await patchConfig('memory', Object.fromEntries(keys.map((key) => [key, original.memory[key]])));
+        // Turning recall back on needs advanced settings: if they are off by now, the write is made under a grant
+        // that is undone after (lib/advanced-restore.js, #178), so a step that threw can't leave recall off.
+        const restored = await restoreUnderGrant({
+          write: () =>
+            patchConfig(
+              'memory',
+              Object.fromEntries(keys.map((key) => [key, found(key, original.memory[key])])),
+            ),
+          advancedOn: async () =>
+            (
+              await consoleApi<{ permissions?: { advancedSettings?: boolean } }>(
+                page,
+                'GET',
+                '/api/mindstone/admin/permissions',
+              )
+            ).json?.permissions?.advancedSettings === true,
+          setAdvanced: (on: boolean) =>
+            consoleApi(
+              page,
+              'POST',
+              '/api/mindstone/admin/permissions/advanced',
+              on ? { enabled: true, confirm: TYPED_PHRASE } : { enabled: false },
+            ),
+        });
+        const r = restored.result;
+        if (restored.log.length) lines.push(`memory restore: ${restored.log.join('; ')}`);
         const back = (await readConfig()).config?.memory ?? {};
-        const same = keys.every((key) => back[key] === original.memory[key]);
+        const same = keys.every(
+          (key) => found(key, back[key]) === found(key, original.memory[key]),
+        );
         ok &&= r.status < 300 && same;
-        lines.push(`memory ${keys.map((key) => `${key} ${JSON.stringify(now.memory?.[key])}`).join(', ')} put back: HTTP ${r.status}, ${same ? 'as before' : `now ${JSON.stringify(back)}`}`);
+        lines.push(
+          `memory ${keys.map((key) => `${key} ${JSON.stringify(now.memory?.[key])}`).join(', ')} put back: HTTP ${r.status}, ${same ? 'as before' : `now ${JSON.stringify(back)}`}`,
+        );
       }
     }
     if (parts.includes('user') && !original.user.exists) {
@@ -1717,8 +1792,9 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
       await expect(state).toBeVisible({ timeout: 30_000 });
       const before = ((await state.textContent()) ?? '').trim();
       if (/^Off\b/.test(before)) {
-        await page.locator('section[aria-labelledby="ms-advanced"]').getByLabel('Confirmation').fill(TYPED_PHRASE);
-        await page.getByRole('button', { name: 'Turn on' }).click();
+        const advancedCard = page.locator('section[aria-labelledby="ms-advanced"]');
+        await advancedCard.getByLabel('Confirmation').fill(TYPED_PHRASE);
+        await advancedCard.getByRole('button', { name: 'Turn on', exact: true }).click();
       }
       await expect(state).toHaveText(/^On\b/);
       proof.access = { before, after: ((await state.textContent()) ?? '').trim() };
@@ -2567,7 +2643,14 @@ test('J10 persona builder in the Console: a skill and a private KB, saved not ac
   requireSetupDone();
   const config = await consoleApi<{ config?: { memory?: { autoRecall?: boolean } } }>(page, 'GET', '/api/mindstone/admin/config');
   if (config.json.config?.memory?.autoRecall !== true) {
-    throw new Error('blocked: memory.autoRecall is not on, so no turn runs recall and a private KB is never searched (J9 judges that setting); J10 was not judged');
+    // Name the value read and where, so a cascade explains itself (#178): J9 turns recall off for its control chat
+    // and J12 changes it on Settings; each puts back what it found, and records in restore-failures.tsv if it can't.
+    const value = config.json.config?.memory?.autoRecall;
+    throw new Error(
+      `blocked: memory.autoRecall is ${value === undefined ? 'absent' : JSON.stringify(value)} in the gateway config ` +
+        `(GET /api/mindstone/admin/config, HTTP ${config.status}, read when J10 started), so no turn runs recall and a private KB ` +
+        'is never searched; J10 was not judged. J9 and J12 change it and put it back; if one could not, restore-failures.tsv names it.',
+    );
   }
   const skillList = await consoleApi<{ skills?: { id: string; source: string; error?: string }[] }>(page, 'GET', '/api/mindstone/admin/skills');
   const installed = (skillList.json.skills ?? []).filter((s) => s.source === 'installed' && !s.error).map((s) => s.id).sort();
@@ -3333,7 +3416,7 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
       }
       await shot(page, testInfo, 'shell-tools-locked');
       // Turned on in place, from the card: the choices unlock without leaving it.
-      await card.getByRole('button', { name: 'Turn on advanced settings' }).click();
+      await card.getByRole('button', { name: 'Turn on advanced settings', exact: true }).click();
       const unlock = card.getByTestId('ms-shell-tools-unlock-form');
       await unlock.getByLabel('Confirmation').fill(TYPED_PHRASE);
       await unlock.getByRole('button', { name: 'Turn on', exact: true }).click();
@@ -3512,7 +3595,7 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
         note(testInfo, 'advanced settings off: typed the phrase and turned them on');
         touched.advanced = true;
         await page.getByRole('textbox', { name: 'Confirmation' }).fill(TYPED_PHRASE);
-        await page.getByRole('button', { name: 'Turn on' }).click();
+        await page.getByRole('button', { name: 'Turn on', exact: true }).click();
       }
       await expect(page.getByRole('heading', { name: 'Connect a model provider' })).toBeVisible();
     });
@@ -3841,7 +3924,7 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
       await page.getByLabel('Name', { exact: true }).fill('UAT Users');
       await page.getByLabel('Email', { exact: true }).fill(email);
       await page.getByLabel('Username', { exact: true }).fill(`uatusers${stamp}`);
-      await page.getByRole('button', { name: 'Create' }).click();
+      await page.getByRole('button', { name: 'Create', exact: true }).click();
       const shown = page.getByTestId('ms-users-temp-password');
       await expect(shown).toBeVisible({ timeout: 30_000 });
       temporary = ((await shown.locator('code').textContent()) ?? '').trim();
@@ -3922,7 +4005,7 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
         );
       }
       await navigate(page, '/mindstone/users');
-      await row().getByRole('button', { name: 'Disable' }).click();
+      await row().getByRole('button', { name: 'Disable', exact: true }).click();
       await row().getByRole('button', { name: 'Disable account' }).click();
       await expect(page.getByRole('status')).toContainText(`Disabled ${email}`);
       if (midReply) {
@@ -3944,7 +4027,7 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
     });
 
     await test.step('U5: enabled, the User signs in; after a reset the open page asks for a new password', async () => {
-      await row().getByRole('button', { name: 'Enable' }).click();
+      await row().getByRole('button', { name: 'Enable', exact: true }).click();
       await expect(page.getByRole('status')).toContainText(`Enabled ${email}`);
       expectLogin(await signInAs(own), 200, 'U5: the enabled account signs in');
       await user.waitForURL(/\/c\//, { timeout: 60_000 });
@@ -4009,7 +4092,7 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
     });
 
     await test.step('U6: deleted only with the email typed out; every change is in the audit list', async () => {
-      await row().getByRole('button', { name: 'Delete' }).click();
+      await row().getByRole('button', { name: 'Delete', exact: true }).click();
       const go = row().getByRole('button', { name: 'Delete account' });
       await expect(go).toBeDisabled();
       await row().getByLabel(`Type ${email} to confirm`).fill(email);

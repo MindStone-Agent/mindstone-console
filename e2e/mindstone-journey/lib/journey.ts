@@ -1263,6 +1263,18 @@ export function toolCallsForConversation(conversationId: string): string[] | und
   return names;
 }
 
+// A clean-up write the gateway may refuse for advanced settings (lib/advanced-restore.js), shared with
+// lib/advanced-restore.selftest.mjs (#178): written under a grant that is undone after.
+type RestoreWrite = { status: number; json?: unknown };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+export const { restoreUnderGrant } = require('./advanced-restore.js') as {
+  restoreUnderGrant: (io: {
+    write: () => Promise<RestoreWrite>;
+    advancedOn: () => Promise<boolean>;
+    setAdvanced: (on: boolean) => Promise<{ status: number }>;
+  }) => Promise<{ result: RestoreWrite; granted: boolean; log: string[] }>;
+};
+
 // J15's restore plan (lib/shell-restore.js), shared with lib/shell-restore.selftest.mjs (#178).
 export type J15RestoreAction =
   | { do: 'grant'; why: string }
