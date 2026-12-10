@@ -706,7 +706,7 @@ describe('UpdatesCard: the host updater on by default (MindStone-Agent #453)', (
     );
   });
 
-  it('a stack the installer did not make (no mode): the installer installs it by default', async () => {
+  it('a pre-#453 installer or gateway (no mode): the newest installer installs it by default', async () => {
     mockGet.mockResolvedValue(view({}));
     render(<UpdatesCard className="card" />);
     expect(await screen.findByTestId('ms-updates-no-updater')).toHaveTextContent(
@@ -817,5 +817,55 @@ describe('UpdatesCard: the host updater on by default (MindStone-Agent #453)', (
       exact('com_mindstone_updates_linger'),
     );
     expect(screen.queryByTestId('ms-updates-no-updater')).not.toBeInTheDocument();
+  });
+
+  it('a fresh heartbeat from a machine marked unavailable: no Update button', async () => {
+    mockGet.mockResolvedValue(view({ installed: true, mode: 'unavailable' }));
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-no-updater')).toHaveTextContent(
+      exact('com_mindstone_updates_updater_unavailable'),
+    );
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+  });
+
+  it('not running on Linux without lingering: one lingering fix, not two', async () => {
+    mockGet.mockResolvedValue(view({ mode: 'on', linger: false }));
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-not-running-fix')).toHaveTextContent(
+      exact('com_mindstone_updates_linger_not_running'),
+    );
+    expect(screen.queryByTestId('ms-updates-linger')).not.toBeInTheDocument();
+  });
+
+  it('while a run is going, it never says the updater is not checking in (a long run looks silent)', async () => {
+    mockGet.mockResolvedValue({
+      ...view({
+        mode: 'on',
+        status: { state: 'running', version: '0.3.0-beta', startedAt: '2026-12-06T01:00:00Z' },
+      }),
+      updateAvailable: false,
+    });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-run')).toHaveTextContent(
+      'com_mindstone_updates_run_running:0.3.0-beta',
+    );
+    expect(screen.queryByTestId('ms-updates-updater-state')).not.toBeInTheDocument();
+  });
+
+  it('a waiting request when the updater is not checking in says it waits, not that it is picked up in a minute', async () => {
+    mockGet.mockResolvedValue(
+      view({
+        mode: 'on',
+        linger: false,
+        pending: { version: '0.3.0-beta', requestedBy: 'admin1', at: '2026-12-06T01:00:00Z' },
+      }),
+    );
+    render(<UpdatesCard className="card" />);
+    const pending = await screen.findByTestId('ms-updates-pending');
+    expect(pending).toHaveTextContent('com_mindstone_updates_pending_waiting:0.3.0-beta');
+    expect(pending).not.toHaveTextContent('com_mindstone_updates_pending:');
+    expect(screen.getByTestId('ms-updates-not-running-fix')).toHaveTextContent(
+      exact('com_mindstone_updates_linger_not_running'),
+    );
   });
 });
