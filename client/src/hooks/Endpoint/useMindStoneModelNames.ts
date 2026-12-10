@@ -15,14 +15,13 @@ export const MINDSTONE_ENDPOINT = 'MindStone';
 export const AGENT_NAME_DISPLAY_MAX = 40;
 
 /**
- * Control, bidi and zero-width characters: the names route takes them out, and
- * they are taken out again where a name is shown, so a name can't reorder or
- * hide the text around it whatever answered the request. The Arabic letter
- * mark (\u061C) is a bidi mark too; the route leaves it, this doesn't.
+ * Characters that show nothing or change how the text around them shows: controls (Cc), formatting characters (Cf:
+ * bidi marks, overrides and isolates, the Arabic letter mark, zero-width characters, the BOM, the soft hyphen, tag
+ * characters), line and paragraph separators, and the blank letters the names route also refuses in descriptions
+ * (the Hangul fillers and the braille blank). The route takes some of them out of names; they are all taken out
+ * where a name is shown, so a name can't reorder or hide the text around it, read as blank, or pass for another.
  */
-const HIDDEN_IN_NAME =
-  // eslint-disable-next-line no-control-regex -- stripping control characters is the point
-  /[\u0000-\u001F\u007F-\u009F\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+const HIDDEN_IN_NAME = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0\u2800]/gu;
 
 /**
  * Half of a surrogate pair with no other half: the route cuts names at 80 UTF-16
@@ -93,7 +92,10 @@ export function mindStoneAgentName(
   names: Record<string, string> | undefined,
 ): AgentDisplayName | undefined {
   if (endpoint !== MINDSTONE_ENDPOINT || !model) return undefined;
-  return agentDisplayName(names?.[model]);
+  const name = names?.[model];
+  // The gateway falls back to the agent's id when IDENTITY.md has no "# " title: that is no name.
+  if (name === model.slice(`${MINDSTONE_ENDPOINT.toLowerCase()}/`.length)) return undefined;
+  return agentDisplayName(name);
 }
 
 /**

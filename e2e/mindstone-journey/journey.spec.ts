@@ -744,11 +744,14 @@ test('J5 identity formation on the first chat', async ({}, testInfo) => {
   await navigate(page, state.conversationUrl!);
   await expectOnScreen(page, first, 'the identity-formation reply', { role: 'assistant', messageId: state.firstReplyId });
   // The placeholder check (MindStone-Agent #417): at formation the agent has no name yet, so the names route and the
-  // reply label both read "MindStone". J13 N7 names the agent and proves the name itself.
+  // reply label both read the placeholder: "MindStone" for the default agent, "MindStone (<id>)" for another
+  // (UAT_CHAT_MODEL), as the names route gives it. J13 N7 names the agent and proves the name itself.
   expect(state.firstReplyId, 'J4 stored the first reply id').toBeTruthy();
+  const agentId = CHAT_MODEL.replace(/^mindstone\//, '');
+  const placeholder = agentId === 'default' ? 'MindStone' : `MindStone (${agentId})`;
   const agentName = await expectReplyLabel(page, state.firstReplyId!);
-  expect(agentName, 'at formation the agent has no name yet, so the label reads the placeholder').toBe('MindStone');
-  note(testInfo, 'reply label: "MindStone", the placeholder, as the agent has no name yet (J13 N7 checks the name itself)');
+  expect(agentName, 'at formation the agent has no name yet, so the label reads the placeholder').toBe(placeholder);
+  note(testInfo, `reply label: "${placeholder}", the placeholder, as the agent has no name yet (J13 N7 checks the name itself)`);
   await shot(page, testInfo, 'formation-on-screen');
 });
 

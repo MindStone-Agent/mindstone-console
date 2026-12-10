@@ -5,7 +5,8 @@
 // - in stack mode it runs `docker compose exec -T gateway sh -c 'cat > "$1"' sh <data dir>/<path>` for the harness's
 //   own project and compose files only, with the text on stdin exactly as given (quotes, "$", backticks, a newline
 //   and non-ASCII are not interpreted by any shell), and writes the same text to the host mirror;
-// - a path that leaves the data dir is refused before docker runs;
+// - a path that leaves the data dir, or names none ('', '.', 'agents/..'), is refused before docker runs;
+// - a check that can't run (a missing file, an unexpected throw) is a named FAIL, and the temp dir is always removed;
 // - a failed `docker compose exec` throws, so the caller never falls back to writing the host file and reporting
 //   a rename that didn't happen.
 // Run by run-journey.sh with X5.
@@ -75,93 +76,110 @@ const args = () =>
 const { writeInGateway } = require('./stack-files.js');
 const text = '# Journey Agent "q" $HOME `id` \'x\'\nNorth Basin Locks, Ünïcödé 🇺🇸\n';
 
-// Natively: nothing runs.
-reset();
-check(
-  withEnv({}, () => writeInGateway('agents/default/IDENTITY.md', text)) === false &&
-    args() === null,
-  'natively it returns false and runs no docker, so the caller writes the host file',
-);
+/** A file's text, or null when it isn't there (so a missing file is a named FAIL, not a crash). */
+const readOrNull = (file) => {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return null;
+  }
+};
 
-// Stack mode: the exact command, the exact text, the mirror.
-reset();
-const wrote = withEnv(stackEnv, () => writeInGateway('agents/default/IDENTITY.md', text));
-const a = args() ?? [];
-check(wrote === true, 'in stack mode it returns true');
-check(
-  JSON.stringify(a.slice(0, 7)) ===
-    JSON.stringify([
-      'compose',
-      '-p',
-      'uat-selftest',
-      '--project-directory',
-      stackDir,
-      '-f',
-      path.join(stackDir, 'compose.yml'),
-    ]),
-  "it runs docker compose for the harness's own project and compose file only",
-);
-check(
-  JSON.stringify(a.slice(7)) ===
-    JSON.stringify([
-      'exec',
-      '-T',
-      'gateway',
-      'sh',
-      '-c',
-      'cat > "$1"',
-      'sh',
-      '/data/agents/default/IDENTITY.md',
-    ]),
-  'it runs cat in the gateway container (no TTY), the path as an argument under the data dir, never in the script',
-);
-check(
-  fs.existsSync(`${record}.stdin`) && fs.readFileSync(`${record}.stdin`, 'utf8') === text,
-  'the text reaches the container on stdin exactly as given (quotes, $, backticks, non-ASCII, the newline)',
-);
-check(
-  fs.readFileSync(path.join(mirror, 'data', 'agents', 'default', 'IDENTITY.md'), 'utf8') === text,
-  'the host mirror holds the same text, so the next read sees the rename',
-);
+try {
+  // Natively: nothing runs.
+  reset();
+  check(
+    withEnv({}, () => writeInGateway('agents/default/IDENTITY.md', text)) === false &&
+      args() === null,
+    'natively it returns false and runs no docker, so the caller writes the host file',
+  );
 
-// A compose.override.yml is included, as run-journey.sh includes it.
-reset();
-fs.writeFileSync(path.join(stackDir, 'compose.override.yml'), 'services: {}\n');
-withEnv(stackEnv, () => writeInGateway('agents/default/IDENTITY.md', text));
-check(
-  (args() ?? []).includes(path.join(stackDir, 'compose.override.yml')),
-  "the stack's own compose.override.yml is included",
-);
-fs.rmSync(path.join(stackDir, 'compose.override.yml'));
+  // Stack mode: the exact command, the exact text, the mirror.
+  reset();
+  const wrote = withEnv(stackEnv, () => writeInGateway('agents/default/IDENTITY.md', text));
+  const a = args() ?? [];
+  check(wrote === true, 'in stack mode it returns true');
+  check(
+    JSON.stringify(a.slice(0, 7)) ===
+      JSON.stringify([
+        'compose',
+        '-p',
+        'uat-selftest',
+        '--project-directory',
+        stackDir,
+        '-f',
+        path.join(stackDir, 'compose.yml'),
+      ]),
+    "it runs docker compose for the harness's own project and compose file only",
+  );
+  check(
+    JSON.stringify(a.slice(7)) ===
+      JSON.stringify([
+        'exec',
+        '-T',
+        'gateway',
+        'sh',
+        '-c',
+        'cat > "$1"',
+        'sh',
+        '/data/agents/default/IDENTITY.md',
+      ]),
+    'it runs cat in the gateway container (no TTY), the path as an argument under the data dir, never in the script',
+  );
+  check(
+    fs.existsSync(`${record}.stdin`) && fs.readFileSync(`${record}.stdin`, 'utf8') === text,
+    'the text reaches the container on stdin exactly as given (quotes, $, backticks, non-ASCII, the newline)',
+  );
+  check(
+    readOrNull(path.join(mirror, 'data', 'agents', 'default', 'IDENTITY.md')) === text,
+    'the host mirror holds the same text, so the next read sees the rename',
+  );
 
-// Paths that leave the data dir.
-for (const bad of ['../config.json', '/etc/passwd', 'agents/../../x']) {
+  // A compose.override.yml is included, as run-journey.sh includes it.
+  reset();
+  fs.writeFileSync(path.join(stackDir, 'compose.override.yml'), 'services: {}\n');
+  withEnv(stackEnv, () => writeInGateway('agents/default/IDENTITY.md', text));
+  check(
+    (args() ?? []).includes(path.join(stackDir, 'compose.override.yml')),
+    "the stack's own compose.override.yml is included",
+  );
+  fs.rmSync(path.join(stackDir, 'compose.override.yml'));
+
+  // Paths that leave the data dir.
+  for (const bad of ['../config.json', '/etc/passwd', 'agents/../../x', '', '.', 'agents/..']) {
+    reset();
+    let threw = false;
+    try {
+      withEnv(stackEnv, () => writeInGateway(bad, text));
+    } catch {
+      threw = true;
+    }
+    check(threw && args() === null, `"${bad}" is refused before docker runs`);
+  }
+
+  // A failed exec throws.
   reset();
   let threw = false;
   try {
-    withEnv(stackEnv, () => writeInGateway(bad, text));
+    withEnv({ ...stackEnv, FAKE_DOCKER_EXIT: '1' }, () =>
+      writeInGateway('agents/default/IDENTITY.md', text),
+    );
   } catch {
     threw = true;
   }
-  check(threw && args() === null, `"${bad}" is refused before docker runs`);
-}
-
-// A failed exec throws.
-reset();
-let threw = false;
-try {
-  withEnv({ ...stackEnv, FAKE_DOCKER_EXIT: '1' }, () =>
-    writeInGateway('agents/default/IDENTITY.md', text),
+  check(
+    threw,
+    'a failed docker compose exec throws, so the caller never writes the host file instead',
   );
-} catch {
-  threw = true;
+} catch (error) {
+  // Anything unexpected is a named failure, never an uncaught crash with no summary.
+  check(
+    false,
+    `the self-test ran to its end (it threw: ${error instanceof Error ? error.message : String(error)})`,
+  );
+} finally {
+  fs.rmSync(root, { recursive: true, force: true });
 }
-check(
-  threw,
-  'a failed docker compose exec throws, so the caller never writes the host file instead',
-);
-
-fs.rmSync(root, { recursive: true, force: true });
 console.log(
   `stack files self-test: ${checks - failures}/${checks} checks passed${failures ? `, ${failures} FAILED` : ''}`,
 );

@@ -119,6 +119,23 @@ describe('agentDisplayName: a name made fit to show', () => {
     expect(agentDisplayName('\u061CAgent')?.text).toBe('Agent');
   });
 
+  it('takes out the blank letters the route refuses in descriptions, so a name never reads as blank', () => {
+    // The Hangul filler and the braille blank alone: nothing is left, so the label falls back to MindStone.
+    expect(agentDisplayName('\u3164')).toBeUndefined();
+    expect(agentDisplayName('\u2800')).toBeUndefined();
+    expect(agentDisplayName('\u115F\u1160\uFFA0')).toBeUndefined();
+    expect(agentDisplayName('Ju\u3164ni\u2800per')?.text).toBe('Juniper');
+  });
+
+  it('takes out tag characters, so a name that looks like another reads like it too', () => {
+    // "Agent" plus invisible tag letters would show as "Agent" next to another agent called "Agent".
+    expect(agentDisplayName('Agent\u{E0041}\u{E0042}')?.full).toBe('Agent');
+  });
+
+  it('takes out the soft hyphen', () => {
+    expect(agentDisplayName('Juni\u00ADper')?.text).toBe('Juniper');
+  });
+
   it('keeps the route\'s " (id)" when it cuts a name, so two agents still read differently', () => {
     const base = 'Quarterly finance and operations report writer';
     const one = agentDisplayName(`${base} (ops)`)!;
@@ -181,6 +198,20 @@ describe('mindStoneAgentName: which name a model shows as', () => {
       mindStoneAgentName('MindStone', 'mindstone/default', { 'mindstone/default': 'MindStone' })
         ?.text,
     ).toBe('MindStone');
+  });
+
+  it("gives nothing when the name is the agent's id: the gateway's fallback for an IDENTITY.md with no title", () => {
+    expect(
+      mindStoneAgentName('MindStone', 'mindstone/default', { 'mindstone/default': 'default' }),
+    ).toBeUndefined();
+    expect(
+      mindStoneAgentName('MindStone', 'mindstone/analyst', { 'mindstone/analyst': 'analyst' }),
+    ).toBeUndefined();
+    // Any other name, even close to the id, is a name.
+    expect(
+      mindStoneAgentName('MindStone', 'mindstone/default', { 'mindstone/default': 'Default' })
+        ?.text,
+    ).toBe('Default');
   });
 
   it('gives nothing for another endpoint, an unknown agent, or before the names arrive', () => {

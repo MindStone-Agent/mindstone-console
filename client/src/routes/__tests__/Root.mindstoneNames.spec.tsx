@@ -19,6 +19,8 @@ let mockUser: { mustChangePassword?: boolean } | undefined;
 let mockEndpoints: Record<string, unknown> | undefined = { MindStone: { order: 0 } };
 /** The endpoints as a cache still holds them, whether or not the query is enabled. */
 let mockEndpointsCached = false;
+/** The options Root passes the endpoints query, so its own gate can be checked. */
+const mockEndpointsCalls: Array<{ enabled?: boolean }> = [];
 
 jest.mock('recoil', () => ({ useRecoilValue: () => false }));
 jest.mock('react-router-dom', () => ({ Outlet: () => null }));
@@ -55,9 +57,12 @@ jest.mock('~/data-provider', () => ({
   useUserTermsQuery: () => ({ data: undefined }),
   useGetStartupConfig: () => ({ data: undefined }),
   useHealthCheck: () => undefined,
-  useGetEndpointsQuery: ({ enabled }: { enabled?: boolean } = {}) => ({
-    data: enabled === false && !mockEndpointsCached ? undefined : mockEndpoints,
-  }),
+  useGetEndpointsQuery: (options: { enabled?: boolean } = {}) => {
+    mockEndpointsCalls.push(options);
+    return {
+      data: options.enabled === false && !mockEndpointsCached ? undefined : mockEndpoints,
+    };
+  },
 }));
 jest.mock('~/components/Nav/KeyboardShortcutsDialog', () => () => null);
 jest.mock('~/components/Nav/KeyboardDeleteDialog', () => () => null);
@@ -105,6 +110,7 @@ beforeEach(() => {
   mockUser = undefined;
   mockEndpoints = { MindStone: { order: 0 } };
   mockEndpointsCached = false;
+  mockEndpointsCalls.length = 0;
 });
 afterEach(() => jest.useRealTimers());
 
@@ -133,6 +139,9 @@ describe("Root's poll of the agent names", () => {
     renderRoot();
     await tick(60_000);
     expect(mockGet).not.toHaveBeenCalled();
+    // The endpoints query itself stays off too (main's #160: nothing loads before the password is changed).
+    expect(mockEndpointsCalls.length).toBeGreaterThan(0);
+    expect(mockEndpointsCalls.every((o) => o.enabled === false)).toBe(true);
   });
 
   it('reads nothing on a Console without the MindStone endpoint', async () => {

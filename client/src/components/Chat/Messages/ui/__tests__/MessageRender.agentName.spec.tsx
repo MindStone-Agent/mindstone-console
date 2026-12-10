@@ -146,6 +146,14 @@ describe('the reply sender label for a MindStone agent', () => {
     expect(label()).toHaveTextContent(/^MindStone$/);
   });
 
+  it("reads MindStone, not the agent's id, when the gateway gives the id for an IDENTITY.md with no title", async () => {
+    renderReply({ 'mindstone/default': 'default' });
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(label()).toHaveTextContent('MindStone');
+    expect(label()).not.toHaveTextContent('default');
+  });
+
   it('reads MindStone, the sender, while the names are unknown or could not be read', async () => {
     renderReply(undefined);
     await waitFor(() => expect(mockGet).toHaveBeenCalled());

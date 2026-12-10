@@ -193,7 +193,8 @@ function writeInGateway(relative, content) {
   const s = stack();
   if (!s) return false;
   const rel = path.posix.normalize(String(relative).split(path.sep).join('/'));
-  if (!rel || rel.startsWith('..') || path.posix.isAbsolute(rel)) throw new Error(`stack-files: refusing to write ${relative}`);
+  // normalize turns '' into '.': neither, nor a path that leaves the data dir, names a file to write.
+  if (!rel || rel === '.' || rel.startsWith('..') || path.posix.isAbsolute(rel)) throw new Error(`stack-files: refusing to write ${relative}`);
   compose(s, ['exec', '-T', 'gateway', 'sh', '-c', 'cat > "$1"', 'sh', `${s.dataDir}/${rel}`], content);
   const mirrored = path.join(s.mirror, 'data', rel);
   fs.mkdirSync(path.dirname(mirrored), { recursive: true });
