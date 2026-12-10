@@ -623,6 +623,46 @@ describe('connectors step', () => {
     expect(mockPost).not.toHaveBeenCalled();
     expect(mockPatch).not.toHaveBeenCalled();
   });
+
+  it('offers Microsoft Teams with its own card: saving it stores the secret, moves on, and names it for the restart', async () => {
+    mockPost.mockResolvedValue({ ok: true });
+    mockPatch.mockResolvedValue({
+      ok: true,
+      changed: ['channels.teams.enabled'],
+      restartRequired: true,
+    });
+    renderAt('connectors');
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_connectors_title' });
+    fireEvent.click(screen.getByRole('radio', { name: 'com_mindstone_onb_connector_teams' }));
+    // The token connectors' fields and save are replaced by the Teams card.
+    expect(screen.queryByLabelText('com_mindstone_onb_bot_token')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'com_mindstone_onb_save_next' })).toBeNull();
+    const change = (testId: string, value: string) =>
+      fireEvent.change(screen.getByTestId(testId), { target: { value } });
+    change('ms-teams-app-id', '11111111-2222-3333-4444-555555555555');
+    change('ms-teams-tenant-id', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+    change('ms-teams-secret', 'FAKE-teams-secret');
+    change('ms-teams-owners', '0f0f0f0f-1111-2222-3333-444444444444');
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_about_title' });
+    expect(postsTo('secrets/teams-app.secret')).toEqual([
+      [`${BASE}/secrets/teams-app.secret`, { value: 'FAKE-teams-secret' }],
+    ]);
+    const [url, body] = mockPatch.mock.calls.at(-1) as [string, { teams: Record<string, unknown> }];
+    expect(url.startsWith(`${BASE}/config/channels`)).toBe(true);
+    expect(body.teams).toMatchObject({
+      enabled: true,
+      appId: '11111111-2222-3333-4444-555555555555',
+      tokenFile: 'secrets/teams-app.secret',
+      ownerSenders: ['0f0f0f0f-1111-2222-3333-444444444444'],
+    });
+    expect(JSON.stringify(body)).not.toContain('FAKE-teams-secret');
+    fireEvent.click(button('com_mindstone_onb_save_next'));
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_done_title' });
+    expect(screen.getByTestId('ms-onb-finish-restart')).toHaveTextContent(
+      /^com_mindstone_onb_finish_restart com_mindstone_onb_connector_teams$/,
+    );
+  });
 });
 
 describe('about step and finish', () => {

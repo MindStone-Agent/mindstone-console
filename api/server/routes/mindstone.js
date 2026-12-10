@@ -17,6 +17,7 @@ const mongoSanitize = require('express-mongo-sanitize');
 const { logger, SystemCapabilities } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
+const { HOST_ONLY_KEYS } = require('./hostOnlyKeys');
 
 const router = express.Router();
 
@@ -87,6 +88,9 @@ const ALLOWED = [
   // the advanced-settings permission, which the gateway checks and audits.
   { method: 'GET', path: /^tools\/shell$/ },
   { method: 'PUT', path: /^tools\/shell$/ },
+  // Microsoft Teams (MindStone-Agent #405): the connector's own check, a token request to the tenant's Entra
+  // endpoint with the saved app id and secret. The gateway decides who may (advanced settings) and audits it.
+  { method: 'POST', path: /^connectors\/teams\/test$/ },
   { method: 'GET', path: /^logs$/ },
   { method: 'GET', path: /^approvals$/ },
   { method: 'GET', path: /^approvals\/[0-9a-f-]{8,36}$/ },
@@ -175,7 +179,12 @@ const ALLOWED = [
 const TIMEOUT_MS = 15_000;
 // The memory check may load its model first (MindStone-Agent #140: the gateway's check takes up to 50 s);
 // 55 s stays under a front proxy's usual 60 s.
-const ROUTE_TIMEOUT_MS = { 'memory/check': 55_000, 'memory/pull': 16 * 60_000 };
+// The Teams test waits on Microsoft Entra (the connector gives that request 30 s), so it gets 35 s.
+const ROUTE_TIMEOUT_MS = {
+  'memory/check': 55_000,
+  'memory/pull': 16 * 60_000,
+  'connectors/teams/test': 35_000,
+};
 /**
  * A private KB's ingest fetches its URL sources one after another (at most
  * 10, 20 s each on the gateway), so it gets four minutes (#125).
@@ -430,6 +439,52 @@ router.get(['/files/:id', '/files/:id/:name'], requireRead, async (req, res) => 
   }
 });
 
+const PROTOTYPE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * What a PATCH of the channels section may not carry (MindStone-Agent #415 review): a host-only setting
+ * (hostOnlyKeys.js) given a value other than the token file the Console's own card stores for that connector, a
+ * prototype key, or an array where a section or the channels object belongs. null (clearing a host value) passes.
+ * The gateway refuses the same settings: this is a second layer. Names the setting, never its value.
+ */
+function channelsPatchProblem(path, body) {
+  if (path !== 'config/channels' || body === undefined || body === null) {
+    return undefined;
+  }
+  if (typeof body !== 'object' || Array.isArray(body)) {
+    return 'channels must be an object';
+  }
+  for (const [channel, section] of Object.entries(body)) {
+    if (PROTOTYPE_KEYS.has(channel)) {
+      return `channels.${channel} is not allowed`;
+    }
+    if (section === null) {
+      continue;
+    }
+    if (typeof section !== 'object' || Array.isArray(section)) {
+      return `channels.${channel} must be an object`;
+    }
+    const files = Object.hasOwn(HOST_ONLY_KEYS.consoleTokenFiles, channel)
+      ? HOST_ONLY_KEYS.consoleTokenFiles[channel]
+      : {};
+    for (const [key, value] of Object.entries(section)) {
+      if (PROTOTYPE_KEYS.has(key)) {
+        return `channels.${channel}.${key} is not allowed`;
+      }
+      if (value === null) {
+        continue;
+      }
+      const hostOnly =
+        HOST_ONLY_KEYS.settingKeys.includes(key) ||
+        HOST_ONLY_KEYS.suffixes.some((suffix) => key.endsWith(suffix));
+      if (hostOnly && !(Object.hasOwn(files, key) && files[key] === value)) {
+        return `channels.${channel}.${key} is set on the gateway host`;
+      }
+    }
+  }
+  return undefined;
+}
+
 // Express 5 path syntax: a named wildcard, whose value is an array of segments.
 router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) => {
   // Nothing here may be cached: the config is masked, but it is still the config.
@@ -445,6 +500,12 @@ router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) =>
   );
   if (!allowed) {
     return res.status(404).json({ ok: false, error: 'unknown MindStone admin endpoint' });
+  }
+  if (req.method === 'PATCH') {
+    const problem = channelsPatchProblem(path, req.body);
+    if (problem) {
+      return res.status(422).json({ ok: false, error: problem });
+    }
   }
   const base = gatewayBase();
   const token = process.env.MINDSTONE_GATEWAY_TOKEN;
@@ -652,6 +713,7 @@ router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) =>
 });
 
 module.exports = router;
+module.exports.channelsPatchProblem = channelsPatchProblem;
 module.exports.LONG_WAIT = LONG_WAIT;
 module.exports.exceptKbDocumentUpload = exceptKbDocumentUpload;
 module.exports.KB_DOCUMENT_BODY_BYTES = KB_DOCUMENT_BODY_BYTES;
