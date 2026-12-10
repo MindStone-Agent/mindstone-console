@@ -722,6 +722,17 @@ describe('MindStone Classic', () => {
     );
   });
 
+  it.each(['light', 'dark'] as Mode[])(
+    'keeps its own series 4 gray for the favorite star in %s mode, as before #159 gave the star its own token',
+    (mode) => {
+      const map = tokens('classic', mode);
+      expect(resolve(map, '--favorite')).toEqual(resolve(map, '--series-4'));
+      expect(resolve(map, '--favorite')).not.toEqual(
+        resolve(tokens('aviator', mode), '--favorite'),
+      );
+    },
+  );
+
   it('uses the website palette exactly', () => {
     const map = tokens('classic', 'light');
     expect(resolve(map, '--palette-gold-500')).toEqual([242, 178, 62]);
