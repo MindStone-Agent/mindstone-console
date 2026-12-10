@@ -9,7 +9,9 @@
 // - a write that throws after the grant is returned as status 0, and advanced settings still end off;
 // - a grant that times out after the gateway applied it is still undone;
 // - an undo that is refused, or throws, returns advancedRestored false with a log line that says so, and the helper
-//   doesn't throw.
+//   doesn't throw;
+// - an undo that answers 200 while advanced settings stay on, or a read-back that throws, counts as left on (the
+//   log says "unknown" when the read-back failed).
 // Run by run-journey.sh with X5.
 //
 //   node advanced-restore.selftest.mjs
@@ -198,6 +200,47 @@ for (const status of [409, 412]) {
       /written again: HTTP 200/.test(out.log.join(' ')) &&
       /NOT turned off again \(HTTP 0: no access token/.test(out.log.join(' ')),
     'an undo that throws returns advancedRestored false and keeps the log',
+  );
+}
+
+// The undo answers 200 but the gateway kept them on: only the read-back can tell.
+{
+  const g = gateway({ advanced: false, recall: false });
+  const io = g.io(() => g.setRecall(true));
+  const setAdvanced = io.setAdvanced;
+  io.setAdvanced = async (on) => (on ? setAdvanced(on) : { status: 200 });
+  const out = await restoreUnderGrant(io).catch((error) => ({ threw: error, log: [] }));
+  check(
+    !out.threw &&
+      out.advancedRestored === false &&
+      g.advanced === true &&
+      /NOT turned off again \(HTTP 200\)/.test(out.log.join(' ')),
+    'an undo that answers 200 but leaves them on is caught by the read-back',
+  );
+}
+// The read-back throws: counted as left on, and the log says it is unknown, not that they are on.
+{
+  const g = gateway({ advanced: false, recall: false });
+  const io = g.io(() => g.setRecall(true));
+  const advancedOn = io.advancedOn;
+  let reads = 0;
+  io.advancedOn = async () => {
+    reads += 1;
+    if (reads > 1)
+      throw new Error('STALL: GET /api/mindstone/admin/permissions no response in 30s');
+    return advancedOn();
+  };
+  const out = await restoreUnderGrant(io).catch((error) => ({ threw: error, log: [] }));
+  const text = out.log.join(' ');
+  check(
+    !out.threw &&
+      out.advancedRestored === false &&
+      g.advanced === false &&
+      /advanced settings unknown: the undo answered HTTP 200, but the read-back failed \(STALL/.test(
+        text,
+      ) &&
+      !/NOT turned off again/.test(text),
+    'a read-back that throws counts as left on, and the log says it is unknown',
   );
 }
 

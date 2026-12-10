@@ -125,8 +125,9 @@ export function breakableEmail(email: string): ReactNode[] {
   });
 }
 
-/** An address in running text: the part before "@", "@", then a domain that ends in a letter or digit. */
-const EMAIL_IN_TEXT = /([A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]*[A-Za-z0-9])/;
+/** An address in running text: the part before "@", "@", a domain that ends in a letter or digit, and any
+ *  punctuation right after it, kept in the domain's box so a "." or "," never starts a line (#178). */
+const EMAIL_IN_TEXT = /([A-Za-z0-9._%+'-]+@[A-Za-z0-9.-]*[A-Za-z0-9][.,;:!?)]*)/;
 
 /**
  * Text with every address in it made breakable the same way (the result banner, the audit list). Each address is

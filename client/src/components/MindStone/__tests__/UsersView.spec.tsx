@@ -3,7 +3,7 @@
  */
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { UserItem } from '../UsersView';
-import MindStoneUsersView, { breakableEmail } from '../UsersView';
+import MindStoneUsersView, { breakableEmail, breakEmailsIn } from '../UsersView';
 import english from '~/locales/en/translation.json';
 
 const mockGet = jest.fn();
@@ -665,6 +665,23 @@ describe('MindStone > Users first-run polish (#178)', () => {
       );
       expect(whole).toContain(LONG.email);
     }
+  });
+
+  it('keeps the punctuation after an address in its box, so it never starts a line', () => {
+    const { container } = render(
+      <p>
+        {breakEmailsIn('Saved sam.rivera@finance.example.com. Then x@y.io, done (ask a@b.co)')}
+      </p>,
+    );
+    expect([...container.querySelectorAll('p > span')].map((s) => s.textContent)).toEqual([
+      'sam.rivera@finance.example.com.',
+      'x@y.io,',
+      'a@b.co)',
+    ]);
+    // The text around them is unchanged.
+    expect(container.textContent).toBe(
+      'Saved sam.rivera@finance.example.com. Then x@y.io, done (ask a@b.co)',
+    );
   });
 
   it('above phone width the actions are one row in a column of one width, Edit first and Delete last', async () => {

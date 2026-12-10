@@ -53,15 +53,21 @@ async function restoreUnderGrant({
     status: 0,
     error: error instanceof Error ? error.message : String(error),
   }));
+  // A read-back that fails counts as left on (fail closed), and the log says it is unknown, not that they are on.
+  let unread;
   const advancedRestored = await advancedOn().then(
     (on) => !on,
-    () => false,
+    (error) => {
+      unread = error instanceof Error ? error.message : String(error);
+      return false;
+    },
   );
-  log.push(
-    advancedRestored
-      ? `advanced settings turned off again, as they were (HTTP ${off.status})`
-      : `advanced settings NOT turned off again (HTTP ${off.status}${off.error ? `: ${off.error}` : ''}): left on`,
-  );
+  const undo = `HTTP ${off.status}${off.error ? `: ${off.error}` : ''}`;
+  let line = `advanced settings turned off again, as they were (HTTP ${off.status})`;
+  if (unread)
+    line = `advanced settings unknown: the undo answered ${undo}, but the read-back failed (${unread}); counted as left on`;
+  else if (!advancedRestored) line = `advanced settings NOT turned off again (${undo}): left on`;
+  log.push(line);
   return { result, granted, advancedRestored, log };
 }
 

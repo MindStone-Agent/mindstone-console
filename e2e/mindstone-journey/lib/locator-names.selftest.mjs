@@ -2,8 +2,9 @@
 // case-insensitive substring unless `exact: true` is set, so "Turn on" also matched "Turn on advanced settings" once
 // the shell tools card added it, and J7 failed in strict mode. A list of known button names would never be complete,
 // so the rule is structural: every button locator with a literal name sets `exact: true`, unless its line says
-// `// substring ok: <why>` (a deliberate substring match). A locator by test id needs neither. A name built at
-// runtime (a template, a variable or a regex) can't be read here and is not checked.
+// `// substring ok: <why>` with a reason (a deliberate substring match). It reads journey.spec.ts and lib/journey.ts,
+// and finds a literal name in either quote style and wherever it sits among the options. A locator by test id needs
+// neither. A name built at runtime (a template, a variable or a regex) can't be read here and is not checked.
 // Run by run-journey.sh with X5.
 //
 //   node locator-names.selftest.mjs
@@ -12,32 +13,34 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const spec = readFileSync(join(here, '..', 'journey.spec.ts'), 'utf8');
+/** The files the journey's locators live in, relative to the journey folder. */
+const FILES = ['journey.spec.ts', 'lib/journey.ts'];
 
-/** Every `getByRole('button', { name: '…' … })` with a literal name, with its line and whether it is exact. */
+/** Every `getByRole('button', { … })` with a literal name anywhere in its options, its line and whether it is exact. */
 export function buttonLocators(text) {
   const out = [];
-  const pattern =
-    /getByRole\(\s*'button'\s*,\s*\{\s*name:\s*(['"])((?:(?!\1)[^\\]|\\.)*)\1([^}]*)\}/g;
+  const call = /getByRole\(\s*(['"])button\1\s*,\s*\{([^}]*)\}/g;
   let m;
-  while ((m = pattern.exec(text))) {
+  while ((m = call.exec(text))) {
+    const name = /\bname:\s*(['"])((?:(?!\1)[^\\]|\\.)*)\1/.exec(m[2]);
+    if (!name) continue; // a template, a variable or a regex: not checked
     out.push({
-      name: m[2],
-      exact: /\bexact:\s*true\b/.test(m[3]),
+      name: name[2],
+      exact: /\bexact:\s*true\b/.test(m[2]),
       line: text.slice(0, m.index).split('\n').length,
     });
   }
   return out;
 }
 
-/** The locators that aren't exact and don't say why a substring match is wanted. */
-export function unpinned(text) {
+/** The locators that aren't exact and don't say why a substring match is wanted (the reason must be there). */
+export function unpinned(text, file = 'journey.spec.ts') {
   const lines = text.split('\n');
   return buttonLocators(text)
-    .filter((l) => !l.exact && !/\/\/ substring ok:/.test(lines[l.line - 1]))
+    .filter((l) => !l.exact && !/\/\/ substring ok: \S/.test(lines[l.line - 1]))
     .map(
       (l) =>
-        `journey.spec.ts:${l.line} "${l.name}" is not exact: add exact: true (or "// substring ok: <why>")`,
+        `${file}:${l.line} "${l.name}" is not exact: add exact: true (or "// substring ok: <why>")`,
     );
 }
 
@@ -76,6 +79,29 @@ check(
   'a comment that is not the opt-out does not count',
 );
 check(
+  unpinned(`page.getByRole('button', { name: 'Show' }).click(); // substring ok:`).length === 1,
+  'the opt-out with no reason after it does not count',
+);
+check(
+  unpinned(`page.getByRole("button", { name: "Turn on" }).click();`).length === 1,
+  'a double-quoted locator is caught',
+);
+check(
+  unpinned(`page.getByRole('button', { includeHidden: true, name: 'Turn on' }).click();`).length ===
+    1,
+  'a locator with another option before name is caught',
+);
+check(
+  unpinned(`page.getByRole('button', { exact: false, name: 'Turn on' }).click();`).length === 1,
+  'exact: false before name is caught',
+);
+check(
+  unpinned(
+    `page.getByRole('button', { includeHidden: true, name: 'Turn on', exact: true }).click();`,
+  ).length === 0,
+  'exact: true anywhere among the options passes',
+);
+check(
   unpinned(`page.getByTestId('ms-shell-tools-unlock').click();`).length === 0,
   'a locator by test id needs neither',
 );
@@ -84,13 +110,19 @@ check(
   'a template name is skipped, not guessed',
 );
 
-// The journey as it is.
-const found = unpinned(spec);
-for (const line of found) console.log(`     ${line}`);
-check(
-  found.length === 0,
-  `journey.spec.ts: every literal button locator is exact or says why not (${buttonLocators(spec).length} locators)`,
-);
+// The journey as it is, in both files that hold locators.
+for (const file of FILES) {
+  const text = readFileSync(join(here, '..', file), 'utf8');
+  const found = unpinned(text, file);
+  for (const line of found) console.log(`     ${line}`);
+  const count = buttonLocators(text).length;
+  // A file with none would pass by checking nothing (moved, emptied, or the pattern stopped matching): it fails.
+  check(count > 0, `${file}: has literal button locators to check (${count})`);
+  check(
+    found.length === 0,
+    `${file}: every literal button locator is exact or says why not (${count} locators)`,
+  );
+}
 
 console.log(
   `locator names self-test: ${checks - failures}/${checks} checks passed${failures ? `, ${failures} FAILED` : ''}`,

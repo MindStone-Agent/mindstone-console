@@ -446,7 +446,7 @@ export function conversationId(url: string): string | undefined {
 
 /** Makes sure the MindStone endpoint and agent are selected in the composer. */
 export async function ensureMindStoneModel(page: Page, testInfo: TestInfo): Promise<void> {
-  const trigger = page.getByRole('button', { name: 'Select a model' }).first();
+  const trigger = page.getByRole('button', { name: 'Select a model', exact: true }).first();
   await expect(trigger).toBeVisible({ timeout: 30_000 });
   const current = (await trigger.textContent())?.trim() ?? '';
   if (current && !/select a model/i.test(current)) {
