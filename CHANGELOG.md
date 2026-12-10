@@ -6,6 +6,14 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### What's new for you
+<!-- Draft for the release PR. -->
+- **The Updates card tells you why the Update button isn't there**, whether or not a newer release is waiting: the host updater was turned off (`--without-updater`), this machine can't run it, it's on but not running (on Linux, usually because its user is logged out, with the one command that keeps it running), or the install is on Windows, which has no updater yet.
+- **The update confirmation names both versions** (from and to) and says the Console's database is backed up first, and a finished update says which version it came from.
+
+### Changed
+- **The Updates card follows the host updater being on by default** (MindStone-Agent #453). The gateway now reports `updater.mode` (on, off, unavailable or null) and, on Linux, `updater.linger: false` when the updater's user doesn't linger. The Update button needs the updater checking in and not turned off or unavailable, so a heartbeat still fresh after `--without-updater` never offers it. Without it, the card says why, whether or not a release is waiting: turned off with `--without-updater` (and how to turn it back on), a machine that can't run it, on but not checking in (with the `loginctl enable-linger` fix when lingering is off, else where the updater's log is), Windows (as before), or unknown (the installer installs it by default; a stack the installer didn't make keeps the README pointer). The state shows during a run too: the updater beats once a minute while it works (MindStone-Agent #453), so a run that stops checking in has stopped: its line says the update stopped when the updater did and is marked failed when the updater runs again (the updater's lock now names its run, so the next run does it at once unless another of the user's processes has since taken that run's id), that asking again may meet the cooldown after an attempt, and the Admin gets the fix. A run the updater marked failed after it was interrupted says it didn't finish and names its folder on the host (its log, and its backup if it got that far, possibly incomplete), instead of saying it didn't run. The first update made by an updater from before #453, which beats once per run, can show it briefly if it runs past 10 minutes. A waiting request whose updater isn't checking in says it waits until it does, not that it is picked up within a minute. A running Linux updater that doesn't linger gets a warning; a heartbeat with no such field (macOS) gets none. The confirmation names the version updated from and to and mentions the Console's database backup; a finished run with `fromVersion` says "Updated from X to Y". `UpdatesCard.spec.tsx` covers each state with exact text, including updater on with release checks off. Pairs with MindStone-Agent #453.
+
 ## [0.2.4-beta] - 2026-12-09
 
 Tested with **MindStone-Agent 0.3.5-beta**.
