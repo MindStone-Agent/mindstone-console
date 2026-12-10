@@ -4130,6 +4130,7 @@
   "com_mindstone_teams_bad_urls": "These aren't Teams Bot Connector URLs: {{0}}",
   "com_mindstone_teams_save": "Save Teams settings",
   "com_mindstone_teams_saved": "Teams settings saved.",
+  "com_mindstone_teams_saved_notes": "The gateway saved them with these notes; check each setting named:",
   "com_mindstone_teams_saved_restart": "Teams settings saved. They apply after the gateway restarts.",
   "com_mindstone_teams_turned_on": "Teams turned on.",
   "com_mindstone_teams_turned_off": "Teams turned off.",

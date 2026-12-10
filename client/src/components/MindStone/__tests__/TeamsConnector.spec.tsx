@@ -434,6 +434,52 @@ describe('saved settings', () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(2));
     expect((patches[1].body.teams as Json).allowedServiceUrls).toBeNull();
   });
+
+  it('suggests the host root as the Service URLs placeholder, the form every region answers from', () => {
+    renderCard(savedConfig({}));
+    expect(screen.getByTestId('ms-teams-service-urls').getAttribute('placeholder')).toBe(
+      'https://smba.trafficmanager.net/',
+    );
+  });
+
+  it("shows the gateway's notes after a save, naming the setting, never its value", async () => {
+    const { onSaved } = renderCard(
+      savedConfig({ allowedServiceUrls: ['https://smba.trafficmanager.net/emea-probe/'] }),
+    );
+    mockPatch.mockImplementationOnce(async (url: string, body: Json) => {
+      patches.push({ url, body });
+      return {
+        ok: true,
+        changed: ['channels.teams.allowedServiceUrls'],
+        restartRequired: false,
+        warnings: [
+          "channels.teams.allowedServiceUrls: list each host's root (https://smba.trafficmanager.net/): an entry with a path refuses replies from Teams' other regions",
+          "not valid (not changed by this save): channels.teams.tokenUrl must be the tenant's Microsoft Entra token endpoint",
+        ],
+      };
+    });
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const notes = await screen.findByTestId('ms-teams-warnings');
+    expect(notes.textContent).toContain('com_mindstone_teams_saved_notes');
+    expect(notes.textContent).toContain(
+      "Service URLs: list each host's root (https://smba.trafficmanager.net/): an entry with a path refuses replies",
+    );
+    expect(notes.textContent).toContain(
+      'Token endpoint (set on the gateway host) (not changed by this save): must be',
+    );
+    expect(notes.textContent).not.toContain('emea-probe');
+    expect(screen.getByTestId('ms-teams-result').textContent).toContain(
+      'com_mindstone_teams_saved',
+    );
+  });
+
+  it('shows no notes when the gateway has none', async () => {
+    const { onSaved } = renderCard(savedConfig({}));
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(screen.queryByTestId('ms-teams-warnings')).toBeNull();
+  });
 });
 
 describe('on and off', () => {

@@ -96,6 +96,42 @@ export function savedTeamsOf(config: Record<string, unknown> | null): SavedTeams
 }
 
 /** IDs typed one per line or comma-separated: trimmed, lower-cased, no blanks, no repeats. */
+/** The card's names for the Teams settings a gateway note can be about. */
+const WARNING_FIELDS: Record<string, string> = {
+  allowedServiceUrls: 'Service URLs',
+  allowedSenders: 'Others allowed',
+  ownerSenders: 'Owners',
+  appId: 'App ID',
+  tenantId: 'Tenant ID',
+  tokenFile: 'Client secret',
+  tokenUrl: 'Token endpoint (set on the gateway host)',
+  openIdMetadataUrl: 'Signing keys (set on the gateway host)',
+};
+
+/**
+ * The notes the gateway saved the settings with (its `warnings`), in plain words: the card's name for the setting,
+ * then what the gateway says about it. The gateway names the setting, never its value; anything that looks like a
+ * secret is masked anyway.
+ */
+export function savedWarningsOf(response: { warnings?: unknown } | undefined): string[] {
+  const warnings = Array.isArray(response?.warnings) ? response.warnings : [];
+  return warnings
+    .filter(
+      (warning): warning is string => typeof warning === 'string' && warning.trim().length > 0,
+    )
+    .map((warning) => {
+      const match = /channels\.teams\.([A-Za-z]+)\s*:?\s*(.*)$/s.exec(warning);
+      if (!match) return visibleText(maskedStatusText(warning));
+      const [, field, rest] = match;
+      const unchanged = /not changed by this save/.test(warning)
+        ? ' (not changed by this save)'
+        : '';
+      return visibleText(
+        maskedStatusText(`${WARNING_FIELDS[field] ?? field}${unchanged}: ${rest.trim()}`),
+      );
+    });
+}
+
 export function parseIds(text: string): string[] {
   return [
     ...new Set(
@@ -358,11 +394,13 @@ export default function TeamsConnector({
       setSecretStored(false);
       const restartRequired = response?.restartRequired === true;
       setRestart(restartRequired);
+      const notes = savedWarningsOf(response);
       setResult({
         ok: true,
         text: localize(
           restartRequired ? 'com_mindstone_teams_saved_restart' : 'com_mindstone_teams_saved',
         ),
+        ...(notes.length ? { details: notes } : {}),
       });
       await onSaved({ restartRequired, kind: 'settings' });
     } catch (error) {
@@ -587,7 +625,7 @@ export default function TeamsConnector({
               className={`${input} h-16 font-mono`}
               value={serviceUrls}
               onChange={(event) => setServiceUrls(event.target.value)}
-              placeholder="https://smba.trafficmanager.net/teams/"
+              placeholder="https://smba.trafficmanager.net/"
               spellCheck={false}
               aria-describedby="ms-teams-urls-hint"
               data-testid="ms-teams-service-urls"
@@ -635,6 +673,16 @@ export default function TeamsConnector({
         <p role="status" className="text-status-success">
           {result?.ok ? result.text : ''}
         </p>
+        {result?.ok && result.details && (
+          <div data-testid="ms-teams-warnings">
+            <p>{localize('com_mindstone_teams_saved_notes')}</p>
+            <ul className="list-inside list-disc">
+              {result.details.map((line, index) => (
+                <li key={index}>{line}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         <div role="alert" className="text-status-error">
           {result && !result.ok && (
             <>
