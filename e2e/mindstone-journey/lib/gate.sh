@@ -182,6 +182,22 @@ row_reasons() {
   return 0
 }
 
+# J27, the agent's own saves (MindStone-Agent #407): five facts in one message, then a fact from an earlier message.
+# Runs in both install modes, in the gate only with UAT_EXPECT_MEMORY_SAVE=1 (whether the model calls memory_save is
+# the model's call), never in the DEMO SUBSET. Its own two functions, so the flags' functions above are unchanged.
+GATE_OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS} J27"
+GATE_DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED} J27"
+# gate_memory_save_required <expect_memory_save 0|1>: " J27" with the flag, else nothing.
+gate_memory_save_required() {
+  [[ "${1:-0}" == 1 ]] && printf ' J27'
+  return 0
+}
+# gate_memory_save_uncounted <expect_memory_save 0|1>: " J27" without the flag, else nothing.
+gate_memory_save_uncounted() {
+  [[ "${1:-0}" == 1 ]] || printf ' J27'
+  return 0
+}
+
 # restore_failures <restore-failures.tsv>: the steps that could not put back what they changed (J10's active
 # persona, J11's default model, endpoint, stored key and advanced settings, J12's default model, memory setting and USER.md), one "<step>: <what>" line each. Each one counts
 # against the gate AND the DEMO SUBSET, whatever that step's own verdict: an uncounted step must not silently

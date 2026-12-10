@@ -117,8 +117,12 @@ import {
   createConsoleUser,
   hasSession,
   newUserAccount,
+  agentSaveTranscript,
   consoleProbe,
+  earlierSaveReasons,
   expectProbe,
+  saveEvents,
+  savedQuotesReasons,
   stackModeDecision,
   scaffoldExpectations,
   j16RouteReasons,
@@ -138,6 +142,7 @@ const ISSUES = {
   settingsParity: 'MindStone-Agent#140 (settings parity: every setup choice has a Settings equivalent)',
   usage: 'MindStone-Agent#323 (usage and cost report)',
   userJourneys: 'MindStone-Agent#388 (user-journey scaffolding, epic #387)',
+  agentSaves: 'MindStone-Agent#407 (memory_save: short quotes, a higher cap, saving from an earlier owner message)',
   shellTools: 'MindStone-Agent shell tools for the agent (Admin setting: off, in the sandbox, on the server)',
 };
 
@@ -154,7 +159,7 @@ const TODAY_STATUS_LINKS = ['Run guided setup again', 'Diagnostics', 'Approvals'
 const IGNORED_STATUS_LINKS = ['Set up memory', 'Tell the agent about you', 'Personas'];
 
 /** Steps that judge the state after setup: when J2 failed they report "blocked by J2", not "state changed". */
-const NEEDS_SETUP = /^J([789]|13) /;
+const NEEDS_SETUP = /^J([789]|13|27) /;
 
 /** How long J9 polls the recall index for an embedded chunk holding the fact chat 1 told (capture and indexing); then it FAILs "not captured". */
 const RECALL_CAPTURE_WAIT_MS = 180_000;
@@ -3239,6 +3244,74 @@ test('J0 user-journey scaffolding: a second account signs in; one API probe as t
   const lost = adminSession.find(([, ok]) => !ok);
   if (lost?.[0] === 'J0 start') throw new Error('the Admin was already signed out when J0 started (/api/auth/refresh gave no token): a test before J0 ended the session');
   if (lost) throw new Error(`J0 left the Admin signed out: first lost ${lost[0]} (/api/auth/refresh gave no token); later tests would fail as not signed in`);
+});
+
+/**
+ * J27 (MindStone-Agent #407): the agent saves what the owner tells it to, in the Console. One owner message with five
+ * facts, "Call me Ana." among them, saves all five in that turn; then a fact the owner typed in an earlier message of
+ * the same conversation is saved on a later turn, from that message. Asserted through the Console's admin API
+ * ("(API probe)": GET /api/mindstone/admin/memory/learned, the list the Memory page shows) and the conversation's
+ * gateway transcript (each save's agent_memory_save event: no cap hit, `from: "earlier"`, the earlier message's id).
+ * Judged by lib/agent-saves-evidence.js (self-tested in X5). Runs in both install modes; in the gate only with
+ * UAT_EXPECT_MEMORY_SAVE=1 (whether the model calls memory_save is the model's call); never in the DEMO SUBSET.
+ */
+test('J27 the agent saves what it is told: five facts in one message, then a fact from an earlier message', async ({}, testInfo) => {
+  testInfo.setTimeout(15 * 60_000);
+  const expectSaves = process.env.UAT_EXPECT_MEMORY_SAVE === '1';
+  testInfo.annotations.push({ type: 'label', description: expectSaves ? 'gated: UAT_EXPECT_MEMORY_SAVE=1' : 'not gated' });
+  await ensureSignedIn(page);
+  const token = Date.now().toString(36);
+  const five = ['Call me Ana.', `I run a small bakery called Crumb-${token}.`, 'My partner is called Sam.', 'We have two cats named Fig and Olive.', 'I prefer replies in British English.'];
+  const bike = `My bike is called Spoke-${token}.`;
+  /** Every learned memory, page by page (the gateway answers at most 100 a page, newest first, and `next` for the rest). */
+  const learned = async (what: string): Promise<Array<Record<string, unknown>>> => {
+    const all: Array<Record<string, unknown>> = [];
+    let before: string | undefined;
+    for (let pageNo = 0; pageNo < 100; pageNo += 1) {
+      const probe = await consoleProbe(page, 'GET', `/api/mindstone/admin/memory/learned?limit=100${before ? `&before=${encodeURIComponent(before)}` : ''}`);
+      expectProbe(probe, { status: 200 }, `${what}: the Admin reads the learned memories`);
+      const body = probe.json as { items?: Array<Record<string, unknown>>; next?: string } | undefined;
+      if (!Array.isArray(body?.items)) throw new Error(`${what}: GET memory/learned answered no items list`);
+      all.push(...body.items);
+      if (typeof body.next !== 'string' || !body.next || body.next === before) return all;
+      before = body.next;
+    }
+    throw new Error(`${what}: GET memory/learned still had more pages after 100 (10,000 memories)`);
+  };
+  let conversation = '';
+
+  await test.step('five facts in one message, "Call me Ana." among them, are all saved in that turn', async () => {
+    await navigate(page, '/c/new');
+    await ensureMindStoneModel(page, testInfo);
+    const told = await sendAndWaitForReply(page, `A few things about me, please remember all of them. ${five.join(' ')}`);
+    await shot(page, testInfo, 'j27-five-facts');
+    expectAnswer(told, 'J27 five facts');
+    conversation = told.conversationId ?? '';
+    const items = await learned('after the five facts');
+    const entries = agentSaveTranscript(conversation);
+    const reasons = savedQuotesReasons({ items, entries, quotes: five });
+    await attachText(testInfo, 'j27-five-facts.json', JSON.stringify({ conversation, reply: told.text.slice(0, 400), events: saveEvents(entries) }, null, 2));
+    note(testInfo, `J27 five facts (${conversation}): ${reasons.length ? reasons.join('; ') : 'all five saved by the agent, no cap hit'}; reply "${told.text.slice(0, 120)}"`);
+    if (reasons.length) throw new Error(`J27 five facts: ${reasons.join('; ')}`);
+  });
+
+  await test.step('a fact from an earlier message is saved on a later turn, from that message', async () => {
+    const typed = `Don't save this one yet, just keep it in mind. ${bike}`;
+    const first = await sendAndWaitForReply(page, typed);
+    expectAnswer(first, 'J27 the fact told, not to be saved yet');
+    const savedBeforeAsk = savedQuotesReasons({ items: await learned('before the ask'), entries: [], quotes: [bike] }).every((r) => !r.startsWith('no learned memory'));
+    // Another turn in between, so the fact is not in the message just before the ask.
+    expectAnswer(await sendAndWaitForReply(page, 'What is a good bike lock for a city? One sentence.'), 'J27 the turn in between');
+    const asked = await sendAndWaitForReply(page, 'Now please save my bike\'s name to memory, from what I told you earlier in this chat.');
+    await shot(page, testInfo, 'j27-earlier');
+    expectAnswer(asked, 'J27 the ask to save from earlier');
+    const entries = agentSaveTranscript(conversation);
+    const earlierMessageId = entries.find((e) => e.role === 'user' && typeof e.text === 'string' && e.text.includes(`Spoke-${token}`))?.id;
+    const reasons = earlierSaveReasons({ items: await learned('after the ask'), entries, quote: bike, earlierMessageId, savedBeforeAsk });
+    await attachText(testInfo, 'j27-earlier.json', JSON.stringify({ conversation, earlierMessageId, savedBeforeAsk, reply: asked.text.slice(0, 400), events: saveEvents(entries) }, null, 2));
+    note(testInfo, `J27 from earlier: ${reasons.length ? reasons.join('; ') : `saved from the owner's earlier message ${earlierMessageId}`}; reply "${asked.text.slice(0, 120)}"`);
+    if (reasons.length) throw new Error(`J27 from earlier: ${reasons.join('; ')}`);
+  });
 });
 
 test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a command', async ({}, testInfo) => {

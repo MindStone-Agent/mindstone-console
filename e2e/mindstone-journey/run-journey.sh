@@ -74,6 +74,8 @@ EXPECT_PERSONA_BUILDER="${UAT_EXPECT_PERSONA_BUILDER:-0}"
 EXPECT_SETTINGS_PARITY="${UAT_EXPECT_SETTINGS_PARITY:-0}"
 # J14 (the usage and cost report, MindStone-Agent #323) is in the gate only with UAT_EXPECT_USAGE=1.
 EXPECT_USAGE="${UAT_EXPECT_USAGE:-0}"
+# J27 (the agent's own saves, MindStone-Agent #407) is in the gate only with UAT_EXPECT_MEMORY_SAVE=1.
+EXPECT_MEMORY_SAVE="${UAT_EXPECT_MEMORY_SAVE:-0}"
 # J15 (shell tools: the Admin turns them on in Settings and the agent runs a command) is in the gate only with
 # UAT_EXPECT_SHELL_TOOLS=1.
 EXPECT_SHELL_TOOLS="${UAT_EXPECT_SHELL_TOOLS:-0}"
@@ -86,13 +88,13 @@ USER_JOURNEY_VALUES=()
 for f in ${USER_JOURNEY_FLAGS}; do USER_JOURNEY_VALUES+=("${!f:-0}"); done
 EXPECT_USERS="${UAT_EXPECT_USERS:-0}"
 # Every row the gate needs, each exactly once and each PASS.
-REQUIRED_STEPS="$(gate_required_steps "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_required "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_required "${INSTALL_MODE}" "${EXPECT_USERS}")"
+REQUIRED_STEPS="$(gate_required_steps "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_required "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_required "${INSTALL_MODE}" "${EXPECT_USERS}")$(gate_memory_save_required "${EXPECT_MEMORY_SAVE}")"
 # The demo subset: everything but the features still being built (J7 Skill Builder, J8 persona drafting).
 # J9 (memory recall across chats) is on the demo path, so it stays in: while it is PENDING, the subset is NOT PASSED.
 DEMO_STEPS="$(gate_demo_steps)"
 OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS}"
 # The steps each verdict leaves out, Playwright's exit and stalls included.
-GATE_UNCOUNTED="$(gate_uncounted "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_uncounted "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_uncounted "${INSTALL_MODE}" "${EXPECT_USERS}")"
+GATE_UNCOUNTED="$(gate_uncounted "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_uncounted "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_uncounted "${INSTALL_MODE}" "${EXPECT_USERS}")$(gate_memory_save_uncounted "${EXPECT_MEMORY_SAVE}")"
 DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED}"
 T0=$(date +%s)
 GW_PORT=""
@@ -168,6 +170,7 @@ esac
 [[ "${EXPECT_PERSONA_BUILDER}" == 0 || "${EXPECT_PERSONA_BUILDER}" == 1 ]] || die "UAT_EXPECT_PERSONA_BUILDER must be 0 or 1, not ${EXPECT_PERSONA_BUILDER}"
 [[ "${EXPECT_SETTINGS_PARITY}" == 0 || "${EXPECT_SETTINGS_PARITY}" == 1 ]] || die "UAT_EXPECT_SETTINGS_PARITY must be 0 or 1, not ${EXPECT_SETTINGS_PARITY}"
 [[ "${EXPECT_USAGE}" == 0 || "${EXPECT_USAGE}" == 1 ]] || die "UAT_EXPECT_USAGE must be 0 or 1, not ${EXPECT_USAGE}"
+[[ "${EXPECT_MEMORY_SAVE}" == 0 || "${EXPECT_MEMORY_SAVE}" == 1 ]] || die "UAT_EXPECT_MEMORY_SAVE must be 0 or 1, not ${EXPECT_MEMORY_SAVE}"
 [[ "${EXPECT_SHELL_TOOLS}" == 0 || "${EXPECT_SHELL_TOOLS}" == 1 ]] || die "UAT_EXPECT_SHELL_TOOLS must be 0 or 1, not ${EXPECT_SHELL_TOOLS}"
 for f in ${USER_JOURNEY_FLAGS}; do
   [[ "${!f:-0}" == 0 || "${!f:-0}" == 1 ]] || die "${f} must be 0 or 1, not ${!f}"
@@ -568,6 +571,9 @@ summary() {
   local j16_status j16_line
   j16_status=$(awk -F'\t' '$1=="J16"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
   j16_line="J16 Users (no sign-up; the Admin's account changes; disable stops work): ${j16_status:-MISSING}; $([[ "${INSTALL_MODE}" == stack ]] && echo "in the gate (stack install)" || { [[ "${EXPECT_USERS}" == 1 ]] && echo "in the gate (UAT_EXPECT_USERS=1)" || echo "not in the gate (it is on the stack install, or set UAT_EXPECT_USERS=1)"; }); never in the DEMO SUBSET"
+  local j27_status j27_line
+  j27_status=$(awk -F'\t' '$1=="J27"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
+  j27_line="J27 the agent saves what it is told (five facts, then from an earlier message): ${j27_status:-MISSING}; $([[ "${EXPECT_MEMORY_SAVE}" == 1 ]] && echo "in the gate (UAT_EXPECT_MEMORY_SAVE=1)" || echo "not in the gate (set UAT_EXPECT_MEMORY_SAVE=1 to require it)"); never in the DEMO SUBSET"
   local j14_status j14_line
   j14_status=$(awk -F'\t' '$1=="J14"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
   j14_line="J14 usage and cost report (My usage, Usage): ${j14_status:-MISSING}; $([[ "${EXPECT_USAGE}" == 1 ]] && echo "in the gate (UAT_EXPECT_USAGE=1)" || echo "not in the gate (set UAT_EXPECT_USAGE=1 to require it)"); never in the DEMO SUBSET"
@@ -613,6 +619,7 @@ summary() {
   log "$(colour_for "${j11_status:-MISSING}")${j11_line}${c_reset}"
   log "$(colour_for "${j12_status:-MISSING}")${j12_line}${c_reset}"
   log "$(colour_for "${j14_status:-MISSING}")${j14_line}${c_reset}"
+  log "$(colour_for "${j27_status:-MISSING}")${j27_line}${c_reset}"
   log "$(colour_for "${j15_status:-MISSING}")${j15_line}${c_reset}"
   log "$(colour_for "${j0_status:-MISSING}")${j0_line}${c_reset}"
   log "$(colour_for "${j16_status:-MISSING}")${j16_line}${c_reset}"
@@ -641,6 +648,8 @@ summary() {
     echo "**${j12_line}.**"
     echo
     echo "**${j14_line}.**"
+    echo
+    echo "**${j27_line}.**"
     echo
     echo "**${j15_line}.**"
     echo "**${j0_line}.**"
@@ -753,6 +762,7 @@ CONSOLE_URL="http://localhost:${CONSOLE_PORT}"
   echo "expect_persona_builder=${EXPECT_PERSONA_BUILDER}"
   echo "expect_settings_parity=${EXPECT_SETTINGS_PARITY}"
   echo "expect_usage=${EXPECT_USAGE}"
+  echo "expect_memory_save=${EXPECT_MEMORY_SAVE}"
   echo "expect_shell_tools=${EXPECT_SHELL_TOOLS}"
   for f in ${USER_JOURNEY_FLAGS}; do printf '%s=%s\n' "$(printf '%s' "${f#UAT_}" | tr 'A-Z' 'a-z')" "${!f:-0}"; done
   echo "selftest_break_scaffold=${UAT_SELFTEST_BREAK_SCAFFOLD:-0}"
@@ -1269,10 +1279,12 @@ node "${HERE}/lib/persona-builder.selftest.mjs" >"${LOG_DIR}/persona-builder-sel
 node "${HERE}/lib/settings-parity.selftest.mjs" >"${LOG_DIR}/settings-parity-selftest.log" 2>&1 || x5_sp=$?
 env -u UAT_SELFTEST_BREAK_SCAFFOLD node "${HERE}/lib/user-journey.selftest.mjs" >"${LOG_DIR}/user-journey-selftest.log" 2>&1 || x5_uj=$?
 node "${HERE}/lib/shell-evidence.selftest.mjs" >"${LOG_DIR}/shell-evidence-selftest.log" 2>&1 || x5_sh=$?
-x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-evidence-selftest.log")"
-x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/shell-evidence-selftest.log")"
-if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_sh}" == 0 ]]; then
-  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate; J16 FAIL or MISSING fails the stack gate) and J15's (a miss is classified as no bash call, output differs, or refused)" \
+x5_as=0
+node "${HERE}/lib/agent-saves.selftest.mjs" >"${LOG_DIR}/agent-saves-selftest.log" 2>&1 || x5_as=$?
+x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-evidence-selftest.log"); $(tail -n 1 "${LOG_DIR}/agent-saves-selftest.log")"
+x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/shell-evidence-selftest.log"), $(rel "${LOG_DIR}/agent-saves-selftest.log")"
+if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_sh}" == 0 && "${x5_as}" == 0 ]]; then
+  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate; J16 FAIL or MISSING fails the stack gate), J15's (a miss is classified as no bash call, output differs, or refused) and J27's (a capped, misattributed or unsaved save fails)" \
     "${x5_evidence}" "${x5_notes}"
 else
   x5_failed=()
@@ -1283,6 +1295,7 @@ else
   [[ "${x5_sp}" == 0 ]] || x5_failed+=("J12's pieces failed their self-test")
   [[ "${x5_uj}" == 0 ]] || x5_failed+=("the user journeys' scaffolding failed its self-test")
   [[ "${x5_sh}" == 0 ]] || x5_failed+=("J15's turn classification failed its self-test")
+  [[ "${x5_as}" == 0 ]] || x5_failed+=("J27's judging failed its self-test")
   record X5 FAIL "$(IFS=';'; echo "${x5_failed[*]}" | sed 's/;/; /g')" "${x5_evidence}" "${x5_notes}"
 fi
 CURRENT_STEP=J
@@ -1373,6 +1386,7 @@ set +e
   UAT_EXPECT_PERSONA_BUILDER="${EXPECT_PERSONA_BUILDER}" \
   UAT_EXPECT_SETTINGS_PARITY="${EXPECT_SETTINGS_PARITY}" \
   UAT_EXPECT_USAGE="${EXPECT_USAGE}" \
+  UAT_EXPECT_MEMORY_SAVE="${EXPECT_MEMORY_SAVE}" \
   UAT_EXPECT_SHELL_TOOLS="${EXPECT_SHELL_TOOLS}" \
   UAT_EXPECT_USERS="${EXPECT_USERS}" \
   UAT_EXPECT_WEB_ACCESS="${UAT_EXPECT_WEB_ACCESS:-0}" \

@@ -855,6 +855,14 @@ const { sessionLines, recallEvidence, controlEvidence, isInvariantMarkdown } = r
   isInvariantMarkdown: (text: string) => boolean;
 };
 
+/**
+ * J27 (MindStone-Agent #407): a Console conversation's gateway transcript entries, whole (ids and metadata), for
+ * lib/agent-saves-evidence.js to judge the agent_memory_save events and find the owner's messages.
+ */
+export function agentSaveTranscript(conversationId: string): Array<Record<string, unknown> & { id?: string; role?: string; text?: string; metadata?: Record<string, unknown> }> {
+  return conversationEntries(conversationId) as Array<Record<string, unknown> & { id?: string; role?: string; text?: string; metadata?: Record<string, unknown> }>;
+}
+
 /** A Console conversation's gateway transcript entries (session key ending in its id), in order. */
 function conversationEntries(conversationId: string): SessionEntry[] {
   stackFiles.refresh('data');
@@ -1649,6 +1657,15 @@ export function stoppedReplyEvidence(
     ),
   };
 }
+
+// J27's judging (MindStone-Agent #407), shared with lib/agent-saves.selftest.mjs.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const agentSaves = require('./agent-saves-evidence.js') as {
+  saveEvents: (entries: unknown[]) => Array<Record<string, unknown>>;
+  savedQuotesReasons: (arg: { items: unknown[] | undefined; entries: unknown[]; quotes: string[] }) => string[];
+  earlierSaveReasons: (arg: { items: unknown[] | undefined; entries: unknown[]; quote: string; earlierMessageId?: string; savedBeforeAsk: boolean }) => string[];
+};
+export const { saveEvents, savedQuotesReasons, earlierSaveReasons } = agentSaves;
 
 /**
  * What a probe expects: a status (or one of several), or a refusal (401 or 403; 404 too only with notFoundOk, for an
