@@ -1835,6 +1835,17 @@ describe('MindStone file downloads (MindStone-Agent #219)', () => {
     return caller === 'none' ? req : req.set('x-test-caller', caller);
   };
 
+  it.each(['user', 'userWithAdminCaps', 'customRoleWithAdminCaps'])(
+    '%s (not the Admin role) gets 403 on a file download, and the gateway is never asked (#391)',
+    async (caller) => {
+      // The download tells the gateway role "admin" with the admin token, so the role check must cover it too.
+      const res = await request(app)
+        .get(`/api/mindstone/files/${ID}/deck.pptx`)
+        .set('x-test-caller', caller);
+      expect(res.status).toBe(403);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
   it('is for signed-in admins who may read the config, and nobody else', async () => {
     expect((await download('none')).status).toBe(401);
     expect((await download('noAdminAccess')).status).toBe(403);
