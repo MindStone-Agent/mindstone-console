@@ -88,6 +88,11 @@ function mapColors(colors: IThemeRGB, base?: IThemeRGB): Array<[string, string]>
     variables.push(['--status-verified', inheritedSuccess]);
   }
 
+  /** Same rule as `resolveTheme`: a theme that paints its own series 4 keeps it as the favorite star (#159). */
+  if (colors['rgb-favorite'] === undefined && colors['rgb-series-4'] !== undefined) {
+    variables.push(['--favorite', colors['rgb-series-4']]);
+  }
+
   return variables;
 }
 

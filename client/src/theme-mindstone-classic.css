@@ -94,6 +94,8 @@ html[data-ms-theme='classic'] {
      every surface and on its own 10-25% tint. LibreChat's other series colors (2, 3, 5-8) are not redefined. */
   --series-1: 108 64 14; /* #6C400E */
   --series-4: 70 70 70; /* #464646 */
+  /* The favorite star on a tool card took series 4 until #159 gave it its own token; Classic keeps its gray. */
+  --favorite: var(--series-4);
   --chart-widget-surface: 255 253 248;
   --chart-widget-stroke: 236 229 216;
 }
@@ -155,6 +157,7 @@ html.dark[data-ms-theme='classic'] {
   --status-error-strong: 130 44 36; /* #822C24 */
   --series-1: 250 222 150; /* #FADE96 */
   --series-4: 225 225 225; /* #E1E1E1 */
+  --favorite: var(--series-4);
   --chart-widget-surface: var(--palette-ink-800);
   --chart-widget-stroke: 42 42 42;
 }

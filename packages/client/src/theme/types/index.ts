@@ -135,6 +135,8 @@ export interface IThemeRGB {
   'rgb-series-6'?: string;
   'rgb-series-7'?: string;
   'rgb-series-8'?: string;
+  /** The favorite star's gold: a meaning, not a chart slot, so it doesn't follow series 4 (#159). */
+  'rgb-favorite'?: string;
 
   /**
    * Unchecked track of the shared `Switch`. A control state rather than a
@@ -248,6 +250,7 @@ export interface IThemeVariables {
   '--series-6': string;
   '--series-7': string;
   '--series-8': string;
+  '--favorite': string;
 
   '--switch-unchecked': string;
 
@@ -340,6 +343,7 @@ export interface IThemeColors {
   'series-7'?: string;
   'switch-unchecked'?: string;
   'series-8'?: string;
+  favorite?: string;
   presentation?: string;
 
   // Retained for excluded SidePanel/Agents + SidePanel/Builder (pending migration)
