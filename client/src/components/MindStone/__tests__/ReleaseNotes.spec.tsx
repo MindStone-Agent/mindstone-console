@@ -1,5 +1,9 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import english from '~/locales/en/translation.json';
 import ReleaseNotes from '../ReleaseNotes';
+
+const mockLocalize = (key: string) => (english as Record<string, string>)[key] ?? key;
+jest.mock('~/hooks', () => ({ useLocalize: () => mockLocalize }));
 
 const notes = [
   '### Changed',
@@ -188,5 +192,42 @@ describe('ReleaseNotes scroll cue (#178)', () => {
     render(<ReleaseNotes notes={notes} />);
     sized(screen.getByTestId('ms-release-notes'), 200, 200);
     expect(screen.queryByTestId('ms-release-notes-cue')).toBeNull();
+  });
+});
+
+describe('ReleaseNotes Show all (#178)', () => {
+  /** Gives the box the sizes jsdom doesn't compute, then has the component measure again. */
+  const sized = (scrollHeight: number, clientHeight: number) => {
+    const box = screen.getByTestId('ms-release-notes');
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, value: scrollHeight });
+    Object.defineProperty(box, 'clientHeight', { configurable: true, value: clientHeight });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+  };
+
+  it('offers Show all when the notes are taller than the box, and it lifts the cap', () => {
+    render(<ReleaseNotes notes={notes} />);
+    sized(900, 320);
+    const toggle = screen.getByRole('button', { name: 'Show all' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('aria-controls', screen.getByTestId('ms-release-notes').id);
+    // A finger's target at phone width.
+    expect(toggle).toHaveClass('min-h-11', 'sm:min-h-0');
+    fireEvent.click(toggle);
+    const box = screen.getByTestId('ms-release-notes');
+    expect(box).not.toHaveClass('max-h-80');
+    expect(screen.getByRole('button', { name: 'Show less' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Show less' }));
+    expect(screen.getByTestId('ms-release-notes')).toHaveClass('max-h-80', 'overflow-auto');
+  });
+
+  it('offers no toggle when the notes fit', () => {
+    render(<ReleaseNotes notes={notes} />);
+    sized(200, 200);
+    expect(screen.queryByTestId('ms-release-notes-toggle')).toBeNull();
   });
 });

@@ -581,7 +581,7 @@ export default function UpdatesCard({ className }: { className: string }) {
                   href={latest.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-2 inline-block text-link underline hover:text-link-hover"
+                  className="mt-2 inline-flex min-h-11 items-center text-link underline hover:text-link-hover sm:min-h-0"
                 >
                   {localize('com_mindstone_updates_release_link')}
                 </a>
@@ -591,7 +591,7 @@ export default function UpdatesCard({ className }: { className: string }) {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              className="rounded border border-accent-primary px-3 py-1 text-accent-primary hover:bg-surface-hover disabled:opacity-50"
+              className="min-h-11 rounded border border-accent-primary px-3 py-1 text-accent-primary hover:bg-surface-hover disabled:opacity-50 sm:min-h-0"
               disabled={busy || checksOff}
               onClick={() => void checkNow()}
             >

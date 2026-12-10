@@ -16,6 +16,7 @@ import AdvancedRetry, { refusalReason, unlocksWithAdvanced } from './AdvancedRet
 import { CONFIRMATION } from './confirmation';
 import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
+import { radio } from './radio';
 
 const BASE = '/api/mindstone/admin';
 const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
@@ -294,8 +295,8 @@ export default function ShellTools({
           /** Locked, the saved mode (what the gateway has), never a choice in flight. */
           const isCurrent = current === mode;
           return (
-            // Locked, the radios of the modes that aren't set are dimmed and their names are secondary text;
-            // the explanations stay at full contrast (AA), since they say what each mode does.
+            // Locked, every mode's name is secondary text (still AA), so none reads as clickable; the chosen
+            // radio keeps its ring and dot (themed, 3:1 or more), and the explanations stay as they are.
             <label
               key={mode}
               className="flex items-start gap-2 text-sm"
@@ -303,14 +304,12 @@ export default function ShellTools({
             >
               {/* As tall as the label's first line, so the radio sits on its centre (#178). */}
               <span
-                className={classes(
-                  'flex h-5 shrink-0 items-center',
-                  locked && !isCurrent && 'opacity-60',
-                )}
+                className="flex h-5 shrink-0 items-center"
                 data-testid={`ms-shell-radio-${mode}`}
               >
                 <input
                   type="radio"
+                  className={radio}
                   name="ms-shell-mode"
                   value={mode}
                   checked={checked}
@@ -321,15 +320,10 @@ export default function ShellTools({
                 />
               </span>
               <span>
-                {/* A disabled radio barely shows its dot in dark mode: while locked, the chosen one says so.
-                    The marker moves to its own line whole when the label leaves no room, aligned with it. */}
+                {/* While locked, the chosen mode also says so in words. The marker moves to its own line whole
+                    when the label leaves no room, aligned with it. */}
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <span
-                    className={classes(
-                      'font-medium',
-                      locked && !isCurrent && 'text-text-secondary',
-                    )}
-                  >
+                  <span className={classes('font-medium', locked && 'text-text-secondary')}>
                     {localize(LABEL[mode])}
                   </span>
                   {locked && isCurrent && (

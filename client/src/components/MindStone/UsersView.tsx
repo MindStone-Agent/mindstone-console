@@ -11,6 +11,7 @@ import { CircleAlert, CircleCheck, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { TranslationKeys } from '~/hooks';
 import { useAuthContext, useLocalize } from '~/hooks';
+import { radio } from './radio';
 
 const BASE = '/api/mindstone-users';
 const PAGE = 50;
@@ -135,7 +136,7 @@ export function breakEmailsIn(text: string): ReactNode[] {
 const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
 /** Inputs are at least 44 px tall at phone width too, like the buttons (#178). */
 const input =
-  'min-h-11 w-full rounded border border-border-medium bg-surface-primary px-2 py-1 text-sm text-text-primary sm:min-h-0';
+  'min-h-11 w-full rounded border border-border-heavy bg-surface-primary px-2 py-1 text-sm text-text-primary sm:min-h-0';
 /** Every button is at least 44 px tall at phone width, a finger's target, and its usual size above it (#178). */
 const touch = 'min-h-11 sm:min-h-0';
 const primary = `${touch} rounded border border-transparent bg-surface-submit px-3 py-1 text-sm text-white hover:bg-surface-submit-hover disabled:opacity-50`;
@@ -527,6 +528,7 @@ export default function MindStoneUsersView() {
                 <span className="flex h-5 shrink-0 items-center">
                   <input
                     type="radio"
+                    className={radio}
                     name="ms-users-password"
                     checked={!typedPassword}
                     onChange={() => setTypedPassword(false)}
@@ -538,6 +540,7 @@ export default function MindStoneUsersView() {
                 <span className="flex h-5 shrink-0 items-center">
                   <input
                     type="radio"
+                    className={radio}
                     name="ms-users-password"
                     checked={typedPassword}
                     onChange={() => setTypedPassword(true)}
@@ -594,10 +597,25 @@ export default function MindStoneUsersView() {
           {items && items.length === 0 && (
             <p className="text-sm text-text-secondary">{localize('com_mindstone_users_none')}</p>
           )}
-          <ul className="flex flex-col divide-y divide-border-light" data-testid="ms-users-list">
+          {/* An inline-size container: a row puts its details beside its actions only when the list itself is
+              wide enough (50rem), whatever the window and the sidebar leave it (#178). */}
+          <ul
+            className="flex flex-col divide-y divide-border-light [container-type:inline-size]"
+            data-testid="ms-users-list"
+          >
             {items?.map((u) => {
               const self = u.id === myId;
               const active = mode.kind !== 'none' && 'id' in mode && mode.id === u.id;
+              /** The actions before Delete. With an odd number past Edit and its partner, the last one would sit
+               *  alone in half a row at phone width, so it spans the row; Edit itself never spans (#178). */
+              const after = (() => {
+                if (self) return 0;
+                if (u.status === 'disabled') return 2;
+                return isOnlyAdmin(u) ? 0 : 1;
+              })();
+              const actionCount = 1 + (isSso(u) ? 0 : 1) + after;
+              const lone =
+                actionCount >= 3 && actionCount % 2 === 1 ? ' col-span-2 sm:col-span-1' : '';
               return (
                 <li
                   key={u.id}
@@ -606,8 +624,11 @@ export default function MindStoneUsersView() {
                 >
                   {/* Above phone width the details and the actions share the row: the details shrink and wrap,
                       and keep at least 24 px from the actions (#178). */}
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-6">
-                    <div className="min-w-0 sm:flex-1" data-testid="ms-user-details">
+                  <div className="flex flex-col gap-3 [@container(min-width:50rem)]:flex-row [@container(min-width:50rem)]:items-start [@container(min-width:50rem)]:gap-6">
+                    <div
+                      className="min-w-0 [@container(min-width:50rem)]:flex-1"
+                      data-testid="ms-user-details"
+                    >
                       <p className="break-words font-medium">
                         {u.name}{' '}
                         {self && (
@@ -674,12 +695,12 @@ export default function MindStoneUsersView() {
                       </p>
                     </div>
                     {!active && (
-                      // At phone width the actions are a two-column grid, every one a cell, so Edit is the same
-                      // width in every row; Delete has its own row, set apart. Above it they share the row with the
-                      // details in a column of the same width in every row, starting at its left edge, so Edit lines
-                      // up from row to row; Delete is pushed to the column's far end (#178).
+                      // At phone width the actions are a two-column grid, every one a cell (a lone last one spans
+                      // the row), so Edit is the same width in every row; Delete has its own row, set apart. Wider,
+                      // they are one wrapping row under the details, Delete at its end; once the list is 50rem wide
+                      // they move beside the details in a column of one width, so Edit lines up row to row (#178).
                       <div
-                        className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-[60%] sm:shrink-0 sm:flex-wrap sm:justify-start"
+                        className="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-start [@container(min-width:50rem)]:w-[60%] [@container(min-width:50rem)]:shrink-0"
                         data-testid="ms-user-actions"
                       >
                         <button
@@ -714,7 +735,7 @@ export default function MindStoneUsersView() {
                               </button>
                               <button
                                 type="button"
-                                className={secondary}
+                                className={`${secondary}${lone}`}
                                 disabled={busy}
                                 onClick={() => void stopWork(u)}
                               >
@@ -725,7 +746,7 @@ export default function MindStoneUsersView() {
                             !isOnlyAdmin(u) && (
                               <button
                                 type="button"
-                                className={secondary}
+                                className={`${secondary}${lone}`}
                                 disabled={busy}
                                 onClick={() => setMode({ kind: 'disable', id: u.id })}
                               >

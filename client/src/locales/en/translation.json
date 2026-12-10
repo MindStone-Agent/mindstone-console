@@ -3269,6 +3269,8 @@
   "com_mindstone_updates_run_other": "The last update request ({{0}}) didn't run: {{1}}",
   "com_mindstone_updates_up_to_date": "Up to date. The newest release is {{0}}.",
   "com_mindstone_updates_notes": "What's new in {{0}}",
+  "com_mindstone_updates_notes_show_all": "Show all",
+  "com_mindstone_updates_notes_show_less": "Show less",
   "com_mindstone_updates_release_link": "Release on GitHub",
   "com_mindstone_updates_check_now": "Check now",
   "com_mindstone_updates_checking": "Checking…",

@@ -678,8 +678,13 @@ describe('MindStone > Users first-run polish (#178)', () => {
     await screen.findByTestId('ms-user-off@example.com');
     for (const email of ['me@example.com', 'pat@example.com', 'off@example.com']) {
       const actions = within(row(email)).getByTestId('ms-user-actions');
-      expect(actions).toHaveClass('sm:w-[60%]', 'sm:shrink-0', 'sm:justify-start');
-      expect(actions.className).not.toMatch(/justify-end|max-w-/);
+      // Beside the details only once the list (an inline-size container) is 50rem wide; stacked below that.
+      expect(actions).toHaveClass(
+        '[@container(min-width:50rem)]:w-[60%]',
+        '[@container(min-width:50rem)]:shrink-0',
+        'sm:justify-start',
+      );
+      expect(actions.className).not.toMatch(/justify-end|max-w-|sm:w-/);
       expect(within(actions).getAllByRole('button')[0]).toHaveTextContent('Edit');
     }
   });
@@ -689,6 +694,29 @@ describe('MindStone > Users first-run polish (#178)', () => {
     await screen.findByTestId('ms-user-pat@example.com');
     const line = within(row('pat@example.com')).getByText(/Changes password at next sign-in/);
     expect(line).toHaveClass('text-balance');
+  });
+
+  it('a lone last action fills its row at phone width; Edit never spans', async () => {
+    serve([ME, PAT, OFF]);
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-off@example.com');
+    // Edit, Reset password, Disable: three before Delete, so Disable spans the row.
+    expect(button('pat@example.com', 'Disable')).toHaveClass('col-span-2', 'sm:col-span-1');
+    expect(button('pat@example.com', 'Edit')!.className).not.toMatch(/col-span/);
+    // Edit, Reset password, Enable, Stop running work: an even four, nothing spans.
+    expect(button('off@example.com', 'Stop running work')!.className).not.toMatch(/col-span/);
+  });
+
+  it('inputs have a 3:1 border and the radios are the themed ones', async () => {
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    expect(screen.getByRole('searchbox')).toHaveClass('border-border-heavy');
+    expect(screen.getByRole('searchbox')).not.toHaveClass('border-border-medium');
+    fireEvent.click(screen.getByRole('button', { name: 'Add a user' }));
+    for (const label of ['Name', 'Email', 'Username', 'Role'])
+      expect(screen.getByLabelText(label, { exact: true })).toHaveClass('border-border-heavy');
+    for (const r of screen.getAllByRole('radio'))
+      expect(r).toHaveClass('appearance-none', 'checked:bg-text-primary', 'border-border-heavy');
   });
 
   it('every button is at least 44 px tall at phone width', async () => {
@@ -737,8 +765,14 @@ describe('MindStone > Users first-run polish (#178)', () => {
     render(<MindStoneUsersView />);
     await screen.findByTestId('ms-user-pat@example.com');
     const details = within(row('pat@example.com')).getByTestId('ms-user-details');
-    expect(details).toHaveClass('min-w-0', 'sm:flex-1');
-    expect(details.parentElement).toHaveClass('sm:flex-row', 'sm:gap-6');
+    expect(details).toHaveClass('min-w-0', '[@container(min-width:50rem)]:flex-1');
+    expect(details.parentElement).toHaveClass(
+      '[@container(min-width:50rem)]:flex-row',
+      '[@container(min-width:50rem)]:gap-6',
+    );
+    expect(details.parentElement?.className).not.toMatch(/sm:flex-row/);
+    // The list is the container the rows measure.
+    expect(screen.getByTestId('ms-users-list')).toHaveClass('[container-type:inline-size]');
     expect(details.parentElement?.className).not.toMatch(/flex-wrap/);
   });
 

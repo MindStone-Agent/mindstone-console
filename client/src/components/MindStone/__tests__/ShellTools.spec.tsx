@@ -235,12 +235,19 @@ describe('locked while advanced settings are off (#178)', () => {
     expect(screen.getByTestId('ms-shell-current')).toHaveClass('inline-block', 'whitespace-nowrap');
     // The unlock button is a finger's target at phone width.
     expect(screen.getByTestId('ms-shell-tools-unlock')).toHaveClass('min-h-11', 'sm:min-h-0');
-    // Only the other modes' radios are dimmed; every explanation stays at full contrast (AA).
-    expect(screen.getByTestId('ms-shell-radio-off')).not.toHaveClass('opacity-60');
-    expect(screen.getByTestId('ms-shell-radio-sandbox')).toHaveClass('opacity-60');
-    expect(screen.getByTestId('ms-shell-radio-server')).toHaveClass('opacity-60');
-    for (const mode of ['off', 'sandbox', 'server'])
-      expect(screen.getByTestId(`ms-shell-option-${mode}`).className).not.toMatch(/opacity/);
+    // Nothing is dimmed with opacity. Every radio is the themed one, so the chosen ring and dot stay at the text
+    // colour (4.5:1 or more) while disabled, and every mode's name is secondary text (still AA).
+    for (const mode of ['off', 'sandbox', 'server']) {
+      const option = screen.getByTestId(`ms-shell-option-${mode}`);
+      expect(option.innerHTML).not.toMatch(/opacity/);
+      expect(screen.getByTestId(`ms-shell-mode-${mode}`)).toHaveClass(
+        'appearance-none',
+        'border-border-heavy',
+        'checked:border-text-primary',
+        'checked:bg-text-primary',
+      );
+      expect(option.querySelector('.font-medium')).toHaveClass('text-text-secondary');
+    }
     // The hint doesn't repeat what the locked note says.
     expect(screen.getByText('com_mindstone_shell_hint_locked')).toBeInTheDocument();
     expect(screen.queryByText('com_mindstone_shell_hint')).toBeNull();
@@ -286,6 +293,10 @@ describe('locked while advanced settings are off (#178)', () => {
   it('with advanced settings on, nothing is locked', async () => {
     render(<ShellTools advanced={true} />);
     await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+    // Unlocked, the names are primary text again.
+    expect(screen.getByTestId('ms-shell-option-off').querySelector('.font-medium')).not.toHaveClass(
+      'text-text-secondary',
+    );
     expect(screen.queryByTestId('ms-shell-tools-locked')).toBeNull();
     expect(screen.getByTestId('ms-shell-modes')).toBeEnabled();
     expect(screen.queryByTestId('ms-shell-current')).toBeNull();

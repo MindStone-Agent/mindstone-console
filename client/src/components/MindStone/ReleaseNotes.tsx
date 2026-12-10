@@ -9,10 +9,12 @@
  * Line breaks inside a paragraph are kept, as GitHub shows them, so plain-text notes read as written. In a
  * list item that isn't a paragraph (a tight list), a line break folds into a space, as Markdown does.
  */
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import remarkGfm from 'remark-gfm';
 import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import ScrollCue from '~/components/Nav/Settings/ScrollCue';
+import { useLocalize } from '~/hooks';
 
 const HTTPS = /^https:\/\//i;
 
@@ -92,29 +94,73 @@ const components: Components = {
 };
 
 export default function ReleaseNotes({ notes }: { notes: string }) {
+  const localize = useLocalize();
+  const id = useId();
+  const holder = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  /** Whether the notes are taller than the box: then the box offers Show all (#178). */
+  const [overflows, setOverflows] = useState(false);
+  const measure = useCallback(() => {
+    const box = holder.current?.firstElementChild as HTMLElement | null;
+    if (box && !expanded) setOverflows(box.scrollHeight - box.clientHeight > 1);
+  }, [expanded]);
+  useEffect(() => {
+    measure();
+    window.addEventListener('resize', measure);
+    const resize = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : undefined;
+    const box = holder.current?.firstElementChild;
+    if (box) resize?.observe(box);
+    return () => {
+      window.removeEventListener('resize', measure);
+      resize?.disconnect();
+    };
+  }, [measure, notes]);
+
   return (
-    // The box scrolls past 20rem, and fades at the bottom while there is more below, in its own colour
-    // (light and dark), so notes cut off at the edge don't read as the end (#178). The fade spans the
-    // box's padding (-mx-3, translate-y-3), so no sliced line shows below or beside it.
-    <ScrollCue
-      className="mt-2 max-h-80 overflow-auto break-words rounded bg-surface-secondary p-3 text-sm text-text-secondary"
-      fadeClassName="-mx-3 translate-y-3 from-surface-secondary"
-      cueTestId="ms-release-notes-cue"
-      data-testid="ms-release-notes"
-    >
-      {/* The box stays full width; the text is capped at about 75 characters a line (#178). A ch is the width
-          of "0", wider than Inter's average letter, so the cap is measured: on the published 0.3.5-beta and
-          0.2.4-beta notes, 56ch gives at most 74 to 76 characters a line, including spaces (60ch gave 84). */}
-      <div className="max-w-[56ch]" data-testid="ms-release-notes-text">
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          skipHtml={true}
-          disallowedElements={['img']}
-          components={components}
+    <div ref={holder}>
+      {/* The box scrolls past 20rem, and fades at the bottom while there is more below, in its own colour
+          (light and dark), so notes cut off at the edge don't read as the end (#178). The fade spans the
+          box's padding (-mx-3, translate-y-3), so no sliced line shows below or beside it. Show all lifts
+          the height cap: a scrollbar isn't shown on every phone, so the toggle is the cue that works. */}
+      <ScrollCue
+        id={id}
+        className={`mt-2 break-words rounded bg-surface-secondary p-3 text-sm text-text-secondary ${
+          expanded ? '' : 'max-h-80 overflow-auto'
+        }`}
+        fadeClassName="-mx-3 translate-y-3 from-surface-secondary"
+        cueTestId="ms-release-notes-cue"
+        data-testid="ms-release-notes"
+      >
+        {/* The box stays full width; the text is capped at about 75 characters a line (#178). A ch is the width
+            of "0", wider than Inter's average letter, so the cap is measured: on the published 0.3.5-beta and
+            0.2.4-beta notes, 56ch gives at most 74 to 76 characters a line, including spaces (60ch gave 84). */}
+        <div className="max-w-[56ch]" data-testid="ms-release-notes-text">
+          <ReactMarkdown
+            remarkPlugins={[remarkGfm]}
+            skipHtml={true}
+            disallowedElements={['img']}
+            components={components}
+          >
+            {notes}
+          </ReactMarkdown>
+        </div>
+      </ScrollCue>
+      {(overflows || expanded) && (
+        <button
+          type="button"
+          className="mt-2 min-h-11 rounded border border-accent-primary px-3 py-1 text-sm text-accent-primary hover:bg-surface-hover sm:min-h-0"
+          aria-expanded={expanded}
+          aria-controls={id}
+          onClick={() => setExpanded((open) => !open)}
+          data-testid="ms-release-notes-toggle"
         >
-          {notes}
-        </ReactMarkdown>
-      </div>
-    </ScrollCue>
+          {localize(
+            expanded
+              ? 'com_mindstone_updates_notes_show_less'
+              : 'com_mindstone_updates_notes_show_all',
+          )}
+        </button>
+      )}
+    </div>
   );
 }
