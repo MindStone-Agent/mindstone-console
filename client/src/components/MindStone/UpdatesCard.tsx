@@ -131,7 +131,7 @@ export function runText(
   const version = status.version ?? '?';
   const at = when(status.finishedAt ?? status.startedAt);
   // A run whose updater stopped checking in has stopped (MindStone-Agent #453: the updater beats once a minute
-  // while it works); the updater marks it failed when it next runs.
+  // while it works); the updater marks it failed when it next runs, as its lock names the run.
   if (stalled && (status.state === 'running' || status.state === 'rolling_back')) {
     return localize('com_mindstone_updates_run_stalled', { 0: version });
   }
@@ -157,6 +157,20 @@ export function runText(
       return localize('com_mindstone_updates_run_rollback_failed', {
         0: version,
         1: status.backup ?? '',
+      });
+    case 'failed':
+      // Only a run that started the update names a backup folder (the updater marks it failed when it was
+      // interrupted, MindStone-Agent #453): it says where its backup and log are, not that it didn't run.
+      if (status.backup) {
+        return localize('com_mindstone_updates_run_interrupted', {
+          0: version,
+          1: status.error ?? '',
+          2: status.backup,
+        });
+      }
+      return localize('com_mindstone_updates_run_other', {
+        0: version,
+        1: status.error ?? status.state ?? '',
       });
     default:
       return localize('com_mindstone_updates_run_other', {

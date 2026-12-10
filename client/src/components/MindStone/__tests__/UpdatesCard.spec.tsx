@@ -858,6 +858,81 @@ describe('UpdatesCard: the host updater on by default (MindStone-Agent #453)', (
     );
   });
 
+  it('a run rolling back when its updater stopped checking in: it says it stopped too', async () => {
+    mockGet.mockResolvedValue({
+      ...view({
+        mode: 'on',
+        status: { state: 'rolling_back', version: '0.3.0-beta', startedAt: '2026-12-06T01:00:00Z' },
+      }),
+      updateAvailable: false,
+    });
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-run')).toHaveTextContent(
+      exact('com_mindstone_updates_run_stalled:0.3.0-beta'),
+    );
+  });
+
+  it('a run with the updater turned off or unavailable is not called stalled: off says so on its own', async () => {
+    for (const mode of ['off', 'unavailable']) {
+      mockGet.mockResolvedValue({
+        ...view({
+          mode,
+          status: { state: 'running', version: '0.3.0-beta', startedAt: '2026-12-06T01:00:00Z' },
+        }),
+        updateAvailable: false,
+      });
+      const { unmount } = render(<UpdatesCard className="card" />);
+      expect(await screen.findByTestId('ms-updates-run')).toHaveTextContent(
+        exact('com_mindstone_updates_run_running:0.3.0-beta'),
+      );
+      unmount();
+    }
+  });
+
+  it('a run the updater marked failed after it was interrupted: it did not finish, and where its backup and log are', async () => {
+    mockGet.mockResolvedValue(
+      view({
+        installed: true,
+        mode: 'on',
+        status: {
+          state: 'failed',
+          version: '0.3.0-beta',
+          startedAt: '2026-12-06T01:00:00Z',
+          finishedAt: '2026-12-06T01:20:00Z',
+          backup: '/home/ms/mindstone/backups/20261206T010000Z',
+          error: 'the update was interrupted (the updater stopped before it finished)',
+        },
+      }),
+    );
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-run')).toHaveTextContent(
+      exact(
+        'com_mindstone_updates_run_interrupted:0\\.3\\.0-beta\\|the update was interrupted \\(the updater stopped before it finished\\)\\|/home/ms/mindstone/backups/20261206T010000Z',
+      ),
+    );
+  });
+
+  it('a run that failed before it changed anything (no backup folder) still says it did not run', async () => {
+    mockGet.mockResolvedValue(
+      view({
+        installed: true,
+        mode: 'on',
+        status: {
+          state: 'failed',
+          version: '0.3.0-beta',
+          finishedAt: '2026-12-06T01:00:00Z',
+          error: 'the v0.3.0-beta installer could not be downloaded',
+        },
+      }),
+    );
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-run')).toHaveTextContent(
+      exact(
+        'com_mindstone_updates_run_other:0\\.3\\.0-beta\\|the v0\\.3\\.0-beta installer could not be downloaded',
+      ),
+    );
+  });
+
   it('a waiting request while the updater checks in: it is picked up within a minute', async () => {
     mockGet.mockResolvedValue(
       view({
