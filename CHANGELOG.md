@@ -6,6 +6,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Changed
+- **Guided setup's connector step says where Gmail and Google Calendar are set up** (MindStone-Agent #489 part 1). It said both are set up in the channels section of the settings page, with advanced settings on. Since MindStone-Agent 0.3.7-beta their credential settings are set only on the gateway host, and the Console refuses them. The step now says both are set up on the gateway host for now, not in the Console, and that a Console card for them is coming, as are Microsoft 365 mail and calendar. It links MindStone-Agent's `docs/operations/EMAIL_CONNECTOR.md` and `docs/operations/CALENDAR_CONNECTOR.md` (new keys `com_mindstone_onb_email_docs` and `com_mindstone_onb_calendar_docs`). `OnboardingView.setup.spec.tsx` checks both links.
+
 ## [0.2.5-beta] - 2026-12-10
 
 Tested with **MindStone-Agent 0.3.7-beta**.

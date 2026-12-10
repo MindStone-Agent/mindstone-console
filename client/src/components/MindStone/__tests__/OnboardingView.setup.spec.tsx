@@ -616,6 +616,16 @@ describe('connectors step', () => {
     renderAt('connectors');
     await screen.findByRole('heading', { name: 'com_mindstone_onb_connectors_title' });
     expect(screen.getByText('com_mindstone_onb_email_calendar')).toBeInTheDocument();
+    const docs = 'https://github.com/MindStone-Agent/MindStone-Agent/blob/main/docs/operations';
+    for (const [name, file] of [
+      ['com_mindstone_onb_email_docs', 'EMAIL_CONNECTOR.md'],
+      ['com_mindstone_onb_calendar_docs', 'CALENDAR_CONNECTOR.md'],
+    ]) {
+      const link = screen.getByRole('link', { name });
+      expect(link).toHaveAttribute('href', `${docs}/${file}`);
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noreferrer');
+    }
     fireEvent.click(button('com_mindstone_onb_skip'));
     expect(
       await screen.findByRole('heading', { name: 'com_mindstone_onb_about_title' }),
