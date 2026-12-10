@@ -912,7 +912,7 @@ describe('UpdatesCard: the host updater on by default (MindStone-Agent #453)', (
     );
   });
 
-  it('a run that failed before it changed anything (no backup folder) still says it did not run', async () => {
+  it('a failed run the updater did not mark interrupted (no backup folder in its status) keeps the failure line', async () => {
     mockGet.mockResolvedValue(
       view({
         installed: true,
@@ -921,14 +921,14 @@ describe('UpdatesCard: the host updater on by default (MindStone-Agent #453)', (
           state: 'failed',
           version: '0.3.0-beta',
           finishedAt: '2026-12-06T01:00:00Z',
-          error: 'the v0.3.0-beta installer could not be downloaded',
+          error: 'Console v0.3.0-beta could not be resolved to a commit',
         },
       }),
     );
     render(<UpdatesCard className="card" />);
     expect(await screen.findByTestId('ms-updates-run')).toHaveTextContent(
       exact(
-        'com_mindstone_updates_run_other:0\\.3\\.0-beta\\|the v0\\.3\\.0-beta installer could not be downloaded',
+        'com_mindstone_updates_run_other:0\\.3\\.0-beta\\|Console v0\\.3\\.0-beta could not be resolved to a commit',
       ),
     );
   });
