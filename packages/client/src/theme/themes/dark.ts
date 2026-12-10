@@ -121,20 +121,30 @@ export const darkTheme: IThemeRGB = {
   'rgb-syntax-attr': '223 48 121', // #df3079
   'rgb-syntax-title': '242 44 61', // #f22c3d
 
-  /** Categorical series scale — the same eight hues stepped for the #212121
-   *  surface: worst adjacent CVD ΔE 13.0, normal-vision ΔE 19.0, all ≥ 3:1.
-   *  Slot 8 is muted rather than the light mode's saturated indigo because a
-   *  slot also fills a badge chip under `text-on-status` white: #8c98e6 carried
-   *  that glyph at only 2.71:1, this reads 3.66:1 and still clears 3.66:1 on
-   *  every series surface. */
-  'rgb-series-1': '24 151 246', // #1897f6 (cerulean; a step lighter for badge contrast, #159)
-  'rgb-series-2': '225 116 72', // #e17448 (orange; a step lighter for 3:1 on hovered and selected rows, #159)
-  'rgb-series-3': '6 164 158', // #06a49e (aqua; a step lighter for 3:1 on hovered and selected rows, #159)
-  'rgb-series-4': '200 133 12', // #c8850c (amber)
-  'rgb-series-5': '215 89 135', // #d75987 (magenta; a step lighter for 3:1 on hovered and selected rows, #159)
-  'rgb-series-6': '177 114 254', // #b172fe (violet; a step lighter for badge contrast, #159)
-  'rgb-series-7': '80 167 49', // #50a731 (green)
-  'rgb-series-8': '120 130 190', // #8082be (indigo)
+  /** Categorical series scale, the same hues stepped for the dark surface. Each
+   *  slot meets AA where the Console renders it and carries the white status
+   *  glyph at 3:1 (themeContrast.spec, semanticTokens.spec; #159). Slot 8 is
+   *  muted rather than the light mode's saturated indigo for that glyph.
+   *  Colour-blind separation, as themeContrast.spec measures it (Machado 2009
+   *  at severity 1, CIEDE2000, every pair): each pair is at least as far apart
+   *  as before #159, or 6.0. Worst pairs: protanopia 5.3 (1 and 6),
+   *  deuteranopia 3.5 (1 and 6, as before #159), tritanopia 6.0 (3 and 7);
+   *  normal vision 15.3 (6 and 8).
+   *  Known limit: slots 1, 2, 3, 4, 6 and 7 sit at L* 60 to 61, so in grayscale
+   *  they can't be told apart by lightness. The white glyph caps how light a
+   *  slot may be (3:1) and badge and mark contrast sets how dark, which leaves
+   *  that one band; a non-colour cue in the meter is console #184. */
+  'rgb-series-1': '42 150 231', // #2a96e7 (cerulean)
+  'rgb-series-2': '228 116 71', // #e47447 (orange)
+  'rgb-series-3': '6 164 158', // #06a49e (aqua)
+  'rgb-series-4': '198 130 6', // #c68206 (amber)
+  'rgb-series-5': '215 89 135', // #d75987 (magenta)
+  'rgb-series-6': '177 116 253', // #b174fd (violet)
+  'rgb-series-7': '83 167 53', // #53a735 (green)
+  'rgb-series-8': '120 130 190', // #7882be (indigo)
+
+  /** The favorite star's gold (#159 review), kept apart from series 4 so the chart scale can take\n   *  the shade colour-blind separation needs without turning the star brown. At least 3:1 on every\n   *  surface the star is drawn on (themeContrast.spec). */
+  'rgb-favorite': '200 133 12', // #c8850c
 
   /** Unchecked switch track. 3.38:1 against the page and the `surface-primary`
    *  thumb, 5.74:1 against the checked `surface-inverted` track. */

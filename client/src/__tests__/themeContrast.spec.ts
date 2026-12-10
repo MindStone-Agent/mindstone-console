@@ -205,6 +205,17 @@ const TOGGLE_EDGE_BESIDE: SeriesBg[] = [
   '--surface-secondary',
   '--surface-dialog',
 ];
+/**
+ * The favorite star on a tool card (ToolCard.tsx), drawn in `text-favorite`: a gold that means
+ * "favorite", kept apart from series 4 so the chart scale can take the shade colour-blind separation
+ * needs (#159 review). What it sits on: the dialog, the card at rest and hovered, and a selected card.
+ */
+const FAVORITE_ON: SeriesBg[] = [
+  '--surface-dialog',
+  '--surface-tertiary',
+  '--surface-hover',
+  { tint: 0.1, color: '--status-success', over: '--surface-dialog' },
+];
 const SERIES_USES: SeriesUse[] = [
   // Badges: the action and principal-type labels. The principal badge keeps the popover surface
   // under its tint on a hovered row (PeoplePickerSearchItem.spec checks the backing).
@@ -234,7 +245,7 @@ const SERIES_USES: SeriesUse[] = [
     token: /^bg-series-(\d)\/10$/,
     expect: [1, 6, 7],
   },
-  // Icons: prompt categories, and the favorite star on a tool card.
+  // Icons: prompt categories. (The favorite star has its own token since the #159 review: checked below.)
   {
     file: 'components/Prompts/utils/CategoryIcon.tsx',
     role: 'icon',
@@ -251,19 +262,6 @@ const SERIES_USES: SeriesUse[] = [
     ],
     token: /^text-series-(\d)$/,
     expect: [1, 2, 4, 5, 6, 7],
-  },
-  {
-    file: 'components/SidePanel/Agents/Tools/ToolCard.tsx',
-    role: 'icon',
-    on: [
-      '--surface-dialog',
-      '--surface-tertiary',
-      '--surface-hover',
-      // A selected card.
-      { tint: 0.1, color: '--status-success', over: '--surface-dialog' },
-    ],
-    token: /^text-series-(\d)$/,
-    expect: [4],
   },
   // Marks: trace bars and fills, meter segments.
   {
@@ -365,6 +363,8 @@ const SERIES_PLUMBING = new Set([
   `${PACKAGES}/theme/types/index.ts`,
   `${PACKAGES}/theme/utils/createTailwindColors.js`,
   `${PACKAGES}/theme/registry.ts`,
+  // Forwards a theme's own series 4 to the favorite star when it names no favorite (#159 review).
+  `${PACKAGES}/theme/utils/applyTheme.ts`,
   `${PACKAGES}/theme/themes/default.ts`,
   `${PACKAGES}/theme/themes/dark.ts`,
   `${PACKAGES}/theme/themes/highContrast.ts`,
@@ -376,7 +376,12 @@ const seriesTokens = (text: string): string[] =>
     (m) => m[1],
   );
 
-/** A series color written in a way the class patterns can't see (the forms named above). */
+/**
+ * A series color written in a way the class patterns can't see (the forms named above). It matches
+ * comments too: a comment naming a template like `bg-series-${n}` or a raw `--series-N` fails the
+ * inventory, so such comments say "a class name built at runtime" or "series N" instead. Stripping
+ * comments first would also hide code behind a `/*` inside a string, which is why it isn't done.
+ */
 const SERIES_ELSEWHERE = /series-(?:\$\{|['"`]\s*\+)|['"`]series-\d|--series-\d/g;
 
 /** Renders series colors outside this ticket, and why. */
@@ -472,6 +477,14 @@ describe.each(CASES)('%s, %s mode', (theme, mode) => {
 
   it('series edges meet 3:1 against what is beside them', () => {
     const low = below(pairsOf('edge'), (n, bg) => contrast(series(n), bgOf(n, bg)), 3, 'edge');
+    expect(low).toEqual([]);
+  });
+
+  it('the favorite star (its own gold, not series 4) meets 3:1 on every card surface it is drawn on', () => {
+    const star = resolve(map, '--favorite');
+    const low = FAVORITE_ON.map((bg) => [bg, contrast(star, bgOf(4, bg))] as const)
+      .filter(([, ratio]) => ratio < 3)
+      .map(([bg, ratio]) => `favorite on ${bgName(bg)}: ${ratio.toFixed(2)}:1`);
     expect(low).toEqual([]);
   });
 
@@ -718,4 +731,161 @@ describe('MindStone Classic', () => {
     expect(resolve(map, '--palette-success')).toEqual([91, 166, 107]);
     expect(resolve(map, '--palette-error')).toEqual([194, 74, 63]);
   });
+});
+
+/**
+ * Colour-blind separation (#159 review). A pair of series that one component draws together has to stay
+ * as far apart under each simulated colour-vision deficiency as it was before #159 changed the colors,
+ * or at least CVD_FLOOR apart: the colors were moved for contrast, and that may not cost a colour-blind
+ * reader a distinction they had. Simulation: Machado, Oliveira and Fernandes (2009) at severity 1,
+ * applied in linear sRGB; distance: CIEDE2000 in CIELAB (D65). The meter draws all eight series, so
+ * every pair counts.
+ */
+const CVD_FLOOR = 6;
+const MACHADO: Record<'protanopia' | 'deuteranopia' | 'tritanopia', number[][]> = {
+  protanopia: [
+    [0.152286, 1.052583, -0.204868],
+    [0.114503, 0.786281, 0.099216],
+    [-0.003882, -0.048116, 1.051998],
+  ],
+  deuteranopia: [
+    [0.367322, 0.860646, -0.227968],
+    [0.280085, 0.672501, 0.047413],
+    [-0.01182, 0.04294, 0.968881],
+  ],
+  tritanopia: [
+    [1.255528, -0.076749, -0.178779],
+    [-0.078411, 0.930809, 0.147602],
+    [0.004733, 0.691367, 0.3039],
+  ],
+};
+type Deficiency = keyof typeof MACHADO;
+
+const toLinear = (c: number) => {
+  const s = c / 255;
+  return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+};
+
+/** The color as a person with the deficiency sees it, in linear sRGB (clamped). */
+function simulate(rgb: Rgb, kind: Deficiency): [number, number, number] {
+  const l = rgb.map(toLinear);
+  return MACHADO[kind].map((row) =>
+    Math.min(1, Math.max(0, row[0] * l[0] + row[1] * l[1] + row[2] * l[2])),
+  ) as [number, number, number];
+}
+
+/** CIELAB (D65) from linear sRGB. */
+function labOf([r, g, b]: [number, number, number]): [number, number, number] {
+  const x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047;
+  const y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883;
+  const f = (t: number) => (t > 216 / 24389 ? Math.cbrt(t) : ((24389 / 27) * t + 16) / 116);
+  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
+}
+
+const rad = (d: number) => (d * Math.PI) / 180;
+const deg = (r: number) => (r * 180) / Math.PI;
+
+/** CIEDE2000 between two CIELAB colors. */
+function deltaE2000([L1, a1, b1]: number[], [L2, a2, b2]: number[]): number {
+  const C1 = Math.hypot(a1, b1);
+  const C2 = Math.hypot(a2, b2);
+  const Cb = (C1 + C2) / 2;
+  const G = 0.5 * (1 - Math.sqrt(Cb ** 7 / (Cb ** 7 + 25 ** 7)));
+  const a1p = (1 + G) * a1;
+  const a2p = (1 + G) * a2;
+  const C1p = Math.hypot(a1p, b1);
+  const C2p = Math.hypot(a2p, b2);
+  const h1p = (deg(Math.atan2(b1, a1p)) + 360) % 360;
+  const h2p = (deg(Math.atan2(b2, a2p)) + 360) % 360;
+  const dLp = L2 - L1;
+  const dCp = C2p - C1p;
+  let dhp = 0;
+  if (C1p * C2p !== 0) {
+    dhp = h2p - h1p;
+    if (dhp > 180) dhp -= 360;
+    else if (dhp < -180) dhp += 360;
+  }
+  const dHp = 2 * Math.sqrt(C1p * C2p) * Math.sin(rad(dhp / 2));
+  const Lbp = (L1 + L2) / 2;
+  const Cbp = (C1p + C2p) / 2;
+  let hbp = h1p + h2p;
+  if (C1p * C2p !== 0) {
+    if (Math.abs(h1p - h2p) <= 180) hbp = (h1p + h2p) / 2;
+    else hbp = h1p + h2p < 360 ? (h1p + h2p + 360) / 2 : (h1p + h2p - 360) / 2;
+  }
+  const T =
+    1 -
+    0.17 * Math.cos(rad(hbp - 30)) +
+    0.24 * Math.cos(rad(2 * hbp)) +
+    0.32 * Math.cos(rad(3 * hbp + 6)) -
+    0.2 * Math.cos(rad(4 * hbp - 63));
+  const dTheta = 30 * Math.exp(-(((hbp - 275) / 25) ** 2));
+  const RC = 2 * Math.sqrt(Cbp ** 7 / (Cbp ** 7 + 25 ** 7));
+  const SL = 1 + (0.015 * (Lbp - 50) ** 2) / Math.sqrt(20 + (Lbp - 50) ** 2);
+  const SC = 1 + 0.045 * Cbp;
+  const SH = 1 + 0.015 * Cbp * T;
+  const RT = -Math.sin(rad(2 * dTheta)) * RC;
+  return Math.sqrt(
+    (dLp / SL) ** 2 + (dCp / SC) ** 2 + (dHp / SH) ** 2 + RT * (dCp / SC) * (dHp / SH),
+  );
+}
+
+/** How far apart two colors look to a person with the deficiency. */
+const cvdDistance = (a: Rgb, b: Rgb, kind: Deficiency) =>
+  deltaE2000(labOf(simulate(a, kind)), labOf(simulate(b, kind)));
+
+/** Every pair of series some component draws together (from SERIES_USES). */
+const DRAWN_TOGETHER: [number, number][] = [
+  ...new Set(
+    SERIES_USES.flatMap((use) => {
+      const ns = [...new Set(use.expect)].sort();
+      return ns.flatMap((a, i) => ns.slice(i + 1).map((b) => `${a}-${b}`));
+    }),
+  ),
+].map((key) => key.split('-').map(Number) as [number, number]);
+
+/** The series a theme's own stylesheet sets (Classic's 1 and 4): the same before and after #159. */
+const CLASSIC_SETS = new Set(
+  Object.keys({
+    ...blocks(classic, "html[data-ms-theme='classic']"),
+    ...blocks(classic, "html.dark[data-ms-theme='classic']"),
+  })
+    .filter((name) => /^--series-\d$/.test(name))
+    .map((name) => Number(name.slice(-1))),
+);
+
+describe('Colour-blind separation of the series drawn together (#159)', () => {
+  it("Classic's own series are read from its stylesheet", () => {
+    expect([...CLASSIC_SETS].sort()).toEqual([1, 4]);
+  });
+
+  it('the meter draws all eight series, so every pair counts', () => {
+    expect(DRAWN_TOGETHER).toHaveLength(28);
+  });
+
+  it.each(CASES)(
+    '%s, %s: every pair is as far apart as before #159, or CVD_FLOOR',
+    (theme, mode) => {
+      const map = tokens(theme, mode);
+      const now = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => resolve(map, `--series-${n}`));
+      // A theme that sets its own series color (Classic's 1 and 4) had it before #159 too.
+      const before = SERIES_BEFORE_159[mode].map((rgb, i) =>
+        theme === 'classic' && CLASSIC_SETS.has(i + 1) ? now[i] : rgb,
+      );
+      const short = DRAWN_TOGETHER.flatMap(([a, b]) =>
+        (Object.keys(MACHADO) as Deficiency[]).flatMap((kind) => {
+          const was = cvdDistance(before[a - 1], before[b - 1], kind);
+          const is = cvdDistance(now[a - 1], now[b - 1], kind);
+          const need = Math.min(was, CVD_FLOOR);
+          return is < need
+            ? [
+                `series ${a} and ${b} under ${kind}: ΔE ${is.toFixed(1)} (was ${was.toFixed(1)}, needs ${need.toFixed(1)})`,
+              ]
+            : [];
+        }),
+      );
+      expect(short).toEqual([]);
+    },
+  );
 });

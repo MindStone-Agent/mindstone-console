@@ -222,17 +222,20 @@ html {
   --status-verified: 37 99 235;
   --text-on-status: var(--white);
 
-  /* Categorical series scale — slot order is the CVD-safety mechanism. Series 1 to 5 and 7 are a
-     step darker than LibreChat's (same hue), so each meets AA where the Console renders it: badge
-     text 4.5:1 on its own tint; icons, marks and edges 3:1, on hovered and selected rows too (#159). */
-  --series-1: 5 104 179;
-  --series-2: 214 79 12;
+  /* Categorical series scale, LibreChat's hues (each within 1 degree), re-stepped in lightness so each
+     meets AA where the Console renders it (badge text 4.5:1 on its own tint; icons, marks and edges
+     3:1, on hovered and selected rows too) while every pair stays at least as far apart under
+     colour-blind simulation as before, or 6.0 (themeContrast.spec; #159). Amber (4) is a brown here;
+     the favorite star has its own gold (--favorite). The figures are in the theme objects. */
+  --series-1: 0 104 183;
+  --series-2: 207 80 17;
   --series-3: 0 130 125;
-  --series-4: 140 94 4;
+  --series-4: 108 73 2;
   --series-5: 213 79 135;
-  --series-6: 126 35 205;
-  --series-7: 1 118 1;
-  --series-8: 63 81 181;
+  --series-6: 124 25 210;
+  --series-7: 10 120 9;
+  --series-8: 56 75 177;
+  --favorite: 170 116 10;
 
   /* Code syntax highlighting */
   --syntax-text: var(--gray-800);
@@ -344,17 +347,18 @@ html {
   --status-verified: 26 127 216;
   --text-on-status: var(--white);
 
-  /* Categorical series scale — same hues, stepped for the dark surface. Series 1, 2, 3, 5 and 6 are
-     a step lighter than LibreChat's (same hue), so each meets AA where the Console renders it (badge
-     text 4.5:1 on its own tint; icons, marks and edges 3:1, on hovered and selected rows too; #159). */
-  --series-1: 24 151 246;
-  --series-2: 225 116 72;
+  /* Categorical series scale, the same hues stepped for the dark surface: AA where the Console renders
+     it, and the same colour-blind floor (themeContrast.spec; #159). Most slots share one lightness band,
+     set by the white status glyph above and badge and mark contrast below; see dark.ts and #184. */
+  --series-1: 42 150 231;
+  --series-2: 228 116 71;
   --series-3: 6 164 158;
-  --series-4: 200 133 12;
+  --series-4: 198 130 6;
   --series-5: 215 89 135;
-  --series-6: 177 114 254;
-  --series-7: 80 167 49;
+  --series-6: 177 116 253;
+  --series-7: 83 167 53;
   --series-8: 120 130 190;
+  --favorite: 200 133 12;
 
   /* Code syntax highlighting. Comment and meta are the flattened equivalents of
      the 50% and 60% alpha whites this palette used before it was tokenized. */

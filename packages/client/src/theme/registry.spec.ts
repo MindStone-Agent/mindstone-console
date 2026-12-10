@@ -285,6 +285,19 @@ describe('theme registry', () => {
     expect(named.colors['rgb-series-8']).toBe('10 20 30');
   });
 
+  it("keeps the favorite star on an owned scale's own slot 4 (#159)", () => {
+    expect(resolveTheme(ownedScaleTheme, 'light').colors['rgb-favorite']).toBe('240 200 100');
+  });
+
+  it('keeps the bundled gold for a theme that paints no series colors (#159)', () => {
+    expect(resolveTheme(compactTheme, 'light').colors['rgb-favorite']).toBe(
+      defaultTheme['rgb-favorite'],
+    );
+    expect(resolveTheme(compactTheme, 'dark').colors['rgb-favorite']).toBe(
+      darkTheme['rgb-favorite'],
+    );
+  });
+
   it('keeps the bundled eighth slot for a theme that paints no series colors', () => {
     expect(resolveTheme(compactTheme, 'dark').colors['rgb-series-8']).toBe(
       darkTheme['rgb-series-8'],

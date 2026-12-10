@@ -108,19 +108,29 @@ export const defaultTheme: IThemeRGB = {
   'rgb-syntax-attr': '154 47 106', // #9a2f6a
   'rgb-syntax-title': '180 35 24', // #b42318
 
-  /** Categorical series scale. Steps clear 3:1 against BOTH the popover surface
-   *  and the #ececec meter track, with worst adjacent CVD ΔE 12.4 and worst
-   *  adjacent normal-vision ΔE 19.0. Slot order is the CVD-safety mechanism:
-   *  indigo(8) sits beside green(7) because blue separates from green under
-   *  protanopia/deuteranopia where red would not. */
-  'rgb-series-1': '5 104 179', // #0568b3 (cerulean; a step darker for badge contrast, #159)
-  'rgb-series-2': '214 79 12', // #d64f0c (orange; a step darker for 3:1 on hovered and selected rows, #159)
-  'rgb-series-3': '0 130 125', // #00827d (aqua; a step darker for 3:1 on hovered and selected rows and the temporary composer, #159)
-  'rgb-series-4': '140 94 4', // #8c5e04 (amber; a step darker for badge contrast, #159)
-  'rgb-series-5': '213 79 135', // #d54f87 (magenta; a step darker for 3:1 on hovered and selected rows, #159)
-  'rgb-series-6': '126 35 205', // #7e23cd (violet)
-  'rgb-series-7': '1 118 1', // #017601 (green; a step darker for badge contrast, #159)
-  'rgb-series-8': '63 81 181', // #3f51b5 (indigo)
+  /** Categorical series scale. Each slot meets AA where the Console renders it
+   *  (badge text 4.5:1 on its tint; icons, marks and edges 3:1, hovered and
+   *  selected rows included) and carries the white status glyph at 3:1, all
+   *  checked by themeContrast.spec and semanticTokens.spec (#159).
+   *  Colour-blind separation, as themeContrast.spec measures it (Machado 2009
+   *  at severity 1, CIEDE2000, every pair, since the meter draws all eight):
+   *  each pair is at least as far apart as before #159, or 6.0. Worst pairs:
+   *  protanopia 1.9 (2 and 7, 1.6 before #159), deuteranopia 4.6 (6 and 8),
+   *  tritanopia 7.2 (2 and 5); normal vision 12.8 (1 and 8). Amber (4) is a
+   *  brown here: AA keeps orange, amber and green close in lightness, and under
+   *  protanopia and deuteranopia lightness is what tells them apart. The
+   *  favorite star keeps a gold of its own (`rgb-favorite`). */
+  'rgb-series-1': '0 104 183', // #0068b7 (cerulean)
+  'rgb-series-2': '207 80 17', // #cf5011 (orange)
+  'rgb-series-3': '0 130 125', // #00827d (aqua)
+  'rgb-series-4': '108 73 2', // #6c4902 (brown)
+  'rgb-series-5': '213 79 135', // #d54f87 (magenta)
+  'rgb-series-6': '124 25 210', // #7c19d2 (violet)
+  'rgb-series-7': '10 120 9', // #0a7809 (green)
+  'rgb-series-8': '56 75 177', // #384bb1 (indigo)
+
+  /** The favorite star's gold (#159 review), kept apart from series 4 so the chart scale can take\n   *  the shade colour-blind separation needs without turning the star brown. At least 3:1 on every\n   *  surface the star is drawn on (themeContrast.spec). */
+  'rgb-favorite': '170 116 10', // #aa740a
 
   /** Unchecked switch track. 3.03:1 against the white page and the
    *  `surface-primary` thumb, 5.91:1 against the checked `surface-inverted`
