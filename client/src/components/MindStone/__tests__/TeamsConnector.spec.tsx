@@ -454,6 +454,8 @@ describe('saved settings', () => {
         restartRequired: false,
         warnings: [
           "channels.teams.allowedServiceUrls: list each host's root (https://smba.trafficmanager.net/): an entry with a path refuses replies from Teams' other regions",
+          // A value with user info in it, as a different gateway might quote one: the masking hides it.
+          'channels.teams.allowedServiceUrls: check https://probe:emea-probe@smba.trafficmanager.net/',
           "not valid (not changed by this save): channels.teams.tokenUrl must be the tenant's Microsoft Entra token endpoint",
         ],
       };
@@ -466,12 +468,100 @@ describe('saved settings', () => {
       "Service URLs: list each host's root (https://smba.trafficmanager.net/): an entry with a path refuses replies",
     );
     expect(notes.textContent).toContain(
-      'Token endpoint (set on the gateway host) (not changed by this save): must be',
+      'Token endpoint (set on the gateway host) not valid (not changed by this save): must be',
     );
     expect(notes.textContent).not.toContain('emea-probe');
     expect(screen.getByTestId('ms-teams-result').textContent).toContain(
       'com_mindstone_teams_saved',
     );
+  });
+
+  it('masks anything secret-shaped in a gateway note, and shows hidden characters', async () => {
+    const entra = `xyz1Q~${'a'.repeat(34)}`;
+    const { onSaved } = renderCard(savedConfig({}));
+    mockPatch.mockImplementationOnce(async (url: string, body: Json) => {
+      patches.push({ url, body });
+      return {
+        ok: true,
+        changed: ['channels.teams.appId'],
+        restartRequired: false,
+        warnings: [`channels.teams.appId: ${entra}`, 'a note\u200Bwith no field'],
+      };
+    });
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const notes = await screen.findByTestId('ms-teams-warnings');
+    expect(notes.textContent).not.toContain(entra);
+    expect(notes.textContent).toContain('App ID: ***');
+    expect(notes.textContent).toContain('a note\\u{200B}with no field');
+  });
+
+  it('keeps the qualifier on a note about a setting Teams does not use while it is off', async () => {
+    const { onSaved } = renderCard(savedConfig({ enabled: false }));
+    mockPatch.mockImplementationOnce(async (url: string, body: Json) => {
+      patches.push({ url, body });
+      return {
+        ok: true,
+        changed: [],
+        restartRequired: false,
+        warnings: [
+          "not valid (Teams is off, so it isn't used): channels.teams.toolSenders: 1 entry isn't an Entra object ID",
+        ],
+      };
+    });
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect((await screen.findByTestId('ms-teams-warnings')).textContent).toContain(
+      "toolSenders not valid (Teams is off, so it isn't used): 1 entry isn't an Entra object ID",
+    );
+  });
+
+  it('hides the notes on a failed save and clears them on the next save', async () => {
+    const { onSaved } = renderCard(savedConfig({}));
+    mockPatch.mockImplementationOnce(async (url: string, body: Json) => {
+      patches.push({ url, body });
+      return {
+        ok: true,
+        changed: [],
+        restartRequired: false,
+        warnings: ["channels.teams.allowedServiceUrls: list each host's root"],
+      };
+    });
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    await screen.findByTestId('ms-teams-warnings');
+    patchRefusal = {
+      status: 422,
+      data: {
+        ok: false,
+        error: "the Microsoft Teams settings don't validate",
+        errors: [{ path: 'channels.teams.appId', error: 'must be a GUID' }],
+      },
+    };
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    await screen.findByTestId('ms-teams-errors');
+    expect(screen.queryByTestId('ms-teams-warnings')).toBeNull();
+    patchRefusal = null;
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('ms-teams-warnings')).toBeNull();
+    expect(screen.queryByTestId('ms-teams-errors')).toBeNull();
+  });
+
+  it('announces the notes in the polite live region', async () => {
+    const { onSaved } = renderCard(savedConfig({}));
+    mockPatch.mockImplementationOnce(async (url: string, body: Json) => {
+      patches.push({ url, body });
+      return {
+        ok: true,
+        changed: [],
+        restartRequired: false,
+        warnings: ['channels.teams.appId: check it'],
+      };
+    });
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const notes = await screen.findByTestId('ms-teams-warnings');
+    expect(notes.closest('[role="status"]')).not.toBeNull();
   });
 
   it('shows no notes when the gateway has none', async () => {

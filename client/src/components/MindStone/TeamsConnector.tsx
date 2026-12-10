@@ -95,7 +95,6 @@ export function savedTeamsOf(config: Record<string, unknown> | null): SavedTeams
     : undefined;
 }
 
-/** IDs typed one per line or comma-separated: trimmed, lower-cased, no blanks, no repeats. */
 /** The card's names for the Teams settings a gateway note can be about. */
 const WARNING_FIELDS: Record<string, string> = {
   allowedServiceUrls: 'Service URLs',
@@ -123,15 +122,16 @@ export function savedWarningsOf(response: { warnings?: unknown } | undefined): s
       const match = /channels\.teams\.([A-Za-z]+)\s*:?\s*(.*)$/s.exec(warning);
       if (!match) return visibleText(maskedStatusText(warning));
       const [, field, rest] = match;
-      const unchanged = /not changed by this save/.test(warning)
-        ? ' (not changed by this save)'
-        : '';
+      const qualifier = /^\s*(not valid \([^)]*\))\s*:/.exec(warning)?.[1];
       return visibleText(
-        maskedStatusText(`${WARNING_FIELDS[field] ?? field}${unchanged}: ${rest.trim()}`),
+        maskedStatusText(
+          `${WARNING_FIELDS[field] ?? field}${qualifier ? ` ${qualifier}` : ''}: ${rest.trim()}`,
+        ),
       );
     });
 }
 
+/** IDs typed one per line or comma-separated: trimmed, lower-cased, no blanks, no repeats. */
 export function parseIds(text: string): string[] {
   return [
     ...new Set(
@@ -670,19 +670,19 @@ export default function TeamsConnector({
 
       {/* Two live regions that stay mounted: a region that changes its role isn't announced reliably. */}
       <div className="mt-2 text-sm" data-testid="ms-teams-result">
-        <p role="status" className="text-status-success">
+        <div role="status" className="text-status-success">
           {result?.ok ? result.text : ''}
-        </p>
-        {result?.ok && result.details && (
-          <div data-testid="ms-teams-warnings">
-            <p>{localize('com_mindstone_teams_saved_notes')}</p>
-            <ul className="list-inside list-disc">
-              {result.details.map((line, index) => (
-                <li key={index}>{line}</li>
-              ))}
-            </ul>
-          </div>
-        )}
+          {result?.ok && result.details && (
+            <div data-testid="ms-teams-warnings">
+              <p>{localize('com_mindstone_teams_saved_notes')}</p>
+              <ul className="list-inside list-disc">
+                {result.details.map((line, index) => (
+                  <li key={index}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
         <div role="alert" className="text-status-error">
           {result && !result.ok && (
             <>
