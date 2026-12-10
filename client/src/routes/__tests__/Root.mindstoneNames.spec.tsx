@@ -1,7 +1,8 @@
 /**
  * The page's one poll of the agent names (MindStone-Agent #417) is wired in Root: none while
- * signed out, none on a Console without the MindStone endpoint, and one request every ten
- * seconds with it, however long the page stays open.
+ * signed out or while the password must still be changed (main's `appReady` gate), none on a
+ * Console without the MindStone endpoint, and one request every ten seconds with it, however
+ * long the page stays open.
  */
 import React from 'react';
 import { act, render } from '@testing-library/react';
@@ -14,7 +15,10 @@ jest.mock('librechat-data-provider', () => {
 });
 
 let mockAuthenticated = true;
+let mockUser: { mustChangePassword?: boolean } | undefined;
 let mockEndpoints: Record<string, unknown> | undefined = { MindStone: { order: 0 } };
+/** The endpoints as a cache still holds them, whether or not the query is enabled. */
+let mockEndpointsCached = false;
 
 jest.mock('recoil', () => ({ useRecoilValue: () => false }));
 jest.mock('react-router-dom', () => ({ Outlet: () => null }));
@@ -45,14 +49,14 @@ jest.mock('~/hooks', () => ({
   useAgentsMap: () => undefined,
   useFileMap: () => undefined,
   useCatalogWarmup: () => undefined,
-  useAuthContext: () => ({ isAuthenticated: mockAuthenticated, logout: jest.fn() }),
+  useAuthContext: () => ({ isAuthenticated: mockAuthenticated, user: mockUser, logout: jest.fn() }),
 }));
 jest.mock('~/data-provider', () => ({
   useUserTermsQuery: () => ({ data: undefined }),
   useGetStartupConfig: () => ({ data: undefined }),
   useHealthCheck: () => undefined,
   useGetEndpointsQuery: ({ enabled }: { enabled?: boolean } = {}) => ({
-    data: enabled === false ? undefined : mockEndpoints,
+    data: enabled === false && !mockEndpointsCached ? undefined : mockEndpoints,
   }),
 }));
 jest.mock('~/components/Nav/KeyboardShortcutsDialog', () => () => null);
@@ -71,6 +75,7 @@ jest.mock('~/hooks/Nav/useSidebarState', () => () => ({
 jest.mock('~/hooks/Nav/useDrawerSwipe', () => () => undefined);
 jest.mock('~/components/ui', () => ({ TermsAndConditionsModal: () => null }));
 jest.mock('~/components/Banners', () => ({ Banner: () => null }));
+jest.mock('~/components/MindStone/ChangePasswordScreen', () => () => null);
 jest.mock('~/store', () => ({ __esModule: true, default: { mobileDrawerStrip: 'strip' } }));
 
 import Root from '../Root';
@@ -97,7 +102,9 @@ beforeEach(() => {
   mockGet.mockReset();
   mockGet.mockResolvedValue({ names: { 'mindstone/default': 'Juniper' } });
   mockAuthenticated = true;
+  mockUser = undefined;
   mockEndpoints = { MindStone: { order: 0 } };
+  mockEndpointsCached = false;
 });
 afterEach(() => jest.useRealTimers());
 
@@ -113,6 +120,16 @@ describe("Root's poll of the agent names", () => {
 
   it('reads nothing while signed out', async () => {
     mockAuthenticated = false;
+    renderRoot();
+    await tick(60_000);
+    expect(mockGet).not.toHaveBeenCalled();
+  });
+
+  it('reads nothing while the password must still be changed, even with the endpoints already known', async () => {
+    // Signed in, but the forced password change comes first (main's appReady gate). The endpoints
+    // are still in the cache from before, so only the gate itself can keep the poll off.
+    mockUser = { mustChangePassword: true };
+    mockEndpointsCached = true;
     renderRoot();
     await tick(60_000);
     expect(mockGet).not.toHaveBeenCalled();
