@@ -182,6 +182,23 @@ row_reasons() {
   return 0
 }
 
+# J26, Microsoft Teams set up in the Console (MindStone-Agent #405 part 1): the Admin saves the Teams card on
+# Settings, the stub Bot Connector's messages are answered or refused, and the card shows the counts. Native install
+# only (the connector takes a stub only on loopback); in the gate only with UAT_EXPECT_TEAMS_SETUP=1, never in the DEMO
+# SUBSET. Its own two functions, so the other flags' functions are unchanged.
+GATE_OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS} J26"
+GATE_DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED} J26"
+# gate_teams_setup_required <expect_teams_setup 0|1>: " J26" with the flag, else nothing.
+gate_teams_setup_required() {
+  [[ "${1:-0}" == 1 ]] && printf ' J26'
+  return 0
+}
+# gate_teams_setup_uncounted <expect_teams_setup 0|1>: " J26" without the flag, else nothing.
+gate_teams_setup_uncounted() {
+  [[ "${1:-0}" == 1 ]] || printf ' J26'
+  return 0
+}
+
 # restore_failures <restore-failures.tsv>: the steps that could not put back what they changed (J10's active
 # persona, J11's default model, endpoint, stored key and advanced settings, J12's default model, memory setting and USER.md), one "<step>: <what>" line each. Each one counts
 # against the gate AND the DEMO SUBSET, whatever that step's own verdict: an uncounted step must not silently

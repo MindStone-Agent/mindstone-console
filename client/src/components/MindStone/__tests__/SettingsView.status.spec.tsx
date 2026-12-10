@@ -39,6 +39,53 @@ describe('MindStone settings page status', () => {
     expect(screen.queryByText('com_mindstone_loading')).toBeNull();
   });
 
+  it('shows the Microsoft Teams card with its own row of the connector status (MindStone-Agent #405)', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url.endsWith('/status'))
+        return Promise.resolve({
+          onboarded: true,
+          steps: {},
+          system: {
+            ok: true,
+            connectors: [
+              {
+                connectorId: 'telegram',
+                enabled: true,
+                runtime: { state: 'running', inboundCount: 9 },
+              },
+              {
+                connectorId: 'teams',
+                enabled: true,
+                runtime: { state: 'running', inboundCount: 4, deniedCount: 1, rejectedCount: 2 },
+              },
+            ],
+          },
+        });
+      if (url.endsWith('/config'))
+        return Promise.resolve({
+          config: {
+            channels: {
+              teams: {
+                enabled: true,
+                appId: '11111111-2222-3333-4444-555555555555',
+                tokenFile: 'secrets/teams-app.secret',
+              },
+            },
+          },
+          etag: 'e1',
+        });
+      return Promise.resolve({ permissions: { advancedSettings: false } });
+    });
+    renderPage();
+    const card = await screen.findByTestId('ms-teams');
+    expect(within(card).getByTestId('ms-teams-inbound')).toHaveTextContent('4');
+    expect(within(card).getByTestId('ms-teams-denied')).toHaveTextContent('1');
+    expect(within(card).getByTestId('ms-teams-rejected')).toHaveTextContent('2');
+    expect(within(card).getByTestId('ms-teams-secret-state')).toHaveTextContent(
+      'com_mindstone_teams_secret_set',
+    );
+  });
+
   it('tells a non-admin the page is for admins instead of blaming the gateway', async () => {
     mockGet.mockRejectedValue({ response: { status: 403, data: { message: 'Forbidden' } } });
     renderPage();
