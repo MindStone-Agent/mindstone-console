@@ -6,8 +6,12 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.5-beta] - 2026-12-10
+
+Tested with **MindStone-Agent 0.3.7-beta**.
+
 ### What's new for you
-<!-- Draft for the release PR. -->
+- **Microsoft Teams, set up from the Console (Preview).** A **Microsoft Teams** card in Settings, and Teams as a choice in guided setup's connector step: the App ID, Tenant ID and client secret of your Microsoft Entra app (the secret is write-only, never shown again), the owners and others allowed by their Entra object IDs, and **Test**, which makes a real sign-in request to Microsoft with what you saved. Saving needs advanced settings, and a change applies after the gateway restarts. It needs MindStone-Agent 0.3.7-beta, whose [setup guide](https://github.com/MindStone-Agent/MindStone-Agent/blob/v0.3.7-beta/docs/operations/TEAMS_SETUP.md) covers the Microsoft side.
 - **The Updates card tells you why the Update button isn't there**, whether or not a newer release is waiting: the host updater was turned off (`--without-updater`), this machine can't run it, it's on but not running (on Linux, usually because its user is logged out, with the one command that keeps it running), or the install is on Windows, which has no updater yet.
 - **The update confirmation names both versions** (from and to) and says the Console's database is backed up first, and a finished update says which version it came from.
 
@@ -137,7 +141,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.4-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.5-beta...HEAD
+[0.2.5-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.4-beta...v0.2.5-beta
 [0.2.4-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.3-beta...v0.2.4-beta
 [0.2.3-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.2-beta...v0.2.3-beta
 [0.2.2-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.1-beta...v0.2.2-beta
