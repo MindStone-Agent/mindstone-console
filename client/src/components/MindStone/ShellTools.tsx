@@ -14,9 +14,9 @@ import { request } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
 import AdvancedRetry, { refusalReason, unlocksWithAdvanced } from './AdvancedRetry';
 import { CONFIRMATION } from './confirmation';
+import { radio, radioLocked } from './radio';
 import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
-import { radio } from './radio';
 
 const BASE = '/api/mindstone/admin';
 const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
@@ -283,8 +283,13 @@ export default function ShellTools({
       )}
       <fieldset
         ref={modes}
-        className={classes('flex flex-col gap-2', locked && 'cursor-not-allowed')}
+        className={classes(
+          'flex flex-col gap-2',
+          // Locked: a quiet background marks the whole group as not available, as well as the neutral radios.
+          locked && 'cursor-not-allowed rounded-lg bg-surface-secondary p-3',
+        )}
         disabled={busy || locked}
+        aria-disabled={locked || undefined}
         aria-describedby={locked ? lockedId : undefined}
         data-testid="ms-shell-modes"
       >
@@ -309,7 +314,7 @@ export default function ShellTools({
               >
                 <input
                   type="radio"
-                  className={radio}
+                  className={locked ? radioLocked : radio}
                   name="ms-shell-mode"
                   value={mode}
                   checked={checked}

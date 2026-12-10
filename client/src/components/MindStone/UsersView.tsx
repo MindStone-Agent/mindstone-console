@@ -108,12 +108,14 @@ export const exactWhen = (iso: string | null) =>
     : undefined;
 
 /**
- * An email that may wrap only after its "@" or before a "." (#169): a <wbr> at each of those points, and
- * each piece an inline-block (#178), so the browser can't break one at its own hyphen ("finance-" /
- * "department"). A piece breaks inside only when it alone is wider than the line.
+ * An email that may wrap only after its "@" (#169, #178): the part before it and the domain are each one box, with a
+ * <wbr> after the "@", so a line never starts with a dot and never splits at a hyphen ("finance-" / "department").
+ * A part wider than the line by itself wraps inside its own box, so nothing overflows.
  */
 export function breakableEmail(email: string): ReactNode[] {
-  return email.split(/(?<=@)|(?=\.)/).flatMap((part, i) => {
+  const at = email.indexOf('@');
+  const parts = at < 0 ? [email] : [email.slice(0, at + 1), email.slice(at + 1)];
+  return parts.flatMap((part, i) => {
     const piece = (
       <span key={`p${i}`} className="inline-block max-w-full [overflow-wrap:anywhere]">
         {part}
@@ -134,9 +136,9 @@ export function breakEmailsIn(text: string): ReactNode[] {
 }
 
 const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
-/** Inputs are at least 44 px tall at phone width too, like the buttons (#178). */
+/** Every field is one height: 44 px at phone width, like the buttons, and 36 px above it (#178). */
 const input =
-  'min-h-11 w-full rounded border border-border-heavy bg-surface-primary px-2 py-1 text-sm text-text-primary sm:min-h-0';
+  'h-11 w-full rounded border border-border-heavy bg-surface-primary px-2 py-1 text-sm text-text-primary sm:h-9';
 /** Every button is at least 44 px tall at phone width, a finger's target, and its usual size above it (#178). */
 const touch = 'min-h-11 sm:min-h-0';
 const primary = `${touch} rounded border border-transparent bg-surface-submit px-3 py-1 text-sm text-white hover:bg-surface-submit-hover disabled:opacity-50`;
@@ -588,7 +590,7 @@ export default function MindStoneUsersView() {
               <input
                 id={searchId}
                 type="search"
-                className={`${input} h-11 sm:h-9`}
+                className={input}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
@@ -698,9 +700,10 @@ export default function MindStoneUsersView() {
                       // At phone width the actions are a two-column grid, every one a cell (a lone last one spans
                       // the row), so Edit is the same width in every row; Delete has its own row, set apart. Wider,
                       // they are one wrapping row under the details, Delete at its end; once the list is 50rem wide
-                      // they move beside the details in a column of one width, so Edit lines up row to row (#178).
+                      // they move beside the details in a column of one width (22rem, wrapping within it), so Edit
+                      // lines up row to row and the details keep the rest of the row for a long email (#178).
                       <div
-                        className="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-start [@container(min-width:50rem)]:w-[60%] [@container(min-width:50rem)]:shrink-0"
+                        className="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-start [@container(min-width:50rem)]:w-[22rem] [@container(min-width:50rem)]:shrink-0"
                         data-testid="ms-user-actions"
                       >
                         <button

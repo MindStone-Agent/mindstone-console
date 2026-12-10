@@ -235,17 +235,22 @@ describe('locked while advanced settings are off (#178)', () => {
     expect(screen.getByTestId('ms-shell-current')).toHaveClass('inline-block', 'whitespace-nowrap');
     // The unlock button is a finger's target at phone width.
     expect(screen.getByTestId('ms-shell-tools-unlock')).toHaveClass('min-h-11', 'sm:min-h-0');
-    // Nothing is dimmed with opacity. Every radio is the themed one, so the chosen ring and dot stay at the text
-    // colour (4.5:1 or more) while disabled, and every mode's name is secondary text (still AA).
+    // Locked looks locked: aria-disabled and a quiet background on the group; the radios are the neutral locked
+    // ones (text-tertiary, 4.5:1 or more, the chosen one still showing its dot), not the live ones; every mode's
+    // name is secondary text (still AA); nothing is dimmed with opacity.
+    expect(group).toHaveAttribute('aria-disabled', 'true');
+    expect(group).toHaveClass('cursor-not-allowed', 'bg-surface-secondary');
     for (const mode of ['off', 'sandbox', 'server']) {
       const option = screen.getByTestId(`ms-shell-option-${mode}`);
       expect(option.innerHTML).not.toMatch(/opacity/);
-      expect(screen.getByTestId(`ms-shell-mode-${mode}`)).toHaveClass(
+      const input = screen.getByTestId(`ms-shell-mode-${mode}`);
+      expect(input).toHaveClass(
         'appearance-none',
-        'border-border-heavy',
-        'checked:border-text-primary',
-        'checked:bg-text-primary',
+        'border-text-tertiary',
+        'checked:bg-text-tertiary',
       );
+      expect(input).not.toHaveClass('border-border-heavy');
+      expect(input).not.toHaveClass('checked:bg-text-primary');
       expect(option.querySelector('.font-medium')).toHaveClass('text-text-secondary');
     }
     // The hint doesn't repeat what the locked note says.
@@ -299,6 +304,11 @@ describe('locked while advanced settings are off (#178)', () => {
     );
     expect(screen.queryByTestId('ms-shell-tools-locked')).toBeNull();
     expect(screen.getByTestId('ms-shell-modes')).toBeEnabled();
+    expect(screen.getByTestId('ms-shell-modes')).not.toHaveAttribute('aria-disabled');
+    expect(screen.getByTestId('ms-shell-mode-off')).toHaveClass(
+      'border-border-heavy',
+      'checked:bg-text-primary',
+    );
     expect(screen.queryByTestId('ms-shell-current')).toBeNull();
   });
 

@@ -571,7 +571,8 @@ export default function UpdatesCard({ className }: { className: string }) {
           )}
           {latest && (latest.notes || latest.url) && (
             <details data-testid="ms-updates-notes">
-              <summary className="cursor-pointer text-text-secondary">
+              {/* 44 px tall at phone width, a finger's target, like the card's buttons (#178). */}
+              <summary className="cursor-pointer py-3 text-text-secondary sm:py-0">
                 {localize('com_mindstone_updates_notes', { 0: latest.version })}
               </summary>
               {/* Untrusted text from the release: formatted, with no HTML, images or non-https links (#173). */}

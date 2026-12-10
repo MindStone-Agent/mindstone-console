@@ -434,23 +434,17 @@ describe('MindStone > Users at phone width (console #169)', () => {
     lastLoginAt: '2026-12-09T15:00:00.000Z',
   });
 
-  it('lets an email wrap only after its @ or before a dot', () => {
-    const { container } = render(<>{breakableEmail('byhand.g8u3@corp.example.com')}</>);
-    // A <wbr> only after "@" and before each ".", and each piece one box (#178), so no other break.
+  it('lets an email wrap only after its @ (#178): never before a dot, never at a hyphen', () => {
+    const { container } = render(<>{breakableEmail('byhand.g8u3@corp-it.example.com')}</>);
+    // Two boxes: the part up to "@" and the domain, with the only break point between them.
     const pieces = [...container.querySelectorAll('span')];
-    expect(pieces.map((p) => p.textContent)).toEqual([
-      'byhand',
-      '.g8u3@',
-      'corp',
-      '.example',
-      '.com',
-    ]);
+    expect(pieces.map((p) => p.textContent)).toEqual(['byhand.g8u3@', 'corp-it.example.com']);
     for (const piece of pieces) expect(piece).toHaveClass('inline-block', 'max-w-full');
-    expect(container.querySelectorAll('wbr')).toHaveLength(4);
+    expect(container.querySelectorAll('wbr')).toHaveLength(1);
     expect(container.innerHTML.replace(/<span[^>]*>|<\/span>/g, '')).toBe(
-      'byhand<wbr>.g8u3@<wbr>corp<wbr>.example<wbr>.com',
+      'byhand.g8u3@<wbr>corp-it.example.com',
     );
-    expect(container.textContent).toBe('byhand.g8u3@corp.example.com');
+    expect(container.textContent).toBe('byhand.g8u3@corp-it.example.com');
   });
 
   it('keeps a username whole: one unbreakable piece, cut with an ellipsis, the full value in its tooltip', async () => {
@@ -632,7 +626,7 @@ describe('MindStone > Users first-run polish (#178)', () => {
     expect(heading).toHaveClass('focus:ring-2', 'focus:ring-ring-primary');
   });
 
-  it('addresses in the banner and the audit list break only after "@" or before "."', async () => {
+  it('addresses in the banner, the audit list and the rows break only after "@"', async () => {
     const LONG = person({
       id: 'long',
       email: 'sam.rivera.longer-address@finance-department.example.com',
@@ -657,16 +651,9 @@ describe('MindStone > Users first-run polish (#178)', () => {
       const pieces = [...where.querySelectorAll('span.inline-block.max-w-full')].map(
         (p) => p.textContent,
       );
-      // "finance-department" is one piece: the hyphen inside it is never a break.
+      // The domain is one piece: no line starts with a dot, and its hyphen is never a break.
       expect(pieces).toEqual(
-        expect.arrayContaining([
-          'sam',
-          '.rivera',
-          '.longer-address@',
-          'finance-department',
-          '.example',
-          '.com',
-        ]),
+        expect.arrayContaining(['sam.rivera.longer-address@', 'finance-department.example.com']),
       );
     }
     expect(banner).toHaveTextContent(`Disabled ${LONG.email} and signed them out everywhere.`);
@@ -680,7 +667,7 @@ describe('MindStone > Users first-run polish (#178)', () => {
       const actions = within(row(email)).getByTestId('ms-user-actions');
       // Beside the details only once the list (an inline-size container) is 50rem wide; stacked below that.
       expect(actions).toHaveClass(
-        '[@container(min-width:50rem)]:w-[60%]',
+        '[@container(min-width:50rem)]:w-[22rem]',
         '[@container(min-width:50rem)]:shrink-0',
         'sm:justify-start',
       );
@@ -732,9 +719,10 @@ describe('MindStone > Users first-run polish (#178)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add a user' }));
     for (const name of ['Create', 'Cancel'])
       expect(screen.getByRole('button', { name })).toHaveClass('min-h-11');
-    // The form's fields too.
+    // The form's fields too: 44 px at phone width and one height (36 px) above it, the search field's.
     for (const label of ['Name', 'Email', 'Username', 'Role'])
-      expect(screen.getByLabelText(label, { exact: true })).toHaveClass('min-h-11', 'sm:min-h-0');
+      expect(screen.getByLabelText(label, { exact: true })).toHaveClass('h-11', 'sm:h-9');
+    expect(screen.getByRole('searchbox')).toHaveClass('h-11', 'sm:h-9');
   });
 
   it('Edit has the same width in every row: one grid cell, whatever the number of actions', async () => {
