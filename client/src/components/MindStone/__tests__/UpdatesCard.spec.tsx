@@ -767,6 +767,36 @@ describe('UpdatesCard: the host updater on by default (MindStone-Agent #453)', (
     expect(screen.getByTestId('ms-updates-off')).toBeInTheDocument();
   });
 
+  it('release checks off and the updater turned off, at once: both say so, Check now is disabled, no Update button', async () => {
+    mockGet.mockResolvedValue(
+      view({ installed: true, mode: 'off' }, { check: { ...newer.check, check: false } }),
+    );
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-off')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'com_mindstone_updates_check_now' })).toBeDisabled();
+    expect(screen.getByTestId('ms-updates-no-updater')).toHaveTextContent(
+      exact('com_mindstone_updates_updater_off'),
+    );
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ms-updates-command')).toBeInTheDocument();
+  });
+
+  it('release checks off and the updater not checking in, at once: both say so, with the fix, and no Update button', async () => {
+    mockGet.mockResolvedValue(
+      view({ mode: 'on', linger: false }, { check: { ...newer.check, check: false } }),
+    );
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-off')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'com_mindstone_updates_check_now' })).toBeDisabled();
+    expect(screen.getByTestId('ms-updates-no-updater')).toHaveTextContent(
+      exact('com_mindstone_updates_updater_not_running'),
+    );
+    expect(screen.getByTestId('ms-updates-not-running-fix')).toHaveTextContent(
+      exact('com_mindstone_updates_linger_not_running'),
+    );
+    expect(screen.queryByTestId('ms-updates-update')).not.toBeInTheDocument();
+  });
+
   it('a finished update names the version it came from', async () => {
     mockGet.mockResolvedValue({
       ...view({
