@@ -11,19 +11,29 @@
  * enough. Reading the gateway config needs read:configs; changing it needs
  * manage:configs; both platform-level, since there is one gateway for every
  * tenant.
+ *
+ * Role (#391, C-1): every route here also needs the Admin role. The gateway is
+ * told role "admin", so a custom role an Admin gave access:admin to must not
+ * reach it; both the capabilities and the role must pass.
  */
 const express = require('express');
 const mongoSanitize = require('express-mongo-sanitize');
 const { logger, SystemCapabilities } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
+const { requireMindStoneAdmin } = require('~/server/services/MindStone/admin');
 
 const router = express.Router();
 
 const requireRead = requireCapability(SystemCapabilities.READ_CONFIGS, { platformOnly: true });
 const requireManage = requireCapability(SystemCapabilities.MANAGE_CONFIGS, { platformOnly: true });
 
-router.use(requireJwtAuth, requireCapability(SystemCapabilities.ACCESS_ADMIN));
+router.use(
+  requireJwtAuth,
+  requireCapability(SystemCapabilities.ACCESS_ADMIN),
+  // The gateway is told "admin" below: only an Admin by role reaches it (#391).
+  requireMindStoneAdmin({ ok: false, error: 'The MindStone admin pages are for Admins.' }),
+);
 
 /** A learned memory's id, as the gateway checks it: e.g. 20261205T140233123Z-1a2b3c4d. */
 const LEARNED_ID = /^\d{8}T\d{9}Z-[0-9a-f]{8}$/;

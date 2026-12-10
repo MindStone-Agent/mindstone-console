@@ -48,14 +48,25 @@ const ADMIN = 'access:admin';
 const READ = 'read:configs';
 const MANAGE = 'manage:configs';
 
+/**
+ * The callers. The Admin ones have the Admin role and differ in capabilities, which these tests pin; the role
+ * check (#391, C-1) is pinned by `userWithAdminCaps` and `customRoleWithAdminCaps`, who hold every capability
+ * but not the Admin role, and must never reach the gateway.
+ */
 const CALLERS = {
   none: undefined,
-  user: { id: 'u-user', capabilities: [] },
-  adminOnly: { id: 'u-admin-only', capabilities: [ADMIN] },
-  readOnly: { id: 'u-read', capabilities: [ADMIN, READ] },
-  manage: { id: 'u-manage', capabilities: [ADMIN, READ, MANAGE] },
-  noAdminAccess: { id: 'u-no-admin', capabilities: [READ, MANAGE] },
-  tenant: { id: 'u-tenant', tenantId: 't1', capabilities: [ADMIN, READ, MANAGE] },
+  user: { id: 'u-user', role: 'USER', capabilities: [] },
+  adminOnly: { id: 'u-admin-only', role: 'ADMIN', capabilities: [ADMIN] },
+  readOnly: { id: 'u-read', role: 'ADMIN', capabilities: [ADMIN, READ] },
+  manage: { id: 'u-manage', role: 'ADMIN', capabilities: [ADMIN, READ, MANAGE] },
+  noAdminAccess: { id: 'u-no-admin', role: 'ADMIN', capabilities: [READ, MANAGE] },
+  tenant: { id: 'u-tenant', role: 'ADMIN', tenantId: 't1', capabilities: [ADMIN, READ, MANAGE] },
+  userWithAdminCaps: { id: 'u-user-caps', role: 'USER', capabilities: [ADMIN, READ, MANAGE] },
+  customRoleWithAdminCaps: {
+    id: 'u-custom',
+    role: 'OPERATORS',
+    capabilities: [ADMIN, READ, MANAGE],
+  },
 };
 
 const ENDPOINTS = [
@@ -181,7 +192,10 @@ function expectedStatus(caller, endpoint) {
     caller === 'user' ||
     caller === 'adminOnly' ||
     caller === 'noAdminAccess' ||
-    caller === 'tenant'
+    caller === 'tenant' ||
+    // Every capability, but not the Admin role (#391, C-1): refused before the gateway.
+    caller === 'userWithAdminCaps' ||
+    caller === 'customRoleWithAdminCaps'
   ) {
     return 403;
   }
