@@ -290,6 +290,9 @@ describe('theme registry', () => {
   });
 
   it('keeps the bundled gold for a theme that paints no series colors (#159)', () => {
+    // The bundled values first, so the comparison below can't pass on undefined === undefined.
+    expect(defaultTheme['rgb-favorite']).toBe('170 116 10');
+    expect(darkTheme['rgb-favorite']).toBe('200 133 12');
     expect(resolveTheme(compactTheme, 'light').colors['rgb-favorite']).toBe(
       defaultTheme['rgb-favorite'],
     );
