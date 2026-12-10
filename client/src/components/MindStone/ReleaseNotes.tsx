@@ -98,6 +98,8 @@ export default function ReleaseNotes({ notes }: { notes: string }) {
   const id = useId();
   const holder = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
+  /** Keeps the toggle while it has focus after Show less, even if the notes now fit, so focus isn't dropped. */
+  const [keep, setKeep] = useState(false);
   /** Whether the notes are taller than the box: then the box offers Show all (#178). */
   const [overflows, setOverflows] = useState(false);
   const measure = useCallback(() => {
@@ -145,13 +147,17 @@ export default function ReleaseNotes({ notes }: { notes: string }) {
           </ReactMarkdown>
         </div>
       </ScrollCue>
-      {(overflows || expanded) && (
+      {(overflows || expanded || keep) && (
         <button
           type="button"
           className="mt-2 min-h-11 rounded border border-accent-primary px-3 py-1 text-sm text-accent-primary hover:bg-surface-hover sm:min-h-0"
           aria-expanded={expanded}
           aria-controls={id}
-          onClick={() => setExpanded((open) => !open)}
+          onClick={() => {
+            setKeep(true);
+            setExpanded((open) => !open);
+          }}
+          onBlur={() => setKeep(false)}
           data-testid="ms-release-notes-toggle"
         >
           {localize(

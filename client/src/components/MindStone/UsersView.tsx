@@ -624,8 +624,8 @@ export default function MindStoneUsersView() {
                   className="flex flex-col gap-2 py-3"
                   data-testid={`ms-user-${u.email}`}
                 >
-                  {/* Above phone width the details and the actions share the row: the details shrink and wrap,
-                      and keep at least 24 px from the actions (#178). */}
+                  {/* Once the list is 50rem wide (an inline-size container) the details and the actions share the row: the
+                      details shrink and wrap, and keep at least 24 px from the actions (#178). */}
                   <div className="flex flex-col gap-3 [@container(min-width:50rem)]:flex-row [@container(min-width:50rem)]:items-start [@container(min-width:50rem)]:gap-6">
                     <div
                       className="min-w-0 [@container(min-width:50rem)]:flex-1"
@@ -640,9 +640,9 @@ export default function MindStoneUsersView() {
                         )}
                       </p>
                       <p className="flex flex-col break-words text-sm text-text-secondary">
-                        {/* The email may wrap, but only at "@" or "."; a username is never broken. Each is on its
+                        {/* The email may wrap, but only after its "@"; a username is never broken. Each is on its
                             own line at every width, so no separator hangs at a line's end, now that the details
-                            share the row with the actions above phone width (#169, #178). */}
+                            can share the row with the actions (#169, #178). */}
                         <span>{breakableEmail(u.email)}</span>
                         <span className="inline-flex max-w-full items-baseline gap-1 align-bottom">
                           <span className="shrink-0">

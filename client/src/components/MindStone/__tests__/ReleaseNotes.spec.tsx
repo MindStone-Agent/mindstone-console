@@ -231,3 +231,31 @@ describe('ReleaseNotes Show all (#178)', () => {
     expect(screen.queryByTestId('ms-release-notes-toggle')).toBeNull();
   });
 });
+
+it('keeps the toggle, and its focus, after Show less when the notes now fit (#178)', () => {
+  render(<ReleaseNotes notes={notes} />);
+  const box = () => screen.getByTestId('ms-release-notes');
+  const size = (scrollHeight: number, clientHeight: number) => {
+    Object.defineProperty(box(), 'scrollHeight', { configurable: true, value: scrollHeight });
+    Object.defineProperty(box(), 'clientHeight', { configurable: true, value: clientHeight });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+  };
+  size(900, 320);
+  const toggle = screen.getByRole('button', { name: 'Show all' });
+  toggle.focus();
+  fireEvent.click(toggle);
+  // The window widened while expanded: the notes now fit.
+  size(300, 300);
+  fireEvent.click(screen.getByRole('button', { name: 'Show less' }));
+  size(300, 300);
+  const after = screen.getByTestId('ms-release-notes-toggle');
+  expect(after).toHaveFocus();
+  // Once focus leaves, the toggle goes, since the notes fit.
+  act(() => {
+    after.blur();
+  });
+  size(300, 300);
+  expect(screen.queryByTestId('ms-release-notes-toggle')).toBeNull();
+});

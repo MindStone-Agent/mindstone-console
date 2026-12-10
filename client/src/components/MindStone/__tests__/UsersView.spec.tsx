@@ -703,7 +703,13 @@ describe('MindStone > Users first-run polish (#178)', () => {
     for (const label of ['Name', 'Email', 'Username', 'Role'])
       expect(screen.getByLabelText(label, { exact: true })).toHaveClass('border-border-heavy');
     for (const r of screen.getAllByRole('radio'))
-      expect(r).toHaveClass('appearance-none', 'checked:bg-text-primary', 'border-border-heavy');
+      expect(r).toHaveClass(
+        'appearance-none',
+        'checked:bg-text-primary',
+        'border-border-heavy',
+        // The focus ring's gap is the card's surface, not white (no halo in dark mode).
+        'focus-visible:ring-offset-surface-primary',
+      );
   });
 
   it('every button is at least 44 px tall at phone width', async () => {
