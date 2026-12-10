@@ -611,9 +611,9 @@ export default function UpdatesCard({ className }: { className: string }) {
           )}
           {/* The host updater's state (MindStone-Agent #453), whether or not a release is waiting: why there's no
               Update button, and the Linux lingering warning (only on an explicit false: macOS sends no field). */}
-          {/* Not while a run is going: the updater writes its heartbeat once per run, so a long one can look
-              silent although it's working. A waiting request says it waits, above. */}
-          {!local && !updaterReady && !busyRun && (view.installer || updater?.mode) && (
+          {/* Shown during a run too: the updater beats once a minute while it works (MindStone-Agent #453), so
+              a run that stops checking in has stopped (a logout, a reboot), and the Admin gets the fix. */}
+          {!local && !updaterReady && (view.installer || updater?.mode) && (
             <div data-testid="ms-updates-updater-state">
               <p className="text-text-secondary" data-testid="ms-updates-no-updater">
                 {localize(noUpdaterKey(view.installer, updater?.mode))}

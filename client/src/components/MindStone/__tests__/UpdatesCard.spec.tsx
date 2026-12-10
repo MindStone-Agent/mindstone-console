@@ -837,10 +837,11 @@ describe('UpdatesCard: the host updater on by default (MindStone-Agent #453)', (
     expect(screen.queryByTestId('ms-updates-linger')).not.toBeInTheDocument();
   });
 
-  it('while a run is going, it never says the updater is not checking in (a long run looks silent)', async () => {
+  it('a run whose updater stopped checking in (a logout, a reboot): it says so, with the fix', async () => {
     mockGet.mockResolvedValue({
       ...view({
         mode: 'on',
+        linger: false,
         status: { state: 'running', version: '0.3.0-beta', startedAt: '2026-12-06T01:00:00Z' },
       }),
       updateAvailable: false,
@@ -848,6 +849,26 @@ describe('UpdatesCard: the host updater on by default (MindStone-Agent #453)', (
     render(<UpdatesCard className="card" />);
     expect(await screen.findByTestId('ms-updates-run')).toHaveTextContent(
       'com_mindstone_updates_run_running:0.3.0-beta',
+    );
+    expect(screen.getByTestId('ms-updates-no-updater')).toHaveTextContent(
+      exact('com_mindstone_updates_updater_not_running'),
+    );
+    expect(screen.getByTestId('ms-updates-not-running-fix')).toHaveTextContent(
+      exact('com_mindstone_updates_linger_not_running'),
+    );
+  });
+
+  it('a waiting request while the updater checks in: it is picked up within a minute', async () => {
+    mockGet.mockResolvedValue(
+      view({
+        installed: true,
+        mode: 'on',
+        pending: { version: '0.3.0-beta', requestedBy: 'admin1', at: '2026-12-06T01:00:00Z' },
+      }),
+    );
+    render(<UpdatesCard className="card" />);
+    expect(await screen.findByTestId('ms-updates-pending')).toHaveTextContent(
+      /^com_mindstone_updates_pending:0\.3\.0-beta/,
     );
     expect(screen.queryByTestId('ms-updates-updater-state')).not.toBeInTheDocument();
   });
