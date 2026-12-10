@@ -56,12 +56,12 @@ describe('applyTheme', () => {
     );
   });
 
-  it('keeps a theme that paints its own series 4 on that colour for the favorite star (#159)', () => {
+  it('keeps a theme that paints its own series 4 on that color for the favorite star (#159)', () => {
     applyTheme({ 'rgb-series-4': '9 8 7' });
     expect(document.documentElement.style.getPropertyValue('--favorite')).toBe('9 8 7');
   });
 
-  it('applies a named favorite colour as it is (#159)', () => {
+  it('applies a named favorite color as it is (#159)', () => {
     applyTheme({ 'rgb-series-4': '9 8 7', 'rgb-favorite': '1 2 3' });
     expect(document.documentElement.style.getPropertyValue('--favorite')).toBe('1 2 3');
   });

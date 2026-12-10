@@ -125,7 +125,7 @@ export const darkTheme: IThemeRGB = {
    *  slot meets AA where the Console renders it and carries the white status
    *  glyph at 3:1 (themeContrast.spec, semanticTokens.spec; #159). Slot 8 is
    *  muted rather than the light mode's saturated indigo for that glyph.
-   *  Colour-blind separation, as themeContrast.spec measures it (Machado 2009
+   *  Color-blind separation, as themeContrast.spec measures it (Machado 2009
    *  at severity 1, CIEDE2000, every pair): each pair is at least as far apart
    *  as before #159, or 6.0. Worst pairs: protanopia 5.3 (1 and 6),
    *  deuteranopia 3.5 (1 and 6, as before #159), tritanopia 6.0 (3 and 7);
@@ -133,7 +133,7 @@ export const darkTheme: IThemeRGB = {
    *  Known limit: slots 1, 2, 3, 4, 6 and 7 sit at L* 60 to 61, so in grayscale
    *  they can't be told apart by lightness. The white glyph caps how light a
    *  slot may be (3:1) and badge and mark contrast sets how dark, which leaves
-   *  that one band; a non-colour cue in the meter is console #184. */
+   *  that one band; a non-color cue in the meter is console #184. */
   'rgb-series-1': '42 150 231', // #2a96e7 (cerulean)
   'rgb-series-2': '228 116 71', // #e47447 (orange)
   'rgb-series-3': '6 164 158', // #06a49e (aqua)
@@ -143,7 +143,9 @@ export const darkTheme: IThemeRGB = {
   'rgb-series-7': '83 167 53', // #53a735 (green)
   'rgb-series-8': '120 130 190', // #7882be (indigo)
 
-  /** The favorite star's gold (#159 review), kept apart from series 4 so the chart scale can take\n   *  the shade colour-blind separation needs without turning the star brown. At least 3:1 on every\n   *  surface the star is drawn on (themeContrast.spec). */
+  /** The favorite star's gold (#159 review), kept apart from series 4 so the chart scale can take
+   *  the shade color-blind separation needs without turning the star brown. At least 3:1 on every
+   *  surface the star is drawn on (themeContrast.spec). */
   'rgb-favorite': '200 133 12', // #c8850c
 
   /** Unchecked switch track. 3.38:1 against the page and the `surface-primary`

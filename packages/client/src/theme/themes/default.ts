@@ -112,7 +112,7 @@ export const defaultTheme: IThemeRGB = {
    *  (badge text 4.5:1 on its tint; icons, marks and edges 3:1, hovered and
    *  selected rows included) and carries the white status glyph at 3:1, all
    *  checked by themeContrast.spec and semanticTokens.spec (#159).
-   *  Colour-blind separation, as themeContrast.spec measures it (Machado 2009
+   *  Color-blind separation, as themeContrast.spec measures it (Machado 2009
    *  at severity 1, CIEDE2000, every pair, since the meter draws all eight):
    *  each pair is at least as far apart as before #159, or 6.0. Worst pairs:
    *  protanopia 1.9 (2 and 7, 1.6 before #159), deuteranopia 4.6 (6 and 8),
@@ -129,7 +129,9 @@ export const defaultTheme: IThemeRGB = {
   'rgb-series-7': '10 120 9', // #0a7809 (green)
   'rgb-series-8': '56 75 177', // #384bb1 (indigo)
 
-  /** The favorite star's gold (#159 review), kept apart from series 4 so the chart scale can take\n   *  the shade colour-blind separation needs without turning the star brown. At least 3:1 on every\n   *  surface the star is drawn on (themeContrast.spec). */
+  /** The favorite star's gold (#159 review), kept apart from series 4 so the chart scale can take
+   *  the shade color-blind separation needs without turning the star brown. At least 3:1 on every
+   *  surface the star is drawn on (themeContrast.spec). */
   'rgb-favorite': '170 116 10', // #aa740a
 
   /** Unchecked switch track. 3.03:1 against the white page and the

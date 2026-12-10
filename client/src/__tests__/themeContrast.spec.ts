@@ -207,7 +207,7 @@ const TOGGLE_EDGE_BESIDE: SeriesBg[] = [
 ];
 /**
  * The favorite star on a tool card (ToolCard.tsx), drawn in `text-favorite`: a gold that means
- * "favorite", kept apart from series 4 so the chart scale can take the shade colour-blind separation
+ * "favorite", kept apart from series 4 so the chart scale can take the shade color-blind separation
  * needs (#159 review). What it sits on: the dialog, the card at rest and hovered, and a selected card.
  */
 const FAVORITE_ON: SeriesBg[] = [
@@ -734,9 +734,9 @@ describe('MindStone Classic', () => {
 });
 
 /**
- * Colour-blind separation (#159 review). A pair of series that one component draws together has to stay
- * as far apart under each simulated colour-vision deficiency as it was before #159 changed the colors,
- * or at least CVD_FLOOR apart: the colors were moved for contrast, and that may not cost a colour-blind
+ * Color-blind separation (#159 review). A pair of series that one component draws together has to stay
+ * as far apart under each simulated color-vision deficiency as it was before #159 changed the colors,
+ * or at least CVD_FLOOR apart: the colors were moved for contrast, and that may not cost a color-blind
  * reader a distinction they had. Simulation: Machado, Oliveira and Fernandes (2009) at severity 1,
  * applied in linear sRGB; distance: CIEDE2000 in CIELAB (D65). The meter draws all eight series, so
  * every pair counts.
@@ -855,7 +855,7 @@ const CLASSIC_SETS = new Set(
     .map((name) => Number(name.slice(-1))),
 );
 
-describe('Colour-blind separation of the series drawn together (#159)', () => {
+describe('Color-blind separation of the series drawn together (#159)', () => {
   it("Classic's own series are read from its stylesheet", () => {
     expect([...CLASSIC_SETS].sort()).toEqual([1, 4]);
   });

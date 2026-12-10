@@ -225,7 +225,7 @@ html {
   /* Categorical series scale, LibreChat's hues (each within 1 degree), re-stepped in lightness so each
      meets AA where the Console renders it (badge text 4.5:1 on its own tint; icons, marks and edges
      3:1, on hovered and selected rows too) while every pair stays at least as far apart under
-     colour-blind simulation as before, or 6.0 (themeContrast.spec; #159). Amber (4) is a brown here;
+     color-blind simulation as before, or 6.0 (themeContrast.spec; #159). Amber (4) is a brown here;
      the favorite star has its own gold (--favorite). The figures are in the theme objects. */
   --series-1: 0 104 183;
   --series-2: 207 80 17;
@@ -348,7 +348,7 @@ html {
   --text-on-status: var(--white);
 
   /* Categorical series scale, the same hues stepped for the dark surface: AA where the Console renders
-     it, and the same colour-blind floor (themeContrast.spec; #159). Most slots share one lightness band,
+     it, and the same color-blind floor (themeContrast.spec; #159). Most slots share one lightness band,
      set by the white status glyph above and badge and mark contrast below; see dark.ts and #184. */
   --series-1: 42 150 231;
   --series-2: 228 116 71;
