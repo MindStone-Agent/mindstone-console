@@ -97,3 +97,53 @@ describe('SelectedModelLabel', () => {
     expect(screen.getByTestId('trigger').textContent).toBe('Shown name');
   });
 });
+
+/** The agent's name in the conversation header (MindStone-Agent #417): text, capped, whole in a tooltip. */
+describe("SelectedModelLabel: a MindStone agent's name in the header", () => {
+  const name = () => screen.getByTestId('model-selector-name');
+
+  it('shows a name within the cap as it is, with no tooltip', () => {
+    show([twoAgents], selected, 'Juniper');
+    expect(name().textContent).toBe('Juniper');
+    expect(name()).not.toHaveAttribute('title');
+  });
+
+  it('caps an overlong name at 40 characters, the whole name in its tooltip', () => {
+    const long = 'Q'.repeat(200);
+    show([twoAgents], selected, long);
+    expect(Array.from(name().textContent ?? '')).toHaveLength(40);
+    expect(name().textContent?.endsWith('…')).toBe(true);
+    expect(name()).toHaveAttribute('title', long);
+  });
+
+  it('renders HTML in a name as text: no element is made from it', () => {
+    const hostile = '<img src=x onerror=alert(1)>';
+    show([twoAgents], selected, hostile);
+    expect(name().textContent).toBe(hostile);
+    expect(name().innerHTML).toBe('&lt;img src=x onerror=alert(1)&gt;');
+    expect(screen.getByTestId('trigger').querySelector('img')).toBeNull();
+  });
+
+  it('takes bidi overrides and zero-width characters out of a name', () => {
+    show([twoAgents], selected, '\u202EJu\u200Dni\u200Bper\u2069');
+    expect(name().textContent).toBe('Juniper');
+  });
+
+  it('shows the new name when the names are read again and the header re-renders', () => {
+    const { rerender } = show([twoAgents], selected, 'Juniper');
+    expect(name().textContent).toBe('Juniper');
+    rerender(
+      <button type="button" data-testid="trigger">
+        <SelectedModelLabel displayValue="Sage" endpoints={[twoAgents]} selectedValues={selected} />
+      </button>,
+    );
+    expect(name().textContent).toBe('Sage');
+  });
+
+  it("leaves another endpoint's model as it is, however long", () => {
+    const long = 'm'.repeat(60);
+    show([other, oneAgent], { endpoint: 'openAI', model: 'gpt-x', modelSpec: '' }, long);
+    expect(name().textContent).toBe(long);
+    expect(name()).not.toHaveAttribute('title');
+  });
+});
