@@ -429,7 +429,7 @@ export async function consoleApi<T = unknown>(
   method: string,
   url: string,
   body?: unknown,
-  options: { deadline?: number } = {},
+  options: { deadline?: number; headers?: Record<string, string> } = {},
 ): Promise<{ status: number; json: T }> {
   const token = await accessToken(page, options);
   const { status, text } = await pageRequest(
@@ -437,7 +437,7 @@ export async function consoleApi<T = unknown>(
     {
       method,
       url,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      headers: { ...options.headers, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     },
     options.deadline,
@@ -453,6 +453,7 @@ export async function consoleApi<T = unknown>(
 
 export type StoredMessage = {
   messageId: string;
+  createdAt?: string;
   parentMessageId?: string;
   isCreatedByUser?: boolean;
   unfinished?: boolean;
@@ -520,10 +521,18 @@ export async function sendAndWaitForReply(
 ): Promise<Reply> {
   const input = page.getByRole('textbox', { name: 'Message input' });
   await expect(input).toBeVisible({ timeout: 30_000 });
+  // The user turns already in this conversation (console #198): an earlier turn with the same text is never this one.
+  const before = conversationId(page.url());
+  const priorUserIds = before
+    ? await consoleApi<StoredMessage[]>(page, 'GET', `/api/messages/${encodeURIComponent(before)}`).then(({ status, json }) => {
+        if (status !== 200 || !Array.isArray(json)) throw new Error(`the conversation's turns before the send could not be read (GET /api/messages answered ${status})`);
+        return json.filter((m) => m.isCreatedByUser).map((m) => m.messageId);
+      })
+    : [];
   await input.click();
   await input.fill(text);
   await input.press('Enter');
-  return waitForReplyTo(page, text, timeoutMs);
+  return waitForReplyTo(page, text, timeoutMs, { priorUserIds });
 }
 
 export type Reply = {
@@ -540,18 +549,23 @@ export type Reply = {
   endedBy: string;
 };
 
-// The reply wait's verdict (console #198), shared with lib/reply-wait.selftest.mjs so the self-test runs the same code.
+// The reply wait (console #198), shared with lib/reply-wait.selftest.mjs so the self-test runs the same code.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const replyWait = require('./reply-wait.js') as {
+  STATUS_HEADERS: Record<string, string>;
+  statusPath: (conversationId: string) => string;
   createReplyWait: () => {
     step: (poll: ReplyPoll, nowMs: number) => ReplyVerdict;
     readonly last: ReplyVerdict | undefined;
   };
+  pollOnce: <S, M>(read: { status: () => Promise<S>; messages: () => Promise<M> }) => Promise<{ status: S; messages: M }>;
+  describeEnd: (input: Record<string, unknown>) => Record<string, unknown> & { endedBy: string };
 };
 type ReplyPoll = {
-  messages?: Array<{ messageId: string; parentMessageId?: string; isCreatedByUser?: boolean; unfinished?: boolean; text: string; errorText?: string }>;
+  messages?: Array<{ messageId: string; parentMessageId?: string; isCreatedByUser?: boolean; unfinished?: boolean; text: string; errorText?: string; createdAt?: string }>;
   messagesStatus?: number;
   userText?: string;
+  priorUserIds?: string[];
   status?: { httpStatus: number; json?: unknown };
 };
 type ReplyVerdict = {
@@ -559,26 +573,14 @@ type ReplyVerdict = {
   endedBy?: string;
   user?: { messageId: string; text: string };
   reply?: { messageId: string; text: string; unfinished?: boolean; errorText?: string };
+  replies: number;
   state: string;
   timeoutRule: string;
 };
 
-/** The status answer as evidence: its HTTP status and the fields that decide the wait, never the reply's content. */
-function statusEvidence(status: ReplyPoll['status']): Record<string, unknown> | undefined {
-  if (!status) return undefined;
-  const body = status.json && typeof status.json === 'object' ? (status.json as Record<string, unknown>) : undefined;
-  return {
-    httpStatus: status.httpStatus,
-    ...(body && 'active' in body ? { active: body.active } : {}),
-    ...(typeof body?.status === 'string' ? { job: body.status } : {}),
-    ...(typeof body?.code === 'string' ? { code: body.code } : {}),
-    ...(body === undefined && typeof status.json === 'string' ? { body: status.json.slice(0, 80) } : {}),
-  };
-}
-
 /**
  * One line per reply wait in logs/<step>-reply-waits.jsonl (console #198): which turn, the reply's id, the
- * status answer that ended the wait and when, and the rule. A J6-J12 failure can be traced from it alone.
+ * status answer that ended the wait and when, and the rule. A chat step's failure can be traced from it alone.
  */
 function recordReplyWait(entry: Record<string, unknown>): void {
   let step = 'j';
@@ -595,16 +597,21 @@ function recordReplyWait(entry: Record<string, unknown>): void {
 /**
  * Waits until the assistant's reply to a user turn is done, then requires both turns to be visible on screen.
  * `text` is the user turn; without it, the conversation's first user turn is used (the one Start a chat sends by
- * itself in the #102 flow). Returns the reply as stored.
+ * itself in the #102 flow). `priorUserIds`: the user turns stored before the send, never this one (an earlier turn
+ * with the same text). Returns the reply as stored.
  *
- * Done is the turn's real end, never "the text stopped changing" (console #198: a proposal block the gateway holds
- * back makes the text go quiet while the turn still runs). Each poll reads the stored messages and the Console's
- * generation state (GET /api/agents/chat/status); lib/reply-wait.js decides. The wait ends by one rule: completed
- * (returned), stopped (thrown: the reply was stopped before it ended), or at the limit timeout-active (the turn
- * still running), timeout-no-reply or timeout-status (the status answer unreadable: never a pass). Every wait is
- * recorded in logs/<step>-reply-waits.jsonl, and a thrown wait's message carries the same evidence.
+ * Done is read from the Console's generation state as well as the stored rows (lib/reply-wait.js): each poll reads
+ * GET /api/agents/chat/status first, then GET /api/messages. The wait ends by one rule: completed (returned);
+ * ended-unfinished, stopped or error (thrown: the reply was stored unfinished with no turn running, on two polls
+ * in a row); at the limit timeout-active, timeout-no-reply or timeout-status; or stall (a call threw). Every wait
+ * is recorded in logs/<step>-reply-waits.jsonl, and a thrown wait's message carries the same evidence.
  */
-export async function waitForReplyTo(page: Page, text: string | undefined, timeoutMs = 240_000): Promise<Reply> {
+export async function waitForReplyTo(
+  page: Page,
+  text: string | undefined,
+  timeoutMs = 240_000,
+  options: { priorUserIds?: string[] } = {},
+): Promise<Reply> {
   await page.waitForURL((url) => conversationId(url.toString()) !== undefined, { timeout: 60_000 });
   const convo = conversationId(page.url())!;
   const turn = text === undefined ? 'the first turn' : `"${text}"`;
@@ -612,70 +619,73 @@ export async function waitForReplyTo(page: Page, text: string | undefined, timeo
   const startedAt = new Date().toISOString();
   let polls = 0;
   let lastStatus: ReplyPoll['status'];
-  let lastStored: StoredMessage[] | undefined;
   let lastStatusAt = '';
-  const evidence = (endedBy: string, verdict: ReplyVerdict | undefined) => ({
-    turn: text === undefined ? null : text.slice(0, 120),
-    conversationId: convo,
-    userMessageId: verdict?.user?.messageId ?? null,
-    replyMessageId: verdict?.reply?.messageId ?? null,
-    endedBy,
-    state: verdict?.state ?? 'no poll answered',
-    status: statusEvidence(lastStatus) ?? null,
-    statusAt: lastStatusAt || null,
-    startedAt,
-    endedAt: new Date().toISOString(),
-    polls,
-  });
-  // Each call is bounded by the loop's own deadline, so a stalled request can't outlive the reply limit; one the
-  // deadline cut short ends the loop as the reply limit, not as a stall (lib/stall.js pollBefore).
-  const result = await stall.pollBefore<ReplyVerdict>(timeoutMs, async (deadline, started) => {
-    const stalled = (what: string) => (error: unknown) => {
-      if (!isStall(error)) throw error;
-      throw new Error(
-        `${(error as Error).message}, polling ${what} for the reply to ${turn} (${Math.round((stall.now() - started) / 1000)}s into its ${Math.round(timeoutMs / 1000)}s limit)`,
+  let lastStored: StoredMessage[] | undefined;
+  const end = (endedBy: string, verdict: ReplyVerdict | undefined, error?: unknown) => {
+    const record = replyWait.describeEnd({
+      turn: text,
+      conversationId: convo,
+      verdict,
+      endedBy,
+      lastStatus,
+      lastStatusAt,
+      startedAt,
+      endedAt: new Date().toISOString(),
+      polls,
+      error,
+    });
+    recordReplyWait(record);
+    return record;
+  };
+  let result: { value?: ReplyVerdict; cut?: string };
+  try {
+    // Each call is bounded by the loop's own deadline, so a stalled request can't outlive the reply limit; one the
+    // deadline cut short ends the loop as the reply limit, not as a stall (lib/stall.js pollBefore).
+    result = await stall.pollBefore<ReplyVerdict>(timeoutMs, async (deadline) => {
+      const read = await replyWait.pollOnce({
+        status: () => consoleApi<unknown>(page, 'GET', replyWait.statusPath(convo), undefined, { deadline, headers: replyWait.STATUS_HEADERS }),
+        messages: () => consoleApi<StoredMessage[]>(page, 'GET', `/api/messages/${encodeURIComponent(convo)}`, undefined, { deadline }),
+      });
+      polls += 1;
+      lastStatus = { httpStatus: read.status.status, json: read.status.json };
+      lastStatusAt = new Date().toISOString();
+      const stored = read.messages.status === 200 && Array.isArray(read.messages.json) ? read.messages.json : undefined;
+      lastStored = stored;
+      const verdict = wait.step(
+        {
+          messagesStatus: read.messages.status,
+          messages: stored?.map((m) => ({
+            messageId: m.messageId,
+            parentMessageId: m.parentMessageId,
+            isCreatedByUser: m.isCreatedByUser,
+            unfinished: m.unfinished,
+            text: messageText(m),
+            errorText: messageError(m),
+            createdAt: m.createdAt,
+          })),
+          userText: text,
+          priorUserIds: options.priorUserIds,
+          status: lastStatus,
+        },
+        Date.now(),
       );
-    };
-    const messages = await consoleApi<StoredMessage[]>(page, 'GET', `/api/messages/${encodeURIComponent(convo)}`, undefined, { deadline }).catch(
-      stalled('the messages'),
-    );
-    const status = await consoleApi<unknown>(page, 'GET', `/api/agents/chat/status/${encodeURIComponent(convo)}`, undefined, { deadline }).catch(
-      stalled('the turn status'),
-    );
-    polls += 1;
-    lastStatus = { httpStatus: status.status, json: status.json };
-    lastStatusAt = new Date().toISOString();
-    const stored = messages.status === 200 && Array.isArray(messages.json) ? messages.json : undefined;
-    lastStored = stored;
-    const verdict = wait.step(
-      {
-        messagesStatus: messages.status,
-        messages: stored?.map((m) => ({
-          messageId: m.messageId,
-          parentMessageId: m.parentMessageId,
-          isCreatedByUser: m.isCreatedByUser,
-          unfinished: m.unfinished,
-          text: messageText(m),
-          errorText: messageError(m),
-        })),
-        userText: text,
-        status: lastStatus,
-      },
-      Date.now(),
-    );
-    return verdict.done ? verdict : undefined;
-  });
+      return verdict.done ? verdict : undefined;
+    });
+  } catch (error) {
+    // A STALL, a token failure, a closed page: the evidence is written all the same, and the error carries it.
+    const record = end('stall', wait.last, error);
+    throw new Error(`reply wait ended by stall, polling for the reply to ${turn}: ${String(record.errorMessage)} (${JSON.stringify(record)})`, { cause: error });
+  }
   const verdict = result.value ?? wait.last;
   const endedBy = result.value?.endedBy ?? wait.last?.timeoutRule ?? 'timeout-no-reply';
-  const record = evidence(endedBy, verdict);
-  recordReplyWait(record);
+  const record = end(endedBy, verdict);
   const why = `(${JSON.stringify(record)})`;
   if (!result.value) {
     const cut = result.cut ? `; the final poll got no answer before the limit: ${result.cut}` : '';
     throw new Error(`reply wait ended by ${endedBy}: no finished reply to ${turn} within ${Math.round(timeoutMs / 1000)}s (last poll: ${verdict?.state ?? 'none answered'}${cut}) ${why}`);
   }
   if (endedBy !== 'completed') {
-    throw new Error(`reply wait ended by ${endedBy}: the reply to ${turn} was stored unfinished with no turn running ${why}`);
+    throw new Error(`reply wait ended by ${endedBy}: the reply to ${turn} was stored unfinished with no turn running, on two polls in a row ${why}`);
   }
   const user = verdict!.user!;
   const reply = verdict!.reply!;
