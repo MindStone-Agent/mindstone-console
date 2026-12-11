@@ -21,13 +21,16 @@
 // The rules that end a wait:
 // - completed: no job running, the reply stored and not unfinished;
 // - ended-unfinished / stopped / error: no job running and the reply stored unfinished, seen on two polls in a row
-//   (one poll can straddle the final write). `stopped` when the job record says aborted, `error` when it says error;
-//   a finished job's record is usually gone already, so most such turns end as `ended-unfinished` (a Stop, a
-//   disconnect, or an error the Console stored no error row for: it stores none when a partial row exists);
+//   (the same reply, the same rule). With the status read first, one poll can't pair a stale row with "no job
+//   running", so the second poll is an extra layer, not the fix. `stopped` when the job record says aborted (that
+//   includes an approval prompt that expired: the status route doesn't say why a job aborted, and the record it reads
+//   can belong to a newer job on the same conversation); `error` when it says error. A finished job's record is
+//   usually gone already, so most such turns end as `ended-unfinished` (a Stop, a disconnect, or an error the Console
+//   stored no error row for: it stores none when a partial row exists);
 // - timeout-active (the turn still running or finishing at the limit), timeout-no-reply, timeout-status (the status
 //   answer unreadable);
-// - stall: a call threw (a STALL, a token failure, a closed page): `describeEnd` records it with the error's class
-//   and its message, credentials redacted.
+// - stall: a call threw (a STALL, a token failure, a closed page), or the turns before the send couldn't be read:
+//   `describeEnd` records it with the error's class and its message, redacted as `redact` says.
 // Pure, so lib/reply-wait.selftest.mjs runs the same code offline.
 
 const ENDED_BY = Object.freeze({
@@ -145,12 +148,26 @@ async function pollOnce(read) {
   return { status, messages };
 }
 
-/** An error's message with credentials redacted (bearer tokens, JWTs, long secrets after key=), cut to 300 characters. */
+/**
+ * An error's message with these redacted, then cut to 300 characters:
+ * - `Bearer <token>` and `Basic <credentials>`, in any case;
+ * - cookies: a `Cookie:` or `Set-Cookie:` value to the end of its line, and `connect.sid=...`;
+ * - JWTs (`eyJ....`);
+ * - the value after `token`, `key`, `secret`, `password` or `authorization` and `:` or `=` (8 characters or more);
+ * - unlabelled key-like strings: `sk-`/`pk-`/`rk-` keys, 32 or more hex digits in a row, and 40 or more base64-like
+ *   characters in a row (a UUID, with its dashes, is not one).
+ * Anything else is left as written.
+ */
 function redact(text) {
   return String(text)
-    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/g, 'Bearer [redacted]')
+    .replace(/\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
+    .replace(/\b((?:set-)?cookie\s*:)[^\r\n]*/gi, '$1 [redacted]')
+    .replace(/\bconnect\.sid=[^\s;,"']+/gi, 'connect.sid=[redacted]')
     .replace(/eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]*/g, '[redacted-jwt]')
     .replace(/((?:token|key|secret|password|authorization)["']?\s*[:=]\s*["']?)[^\s"',;&]{8,}/gi, '$1[redacted]')
+    .replace(/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{12,}/g, '[redacted-key]')
+    .replace(/\b[A-Fa-f0-9]{32,}\b/g, '[redacted-hex]')
+    .replace(/[A-Za-z0-9+/_]{40,}={0,2}/g, '[redacted-secret]')
     .slice(0, 300);
 }
 
@@ -169,7 +186,7 @@ function describeEnd(input) {
     replyMessageId: input.verdict?.reply?.messageId ?? null,
     replies: input.verdict?.replies ?? 0,
     endedBy: input.error ? ENDED_BY.stall : input.endedBy,
-    state: input.verdict?.state ?? 'no poll answered',
+    state: input.state ?? input.verdict?.state ?? 'no poll answered',
     status: status
       ? {
           httpStatus: status.httpStatus,

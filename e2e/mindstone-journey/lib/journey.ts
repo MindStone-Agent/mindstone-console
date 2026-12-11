@@ -523,12 +523,30 @@ export async function sendAndWaitForReply(
   await expect(input).toBeVisible({ timeout: 30_000 });
   // The user turns already in this conversation (console #198): an earlier turn with the same text is never this one.
   const before = conversationId(page.url());
-  const priorUserIds = before
-    ? await consoleApi<StoredMessage[]>(page, 'GET', `/api/messages/${encodeURIComponent(before)}`).then(({ status, json }) => {
-        if (status !== 200 || !Array.isArray(json)) throw new Error(`the conversation's turns before the send could not be read (GET /api/messages answered ${status})`);
+  let priorUserIds: string[] = [];
+  if (before) {
+    const startedAt = new Date().toISOString();
+    try {
+      priorUserIds = await consoleApi<StoredMessage[]>(page, 'GET', `/api/messages/${encodeURIComponent(before)}`).then(({ status, json }) => {
+        if (status !== 200 || !Array.isArray(json)) throw new Error(`GET /api/messages answered ${status}`);
         return json.filter((m) => m.isCreatedByUser).map((m) => m.messageId);
-      })
-    : [];
+      });
+    } catch (error) {
+      // Recorded like a wait that stalled, before anything is sent: the evidence says why the step never sent.
+      const record = replyWait.describeEnd({
+        turn: text,
+        conversationId: before,
+        endedBy: 'stall',
+        state: "before the send: the conversation's earlier turns could not be read",
+        startedAt,
+        endedAt: new Date().toISOString(),
+        polls: 0,
+        error,
+      });
+      recordReplyWait(record);
+      throw new Error(`reply wait ended by stall, before sending ${JSON.stringify(text.slice(0, 120))}: ${String(record.errorMessage)} (${JSON.stringify(record)})`);
+    }
+  }
   await input.click();
   await input.fill(text);
   await input.press('Enter');
@@ -674,7 +692,8 @@ export async function waitForReplyTo(
   } catch (error) {
     // A STALL, a token failure, a closed page: the evidence is written all the same, and the error carries it.
     const record = end('stall', wait.last, error);
-    throw new Error(`reply wait ended by stall, polling for the reply to ${turn}: ${String(record.errorMessage)} (${JSON.stringify(record)})`, { cause: error });
+    // No `cause`: the raw error may carry what the record redacts, and the report prints a cause.
+    throw new Error(`reply wait ended by stall, polling for the reply to ${turn}: ${String(record.errorMessage)} (${JSON.stringify(record)})`);
   }
   const verdict = result.value ?? wait.last;
   const endedBy = result.value?.endedBy ?? wait.last?.timeoutRule ?? 'timeout-no-reply';

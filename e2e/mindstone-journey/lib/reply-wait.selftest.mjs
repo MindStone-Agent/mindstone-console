@@ -106,6 +106,14 @@ function check(name, condition, detail) {
   const errored = { httpStatus: 200, json: { active: false, status: 'error' } };
   const e = runWait([poll([userTurn, cut], errored), poll([userTurn, cut], errored)]);
   check('case 4c: with the job record saying error, it ends as "error"', e.endedAt === 1 && e.endedBy === ENDED_BY.error, `ended at ${e.endedAt} by ${e.endedBy}`);
+  // The confirmation needs the same rule on both polls: the job record saying aborted, then gone, is two rules.
+  const flip = runWait([poll([userTurn, cut], aborted), poll([userTurn, cut], idle), poll([userTurn, cut], idle)]);
+  check('case 4d: an unfinished end whose rule changes between polls (aborted, then no job record) is confirmed only by two polls of the same rule', flip.endedAt === 2 && flip.endedBy === ENDED_BY.endedUnfinished, `ended at ${flip.endedAt} by ${flip.endedBy}`);
+  // ... and the same reply on both polls: a snapshot under the fallback id, then one under the reply's own id.
+  const fallback = reply('Here is', { messageId: 'u1_', unfinished: true, createdAt: '2026-12-11T15:00:11.000Z' });
+  const ownId = reply('Here is the skill, and', { messageId: 'r1', unfinished: true, createdAt: '2026-12-11T15:00:20.000Z' });
+  const moved = runWait([poll([userTurn, fallback], idle), poll([userTurn, fallback, ownId], idle), poll([userTurn, fallback, ownId], idle)]);
+  check('case 4e: an unfinished end whose reply changes between polls is confirmed only by two polls of the same reply', moved.endedAt === 2 && moved.verdict.reply.messageId === 'r1', `ended at ${moved.endedAt} with ${moved.verdict?.reply?.messageId}`);
 }
 
 // 5. Fail closed on the status answer: 404, a 500, a 200 without a boolean "active", a 200 that isn't JSON, and no
@@ -192,8 +200,25 @@ function check(name, condition, detail) {
     !/eyJhbGci|supersecretvalue123/.test(json) && json.includes('[redacted'),
     json,
   );
+  const leaks = [
+    ['lowercase bearer', 'authorization: bearer lowercasetokenvalue1', 'lowercasetokenvalue1'],
+    ['Basic auth', 'Authorization: Basic dXNlcjpzZWNyZXRwYXNz', 'dXNlcjpzZWNyZXRwYXNz'],
+    ['a Cookie header', 'Cookie: session=cookievalue42; other=x', 'cookievalue42'],
+    ['connect.sid', 'sent connect.sid=s%3Asidvalue99.sig', 'sidvalue99'],
+    ['an sk- key', 'used sk-proj-ABCDEFGHIJKLMNOP1234', 'ABCDEFGHIJKLMNOP1234'],
+    ['a hex secret', 'value 0123456789abcdef0123456789abcdef', '0123456789abcdef0123456789abcdef'],
+    ['a base64-like secret', 'blob QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU2Nzg5', 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU2Nzg5'],
+  ];
+  for (const [name, message, secret] of leaks) {
+    const leaked = JSON.stringify(describeEnd({ turn: ASK, conversationId: 'c1', endedBy: 'stall', polls: 0, error: new Error(message) }));
+    check(`case 9b: ${name} is redacted from the recorded message`, !leaked.includes(secret) && leaked.includes('[redacted'), leaked);
+  }
+  const uuid = describeEnd({ turn: ASK, conversationId: 'c1', endedBy: 'stall', polls: 0, error: new Error('STALL: GET /api/messages/3fa85f64-5717-4562-b3fc-2c963f66afa6 got no answer in 30s') });
+  check('case 9b: a conversation id (a UUID) in the message is kept', String(uuid.errorMessage ?? '').includes('3fa85f64-5717-4562-b3fc-2c963f66afa6'), JSON.stringify(uuid));
   const plain = describeEnd({ turn: ASK, conversationId: 'c1', verdict: undefined, endedBy: 'stall', polls: 0, error: new TypeError('page closed') });
   check('case 9c: any thrown error (a closed page) is recorded as "stall" with its class', plain.endedBy === ENDED_BY.stall && plain.errorClass === 'TypeError' && plain.errorMessage === 'page closed' && plain.state === 'no poll answered', JSON.stringify(plain));
+  const before = describeEnd({ turn: ASK, conversationId: 'c1', endedBy: 'stall', state: "before the send: the conversation's earlier turns could not be read", polls: 0, error: new Error('GET /api/messages answered 500') });
+  check('case 9e: a failure before the send is recorded as "stall" with its own state', before.endedBy === ENDED_BY.stall && String(before.state).startsWith('before the send') && before.errorMessage === 'GET /api/messages answered 500', JSON.stringify(before));
   const done = describeEnd({ turn: ASK, conversationId: 'c1', verdict: { user: userTurn, reply: reply('x'), replies: 1, state: 's' }, endedBy: 'completed', lastStatus: idle, polls: 2 });
   check('case 9d: a completed wait records its rule and reply id, and no error fields', done.endedBy === 'completed' && done.replyMessageId === 'r1' && !('errorClass' in done), JSON.stringify(done));
 }

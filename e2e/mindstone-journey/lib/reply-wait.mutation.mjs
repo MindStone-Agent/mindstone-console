@@ -117,6 +117,30 @@ const MUTANTS = [
     find: "  return String(text)\n    .replace(",
     replace: "  return String(text).slice(0, 300);\n  void String(text)\n    .replace(",
   },
+  {
+    name: "the confirmation doesn't need the same rule on both polls",
+    kills: "case 4d:",
+    find: "const confirmed = previous?.endedBy === verdict.endedBy && previous?.reply?.messageId === verdict.reply?.messageId;",
+    replace: "const confirmed = previous?.done === true && previous?.reply?.messageId === verdict.reply?.messageId;",
+  },
+  {
+    name: "the confirmation doesn't need the same reply on both polls",
+    kills: "case 4e:",
+    find: "const confirmed = previous?.endedBy === verdict.endedBy && previous?.reply?.messageId === verdict.reply?.messageId;",
+    replace: "const confirmed = previous?.endedBy === verdict.endedBy;",
+  },
+  {
+    name: "bearer and basic are redacted only as \"Bearer\" and \"Basic\"",
+    kills: "case 9b: lowercase bearer",
+    find: ".replace(/\\b(bearer|basic)\\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')",
+    replace: ".replace(/\\b(Bearer|Basic)\\s+[A-Za-z0-9._~+/=-]+/g, '$1 [redacted]')",
+  },
+  {
+    name: "cookie headers aren't redacted",
+    kills: "case 9b: a Cookie header",
+    find: ".replace(/\\b((?:set-)?cookie\\s*:)[^\\r\\n]*/gi, '$1 [redacted]')",
+    replace: "",
+  },
 ];
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reply-wait-mutation-'));
