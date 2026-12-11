@@ -11,10 +11,14 @@ const statusEvent = (text: string, conversationId = 'convo-1') => ({
   data: { status: 'reply_held', text, conversationId, messageId: 'reply-1' },
 });
 
-function renderLine(store: ReturnType<typeof createStore>, conversationId?: string | null) {
+function renderLine(
+  store: ReturnType<typeof createStore>,
+  conversationId?: string | null,
+  messageId?: string | null,
+) {
   return render(
     <Provider store={store}>
-      <ReplyStatusLine conversationId={conversationId} />
+      <ReplyStatusLine conversationId={conversationId} messageId={messageId} />
     </Provider>,
   );
 }
@@ -83,5 +87,32 @@ describe('the reply status line (MindStone-Agent #416)', () => {
     applyMindStoneReplyStatusEvent(store, statusEvent('  \n'));
     renderLine(store, 'convo-1');
     expect(screen.queryByTestId('reply-status')).toBeNull();
+  });
+
+  it('keeps an empty live region mounted, and puts the first status in that same element (so it is announced)', () => {
+    const store = createStore();
+    renderLine(store, 'convo-1');
+    const region = screen.getByRole('status');
+    expect(region).toBeEmptyDOMElement();
+    act(() => {
+      applyMindStoneReplyStatusEvent(store, statusEvent('Writing a proposal for your approval…'));
+    });
+    expect(screen.getByRole('status')).toBe(region);
+    expect(region).toHaveTextContent('Writing a proposal for your approval…');
+    expect(screen.getByTestId('reply-status').className).toContain('motion-safe:animate-pulse');
+    expect(screen.getByTestId('reply-status').className).not.toMatch(/(^| )animate-pulse/);
+  });
+
+  it("shows another reply's status only while this row's id is the client's placeholder", () => {
+    const store = createStore();
+    applyMindStoneReplyStatusEvent(store, statusEvent('Still writing…'));
+    const { unmount } = renderLine(store, 'convo-1', 'reply-2');
+    expect(screen.queryByTestId('reply-status')).toBeNull();
+    unmount();
+    const second = renderLine(store, 'convo-1', 'user-1_');
+    expect(screen.getByTestId('reply-status')).toHaveTextContent('Still writing…');
+    second.unmount();
+    renderLine(store, 'convo-1', 'reply-1');
+    expect(screen.getByTestId('reply-status')).toHaveTextContent('Still writing…');
   });
 });

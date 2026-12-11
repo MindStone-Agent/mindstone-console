@@ -5801,11 +5801,17 @@ class AgentClient extends BaseClient {
       }
       await this.publishRunContextMeta?.();
       try {
-        await run.resume(
-          resumeValue,
-          config,
-          { callbacks: { [Callback.TOOL_ERROR]: logToolError } },
-          commandOptions,
+        /** The continuation after a tool approval streams to the same browser: its reply statuses are a line under
+         *  the reply, as in chatCompletion, never thinking. */
+        await withMindStoneReplyStatusSink(
+          (status) => this.emitMindStoneReplyStatus(status),
+          () =>
+            run.resume(
+              resumeValue,
+              config,
+              { callbacks: { [Callback.TOOL_ERROR]: logToolError } },
+              commandOptions,
+            ),
         );
       } finally {
         reasoningLabel?.complete();

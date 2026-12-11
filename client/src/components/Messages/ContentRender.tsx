@@ -245,7 +245,7 @@ const ContentRender = memo(function ContentRender({
       {/** The gateway's status about the reply while it streams ("Writing a proposal for your
        *   approval…"): a line under the reply, not part of it. */}
       {isSubmitting && isLatestMessage && msg.isCreatedByUser !== true && (
-        <ReplyStatusLine conversationId={conversation?.conversationId} />
+        <ReplyStatusLine conversationId={conversation?.conversationId} messageId={msg.messageId} />
       )}
       {/** A turn that ran out of agent steps is incomplete, not broken. Rendered
        *   here rather than inside `ContentParts` because it is a message-level

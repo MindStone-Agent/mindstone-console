@@ -71,6 +71,45 @@ describe('MindStone reply statuses', () => {
     expect(out).toBe(textA + 'data: {"partial"');
   });
 
+  it('finds events ended with CR line ends (SSE allows them), and passes the rest as it came', async () => {
+    const cr = (text: string) => text.replace(/\n/g, '\r');
+    const statuses: MindStoneReplyStatus[] = [];
+    const out = await readAll(
+      takeMindStoneReplyStatuses(streamOf(cr(textA + statusChunk + textB + done), 3), (s) =>
+        statuses.push(s),
+      ),
+    );
+    expect(out).toBe(cr(textA + textB + done));
+    expect(statuses.map((s) => s.text)).toEqual(['Writing a proposal for your approval…']);
+  });
+
+  it('passes on a status chunk that also carries content, without its status fields', async () => {
+    const both = chunk(
+      { content: 'Kept text.', reasoning_content: 'Writing a proposal for your approval…\n' },
+      { mindstone: { status: 'reply_held' } },
+    );
+    const statuses: MindStoneReplyStatus[] = [];
+    const out = await readAll(
+      takeMindStoneReplyStatuses(streamOf(textA + both + done, 5), (s) => statuses.push(s)),
+    );
+    expect(statuses).toHaveLength(1);
+    expect(out.startsWith(textA)).toBe(true);
+    const forwarded = JSON.parse(out.slice(textA.length).split('\n\n')[0].slice(6));
+    expect(forwarded.choices[0].delta).toEqual({ content: 'Kept text.' });
+    expect(forwarded.mindstone).toBeUndefined();
+    expect(out.endsWith(done)).toBe(true);
+  });
+
+  it('reads a 2 MB event in 1 KB reads without scanning it again on every read', async () => {
+    const big = chunk({ content: 'x'.repeat(2_000_000) });
+    const started = Date.now();
+    const out = await readAll(
+      takeMindStoneReplyStatuses(streamOf(big + statusChunk + done, 1024), () => {}),
+    );
+    expect(out).toBe(big + done);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
   it('knows the MindStone endpoint by its x-mindstone headers', () => {
     expect(isMindStoneGatewayEndpoint({ 'x-mindstone-user-id': '{{LIBRECHAT_USER_ID}}' })).toBe(
       true,
@@ -102,6 +141,26 @@ describe('MindStone reply statuses', () => {
         { status: 'reply_held', text: 'Writing a proposal for your approval…' },
       ]);
       expect(response.headers.get('content-type')).toContain('text/event-stream');
+    });
+
+    it('keeps the response url, and drops the encoding and length headers of a body it changed', async () => {
+      const original = new Response(streamOf(textA + statusChunk + done), {
+        headers: {
+          'content-type': 'text/event-stream',
+          'content-length': '999',
+          'content-encoding': 'gzip',
+        },
+      });
+      Object.defineProperty(original, 'url', { value: 'http://gateway/v1/chat/completions' });
+      const wrapped = wrapMindStoneReplyStatusFetch((async () => original) as unknown as FetchLike);
+      const response = await withMindStoneReplyStatusSink(
+        () => {},
+        () => wrapped('http://gateway/v1/chat/completions'),
+      );
+      expect(response.url).toBe('http://gateway/v1/chat/completions');
+      expect(response.headers.get('content-length')).toBeNull();
+      expect(response.headers.get('content-encoding')).toBeNull();
+      expect(await response.text()).toBe(textA + done);
     });
 
     it('with no sink, returns the response as it came (the status reaches the reply as before)', async () => {

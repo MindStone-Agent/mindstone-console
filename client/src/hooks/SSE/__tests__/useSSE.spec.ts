@@ -156,4 +156,34 @@ describe('useSSE', () => {
     expect(mockStepHandler).toHaveBeenCalledTimes(1);
     unmount();
   });
+
+  const setStatus = () =>
+    getDefaultStore().set(mindstoneReplyStatusAtom, {
+      text: 'Writing a proposal for your approval…',
+      conversationId: 'conv-1',
+    });
+
+  it('a new submission clears a status left from an earlier reply', () => {
+    setStatus();
+    const { unmount } = renderHook(() => useSSE(submission, chatHelpers));
+    expect(getDefaultStore().get(mindstoneReplyStatusAtom)).toBeNull();
+    unmount();
+  });
+
+  it('a stream error clears the status', async () => {
+    const { unmount } = renderHook(() => useSSE(submission, chatHelpers));
+    setStatus();
+    await act(async () => {
+      await mockSSEInstances.at(-1)!.listeners.error({ data: JSON.stringify({ text: 'boom' }) });
+    });
+    expect(getDefaultStore().get(mindstoneReplyStatusAtom)).toBeNull();
+    unmount();
+  });
+
+  it('a cancel or unmount clears the status', () => {
+    const { unmount } = renderHook(() => useSSE(submission, chatHelpers));
+    setStatus();
+    unmount();
+    expect(getDefaultStore().get(mindstoneReplyStatusAtom)).toBeNull();
+  });
 });

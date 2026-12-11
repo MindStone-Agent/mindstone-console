@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { v4 } from 'uuid';
 import { SSE } from 'sse.js';
 import { useStore } from 'jotai';
-import { applyMindStoneReplyStatusEvent } from './mindstoneReplyStatus';
+import { applyMindStoneReplyStatusEvent, clearMindStoneReplyStatus } from './mindstoneReplyStatus';
 import { useSetRecoilState } from 'recoil';
 import {
   request,
@@ -98,6 +98,8 @@ export default function useSSE(
     }
 
     let { userMessage } = submission;
+    // A status line from an earlier reply never shows on this one.
+    clearMindStoneReplyStatus(jotaiStore);
 
     const payloadData = createPayload(submission);
     let { payload } = payloadData;
@@ -265,6 +267,7 @@ export default function useSSE(
     });
 
     sse.addEventListener('error', async (e: MessageEvent) => {
+      clearMindStoneReplyStatus(jotaiStore);
       /* @ts-ignore */
       if (e.responseCode === 401) {
         /* token expired, refresh and retry */
@@ -311,6 +314,7 @@ export default function useSSE(
     sse.stream();
 
     return () => {
+      clearMindStoneReplyStatus(jotaiStore);
       const isCancelled = sse.readyState <= 1;
       sse.close();
       if (isCancelled) {

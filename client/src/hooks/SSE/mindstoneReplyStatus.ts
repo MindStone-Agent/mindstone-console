@@ -42,3 +42,10 @@ export function applyMindStoneReplyStatusEvent(store: JotaiStore, data: unknown)
   }
   return false;
 }
+
+/** Clears the reply status line: a new submission, a stream error or transport failure, a cancel, an unmount. */
+export function clearMindStoneReplyStatus(store: JotaiStore): void {
+  if (store.get(mindstoneReplyStatusAtom) != null) {
+    store.set(mindstoneReplyStatusAtom, null);
+  }
+}

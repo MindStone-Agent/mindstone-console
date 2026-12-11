@@ -45,9 +45,44 @@ export function readMindStoneReplyStatus(chunk: unknown): MindStoneReplyStatus |
 }
 
 /**
- * The stream with each gateway status chunk taken out and handed to `sink`; every other byte passes through
- * unchanged. Events are read whole (up to the blank line that ends one), so a status split across network
- * reads is still found.
+ * Where the first event in `text` ends (just past the blank line that ends it), scanning from `from`; -1 when no
+ * whole event is there yet. A line ends at CRLF, LF or a lone CR (SSE allows all three); a CR at the very end waits
+ * for the next read (a LF may follow it), unless the stream has ended.
+ */
+function eventEnd(text: string, from: number, final: boolean): { end: number; scanned: number } {
+  // 1 or 2: a line break of that length at `at`; 0: none; -1: can't tell until more text arrives.
+  const breakAt = (at: number): number => {
+    if (at >= text.length) return final ? 0 : -1;
+    const char = text[at];
+    if (char === '\n') return 1;
+    if (char !== '\r') return 0;
+    if (at + 1 < text.length) return text[at + 1] === '\n' ? 2 : 1;
+    return final ? 1 : -1;
+  };
+  let at = from;
+  while (at < text.length) {
+    const first = breakAt(at);
+    if (first < 0) return { end: -1, scanned: at };
+    if (first === 0) {
+      at += 1;
+      continue;
+    }
+    const second = breakAt(at + first);
+    if (second < 0) return { end: -1, scanned: at };
+    if (second > 0) return { end: at + first + second, scanned: at + first + second };
+    at += first;
+  }
+  return { end: -1, scanned: at };
+}
+
+/**
+ * The stream with each gateway status event taken out and handed to `sink`. Events are read whole (up to the blank
+ * line that ends one, at CRLF, LF or CR line ends), so a status split across network reads is still found. Every
+ * other event passes through as it came. A status event that also carries content or tool calls (the gateway
+ * sends none) is passed on without its status fields, never dropped.
+ *
+ * Limits, stated: the stream is decoded and encoded again as UTF-8, so a byte-order mark is dropped and invalid
+ * UTF-8 becomes U+FFFD (the gateway writes valid UTF-8 JSON, with no BOM).
  */
 export function takeMindStoneReplyStatuses(
   body: ReadableStream<Uint8Array>,
@@ -56,6 +91,8 @@ export function takeMindStoneReplyStatuses(
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   let buffered = '';
+  /** How far `buffered` is known to hold no event end (a large event isn't scanned again on every read). */
+  let scanned = 0;
   /** Passes on each whole event in `buffered`, keeping a partial one; a status event is handed to the sink. */
   const flushEvents = (
     controller: TransformStreamDefaultController<Uint8Array>,
@@ -63,20 +100,22 @@ export function takeMindStoneReplyStatuses(
   ) => {
     let out = '';
     for (;;) {
-      const match = /\r?\n\r?\n/.exec(buffered);
-      if (match == null) {
+      const found = eventEnd(buffered, scanned, final);
+      if (found.end < 0) {
+        scanned = found.scanned;
         break;
       }
-      const end = match.index + match[0].length;
-      const event = buffered.slice(0, end);
-      buffered = buffered.slice(end);
-      const status = statusOfEvent(event);
-      if (status) {
+      const event = buffered.slice(0, found.end);
+      buffered = buffered.slice(found.end);
+      scanned = 0;
+      const taken = statusOfEvent(event);
+      if (taken) {
         try {
-          sink(status);
+          sink(taken.status);
         } catch {
           // A sink that fails loses the status line, never the reply.
         }
+        out += taken.forward ?? '';
         continue;
       }
       out += event;
@@ -84,6 +123,7 @@ export function takeMindStoneReplyStatuses(
     if (final && buffered) {
       out += buffered;
       buffered = '';
+      scanned = 0;
     }
     if (out) {
       controller.enqueue(encoder.encode(out));
@@ -103,21 +143,49 @@ export function takeMindStoneReplyStatuses(
   );
 }
 
-/** The status in one SSE event, read from its `data:` lines. */
-function statusOfEvent(event: string): MindStoneReplyStatus | undefined {
+/**
+ * The status in one SSE event, read from its `data:` lines, and what to pass on instead: nothing, or, when the
+ * chunk also carries content or tool calls, the chunk without its status fields.
+ */
+function statusOfEvent(
+  event: string,
+): { status: MindStoneReplyStatus; forward?: string } | undefined {
   if (!event.includes('"mindstone"')) {
     return undefined;
   }
   const data = event
-    .split(/\r?\n/)
+    .split(/\r\n|\r|\n/)
     .filter((line) => line.startsWith('data:'))
     .map((line) => line.slice(5).replace(/^ /, ''))
     .join('\n');
+  let chunk: unknown;
   try {
-    return readMindStoneReplyStatus(JSON.parse(data));
+    chunk = JSON.parse(data);
   } catch {
     return undefined;
   }
+  const status = readMindStoneReplyStatus(chunk);
+  if (!status) {
+    return undefined;
+  }
+  const parsed = chunk as {
+    mindstone?: unknown;
+    choices?: Array<{ delta?: Record<string, unknown> }>;
+  };
+  const delta = parsed.choices?.[0]?.delta;
+  const carries =
+    (typeof delta?.content === 'string' && delta.content !== '') ||
+    (Array.isArray(delta?.tool_calls) && delta.tool_calls.length > 0);
+  if (!carries) {
+    return { status };
+  }
+  const { mindstone: _status, ...rest } = parsed;
+  const { reasoning_content: _reasoning, ...keptDelta } = delta ?? {};
+  const kept = {
+    ...rest,
+    choices: [{ ...parsed.choices![0], delta: keptDelta }, ...(parsed.choices ?? []).slice(1)],
+  };
+  return { status, forward: `data: ${JSON.stringify(kept)}\n\n` };
 }
 
 /**
@@ -133,10 +201,17 @@ export function wrapMindStoneReplyStatusFetch(baseFetch: FetchLike): FetchLike {
     if (!sink || !response.body || !type.includes('text/event-stream')) {
       return response;
     }
-    return new Response(takeMindStoneReplyStatuses(response.body, sink), {
+    // The body is already decoded and is changed: its encoding and length headers no longer apply.
+    const headers = new Headers(response.headers);
+    headers.delete('content-encoding');
+    headers.delete('content-length');
+    const wrapped = new Response(takeMindStoneReplyStatuses(response.body, sink), {
       status: response.status,
       statusText: response.statusText,
-      headers: response.headers,
+      headers,
     });
+    // A Response built here has no url; the provider client may read it (in errors, for one).
+    Object.defineProperty(wrapped, 'url', { value: response.url });
+    return wrapped;
   };
 }
