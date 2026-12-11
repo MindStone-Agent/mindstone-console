@@ -2,7 +2,8 @@
  * Display names for MindStone's models (routes/mindstoneModelNames.js, #53):
  * any signed-in user gets { "mindstone/<agentId>": name }, the description
  * of each agent that has one, and nothing else from the gateway status; without a session, 401; a gateway failure gives
- * no names, not an error.
+ * no names, not an error. An Admin gets every agent's; anyone else only those of the agents in their own model list,
+ * the gateway's /v1/models asked with their id and role (#204).
  */
 const express = require('express');
 const request = require('supertest');
@@ -16,6 +17,33 @@ jest.mock('~/server/middleware', () => ({
 }));
 
 const router = require('../mindstoneModelNames');
+
+/** Every agent id a status lists, as model ids: the list a gateway without `routing.nonOwnerAgents` gives anyone. */
+const everyAgent = (status) =>
+  (status?.system?.agents ?? [])
+    .filter((agent) => typeof agent?.agentId === 'string')
+    .map((agent) => `mindstone/${agent.agentId}`);
+
+/**
+ * A gateway: `status` from /admin/status, and from /v1/models the ids `listFor(headers)` gives for the
+ * request's headers (by default every agent in `status`).
+ */
+function gateway(status, listFor = () => everyAgent(status)) {
+  return jest.fn(async (url, init) => {
+    if (url.endsWith('/admin/status')) return { ok: true, json: async () => status };
+    if (url.endsWith('/v1/models')) {
+      const ids = listFor(init.headers);
+      return {
+        ok: true,
+        json: async () => ({ object: 'list', data: ids.map((id) => ({ id, object: 'model' })) }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  });
+}
+
+/** The calls a fetch mock had to one gateway path. */
+const callsTo = (fetchMock, path) => fetchMock.mock.calls.filter(([url]) => url.endsWith(path));
 
 function app(user) {
   const a = express();
@@ -49,7 +77,7 @@ describe('MindStone model names (#53)', () => {
     process.env.MINDSTONE_GATEWAY_URL = 'http://gateway:18789/v1';
     process.env.MINDSTONE_GATEWAY_TOKEN = 'service-token';
     process.env.MINDSTONE_ADMIN_TOKEN = 'admin-token';
-    global.fetch = jest.fn(async () => ({ ok: true, json: async () => STATUS }));
+    global.fetch = gateway(STATUS);
   });
   afterEach(() => {
     process.env = { ...env };
@@ -93,11 +121,13 @@ describe('MindStone model names (#53)', () => {
 
   it('asks the gateway once for requests that arrive together, and remembers a failure', async () => {
     let finish;
-    global.fetch = jest.fn(
-      () =>
-        new Promise((resolve) => {
-          finish = () => resolve({ ok: true, json: async () => STATUS });
-        }),
+    const answer = gateway(STATUS);
+    global.fetch = jest.fn((url, init) =>
+      url.endsWith('/admin/status')
+        ? new Promise((resolve) => {
+            finish = () => resolve(answer(url, init));
+          })
+        : answer(url, init),
     );
     const both = Promise.all([
       request(app({ id: 'u1' })).get('/api/mindstone-model-names'),
@@ -106,7 +136,7 @@ describe('MindStone model names (#53)', () => {
     await new Promise((r) => setTimeout(r, 50));
     finish();
     const [a, b] = await both;
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(callsTo(global.fetch, '/admin/status')).toHaveLength(1);
     expect(a.body).toEqual(b.body);
 
     router.resetCache();
@@ -119,17 +149,14 @@ describe('MindStone model names (#53)', () => {
   });
 
   it("shows MindStone, not setup's placeholder title, for an agent without a name of its own", async () => {
-    global.fetch = jest.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        system: {
-          agents: [
-            { agentId: 'default', name: 'MindStone Agent Identity Pending' },
-            { agentId: 'helper', name: 'mindstone agent identity pending' },
-          ],
-        },
-      }),
-    }));
+    global.fetch = gateway({
+      system: {
+        agents: [
+          { agentId: 'default', name: 'MindStone Agent Identity Pending' },
+          { agentId: 'helper', name: 'mindstone agent identity pending' },
+        ],
+      },
+    });
     const res = await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
     expect(res.body).toEqual({
       names: { 'mindstone/default': 'MindStone', 'mindstone/helper': 'MindStone (helper)' },
@@ -138,12 +165,9 @@ describe('MindStone model names (#53)', () => {
   });
 
   it('strips hidden characters from names', async () => {
-    global.fetch = jest.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        system: { agents: [{ agentId: 'default', name: 'Jun\u202Eiper\u200B' }] },
-      }),
-    }));
+    global.fetch = gateway({
+      system: { agents: [{ agentId: 'default', name: 'Jun\u202Eiper\u200B' }] },
+    });
     const res = await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
     expect(res.body).toEqual({ names: { 'mindstone/default': 'Juniper' }, descriptions: {} });
   });
@@ -166,18 +190,15 @@ describe('MindStone model names (#53)', () => {
   });
 
   it('tells two agents with one name apart by their ids, and leaves a unique name alone', async () => {
-    global.fetch = jest.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        system: {
-          agents: [
-            { agentId: 'default', name: 'Analyst' },
-            { agentId: 'second', name: 'Analyst' },
-            { agentId: 'third', name: 'Writer' },
-          ],
-        },
-      }),
-    }));
+    global.fetch = gateway({
+      system: {
+        agents: [
+          { agentId: 'default', name: 'Analyst' },
+          { agentId: 'second', name: 'Analyst' },
+          { agentId: 'third', name: 'Writer' },
+        ],
+      },
+    });
     const res = await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
     expect(res.body).toEqual({
       names: {
@@ -191,22 +212,19 @@ describe('MindStone model names (#53)', () => {
 
   it('still tells agents apart when an added id meets another name, for odd names, and for a long id', async () => {
     const longId = 'x'.repeat(90);
-    global.fetch = jest.fn(async () => ({
-      ok: true,
-      json: async () => ({
-        system: {
-          agents: [
-            { agentId: 'b', name: 'A' },
-            { agentId: 'c', name: 'A' },
-            { agentId: 'd', name: 'A (b)' },
-            { agentId: 'e', name: 'constructor' },
-            { agentId: 'f', name: 'constructor' },
-            { agentId: longId, name: 'Long' },
-            { agentId: 'g', name: 'Long' },
-          ],
-        },
-      }),
-    }));
+    global.fetch = gateway({
+      system: {
+        agents: [
+          { agentId: 'b', name: 'A' },
+          { agentId: 'c', name: 'A' },
+          { agentId: 'd', name: 'A (b)' },
+          { agentId: 'e', name: 'constructor' },
+          { agentId: 'f', name: 'constructor' },
+          { agentId: longId, name: 'Long' },
+          { agentId: 'g', name: 'Long' },
+        ],
+      },
+    });
     const { names } = (await request(app({ id: 'u1' })).get('/api/mindstone-model-names')).body;
     const shown = Object.values(names);
     expect(new Set(shown).size).toBe(shown.length);
@@ -226,10 +244,10 @@ describe('MindStone model names (#53)', () => {
       await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
       now.mockReturnValue(1_009_000);
       await request(app({ id: 'u2' })).get('/api/mindstone-model-names');
-      expect(global.fetch).toHaveBeenCalledTimes(1);
+      expect(callsTo(global.fetch, '/admin/status')).toHaveLength(1);
       now.mockReturnValue(1_011_000);
       await request(app({ id: 'u3' })).get('/api/mindstone-model-names');
-      expect(global.fetch).toHaveBeenCalledTimes(2);
+      expect(callsTo(global.fetch, '/admin/status')).toHaveLength(2);
     } finally {
       now.mockRestore();
     }
@@ -237,10 +255,7 @@ describe('MindStone model names (#53)', () => {
 
   describe('agent descriptions', () => {
     const withAgents = (agents) => {
-      global.fetch = jest.fn(async () => ({
-        ok: true,
-        json: async () => ({ config: { path: '/secret/path' }, system: { agents } }),
-      }));
+      global.fetch = gateway({ config: { path: '/secret/path' }, system: { agents } });
     };
     const read = async () =>
       (await request(app({ id: 'u1', role: 'USER' })).get('/api/mindstone-model-names')).body;
@@ -349,7 +364,7 @@ describe('MindStone model names (#53)', () => {
       expect((await read()).descriptions).toEqual({ 'mindstone/default': 'First' });
       const first = global.fetch;
       expect((await read()).descriptions).toEqual({ 'mindstone/default': 'First' });
-      expect(first).toHaveBeenCalledTimes(1);
+      expect(callsTo(first, '/admin/status')).toHaveLength(1);
 
       router.resetCache();
       global.fetch = jest.fn(async () => {
@@ -358,6 +373,173 @@ describe('MindStone model names (#53)', () => {
       const res = await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ names: {}, descriptions: {} });
+    });
+  });
+
+  describe('who gets which names (#204)', () => {
+    /** Three agents: `ops` is for Admins only (on the gateway, `routing.nonOwnerAgents: ["analyst"]`). */
+    const AGENTS = {
+      system: {
+        agents: [
+          { agentId: 'default', name: 'Juniper', description: 'Answers questions.' },
+          { agentId: 'analyst', name: 'Threat Analyst', description: 'Reads alerts.' },
+          { agentId: 'ops', name: 'Restricted Ops', description: 'Runs the restricted playbooks.' },
+        ],
+      },
+    };
+    const ALL = {
+      names: {
+        'mindstone/default': 'Juniper',
+        'mindstone/analyst': 'Threat Analyst',
+        'mindstone/ops': 'Restricted Ops',
+      },
+      descriptions: {
+        'mindstone/default': 'Answers questions.',
+        'mindstone/analyst': 'Reads alerts.',
+        'mindstone/ops': 'Runs the restricted playbooks.',
+      },
+    };
+    const USER_VIEW = {
+      names: { 'mindstone/default': 'Juniper', 'mindstone/analyst': 'Threat Analyst' },
+      descriptions: {
+        'mindstone/default': 'Answers questions.',
+        'mindstone/analyst': 'Reads alerts.',
+      },
+    };
+    /** The gateway's rule, as a stub: role admin (any case) is the owner and sees every agent; any other role does not see ops. */
+    const byRole = (headers) =>
+      String(headers['x-mindstone-user-role']).toLowerCase() === 'admin'
+        ? ['mindstone/default', 'mindstone/analyst', 'mindstone/ops', 'provider/model-x']
+        : ['mindstone/default', 'mindstone/analyst', 'provider/model-x'];
+    const get = async (user) => request(app(user)).get('/api/mindstone-model-names');
+
+    beforeEach(() => {
+      global.fetch = gateway(AGENTS, byRole);
+    });
+
+    it("doesn't give a User an Admins-only agent's name or description, and asks the gateway with the User's own id and role", async () => {
+      const res = await get({ id: 'u1', role: 'USER' });
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual(USER_VIEW);
+      expect(JSON.stringify(res.body)).not.toMatch(/ops|Restricted/);
+
+      const [[url, init]] = callsTo(global.fetch, '/v1/models');
+      expect(url).toBe('http://gateway:18789/v1/models');
+      expect(init.headers).toEqual({
+        authorization: 'Bearer service-token',
+        'x-mindstone-user-id': 'u1',
+        'x-mindstone-user-role': 'USER',
+      });
+    });
+
+    it('gives an Admin every agent, from the admin status alone', async () => {
+      const res = await get({ id: 'a1', role: 'ADMIN' });
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual(ALL);
+      expect(callsTo(global.fetch, '/v1/models')).toHaveLength(0);
+    });
+
+    it("filters a custom role, and a user with no role, by the gateway's list for them", async () => {
+      expect((await get({ id: 'c1', role: 'HELPDESK' })).body).toEqual(USER_VIEW);
+      // No role: the header is still sent, empty. A request without it is the gateway owner's own.
+      expect((await get({ id: 'n1' })).body).toEqual(USER_VIEW);
+      const sent = callsTo(global.fetch, '/v1/models').map(([, init]) => init.headers);
+      expect(sent.map((h) => h['x-mindstone-user-role'])).toEqual(['HELPDESK', '']);
+      expect(sent.map((h) => h['x-mindstone-user-id'])).toEqual(['c1', 'n1']);
+    });
+
+    it("keeps the default agent's fallback name for a User", async () => {
+      global.fetch = gateway(
+        {
+          system: {
+            agents: [
+              { agentId: 'default', name: 'MindStone Agent' },
+              { agentId: 'ops', name: 'Restricted Ops' },
+            ],
+          },
+        },
+        byRole,
+      );
+      expect((await get({ id: 'u1', role: 'USER' })).body).toEqual({
+        names: { 'mindstone/default': 'MindStone' },
+        descriptions: {},
+      });
+    });
+
+    it('gives no names, with 200 and never an error, when the user list cannot be read', async () => {
+      const failures = {
+        refused: async () => {
+          throw new Error('connection refused');
+        },
+        status503: async () => ({ ok: false, status: 503, json: async () => ({}) }),
+        notJson: async () => ({
+          ok: true,
+          json: async () => {
+            throw new SyntaxError('Unexpected token');
+          },
+        }),
+        noList: async () => ({ ok: true, json: async () => ({ object: 'list' }) }),
+        listNotArray: async () => ({ ok: true, json: async () => ({ data: { id: 'x' } }) }),
+      };
+      for (const [label, models] of Object.entries(failures)) {
+        router.resetCache();
+        const status = gateway(AGENTS);
+        global.fetch = jest.fn((url, init) =>
+          url.endsWith('/v1/models') ? models() : status(url, init),
+        );
+        const res = await get({ id: 'u1', role: 'USER' });
+        expect([label, res.status, res.body]).toEqual([
+          label,
+          200,
+          { names: {}, descriptions: {} },
+        ]);
+      }
+      // The Admin's names don't depend on that list.
+      expect((await get({ id: 'a1', role: 'ADMIN' })).body).toEqual(ALL);
+    });
+
+    it("gives no names when the gateway's status can't be read, and then doesn't ask for the user's list", async () => {
+      global.fetch = jest.fn(async () => ({ ok: false, status: 502, json: async () => ({}) }));
+      const res = await get({ id: 'u1', role: 'USER' });
+      expect([res.status, res.body]).toEqual([200, { names: {}, descriptions: {} }]);
+      expect(callsTo(global.fetch, '/v1/models')).toHaveLength(0);
+    });
+
+    it("never gives one user's list to another, in either order, one after another or together", async () => {
+      // Each user's own list: u1 may address analyst, u2 ops (a gateway whose rule depends on the user).
+      const byUser = (headers) =>
+        headers['x-mindstone-user-id'] === 'u1'
+          ? ['mindstone/default', 'mindstone/analyst']
+          : ['mindstone/default', 'mindstone/ops'];
+      global.fetch = gateway(AGENTS, byUser);
+      const u1 = { id: 'u1', role: 'USER' };
+      const u2 = { id: 'u2', role: 'USER' };
+      const admin = { id: 'a1', role: 'ADMIN' };
+      const U1_VIEW = USER_VIEW;
+      const U2_VIEW = {
+        names: { 'mindstone/default': 'Juniper', 'mindstone/ops': 'Restricted Ops' },
+        descriptions: {
+          'mindstone/default': 'Answers questions.',
+          'mindstone/ops': 'Runs the restricted playbooks.',
+        },
+      };
+      for (const [user, want] of [
+        [u1, U1_VIEW],
+        [u2, U2_VIEW],
+        [u1, U1_VIEW],
+        [admin, ALL],
+        [u2, U2_VIEW],
+        [admin, ALL],
+        [u1, U1_VIEW],
+      ]) {
+        const { body } = await get(user);
+        expect([user.id, body]).toEqual([user.id, want]);
+      }
+      const together = await Promise.all([get(u2), get(u1), get(admin), get(u1), get(u2)]);
+      expect(together.map((r) => r.body)).toEqual([U2_VIEW, U1_VIEW, ALL, U1_VIEW, U2_VIEW]);
+      // The admin status is read once for all of them; each User's list is asked for on each request.
+      expect(callsTo(global.fetch, '/admin/status')).toHaveLength(1);
+      expect(callsTo(global.fetch, '/v1/models')).toHaveLength(9);
     });
   });
 });

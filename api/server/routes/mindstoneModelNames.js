@@ -15,10 +15,21 @@
  * fails is left out whole, never repaired and shown: the menu then shows the
  * agent's name alone. Names keep their own handling (hidden characters taken
  * out, cut to 80).
+ *
+ * Who gets which names (#204): the admin status lists every agent, including
+ * those the gateway keeps for Admins (`routing.nonOwnerAgents`). An Admin gets
+ * them all. Anyone else gets the names and descriptions of the agents in their
+ * own model list only: the gateway's `/v1/models` asked with their own user id
+ * and role, as the MindStone endpoint asks it for the model menu. The gateway
+ * decides who may address which agent; the Console only keeps what it lists.
+ * That list is read on each request and never kept, so one user's list can't
+ * reach another. A list that can't be read gives no names, never an error.
+ * The role is forwarded unsigned, as the chat's is (MindStone-Agent #394).
  */
 const express = require('express');
 const { logger } = require('@librechat/data-schemas');
 const { requireJwtAuth } = require('~/server/middleware');
+const { isMindStoneAdmin } = require('~/server/services/MindStone/admin');
 
 const router = express.Router();
 
@@ -156,9 +167,58 @@ function currentNames() {
   return pending;
 }
 
+/**
+ * The model ids the gateway lists for this user: its `/v1/models` at the MindStone endpoint's
+ * base URL, with the headers the endpoint sends for it. The role header is always sent, empty
+ * when the user has none, as the endpoint sends it: the gateway reads a request with no role
+ * header as its owner's own client. Throws when the list can't be read.
+ */
+async function readUserModelIds(user) {
+  const base = (process.env.MINDSTONE_GATEWAY_URL ?? '').replace(/\/+$/, '');
+  const token = process.env.MINDSTONE_GATEWAY_TOKEN;
+  if (!base || !token) throw new Error('gateway not configured');
+  const userId = user?.id ?? user?._id?.toString?.() ?? '';
+  const response = await fetch(`${base}/models`, {
+    headers: {
+      authorization: `Bearer ${token}`,
+      'x-mindstone-user-id': String(userId),
+      'x-mindstone-user-role': typeof user?.role === 'string' ? user.role : '',
+    },
+    signal: AbortSignal.timeout(5_000),
+  });
+  if (!response.ok) throw new Error(`gateway models ${response.status}`);
+  const body = await response.json();
+  if (!Array.isArray(body?.data)) throw new Error('gateway models: no list');
+  return new Set(body.data.map((model) => model?.id).filter((id) => typeof id === 'string'));
+}
+
+/** Only the entries whose model id is in `ids`. */
+function only(map, ids) {
+  return Object.fromEntries(Object.entries(map).filter(([model]) => ids.has(model)));
+}
+
+/** The names and descriptions this user may see; never throws. */
+async function namesFor(user) {
+  const all = await currentNames();
+  if (isMindStoneAdmin(user)) return all;
+  // No names to keep: the gateway isn't asked.
+  if (Object.keys(all.names).length === 0) return NOTHING;
+  let ids;
+  try {
+    ids = await readUserModelIds(user);
+  } catch (error) {
+    logger.warn(
+      "[mindstone] could not read the user's model list for the model menu's names:",
+      error?.message ?? error,
+    );
+    return NOTHING;
+  }
+  return { names: only(all.names, ids), descriptions: only(all.descriptions, ids) };
+}
+
 router.get('/', requireJwtAuth, async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
-  const { names, descriptions } = await currentNames();
+  const { names, descriptions } = await namesFor(req.user);
   return res.json({ names, descriptions });
 });
 
