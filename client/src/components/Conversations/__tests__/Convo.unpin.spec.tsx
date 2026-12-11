@@ -71,6 +71,11 @@ jest.mock('../ConversationEndpointIcon', () => ({
   default: () => <div data-testid="convo-icon" />,
 }));
 
+/** The agent's name is read from the names query, which these row tests have no client for. */
+jest.mock('~/hooks/Endpoint/useMindStoneModelNames', () => ({
+  useMindStoneAgentName: () => undefined,
+}));
+
 /** The real row's only focusable element is the link button inside it; the row
  *  element itself is a plain div, so a focus target has to be found in here. */
 jest.mock('../ConvoLink', () => ({

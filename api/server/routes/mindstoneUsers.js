@@ -17,7 +17,6 @@
  */
 const bcrypt = require('bcryptjs');
 const express = require('express');
-const { SystemRoles } = require('librechat-data-provider');
 const {
   logger,
   getTenantId,
@@ -25,6 +24,7 @@ const {
   isValidObjectIdString,
 } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
+const { requireMindStoneAdmin } = require('~/server/services/MindStone/admin');
 const { requireJwtAuth } = require('~/server/middleware');
 const { usernameSchema, passwordSchema, MIN_PASSWORD_LENGTH } = require('~/strategies/validators');
 const {
@@ -45,12 +45,7 @@ router.use(requireJwtAuth, requireCapability(SystemCapabilities.ACCESS_ADMIN));
  * Admins only, by role as well as capability. Making an account an Admin, or resetting an Admin's
  * password, is an Admin's power; a role an Admin granted the Users capabilities to must not reach it.
  */
-router.use((req, res, next) => {
-  if (req.user?.role !== SystemRoles.ADMIN) {
-    return res.status(403).json({ error: 'The Users page is for Admins.' });
-  }
-  next();
-});
+router.use(requireMindStoneAdmin({ error: 'The Users page is for Admins.' }));
 router.use((req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
   next();

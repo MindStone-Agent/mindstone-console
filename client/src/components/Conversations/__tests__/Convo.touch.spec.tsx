@@ -59,6 +59,11 @@ jest.mock('../ConversationEndpointIcon', () => ({
   default: () => <div data-testid="convo-icon" />,
 }));
 
+/** The agent's name is read from the names query, which these row tests have no client for. */
+jest.mock('~/hooks/Endpoint/useMindStoneModelNames', () => ({
+  useMindStoneAgentName: () => undefined,
+}));
+
 jest.mock('../ConvoLink', () => ({
   __esModule: true,
   default: ({ title }: { title: string }) => <span>{title}</span>,

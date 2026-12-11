@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import type { TConversation, TEndpointsConfig } from 'librechat-data-provider';
+import { useMindStoneAgentName } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { useAgentsMapContext, useAssistantsMapContext } from '~/Providers';
 import EndpointIcon from '~/components/Endpoints/EndpointIcon';
 import { areConversationIconFieldsEqual } from './utils';
@@ -25,10 +26,13 @@ function ConversationEndpointIcon({
   const { data: endpointsConfig = emptyEndpointsConfig } = useGetEndpointsQuery();
   const agentsMap = useAgentsMapContext();
   const assistantMap = useAssistantsMapContext();
+  /** A MindStone conversation's icon names its agent in its tooltip (MindStone-Agent #417). */
+  const agentName = useMindStoneAgentName(conversation.endpoint, conversation.model);
 
   return (
     <EndpointIcon
       conversation={conversation}
+      label={agentName?.full}
       endpointsConfig={endpointsConfig}
       assistantMap={assistantMap}
       agentsMap={agentsMap}

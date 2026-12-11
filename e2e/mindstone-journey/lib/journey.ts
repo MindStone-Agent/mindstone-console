@@ -22,6 +22,43 @@ export const CHAT_MODEL = process.env.UAT_CHAT_MODEL ?? 'mindstone/default';
 /** The Console's endpoint label (mindstone/librechat.yaml). */
 export const ENDPOINT_LABEL = process.env.UAT_ENDPOINT_LABEL ?? 'MindStone';
 
+/** How many characters of an agent's name the Console shows on a reply (MindStone-Agent #417, AGENT_NAME_DISPLAY_MAX). */
+export const AGENT_NAME_DISPLAY_MAX = 40;
+
+/**
+ * What a reply's sender label shows for an agent name from /api/mindstone-model-names: the name
+ * whole when it fits the cap, else its first 39 characters and an ellipsis, with the whole name as
+ * the label's tooltip. White space reads as single spaces, as Playwright compares text.
+ */
+export function shownAgentName(name: string): { text: string; title: string | null } {
+  const full = name.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(full);
+  if (chars.length <= AGENT_NAME_DISPLAY_MAX) return { text: full, title: null };
+  return { text: `${chars.slice(0, AGENT_NAME_DISPLAY_MAX - 1).join('').trimEnd()}…`, title: full };
+}
+
+/**
+ * Asserts the assistant row with this message id is headed by the agent's own name (MindStone-Agent #417).
+ * The positive control comes first: the names route must know the agent, and the row must then
+ * show exactly what it gave (cut to the cap, whole in the tooltip). Returns the name.
+ */
+export async function expectReplyLabel(page: Page, messageId: string, model: string = CHAT_MODEL): Promise<string> {
+  const names = await consoleApi<{ names?: Record<string, string> }>(page, 'GET', '/api/mindstone-model-names');
+  expect(names.status, 'GET /api/mindstone-model-names').toBe(200);
+  const name = names.json.names?.[model];
+  expect(name, `the names route knows ${model} (the positive control for the reply label)`).toBeTruthy();
+  const shown = shownAgentName(name!);
+  const label = page.locator(`[id="${messageId}"]`).getByTestId('message-sender-label');
+  await expect(label, `the reply ${messageId} is headed by the agent's name from the names route`).toHaveText(shown.text, {
+    timeout: 30_000,
+  });
+  if (shown.title) {
+    const title = await label.evaluate((el) => el.closest('[title]')?.getAttribute('title') ?? null);
+    expect(title, "the cut name's tooltip is the whole name").toBe(shown.title);
+  }
+  return name!;
+}
+
 /** State that later steps need, kept on disk: a failed step restarts the worker. */
 export type JourneyState = {
   setupSteps?: string[];
@@ -134,6 +171,7 @@ const stackFiles = require('./stack-files.js') as {
   refresh: (what: 'data' | 'sessions' | 'log') => boolean;
   hostPath: (file: string) => string;
   removeInGateway: (relative: string) => boolean;
+  writeInGateway: (relative: string, content: string) => boolean;
   doctorInGateway: () => { ok: boolean; output: string } | undefined;
   stackMode: () => boolean;
 };
@@ -1038,6 +1076,53 @@ export function removeAgentUserFile(userPath: string): string | undefined {
   // Stack mode: the file is in the gateway container (dataDir() is a copy of it), so it goes there.
   if (!stackFiles.removeInGateway(path.relative(root, file))) fs.rmSync(file);
   return path.relative(root, file);
+}
+
+/**
+ * An agent's IDENTITY.md in the gateway's data dir (J13, MindStone-Agent #417): the config's
+ * `agents.<id>.identityPath` (relative to the config, as the gateway resolves it), else agents/<id>/IDENTITY.md.
+ * Must exist and be under the data dir. `file` is readable now (stack mode: the mirror); `rel` is for writeAgentFile.
+ */
+export function agentIdentityFile(agentId: string): { file: string; rel: string } {
+  const root = dataDir();
+  let configured: string | undefined;
+  try {
+    const config = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')) as {
+      agents?: Record<string, { identityPath?: unknown }>;
+    };
+    const value = config.agents?.[agentId]?.identityPath;
+    if (typeof value === 'string' && value) configured = value;
+  } catch {
+    // no readable config: the default place
+  }
+  const file = configured ? path.resolve(root, configured) : path.join(root, 'agents', agentId, 'IDENTITY.md');
+  const rel = path.relative(root, file);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(`the identity file for ${agentId} is outside the data dir (${configured})`);
+  if (!fs.existsSync(file)) throw new Error(`no IDENTITY.md for agent ${agentId} at ${rel} (setup writes one)`);
+  return { file, rel };
+}
+
+/**
+ * The markdown with its name set as the gateway reads it: the first line starting "# " is the name
+ * (MindStone-Agent packages/mindstone-core/src/identity/load.ts, extractMarkdownTitle). That line is replaced, or
+ * one is put first when there is none; everything else is kept as it was.
+ */
+export function withIdentityTitle(markdown: string, name: string): string {
+  if (/[\r\n]/.test(name)) throw new Error('an agent name is one line');
+  const lines = markdown.split('\n');
+  const at = lines.findIndex((line) => line.trim().startsWith('# '));
+  if (at < 0) return `# ${name}\n\n${markdown}`;
+  lines[at] = `# ${name}${lines[at].endsWith('\r') ? '\r' : ''}`;
+  return lines.join('\n');
+}
+
+/** Writes a file that exists under the gateway's data dir: in place natively, inside the gateway container in stack mode. */
+export function writeAgentFile(rel: string, content: string): void {
+  const root = dataDir();
+  const file = path.resolve(root, rel);
+  const inside = path.relative(root, file);
+  if (inside.startsWith('..') || path.isAbsolute(inside)) throw new Error(`refusing to write ${rel}: outside the data dir`);
+  if (!stackFiles.writeInGateway(inside, content)) fs.writeFileSync(file, content);
 }
 
 /**
