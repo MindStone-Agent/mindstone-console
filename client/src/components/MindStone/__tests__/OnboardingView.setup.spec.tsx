@@ -618,7 +618,7 @@ describe('connectors step', () => {
     expect(screen.getByText('com_mindstone_onb_email_calendar')).toBeInTheDocument();
     const docs = 'https://github.com/MindStone-Agent/MindStone-Agent/blob/main/docs/operations';
     for (const [name, file] of [
-      ['com_mindstone_onb_setup_steps', 'LIVE_UAT_RUNBOOK.md'],
+      ['com_mindstone_onb_test_steps', 'LIVE_UAT_RUNBOOK.md'],
       ['com_mindstone_onb_email_docs', 'EMAIL_CONNECTOR.md'],
       ['com_mindstone_onb_calendar_docs', 'CALENDAR_CONNECTOR.md'],
     ]) {
@@ -628,7 +628,7 @@ describe('connectors step', () => {
       expect(link).toHaveAttribute('rel', 'noreferrer');
     }
     expect(screen.getByText('com_mindstone_onb_email_calendar')).toHaveTextContent(
-      'com_mindstone_onb_setup_steps, com_mindstone_onb_email_docs, com_mindstone_onb_calendar_docs',
+      'com_mindstone_onb_test_steps, com_mindstone_onb_email_docs, com_mindstone_onb_calendar_docs',
     );
     fireEvent.click(button('com_mindstone_onb_skip'));
     expect(

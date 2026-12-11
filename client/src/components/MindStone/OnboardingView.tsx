@@ -166,7 +166,7 @@ const CONNECTORS: Array<{
 const CONNECTOR_DOCS =
   'https://github.com/MindStone-Agent/MindStone-Agent/blob/main/docs/operations';
 const CONNECTOR_DOC_LINKS: Array<{ file: string; label: TranslationKeys }> = [
-  { file: 'LIVE_UAT_RUNBOOK.md', label: 'com_mindstone_onb_setup_steps' },
+  { file: 'LIVE_UAT_RUNBOOK.md', label: 'com_mindstone_onb_test_steps' },
   { file: 'EMAIL_CONNECTOR.md', label: 'com_mindstone_onb_email_docs' },
   { file: 'CALENDAR_CONNECTOR.md', label: 'com_mindstone_onb_calendar_docs' },
 ];

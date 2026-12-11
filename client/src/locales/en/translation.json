@@ -2968,7 +2968,7 @@
   "com_mindstone_onb_no_wildcard": "Use exact sender ids. \"*\" would let anyone reach the agent.",
   "com_mindstone_onb_discord_dms": "Discord answers direct messages only until servers are allowed on the settings page.",
   "com_mindstone_onb_email_calendar": "Gmail and Google Calendar are set up on the gateway host for now, not in the Console. A Console card for them is coming, and so are Microsoft 365 mail and calendar.",
-  "com_mindstone_onb_setup_steps": "Setup steps",
+  "com_mindstone_onb_test_steps": "Test steps (source install)",
   "com_mindstone_onb_email_docs": "Email connector docs",
   "com_mindstone_onb_calendar_docs": "Calendar connector docs",
   "com_mindstone_onb_skip": "Skip",
