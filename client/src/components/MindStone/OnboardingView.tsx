@@ -162,6 +162,14 @@ const CONNECTORS: Array<{
   },
   { id: 'discord', label: 'com_mindstone_onb_connector_discord', bot: 'discord-bot.token' },
 ];
+/** Gmail and Google Calendar have no card yet (MindStone-Agent #489): they are set up on the gateway host. */
+const CONNECTOR_DOCS =
+  'https://github.com/MindStone-Agent/MindStone-Agent/blob/main/docs/operations';
+const CONNECTOR_DOC_LINKS: Array<{ file: string; label: TranslationKeys }> = [
+  { file: 'LIVE_UAT_RUNBOOK.md', label: 'com_mindstone_onb_test_steps' },
+  { file: 'EMAIL_CONNECTOR.md', label: 'com_mindstone_onb_email_docs' },
+  { file: 'CALENDAR_CONNECTOR.md', label: 'com_mindstone_onb_calendar_docs' },
+];
 const PURPOSE_MAX = 2000;
 const USER_CONTEXT_MAX = 4000;
 
@@ -1562,7 +1570,22 @@ export default function MindStoneOnboardingView() {
               </p>
             )}
             <p className="mb-3 text-sm text-text-secondary">
-              {localize('com_mindstone_onb_email_calendar')}
+              {localize('com_mindstone_onb_email_calendar')}{' '}
+              <span>
+                {CONNECTOR_DOC_LINKS.map(({ file, label }, index) => (
+                  <span key={file}>
+                    {index > 0 && ', '}
+                    <a
+                      className="text-link underline hover:text-link-hover"
+                      href={`${CONNECTOR_DOCS}/${file}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {localize(label)}
+                    </a>
+                  </span>
+                ))}
+              </span>
             </p>
             <div className="flex gap-2">
               {!changing && (
