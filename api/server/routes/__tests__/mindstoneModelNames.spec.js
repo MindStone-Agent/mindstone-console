@@ -432,6 +432,17 @@ describe('MindStone model names (#53)', () => {
       });
     });
 
+    it('takes the role and id from the session, never from the request', async () => {
+      const res = await request(app({ id: 'u1', role: 'USER' }))
+        .get('/api/mindstone-model-names')
+        .set('x-mindstone-user-role', 'admin')
+        .set('x-mindstone-user-id', 'a1');
+      expect(res.body).toEqual(USER_VIEW);
+      const [[, init]] = callsTo(global.fetch, '/v1/models');
+      expect(init.headers['x-mindstone-user-role']).toBe('USER');
+      expect(init.headers['x-mindstone-user-id']).toBe('u1');
+    });
+
     it('gives an Admin every agent, from the admin status alone', async () => {
       const res = await get({ id: 'a1', role: 'ADMIN' });
       expect(res.status).toBe(200);
