@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { v4 } from 'uuid';
 import { SSE } from 'sse.js';
 import { useStore } from 'jotai';
+import { applyMindStoneReplyStatusEvent } from './mindstoneReplyStatus';
 import { useSetRecoilState } from 'recoil';
 import {
   request,
@@ -121,6 +122,9 @@ export default function useSSE(
 
     sse.addEventListener('message', (e: MessageEvent) => {
       const data = JSON.parse(e.data);
+      if (applyMindStoneReplyStatusEvent(jotaiStore, data)) {
+        return;
+      }
 
       if (data.final != null) {
         /** A queued delta flush reading the older streaming copy must never

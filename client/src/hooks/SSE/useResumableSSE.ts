@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { v4 } from 'uuid';
 import { SSE } from 'sse.js';
 import { useStore } from 'jotai';
+import { applyMindStoneReplyStatusEvent } from './mindstoneReplyStatus';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSetRecoilState, useRecoilCallback } from 'recoil';
 import {
@@ -2000,6 +2001,9 @@ export default function useResumableSSE(
           }
           const data = JSON.parse(e.data);
           if (finalReceived) {
+            return;
+          }
+          if (applyMindStoneReplyStatusEvent(jotaiStore, data)) {
             return;
           }
 

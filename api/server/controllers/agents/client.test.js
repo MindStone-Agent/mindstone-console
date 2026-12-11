@@ -1667,6 +1667,74 @@ describe('AgentClient - interrupt discovery persistence', () => {
     expect(metaWhenStreamed).toEqual(seed);
   });
 
+  it('sends a MindStone gateway reply status from the run to the browser as its own event (MindStone-Agent #416)', async () => {
+    const { wrapMindStoneReplyStatusFetch, MINDSTONE_REPLY_STATUS_EVENT } =
+      jest.requireActual('@librechat/api');
+    const streamId = 'conversation-mindstone-reply-status';
+    const job = await GenerationJobManager.createJob(streamId, 'user-123', streamId);
+    const client = new AgentClient({
+      req: {
+        user: { id: 'user-123' },
+        body: { endpoint: EModelEndpoint.agents, agent_id: 'agent-123' },
+        config: { endpoints: { [EModelEndpoint.agents]: {} } },
+        _resumableStreamId: streamId,
+      },
+      res: {},
+      agent: {
+        id: 'agent-123',
+        endpoint: EModelEndpoint.openAI,
+        provider: EModelEndpoint.openAI,
+        model_parameters: { model: 'gpt-4' },
+      },
+      contentParts: [],
+      collectedUsage: [],
+      artifactPromises: [],
+      jobCreatedAt: job.createdAt,
+    });
+    const gatewayStream =
+      'data: {"choices":[{"index":0,"delta":{"content":"Here it is:"}}]}\n\n' +
+      'data: {"choices":[{"index":0,"delta":{"reasoning_content":"Writing a proposal for your approval\u2026\\n"}}],"mindstone":{"status":"reply_held"}}\n\n' +
+      'data: [DONE]\n\n';
+    const gatewayFetch = wrapMindStoneReplyStatusFetch(
+      async () => new Response(gatewayStream, { headers: { 'content-type': 'text/event-stream' } }),
+    );
+    let modelSaw;
+    /** The model call is made inside the run, as the provider client makes it. */
+    const processStream = jest.fn(async () => {
+      modelSaw = await (await gatewayFetch('http://gateway/v1/chat/completions')).text();
+    });
+    mockCreateRun.mockImplementationOnce(async () => ({
+      Graph: null,
+      processStream,
+      getCalibrationRatio: jest.fn(() => 0),
+      getInterrupt: jest.fn(() => undefined),
+    }));
+    const emitChunk = jest.spyOn(GenerationJobManager, 'emitChunk');
+    client.conversationId = streamId;
+    client.responseMessageId = 'response-mindstone-reply-status';
+    client.parentMessageId = 'parent-mindstone-reply-status';
+    client.recordCollectedUsage = jest.fn().mockResolvedValue();
+
+    await client.chatCompletion({ payload: [] });
+
+    expect(modelSaw).not.toContain('mindstone');
+    expect(modelSaw).toContain('Here it is:');
+    expect(emitChunk).toHaveBeenCalledWith(
+      streamId,
+      {
+        event: MINDSTONE_REPLY_STATUS_EVENT,
+        data: {
+          status: 'reply_held',
+          text: 'Writing a proposal for your approval\u2026',
+          conversationId: streamId,
+          messageId: 'response-mindstone-reply-status',
+        },
+      },
+      { expectedCreatedAt: job.createdAt },
+    );
+    emitChunk.mockRestore();
+  });
+
   it('keeps the inherited context meta when a fresh run fails before it exists', async () => {
     const streamId = 'conversation-context-meta-setup-failure';
     const job = await GenerationJobManager.createJob(streamId, 'user-123', streamId);

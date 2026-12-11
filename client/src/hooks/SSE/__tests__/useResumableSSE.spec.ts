@@ -11,6 +11,7 @@ import {
 } from 'librechat-data-provider';
 import type { TMessage, TSubmission } from 'librechat-data-provider';
 import { pendingApprovalActionFamily } from '~/components/Chat/approval/state';
+import { MINDSTONE_REPLY_STATUS_EVENT, mindstoneReplyStatusAtom } from '~/store/replyStatus';
 
 type SSEEventListener = (e: Partial<MessageEvent> & { responseCode?: number }) => void;
 
@@ -927,6 +928,67 @@ describe('useResumableSSE', () => {
         userMessage: expect.objectContaining({ conversationId: 'stream-123' }),
       }),
     );
+    unmount();
+  });
+
+  it('a MindStone reply status sets the line under the reply and goes no further; the next text clears it (MindStone-Agent #416)', async () => {
+    const submission = buildSubmission({
+      conversation: { conversationId: 'stream-123' },
+      userMessage: {
+        messageId: 'msg-1',
+        conversationId: 'stream-123',
+        text: 'Hello',
+        isCreatedByUser: true,
+        sender: 'User',
+        parentMessageId: Constants.NO_PARENT,
+      },
+      initialResponse: {
+        messageId: 'msg-1_',
+        conversationId: 'stream-123',
+        text: '',
+        isCreatedByUser: false,
+        sender: 'Assistant',
+      },
+    });
+    const { unmount } = renderHook(() => useResumableSSE(submission, buildChatHelpers()));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const sse = getLastSSE();
+    await act(async () => {
+      sse._emit('message', {
+        data: JSON.stringify({
+          created: true,
+          message: { messageId: 'msg-1', conversationId: 'stream-123' },
+        }),
+      });
+    });
+    mockStepHandler.mockClear();
+    await act(async () => {
+      sse._emit('message', {
+        data: JSON.stringify({
+          event: MINDSTONE_REPLY_STATUS_EVENT,
+          data: {
+            status: 'reply_held',
+            text: 'Writing a proposal for your approval…',
+            conversationId: 'stream-123',
+          },
+        }),
+      });
+    });
+    expect(getDefaultStore().get(mindstoneReplyStatusAtom)?.text).toBe(
+      'Writing a proposal for your approval…',
+    );
+    expect(mockStepHandler).not.toHaveBeenCalled();
+    await act(async () => {
+      sse._emit('message', {
+        data: JSON.stringify({
+          event: 'on_message_delta',
+          data: { id: 'step-1', delta: { content: [] } },
+        }),
+      });
+    });
+    expect(getDefaultStore().get(mindstoneReplyStatusAtom)).toBeNull();
     unmount();
   });
 

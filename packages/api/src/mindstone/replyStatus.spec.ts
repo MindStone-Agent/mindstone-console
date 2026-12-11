@@ -1,0 +1,129 @@
+import {
+  readMindStoneReplyStatus,
+  isMindStoneGatewayEndpoint,
+  takeMindStoneReplyStatuses,
+  withMindStoneReplyStatusSink,
+  wrapMindStoneReplyStatusFetch,
+} from './replyStatus';
+import type { FetchLike, MindStoneReplyStatus } from './replyStatus';
+
+const chunk = (delta: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+  `data: ${JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason: null }], ...extra })}\n\n`;
+const statusChunk = chunk(
+  { reasoning_content: 'Writing a proposal for your approval…\n' },
+  { mindstone: { status: 'reply_held' } },
+);
+const textA = chunk({ role: 'assistant', content: 'Here it is:' });
+const thinking = chunk({ reasoning_content: 'Using the read tool…\n' });
+const textB = chunk({ content: ' Done.' });
+const done = 'data: [DONE]\n\n';
+
+/** A stream that gives `text` in reads of `size` bytes (a status split across reads, at size 7). */
+function streamOf(text: string, size = text.length): ReadableStream<Uint8Array> {
+  const bytes = new TextEncoder().encode(text);
+  let at = 0;
+  return new ReadableStream({
+    pull(controller) {
+      if (at >= bytes.length) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(bytes.slice(at, at + size));
+      at += size;
+    },
+  });
+}
+const readAll = async (stream: ReadableStream<Uint8Array>) => new Response(stream).text();
+
+describe('MindStone reply statuses', () => {
+  it('reads a reply_held chunk, and nothing else', () => {
+    expect(readMindStoneReplyStatus(JSON.parse(statusChunk.slice(6)))).toEqual({
+      status: 'reply_held',
+      text: 'Writing a proposal for your approval…',
+    });
+    expect(readMindStoneReplyStatus(JSON.parse(thinking.slice(6)))).toBeUndefined();
+    expect(readMindStoneReplyStatus({ mindstone: { status: 'other' } })).toBeUndefined();
+  });
+
+  it.each([1, 7, 64, 100000])(
+    'takes the status out of the stream, whole events at a time, and passes every other byte as it came (reads of %d bytes)',
+    async (size) => {
+      const statuses: MindStoneReplyStatus[] = [];
+      const out = await readAll(
+        takeMindStoneReplyStatuses(
+          streamOf(textA + statusChunk + thinking + textB + done, size),
+          (s) => statuses.push(s),
+        ),
+      );
+      expect(out).toBe(textA + thinking + textB + done);
+      expect(statuses).toEqual([
+        { status: 'reply_held', text: 'Writing a proposal for your approval…' },
+      ]);
+    },
+  );
+
+  it('keeps an unfinished last event, and keeps the stream when the sink throws', async () => {
+    const out = await readAll(
+      takeMindStoneReplyStatuses(streamOf(textA + statusChunk + 'data: {"partial"'), () => {
+        throw new Error('sink failed');
+      }),
+    );
+    expect(out).toBe(textA + 'data: {"partial"');
+  });
+
+  it('knows the MindStone endpoint by its x-mindstone headers', () => {
+    expect(isMindStoneGatewayEndpoint({ 'x-mindstone-user-id': '{{LIBRECHAT_USER_ID}}' })).toBe(
+      true,
+    );
+    expect(isMindStoneGatewayEndpoint({ 'X-MindStone-History': 'full' })).toBe(true);
+    expect(isMindStoneGatewayEndpoint({ authorization: 'x' })).toBe(false);
+    expect(isMindStoneGatewayEndpoint(undefined)).toBe(false);
+  });
+
+  describe('the fetch', () => {
+    const sse = () =>
+      Promise.resolve(
+        new Response(streamOf(textA + statusChunk + textB + done, 9), {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+        }),
+      );
+
+    it('sends the status to the sink of the request that made the call, read when the call is made', async () => {
+      const statuses: MindStoneReplyStatus[] = [];
+      const wrapped = wrapMindStoneReplyStatusFetch(sse as unknown as FetchLike);
+      const response = await withMindStoneReplyStatusSink(
+        (s) => statuses.push(s),
+        () => wrapped('http://gateway/v1/chat/completions'),
+      );
+      // Read outside the sink's scope: the sink was taken when the call was made.
+      expect(await response.text()).toBe(textA + textB + done);
+      expect(statuses).toEqual([
+        { status: 'reply_held', text: 'Writing a proposal for your approval…' },
+      ]);
+      expect(response.headers.get('content-type')).toContain('text/event-stream');
+    });
+
+    it('with no sink, returns the response as it came (the status reaches the reply as before)', async () => {
+      const wrapped = wrapMindStoneReplyStatusFetch(sse as unknown as FetchLike);
+      expect(await (await wrapped('http://gateway/v1/chat/completions')).text()).toBe(
+        textA + statusChunk + textB + done,
+      );
+    });
+
+    it('leaves a response that is not a stream as it came', async () => {
+      const json = JSON.stringify({ mindstone: { status: 'reply_held' } });
+      const wrapped = wrapMindStoneReplyStatusFetch((() =>
+        Promise.resolve(
+          new Response(json, { headers: { 'content-type': 'application/json' } }),
+        )) as unknown as FetchLike);
+      const statuses: MindStoneReplyStatus[] = [];
+      const response = await withMindStoneReplyStatusSink(
+        (s) => statuses.push(s),
+        () => wrapped('http://gateway/v1/models'),
+      );
+      expect(await response.text()).toBe(json);
+      expect(statuses).toEqual([]);
+    });
+  });
+});

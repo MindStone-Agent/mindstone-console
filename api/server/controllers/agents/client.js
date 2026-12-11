@@ -26,6 +26,8 @@ const {
   recordFallbackTokenUsage,
   createDetachedSubagentUsageRecorder,
   sendEvent,
+  withMindStoneReplyStatusSink,
+  MINDSTONE_REPLY_STATUS_EVENT,
   computeUsageCostUSD,
   aggregateEmittedUsage,
   resolveAgentTokenConfig,
@@ -4392,6 +4394,29 @@ class AgentClient extends BaseClient {
     }
   }
 
+  /**
+   * Sends a MindStone gateway reply status to the browser (a line under the streaming reply). A failed
+   * emit loses the line, never the reply.
+   * @param {{ status: string, text: string }} status
+   */
+  emitMindStoneReplyStatus(status) {
+    const streamId = this.options.req?._resumableStreamId || null;
+    const event = {
+      event: MINDSTONE_REPLY_STATUS_EVENT,
+      data: {
+        ...status,
+        conversationId: this.conversationId,
+        messageId: this.responseMessageId,
+      },
+    };
+    const emit = streamId
+      ? GenerationJobManager.emitChunk(streamId, event, { expectedCreatedAt: this.jobCreatedAt })
+      : Promise.resolve(sendEvent(this.options.res, event));
+    Promise.resolve(emit).catch((err) => {
+      logger.warn('[AgentClient] Failed to emit a reply status', getSafeErrorMetadata(err));
+    });
+  }
+
   async chatCompletion({ payload, userMCPAuthMap, abortController = null }) {
     /** The inherited state is on the job before any abortable setup begins; a
      * publish already started while loading history is simply awaited. */
@@ -5018,11 +5043,17 @@ class AgentClient extends BaseClient {
             this.eventActorContinuation === 'warm',
             () => run.graphRunnable.getState(config),
           );
-          await run.processStream({ messages: invocationMessages }, config, {
-            callbacks: {
-              [Callback.TOOL_ERROR]: logToolError,
-            },
-          });
+          /** A MindStone gateway reply status ("Writing a proposal for your approval…") goes to the
+           *  browser as its own event, shown as a line under the streaming reply, never as thinking. */
+          await withMindStoneReplyStatusSink(
+            (status) => this.emitMindStoneReplyStatus(status),
+            () =>
+              run.processStream({ messages: invocationMessages }, config, {
+                callbacks: {
+                  [Callback.TOOL_ERROR]: logToolError,
+                },
+              }),
+          );
         } finally {
           reasoningLabel?.complete();
         }
