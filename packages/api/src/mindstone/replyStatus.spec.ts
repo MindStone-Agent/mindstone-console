@@ -100,6 +100,26 @@ describe('MindStone reply statuses', () => {
     expect(out.endsWith(done)).toBe(true);
   });
 
+  it("keeps a forwarded status event's other lines (event:, id:, retry:, a comment), with its line endings", async () => {
+    const data = JSON.stringify({
+      id: 'c1',
+      choices: [{ index: 0, delta: { content: 'Kept.', reasoning_content: 'Writing…\n' } }],
+      mindstone: { status: 'reply_held' },
+    });
+    const event = `: note\r\nevent: message\r\nid: 42\r\nretry: 1000\r\ndata: ${data}\r\n\r\n`;
+    const out = await readAll(takeMindStoneReplyStatuses(streamOf(event + done, 4), () => {}));
+    const forwarded = out.slice(0, out.indexOf('\r\n\r\n') + 4);
+    expect(
+      forwarded.startsWith(': note\r\nevent: message\r\nid: 42\r\nretry: 1000\r\ndata: '),
+    ).toBe(true);
+    expect(forwarded.endsWith('\r\n\r\n')).toBe(true);
+    const line = forwarded.split('\r\n').find((entry) => entry.startsWith('data: '));
+    const json = JSON.parse(line!.slice(6));
+    expect(json.choices[0].delta).toEqual({ content: 'Kept.' });
+    expect(json.mindstone).toBeUndefined();
+    expect(out.endsWith(done)).toBe(true);
+  });
+
   it('reads a 2 MB event in 1 KB reads without scanning it again on every read', async () => {
     const big = chunk({ content: 'x'.repeat(2_000_000) });
     const started = Date.now();

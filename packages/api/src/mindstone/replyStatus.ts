@@ -79,10 +79,13 @@ function eventEnd(text: string, from: number, final: boolean): { end: number; sc
  * The stream with each gateway status event taken out and handed to `sink`. Events are read whole (up to the blank
  * line that ends one, at CRLF, LF or CR line ends), so a status split across network reads is still found. Every
  * other event passes through as it came. A status event that also carries content or tool calls (the gateway
- * sends none) is passed on without its status fields, never dropped.
+ * sends none) is passed on without its status fields, never dropped: its `data:` lines become one line holding the
+ * chunk minus `mindstone` and `reasoning_content`, and its other lines (`event:`, `id:`, `retry:`, comments) stay.
  *
  * Limits, stated: the stream is decoded and encoded again as UTF-8, so a byte-order mark is dropped and invalid
- * UTF-8 becomes U+FFFD (the gateway writes valid UTF-8 JSON, with no BOM).
+ * UTF-8 becomes U+FFFD (the gateway writes valid UTF-8 JSON, with no BOM). An event read in many small pieces is
+ * kept as one growing string, which costs more than linear time on a very large event; the gateway's events are
+ * small, so that doesn't arise in practice.
  */
 export function takeMindStoneReplyStatuses(
   body: ReadableStream<Uint8Array>,
@@ -185,7 +188,29 @@ function statusOfEvent(
     ...rest,
     choices: [{ ...parsed.choices![0], delta: keptDelta }, ...(parsed.choices ?? []).slice(1)],
   };
-  return { status, forward: `data: ${JSON.stringify(kept)}\n\n` };
+  return { status, forward: withData(event, JSON.stringify(kept)) };
+}
+
+/**
+ * `event` with its `data:` lines replaced by one `data:` line holding `data`, where the first one was. Every other
+ * line (`event:`, `id:`, `retry:`, a comment) stays, in order, with the event's own line ending.
+ */
+function withData(event: string, data: string): string {
+  const newline = /\r\n|\r|\n/.exec(event)?.[0] ?? '\n';
+  const lines = event.split(/\r\n|\r|\n/).filter((line) => line !== '');
+  const out: string[] = [];
+  let placed = false;
+  for (const line of lines) {
+    if (line.startsWith('data:')) {
+      if (!placed) {
+        out.push(`data: ${data}`);
+      }
+      placed = true;
+      continue;
+    }
+    out.push(line);
+  }
+  return `${out.join(newline)}${newline}${newline}`;
 }
 
 /**
