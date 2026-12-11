@@ -5,9 +5,10 @@
  * user's, held to that id on the gateway, which also refuses a `user` filter naming someone else.
  *
  * So the one decision made here is which role to forward. It is `admin` only for a user who passes
- * the same check as the MindStone admin pages' reads (routes/mindstone.js: access:admin and
- * read:configs, at platform level). Everyone else, including a user whose check fails with an
- * error, is forwarded as `user`, with their own id. A non-admin's `user` filter is refused here too,
+ * the same check as the MindStone admin pages' reads (routes/mindstone.js: the Admin role, #391, and
+ * access:admin and read:configs, at platform level). Everyone else, including a custom role given
+ * those capabilities and a user whose check fails with an error, is forwarded as `user`, with their
+ * own id. A non-admin's `user` filter is refused here too,
  * before the gateway is asked.
  *
  * Read-only: GET only, six gateway routes, and only the report's own filters reach the gateway.
@@ -18,6 +19,7 @@ const express = require('express');
 const { logger, SystemCapabilities } = require('@librechat/data-schemas');
 const { hasCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
+const { isMindStoneAdmin } = require('~/server/services/MindStone/admin');
 
 const router = express.Router();
 
@@ -60,6 +62,8 @@ function gatewayBase() {
 async function isUsageAdmin(req) {
   const id = req.user?.id ?? req.user?._id?.toString();
   if (!id) return false;
+  // The Admin role first (#391): a custom role with the capabilities sees only its own usage.
+  if (!isMindStoneAdmin(req.user)) return false;
   const user = {
     id,
     role: req.user.role ?? '',

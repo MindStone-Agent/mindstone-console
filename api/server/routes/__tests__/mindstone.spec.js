@@ -48,14 +48,25 @@ const ADMIN = 'access:admin';
 const READ = 'read:configs';
 const MANAGE = 'manage:configs';
 
+/**
+ * The callers. The Admin ones have the Admin role and differ in capabilities, which these tests pin; the role
+ * check (#391, C-1) is pinned by `userWithAdminCaps` and `customRoleWithAdminCaps`, who hold every capability
+ * but not the Admin role, and must never reach the gateway.
+ */
 const CALLERS = {
   none: undefined,
-  user: { id: 'u-user', capabilities: [] },
-  adminOnly: { id: 'u-admin-only', capabilities: [ADMIN] },
-  readOnly: { id: 'u-read', capabilities: [ADMIN, READ] },
-  manage: { id: 'u-manage', capabilities: [ADMIN, READ, MANAGE] },
-  noAdminAccess: { id: 'u-no-admin', capabilities: [READ, MANAGE] },
-  tenant: { id: 'u-tenant', tenantId: 't1', capabilities: [ADMIN, READ, MANAGE] },
+  user: { id: 'u-user', role: 'USER', capabilities: [] },
+  adminOnly: { id: 'u-admin-only', role: 'ADMIN', capabilities: [ADMIN] },
+  readOnly: { id: 'u-read', role: 'ADMIN', capabilities: [ADMIN, READ] },
+  manage: { id: 'u-manage', role: 'ADMIN', capabilities: [ADMIN, READ, MANAGE] },
+  noAdminAccess: { id: 'u-no-admin', role: 'ADMIN', capabilities: [READ, MANAGE] },
+  tenant: { id: 'u-tenant', role: 'ADMIN', tenantId: 't1', capabilities: [ADMIN, READ, MANAGE] },
+  userWithAdminCaps: { id: 'u-user-caps', role: 'USER', capabilities: [ADMIN, READ, MANAGE] },
+  customRoleWithAdminCaps: {
+    id: 'u-custom',
+    role: 'OPERATORS',
+    capabilities: [ADMIN, READ, MANAGE],
+  },
 };
 
 const ENDPOINTS = [
@@ -182,7 +193,10 @@ function expectedStatus(caller, endpoint) {
     caller === 'user' ||
     caller === 'adminOnly' ||
     caller === 'noAdminAccess' ||
-    caller === 'tenant'
+    caller === 'tenant' ||
+    // Every capability, but not the Admin role (#391, C-1): refused before the gateway.
+    caller === 'userWithAdminCaps' ||
+    caller === 'customRoleWithAdminCaps'
   ) {
     return 403;
   }
@@ -1996,6 +2010,17 @@ describe('MindStone file downloads (MindStone-Agent #219)', () => {
     return caller === 'none' ? req : req.set('x-test-caller', caller);
   };
 
+  it.each(['user', 'userWithAdminCaps', 'customRoleWithAdminCaps'])(
+    '%s (not the Admin role) gets 403 on a file download, and the gateway is never asked (#391)',
+    async (caller) => {
+      // The download tells the gateway role "admin" with the admin token, so the role check must cover it too.
+      const res = await request(app)
+        .get(`/api/mindstone/files/${ID}/deck.pptx`)
+        .set('x-test-caller', caller);
+      expect(res.status).toBe(403);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
   it('is for signed-in admins who may read the config, and nobody else', async () => {
     expect((await download('none')).status).toBe(401);
     expect((await download('noAdminAccess')).status).toBe(403);
