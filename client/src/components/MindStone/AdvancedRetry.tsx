@@ -10,7 +10,7 @@
  * `{ error, errors: [{ path, error }] }`. Any other 403, such as the Console's
  * own `{ message: 'Forbidden' }`, is shown as it came (`refusalReason`).
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { request } from 'librechat-data-provider';
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
 import { visibleText } from './visibleText';
@@ -60,6 +60,7 @@ export default function AdvancedRetry({
   disabled = false,
   onGranted,
   onCancel,
+  focusOnOpen = false,
 }: {
   testId: string;
   /** Why this needs advanced settings; it should quote the phrase. */
@@ -71,11 +72,17 @@ export default function AdvancedRetry({
   /** Runs the refused action again, once advanced settings are on. */
   onGranted: () => void | Promise<void>;
   onCancel?: () => void;
+  /** Focuses the phrase field when the prompt opens, for a prompt opened on purpose (#178). */
+  focusOnOpen?: boolean;
 }) {
   const localize = useLocalize();
   const [phrase, setPhrase] = useState('');
   const [granting, setGranting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const phraseField = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (focusOnOpen) phraseField.current?.focus();
+  }, [focusOnOpen]);
 
   const grant = async () => {
     setGranting(true);
@@ -91,8 +98,12 @@ export default function AdvancedRetry({
       return;
     }
     setPhrase('');
-    setGranting(false);
-    await onGranted();
+    // Still busy while the action that follows runs, so the button can't be pressed twice meanwhile.
+    try {
+      await onGranted();
+    } finally {
+      setGranting(false);
+    }
   };
 
   const busy = granting || disabled;
@@ -104,6 +115,7 @@ export default function AdvancedRetry({
       <p className="text-sm">{text}</p>
       <div className="flex flex-wrap items-center gap-2">
         <input
+          ref={phraseField}
           className="rounded border border-border-medium bg-surface-secondary p-1"
           value={phrase}
           onChange={(event) => setPhrase(event.target.value)}
