@@ -30,6 +30,8 @@ const GRANTS = {
   'u-admin': ['access:admin', 'read:configs'],
   'u-tenant': ['access:admin', 'read:configs'],
   'u-throws': ['access:admin', 'read:configs'],
+  'u-user-caps': ['access:admin', 'read:configs'],
+  'u-custom': ['access:admin', 'read:configs'],
 };
 jest.mock('~/server/middleware/roles/capabilities', () => ({
   hasCapability: jest.fn(async (user, capability, options = {}) => {
@@ -42,12 +44,19 @@ jest.mock('~/server/middleware/roles/capabilities', () => ({
 const capabilities = require('~/server/middleware/roles/capabilities');
 const router = require('../mindstoneUsage');
 
+/**
+ * The Admin callers have the Admin role and differ in capabilities. `userWithAdminCaps` and
+ * `customRoleWithAdminCaps` hold both capabilities without the Admin role (#391, C-1): each sees only
+ * its own usage.
+ */
 const CALLERS = {
-  user: { id: 'u-user' },
-  adminOnly: { id: 'u-admin-only' },
-  readOnly: { id: 'u-read-only' },
-  admin: { id: 'u-admin' },
-  tenantAdmin: { id: 'u-tenant', tenantId: 't1' },
+  user: { id: 'u-user', role: 'USER' },
+  adminOnly: { id: 'u-admin-only', role: 'ADMIN' },
+  readOnly: { id: 'u-read-only', role: 'ADMIN' },
+  admin: { id: 'u-admin', role: 'ADMIN' },
+  tenantAdmin: { id: 'u-tenant', role: 'ADMIN', tenantId: 't1' },
+  userWithAdminCaps: { id: 'u-user-caps', role: 'USER' },
+  customRoleWithAdminCaps: { id: 'u-custom', role: 'OPERATORS' },
 };
 
 let gateway;
@@ -84,7 +93,7 @@ beforeEach(() => {
 function app(caller) {
   const a = express();
   a.use((req, res, next) => {
-    req.user = caller ? { ...caller, role: 'USER' } : undefined;
+    req.user = caller ? { role: 'USER', ...caller } : undefined;
     next();
   });
   a.use('/api/mindstone-usage', router);
@@ -97,6 +106,8 @@ describe('who the gateway is told the caller is', () => {
     ['adminOnly', 'user'],
     ['readOnly', 'user'],
     ['tenantAdmin', 'user'],
+    ['userWithAdminCaps', 'user'],
+    ['customRoleWithAdminCaps', 'user'],
     ['admin', 'admin'],
   ])('%s is forwarded as %s, with their own id', async (name, role) => {
     const res = await request(app(CALLERS[name])).get('/api/mindstone-usage/summary');
@@ -110,7 +121,9 @@ describe('who the gateway is told the caller is', () => {
   });
 
   it('a check that throws gives the user’s own usage, never everyone’s', async () => {
-    const res = await request(app({ id: 'u-throws' })).get('/api/mindstone-usage/summary');
+    const res = await request(app({ id: 'u-throws', role: 'ADMIN' })).get(
+      '/api/mindstone-usage/summary',
+    );
     expect(res.status).toBe(200);
     expect(seen[0].headers['x-mindstone-user-role']).toBe('user');
     expect(capabilities.hasCapability).toHaveBeenCalled();
@@ -123,6 +136,12 @@ describe('who the gateway is told the caller is', () => {
     expect((await request(app(CALLERS.user)).get('/api/mindstone-usage/scope')).body).toEqual({
       scope: 'own',
     });
+    // Both capabilities without the Admin role: own usage only (#391, C-1).
+    for (const name of ['userWithAdminCaps', 'customRoleWithAdminCaps']) {
+      expect((await request(app(CALLERS[name])).get('/api/mindstone-usage/scope')).body).toEqual({
+        scope: 'own',
+      });
+    }
     expect(seen).toHaveLength(0);
   });
 
@@ -156,6 +175,17 @@ describe('what reaches the gateway', () => {
     expect(res.status).toBe(403);
     expect(seen).toHaveLength(0);
   });
+
+  it.each(['userWithAdminCaps', 'customRoleWithAdminCaps'])(
+    '%s (both capabilities, not the Admin role) naming another user is 403, and the gateway is not asked',
+    async (name) => {
+      const res = await request(app(CALLERS[name])).get(
+        '/api/mindstone-usage/summary?user=u-other',
+      );
+      expect(res.status).toBe(403);
+      expect(seen).toHaveLength(0);
+    },
+  );
 
   it('a non-admin naming themselves is still refused: the gateway holds them to their id anyway', async () => {
     const res = await request(app(CALLERS.user)).get('/api/mindstone-usage/summary?user=u-user');
