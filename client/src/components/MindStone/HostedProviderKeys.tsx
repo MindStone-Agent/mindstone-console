@@ -4,7 +4,10 @@
  * page. A key is stored as a gateway secret and then linked to the provider
  * by name, so it never comes back to the browser. Removing a key takes it off
  * the provider and deletes the secret it was stored under. A subscription
- * sign-in (OAuth) is made on the gateway host and only shown here.
+ * sign-in (OAuth) is made on the gateway host and only shown here, with one
+ * exception (MindStone-Agent #497): a Claude subscription sign-in is no longer
+ * offered, so it is shown with a warning and an Admin can replace it with an
+ * Anthropic API key. It keeps working until then.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { request } from 'librechat-data-provider';
@@ -89,8 +92,11 @@ export default function HostedProviderKeys({
         await reload();
         return;
       }
+      let replacedSignIn = false;
       try {
-        await request.post(`${BASE}/auth/${id}`, { secret });
+        const answer = await request.post(`${BASE}/auth/${id}`, { secret });
+        replacedSignIn =
+          (answer as { replacedSignIn?: unknown } | undefined)?.replacedSignIn === true;
       } catch (error) {
         const reason = errorText(error) ?? localize('com_mindstone_not_saved');
         // The key was stored but is not the provider's: take it off the gateway again.
@@ -112,7 +118,15 @@ export default function HostedProviderKeys({
         return;
       }
       setEditing(null);
-      setMessage({ ok: true, text: localize('com_mindstone_hp_saved', { 0: provider.name }) });
+      setMessage({
+        ok: true,
+        text: localize(
+          replacedSignIn ? 'com_mindstone_hp_replaced_sign_in' : 'com_mindstone_hp_saved',
+          {
+            0: provider.name,
+          },
+        ),
+      });
       await reload();
     } finally {
       setBusy(false);
@@ -231,6 +245,8 @@ export default function HostedProviderKeys({
       <ul className="flex flex-col divide-y divide-border-light">
         {list?.providers?.map((provider) => {
           const oauth = authError === undefined && provider.auth === 'signed in (OAuth)';
+          // A Claude subscription sign-in (#497): warned about, and replaceable with an API key.
+          const claudeSignIn = oauth && provider.providerId === 'anthropic';
           const stored = authError === undefined && provider.auth === 'stored key';
           return (
             <li
@@ -251,11 +267,26 @@ export default function HostedProviderKeys({
                     {statusText(provider)}
                   </div>
                 </div>
-                {oauth ? (
+                {claudeSignIn && editing !== provider.providerId && (
+                  <button
+                    type="button"
+                    className={secondary}
+                    disabled={locked}
+                    onClick={() => {
+                      setConfirming(null);
+                      setEditing(provider.providerId);
+                      setKeyValue('');
+                    }}
+                  >
+                    {localize('com_mindstone_hp_replace_sign_in')}
+                  </button>
+                )}
+                {oauth && !claudeSignIn && (
                   <span className="text-xs text-text-secondary">
                     {localize('com_mindstone_hp_oauth_host')}
                   </span>
-                ) : (
+                )}
+                {!oauth &&
                   editing !== provider.providerId &&
                   confirming !== provider.providerId && (
                     <div className="flex gap-2">
@@ -286,9 +317,17 @@ export default function HostedProviderKeys({
                         </button>
                       )}
                     </div>
-                  )
-                )}
+                  )}
               </div>
+              {claudeSignIn && (
+                <p
+                  role="alert"
+                  className="rounded border border-status-warning p-2 text-sm text-text-primary"
+                  data-testid={`ms-hp-signin-warning-${provider.providerId}`}
+                >
+                  {localize('com_mindstone_hp_claude_sign_in_warning')}
+                </p>
+              )}
               {editing === provider.providerId && (
                 <form
                   className="flex flex-wrap items-center gap-2"

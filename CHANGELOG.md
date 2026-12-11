@@ -6,6 +6,10 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Changed
+- **Claude subscription (Claude Pro/Max) sign-in is no longer offered or described** ([MindStone-Agent#497](https://github.com/MindStone-Agent/MindStone-Agent/issues/497)). Anthropic's terms don't allow third-party apps to offer Claude.ai sign-in. Guided setup's provider step now says "Using a ChatGPT Plus or Pro plan? Sign in once by running mindstone auth login openai-codex in a terminal on the gateway host", and the Hosted providers card names only ChatGPT Plus/Pro sign-in. The setup wizard on the gateway host no longer offers GitHub Copilot sign-in until its terms are checked; a stored Copilot sign-in keeps working.
+- **A Claude sign-in stored before keeps working, with a warning on the Model providers page.** The Anthropic row says the sign-in is no longer offered and why, that it keeps working until replaced, and to switch to an Anthropic API key, Amazon Bedrock, Google Vertex AI or Microsoft Foundry. Its **Replace with API key** button (advanced settings) stores the key as a gateway secret and replaces the sign-in in one step on the gateway (needs MindStone-Agent with #497); the key is never shown again. Other providers' sign-ins are shown as before, managed on the gateway host. Covered in `ClaudeSignInRemoved.spec.tsx`.
+
 ## [0.2.5-beta] - 2026-12-10
 
 Tested with **MindStone-Agent 0.3.7-beta**.
