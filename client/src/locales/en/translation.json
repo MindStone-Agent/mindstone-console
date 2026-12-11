@@ -3903,7 +3903,7 @@
   "com_mindstone_hp_oauth_host": "Managed on the gateway host. Change or remove the sign-in there.",
   "com_mindstone_hp_claude_sign_in_warning": "This Claude subscription (Claude Pro/Max) sign-in is no longer offered: Anthropic's terms don't allow third-party apps to offer Claude.ai sign-in. It keeps working until you replace it. Switch to an Anthropic API key (Replace with API key), Amazon Bedrock, Google Vertex AI or Microsoft Foundry.",
   "com_mindstone_hp_replace_sign_in": "Replace with API key",
-  "com_mindstone_hp_replaced_sign_in": "Replaced the Claude subscription sign-in with the API key for {{0}}. To use it, choose one of its models as the default model in settings.",
+  "com_mindstone_hp_replaced_sign_in": "Replaced the Claude subscription sign-in with the API key for {{0}}. Its models now use the key; nothing else needs to change.",
   "com_mindstone_hp_set": "Set key",
   "com_mindstone_hp_replace": "Replace key",
   "com_mindstone_hp_remove": "Remove key",

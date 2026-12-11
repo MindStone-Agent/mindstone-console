@@ -104,6 +104,8 @@ describe('a stored Claude sign-in on the Providers page (#497)', () => {
       "Anthropic's terms don't allow third-party apps to offer Claude.ai sign-in",
     );
     expect(warning).toHaveTextContent('It keeps working until you replace it');
+    // A standing notice, not an interruption: announced politely, not on every render.
+    expect(warning).toHaveAttribute('role', 'status');
     expect(warning).toHaveTextContent(
       'an Anthropic API key (Replace with API key), Amazon Bedrock, Google Vertex AI or Microsoft Foundry',
     );
@@ -124,9 +126,11 @@ describe('a stored Claude sign-in on the Providers page (#497)', () => {
     fireEvent.click(within(row).getByRole('button', { name: strings.com_mindstone_hp_save }));
     await waitFor(() =>
       expect(screen.getByTestId('ms-hp-message')).toHaveTextContent(
-        'Replaced the Claude subscription sign-in with the API key for Anthropic.',
+        'Replaced the Claude subscription sign-in with the API key for Anthropic. Its models now use the key',
       ),
     );
+    // The same models keep working on the key: no "choose a default model" step.
+    expect(screen.getByTestId('ms-hp-message')).not.toHaveTextContent(/default model/i);
     const secret = secretName('anthropic');
     // The key goes only to the secrets endpoint; the provider gets the secret's name.
     expect(calls).toEqual([

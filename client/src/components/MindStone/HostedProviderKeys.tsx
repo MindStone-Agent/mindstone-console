@@ -321,7 +321,7 @@ export default function HostedProviderKeys({
               </div>
               {claudeSignIn && (
                 <p
-                  role="alert"
+                  role="status"
                   className="rounded border border-status-warning p-2 text-sm text-text-primary"
                   data-testid={`ms-hp-signin-warning-${provider.providerId}`}
                 >
