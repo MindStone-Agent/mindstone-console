@@ -665,7 +665,8 @@ export default function UpdatesCard({ className }: { className: string }) {
           )}
           {latest && (latest.notes || latest.url) && (
             <details data-testid="ms-updates-notes">
-              <summary className="cursor-pointer text-text-secondary">
+              {/* 44 px tall at phone width, a finger's target, like the card's buttons (#178). */}
+              <summary className="cursor-pointer py-3 text-text-secondary sm:py-0">
                 {localize('com_mindstone_updates_notes', { 0: latest.version })}
               </summary>
               {/* Untrusted text from the release: formatted, with no HTML, images or non-https links (#173). */}
@@ -675,7 +676,7 @@ export default function UpdatesCard({ className }: { className: string }) {
                   href={latest.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-2 inline-block text-link underline hover:text-link-hover"
+                  className="mt-2 inline-flex min-h-11 items-center text-link underline hover:text-link-hover sm:min-h-0"
                 >
                   {localize('com_mindstone_updates_release_link')}
                 </a>
@@ -685,7 +686,7 @@ export default function UpdatesCard({ className }: { className: string }) {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              className="rounded border border-accent-primary px-3 py-1 text-accent-primary hover:bg-surface-hover disabled:opacity-50"
+              className="min-h-11 rounded border border-accent-primary px-3 py-1 text-accent-primary hover:bg-surface-hover disabled:opacity-50 sm:min-h-0"
               disabled={busy || checksOff}
               onClick={() => void checkNow()}
             >

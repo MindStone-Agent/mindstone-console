@@ -99,6 +99,8 @@ import {
   answeredInConversation,
   stoppedReplyEvidence,
   shellTurnEvidence,
+  j15RestorePlan,
+  restoreUnderGrant,
   j12Decision,
   parityReasons,
   pickAlternateModel,
@@ -290,14 +292,14 @@ test('J1 sign in as admin; the setup banner is visible', async ({}, testInfo) =>
   await shot(page, testInfo, visible ? 'banner' : 'no-banner');
   expect(visible, `the "MindStone isn't set up yet" banner (${ISSUES.banner})`).toBe(true);
   await expect(banner).toContainText("MindStone isn't set up yet");
-  await expect(banner.getByRole('button', { name: 'Set up MindStone' })).toBeVisible();
+  await expect(banner.getByRole('button', { name: 'Set up MindStone', exact: true })).toBeVisible();
 });
 
 test('J2 guided setup in the UI: access, provider, model, persona, (memory, connectors, about you,) finish', async ({}, testInfo) => {
   testInfo.setTimeout(12 * 60_000);
   if (PROVIDER === 'mock') testInfo.annotations.push({ type: 'mock', description: 'mock provider' });
   await ensureSignedIn(page, { stayIfSignedIn: true });
-  const bannerButton = page.getByTestId('mindstone-setup-banner').getByRole('button', { name: 'Set up MindStone' });
+  const bannerButton = page.getByTestId('mindstone-setup-banner').getByRole('button', { name: 'Set up MindStone', exact: true });
   if (await appears(bannerButton, 15_000)) {
     await bannerButton.click();
     writeState({ enteredSetupVia: 'banner' });
@@ -343,7 +345,7 @@ test('J2 guided setup in the UI: access, provider, model, persona, (memory, conn
     });
     await confirm.fill(TYPED_PHRASE);
     await shot(page, testInfo, 'access-typed');
-    const turnOn = page.getByRole('button', { name: 'Turn on' });
+    const turnOn = page.getByRole('button', { name: 'Turn on', exact: true });
     await expect(turnOn, `"${TYPED_PHRASE}" enables Turn on (${ISSUES.banner})`).toBeEnabled({ timeout: 5_000 });
     await turnOn.click();
     await expect(page.getByRole('heading', { name: 'Connect a model provider' })).toBeVisible();
@@ -391,7 +393,7 @@ test('J2 guided setup in the UI: access, provider, model, persona, (memory, conn
       await fillSecret(page.getByRole('textbox', { name: 'API key' }), readSecretFile('UAT_PROVIDER_KEY_FILE'));
     }
     await shot(page, testInfo, 'provider');
-    await page.getByRole('button', { name: 'Connect' }).click();
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
     const connected = page.getByText(/Connected\. \d+ models found/);
     await expect(connected, "the gateway listed the provider's models").toBeVisible({ timeout: 90_000 });
     note(testInfo, ((await connected.textContent()) ?? '').trim());
@@ -417,7 +419,7 @@ test('J2 guided setup in the UI: access, provider, model, persona, (memory, conn
     writeState({ chosenModel: wanted });
     note(testInfo, `model ${wanted}`);
     await shot(page, testInfo, 'model');
-    await page.getByRole('button', { name: 'Save and continue' }).click();
+    await page.getByRole('button', { name: 'Save and continue', exact: true }).click();
   });
 
   // Persona.
@@ -429,7 +431,7 @@ test('J2 guided setup in the UI: access, provider, model, persona, (memory, conn
     if (wanted) await page.getByRole('radio', { name: new RegExp(wanted, 'i') }).check();
     else await radios.first().check();
     await shot(page, testInfo, 'persona');
-    await page.getByRole('button', { name: 'Save and continue' }).click();
+    await page.getByRole('button', { name: 'Save and continue', exact: true }).click();
   });
 
   if (flow === '102') {
@@ -460,14 +462,14 @@ test('J2 guided setup in the UI: access, provider, model, persona, (memory, conn
       const recallOn = await recall.isChecked();
       writeState({ recallDefaultOn: recallOn });
       note(testInfo, `embedding model ${base}; sqlite-vec; automatic recall ${recallOn ? 'on' : 'off'} (default)`);
-      await expect(section.getByRole('button', { name: 'Save and continue' }), 'Save stays disabled until Test passes').toBeDisabled();
-      await section.getByRole('button', { name: 'Test' }).click();
+      await expect(section.getByRole('button', { name: 'Save and continue', exact: true }), 'Save stays disabled until Test passes').toBeDisabled();
+      await section.getByRole('button', { name: 'Test', exact: true }).click();
       const check = page.getByTestId('ms-onb-memory-check');
       await expect(check).toHaveText(/Embedding works: \d+ dimensions|failed|couldn't|missing|not found/i, { timeout: 90_000 });
       const text = ((await check.textContent()) ?? '').trim();
       await shot(page, testInfo, 'memory-test');
       if (!/Embedding works: \d+ dimensions/.test(text)) {
-        const download = section.getByRole('button', { name: 'Download model' });
+        const download = section.getByRole('button', { name: 'Download model', exact: true });
         if (await download.isVisible()) {
           throw new Error(`the embedding model isn't in Ollama ("${text}"): pull nomic-embed-text first; the harness never presses Download model`);
         }
@@ -475,14 +477,14 @@ test('J2 guided setup in the UI: access, provider, model, persona, (memory, conn
       }
       writeState({ memoryCheck: text, embedModel: base });
       note(testInfo, text);
-      await section.getByRole('button', { name: 'Save and continue' }).click();
+      await section.getByRole('button', { name: 'Save and continue', exact: true }).click();
     });
 
     // Connectors: optional, skipped.
     await test.step('connectors', async () => {
       await expect(page.getByRole('heading', { name: 'Connect a chat app (optional)' })).toBeVisible();
       await shot(page, testInfo, 'connectors');
-      await page.getByRole('button', { name: 'Skip' }).click();
+      await page.getByRole('button', { name: 'Skip', exact: true }).click();
     });
 
     // About you: optional text, then Save and continue (this writes the identity scaffold).
@@ -491,14 +493,14 @@ test('J2 guided setup in the UI: access, provider, model, persona, (memory, conn
       await page.getByRole('textbox', { name: /first thing you want help with/i }).fill(ABOUT_PURPOSE);
       await page.getByRole('textbox', { name: /know before the first chat/i }).fill(ABOUT_CONTEXT);
       await shot(page, testInfo, 'about-you');
-      await page.getByRole('button', { name: 'Save and continue' }).click();
+      await page.getByRole('button', { name: 'Save and continue', exact: true }).click();
     });
   }
 
   // Finish: the gateway reports set up, and the banner is gone.
   await test.step('finish', async () => {
     await expect(page.getByRole('heading', { name: 'MindStone is set up' })).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByRole('button', { name: 'Start a chat' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Start a chat', exact: true })).toBeEnabled();
     const hint = (await page.locator('section[aria-labelledby="ms-onb-finish"] p').first().textContent()) ?? '';
     writeState({ finishReached: true, finishHint: hint.trim() });
     await shot(page, testInfo, 'finish');
@@ -611,7 +613,7 @@ test('J4 start a chat; the agent answers', async ({}, testInfo) => {
     if (request.method() === 'POST' && /^\/api\/(agents\/)?chat/.test(url.pathname)) chatPosts.push(url.pathname);
   };
   page.on('request', onRequest);
-  const startChat = page.getByRole('button', { name: 'Start a chat' });
+  const startChat = page.getByRole('button', { name: 'Start a chat', exact: true });
   if (state.finishReached && (await appears(startChat, 3_000))) {
     await startChat.click();
     note(testInfo, 'clicked Start a chat on the Finish page');
@@ -843,8 +845,11 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
       // The notice's test id, not its wording (console #107 reworded it and broke this step).
       await expect(page.getByTestId('ms-skills-need-advanced')).toBeVisible();
       await navigate(page, '/mindstone');
-      await page.getByLabel('Confirmation').fill(TYPED_PHRASE);
-      await page.getByRole('button', { name: 'Turn on' }).click();
+      // The Advanced settings card's own field and button: Settings has other "Turn on…" buttons (the shell
+      // tools card's "Turn on advanced settings", #178), and a substring match fails in strict mode.
+      const advancedCard = page.locator('section[aria-labelledby="ms-advanced"]');
+      await advancedCard.getByLabel('Confirmation').fill(TYPED_PHRASE);
+      await advancedCard.getByRole('button', { name: 'Turn on', exact: true }).click();
     }
     await expect(state).toHaveText(/^On\b/);
     note(testInfo, 'advanced settings on');
@@ -874,18 +879,18 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
 
   await test.step('from a built-in: draft, review, discard', async () => {
     const builtin = page.getByTestId('ms-skill-builtin-integration-builder');
-    await builtin.getByRole('button', { name: 'Build a skill from this' }).click();
+    await builtin.getByRole('button', { name: 'Build a skill from this', exact: true }).click();
     await page.getByLabel(/^Id/).fill(`journey-builtin-${tag}`);
     await page.getByLabel(/^Goal/).fill('Connect the demo CRM');
-    await page.getByRole('button', { name: 'Create the draft' }).click();
+    await page.getByRole('button', { name: 'Create the draft', exact: true }).click();
     const draft = page.getByTestId(`ms-skill-draft-journey-builtin-${tag}`);
     await expect(draft).toContainText('Draft, not active');
     const detail = page.locator('section[aria-labelledby="ms-skill-detail"]');
     await expect(detail).toContainText('Connect the demo CRM');
     await expect(detail.locator('pre')).not.toBeEmpty();
     await shot(page, testInfo, 'builtin-draft');
-    await detail.getByRole('button', { name: 'Discard the draft' }).click();
-    await detail.getByRole('button', { name: 'Yes, discard it' }).click();
+    await detail.getByRole('button', { name: 'Discard the draft', exact: true }).click();
+    await detail.getByRole('button', { name: 'Yes, discard it', exact: true }).click();
     await expect(page.getByRole('status')).toContainText(
       `Discarded the draft journey-builtin-${tag}`,
     );
@@ -908,12 +913,12 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
       .fill(
         `# Journey check phrase\n\nWhen the owner asks for the journey check phrase, reply with exactly: ${consoleWord}`,
       );
-    await page.getByRole('button', { name: 'Create the draft' }).click();
+    await page.getByRole('button', { name: 'Create the draft', exact: true }).click();
     const detail = page.locator('section[aria-labelledby="ms-skill-detail"]');
     await expect(detail.locator('pre')).toContainText(consoleWord);
     await expect(detail).toContainText('Draft, not active');
     await shot(page, testInfo, 'scratch-draft');
-    await detail.getByRole('button', { name: 'Install' }).click();
+    await detail.getByRole('button', { name: 'Install', exact: true }).click();
     await expect(page.getByRole('status')).toContainText(`Installed ${consoleSkill}`);
     await expect(page.getByTestId(`ms-skill-installed-${consoleSkill}`)).toContainText('Active');
     await expect(page.getByTestId(`ms-skill-draft-${consoleSkill}`)).toHaveCount(0);
@@ -971,9 +976,9 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
     await item.click();
     const detail = page.locator('section[aria-labelledby="ms-appr-detail"]');
     await expect(detail.getByTestId('ms-appr-skill-instructions')).toContainText(chatWord);
-    await detail.getByRole('button', { name: 'Approve' }).click();
+    await detail.getByRole('button', { name: 'Approve', exact: true }).click();
     await expect(detail).toContainText('Approving installs this skill');
-    await detail.getByRole('button', { name: 'Yes, approve' }).click();
+    await detail.getByRole('button', { name: 'Yes, approve', exact: true }).click();
     await expect(page.getByRole('status')).toContainText('Approved.');
     await navigate(page, '/mindstone/skills');
     await expect(skills).toBeVisible();
@@ -1084,7 +1089,7 @@ test('J8 the agent drafts its persona; approved in the Console', async ({}, test
   await expect(page.getByTestId('ms-appr-persona')).toContainText(persona!.name);
   await shot(page, testInfo, 'approval-card');
   await page.getByRole('button', { name: 'Approve', exact: true }).click();
-  await page.getByRole('button', { name: 'Yes, approve' }).click();
+  await page.getByRole('button', { name: 'Yes, approve', exact: true }).click();
   await expect(page.getByText('is saved to your personas')).toBeVisible({ timeout: 15_000 });
   const listedAfter = await consoleApi<{ active?: string | null; personas?: { id: string }[] }>(page, 'GET', '/api/mindstone/admin/personas');
   expect(listedAfter.json?.personas?.some((p) => p.id === persona!.id), 'the approved persona is on the list').toBe(true);
@@ -1094,7 +1099,7 @@ test('J8 the agent drafts its persona; approved in the Console', async ({}, test
   await navigate(page, '/mindstone/personas');
   const row = page.getByTestId(`ms-persona-${persona!.id}`);
   await expect(row).toBeVisible();
-  await row.getByRole('button', { name: 'Make active' }).click();
+  await row.getByRole('button', { name: 'Make active', exact: true }).click();
   await expect(row.getByText('Active', { exact: true })).toBeVisible({ timeout: 15_000 });
   await shot(page, testInfo, 'personas-active');
 
@@ -1296,8 +1301,57 @@ test('J9 memory recall across chats: a fact told in one chat is recalled in a fr
     note(testInfo, `negative control, chat 3 ${control.conversationId} with recall off: ${controlVerdict}; reply "${control.text.slice(0, 120)}"`);
     expect(controlEvidence.reasons, `the gateway transcript for chat 3 (${control.conversationId}), with recall off`).toEqual([]);
   } finally {
-    const restored = await setAutoRecall(true).catch((error: Error) => ({ status: 0, json: { error: error.message } }));
-    note(testInfo, `memory.autoRecall put back on: HTTP ${restored.status}${restored.status >= 300 || restored.status === 0 ? ` ${JSON.stringify(restored.json)}` : ''}`);
+    // Put recall back on: J9 only gets here with it on (it returns early otherwise). Turning it back on needs
+    // advanced settings, so when they are off (an earlier step that turns them on failed) the write is made under a
+    // grant that is undone and read back after (lib/advanced-restore.js); a restore that still fails, or advanced
+    // settings left on, is a restore failure, not only a note (#178).
+    const advancedOn = async () =>
+      (
+        await consoleApi<{ permissions?: { advancedSettings?: boolean } }>(
+          page,
+          'GET',
+          '/api/mindstone/admin/permissions',
+        )
+      ).json?.permissions?.advancedSettings === true;
+    const setAdvanced = (on: boolean) =>
+      consoleApi(
+        page,
+        'POST',
+        '/api/mindstone/admin/permissions/advanced',
+        on ? { enabled: true, confirm: TYPED_PHRASE } : { enabled: false },
+      );
+    const restored = await restoreUnderGrant({
+      write: () => setAutoRecall(true),
+      advancedOn,
+      setAdvanced,
+    }).catch(
+      // Thrown only before any grant (the first write or read), so advanced settings are untouched.
+      (error: Error) => ({
+        result: { status: 0, json: { error: error.message } },
+        granted: false,
+        advancedRestored: true,
+        log: [] as string[],
+      }),
+    );
+    // Read back without throwing: a timeout here must not replace J9's own error or skip the record.
+    const back = await consoleApi<MemoryConfig>(page, 'GET', '/api/mindstone/admin/config')
+      .then((r) => r.json?.config?.memory?.autoRecall)
+      .catch((error: Error) => new Error(error.message.split('\n')[0]));
+    const shown = back instanceof Error ? `unread (${back.message})` : JSON.stringify(back);
+    note(
+      testInfo,
+      `memory.autoRecall put back on: HTTP ${restored.result.status}; now ${shown}${restored.log.length ? ` (${restored.log.join('; ')})` : ''}`,
+    );
+    if (back instanceof Error || back === false)
+      recordRestoreFailure(
+        'J9',
+        `memory.autoRecall left ${shown} (PATCH -> ${restored.result.status}); it was on`,
+      );
+    if (!restored.advancedRestored)
+      recordRestoreFailure(
+        'J9',
+        `advanced settings not confirmed off after the grant that put recall back (${restored.log.join('; ')})`,
+      );
   }
 });
 
@@ -1386,7 +1440,7 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
 
     await navigate(page, '/c/new');
     await ensureMindStoneModel(page, testInfo);
-    const trigger = page.getByRole('button', { name: 'Select a model' }).first();
+    const trigger = page.getByRole('button', { name: 'Select a model', exact: true }).first();
     const selected = ((await trigger.textContent()) ?? '').trim();
     expect(selected, 'the selected model reads as a name').not.toMatch(J13_BARE_MODEL_ID);
     expect(selected, "the selected model isn't setup's placeholder title").not.toMatch(J13_PLACEHOLDER_TITLE);
@@ -1459,7 +1513,7 @@ test('J13 MindStone navigation: every page one click from the chat page, the Mem
     await expect(help).toContainText(J13_KB_NOT_ATTACHMENTS);
     await shot(page, testInfo, 'n5-knowledge-base');
     // Its link opens the Chat attachments dialog, which says their scope.
-    await help.getByRole('button', { name: 'See your chat attachments' }).click();
+    await help.getByRole('button', { name: 'See your chat attachments', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Chat attachments' }), 'the dialog is Chat attachments').toBeVisible({ timeout: 30_000 });
     await expect(dialog.getByTestId('ms-chat-attachments-scope')).toContainText(J13_ATTACHMENTS_SCOPE);
@@ -1718,15 +1772,52 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
       lines.push(`routing.defaultModel ${now.routing?.defaultModel} put back to ${original.routing.defaultModel}: HTTP ${r.status}, now ${back}`);
     }
     if (parts.includes('memory')) {
+      // What J12 found, exactly: an absent autoRecall is on (#106), so it is compared and put back as on.
+      const found = (key: 'vectorStore' | 'embeddingProvider' | 'autoRecall', value: unknown) =>
+        key === 'autoRecall' && value === undefined ? true : value;
       const keys = (['vectorStore', 'embeddingProvider', 'autoRecall'] as const).filter(
-        (key) => original.memory[key] !== undefined && now.memory?.[key] !== original.memory[key],
+        (key) =>
+          found(key, original.memory[key]) !== undefined &&
+          found(key, now.memory?.[key]) !== found(key, original.memory[key]),
       );
       if (keys.length) {
-        const r = await patchConfig('memory', Object.fromEntries(keys.map((key) => [key, original.memory[key]])));
+        // Turning recall back on needs advanced settings: if they are off by now, the write is made under a grant
+        // that is undone and read back after (lib/advanced-restore.js, #178), so a step that threw no longer leaves
+        // recall off without a restore failure saying so.
+        const restored = await restoreUnderGrant({
+          write: () =>
+            patchConfig(
+              'memory',
+              Object.fromEntries(keys.map((key) => [key, found(key, original.memory[key])])),
+            ),
+          advancedOn: async () =>
+            (
+              await consoleApi<{ permissions?: { advancedSettings?: boolean } }>(
+                page,
+                'GET',
+                '/api/mindstone/admin/permissions',
+              )
+            ).json?.permissions?.advancedSettings === true,
+          setAdvanced: (on: boolean) =>
+            consoleApi(
+              page,
+              'POST',
+              '/api/mindstone/admin/permissions/advanced',
+              on ? { enabled: true, confirm: TYPED_PHRASE } : { enabled: false },
+            ),
+        });
+        const r = restored.result;
+        if (restored.log.length) lines.push(`memory restore: ${restored.log.join('; ')}`);
         const back = (await readConfig()).config?.memory ?? {};
-        const same = keys.every((key) => back[key] === original.memory[key]);
-        ok &&= r.status < 300 && same;
-        lines.push(`memory ${keys.map((key) => `${key} ${JSON.stringify(now.memory?.[key])}`).join(', ')} put back: HTTP ${r.status}, ${same ? 'as before' : `now ${JSON.stringify(back)}`}`);
+        const same = keys.every(
+          (key) => found(key, back[key]) === found(key, original.memory[key]),
+        );
+        // Advanced settings not confirmed off after the grant fail the restore too: the log's last line ("NOT turned
+        // off again", or "unknown" when the read-back failed), already in `lines`, is then the recorded failure.
+        ok &&= r.status < 300 && same && restored.advancedRestored;
+        lines.push(
+          `memory ${keys.map((key) => `${key} ${JSON.stringify(now.memory?.[key])}`).join(', ')} put back: HTTP ${r.status}, ${same ? 'as before' : `now ${JSON.stringify(back)}`}`,
+        );
       }
     }
     if (parts.includes('user') && !original.user.exists) {
@@ -1806,8 +1897,9 @@ test('J12 settings parity: every setup choice has its Settings equivalent; the m
       await expect(state).toBeVisible({ timeout: 30_000 });
       const before = ((await state.textContent()) ?? '').trim();
       if (/^Off\b/.test(before)) {
-        await page.locator('section[aria-labelledby="ms-advanced"]').getByLabel('Confirmation').fill(TYPED_PHRASE);
-        await page.getByRole('button', { name: 'Turn on' }).click();
+        const advancedCard = page.locator('section[aria-labelledby="ms-advanced"]');
+        await advancedCard.getByLabel('Confirmation').fill(TYPED_PHRASE);
+        await advancedCard.getByRole('button', { name: 'Turn on', exact: true }).click();
       }
       await expect(state).toHaveText(/^On\b/);
       proof.access = { before, after: ((await state.textContent()) ?? '').trim() };
@@ -2656,7 +2748,14 @@ test('J10 persona builder in the Console: a skill and a private KB, saved not ac
   requireSetupDone();
   const config = await consoleApi<{ config?: { memory?: { autoRecall?: boolean } } }>(page, 'GET', '/api/mindstone/admin/config');
   if (config.json.config?.memory?.autoRecall !== true) {
-    throw new Error('blocked: memory.autoRecall is not on, so no turn runs recall and a private KB is never searched (J9 judges that setting); J10 was not judged');
+    // Name the value read and where, so a cascade explains itself (#178): J9 turns recall off for its control chat
+    // and J12 changes it on Settings; each puts back what it found, and records in restore-failures.tsv if it can't.
+    const value = config.json.config?.memory?.autoRecall;
+    throw new Error(
+      `blocked: memory.autoRecall is ${value === undefined ? 'absent (on by default, #106, but the journey needs it saved as true, as J9 does)' : JSON.stringify(value)} in the gateway config ` +
+        `(GET /api/mindstone/admin/config, HTTP ${config.status}, read when J10 started), so J10 can't show recall searching a private KB; ` +
+        'J10 was not judged. J9 and J12 change it and put it back; if one could not, restore-failures.tsv names it.',
+    );
   }
   const skillList = await consoleApi<{ skills?: { id: string; source: string; error?: string }[] }>(page, 'GET', '/api/mindstone/admin/skills');
   const installed = (skillList.json.skills ?? []).filter((s) => s.source === 'installed' && !s.error).map((s) => s.id).sort();
@@ -2792,7 +2891,7 @@ test('J10 persona builder in the Console: a skill and a private KB, saved not ac
       await navigate(page, '/mindstone/personas');
       await expect(row(id)).toBeVisible({ timeout: 30_000 });
       const patched = await uiResponse(page, { method: 'PATCH', path: '/api/mindstone/admin/config/personas' }, () =>
-        row(id).getByRole('button', { name: 'Make active' }).click(),
+        row(id).getByRole('button', { name: 'Make active', exact: true }).click(),
       );
       expect(patched.status, `Make active ${id}: PATCH /api/mindstone/admin/config/personas`).toBeLessThan(300);
       await expect(row(id).getByText('Active', { exact: true })).toBeVisible({ timeout: 15_000 });
@@ -2917,7 +3016,7 @@ test('J10 persona builder in the Console: a skill and a private KB, saved not ac
         await makeActive(activeBefore);
       } else {
         await navigate(page, '/mindstone/personas');
-        await page.getByRole('button', { name: 'Use no persona' }).click();
+        await page.getByRole('button', { name: 'Use no persona', exact: true }).click();
         await expect.poll(async () => (await listPersonas()).active ?? null, { timeout: 15_000 }).toBe(null);
       }
       note(testInfo, `active persona put back to ${activeBefore ?? 'none'}`);
@@ -3061,7 +3160,7 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
       await expect(page.getByTestId('ms-usage-other')).toBeVisible();
     }
     await shot(page, testInfo, 'chat');
-    await page.getByRole('button', { name: 'Back to usage' }).click();
+    await page.getByRole('button', { name: 'Back to usage', exact: true }).click();
     await expect(page.getByTestId('ms-usage-groups')).toBeVisible({ timeout: 30_000 });
   });
 
@@ -3071,7 +3170,7 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
     const before = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 60_000 }),
-      page.getByRole('button', { name: 'Export CSV' }).click(),
+      page.getByRole('button', { name: 'Export CSV', exact: true }).click(),
     ]);
     const file = path.join(LOGS, 'j14-usage.csv');
     await download.saveAs(file);
@@ -3582,7 +3681,87 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
   const choice = before.json.sandbox?.available === true ? 'sandbox' : 'server';
   note(testInfo, `shell tools before: ${previous}; driving: ${choice}`);
   const evidence: Record<string, unknown> = { previous, choice };
+  // Advanced settings, as J15 found them: put back at the end (after the shell mode, whose PUT needs them).
+  const advancedOn = async () => {
+    const r = await consoleApi<{ permissions?: { advancedSettings?: boolean } }>(
+      page,
+      'GET',
+      '/api/mindstone/admin/permissions',
+    );
+    return r.json?.permissions?.advancedSettings === true;
+  };
+  const advancedBefore = await advancedOn();
+  evidence.advancedBefore = advancedBefore;
   try {
+    await test.step('S0 (#178): with advanced settings off, the gateway refuses a change and the card shows the choices locked, with the reason', async () => {
+      // Earlier steps leave advanced settings on (they last an hour), so J15 turns them off to see the lock either way.
+      if (advancedBefore) {
+        const off = await consoleApi<{ error?: string }>(
+          page,
+          'POST',
+          '/api/mindstone/admin/permissions/advanced',
+          { enabled: false },
+        );
+        expect(
+          off.status,
+          `turning advanced settings off for the check (${off.json?.error ?? ''})`,
+        ).toBe(200);
+      }
+      expect(await advancedOn(), 'advanced settings are off for the check').toBe(false);
+      // The lock is the gateway's own rule: a change is refused for advanced settings, whatever the mode. The
+      // same mode is sent, so a wrong acceptance changes nothing. A setting edited by hand ("custom") can't be
+      // sent, so it isn't probed here; S1 replaces it anyway, and the finally reports that it can't be put
+      // back. The refusal is proven on every other run, where the mode is off, sandbox or server.
+      if (['off', 'sandbox', 'server'].includes(previous)) {
+        const refused = await consoleApi<{ code?: string; errors?: { path?: string }[] }>(
+          page,
+          'PUT',
+          '/api/mindstone/admin/tools/shell',
+          { mode: previous },
+        );
+        evidence.refusedWhileOff = { status: refused.status, code: refused.json?.code };
+        expect(refused.status, 'PUT tools/shell is refused while advanced settings are off').toBe(
+          403,
+        );
+        expect(
+          refused.json?.errors?.some((e) => e.path === 'tools.shell'),
+          'the refusal names tools.shell',
+        ).toBe(true);
+      } else {
+        evidence.refusedWhileOff = {
+          skipped: `the previous setting was ${previous} (edited by hand): any PUT would replace it`,
+        };
+      }
+      await navigate(page, '/mindstone');
+      await card.scrollIntoViewIfNeeded();
+      const locked = card.getByTestId('ms-shell-tools-locked');
+      await expect(locked).toBeVisible({ timeout: 30_000 });
+      await expect(locked).toContainText('Locked while advanced settings are off.');
+      for (const mode of ['off', 'sandbox', 'server']) {
+        const radio = page.getByTestId(`ms-shell-mode-${mode}`);
+        await expect(radio, `${mode} is locked`).toBeDisabled();
+        await expect(radio, `${mode} says why`).toHaveAccessibleDescription(
+          'Locked while advanced settings are off.',
+        );
+      }
+      await shot(page, testInfo, 'shell-tools-locked');
+      // Turned on in place, from the card: the choices unlock without leaving it.
+      await card.getByRole('button', { name: 'Turn on advanced settings', exact: true }).click();
+      const unlock = card.getByTestId('ms-shell-tools-unlock-form');
+      await unlock.getByLabel('Confirmation').fill(TYPED_PHRASE);
+      await unlock.getByRole('button', { name: 'Turn on', exact: true }).click();
+      await expect(locked).toHaveCount(0, { timeout: 30_000 });
+      await expect(page.getByTestId(`ms-shell-mode-${choice}`)).toBeEnabled();
+      expect(await advancedOn(), 'advanced settings are on after the card turned them on').toBe(
+        true,
+      );
+      const refusedStatus = (evidence.refusedWhileOff as { status?: number } | undefined)?.status;
+      note(
+        testInfo,
+        `J15: locked with advanced settings off (PUT refused ${refusedStatus ?? 'not sent'}), turned on from the card`,
+      );
+    });
+
     await test.step(`S1: the Admin picks ${choice === 'sandbox' ? 'In the sandbox' : 'On the server'} on Settings`, async () => {
       await card.scrollIntoViewIfNeeded();
       await page.getByTestId(`ms-shell-mode-${choice}`).check();
@@ -3591,7 +3770,7 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
       if (await appears(ask, 5_000)) {
         // Advanced settings expire after an hour: the card asks inline, as the Approvals page does.
         await ask.getByLabel('Confirmation').fill(TYPED_PHRASE);
-        await ask.getByRole('button', { name: 'Turn on and save' }).click();
+        await ask.getByRole('button', { name: 'Turn on and save', exact: true }).click();
         note(testInfo, 'advanced settings asked inline, and given');
       }
       await expect(card.getByRole('status')).toHaveText(/^Shell tools are on/, { timeout: 30_000 });
@@ -3628,17 +3807,47 @@ test('J15 shell tools: the Admin turns them on in Settings, and the agent runs a
       note(testInfo, `the agent ran the command: the reply has ${want}`);
     });
   } finally {
-    // Put back what the step changed, through the same route the card uses. A setting edited by hand
-    // ("custom") can't be put back through it: say so in restore-failures.tsv rather than pretend.
-    if (['off', 'sandbox', 'server'].includes(previous)) {
-      const restore = await consoleApi<Shell>(page, 'PUT', '/api/mindstone/admin/tools/shell', { mode: previous });
-      evidence.restore = { status: restore.status, mode: restore.json?.mode };
-      if (restore.status !== 200 || restore.json?.mode !== previous)
-        recordRestoreFailure('J15', `shell tools left at ${choice} (PUT tools/shell -> ${restore.status}, mode ${restore.json?.mode}; was ${previous})`);
-    } else {
-      evidence.restore = { skipped: `the previous setting was ${previous}, which the route can't set` };
-      recordRestoreFailure('J15', `shell tools left at ${choice}: the previous setting was ${previous} (edited by hand), which the shell tools route can't put back`);
+    // Put back only what J15 changed, from what is true now (lib/shell-restore.js, self-tested in X5): the mode
+    // when it differs from what J15 found, under a grant if advanced settings are off (the PUT needs them), then
+    // advanced settings as J15 found them. A J15 that failed in S0 changed no mode, so nothing is PUT and no
+    // restore failure is recorded for it; advanced settings S0 turned off go back on.
+    const now = await consoleApi<Shell>(page, 'GET', '/api/mindstone/admin/tools/shell');
+    const modeNow = now.status === 200 && typeof now.json?.mode === 'string' ? now.json.mode : undefined;
+    const plan = j15RestorePlan({ previous, advancedBefore, advancedNow: await advancedOn(), modeNow });
+    const done: Record<string, unknown>[] = [];
+    for (const action of plan) {
+      if (action.do === 'grant' || action.do === 'revoke') {
+        const enabled = action.do === 'grant';
+        const r = await consoleApi<{ error?: string }>(
+          page,
+          'POST',
+          '/api/mindstone/admin/permissions/advanced',
+          enabled ? { enabled, confirm: TYPED_PHRASE } : { enabled },
+        );
+        const ok = (await advancedOn()) === enabled;
+        done.push({ ...action, status: r.status, ok });
+        if (!ok)
+          recordRestoreFailure(
+            'J15',
+            `advanced settings left ${enabled ? 'off' : 'on'} (POST permissions/advanced -> ${r.status}); ${action.why}`,
+          );
+      } else if (action.do === 'put') {
+        const r = await consoleApi<Shell>(page, 'PUT', '/api/mindstone/admin/tools/shell', {
+          mode: action.mode,
+        });
+        const ok = r.status === 200 && r.json?.mode === action.mode;
+        done.push({ ...action, status: r.status, ok });
+        if (!ok)
+          recordRestoreFailure(
+            'J15',
+            `shell tools left at ${modeNow ?? 'an unread setting'} (PUT tools/shell -> ${r.status}, mode ${r.json?.mode}; was ${previous})`,
+          );
+      } else {
+        done.push(action);
+        recordRestoreFailure('J15', action.what);
+      }
     }
+    evidence.restore = { modeNow, plan: done };
     await attachText(testInfo, 'shell-tools-evidence.json', JSON.stringify(evidence, null, 2));
   }
 });
@@ -3711,12 +3920,12 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
       const state = (await access.jsonValue()) as { hasInput: boolean; hasNext: boolean };
       if (state.hasNext) {
         note(testInfo, 'advanced settings already on: Next');
-        await page.locator('section[aria-labelledby="ms-onb-access"]').getByRole('button', { name: 'Next' }).click();
+        await page.locator('section[aria-labelledby="ms-onb-access"]').getByRole('button', { name: 'Next', exact: true }).click();
       } else {
         note(testInfo, 'advanced settings off: typed the phrase and turned them on');
         touched.advanced = true;
         await page.getByRole('textbox', { name: 'Confirmation' }).fill(TYPED_PHRASE);
-        await page.getByRole('button', { name: 'Turn on' }).click();
+        await page.getByRole('button', { name: 'Turn on', exact: true }).click();
       }
       await expect(page.getByRole('heading', { name: 'Connect a model provider' })).toBeVisible();
     });
@@ -3773,7 +3982,7 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
       await shot(page, testInfo, 'form');
       // Save endpoint registers the endpoint and stores its key; every later change (the Model step's route) follows it.
       touched.endpoint = true;
-      await form.getByRole('button', { name: 'Save endpoint' }).click();
+      await form.getByRole('button', { name: 'Save endpoint', exact: true }).click();
       const done = page.getByTestId('ms-onb-enterprise-done');
       const saved = await appears(done, 60_000);
       const status = ((await page.getByRole('status').first().textContent().catch(() => '')) ?? '').trim();
@@ -3806,7 +4015,7 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
     // The enterprise model for chat: the chat's model menu lists agents, not provider models, so the model the agent
     // chats with is chosen where the UI chooses it, guided setup's Model step (saved as the route's default model).
     const offered = await test.step('choose its deployment as the model (guided setup, Model step)', async () => {
-      await page.getByTestId('ms-onb-enterprise-done').getByRole('button', { name: 'Save and continue' }).click();
+      await page.getByTestId('ms-onb-enterprise-done').getByRole('button', { name: 'Save and continue', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Choose the model' })).toBeVisible();
       const select = page.getByRole('combobox', { name: 'Choose the model' });
       const values = (await select.count())
@@ -3817,7 +4026,7 @@ test('J11 enterprise endpoint (Azure OpenAI in Microsoft Foundry): saved, tested
       await shot(page, testInfo, 'model');
       if (!wanted) return { values };
       await select.selectOption(wanted);
-      await page.getByRole('button', { name: 'Save and continue' }).click();
+      await page.getByRole('button', { name: 'Save and continue', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Choose a base persona' }), 'the model was saved (setup moved on)').toBeVisible({ timeout: 30_000 });
       const config = await consoleApi<{ config?: { routing?: { mode?: string; defaultModel?: string } } }>(page, 'GET', '/api/mindstone/admin/config');
       const routing = config.json.config?.routing ?? {};
@@ -4041,11 +4250,11 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
       await expect(page.getByRole('heading', { level: 1, name: 'Users', exact: true })).toBeVisible(
         { timeout: 30_000 },
       );
-      await page.getByRole('button', { name: 'Add a user' }).click();
+      await page.getByRole('button', { name: 'Add a user', exact: true }).click();
       await page.getByLabel('Name', { exact: true }).fill('UAT Users');
       await page.getByLabel('Email', { exact: true }).fill(email);
       await page.getByLabel('Username', { exact: true }).fill(`uatusers${stamp}`);
-      await page.getByRole('button', { name: 'Create' }).click();
+      await page.getByRole('button', { name: 'Create', exact: true }).click();
       const shown = page.getByTestId('ms-users-temp-password');
       await expect(shown).toBeVisible({ timeout: 30_000 });
       temporary = ((await shown.locator('code').textContent()) ?? '').trim();
@@ -4066,7 +4275,7 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
       const saved = user.waitForResponse((r) => r.request().method() === 'POST' && authPath(r.url()) === '/api/user/password', {
         timeout: 30_000,
       });
-      await user.getByRole('button', { name: 'Save password' }).click();
+      await user.getByRole('button', { name: 'Save password', exact: true }).click();
       const savedResponse = await saved;
       // It answers with a new token: redacted like every other body the evidence keeps.
       const savedBody = redactAuthBody(await savedResponse.text().catch(() => ''));
@@ -4100,7 +4309,7 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
     await test.step('U4: disabled mid-reply, the reply stops; the open session ends at sign-in with the reason; signing in says so too', async () => {
       // #164: a reply is streaming when the Admin disables the account. It must stop, and nothing
       // more is written to it (checked after U5 enables the account again).
-      const stop = user.getByRole('button', { name: 'Stop generating' });
+      const stop = user.getByRole('button', { name: 'Stop generating', exact: true });
       if (midReply) {
         await navigate(user, '/c/new');
         const input = user.getByRole('textbox', { name: 'Message input' });
@@ -4126,8 +4335,8 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
         );
       }
       await navigate(page, '/mindstone/users');
-      await row().getByRole('button', { name: 'Disable' }).click();
-      await row().getByRole('button', { name: 'Disable account' }).click();
+      await row().getByRole('button', { name: 'Disable', exact: true }).click();
+      await row().getByRole('button', { name: 'Disable account', exact: true }).click();
       await expect(page.getByRole('status')).toContainText(`Disabled ${email}`);
       if (midReply) {
         // The page's stream ends too. The server-side proof is in U5 (the generation is gone).
@@ -4148,7 +4357,7 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
     });
 
     await test.step('U5: enabled, the User signs in; after a reset the open page asks for a new password', async () => {
-      await row().getByRole('button', { name: 'Enable' }).click();
+      await row().getByRole('button', { name: 'Enable', exact: true }).click();
       await expect(page.getByRole('status')).toContainText(`Enabled ${email}`);
       expectLogin(await signInAs(own), 200, 'U5: the enabled account signs in');
       await user.waitForURL(/\/c\//, { timeout: 60_000 });
@@ -4197,8 +4406,8 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
           `J16: the reply was stopped at Disable; saved reply: ${first ? `${first.split('\n').filter(Boolean).length} lines` : 'none'}`,
         );
       }
-      await row().getByRole('button', { name: 'Reset password' }).click();
-      await row().getByRole('button', { name: 'Reset password' }).click();
+      await row().getByRole('button', { name: 'Reset password', exact: true }).click();
+      await row().getByRole('button', { name: 'Reset password', exact: true }).click();
       await expect(page.getByTestId('ms-users-temp-password')).toBeVisible({ timeout: 30_000 });
       // Any request from the open page is refused now; the page may already have made one. A click makes sure.
       await user
@@ -4213,8 +4422,8 @@ test('J16 Users (console #160): no sign-up; the Admin creates a User, who change
     });
 
     await test.step('U6: deleted only with the email typed out; every change is in the audit list', async () => {
-      await row().getByRole('button', { name: 'Delete' }).click();
-      const go = row().getByRole('button', { name: 'Delete account' });
+      await row().getByRole('button', { name: 'Delete', exact: true }).click();
+      const go = row().getByRole('button', { name: 'Delete account', exact: true });
       await expect(go).toBeDisabled();
       await row().getByLabel(`Type ${email} to confirm`).fill(email);
       await go.click();

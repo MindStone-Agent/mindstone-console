@@ -1293,8 +1293,12 @@ CURRENT_STEP=X5
 # And the user journeys' scaffolding: J0's probes, the stack-mode decision and the user-journey flags' gate wiring
 # (lib/user-journey.selftest.mjs), always without UAT_SELFTEST_BREAK_SCAFFOLD, which is J0's switch.
 # And J15's turn classification: no bash call (a), output differs (b), refused or errored (c) (lib/shell-evidence.selftest.mjs).
+# And J15's restore plan: a step that failed part-way puts back only what changed (lib/shell-restore.selftest.mjs).
+# And the journey's button locators: every literal name is exact, or its line says why not (lib/locator-names.selftest.mjs).
+# And the clean-up writes made under a grant: a failed J9 or J12 step no longer leaves recall off, or advanced settings
+# on, without a restore failure saying so (lib/advanced-restore.selftest.mjs).
 # And J13 N7's stack-mode write of IDENTITY.md, against a fake docker (lib/stack-files.selftest.mjs).
-x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0; x5_uj=0; x5_sh=0; x5_sf=0; x5_teams=0
+x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0; x5_uj=0; x5_sh=0; x5_sr=0; x5_ln=0; x5_ar=0; x5_sf=0; x5_teams=0
 NODE_PATH="${PW_NODE_PATH}" node "${HERE}/lib/screen-check.selftest.mjs" >"${LOG_DIR}/screen-check-selftest.log" 2>&1 || x5_screen=$?
 NODE_PATH="${PW_NODE_PATH}" UAT_PORT_MIN="${PORT_MIN}" UAT_PORT_MAX="${PORT_MAX}" \
   node "${HERE}/lib/stall.selftest.mjs" >"${LOG_DIR}/stall-selftest.log" 2>&1 || x5_stall=$?
@@ -1304,12 +1308,15 @@ node "${HERE}/lib/persona-builder.selftest.mjs" >"${LOG_DIR}/persona-builder-sel
 node "${HERE}/lib/settings-parity.selftest.mjs" >"${LOG_DIR}/settings-parity-selftest.log" 2>&1 || x5_sp=$?
 env -u UAT_SELFTEST_BREAK_SCAFFOLD node "${HERE}/lib/user-journey.selftest.mjs" >"${LOG_DIR}/user-journey-selftest.log" 2>&1 || x5_uj=$?
 node "${HERE}/lib/shell-evidence.selftest.mjs" >"${LOG_DIR}/shell-evidence-selftest.log" 2>&1 || x5_sh=$?
+node "${HERE}/lib/shell-restore.selftest.mjs" >"${LOG_DIR}/shell-restore-selftest.log" 2>&1 || x5_sr=$?
+node "${HERE}/lib/locator-names.selftest.mjs" >"${LOG_DIR}/locator-names-selftest.log" 2>&1 || x5_ln=$?
+node "${HERE}/lib/advanced-restore.selftest.mjs" >"${LOG_DIR}/advanced-restore-selftest.log" 2>&1 || x5_ar=$?
 node "${HERE}/lib/stack-files.selftest.mjs" >"${LOG_DIR}/stack-files-selftest.log" 2>&1 || x5_sf=$?
 node "${HERE}/lib/teams-setup.selftest.mjs" >"${LOG_DIR}/teams-setup-selftest.log" 2>&1 || x5_teams=$?
-x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-evidence-selftest.log"); $(tail -n 1 "${LOG_DIR}/stack-files-selftest.log"); $(tail -n 1 "${LOG_DIR}/teams-setup-selftest.log")"
-x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/shell-evidence-selftest.log"), $(rel "${LOG_DIR}/stack-files-selftest.log"), $(rel "${LOG_DIR}/teams-setup-selftest.log")"
-if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_sh}" == 0 && "${x5_sf}" == 0 && "${x5_teams}" == 0 ]]; then
-  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate; J16 FAIL or MISSING fails the stack gate), J15's (a miss is classified as no bash call, output differs, or refused), J26's (a saved secret in the config, a reply to a refused sender or missing counts fail) and J13 N7's stack-mode write (the exact docker compose exec, the text on stdin as given, paths outside the data dir refused, a failed exec throws)" \
+x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-evidence-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-restore-selftest.log"); $(tail -n 1 "${LOG_DIR}/locator-names-selftest.log"); $(tail -n 1 "${LOG_DIR}/advanced-restore-selftest.log"); $(tail -n 1 "${LOG_DIR}/stack-files-selftest.log"); $(tail -n 1 "${LOG_DIR}/teams-setup-selftest.log")"
+x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/shell-evidence-selftest.log"), $(rel "${LOG_DIR}/shell-restore-selftest.log"), $(rel "${LOG_DIR}/locator-names-selftest.log"), $(rel "${LOG_DIR}/advanced-restore-selftest.log"), $(rel "${LOG_DIR}/stack-files-selftest.log"), $(rel "${LOG_DIR}/teams-setup-selftest.log")"
+if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_sh}" == 0 && "${x5_sr}" == 0 && "${x5_ln}" == 0 && "${x5_ar}" == 0 && "${x5_sf}" == 0 && "${x5_teams}" == 0 ]]; then
+  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate; J16 FAIL or MISSING fails the stack gate), J15's (a miss is classified as no bash call, output differs, or refused; a step that failed part-way puts back only what changed), the button locators' (every literal name is exact, or its line says why not), the grant-backed restores' (a restore refused for advanced settings is written under a grant, undone and read back after; a grant left on is reported), J26's (a saved secret in the config, a reply to a refused sender or missing counts fail) and J13 N7's stack-mode write (the exact docker compose exec, the text on stdin as given, paths outside the data dir refused, a failed exec throws)" \
     "${x5_evidence}" "${x5_notes}"
 else
   x5_failed=()
@@ -1320,6 +1327,9 @@ else
   [[ "${x5_sp}" == 0 ]] || x5_failed+=("J12's pieces failed their self-test")
   [[ "${x5_uj}" == 0 ]] || x5_failed+=("the user journeys' scaffolding failed its self-test")
   [[ "${x5_sh}" == 0 ]] || x5_failed+=("J15's turn classification failed its self-test")
+  [[ "${x5_sr}" == 0 ]] || x5_failed+=("J15's restore plan failed its self-test")
+  [[ "${x5_ln}" == 0 ]] || x5_failed+=("a button locator with a literal name is not exact and doesn't say why (lib/locator-names.selftest.mjs)")
+  [[ "${x5_ar}" == 0 ]] || x5_failed+=("the grant-backed restore failed its self-test (lib/advanced-restore.selftest.mjs)")
   [[ "${x5_sf}" == 0 ]] || x5_failed+=("J13 N7's stack-mode write failed its self-test (lib/stack-files.selftest.mjs)")
   [[ "${x5_teams}" == 0 ]] || x5_failed+=("J26's judging failed its self-test")
   record X5 FAIL "$(IFS=';'; echo "${x5_failed[*]}" | sed 's/;/; /g')" "${x5_evidence}" "${x5_notes}"

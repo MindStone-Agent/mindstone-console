@@ -485,7 +485,7 @@ export function conversationId(url: string): string | undefined {
 
 /** Makes sure the MindStone endpoint and agent are selected in the composer. */
 export async function ensureMindStoneModel(page: Page, testInfo: TestInfo): Promise<void> {
-  const trigger = page.getByRole('button', { name: 'Select a model' }).first();
+  const trigger = page.getByRole('button', { name: 'Select a model', exact: true }).first();
   await expect(trigger).toBeVisible({ timeout: 30_000 });
   const current = (await trigger.textContent())?.trim() ?? '';
   if (current && !/select a model/i.test(current)) {
@@ -1375,6 +1375,34 @@ export function toolCallsForConversation(conversationId: string): string[] | und
   for (const record of session.records) visit(record, 0);
   return names;
 }
+
+// A clean-up write the gateway may refuse for advanced settings (lib/advanced-restore.js), shared with
+// lib/advanced-restore.selftest.mjs (#178): written under a grant that is undone after.
+type RestoreWrite = { status: number; json?: unknown };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+export const { restoreUnderGrant } = require('./advanced-restore.js') as {
+  restoreUnderGrant: (io: {
+    write: () => Promise<RestoreWrite>;
+    advancedOn: () => Promise<boolean>;
+    setAdvanced: (on: boolean) => Promise<{ status: number }>;
+  }) => Promise<{ result: RestoreWrite; granted: boolean; advancedRestored: boolean; log: string[] }>;
+};
+
+// J15's restore plan (lib/shell-restore.js), shared with lib/shell-restore.selftest.mjs (#178).
+export type J15RestoreAction =
+  | { do: 'grant'; why: string }
+  | { do: 'put'; mode: string }
+  | { do: 'revoke'; why: string }
+  | { do: 'report'; what: string };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+export const { j15RestorePlan } = require('./shell-restore.js') as {
+  j15RestorePlan: (state: {
+    previous: string;
+    advancedBefore: boolean;
+    advancedNow: boolean;
+    modeNow: string | undefined;
+  }) => J15RestoreAction[];
+};
 
 // J15's turn classification (lib/shell-evidence.js), shared with lib/shell-evidence.selftest.mjs.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
