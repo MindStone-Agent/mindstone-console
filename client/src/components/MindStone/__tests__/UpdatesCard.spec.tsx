@@ -62,6 +62,15 @@ describe('UpdatesCard (MindStone-Agent #322)', () => {
     const link = screen.getByRole('link', { name: 'com_mindstone_updates_release_link' });
     expect(link).toHaveAttribute('href', newer.latest.url);
     expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    // #178: the notes toggle, the release link and Check now are 44 px targets at phone width.
+    expect(
+      screen.getByText('com_mindstone_updates_notes:0.3.0-beta').closest('summary'),
+    ).toHaveClass('py-3', 'sm:py-0');
+    expect(link).toHaveClass('min-h-11', 'sm:min-h-0', 'inline-flex', 'items-center');
+    expect(screen.getByRole('button', { name: 'com_mindstone_updates_check_now' })).toHaveClass(
+      'min-h-11',
+      'sm:min-h-0',
+    );
   });
 
   it('says up to date when the newest release is not newer', async () => {
