@@ -11,7 +11,13 @@
 import { useState } from 'react';
 import { request } from 'librechat-data-provider';
 import type { ChangeEvent } from 'react';
-import type { SkillMeta, SkillUploadFile, UploadProblem, ReadResult } from './uploadedSkill';
+import type {
+  ReadResult,
+  SkillMeta,
+  SkillUploadFile,
+  UploadProblem,
+  UploadProblemCode,
+} from './uploadedSkill';
 import type { TranslationKeys } from '~/hooks';
 import {
   filesRefusal,
@@ -25,6 +31,50 @@ import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
 
 const BASE = '/api/mindstone/admin';
+
+/** Each problem's words on the page, by its code: every code has its line. */
+const PROBLEM_TEXT: Record<UploadProblemCode, TranslationKeys> = {
+  zip_too_large: 'com_mindstone_skill_upload_problem_zip_too_large',
+  zip_corrupt: 'com_mindstone_skill_upload_problem_zip_corrupt',
+  zip_unsupported: 'com_mindstone_skill_upload_problem_zip_unsupported',
+  zip_too_many_entries: 'com_mindstone_skill_upload_problem_zip_too_many_entries',
+  zip_total_too_large: 'com_mindstone_skill_upload_problem_zip_total_too_large',
+  zip_inflated_too_large: 'com_mindstone_skill_upload_problem_zip_inflated_too_large',
+  zip_no_inflate: 'com_mindstone_skill_upload_problem_zip_no_inflate',
+  entry_name_absolute: 'com_mindstone_skill_upload_problem_entry_name_absolute',
+  entry_name_parent: 'com_mindstone_skill_upload_problem_entry_name_parent',
+  entry_name_backslash: 'com_mindstone_skill_upload_problem_entry_name_backslash',
+  entry_name_drive: 'com_mindstone_skill_upload_problem_entry_name_drive',
+  entry_name_invalid: 'com_mindstone_skill_upload_problem_entry_name_invalid',
+  entry_link: 'com_mindstone_skill_upload_problem_entry_link',
+  entry_special: 'com_mindstone_skill_upload_problem_entry_special',
+  entry_encrypted: 'com_mindstone_skill_upload_problem_entry_encrypted',
+  entry_method: 'com_mindstone_skill_upload_problem_entry_method',
+  entry_too_large: 'com_mindstone_skill_upload_problem_entry_too_large',
+  entry_size_mismatch: 'com_mindstone_skill_upload_problem_entry_size_mismatch',
+  entry_crc: 'com_mindstone_skill_upload_problem_entry_crc',
+  entry_duplicate: 'com_mindstone_skill_upload_problem_entry_duplicate',
+  folder_too_many: 'com_mindstone_skill_upload_problem_folder_too_many',
+  folder_too_large: 'com_mindstone_skill_upload_problem_folder_too_large',
+  no_skill_md: 'com_mindstone_skill_upload_problem_no_skill_md',
+  stray_top: 'com_mindstone_skill_upload_problem_stray_top',
+  skill_md_not_utf8: 'com_mindstone_skill_upload_problem_skill_md_not_utf8',
+  skill_md_empty: 'com_mindstone_skill_upload_problem_skill_md_empty',
+  skill_md_too_long: 'com_mindstone_skill_upload_problem_skill_md_too_long',
+  skill_json_too_large: 'com_mindstone_skill_upload_problem_skill_json_too_large',
+  skill_json_invalid: 'com_mindstone_skill_upload_problem_skill_json_invalid',
+  skill_json_files_mismatch: 'com_mindstone_skill_upload_problem_skill_json_files_mismatch',
+  too_many_files: 'com_mindstone_skill_upload_problem_too_many_files',
+  file_too_large: 'com_mindstone_skill_upload_problem_file_too_large',
+  total_too_large: 'com_mindstone_skill_upload_problem_total_too_large',
+  path_absolute: 'com_mindstone_skill_upload_problem_path_absolute',
+  path_parent: 'com_mindstone_skill_upload_problem_path_parent',
+  path_backslash: 'com_mindstone_skill_upload_problem_path_backslash',
+  path_drive: 'com_mindstone_skill_upload_problem_path_drive',
+  path_empty_part: 'com_mindstone_skill_upload_problem_path_empty_part',
+  path_hidden: 'com_mindstone_skill_upload_problem_path_hidden',
+  path_duplicate: 'com_mindstone_skill_upload_problem_path_duplicate',
+};
 
 type Review = {
   source: string;
@@ -56,9 +106,7 @@ export default function SkillUpload({
   const [error, setError] = useState<string | null>(null);
 
   const problemText = (problem: UploadProblem) =>
-    localize(`com_mindstone_skill_upload_problem_${problem.code}` as TranslationKeys, {
-      0: visibleText(problem.path ?? ''),
-    });
+    localize(PROBLEM_TEXT[problem.code], { 0: visibleText(problem.path ?? '') });
 
   const reset = () => {
     setReview(null);
