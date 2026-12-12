@@ -390,7 +390,8 @@ In `evidence/<id>/`:
 If you already have a fresh Console and gateway set up, run the spec against them. It expects a gateway that isn't set up yet, and it changes that gateway's config, so don't point it at one you care about. You need:
 - the admin's email and password file;
 - the gateway URL;
-- header files for the gateway's probes: `Authorization: Bearer …` and `x-mindstone-admin-token: …`.
+- header files for the gateway's probes: `Authorization: Bearer …` and `x-mindstone-admin-token: …`;
+- for a gateway that checks signed identity (MindStone-Agent #394), a 600 file holding the Console's `MINDSTONE_IDENTITY_SIGNING_KEY` value, as `UAT_IDENTITY_KEY_FILE`: the spec's own gateway calls (J14's reads among them) are signed with it (`lib/sign-identity.js`). run-journey.sh copies it from the install's Console env file.
 
 ```bash
 cd e2e/mindstone-journey

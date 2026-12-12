@@ -106,8 +106,22 @@ Then check these in `.env`:
    - On Linux, use the address the gateway was bound to (MindStone-Agent step B5.5), for example `http://172.17.0.1:19789/v1`.
 2. **Linux only:** add `UID=` and `GID=` lines with your own ids (`id -u` and `id -g`), so the containers can write their data folders.
 3. **Leave `ALLOW_REGISTRATION=false` and `ALLOW_ACCOUNT_DELETION=false`.** The Console has no sign-up page and its register API refuses whatever the first says; Admins add people on the Users page. With the second off, nobody deletes their own account (Admins included, and Settings shows no Delete account); an Admin removes accounts on the Users page.
+4. **The identity signing key** (for a MindStone-Agent gateway that checks signed identity; see [Signed identity: keys and clocks](#signed-identity-keys-and-clocks)). The Console signs who each request is for with a key only it holds, and the gateway checks it with the public half. Make the pair on this machine; the command writes the private half to a file readable only by you and prints only the public half:
+   ```bash
+   KEY="$HOME/.mindstone-console-signing-key"
+   (umask 077; node -e '
+   const { generateKeyPairSync } = require("crypto");
+   const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+   const seed = privateKey.export({ format: "der", type: "pkcs8" }).subarray(16).toString("base64");
+   require("fs").writeFileSync(process.argv[1], "ed25519-priv:" + seed + "\n", { mode: 0o600 });
+   console.log("ed25519:" + publicKey.export({ format: "der", type: "spki" }).subarray(12).toString("base64"));
+   ' "$KEY")
+   sed -i.bak "s|^MINDSTONE_IDENTITY_SIGNING_KEY=.*|MINDSTONE_IDENTITY_SIGNING_KEY=$(cat "$KEY")|" .env
+   rm -f .env.bak
+   ```
+   Put the printed `ed25519:…` value on the gateway host as `gateway.consoleIdentity.publicKeys` (a list of one) in its `config.json`, then restart the gateway. Once the Console is running, delete `$KEY`: the Console's `.env` is then the only copy.
 
-**Check:** `grep -cE '^(CREDS_KEY|CREDS_IV|JWT_SECRET|JWT_REFRESH_SECRET|MINDSTONE_GATEWAY_TOKEN|MINDSTONE_ADMIN_TOKEN)=.+' .env` prints `6`. It counts lines and never shows a value.
+**Check:** `grep -cE '^(CREDS_KEY|CREDS_IV|JWT_SECRET|JWT_REFRESH_SECRET|MINDSTONE_GATEWAY_TOKEN|MINDSTONE_ADMIN_TOKEN)=.+' .env` prints `6`, and `grep -c '^MINDSTONE_IDENTITY_SIGNING_KEY=ed25519-priv:' .env` prints `1` once the key is set. They count lines and never show a value.
 
 ### 3. Start it
 
@@ -169,6 +183,17 @@ cd mindstone && docker compose up -d --build
 ```
 
 Update MindStone-Agent at the same time: the Console and the gateway's admin API move together.
+
+### Signed identity: keys and clocks
+
+The Console tells the gateway who each request is for (the user's id and role, the conversation) and signs those values with its identity signing key, `MINDSTONE_IDENTITY_SIGNING_KEY` (MindStone-Agent #394; the contract is MindStone-Agent's `docs/gateway/SIGNED_IDENTITY.md`). The gateway holds only the public half. A chat's model calls carry one signature for the whole reply, made when the reply starts and accepted for 300 seconds; the Console doesn't retry a call to the gateway, so a reply's calls (a summary of a long conversation, then the chat) always start inside that time. The Admin pages, usage, plan and model names sign each request on its own, with a nonce the gateway accepts once, within 30 seconds. The key is read once when the Console starts and then removed from its environment. Usage, plan and model names are limited to 10 requests a second for each signed-in user; past that the Console answers 429 and the page tries again later.
+
+**Clocks.** On the stack, the Console and the gateway share the host's clock. On two hosts, the Console's clock must be no more than 30 seconds behind and 2 seconds ahead of the gateway's for the Admin pages, usage, plan and model names, and no more than 300 seconds behind and 30 seconds ahead for chat. Run NTP on both. When the gateway refuses a signature as outside its time, the page shows the gateway's message, which says to check both clocks and send it again.
+
+**Rotating the key.**
+- **Path A (the stack):** remove the `MINDSTONE_IDENTITY_SIGNING_KEY` line from the install's `console.env` and re-run MindStone-Agent's installer. It makes a new pair and gives the gateway the new public half.
+- **Path B:** make a new pair with step 2's command, add its `ed25519:…` value to `gateway.consoleIdentity.publicKeys` beside the old one (the gateway accepts two at a time) and restart the gateway; put the new private half in the Console's `.env` and run `docker compose up -d`; then remove the old public half from the gateway and restart it.
+- A reply in progress while the key changes is refused once; send it again. If the key may have leaked, rotate it the same way.
 
 ## Things to try after setup
 
