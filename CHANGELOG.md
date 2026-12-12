@@ -6,6 +6,14 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.7-beta] - 2026-12-12
+
+Tested with **MindStone-Agent 0.3.9-beta**.
+
+### What's new for you
+- **"Writing a proposal for your approval…" shows as a line under the reply.** When the agent holds back part of a reply, its status now appears under the streaming reply instead of inside the thinking section, and it clears as soon as the reply continues.
+- **Users don't see the names of agents kept for Admins.** An Admin still sees every agent's name and description in the model menu. A User now sees them only for the agents they can chat with.
+
 ### Added
 - **A line under the streaming reply while the agent holds part of it back** (MindStone-Agent #416). When the gateway holds back part of a reply for more than a second (a proposal still being written, or a code fence waiting for its next line), it sends a status: "Writing a proposal for your approval…" or "Still writing…". It was shown in the thinking block. It is now a line under the reply, gone when the reply's next text arrives or the reply ends, and it is never stored with the message. The Console server takes the status out of the model stream for the MindStone endpoint (the custom endpoint with `x-mindstone-*` headers) and sends it to the browser as its own `mindstone_reply_status` event; other endpoints are unchanged.
 
@@ -179,7 +187,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.6-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.7-beta...HEAD
+[0.2.7-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.6-beta...v0.2.7-beta
 [0.2.6-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.5-beta...v0.2.6-beta
 [0.2.5-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.4-beta...v0.2.5-beta
 [0.2.4-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.3-beta...v0.2.4-beta
