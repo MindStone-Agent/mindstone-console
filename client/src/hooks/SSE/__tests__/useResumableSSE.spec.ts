@@ -11,6 +11,7 @@ import {
 } from 'librechat-data-provider';
 import type { TMessage, TSubmission } from 'librechat-data-provider';
 import { pendingApprovalActionFamily } from '~/components/Chat/approval/state';
+import { MINDSTONE_REPLY_STATUS_EVENT, mindstoneReplyStatusAtom } from '~/store/replyStatus';
 
 type SSEEventListener = (e: Partial<MessageEvent> & { responseCode?: number }) => void;
 
@@ -53,6 +54,7 @@ jest.mock('sse.js', () => {
         _emit: (event, data = {}) => listeners[event]?.(data as MessageEvent),
       };
       mockSSEInstances.push(instance);
+      (globalThis as { mockOnSSECreate?: () => void }).mockOnSSECreate?.();
       return instance;
     }) as jest.Mock & { CLOSED: number };
   SSE.CLOSED = 2;
@@ -928,6 +930,166 @@ describe('useResumableSSE', () => {
       }),
     );
     unmount();
+  });
+
+  it('a MindStone reply status sets the line under the reply and goes no further; the next text clears it (MindStone-Agent #416)', async () => {
+    const submission = buildSubmission({
+      conversation: { conversationId: 'stream-123' },
+      userMessage: {
+        messageId: 'msg-1',
+        conversationId: 'stream-123',
+        text: 'Hello',
+        isCreatedByUser: true,
+        sender: 'User',
+        parentMessageId: Constants.NO_PARENT,
+      },
+      initialResponse: {
+        messageId: 'msg-1_',
+        conversationId: 'stream-123',
+        text: '',
+        isCreatedByUser: false,
+        sender: 'Assistant',
+      },
+    });
+    const { unmount } = renderHook(() => useResumableSSE(submission, buildChatHelpers()));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const sse = getLastSSE();
+    await act(async () => {
+      sse._emit('message', {
+        data: JSON.stringify({
+          created: true,
+          message: { messageId: 'msg-1', conversationId: 'stream-123' },
+        }),
+      });
+    });
+    mockStepHandler.mockClear();
+    await act(async () => {
+      sse._emit('message', {
+        data: JSON.stringify({
+          event: MINDSTONE_REPLY_STATUS_EVENT,
+          data: {
+            status: 'reply_held',
+            text: 'Writing a proposal for your approval…',
+            conversationId: 'stream-123',
+          },
+        }),
+      });
+    });
+    expect(getDefaultStore().get(mindstoneReplyStatusAtom)?.text).toBe(
+      'Writing a proposal for your approval…',
+    );
+    expect(mockStepHandler).not.toHaveBeenCalled();
+    await act(async () => {
+      sse._emit('message', {
+        data: JSON.stringify({
+          event: 'on_message_delta',
+          data: { id: 'step-1', delta: { content: [] } },
+        }),
+      });
+    });
+    expect(getDefaultStore().get(mindstoneReplyStatusAtom)).toBeNull();
+    unmount();
+  });
+
+  describe('the MindStone reply status is cleared so a stale line never shows on the next reply (MindStone-Agent #416)', () => {
+    const resumableSubmission = () =>
+      buildSubmission({
+        conversation: { conversationId: 'stream-123' },
+        userMessage: {
+          messageId: 'msg-1',
+          conversationId: 'stream-123',
+          text: 'Hello',
+          isCreatedByUser: true,
+          sender: 'User',
+          parentMessageId: Constants.NO_PARENT,
+        },
+        initialResponse: {
+          messageId: 'msg-1_',
+          conversationId: 'stream-123',
+          text: '',
+          isCreatedByUser: false,
+          sender: 'Assistant',
+        },
+      });
+    const setStatus = () =>
+      getDefaultStore().set(mindstoneReplyStatusAtom, {
+        text: 'Writing a proposal for your approval…',
+        conversationId: 'stream-123',
+      });
+
+    it('when a new submission starts (its start re-runs the stream effect, whose cleanup clears it)', async () => {
+      setStatus();
+      const { unmount } = renderHook(() =>
+        useResumableSSE(resumableSubmission(), buildChatHelpers()),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(getLastSSE()).toBeDefined();
+      expect(getDefaultStore().get(mindstoneReplyStatusAtom)).toBeNull();
+      unmount();
+    });
+
+    it('when the stream re-subscribes after a dropped connection, before the new stream opens', async () => {
+      jest.useFakeTimers();
+      const { unmount } = renderHook(() =>
+        useResumableSSE(resumableSubmission(), buildChatHelpers()),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const first = getLastSSE();
+      await act(async () => {
+        first._emit('error', { responseCode: 500 });
+      });
+      // Set after the failure cleared it: only the re-subscription can clear it now.
+      setStatus();
+      let atCreate: unknown = 'not created';
+      (globalThis as { mockOnSSECreate?: () => void }).mockOnSSECreate = () => {
+        atCreate = getDefaultStore().get(mindstoneReplyStatusAtom);
+      };
+      try {
+        await act(async () => {
+          jest.advanceTimersByTime(60_000);
+          await Promise.resolve();
+        });
+        expect(getLastSSE()).not.toBe(first);
+        expect(atCreate).toBeNull();
+      } finally {
+        delete (globalThis as { mockOnSSECreate?: () => void }).mockOnSSECreate;
+        unmount();
+      }
+    });
+
+    it('on a transport failure', async () => {
+      const { unmount } = renderHook(() =>
+        useResumableSSE(resumableSubmission(), buildChatHelpers()),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      setStatus();
+      // A server error: the hook schedules a reconnect (not a teardown), and the status is read before it fires.
+      await act(async () => {
+        getLastSSE()._emit('error', { responseCode: 500 });
+      });
+      expect(getDefaultStore().get(mindstoneReplyStatusAtom)).toBeNull();
+      unmount();
+    });
+
+    it('on unmount', async () => {
+      const { unmount } = renderHook(() =>
+        useResumableSSE(resumableSubmission(), buildChatHelpers()),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      setStatus();
+      unmount();
+      expect(getDefaultStore().get(mindstoneReplyStatusAtom)).toBeNull();
+    });
   });
 
   it('queues run step events until created hydrates the submission', async () => {

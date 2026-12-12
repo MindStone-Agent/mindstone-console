@@ -6,6 +6,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Added
+- **A line under the streaming reply while the agent holds part of it back** (MindStone-Agent #416). When the gateway holds back part of a reply for more than a second (a proposal still being written, or a code fence waiting for its next line), it sends a status: "Writing a proposal for your approval…" or "Still writing…". It was shown in the thinking block. It is now a line under the reply, gone when the reply's next text arrives or the reply ends, and it is never stored with the message. The Console server takes the status out of the model stream for the MindStone endpoint (the custom endpoint with `x-mindstone-*` headers) and sends it to the browser as its own `mindstone_reply_status` event; other endpoints are unchanged.
+
 ## [0.2.6-beta] - 2026-12-12
 
 Tested with **MindStone-Agent 0.3.8-beta**.
