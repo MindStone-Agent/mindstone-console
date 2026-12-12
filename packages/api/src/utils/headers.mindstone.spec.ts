@@ -69,6 +69,7 @@ describe('resolveModelHeaders signs the MindStone endpoint’s headers', () => {
     expect(resolved['x-mindstone-user-role']).toBe('USER');
     expect(resolved['x-mindstone-conversation-id']).toBe(body.conversationId);
     const header = resolved[IDENTITY_SIGNATURE_HEADER];
+    expect(typeof header).toBe('string');
     expect(parseSignature(header)).toMatchObject({ scope: 'chat', model: 'mindstone/default' });
     expect(verifiesFor(header, publicKey, { values: valuesOf(resolved) })).toBe(true);
   });

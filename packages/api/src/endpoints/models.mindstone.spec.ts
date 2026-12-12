@@ -70,6 +70,7 @@ it('the model list is signed for the signed-in user, with no model, and valid fo
     ]),
   );
   const header = sent[IDENTITY_SIGNATURE_HEADER];
+  expect(typeof header).toBe('string');
   expect(parseSignature(header)).toMatchObject({ scope: 'chat', model: null, nonce: null });
   expect(sent['x-mindstone-user-id']).toBe('6650f1c2a9b3e4d5f6a7b8c9');
   expect(sent['x-mindstone-user-role']).toBe('ADMIN');
