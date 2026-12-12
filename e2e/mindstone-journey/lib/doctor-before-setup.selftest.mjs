@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 
 const require = createRequire(import.meta.url);
-const { judgeDoctorBeforeSetup } = require('./doctor-before-setup.js');
+const { judgeDoctorBeforeSetup } = require(process.env.DOCTOR_MODULE ?? './doctor-before-setup.js');
 
 const doctor = (lines, summary, result) => `🔶 MindStone-Agent doctor\n\n${lines.join('\n')}\n\nSummary: ${summary}\nResult: ${result}\n`;
 const pass = (id) => `✓ [pass] ${id}: fine`;
@@ -24,8 +24,11 @@ const cases = [
   ['module present, no failure, Result: ok: a regression fails', doctor([pass('config.parse'), warn('routing.mode')], '1 pass, 1 warn, 0 fail, 0 info', 'ok'), false, PRESENT],
   ['module present, the documented failure passes', doctor([documented], '0 pass, 0 warn, 1 fail, 0 info', 'failed'), true, PRESENT],
   ['checkout unreadable, no failure, Result: ok fails closed', doctor([pass('config.parse')], '1 pass, 0 warn, 0 fail, 0 info', 'ok'), false, 'unreadable'],
-  ['checkout unreadable, the documented failure fails closed too', doctor([documented], '0 pass, 0 warn, 1 fail, 0 info', 'failed'), false, 'unreadable'],
-  ['checkout state not a known value fails closed', doctor([documented], '0 pass, 0 warn, 1 fail, 0 info', 'failed'), false, 'maybe'],
+  ['unreadable checkout, the documented failure passes (the doctor is judged first)', doctor([documented], '0 pass, 0 warn, 1 fail, 0 info', 'failed'), true, 'unreadable'],
+  ['presence not a known value, the documented failure passes', doctor([documented], '0 pass, 0 warn, 1 fail, 0 info', 'failed'), true, 'maybe'],
+  ['presence not a known value, Result: ok fails closed', doctor([pass('config.parse')], '1 pass, 0 warn, 0 fail, 0 info', 'ok'), false, 'maybe'],
+  ['stack mode, module present in the container, Result: ok fails', doctor([pass('config.parse'), warn('routing.mode')], '1 pass, 1 warn, 0 fail, 0 info', 'ok'), false, 'present'],
+  ['stack mode, module absent in the container, Result: ok passes, labelled', doctor([pass('config.parse'), warn('routing.mode')], '1 pass, 1 warn, 0 fail, 0 info', 'ok'), true, 'absent'],
   // refused
   ['the documented failure and another failure', doctor([documented, fail('config.parse', 'Config parses')], '0 pass, 0 warn, 2 fail, 0 info', 'failed'), false],
   ['another failure alone, with Result: failed', doctor([pass('routing.mode'), fail('gateway.auth', 'Gateway auth')], '1 pass, 0 warn, 1 fail, 0 info', 'failed'), false],
@@ -45,6 +48,7 @@ for (const [name, output, want, state = PRESENT] of cases) {
   try {
     assert.equal(verdict.ok, want, `${name}: expected ${want ? 'accepted' : 'refused'}, got ${verdict.ok} (${verdict.kind}; ${verdict.problems.join('; ')})`);
     if (!want) assert.ok(verdict.problems.length > 0, `${name}: a refusal must say why`);
+    if (want && state === 'absent' && verdict.kind.includes('older gateway') === false && /Result: ok/.test(output)) assert.fail(`${name}: an older gateway's pass must be labelled`);
     console.log(`ok: ${name}`);
   } catch (error) {
     failed += 1;

@@ -81,6 +81,9 @@ stack_check_installed() {
 
 # stack_compose <args…>: docker compose for this run's project only: -p, and the stack's own compose file, plus its
 # compose.override.yml when there is one (as install-stack.sh and a plain `docker compose` in the folder use it).
+# shellcheck disable=SC1091
+source "${HERE}/lib/setup-module-state.sh"
+
 stack_compose() {
   local files=(-f "${STACK_DIR}/compose.yml")
   [[ -f "${STACK_DIR}/compose.override.yml" ]] && files+=(-f "${STACK_DIR}/compose.override.yml")
@@ -328,13 +331,12 @@ stack_install_steps() {
   [[ "${routing_mode}" == placeholder ]] || problems+=("the fresh config's routing.mode is ${routing_mode:-(none)}, not placeholder")
   mindstone doctor >"${LOG_DIR}/msa-doctor.log" 2>&1 || true
   # Before setup the doctor ends with Result: failed and ONE failure, routing.mode: No model configured (MindStone-Agent #561).
-  # Nothing else may fail (lib/doctor-before-setup.js, self-tested in X5); a Result: ok is accepted, labelled, only when the MSA checkout has no routing/setup-incomplete module.
-  # Whether the gateway checkout under test has #569's module decides if an older gateway's Result: ok is acceptable (a feature
-  # check, not a version guess). The checkout's core sources must be readable; otherwise the state is "unreadable" and S2 fails.
-  local doctor_verdict setup_module=unreadable
-  if [[ -d "${MSA_DIR}/packages/mindstone-core/src" ]]; then
-    if [[ -f "${MSA_DIR}/packages/mindstone-core/src/routing/setup-incomplete.ts" || -f "${MSA_DIR}/packages/mindstone-core/dist/routing/setup-incomplete.js" ]]; then setup_module=present; else setup_module=absent; fi
-  fi
+  # Nothing else may fail (lib/doctor-before-setup.js, self-tested in X5); a Result: ok is accepted, labelled, only when the running gateway has no routing/setup-incomplete module.
+  # The doctor's output is judged first (lib/doctor-before-setup.js): the documented failure passes. Whether the gateway under test has
+  # #569's module matters only for a Result: ok, so it is read from the RUNNING gateway container (the stack has no host checkout;
+  # lib/setup-module-state.sh, self-tested in X5) and only an unknown answer there fails closed.
+  local doctor_verdict setup_module
+  setup_module=$(setup_module_state_stack)
   doctor_verdict=$(node "${HERE}/lib/doctor-before-setup.js" "${LOG_DIR}/msa-doctor.log" "${setup_module}" 2>&1) || problems+=("\`mindstone doctor\` in the container, before setup: ${doctor_verdict}")
   if [[ ${#problems[@]} -eq 0 ]]; then
     record S2 PASS "Stack A4 (before setup): not onboarded (routing.mode placeholder); \`docker compose exec gateway ./scripts/mindstone doctor\` ends as the README says: ${doctor_verdict#ok }" \
