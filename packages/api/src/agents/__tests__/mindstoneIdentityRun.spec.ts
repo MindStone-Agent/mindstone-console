@@ -10,6 +10,10 @@
  *   signature to the start of the last call is the summary's limit plus whatever retries add:
  *   gap = summary limit + timeout x maxRetries + backoff, which must be at most 270 s (30 s margin).
  *   maxRetries, the timeout and the backoff are read from the model the configuration builds.
+ *   One path is outside this bound: the agents package's context-overflow recovery can summarize
+ *   and call the model again in the same run (at most twice). A call that starts after the window
+ *   is refused by the gateway with identity_signature_expired, and the user sends it again: it
+ *   fails closed, never accepted late.
  * - The measured run: a summary that takes a while, then the chat; the gap is measured at the stub.
  *   MINDSTONE_WINDOW_MEASURE_MS sets the summary's delay (default 1500 ms; the PR body records a run
  *   at the gateway's full 180 s).
@@ -39,7 +43,12 @@ jest.mock('@librechat/data-schemas', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
 }));
 
-/** The gateway's limit on a summary request (MindStone-Agent gateway SUMMARY_TIMEOUT_MS). */
+/**
+ * The gateway's limit on a summary request: MindStone-Agent's `SUMMARY_TIMEOUT_MS` in
+ * packages/mindstone-gateway/src/index.ts, 180_000 at the gateway release this Console is built against (#559 at
+ * 1e7401d5, line 1600). Pinned here; with MINDSTONE_AGENT_DIR set to a gateway checkout, the test below reads the
+ * constant from its source and fails if it differs, so a change on the gateway can't pass unnoticed.
+ */
 const SUMMARY_LIMIT_S = 180;
 /** The gateway's `chat` window, back from now (docs/gateway/SIGNED_IDENTITY.md section 4). */
 const CHAT_WINDOW_S = 300;
@@ -258,6 +267,21 @@ describe('the window bound, computed from the configuration the run uses', () =>
     await new ChatModel({ ...params, streaming: false } as never).invoke('hi');
     await new Promise((resolve) => recorder.close(resolve));
     expect(sentBody).not.toMatch(/maxRetries|max_retries/);
+  });
+});
+
+const gatewayDir = process.env.MINDSTONE_AGENT_DIR;
+/** Runs only with MINDSTONE_AGENT_DIR set to a MindStone-Agent checkout. */
+const describeWithGateway = gatewayDir ? describe : describe.skip;
+describeWithGateway('the summary limit is the gateway’s', () => {
+  it('SUMMARY_LIMIT_S equals the gateway source’s SUMMARY_TIMEOUT_MS', () => {
+    const source = readFileSync(
+      join(gatewayDir as string, 'packages', 'mindstone-gateway', 'src', 'index.ts'),
+      'utf8',
+    );
+    const match = /const SUMMARY_TIMEOUT_MS = ([0-9_]+);/.exec(source);
+    expect(match).not.toBeNull();
+    expect(Number((match as RegExpExecArray)[1].replace(/_/g, '')) / 1000).toBe(SUMMARY_LIMIT_S);
   });
 });
 

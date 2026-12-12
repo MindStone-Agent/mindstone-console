@@ -216,6 +216,38 @@ describe('the key', () => {
   });
 });
 
+describe('the journey harness takes exactly the keys the Console takes', () => {
+  // The harness's own signer (e2e/mindstone-journey/lib/sign-identity.js), plain CommonJS.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const harness = require('../../../../e2e/mindstone-journey/lib/sign-identity.js') as {
+    parseKey: (text: unknown) => { kid: string } | null;
+  };
+  const { privateKey } = testIdentityKey();
+  it.each([
+    ['a valid key', privateKey],
+    ['a trailing space', `${privateKey} `],
+    ['a leading space', ` ${privateKey}`],
+    ['a trailing tab', `${privateKey}\t`],
+    ['a trailing newline', `${privateKey}\n`],
+    ['a trailing CRLF', `${privateKey}\r\n`],
+    ['a trailing no-break space', `${privateKey}\u00a0`],
+    ['no prefix', privateKey.slice('ed25519-priv:'.length)],
+    ['a seed that is not canonical base64', `${privateKey.slice(0, -2)}B=`],
+  ])('%s: both take it, or both refuse it', (_name, text) => {
+    const console_ = parseMindStoneIdentityKey(text);
+    const fromHarness = harness.parseKey(text);
+    expect(fromHarness === null).toBe(console_ === undefined);
+    if (console_) {
+      expect(fromHarness?.kid).toBe(console_.kid);
+    }
+  });
+
+  it('a key with trailing whitespace is refused by both', () => {
+    expect(parseMindStoneIdentityKey(`${privateKey} `)).toBeUndefined();
+    expect(harness.parseKey(`${privateKey} `)).toBeNull();
+  });
+});
+
 describe('the chat hook (signMindStoneIdentity)', () => {
   it('signs a map that forwards identity, over the model and the five values as sent', () => {
     const { privateKey, publicKey } = testIdentityKey();

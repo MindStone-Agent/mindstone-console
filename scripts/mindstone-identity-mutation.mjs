@@ -268,11 +268,130 @@ const MUTANTS = [
       ],
     ],
   },
+  {
+    id: 'M13',
+    name: "a route's extra headers not filtered (identity and signature headers can be set)",
+    file: `${API}/server/services/MindStone/gateway.js`,
+    find: '    Object.entries(extra).filter(([name]) => !RESERVED_HEADERS.has(name.toLowerCase())),',
+    replace: '    Object.entries(extra),',
+    kills: [
+      [
+        API,
+        ROUTES_SPEC,
+        'gatewayRequest (the one way to the gateway) with a signing key: a caller’s extra headers can’t set the credentials, identity or signature headers',
+      ],
+      [
+        API,
+        ROUTES_SPEC,
+        'gatewayRequest (the one way to the gateway) without a signing key: a caller’s extra headers can’t set the credentials, identity or signature headers',
+      ],
+    ],
+  },
+  {
+    id: 'M14',
+    name: 'a byte array signed as its text form, not its bytes',
+    file: `${API}/server/services/MindStone/gateway.js`,
+    find: "    bytes = body instanceof Uint8Array ? Buffer.from(body) : Buffer.from(String(body), 'utf8');",
+    replace: "    bytes = Buffer.isBuffer(body) ? body : Buffer.from(String(body), 'utf8');",
+    kills: [
+      [
+        API,
+        ROUTES_SPEC,
+        'gatewayRequest (the one way to the gateway) sends exactly the bytes it signed, for a byte array that is not a Buffer',
+      ],
+    ],
+  },
+  {
+    id: 'M15',
+    name: 'the harness trims the key the Console would refuse',
+    file: 'e2e/mindstone-journey/lib/sign-identity.js',
+    find: '  const match = /^ed25519-priv:([A-Za-z0-9+/]{43}=)$/.exec(text);',
+    replace: '  const match = /^ed25519-priv:([A-Za-z0-9+/]{43}=)$/.exec(text.trim());',
+    kills: [
+      [
+        PKG,
+        ID_SPEC,
+        'the journey harness takes exactly the keys the Console takes a key with trailing whitespace is refused by both',
+      ],
+    ],
+  },
+  {
+    id: 'M16',
+    name: "a file download's refusal answered as the generic 502",
+    file: `${API}/server/routes/mindstone.js`,
+    find: "    if (refusal) {\n      logger.error(\n        `[mindstone] the gateway refused the Console's signed identity on a file download",
+    replace:
+      "    if (false && refusal) {\n      logger.error(\n        `[mindstone] the gateway refused the Console's signed identity on a file download",
+    kills: [
+      [
+        API,
+        ROUTES_SPEC,
+        'a refusal on file downloads and model names a file download: 502 with the gateway’s text and code',
+      ],
+    ],
+  },
+  {
+    id: 'M17',
+    name: "model names' log without the refusal's code",
+    file: `${API}/server/routes/mindstoneModelNames.js`,
+    find: "  return new Error(`gateway ${what} ${response.status}${code ? ` ${code}` : ''}`);",
+    replace: '  return new Error(`gateway ${what} ${response.status}`);',
+    kills: [
+      [
+        API,
+        ROUTES_SPEC,
+        'a refusal on file downloads and model names model names, the status read refused: no names, and the log names the code',
+      ],
+      [
+        API,
+        ROUTES_SPEC,
+        'a refusal on file downloads and model names model names, the caller’s model list refused: no names, and the log names the code',
+      ],
+    ],
+  },
+  {
+    id: 'M18',
+    name: "the summary limit typed in differs from the gateway's (needs MINDSTONE_AGENT_DIR)",
+    file: `${PKG}/src/agents/__tests__/mindstoneIdentityRun.spec.ts`,
+    find: 'const SUMMARY_LIMIT_S = 180;',
+    replace: 'const SUMMARY_LIMIT_S = 90;',
+    requiresEnv: 'MINDSTONE_AGENT_DIR',
+    kills: [
+      [
+        PKG,
+        RUN_SPEC,
+        'the summary limit is the gateway’s SUMMARY_LIMIT_S equals the gateway source’s SUMMARY_TIMEOUT_MS',
+      ],
+    ],
+  },
 ];
 
 const args = process.argv.slice(2);
-const only = args.includes('--only') ? args[args.indexOf('--only') + 1] : undefined;
+/**
+ * `--only <ids>` or `--only=<ids>` (comma-separated). A bare `--only`, one followed by another option, an
+ * empty list or any other argument is an error, never "run every mutant".
+ */
+let only;
+for (let i = 0; i < args.length; i += 1) {
+  const arg = args[i];
+  if (arg.startsWith('--only=')) {
+    only = arg.slice('--only='.length);
+  } else if (arg === '--only' && args[i + 1] !== undefined && !args[i + 1].startsWith('--')) {
+    only = args[i + 1];
+    i += 1;
+  } else {
+    console.log(
+      `FAIL usage: node scripts/mindstone-identity-mutation.mjs [--only <ids>] (got ${JSON.stringify(arg)})`,
+    );
+    process.exit(2);
+  }
+}
+if (only !== undefined && only.split(',').filter(Boolean).length === 0) {
+  console.log('FAIL --only names no mutant');
+  process.exit(1);
+}
 const wanted = only === undefined ? undefined : only.split(',').filter(Boolean);
+// (an empty list was refused above)
 const selected = wanted
   ? MUTANTS.filter((m) => wanted.some((w) => m.id === w || m.name.includes(w)))
   : MUTANTS;
@@ -329,6 +448,16 @@ function groupKills(kills) {
 
 let problems = 0;
 const rows = [];
+
+// A mutant whose killing test reads something from outside this repository can't run without it.
+for (const mutant of selected) {
+  if (mutant.requiresEnv && !process.env[mutant.requiresEnv]) {
+    console.log(
+      `FAIL ${mutant.id} needs ${mutant.requiresEnv} (a MindStone-Agent checkout); set it or leave ${mutant.id} out with --only`,
+    );
+    process.exit(1);
+  }
+}
 
 // The control: every named test passes on the unmutated code (with a fresh build for the api workspace).
 console.log('-- control run (unmutated)');

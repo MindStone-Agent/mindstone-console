@@ -106,20 +106,21 @@ Then check these in `.env`:
    - On Linux, use the address the gateway was bound to (MindStone-Agent step B5.5), for example `http://172.17.0.1:19789/v1`.
 2. **Linux only:** add `UID=` and `GID=` lines with your own ids (`id -u` and `id -g`), so the containers can write their data folders.
 3. **Leave `ALLOW_REGISTRATION=false` and `ALLOW_ACCOUNT_DELETION=false`.** The Console has no sign-up page and its register API refuses whatever the first says; Admins add people on the Users page. With the second off, nobody deletes their own account (Admins included, and Settings shows no Delete account); an Admin removes accounts on the Users page.
-4. **The identity signing key** (for a MindStone-Agent gateway that checks signed identity; see [Signed identity: keys and clocks](#signed-identity-keys-and-clocks)). The Console signs who each request is for with a key only it holds, and the gateway checks it with the public half. Make the pair on this machine; the command writes the private half to a file readable only by you and prints only the public half:
+4. **The identity signing key** (for a MindStone-Agent gateway that checks signed identity; see [Signed identity: keys and clocks](#signed-identity-keys-and-clocks)). The Console signs who each request is for with a key only it holds, and the gateway checks it with the public half. Make the pair on this machine. The command writes the private half straight into `.env` from inside Node (it never appears on a command line or in your output), keeps `.env` readable only by you, and prints only the public half:
    ```bash
-   KEY="$HOME/.mindstone-console-signing-key"
-   (umask 077; node -e '
+   node -e '
+   const fs = require("fs");
    const { generateKeyPairSync } = require("crypto");
    const { privateKey, publicKey } = generateKeyPairSync("ed25519");
-   const seed = privateKey.export({ format: "der", type: "pkcs8" }).subarray(16).toString("base64");
-   require("fs").writeFileSync(process.argv[1], "ed25519-priv:" + seed + "\n", { mode: 0o600 });
+   const line = "MINDSTONE_IDENTITY_SIGNING_KEY=ed25519-priv:" + privateKey.export({ format: "der", type: "pkcs8" }).subarray(16).toString("base64");
+   const lines = fs.readFileSync(".env", "utf8").split("\n").filter((l) => !l.startsWith("MINDSTONE_IDENTITY_SIGNING_KEY="));
+   if (lines[lines.length - 1] === "") lines.pop();
+   fs.writeFileSync(".env", lines.concat(line, "").join("\n"), { mode: 0o600 });
+   fs.chmodSync(".env", 0o600);
    console.log("ed25519:" + publicKey.export({ format: "der", type: "spki" }).subarray(12).toString("base64"));
-   ' "$KEY")
-   sed -i.bak "s|^MINDSTONE_IDENTITY_SIGNING_KEY=.*|MINDSTONE_IDENTITY_SIGNING_KEY=$(cat "$KEY")|" .env
-   rm -f .env.bak
+   '
    ```
-   Put the printed `ed25519:…` value on the gateway host as `gateway.consoleIdentity.publicKeys` (a list of one) in its `config.json`, then restart the gateway. Once the Console is running, delete `$KEY`: the Console's `.env` is then the only copy.
+   Put the printed `ed25519:…` value on the gateway host as `gateway.consoleIdentity.publicKeys` (a list of one) in its `config.json`, then restart the gateway. The Console's `.env` is the only copy of the private half.
 
 **Check:** `grep -cE '^(CREDS_KEY|CREDS_IV|JWT_SECRET|JWT_REFRESH_SECRET|MINDSTONE_GATEWAY_TOKEN|MINDSTONE_ADMIN_TOKEN)=.+' .env` prints `6`, and `grep -c '^MINDSTONE_IDENTITY_SIGNING_KEY=ed25519-priv:' .env` prints `1` once the key is set. They count lines and never show a value.
 
@@ -192,7 +193,7 @@ The Console tells the gateway who each request is for (the user's id and role, t
 
 **Rotating the key.**
 - **Path A (the stack):** remove the `MINDSTONE_IDENTITY_SIGNING_KEY` line from the install's `console.env` and re-run MindStone-Agent's installer. It makes a new pair and gives the gateway the new public half.
-- **Path B:** make a new pair with step 2's command, add its `ed25519:…` value to `gateway.consoleIdentity.publicKeys` beside the old one (the gateway accepts two at a time) and restart the gateway; put the new private half in the Console's `.env` and run `docker compose up -d`; then remove the old public half from the gateway and restart it.
+- **Path B:** in `mindstone/`, run step 2's command. It replaces the key line in `.env`; the running Console keeps signing with the old key until it restarts. Add the printed `ed25519:…` value to `gateway.consoleIdentity.publicKeys` beside the old one (the gateway accepts two at a time) and restart the gateway. Then restart the Console with `docker compose up -d --force-recreate console`, and finally remove the old public half from the gateway and restart it.
 - A reply in progress while the key changes is refused once; send it again. If the key may have leaked, rotate it the same way.
 
 ## Things to try after setup

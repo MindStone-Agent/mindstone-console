@@ -12,6 +12,21 @@
  */
 const { signMindStoneRequest, IDENTITY_SIGNATURE_HEADER } = require('@librechat/api');
 
+/**
+ * Header names only gatewayRequest sets: the credentials, the five identity headers and the signature. A caller's
+ * other headers (`if-match`) can't override or add any of them, in any spelling, with or without a signing key.
+ */
+const RESERVED_HEADERS = new Set([
+  'authorization',
+  'x-mindstone-admin-token',
+  IDENTITY_SIGNATURE_HEADER,
+  'x-mindstone-user-id',
+  'x-mindstone-user-role',
+  'x-mindstone-conversation-id',
+  'x-mindstone-history',
+  'x-mindstone-parent-message-id',
+]);
+
 /** The gateway's root: MINDSTONE_GATEWAY_URL is the OpenAI base (…/v1); the admin API sits at the root. */
 function gatewayBase() {
   const url = process.env.MINDSTONE_GATEWAY_URL ?? '';
@@ -29,7 +44,7 @@ function gatewayBase() {
  * @param {{ userId: string, role: string }} options.identity - who the request is for, as the route decided
  * @param {boolean} [options.admin] - send the admin credential
  * @param {string} [options.contentType]
- * @param {Record<string, string>} [options.headers] - other headers (if-match), never identity ones
+ * @param {Record<string, string>} [options.headers] - other headers (if-match); reserved names are dropped
  * @param {AbortSignal} [options.signal]
  */
 async function gatewayRequest({
@@ -45,17 +60,21 @@ async function gatewayRequest({
 }) {
   const root = gatewayBase();
   const url = new URL(`${root}${path}${query}`);
+  const callerHeaders = Object.fromEntries(
+    Object.entries(extra).filter(([name]) => !RESERVED_HEADERS.has(name.toLowerCase())),
+  );
   const headers = {
+    ...callerHeaders,
     authorization: `Bearer ${process.env.MINDSTONE_GATEWAY_TOKEN}`,
     ...(contentType ? { 'content-type': contentType } : {}),
     ...(admin ? { 'x-mindstone-admin-token': process.env.MINDSTONE_ADMIN_TOKEN } : {}),
     'x-mindstone-user-id': String(identity.userId),
     'x-mindstone-user-role': String(identity.role),
-    ...extra,
   };
+  // One byte form, signed and sent: a string as UTF-8, a Buffer or other byte array as its bytes.
   let bytes = null;
   if (body !== undefined) {
-    bytes = Buffer.isBuffer(body) ? body : Buffer.from(String(body), 'utf8');
+    bytes = body instanceof Uint8Array ? Buffer.from(body) : Buffer.from(String(body), 'utf8');
   }
   // Signed last, right before it is sent: the request scope's window is 30 s back and 2 s ahead.
   const signature = signMindStoneRequest({
@@ -71,7 +90,7 @@ async function gatewayRequest({
   return fetch(url.href, {
     method,
     headers,
-    body: body === undefined ? undefined : body,
+    body: bytes ?? undefined,
     redirect: 'error',
     signal,
   });
@@ -105,4 +124,10 @@ function identityRefusal(status, json) {
   return { status: 502, body: { ok: false, error, code } };
 }
 
-module.exports = { gatewayBase, gatewayRequest, identityRefusal, IDENTITY_REFUSALS };
+module.exports = {
+  gatewayBase,
+  gatewayRequest,
+  identityRefusal,
+  IDENTITY_REFUSALS,
+  RESERVED_HEADERS,
+};

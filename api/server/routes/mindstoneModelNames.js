@@ -30,7 +30,11 @@ const express = require('express');
 const { logger } = require('@librechat/data-schemas');
 const { requireJwtAuth } = require('~/server/middleware');
 const { isMindStoneAdmin } = require('~/server/services/MindStone/admin');
-const { gatewayBase, gatewayRequest } = require('~/server/services/MindStone/gateway');
+const {
+  gatewayBase,
+  gatewayRequest,
+  identityRefusal,
+} = require('~/server/services/MindStone/gateway');
 const { mindStoneUserLimiter } = require('~/server/middleware/limiters/mindstoneUserLimiter');
 
 const router = express.Router();
@@ -57,6 +61,21 @@ const NOT_PLAIN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u034F\u115F\u1160\u3164\uFFA0
 /** Control, bidi and zero-width characters out: a name can't disguise itself in the menu. */
 // eslint-disable-next-line no-control-regex -- stripping control characters is the point
 const HIDDEN = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
+
+/**
+ * The error for a gateway answer that isn't OK: its status, and the code when the gateway refused the Console's
+ * signed identity, so the log says which (a clock out of step, a request to send again). The names stay empty either
+ * way: this route gives no names rather than an error.
+ */
+async function gatewayError(what, response) {
+  let code = '';
+  try {
+    code = identityRefusal(response.status, await response.json())?.body.code ?? '';
+  } catch {
+    code = '';
+  }
+  return new Error(`gateway ${what} ${response.status}${code ? ` ${code}` : ''}`);
+}
 
 /** The titles setup gives an agent before its identity has a name of its own: "MindStone Agent" on a fresh install, "MindStone Agent Identity Pending" before that. */
 const PLACEHOLDER_TITLE = /^mindstone agent(?: identity pending)?$/i;
@@ -131,7 +150,7 @@ async function readNames() {
     admin: true,
     signal: AbortSignal.timeout(5_000),
   });
-  if (!response.ok) throw new Error(`gateway status ${response.status}`);
+  if (!response.ok) throw await gatewayError('status', response);
   const body = await response.json();
   return { names: namesFromStatus(body), descriptions: descriptionsFromStatus(body) };
 }
@@ -180,7 +199,7 @@ async function readUserModelIds(user) {
     identity: { userId, role: typeof user?.role === 'string' ? user.role : '' },
     signal: AbortSignal.timeout(5_000),
   });
-  if (!response.ok) throw new Error(`gateway models ${response.status}`);
+  if (!response.ok) throw await gatewayError('models', response);
   const body = await response.json();
   if (!Array.isArray(body?.data)) throw new Error('gateway models: no list');
   return new Set(body.data.map((model) => model?.id).filter((id) => typeof id === 'string'));

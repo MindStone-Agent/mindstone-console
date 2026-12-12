@@ -27,12 +27,17 @@ const IDENTITY_HEADERS = [
 ];
 const PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
 
-/** { privateKey: KeyObject, kid } from `ed25519-priv:<base64 of 32 bytes>`, or null. */
+/**
+ * { privateKey: KeyObject, kid } from `ed25519-priv:<base64 of 32 bytes>`, or null. Exactly the keys the Console takes
+ * (packages/api/src/utils/mindstoneIdentity.ts, parseMindStoneIdentityKey): nothing trimmed, so a key the Console
+ * refuses (with a space at either end, say) is refused here too, and the harness never signs where the Console can't.
+ */
 function parseKey(text) {
-  const match = /^ed25519-priv:([A-Za-z0-9+/]{43}=)$/.exec(String(text ?? '').trim());
+  if (typeof text !== 'string') return null;
+  const match = /^ed25519-priv:([A-Za-z0-9+/]{43}=)$/.exec(text);
   if (!match) return null;
   const seed = Buffer.from(match[1], 'base64');
-  if (seed.length !== 32) return null;
+  if (seed.length !== 32 || seed.toString('base64') !== match[1]) return null;
   const privateKey = crypto.createPrivateKey({
     key: Buffer.concat([PKCS8_PREFIX, seed]),
     format: 'der',
@@ -52,7 +57,8 @@ function loadKeyFile(file) {
   if (!file) return null;
   let text;
   try {
-    text = fs.readFileSync(file, 'utf8').trim();
+    // The file's own line ending only (the README's key file ends in one; the harness's copy has none).
+    text = fs.readFileSync(file, 'utf8').replace(/\r?\n$/, '');
   } catch {
     return null;
   }

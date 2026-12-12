@@ -405,6 +405,21 @@ router.get(['/files/:id', '/files/:id/:name'], requireRead, async (req, res) => 
     return res.status(404).json({ ok: false, error: 'no such file, or it has expired' });
   }
   if (response.status !== 200 || !response.body) {
+    // A refusal of the Console's signed identity is small JSON: the page gets the gateway's own words.
+    let refusal;
+    if (response.status !== 200 && /json/i.test(response.headers.get('content-type') ?? '')) {
+      try {
+        refusal = identityRefusal(response.status, JSON.parse(await response.text()));
+      } catch {
+        refusal = undefined;
+      }
+    }
+    if (refusal) {
+      logger.error(
+        `[mindstone] the gateway refused the Console's signed identity on a file download (${refusal.body.code})`,
+      );
+      return res.status(refusal.status).json(refusal.body);
+    }
     await response.body?.cancel?.().catch(() => undefined);
     logger.error(`[mindstone] the gateway answered ${response.status} to a file download`);
     return res

@@ -242,6 +242,71 @@ describe('each route signs what it sends', () => {
   );
 });
 
+describe('gatewayRequest (the one way to the gateway)', () => {
+  const api = require('@librechat/api');
+  const { gatewayRequest } = require('~/server/services/MindStone/gateway');
+  const smuggled = {
+    'X-Mindstone-Identity-Signature': 'v1;smuggled',
+    'x-mindstone-user-id': 'someone-else',
+    'X-MindStone-User-Role': 'admin',
+    'x-mindstone-conversation-id': 'other-conversation',
+    authorization: 'Bearer other-token',
+    'x-mindstone-admin-token': 'other-credential',
+    'if-match': '"abc"',
+  };
+
+  it.each([
+    ['with a signing key', true],
+    ['without a signing key', false],
+  ])(
+    '%s: a caller’s extra headers can’t set the credentials, identity or signature headers',
+    async (_name, withKey) => {
+      if (!withKey) {
+        delete process.env.MINDSTONE_IDENTITY_SIGNING_KEY;
+        api.resetMindStoneIdentityKey();
+        api.loadMindStoneIdentityKey();
+      }
+      try {
+        await gatewayRequest({
+          path: '/admin/status',
+          identity: { userId: USER.id, role: 'user' },
+          admin: true,
+          headers: smuggled,
+        });
+      } finally {
+        process.env.MINDSTONE_IDENTITY_SIGNING_KEY = KEY.privateKey;
+        api.resetMindStoneIdentityKey();
+      }
+      const received = seen[0].headers;
+      expect(received['x-mindstone-user-id']).toBe(USER.id);
+      expect(received['x-mindstone-user-role']).toBe('user');
+      expect(received['x-mindstone-conversation-id']).toBeUndefined();
+      expect(received.authorization).toBe('Bearer service-token-synthetic');
+      expect(received['x-mindstone-admin-token']).toBe('admin-token-synthetic');
+      expect(received['if-match']).toBe('"abc"');
+      if (withKey) {
+        expectSignedAsReceived(seen[0]);
+      } else {
+        expect(received[SIGNATURE]).toBeUndefined();
+      }
+    },
+  );
+
+  it('sends exactly the bytes it signed, for a byte array that is not a Buffer', async () => {
+    const bytes = new Uint8Array(Buffer.from('{"value":"é 中"}', 'utf8'));
+    await gatewayRequest({
+      path: '/admin/config/memory',
+      method: 'PATCH',
+      identity: { userId: ADMIN.id, role: 'admin' },
+      admin: true,
+      contentType: 'application/json',
+      body: bytes,
+    });
+    expect(Buffer.from(bytes).equals(seen[0].body)).toBe(true);
+    expectSignedAsReceived(seen[0]);
+  });
+});
+
 describe('a gateway refusal of the signature', () => {
   it.each([
     ['the admin proxy', '/api/mindstone/admin/status', 'admin'],
@@ -263,7 +328,55 @@ describe('a gateway refusal of the signature', () => {
   );
 });
 
+describe('a refusal on file downloads and model names', () => {
+  const { logger } = require('@librechat/data-schemas');
+  const error =
+    "The request's identity signature is outside its time window. Check the Console's and the gateway's clocks, then send it again.";
+  const refused = () => ({
+    status: 401,
+    body: JSON.stringify({ ok: false, error, code: 'identity_signature_expired' }),
+  });
+
+  it('a file download: 502 with the gateway’s text and code', async () => {
+    answer = refused;
+    const res = await get(`/api/mindstone/files/${'b'.repeat(32)}`, 'admin');
+    expect(res.status).toBe(502);
+    expect(res.body).toEqual({ ok: false, error, code: 'identity_signature_expired' });
+  });
+
+  it.each([
+    ['the status read', 'status 401 identity_signature_expired', 'admin'],
+    ['the caller’s model list', 'models 401 identity_signature_expired', 'user'],
+  ])('model names, %s refused: no names, and the log names the code', async (_n, logged, who) => {
+    answer = (req) => {
+      if (who === 'user' && req.url.startsWith('/admin/status')) {
+        return {
+          body: JSON.stringify({ system: { agents: [{ agentId: 'default', name: 'House' }] } }),
+        };
+      }
+      return refused();
+    };
+    logger.warn.mockClear();
+    const res = await get('/api/mindstone-model-names', who);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ names: {}, descriptions: {} });
+    const lines = logger.warn.mock.calls.map((call) => call.map(String).join(' '));
+    expect(lines.some((line) => line.includes(`gateway ${logged}`))).toBe(true);
+  });
+});
+
 describe('the per-user limit', () => {
+  /**
+   * The limiter's window is read from Date.now(). Held still for each burst, so every request of it falls in one
+   * window however slow the host is; the requests themselves still run for real.
+   */
+  let clock;
+  beforeEach(() => {
+    const now = Date.now();
+    clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+  });
+  afterEach(() => clock.mockRestore());
+
   it('the 11th request in a second from one user is 429, across usage, plan and model names', async () => {
     const who = freshUser();
     const paths = [
