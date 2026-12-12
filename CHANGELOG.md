@@ -7,7 +7,7 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 ## [Unreleased]
 
 ### Changed
-- **The release journey's stack step S2 accepts the doctor's pre-setup failure** (MindStone-Agent #561). Before setup, a gateway that has no model set up ends `mindstone doctor` with `Result: failed` and one failure, `routing.mode: No model configured`. S2 now passes on exactly that, and on an older gateway's `Result: ok`; any other failure, a second failure, or another title on the `routing.mode` line fails it. The judging is `e2e/mindstone-journey/lib/doctor-before-setup.js`, with its own self-test run in X5. Land this with, or before, MindStone-Agent #569, or every stack run fails S2.
+- **The release journey's stack step S2 accepts the doctor's pre-setup failure** (MindStone-Agent #561). Before setup, a gateway that has no model set up ends `mindstone doctor` with `Result: failed` and one failure, `routing.mode: No model configured`. S2 now passes on exactly that, and on `Result: ok` only from a gateway older than the release that has the failure (judged by the MSA checkout's version); any other failure, a second failure, or another title on the `routing.mode` line fails it. The judging is `e2e/mindstone-journey/lib/doctor-before-setup.js`, with its own self-test run in X5. Land this with, or before, MindStone-Agent #569, or every stack run fails S2.
 
 ## [0.2.7-beta] - 2026-12-12
 
