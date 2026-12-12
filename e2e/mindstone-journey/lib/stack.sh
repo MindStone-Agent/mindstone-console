@@ -327,12 +327,15 @@ stack_install_steps() {
     "${STACK_GATEWAY_DATA_DIR}/config.json" 2>/dev/null | tr -d '\r')
   [[ "${routing_mode}" == placeholder ]] || problems+=("the fresh config's routing.mode is ${routing_mode:-(none)}, not placeholder")
   mindstone doctor >"${LOG_DIR}/msa-doctor.log" 2>&1 || true
-  grep -q 'Result: ok' "${LOG_DIR}/msa-doctor.log" || problems+=("\`mindstone doctor\` in the container doesn't end with Result: ok")
+  # Before setup the doctor ends with Result: failed and ONE failure, routing.mode: No model configured (MindStone-Agent #561).
+  # Nothing else may fail (lib/doctor-before-setup.js, self-tested in X5); an older gateway's Result: ok is accepted, labelled.
+  local doctor_verdict
+  doctor_verdict=$(node "${HERE}/lib/doctor-before-setup.js" "${LOG_DIR}/msa-doctor.log" 2>&1) || problems+=("\`mindstone doctor\` in the container, before setup: ${doctor_verdict}")
   if [[ ${#problems[@]} -eq 0 ]]; then
-    record S2 PASS "Stack A4 (before setup): not onboarded (routing.mode placeholder); \`docker compose exec gateway ./scripts/mindstone doctor\` ends with Result: ok" \
+    record S2 PASS "Stack A4 (before setup): not onboarded (routing.mode placeholder); \`docker compose exec gateway ./scripts/mindstone doctor\` ends as the README says: ${doctor_verdict#ok }" \
       "${LOG_DIR}/msa-doctor.log" "$(grep -i 'routing' "${LOG_DIR}/msa-doctor.log" | head -n 1 | tr -s ' ')"
   else
-    record S2 FAIL "Stack A4 (before setup): not onboarded, doctor ok" "${LOG_DIR}/msa-doctor.log" "$(IFS=';'; echo "${problems[*]}")"
+    record S2 FAIL "Stack A4 (before setup): not onboarded, doctor shows only the pre-setup failure" "${LOG_DIR}/msa-doctor.log" "$(IFS=';'; echo "${problems[*]}")"
   fi
   CURRENT_STEP=""
 
