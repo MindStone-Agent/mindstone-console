@@ -319,7 +319,14 @@ describe('the journey harness takes exactly the keys the Console takes', () => {
       expect(run.status).toBe(0);
       const fromConsole = parseMindStoneIdentityKey(dotenv.parse(line)[MINDSTONE_IDENTITY_KEY_ENV]);
       expect(fromConsole).toBeDefined();
-      expect(harness.loadKeyFile(join(dir, 'identity-key'))?.kid).toBe(fromConsole?.kid);
+      // The harness refuses (throws on) a key it can't parse: recorded as a refusal, so the assertion says which.
+      let copied: string | undefined;
+      try {
+        copied = harness.loadKeyFile(join(dir, 'identity-key'))?.kid;
+      } catch {
+        copied = 'refused by the harness';
+      }
+      expect(copied).toBe(fromConsole?.kid);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

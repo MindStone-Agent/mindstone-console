@@ -89,7 +89,7 @@ const MUTANTS = [
   },
   {
     id: 'M4',
-    name: 'skip the env deletion',
+    name: 'the key left in the environment (neither deleted nor emptied)',
     file: `${PKG}/src/utils/mindstoneIdentity.ts`,
     find: "  delete env[MINDSTONE_IDENTITY_KEY_ENV];\n  // Empty, not unset: dotenv (api/config/credentials.js, api/db/connect.js and others) never overrides a variable\n  // that is set, so a later dotenv.config() can't put the key back from a .env file, and a forked process inherits\n  // the empty value. An empty value reads as no key.\n  env[MINDSTONE_IDENTITY_KEY_ENV] = '';",
     replace: '  void env;',
