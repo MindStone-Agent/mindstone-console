@@ -276,7 +276,12 @@ const identity = require('./sign-identity.js') as {
  * `headers` with a request-scope identity signature for this exact request, made right before it is
  * sent, with the Console's key (UAT_IDENTITY_KEY_FILE); unchanged when the install has no key.
  */
-function signedForGateway(method: string, url: string, headers: Record<string, string>, body?: string): Record<string, string> {
+function signedForGateway(
+  method: string,
+  url: string,
+  headers: Record<string, string>,
+  body?: string,
+): Record<string, string> {
   return identity.signedRequestHeaders({
     keyFile: process.env.UAT_IDENTITY_KEY_FILE,
     method,
@@ -738,7 +743,10 @@ export async function probeGatewayAdmin(route: string): Promise<{ route: string;
   ]);
   // Times out like consoleApi: no answer in API_TIMEOUT_MS is "STALL: GET <route> no response in Ns", recorded.
   const response = await stall
-    .nodeFetch(`${base}${route}`, { headers: signedForGateway('GET', `${base}${route}`, headers), timeoutMs: API_TIMEOUT_MS })
+    .nodeFetch(`${base}${route}`, {
+      headers: signedForGateway('GET', `${base}${route}`, headers),
+      timeoutMs: API_TIMEOUT_MS,
+    })
     .catch(stallRecorded);
   let body: { error?: string } = {};
   try {
@@ -768,7 +776,10 @@ export async function gatewayJson<T = unknown>(
     ['x-mindstone-user-role', caller.role],
   ]);
   const response = await stall
-    .nodeFetch(`${base}${route}`, { headers: signedForGateway('GET', `${base}${route}`, headers), timeoutMs: API_TIMEOUT_MS })
+    .nodeFetch(`${base}${route}`, {
+      headers: signedForGateway('GET', `${base}${route}`, headers),
+      timeoutMs: API_TIMEOUT_MS,
+    })
     .catch(stallRecorded);
   let json: unknown;
   try {
