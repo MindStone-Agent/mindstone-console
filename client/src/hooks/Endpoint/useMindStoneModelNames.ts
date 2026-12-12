@@ -247,10 +247,10 @@ const rereading = new WeakSet<QueryClient>();
  * default list.
  *
  * The names are not compared with the models list, because the two differ for
- * good reasons and can stay different: a regular user's models hold only the
- * agents that user may address while the names hold every agent, and the
- * models can hold mindstone/ ids that are not agents (a routing default, or
- * mindstone/default when no agents are configured). A comparison would ask
+ * good reasons and can stay different: a regular user's names hold only the
+ * agents in that user's own model list (#204), but the models can hold
+ * mindstone/ ids that are not agents (a routing default, or mindstone/default
+ * when no agents are configured). A comparison would ask
  * for the models again for as long as the page is open.
  */
 export function refreshModelsWhenAgentsChange(
