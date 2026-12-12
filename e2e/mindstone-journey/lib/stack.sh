@@ -328,9 +328,14 @@ stack_install_steps() {
   [[ "${routing_mode}" == placeholder ]] || problems+=("the fresh config's routing.mode is ${routing_mode:-(none)}, not placeholder")
   mindstone doctor >"${LOG_DIR}/msa-doctor.log" 2>&1 || true
   # Before setup the doctor ends with Result: failed and ONE failure, routing.mode: No model configured (MindStone-Agent #561).
-  # Nothing else may fail (lib/doctor-before-setup.js, self-tested in X5); a Result: ok is accepted, labelled, only from a gateway whose version (the MSA checkout's package.json) predates that release.
-  local doctor_verdict
-  doctor_verdict=$(node "${HERE}/lib/doctor-before-setup.js" "${LOG_DIR}/msa-doctor.log" "$(node -p 'require(process.argv[1]).version' "${MSA_DIR}/package.json" 2>/dev/null)" 2>&1) || problems+=("\`mindstone doctor\` in the container, before setup: ${doctor_verdict}")
+  # Nothing else may fail (lib/doctor-before-setup.js, self-tested in X5); a Result: ok is accepted, labelled, only when the MSA checkout has no routing/setup-incomplete module.
+  # Whether the gateway checkout under test has #569's module decides if an older gateway's Result: ok is acceptable (a feature
+  # check, not a version guess). The checkout's core sources must be readable; otherwise the state is "unreadable" and S2 fails.
+  local doctor_verdict setup_module=unreadable
+  if [[ -d "${MSA_DIR}/packages/mindstone-core/src" ]]; then
+    if [[ -f "${MSA_DIR}/packages/mindstone-core/src/routing/setup-incomplete.ts" || -f "${MSA_DIR}/packages/mindstone-core/dist/routing/setup-incomplete.js" ]]; then setup_module=present; else setup_module=absent; fi
+  fi
+  doctor_verdict=$(node "${HERE}/lib/doctor-before-setup.js" "${LOG_DIR}/msa-doctor.log" "${setup_module}" 2>&1) || problems+=("\`mindstone doctor\` in the container, before setup: ${doctor_verdict}")
   if [[ ${#problems[@]} -eq 0 ]]; then
     record S2 PASS "Stack A4 (before setup): not onboarded (routing.mode placeholder); \`docker compose exec gateway ./scripts/mindstone doctor\` ends as the README says: ${doctor_verdict#ok }" \
       "${LOG_DIR}/msa-doctor.log" "$(grep -i 'routing' "${LOG_DIR}/msa-doctor.log" | head -n 1 | tr -s ' ')"
