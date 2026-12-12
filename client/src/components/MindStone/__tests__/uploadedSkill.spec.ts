@@ -2,9 +2,11 @@
  * Reading an uploaded skill in the browser (MindStone-Agent #403): the zip reader's refusals, the
  * folder reader, the two layouts, the Console's pre-check and the base64 the gateway takes.
  */
-import { DecompressionStream } from 'stream/web';
+import { constants, deflateRawSync, inflateRawSync } from 'zlib';
+import { DecompressionStream, TransformStream } from 'stream/web';
 import type { InflateRaw, UploadEntry } from '../uploadedSkill';
 import {
+  INFLATE_SLICE_BYTES,
   SKILL_UPLOAD_LIMITS,
   browserInflateRaw,
   crc32,
@@ -47,6 +49,134 @@ function countingInflater() {
 
 const text = (entry: UploadEntry) => new TextDecoder().decode(entry.bytes);
 const read = (bytes: Buffer, options = {}) => readZipEntries(zipBlob(bytes), options);
+
+/**
+ * A DecompressionStream that behaves as a browser's does at its most eager: each chunk written is
+ * inflated in full at once and all of its output is queued before any of it is read, with no
+ * backpressure on either side. It records the size of each write and the bytes it inflated.
+ */
+function eagerInflater() {
+  const seen = { writes: [] as number[], inflated: 0 };
+  class EagerDecompressionStream {
+    readable: unknown;
+    writable: unknown;
+    constructor() {
+      const received: Buffer[] = [];
+      let emitted = 0;
+      const inflateAll = (finish: boolean) =>
+        inflateRawSync(
+          Buffer.concat(received),
+          finish ? {} : { finishFlush: constants.Z_SYNC_FLUSH },
+        );
+      const stream = new TransformStream<Uint8Array, Uint8Array>(
+        {
+          transform(chunk, controller) {
+            seen.writes.push(chunk.length);
+            received.push(Buffer.from(chunk));
+            const all = inflateAll(false);
+            for (let at = emitted; at < all.length; at += 64 * 1024) {
+              const piece = all.subarray(at, Math.min(at + 64 * 1024, all.length));
+              seen.inflated += piece.length;
+              controller.enqueue(new Uint8Array(piece));
+            }
+            emitted = all.length;
+          },
+          flush() {
+            // A deflate stream that doesn't end properly is refused here.
+            inflateAll(true);
+          },
+        },
+        { highWaterMark: Infinity },
+        { highWaterMark: Infinity },
+      );
+      this.readable = stream.readable;
+      this.writable = stream.writable;
+    }
+  }
+  return { Stream: EagerDecompressionStream, seen };
+}
+
+describe("the zip reader with a browser's eager inflater", () => {
+  const global = globalThis as { DecompressionStream?: unknown };
+  let eager: ReturnType<typeof eagerInflater>;
+  beforeEach(() => {
+    eager = eagerInflater();
+    global.DecompressionStream = eager.Stream;
+  });
+  afterEach(() => {
+    global.DecompressionStream = DecompressionStream;
+  });
+  /** At most what one slice can inflate to: deflate expands at most about 1032 to 1. */
+  const ONE_SLICE_OUT = 1032 * INFLATE_SLICE_BYTES;
+
+  it('stops an entry that claims 10 bytes near that, not after inflating all of it', async () => {
+    const result = await read(
+      buildZip([{ name: 'bomb.md', data: Buffer.alloc(6 * MIB), size: 10 }]),
+    );
+    expect(result).toEqual({
+      ok: false,
+      problem: { code: 'entry_size_mismatch', path: 'bomb.md' },
+    });
+    expect(eager.seen.inflated).toBeLessThanOrEqual(10 + ONE_SLICE_OUT);
+  });
+
+  it('stops at the cap for all entries within one slice past it, whatever was declared', async () => {
+    // One entry of 6 MiB, declared as such, against a 1 MiB cap for all entries: only the count as the
+    // bytes come can stop it, and only slices keep what was inflated near the cap.
+    const cap = MIB;
+    const result = await read(buildZip([{ name: 'big.md', data: Buffer.alloc(6 * MIB) }]), {
+      limits: {
+        maxFileBytes: 64 * MIB,
+        maxDeclaredBytes: Number.MAX_SAFE_INTEGER,
+        maxInflatedBytes: cap,
+      },
+    });
+    expect(result.ok).toBe(false);
+    expect(result.ok === false && result.problem).toEqual({ code: 'zip_inflated_too_large' });
+    expect(eager.seen.inflated).toBeLessThanOrEqual(cap + ONE_SLICE_OUT);
+  });
+
+  it('writes the deflate data in slices of at most INFLATE_SLICE_BYTES, and reads text back exactly', async () => {
+    const text = Array.from(
+      { length: 12_000 },
+      (_, index) => `line ${index}: ${index * 7919}\n`,
+    ).join('');
+    expect(text.length).toBeGreaterThan(200_000);
+    const result = await read(buildZip([{ name: 'notes.md', data: text }]));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(new TextDecoder().decode(result.entries[0].bytes)).toBe(text);
+    expect(eager.seen.writes.length).toBeGreaterThan(1);
+    expect(Math.max(...eager.seen.writes)).toBeLessThanOrEqual(INFLATE_SLICE_BYTES);
+  });
+
+  it('refuses deflate data that is damaged, or cut short', async () => {
+    // The first bytes of the deflate data, damaged.
+    const bytes = buildZip([{ name: 'bad.md', data: 'hello hello hello' }]);
+    const at = bytes.indexOf(Buffer.from('bad.md')) + 'bad.md'.length;
+    bytes[at] = 0xff;
+    bytes[at + 1] = 0xff;
+    const refused = await read(bytes);
+    expect(refused).toEqual({ ok: false, problem: { code: 'zip_corrupt', path: 'bad.md' } });
+    // Cut short: the central directory says the data is shorter than the deflate stream needs.
+    const short = buildZip([{ name: 'cut.md', data: 'x'.repeat(5000) + 'y'.repeat(5000) }]);
+    const cd = short.readUInt32LE(short.length - 6);
+    short.writeUInt32LE(short.readUInt32LE(cd + 20) - 4, cd + 20);
+    const cut = await read(short);
+    expect(cut.ok === false && cut.problem.code).toBe('zip_corrupt');
+  });
+
+  it('stops feeding the inflater once the reader cancels', async () => {
+    const inflate = browserInflateRaw() as InflateRaw;
+    const stream = inflate(new Uint8Array(deflateRawSync(Buffer.alloc(4 * MIB))));
+    const first = await stream.read();
+    expect(first.done).toBe(false);
+    stream.cancel();
+    const writesAtCancel = eager.seen.writes.length;
+    expect(await stream.read()).toEqual({ done: true });
+    expect(eager.seen.writes.length).toBe(writesAtCancel);
+  });
+});
 
 describe('the zip reader', () => {
   it('reads stored and deflated entries, skipping folders', async () => {
@@ -200,6 +330,17 @@ describe('the zip reader', () => {
     expect(seen.cancelled).toBe(1);
     expect(seen.produced).toBeGreaterThan(SKILL_UPLOAD_LIMITS.maxInflatedBytes);
     expect(seen.produced).toBeLessThanOrEqual(SKILL_UPLOAD_LIMITS.maxInflatedBytes + 256 * 1024);
+  });
+
+  it('stops stored entries at the cap for all entries too', async () => {
+    const result = await read(
+      buildZip([
+        { name: 'a.md', data: 'a'.repeat(600), method: 0 },
+        { name: 'b.md', data: 'b'.repeat(600), method: 0 },
+      ]),
+      { limits: { maxInflatedBytes: 1000, maxDeclaredBytes: Number.MAX_SAFE_INTEGER } },
+    );
+    expect(result).toEqual({ ok: false, problem: { code: 'zip_inflated_too_large' } });
   });
 
   it('refuses an encrypted entry, an unsupported method and a Zip64 archive (Z9)', async () => {

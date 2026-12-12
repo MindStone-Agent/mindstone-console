@@ -246,8 +246,6 @@ const SKILL_DRAFT_BODY_BYTES = 12 * 1024 * 1024;
 const SKILL_DRAFT_PATH = /^skills\/drafts$/;
 /** How long a refused upload's remaining bytes are read and dropped (so the 413 reaches the sender) before the connection is closed. */
 const SKILL_DRAFT_DISCARD_MS = 2000;
-/** What the last skill-draft read held at most and how it ended; for the tests, which check the cap. */
-const skillDraftReads = { maxHeld: 0, outcome: null };
 
 function isSkillDraftUpload(method, path) {
   return method === 'POST' && SKILL_DRAFT_PATH.test(path);
@@ -293,10 +291,12 @@ function readSkillDraft(req, res, next) {
   if (!isSkillDraftUpload(req.method, path) || req.body !== undefined) {
     return next();
   }
-  skillDraftReads.maxHeld = 0;
-  skillDraftReads.outcome = null;
+  // How much this request's read held at most, and how it ended: on its own res.locals, so the tests
+  // can check the cap. Nothing else reads it, and no request shares it.
+  const reads = { maxHeld: 0, outcome: null };
+  res.locals.skillDraftRead = reads;
   const tooLarge = () => {
-    skillDraftReads.outcome = 'too_large';
+    reads.outcome = 'too_large';
     discardRest(req);
     return res.status(413).json({
       ok: false,
@@ -327,7 +327,7 @@ function readSkillDraft(req, res, next) {
       return;
     }
     held += chunk.length;
-    skillDraftReads.maxHeld = Math.max(skillDraftReads.maxHeld, held);
+    reads.maxHeld = Math.max(reads.maxHeld, held);
     if (held > SKILL_DRAFT_BODY_BYTES) {
       release();
       tooLarge();
@@ -341,7 +341,7 @@ function readSkillDraft(req, res, next) {
     }
     // Nobody is waiting for an answer, and nothing goes to the gateway.
     release();
-    skillDraftReads.outcome = 'gone';
+    reads.outcome = 'gone';
   }
   function onClose() {
     if (!req.complete) {
@@ -360,13 +360,13 @@ function readSkillDraft(req, res, next) {
       body = text.trim().length > 0 ? JSON.parse(text.replace(/^\uFEFF/, '')) : {};
     } catch {
       // Fixed words only: a parse error can quote the body.
-      skillDraftReads.outcome = 'invalid_json';
+      reads.outcome = 'invalid_json';
       return res
         .status(400)
         .json({ ok: false, error: 'the request body is not valid JSON', code: 'invalid_json' });
     }
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
-      skillDraftReads.outcome = 'invalid_json';
+      reads.outcome = 'invalid_json';
       return res
         .status(400)
         .json({ ok: false, error: 'the request body must be a JSON object', code: 'invalid_json' });
@@ -374,12 +374,12 @@ function readSkillDraft(req, res, next) {
     try {
       req.body = mongoSanitize.sanitize(body);
     } catch {
-      skillDraftReads.outcome = 'invalid_json';
+      reads.outcome = 'invalid_json';
       return res
         .status(400)
         .json({ ok: false, error: 'The request body could not be read.', code: 'bad_request' });
     }
-    skillDraftReads.outcome = 'read';
+    reads.outcome = 'read';
     return next();
   }
   req.on('data', onData);
@@ -868,5 +868,4 @@ module.exports.LONG_WAIT = LONG_WAIT;
 module.exports.exceptKbDocumentUpload = exceptKbDocumentUpload;
 module.exports.KB_DOCUMENT_BODY_BYTES = KB_DOCUMENT_BODY_BYTES;
 module.exports.SKILL_DRAFT_BODY_BYTES = SKILL_DRAFT_BODY_BYTES;
-module.exports.skillDraftReads = skillDraftReads;
 module.exports.readSkillDraft = readSkillDraft;

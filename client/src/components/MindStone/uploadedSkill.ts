@@ -10,10 +10,16 @@
  *
  * The zip reader treats the archive as untrusted: names come from the central directory and are checked
  * before anything is inflated; links and other special entries are refused; the declared sizes are
- * capped before inflating, and the bytes actually inflated are counted and capped, per entry and in all.
+ * capped before inflating. The deflate data goes to the browser's inflater in small slices, each only
+ * when the reader wants more, so the bytes inflated are counted as they come and stop near an entry's
+ * declared size and near the cap for all entries (browserInflateRaw).
  */
 
-/** The gateway's limits (core skills/code.ts SKILL_FILES_LIMITS, the admin API), and this page's own read caps. */
+/**
+ * The gateway's limits (core skills/code.ts SKILL_FILES_LIMITS, the admin API), and this page's own read
+ * caps. Keep the first five the same as the gateway's: if it raises one, this page's pre-check would hold
+ * back what the gateway accepts (the gateway still decides either way).
+ */
 export const SKILL_UPLOAD_LIMITS = {
   /** Files in one skill. */
   maxFiles: 200,
@@ -95,7 +101,21 @@ export type InflateRaw = (data: Uint8Array) => {
   cancel: () => void;
 };
 
-/** Raw deflate through the browser's DecompressionStream; undefined where the browser has none. */
+/**
+ * Deflate data goes to the browser's inflater this many bytes at a time. Deflate expands at most about
+ * 1032 to 1, so one slice inflates to about 1 MiB at most.
+ */
+export const INFLATE_SLICE_BYTES = 1024;
+
+/**
+ * Raw deflate through the browser's DecompressionStream; undefined where the browser has none.
+ *
+ * A browser inflates each chunk written to it in full, and queues all of that output, before any of it
+ * can be read. So the data never goes in at once: each read asks for output, and only when nothing
+ * already inflated answers it is the next slice written. The reader (readZipEntries) asks again only
+ * while its counts are under the caps, and cancels both sides at a cap, so no more than one slice's
+ * output is ever inflated past what was counted.
+ */
 export function browserInflateRaw(): InflateRaw | undefined {
   const Stream = (globalThis as { DecompressionStream?: new (format: string) => TransformStream })
     .DecompressionStream;
@@ -103,14 +123,48 @@ export function browserInflateRaw(): InflateRaw | undefined {
   return (data) => {
     const stream = new Stream('deflate-raw');
     const writer = stream.writable.getWriter();
-    // Rejections here come back on the read side too; they are read there.
-    writer.write(data).catch(() => undefined);
-    writer.close().catch(() => undefined);
     const reader = stream.readable.getReader() as ReadableStreamDefaultReader<Uint8Array>;
+    // A failure on the writing side comes back on the reading side too; it is read there.
+    writer.closed.catch(() => undefined);
+    let fed = 0;
+    let closed = false;
+    let stopped = false;
+    const read = async (): Promise<{ done: boolean; value?: Uint8Array }> => {
+      if (stopped) return { done: true };
+      const next = reader.read();
+      let answered = false;
+      next.then(
+        () => (answered = true),
+        () => (answered = true),
+      );
+      // Output already inflated answers the read within this turn: it gets the turn before any slice.
+      await Promise.resolve();
+      while (!answered && !stopped) {
+        if (fed < data.length) {
+          const slice = data.subarray(fed, fed + INFLATE_SLICE_BYTES);
+          fed += slice.length;
+          try {
+            await writer.write(slice);
+          } catch {
+            break;
+          }
+        } else {
+          if (!closed) {
+            closed = true;
+            writer.close().catch(() => undefined);
+          }
+          break;
+        }
+        await Promise.resolve();
+      }
+      return next;
+    };
     return {
-      read: () => reader.read(),
+      read,
       cancel: () => {
+        stopped = true;
         reader.cancel().catch(() => undefined);
+        writer.abort().catch(() => undefined);
       },
     };
   };

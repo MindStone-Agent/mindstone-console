@@ -412,6 +412,27 @@ describe('a skill with files on the Skills page', () => {
     expect(manifest).not.toHaveTextContent('com_mindstone_skill_files_draft_note');
   });
 
+  it("shows the gateway's manifest paths as text, never as HTML", async () => {
+    const path = 'references/<img src=x onerror=alert(1)>.md';
+    gateway({
+      skills: [...LIST, { id: 'receipts', label: 'Receipts', source: 'draft' }],
+      details: {
+        'receipts?source=draft': {
+          ...DRAFT_DETAIL,
+          files: [{ path, size: 1, sha256: SHA('c') }],
+        },
+      },
+    });
+    renderPage();
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'com_mindstone_skill_view_named Receipts' }),
+    );
+    const manifest = await screen.findByTestId('ms-skill-manifest');
+    const cell = within(manifest).getByText(path);
+    expect(cell.textContent).toBe(path);
+    expect(document.querySelector('img')).toBeNull();
+  });
+
   it("shows an existing draft's file list before Install (C11)", async () => {
     gateway({
       skills: [

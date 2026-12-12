@@ -994,6 +994,8 @@ describe('MindStone admin proxy', () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
       }
     };
+    /** How the last request's draft read went (the reader keeps it on that request's res.locals). */
+    const draftRead = () => lastRequest?.res?.locals?.skillDraftRead;
     /** This reader's listeners are gone from the request: none more than before the router ran. */
     const listenersReleased = () =>
       ['data', 'aborted', 'close', 'error'].every(
@@ -1019,7 +1021,7 @@ describe('MindStone admin proxy', () => {
       const response = await post(DRAFTS, 'manage', draft(16));
       expect(response.status).toBe(200);
       expect(JSON.parse(fetchMock.mock.calls[0][1].body).files[0].path).toBe('references/big.md');
-      expect(require('../mindstone').skillDraftReads.outcome).toBe('read');
+      expect(draftRead().outcome).toBe('read');
     });
 
     it('refuses a declared length over the limit at once, reading none of it (S2)', async () => {
@@ -1033,7 +1035,7 @@ describe('MindStone admin proxy', () => {
         code: 'request_too_large',
       });
       expect(bodyAtAnswer).toEqual({ complete: false, parsed: false });
-      expect(require('../mindstone').skillDraftReads.maxHeld).toBe(0);
+      expect(draftRead().maxHeld).toBe(0);
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
@@ -1041,7 +1043,7 @@ describe('MindStone admin proxy', () => {
       const response = await post(DRAFTS, 'manage', '', { bytes: LIMIT + 1, chunked: true });
       expect(response.status).toBe(413);
       expect(response.body.code).toBe('request_too_large');
-      const reads = require('../mindstone').skillDraftReads;
+      const reads = draftRead();
       expect(reads.outcome).toBe('too_large');
       // The count ran up to the cap: it stopped there, not at a declared length.
       expect(reads.maxHeld).toBeGreaterThan(LIMIT);
@@ -1056,8 +1058,6 @@ describe('MindStone admin proxy', () => {
       process.on('unhandledRejection', onError);
       process.on('uncaughtException', onError);
       try {
-        const reads = require('../mindstone').skillDraftReads;
-        reads.outcome = null;
         lastRequest = undefined;
         await new Promise((resolve) => {
           const req = http.request({
@@ -1075,13 +1075,13 @@ describe('MindStone admin proxy', () => {
           req.on('error', () => resolve());
           req.write(Buffer.alloc(MIB, 'a'), () => {
             // Part of the body has gone: wait until the proxy is reading it, then go away.
-            until(() => reads.maxHeld > 0).then(() => {
+            until(() => (draftRead()?.maxHeld ?? 0) > 0).then(() => {
               req.destroy();
               resolve();
             });
           });
         });
-        await until(() => reads.outcome === 'gone');
+        await until(() => draftRead()?.outcome === 'gone');
         // A moment for anything that would come after: a forward, an error.
         await new Promise((resolve) => setTimeout(resolve, 100));
         expect(fetchMock).not.toHaveBeenCalled();
@@ -1210,6 +1210,7 @@ describe('MindStone admin proxy', () => {
           status: jest.fn(() => res),
           json: jest.fn(() => res),
           set: jest.fn(() => res),
+          locals: {},
         };
         const next = jest.fn();
         require('../mindstone').readSkillDraft(req, res, next);
@@ -1228,7 +1229,7 @@ describe('MindStone admin proxy', () => {
           const { req, res, next } = arriving();
           req.emit('data', Buffer.from('{"id":"receipts","files":['));
           goAway(req);
-          expect(require('../mindstone').skillDraftReads.outcome).toBe('gone');
+          expect(res.locals.skillDraftRead.outcome).toBe('gone');
           // A late end after the sender went is ignored.
           req.emit('end');
           expect(next).not.toHaveBeenCalled();
