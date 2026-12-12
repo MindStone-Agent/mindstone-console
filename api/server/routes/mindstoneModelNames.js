@@ -24,12 +24,14 @@
  * decides who may address which agent; the Console only keeps what it lists.
  * That list is read on each request and never kept, so one user's list can't
  * reach another. A list that can't be read gives no names, never an error.
- * The role is forwarded unsigned, as the chat's is (MindStone-Agent #394).
+ * Both reads are signed by the Console (MindStone-Agent #394), with the identity each names.
  */
 const express = require('express');
 const { logger } = require('@librechat/data-schemas');
 const { requireJwtAuth } = require('~/server/middleware');
 const { isMindStoneAdmin } = require('~/server/services/MindStone/admin');
+const { gatewayBase, gatewayRequest } = require('~/server/services/MindStone/gateway');
+const { mindStoneUserLimiter } = require('~/server/middleware/limiters/mindstoneUserLimiter');
 
 const router = express.Router();
 
@@ -55,12 +57,6 @@ const NOT_PLAIN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u034F\u115F\u1160\u3164\uFFA0
 /** Control, bidi and zero-width characters out: a name can't disguise itself in the menu. */
 // eslint-disable-next-line no-control-regex -- stripping control characters is the point
 const HIDDEN = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
-
-/** Gateway base URL: MINDSTONE_GATEWAY_URL is the OpenAI base (…/v1); the admin API sits at the root. */
-function gatewayBase() {
-  const url = process.env.MINDSTONE_GATEWAY_URL ?? '';
-  return url.replace(/\/+$/, '').replace(/\/v1$/, '');
-}
 
 /** The titles setup gives an agent before its identity has a name of its own: "MindStone Agent" on a fresh install, "MindStone Agent Identity Pending" before that. */
 const PLACEHOLDER_TITLE = /^mindstone agent(?: identity pending)?$/i;
@@ -128,14 +124,11 @@ async function readNames() {
   const token = process.env.MINDSTONE_GATEWAY_TOKEN;
   const adminToken = process.env.MINDSTONE_ADMIN_TOKEN;
   if (!base || !token || !adminToken) return NOTHING;
-  const response = await fetch(`${base}/admin/status`, {
-    headers: {
-      authorization: `Bearer ${token}`,
-      'x-mindstone-admin-token': adminToken,
-      // The Console itself asks, not a user.
-      'x-mindstone-user-id': 'mindstone-console',
-      'x-mindstone-user-role': 'admin',
-    },
+  const response = await gatewayRequest({
+    path: '/admin/status',
+    // The Console itself asks, not a user.
+    identity: { userId: 'mindstone-console', role: 'admin' },
+    admin: true,
     signal: AbortSignal.timeout(5_000),
   });
   if (!response.ok) throw new Error(`gateway status ${response.status}`);
@@ -174,16 +167,17 @@ function currentNames() {
  * header as its owner's own client. Throws when the list can't be read.
  */
 async function readUserModelIds(user) {
-  const base = (process.env.MINDSTONE_GATEWAY_URL ?? '').replace(/\/+$/, '');
+  const base = gatewayBase();
   const token = process.env.MINDSTONE_GATEWAY_TOKEN;
   if (!base || !token) throw new Error('gateway not configured');
   const userId = user?.id ?? user?._id?.toString?.() ?? '';
-  const response = await fetch(`${base}/models`, {
-    headers: {
-      authorization: `Bearer ${token}`,
-      'x-mindstone-user-id': String(userId),
-      'x-mindstone-user-role': typeof user?.role === 'string' ? user.role : '',
-    },
+  // MINDSTONE_GATEWAY_URL's own /models (the endpoint's model list), as a path from the gateway's root.
+  const endpointPath = (process.env.MINDSTONE_GATEWAY_URL ?? '')
+    .replace(/\/+$/, '')
+    .slice(base.length);
+  const response = await gatewayRequest({
+    path: `${endpointPath}/models`,
+    identity: { userId, role: typeof user?.role === 'string' ? user.role : '' },
     signal: AbortSignal.timeout(5_000),
   });
   if (!response.ok) throw new Error(`gateway models ${response.status}`);
@@ -216,7 +210,8 @@ async function namesFor(user) {
   return { names: only(all.names, ids), descriptions: only(all.descriptions, ids) };
 }
 
-router.get('/', requireJwtAuth, async (req, res) => {
+// Each signed-in user: at most 10 requests a second across usage, plan and model names (MindStone-Agent #394).
+router.get('/', requireJwtAuth, mindStoneUserLimiter, async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
   const { names, descriptions } = await namesFor(req.user);
   return res.json({ names, descriptions });

@@ -20,6 +20,7 @@ export * from './latex';
 export * from './limiter';
 export * from './llm';
 export * from './math';
+export * from './mindstoneIdentity';
 export * from './oidc';
 export * from './openid';
 export * from './promise';

@@ -22,6 +22,11 @@ const { logger, SystemCapabilities } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
 const { requireMindStoneAdmin } = require('~/server/services/MindStone/admin');
+const {
+  gatewayBase,
+  gatewayRequest,
+  identityRefusal,
+} = require('~/server/services/MindStone/gateway');
 const { HOST_ONLY_KEYS } = require('./hostOnlyKeys');
 
 const router = express.Router();
@@ -296,12 +301,6 @@ function readKbDocument(req, res, next) {
   });
 }
 
-/** Gateway base URL: MINDSTONE_GATEWAY_URL is the OpenAI base (…/v1); the admin API sits at the root. */
-function gatewayBase() {
-  const url = process.env.MINDSTONE_GATEWAY_URL ?? '';
-  return url.replace(/\/+$/, '').replace(/\/v1$/, '');
-}
-
 /** Reads need read:configs, writes need manage:configs. */
 function requireForMethod(req, res, next) {
   return (req.method === 'GET' ? requireRead : requireManage)(req, res, next);
@@ -386,15 +385,10 @@ router.get(['/files/:id', '/files/:id/:name'], requireRead, async (req, res) => 
   const headersTimer = setTimeout(() => gatewayStop.abort(), FILE_TIMEOUT_MS);
   let response;
   try {
-    response = await fetch(`${base}/admin/files/${id}`, {
-      method: 'GET',
-      headers: {
-        authorization: `Bearer ${token}`,
-        'x-mindstone-admin-token': adminToken,
-        'x-mindstone-user-id': String(userId),
-        'x-mindstone-user-role': 'admin',
-      },
-      redirect: 'error',
+    response = await gatewayRequest({
+      path: `/admin/files/${id}`,
+      identity: { userId, role: 'admin' },
+      admin: true,
       signal: AbortSignal.any([gatewayStop.signal, browserGone.signal]),
     });
     clearTimeout(headersTimer);
@@ -531,13 +525,8 @@ router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) =>
   if (!userId) {
     return res.status(401).json({ ok: false, error: 'no signed-in user' });
   }
-  const headers = {
-    authorization: `Bearer ${token}`,
-    'content-type': 'application/json',
-    'x-mindstone-admin-token': adminToken,
-    'x-mindstone-user-id': String(userId),
-    'x-mindstone-user-role': 'admin',
-  };
+  /** Headers beyond the credentials and identity, which gatewayRequest adds. */
+  const headers = {};
   const ifMatch = req.query?.ifMatch;
   if (ifMatch !== undefined) {
     // A present but malformed etag is refused rather than dropped, so a save
@@ -625,13 +614,17 @@ router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) =>
     const upstreamPath = Array.isArray(segments)
       ? segments.map((segment) => encodeURIComponent(segment)).join('/')
       : path;
-    const response = await fetch(`${base}/admin/${upstreamPath}${query}`, {
+    // gatewayRequest never follows a redirect: fetch would carry the admin credential (and the body,
+    // which can hold a secret) to wherever it points.
+    const response = await gatewayRequest({
+      path: `/admin/${upstreamPath}`,
+      query,
       method: req.method,
+      identity: { userId, role: 'admin' },
+      admin: true,
+      contentType: 'application/json',
       headers,
       body: req.method === 'GET' ? undefined : JSON.stringify(req.body ?? {}),
-      // Never follow a redirect: fetch would carry the admin credential (and
-      // the body, which can hold a secret) to wherever it points.
-      redirect: 'error',
       signal: AbortSignal.any([
         AbortSignal.timeout(
           ROUTE_TIMEOUT_MS[path] ??
@@ -655,6 +648,19 @@ router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) =>
       }, LONG_WAIT.heartbeatMs);
     }
     const text = await response.text();
+    let refusal;
+    try {
+      refusal = identityRefusal(response.status, JSON.parse(text));
+    } catch {
+      refusal = undefined;
+    }
+    if (refusal) {
+      // The gateway refused the Console's signed identity (a clock out of step, or a request to send again).
+      logger.error(
+        `[mindstone] the gateway refused the Console's signed identity (${refusal.body.code})`,
+      );
+      return fail(refusal.status, refusal.body);
+    }
     if (response.status === 401) {
       // The gateway refused the Console's own credentials. Passing 401 through
       // would read as an expired session in the browser and log the admin out.

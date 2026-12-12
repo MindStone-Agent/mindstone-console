@@ -61,7 +61,14 @@ const {
   waitForKeyvRedisClient,
   warnOnUnreachableDeliveryPaths,
   createCodeApiUploadRegistry,
+  loadMindStoneIdentityKey,
 } = require('@librechat/api');
+
+/**
+ * The MindStone identity signing key (MindStone-Agent #394): read once, right after the environment is
+ * loaded and before anything can start a child process, then deleted from process.env.
+ */
+loadMindStoneIdentityKey();
 const { connectDb, indexSync } = require('~/db');
 const {
   updateAccessPermissions,
