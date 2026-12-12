@@ -1,6 +1,7 @@
 import type { AnthropicClientOptions } from '@librechat/agents';
 import type { IUser } from '@librechat/data-schemas';
 import type { RequestBody, RunLLMConfig } from '~/types';
+import { loadMindStoneIdentityKey, signMindStoneIdentity } from './mindstoneIdentity';
 import { resolveHeaders } from './env';
 
 const TENANT_ID_HEADER_PLACEHOLDERS = [
@@ -105,6 +106,12 @@ function resolveTenantPlaceholders(
  * Resolves model-header templates with the request-scoped tenant supplied by
  * the run host. Tenant substitution is intentionally scoped to model headers;
  * it does not widen the user fields exposed to other template consumers.
+ *
+ * This is a model call's final header pass, so the MindStone identity signature
+ * (MindStone-Agent #394) is made here, over the values exactly as they will be
+ * sent: after tenant substitution, bound to `model` (the call's model, or null).
+ * A map that forwards no identity gets none; any incoming signature header is
+ * dropped either way.
  */
 export function resolveModelHeaders({
   headers,
@@ -112,13 +119,18 @@ export function resolveModelHeaders({
   tenantId,
   body,
   customUserVars,
+  model,
 }: {
   headers: Record<string, string> | undefined;
   user?: Partial<IUser> | { id: string };
   tenantId?: string;
   body?: RequestBody;
   customUserVars?: Record<string, string>;
+  /** The model the call names, which a MindStone `chat` signature is bound to. */
+  model?: string | null;
 }): Record<string, string> {
+  // The signing key leaves process.env before any `${...}` template here is expanded.
+  loadMindStoneIdentityKey();
   const resolved = resolveHeaders({
     headers,
     user,
@@ -127,7 +139,9 @@ export function resolveModelHeaders({
     stripUnresolved: true,
   });
 
-  return resolveTenantPlaceholders(resolved, tenantId);
+  return signMindStoneIdentity(resolveTenantPlaceholders(resolved, tenantId), {
+    model: model ?? null,
+  });
 }
 
 /**
@@ -182,11 +196,23 @@ export function resolveConfigHeaders({
     return;
   }
 
+  /** The call's model, which a MindStone signature names (a title's own model on a title call). */
+  const { model: configModel, modelName: configModelName } = llmConfig as {
+    model?: unknown;
+    modelName?: unknown;
+  };
+  let model: string | null = null;
+  if (typeof configModel === 'string') {
+    model = configModel;
+  } else if (typeof configModelName === 'string') {
+    model = configModelName;
+  }
+
   const resolveOnce = (headers: Record<string, string>): Record<string, string> => {
     if (resolvedHeaderMaps.has(headers)) {
       return headers;
     }
-    const resolved = resolveModelHeaders({ headers, user, tenantId, body, customUserVars });
+    const resolved = resolveModelHeaders({ headers, user, tenantId, body, customUserVars, model });
     resolvedHeaderMaps.add(resolved);
     return resolved;
   };

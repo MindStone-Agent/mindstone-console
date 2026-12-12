@@ -322,6 +322,39 @@ write_header_files() {
   )
 }
 
+# The Console's identity signing key (MindStone-Agent #394), for the harness's own signed calls to the gateway: copied
+# from the install's Console env file (console.env on a stack, the Console's .env on a source install) to a 600 file,
+# empty when the install has none (then nothing is signed, as on a Console without a key). The value is trimmed of
+# spaces, tabs and a CR, as compose's env_file and dotenv trim it before the Console sees it.
+write_identity_key_file() {
+  local env_file="${COMPOSE_DIR}/.env"
+  [[ "${INSTALL_MODE}" == stack ]] && env_file="${STACK_DIR}/console.env"
+  (
+    umask 077
+    K=MINDSTONE_IDENTITY_SIGNING_KEY awk -F= '$1 == ENVIRON["K"] { sub(/^[^=]*=/, ""); sub(/^[ \t]+/, ""); sub(/[ \t\r]+$/, ""); v = $0 } END { printf "%s", v }' \
+      "${env_file}" >"${SECRETS_DIR}/identity-key" 2>/dev/null || : >"${SECRETS_DIR}/identity-key"
+  )
+}
+
+# signed_admin_status <out file>: the harness's GET /admin/status probe as uat-harness, signed with the Console's key
+# when there is one. A gateway refuses a request signed in the second it started or the two after (its restart rule),
+# so a 401 right after a restart is tried once more, 3 s later, with a new signature. Prints the status.
+signed_admin_status() {
+  local code attempt
+  for attempt in 1 2; do
+    write_identity_key_file
+    node "${HERE}/lib/sign-identity.js" header --key-file "${SECRETS_DIR}/identity-key" --method GET \
+      --target /admin/status --user-id uat-harness --role admin >"${SECRETS_DIR}/h-identity" 2>/dev/null || : >"${SECRETS_DIR}/h-identity"
+    code=$(curl -s -o "$1" -w '%{http_code}' \
+      -H @"${SECRETS_DIR}/h-auth" -H @"${SECRETS_DIR}/h-admin" -H @"${SECRETS_DIR}/h-identity" \
+      -H "x-mindstone-user-id: uat-harness" -H "x-mindstone-user-role: admin" \
+      "${GW_URL}/admin/status" 2>/dev/null || true)
+    [[ "${code}" == 401 && "${attempt}" == 1 ]] || break
+    sleep 3
+  done
+  printf '%s' "${code}"
+}
+
 secret_sources() {
   if [[ "${INSTALL_MODE}" == stack ]]; then
     # The stack's generated secrets: console.env, gateway.env and search.env (600), the admin password, and the harness's copies.
@@ -1083,10 +1116,7 @@ for _ in $(seq 1 60); do curl -sf -m 2 "${GW_URL}/health" >/dev/null 2>&1 && bre
 with=$(curl -s -o /dev/null -w '%{http_code}' -H @"${SECRETS_DIR}/h-auth" "${GW_URL}/v1/models")
 without=$(curl -s -o /dev/null -w '%{http_code}' "${GW_URL}/v1/models")
 # HARNESS probe (not in the README): the admin API is on and reports "not onboarded".
-admin_status=$(curl -s -o "${SCRATCH}/admin-status.json" -w '%{http_code}' \
-  -H @"${SECRETS_DIR}/h-auth" -H @"${SECRETS_DIR}/h-admin" \
-  -H "x-mindstone-user-id: uat-harness" -H "x-mindstone-user-role: admin" \
-  "${GW_URL}/admin/status" 2>/dev/null || true)
+admin_status=$(signed_admin_status "${SCRATCH}/admin-status.json")
 deviation "An extra check the README doesn't have: \`GET /admin/status\` on the gateway (as a harness admin), to record that the gateway starts *not onboarded*. J7 and J8 also probe gateway admin routes that #104/#105 will add (GET only) and require 404."
 onboarded=$(node -e 'try{const s=require(process.argv[1]);process.stdout.write(String(s.onboarded))}catch{process.stdout.write("unknown")}' "${SCRATCH}/admin-status.json" 2>/dev/null)
 if [[ "${with}" == 200 && "${without}" == 401 ]]; then
@@ -1301,7 +1331,7 @@ CURRENT_STEP=X5
 # And the reply wait every chat step uses (console #198): done is read from the Console's generation state, the
 # turn is this one, and an unreadable turn status never passes (lib/reply-wait.selftest.mjs); each of its rules
 # broken must fail the case named for it (lib/reply-wait.mutation.mjs).
-x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0; x5_uj=0; x5_sh=0; x5_sr=0; x5_ln=0; x5_ar=0; x5_sf=0; x5_teams=0; x5_rw=0
+x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0; x5_uj=0; x5_sh=0; x5_sr=0; x5_ln=0; x5_ar=0; x5_sf=0; x5_teams=0; x5_rw=0; x5_sig=0
 NODE_PATH="${PW_NODE_PATH}" node "${HERE}/lib/screen-check.selftest.mjs" >"${LOG_DIR}/screen-check-selftest.log" 2>&1 || x5_screen=$?
 NODE_PATH="${PW_NODE_PATH}" UAT_PORT_MIN="${PORT_MIN}" UAT_PORT_MAX="${PORT_MAX}" \
   node "${HERE}/lib/stall.selftest.mjs" >"${LOG_DIR}/stall-selftest.log" 2>&1 || x5_stall=$?
@@ -1317,10 +1347,11 @@ node "${HERE}/lib/advanced-restore.selftest.mjs" >"${LOG_DIR}/advanced-restore-s
 node "${HERE}/lib/stack-files.selftest.mjs" >"${LOG_DIR}/stack-files-selftest.log" 2>&1 || x5_sf=$?
 node "${HERE}/lib/teams-setup.selftest.mjs" >"${LOG_DIR}/teams-setup-selftest.log" 2>&1 || x5_teams=$?
 { node "${HERE}/lib/reply-wait.selftest.mjs" && node "${HERE}/lib/reply-wait.mutation.mjs"; } >"${LOG_DIR}/reply-wait-selftest.log" 2>&1 || x5_rw=$?
-x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-evidence-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-restore-selftest.log"); $(tail -n 1 "${LOG_DIR}/locator-names-selftest.log"); $(tail -n 1 "${LOG_DIR}/advanced-restore-selftest.log"); $(tail -n 1 "${LOG_DIR}/stack-files-selftest.log"); $(tail -n 1 "${LOG_DIR}/teams-setup-selftest.log"); $(tail -n 1 "${LOG_DIR}/reply-wait-selftest.log")"
-x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/shell-evidence-selftest.log"), $(rel "${LOG_DIR}/shell-restore-selftest.log"), $(rel "${LOG_DIR}/locator-names-selftest.log"), $(rel "${LOG_DIR}/advanced-restore-selftest.log"), $(rel "${LOG_DIR}/stack-files-selftest.log"), $(rel "${LOG_DIR}/teams-setup-selftest.log"), $(rel "${LOG_DIR}/reply-wait-selftest.log")"
-if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_sh}" == 0 && "${x5_sr}" == 0 && "${x5_ln}" == 0 && "${x5_ar}" == 0 && "${x5_sf}" == 0 && "${x5_teams}" == 0 && "${x5_rw}" == 0 ]]; then
-  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate; J16 FAIL or MISSING fails the stack gate), J15's (a miss is classified as no bash call, output differs, or refused; a step that failed part-way puts back only what changed), the button locators' (every literal name is exact, or its line says why not), the grant-backed restores' (a restore refused for advanced settings is written under a grant, undone and read back after; a grant left on is reported), J26's (a saved secret in the config, a reply to a refused sender or missing counts fail) and J13 N7's stack-mode write (the exact docker compose exec, the text on stdin as given, paths outside the data dir refused, a failed exec throws) and the reply wait's (a disconnect snapshot on one poll is not an end; an earlier turn with the same text is never this one; an unreadable turn status never passes; a thrown wait is recorded; each rule broken fails its case)" \
+node "${HERE}/lib/sign-identity.selftest.mjs" >"${LOG_DIR}/sign-identity-selftest.log" 2>&1 || x5_sig=$?
+x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-evidence-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-restore-selftest.log"); $(tail -n 1 "${LOG_DIR}/locator-names-selftest.log"); $(tail -n 1 "${LOG_DIR}/advanced-restore-selftest.log"); $(tail -n 1 "${LOG_DIR}/stack-files-selftest.log"); $(tail -n 1 "${LOG_DIR}/teams-setup-selftest.log"); $(tail -n 1 "${LOG_DIR}/reply-wait-selftest.log"); $(tail -n 1 "${LOG_DIR}/sign-identity-selftest.log")"
+x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/shell-evidence-selftest.log"), $(rel "${LOG_DIR}/shell-restore-selftest.log"), $(rel "${LOG_DIR}/locator-names-selftest.log"), $(rel "${LOG_DIR}/advanced-restore-selftest.log"), $(rel "${LOG_DIR}/stack-files-selftest.log"), $(rel "${LOG_DIR}/teams-setup-selftest.log"), $(rel "${LOG_DIR}/reply-wait-selftest.log"), $(rel "${LOG_DIR}/sign-identity-selftest.log")"
+if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_sh}" == 0 && "${x5_sr}" == 0 && "${x5_ln}" == 0 && "${x5_ar}" == 0 && "${x5_sf}" == 0 && "${x5_teams}" == 0 && "${x5_rw}" == 0 && "${x5_sig}" == 0 ]]; then
+  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate; J16 FAIL or MISSING fails the stack gate), J15's (a miss is classified as no bash call, output differs, or refused; a step that failed part-way puts back only what changed), the button locators' (every literal name is exact, or its line says why not), the grant-backed restores' (a restore refused for advanced settings is written under a grant, undone and read back after; a grant left on is reported), J26's (a saved secret in the config, a reply to a refused sender or missing counts fail) and J13 N7's stack-mode write (the exact docker compose exec, the text on stdin as given, paths outside the data dir refused, a failed exec throws) and the reply wait's (a disconnect snapshot on one poll is not an end; an earlier turn with the same text is never this one; an unreadable turn status never passes; a thrown wait is recorded; each rule broken fails its case) and the harness's identity signer (every contract test vector byte for byte; the query and body bound; nothing signed without a key)" \
     "${x5_evidence}" "${x5_notes}"
 else
   x5_failed=()
@@ -1337,6 +1368,7 @@ else
   [[ "${x5_sf}" == 0 ]] || x5_failed+=("J13 N7's stack-mode write failed its self-test (lib/stack-files.selftest.mjs)")
   [[ "${x5_teams}" == 0 ]] || x5_failed+=("J26's judging failed its self-test")
   [[ "${x5_rw}" == 0 ]] || x5_failed+=("the reply wait failed its self-test or its mutation check (lib/reply-wait.selftest.mjs, lib/reply-wait.mutation.mjs)")
+  [[ "${x5_sig}" == 0 ]] || x5_failed+=("the harness's identity signer failed its self-test (lib/sign-identity.selftest.mjs)")
   record X5 FAIL "$(IFS=';'; echo "${x5_failed[*]}" | sed 's/;/; /g')" "${x5_evidence}" "${x5_notes}"
 fi
 CURRENT_STEP=J
@@ -1422,6 +1454,8 @@ else
   PW_OLLAMA_BASE_URL="${OLLAMA_URL}/v1"
 fi
 rm -f "${EVIDENCE}/journey-results.tsv" "${EVIDENCE}/journey-state.json" "${EVIDENCE}/journey-flow.txt" "${EVIDENCE}/stalls.tsv" "${EVIDENCE}/restore-failures.tsv"
+# The journey's own calls to the gateway (J14's reads among them) are signed with the Console's key (MindStone-Agent #394).
+write_identity_key_file
 set +e
 (cd "${PW_DIR}" && \
   { [[ -z "${STACK_CA_FILE:-}" ]] || export NODE_EXTRA_CA_CERTS="${STACK_CA_FILE}"; } && \
@@ -1447,6 +1481,7 @@ set +e
   UAT_GATEWAY_URL="${GW_URL}" \
   UAT_GATEWAY_AUTH_HEADER_FILE="${SECRETS_DIR}/h-auth" \
   UAT_GATEWAY_ADMIN_HEADER_FILE="${SECRETS_DIR}/h-admin" \
+  UAT_IDENTITY_KEY_FILE="${SECRETS_DIR}/identity-key" \
   UAT_GATEWAY_LOG="${PW_GATEWAY_LOG}" \
   UAT_TRANSCRIPT_DIR="${PW_DATA_DIR}/transcripts" \
   UAT_DATA_DIR="${PW_DATA_DIR}" \

@@ -408,10 +408,7 @@ YAML
   with=$(curl -s -o /dev/null -w '%{http_code}' -H @"${SECRETS_DIR}/h-auth" "${GW_URL}/v1/models")
   without=$(curl -s -o /dev/null -w '%{http_code}' "${GW_URL}/v1/models")
   [[ "${with}" == 200 && "${without}" == 401 ]] || problems+=("/v1/models with the token ${with} (want 200), without ${without} (want 401)")
-  admin_status=$(curl -s -o "${SCRATCH}/admin-status.json" -w '%{http_code}' \
-    -H @"${SECRETS_DIR}/h-auth" -H @"${SECRETS_DIR}/h-admin" \
-    -H "x-mindstone-user-id: uat-harness" -H "x-mindstone-user-role: admin" \
-    "${GW_URL}/admin/status" 2>/dev/null || true)
+  admin_status=$(signed_admin_status "${SCRATCH}/admin-status.json")
   onboarded=$(node -e 'try{const s=require(process.argv[1]);process.stdout.write(String(s.onboarded))}catch{process.stdout.write("unknown")}' "${SCRATCH}/admin-status.json" 2>/dev/null)
   echo "gateway_onboarded_before_console=${onboarded}" >>"${EVIDENCE}/run.env"
   if [[ ${#problems[@]} -eq 0 ]]; then
