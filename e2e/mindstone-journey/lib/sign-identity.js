@@ -28,9 +28,9 @@ const IDENTITY_HEADERS = [
 const PKCS8_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
 
 /**
- * { privateKey: KeyObject, kid } from `ed25519-priv:<base64 of 32 bytes>`, or null. Exactly the keys the Console takes
- * (packages/api/src/utils/mindstoneIdentity.ts, parseMindStoneIdentityKey): nothing trimmed, so a key the Console
- * refuses (with a space at either end, say) is refused here too, and the harness never signs where the Console can't.
+ * { privateKey: KeyObject, kid } from `ed25519-priv:<base64 of 32 bytes>`, or null. The same rule as the Console's
+ * parseMindStoneIdentityKey (packages/api/src/utils/mindstoneIdentity.ts): nothing trimmed here. The Console's
+ * loaders (compose env_file, dotenv) trim the value first, and run-journey.sh's copy does the same.
  */
 function parseKey(text) {
   if (typeof text !== 'string') return null;
@@ -57,7 +57,8 @@ function loadKeyFile(file) {
   if (!file) return null;
   let text;
   try {
-    // The file's own line ending only (the README's key file ends in one; the harness's copy has none).
+    // Strips the file's own line ending only. run-journey.sh writes the value as compose and dotenv hand it to the
+    // Console (trimmed, no newline).
     text = fs.readFileSync(file, 'utf8').replace(/\r?\n$/, '');
   } catch {
     return null;

@@ -2,10 +2,13 @@
  * The Console's identity signer (MindStone-Agent #394), against the contract's test vectors and its
  * signer requirements (MindStone-Agent docs/gateway/SIGNED_IDENTITY.md section 8).
  */
+import dotenv from 'dotenv';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { logger } from '@librechat/data-schemas';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { ForwardedIdentityValues } from './mindstoneIdentity';
 import {
   IDENTITY_SIGNATURE_HEADER,
@@ -155,8 +158,7 @@ describe('the key', () => {
     process.env[MINDSTONE_IDENTITY_KEY_ENV] = privateKey;
     resetMindStoneIdentityKey();
     expect(loadMindStoneIdentityKey()).toBe('loaded');
-    expect(process.env[MINDSTONE_IDENTITY_KEY_ENV]).toBeUndefined();
-    expect(Object.keys(process.env)).not.toContain(MINDSTONE_IDENTITY_KEY_ENV);
+    expect(process.env[MINDSTONE_IDENTITY_KEY_ENV]).toBe('');
     expect(mindStoneIdentityKeyId()).toBe(kid);
     // A second load keeps the key it has.
     expect(loadMindStoneIdentityKey()).toBe('loaded');
@@ -172,7 +174,7 @@ describe('the key', () => {
       'x-mindstone-user-role': 'USER',
     });
     expect(signed[IDENTITY_SIGNATURE_HEADER]).toBeDefined();
-    expect(process.env[MINDSTONE_IDENTITY_KEY_ENV]).toBeUndefined();
+    expect(process.env[MINDSTONE_IDENTITY_KEY_ENV]).toBe('');
   });
 
   it('a malformed key signs nothing, is deleted, and the log never quotes it', () => {
@@ -180,7 +182,7 @@ describe('the key', () => {
     process.env[MINDSTONE_IDENTITY_KEY_ENV] = bad;
     resetMindStoneIdentityKey();
     expect(loadMindStoneIdentityKey()).toBe('invalid');
-    expect(process.env[MINDSTONE_IDENTITY_KEY_ENV]).toBeUndefined();
+    expect(process.env[MINDSTONE_IDENTITY_KEY_ENV]).toBe('');
     const signed = signMindStoneIdentity({
       'x-mindstone-user-id': 'u1',
       'x-mindstone-user-role': 'USER',
@@ -216,11 +218,59 @@ describe('the key', () => {
   });
 });
 
+describe('the key stays out of process.env after a later .env load or in a forked process', () => {
+  /** A .env holding the key, as a source run keeps it in the working directory (made here, mode 600). */
+  function envFileWithKey(privateKey: string): { dir: string; path: string } {
+    const dir = mkdtempSync(join(tmpdir(), 'mindstone-identity-env-'));
+    const path = join(dir, '.env');
+    writeFileSync(path, `OTHER=1\n${MINDSTONE_IDENTITY_KEY_ENV}=${privateKey}\n`, { mode: 0o600 });
+    return { dir, path };
+  }
+
+  it('a dotenv load after the key is read leaves the variable empty', () => {
+    const { privateKey } = testIdentityKey();
+    const { dir, path } = envFileWithKey(privateKey);
+    try {
+      useKey(privateKey);
+      dotenv.config({ path, quiet: true } as dotenv.DotenvConfigOptions);
+      expect(process.env[MINDSTONE_IDENTITY_KEY_ENV]).toBe('');
+      expect(JSON.stringify(process.env)).not.toContain(privateKey.slice('ed25519-priv:'.length));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      delete process.env.OTHER;
+    }
+  });
+
+  it('a forked process (a cluster worker) inherits the empty variable, and its own dotenv load leaves it empty', () => {
+    const { privateKey } = testIdentityKey();
+    const { dir, path } = envFileWithKey(privateKey);
+    try {
+      useKey(privateKey);
+      const child = spawnSync(
+        process.execPath,
+        [
+          '-e',
+          'require(process.argv[1]).config({ path: process.argv[2], quiet: true }); process.stdout.write(JSON.stringify(process.env[process.argv[3]] ?? null));',
+          require.resolve('dotenv'),
+          path,
+          MINDSTONE_IDENTITY_KEY_ENV,
+        ],
+        { env: process.env, encoding: 'utf8' },
+      );
+      expect(child.status).toBe(0);
+      expect(JSON.parse(child.stdout)).toBe('');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('the journey harness takes exactly the keys the Console takes', () => {
   // The harness's own signer (e2e/mindstone-journey/lib/sign-identity.js), plain CommonJS.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const harness = require('../../../../e2e/mindstone-journey/lib/sign-identity.js') as {
     parseKey: (text: unknown) => { kid: string } | null;
+    loadKeyFile: (file: string) => { kid: string } | null;
   };
   const { privateKey } = testIdentityKey();
   it.each([
@@ -239,6 +289,39 @@ describe('the journey harness takes exactly the keys the Console takes', () => {
     expect(fromHarness === null).toBe(console_ === undefined);
     if (console_) {
       expect(fromHarness?.kid).toBe(console_.kid);
+    }
+  });
+
+  it('a key line with spaces and a CR in the env file: the harness copies the key the Console gets from dotenv', () => {
+    const runJourney = readFileSync(
+      join(__dirname, '..', '..', '..', '..', 'e2e', 'mindstone-journey', 'run-journey.sh'),
+      'utf8',
+    );
+    const fn = /^write_identity_key_file\(\) \{\n[\s\S]*?^\}\n/m.exec(runJourney);
+    expect(fn).not.toBeNull();
+    const dir = mkdtempSync(join(tmpdir(), 'mindstone-identity-copy-'));
+    try {
+      const line = `${MINDSTONE_IDENTITY_KEY_ENV}=${privateKey}  \r\n`;
+      writeFileSync(join(dir, '.env'), `OTHER=1\n${line}`, { mode: 0o600 });
+      const run = spawnSync(
+        '/bin/bash',
+        ['-c', `${(fn as RegExpExecArray)[0]}\nwrite_identity_key_file`],
+        {
+          env: {
+            PATH: process.env.PATH,
+            INSTALL_MODE: 'native',
+            COMPOSE_DIR: dir,
+            SECRETS_DIR: dir,
+          },
+          encoding: 'utf8',
+        },
+      );
+      expect(run.status).toBe(0);
+      const fromConsole = parseMindStoneIdentityKey(dotenv.parse(line)[MINDSTONE_IDENTITY_KEY_ENV]);
+      expect(fromConsole).toBeDefined();
+      expect(harness.loadKeyFile(join(dir, 'identity-key'))?.kid).toBe(fromConsole?.kid);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

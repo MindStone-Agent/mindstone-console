@@ -324,13 +324,14 @@ write_header_files() {
 
 # The Console's identity signing key (MindStone-Agent #394), for the harness's own signed calls to the gateway: copied
 # from the install's Console env file (console.env on a stack, the Console's .env on a source install) to a 600 file,
-# empty when the install has none (then nothing is signed, as on a Console without a key).
+# empty when the install has none (then nothing is signed, as on a Console without a key). The value is trimmed of
+# spaces, tabs and a CR, as compose's env_file and dotenv trim it before the Console sees it.
 write_identity_key_file() {
   local env_file="${COMPOSE_DIR}/.env"
   [[ "${INSTALL_MODE}" == stack ]] && env_file="${STACK_DIR}/console.env"
   (
     umask 077
-    K=MINDSTONE_IDENTITY_SIGNING_KEY awk -F= '$1 == ENVIRON["K"] { sub(/^[^=]*=/, ""); v = $0 } END { printf "%s", v }' \
+    K=MINDSTONE_IDENTITY_SIGNING_KEY awk -F= '$1 == ENVIRON["K"] { sub(/^[^=]*=/, ""); sub(/^[ \t]+/, ""); sub(/[ \t\r]+$/, ""); v = $0 } END { printf "%s", v }' \
       "${env_file}" >"${SECRETS_DIR}/identity-key" 2>/dev/null || : >"${SECRETS_DIR}/identity-key"
   )
 }

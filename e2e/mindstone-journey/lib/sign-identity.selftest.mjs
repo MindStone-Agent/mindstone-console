@@ -5,7 +5,7 @@
 // Prints "ok"/"FAIL" per check and a summary line; exits 1 on any failure.
 import { createHash, createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -15,6 +15,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const {
   parseKey,
+  loadKeyFile,
   signIdentity,
   signedRequestHeaders,
   SIGNATURE_HEADER,
@@ -183,6 +184,33 @@ try {
     'no key: nothing signed, and a signature handed in is dropped',
     JSON.stringify(none) === JSON.stringify(identity),
   );
+
+  // run-journey.sh's copy of the key from the Console's env file trims it as compose and dotenv do: a key line ending
+  // in spaces and a CR gives the same key id as the clean key. The function is taken from run-journey.sh itself.
+  const runJourney = readFileSync(join(here, '..', 'run-journey.sh'), 'utf8');
+  const fn = /^write_identity_key_file\(\) \{\n[\s\S]*?^\}\n/m.exec(runJourney);
+  check('run-journey.sh has write_identity_key_file', fn !== null);
+  if (fn) {
+    const envDir = join(dir, 'console');
+    mkdirSync(envDir);
+    const text = readFileSync(keyFile, 'utf8').trim();
+    writeFileSync(join(envDir, '.env'), `OTHER=1\nMINDSTONE_IDENTITY_SIGNING_KEY=${text}  \r\n`, {
+      mode: 0o600,
+    });
+    execFileSync('/bin/bash', ['-c', `${fn[0]}\nwrite_identity_key_file`], {
+      env: {
+        PATH: process.env.PATH,
+        INSTALL_MODE: 'native',
+        COMPOSE_DIR: envDir,
+        SECRETS_DIR: envDir,
+      },
+    });
+    const copied = loadKeyFile(join(envDir, 'identity-key'));
+    check(
+      'a key line with spaces and a CR copies to the same key id',
+      copied !== null && copied.kid === parseKey(text).kid,
+    );
+  }
 
   const cli = (file) =>
     execFileSync(

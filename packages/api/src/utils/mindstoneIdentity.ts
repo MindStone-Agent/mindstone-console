@@ -12,8 +12,9 @@
  * - `request`: the Console's own server routes to the gateway (`api/server/services/MindStone/gateway.js`).
  *   Also bound to the method, the path and query, the exact body bytes and a fresh random nonce.
  *
- * The key is read once from `MINDSTONE_IDENTITY_SIGNING_KEY` and the variable is then deleted from
- * `process.env`, so no `${...}` expansion and no child process can read it from there.
+ * The key is read once from `MINDSTONE_IDENTITY_SIGNING_KEY`, and the variable is then left set to an
+ * empty value in `process.env`: no `${...}` expansion, no later dotenv load (dotenv never overrides a
+ * variable that is set) and no child process gets the key from there.
  * Without a key nothing is signed, and a gateway that enforces signed identity refuses the request.
  */
 import { logger } from '@librechat/data-schemas';
@@ -83,7 +84,7 @@ type KeyState =
 let keyState: KeyState = { state: 'unloaded' };
 
 /**
- * Reads the signing key from the environment once, then deletes the variable from it. Called at
+ * Reads the signing key from the environment once, then leaves the variable empty there. Called at
  * server start, right after the environment is loaded; the first signature loads it otherwise.
  * A malformed key signs nothing (the gateway, where it enforces, then refuses), and the log says
  * so without quoting it.
@@ -97,6 +98,10 @@ export function loadMindStoneIdentityKey(
   const hasKey = Object.prototype.hasOwnProperty.call(env, MINDSTONE_IDENTITY_KEY_ENV);
   const text = env[MINDSTONE_IDENTITY_KEY_ENV];
   delete env[MINDSTONE_IDENTITY_KEY_ENV];
+  // Empty, not unset: dotenv (api/config/credentials.js, api/db/connect.js and others) never overrides a variable
+  // that is set, so a later dotenv.config() can't put the key back from a .env file, and a forked process inherits
+  // the empty value. An empty value reads as no key.
+  env[MINDSTONE_IDENTITY_KEY_ENV] = '';
   if (!hasKey || text === undefined || text === '') {
     keyState = { state: 'absent' };
     logger.info?.(

@@ -66,7 +66,7 @@ const {
 
 /**
  * The MindStone identity signing key (MindStone-Agent #394): read once, right after the environment is
- * loaded and before anything can start a child process, then deleted from process.env.
+ * loaded and before anything can start a child process; the variable is then left empty in process.env.
  */
 loadMindStoneIdentityKey();
 const { connectDb, indexSync } = require('~/db');

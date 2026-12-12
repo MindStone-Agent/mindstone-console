@@ -75,7 +75,7 @@ it('the model list is signed for the signed-in user, with no model, and valid fo
   expect(sent['x-mindstone-user-id']).toBe('6650f1c2a9b3e4d5f6a7b8c9');
   expect(sent['x-mindstone-user-role']).toBe('ADMIN');
   expect(verifiesFor(header, publicKey, { values: receivedValues(sent) })).toBe(true);
-  expect(process.env[MINDSTONE_IDENTITY_KEY_ENV]).toBeUndefined();
+  expect(process.env[MINDSTONE_IDENTITY_KEY_ENV]).toBe('');
 });
 
 it('another endpoint’s model list gets no signature, and a configured one is dropped', async () => {

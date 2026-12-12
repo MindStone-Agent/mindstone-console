@@ -91,7 +91,7 @@ const MUTANTS = [
     id: 'M4',
     name: 'skip the env deletion',
     file: `${PKG}/src/utils/mindstoneIdentity.ts`,
-    find: '  delete env[MINDSTONE_IDENTITY_KEY_ENV];',
+    find: "  delete env[MINDSTONE_IDENTITY_KEY_ENV];\n  // Empty, not unset: dotenv (api/config/credentials.js, api/db/connect.js and others) never overrides a variable\n  // that is set, so a later dotenv.config() can't put the key back from a .env file, and a forked process inherits\n  // the empty value. An empty value reads as no key.\n  env[MINDSTONE_IDENTITY_KEY_ENV] = '';",
     replace: '  void env;',
     kills: [
       [
@@ -364,6 +364,39 @@ const MUTANTS = [
       ],
     ],
   },
+  {
+    id: 'M19',
+    name: 'the variable deleted but not left empty (a later dotenv load or a forked process gets the key)',
+    file: `${PKG}/src/utils/mindstoneIdentity.ts`,
+    find: "  env[MINDSTONE_IDENTITY_KEY_ENV] = '';\n",
+    replace: '',
+    kills: [
+      [
+        PKG,
+        ID_SPEC,
+        'the key stays out of process.env after a later .env load or in a forked process a dotenv load after the key is read leaves the variable empty',
+      ],
+      [
+        PKG,
+        ID_SPEC,
+        'the key stays out of process.env after a later .env load or in a forked process a forked process (a cluster worker) inherits the empty variable, and its own dotenv load leaves it empty',
+      ],
+    ],
+  },
+  {
+    id: 'M20',
+    name: "the harness's copy of the key line not trimmed as compose and dotenv trim it",
+    file: 'e2e/mindstone-journey/run-journey.sh',
+    find: ' sub(/^[ \\t]+/, ""); sub(/[ \\t\\r]+$/, "");',
+    replace: '',
+    kills: [
+      [
+        PKG,
+        ID_SPEC,
+        'the journey harness takes exactly the keys the Console takes a key line with spaces and a CR in the env file: the harness copies the key the Console gets from dotenv',
+      ],
+    ],
+  },
 ];
 
 const args = process.argv.slice(2);
@@ -499,6 +532,8 @@ for (const mutant of selected) {
     // Parse sweep.
     if (mutant.file.endsWith('.js')) {
       execFileSync(process.execPath, ['--check', path], { stdio: 'pipe' });
+    } else if (mutant.file.endsWith('.sh')) {
+      execFileSync('/bin/bash', ['-n', path], { stdio: 'pipe' });
     } else if (mutant.file.endsWith('.yaml')) {
       const yaml = (await import(join(ROOT, 'node_modules', 'js-yaml', 'index.js'))).default;
       yaml.load(mutated);

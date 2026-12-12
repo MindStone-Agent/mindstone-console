@@ -190,7 +190,7 @@ describe('resolveConfigHeaders', () => {
     for (const value of Object.values(headers)) {
       expect(value).not.toContain(seed);
     }
-    expect(process.env[MINDSTONE_IDENTITY_KEY_ENV]).toBeUndefined();
+    expect(process.env[MINDSTONE_IDENTITY_KEY_ENV]).toBe('');
     expect(
       verifiesFor(headers[IDENTITY_SIGNATURE_HEADER], publicKey, { values: valuesOf(headers) }),
     ).toBe(true);
@@ -198,6 +198,6 @@ describe('resolveConfigHeaders', () => {
 
   it('after the server loads the key, nothing can read it from process.env', () => {
     expect(loadMindStoneIdentityKey()).toBe('loaded');
-    expect(process.env[MINDSTONE_IDENTITY_KEY_ENV]).toBeUndefined();
+    expect(process.env[MINDSTONE_IDENTITY_KEY_ENV]).toBe('');
   });
 });
