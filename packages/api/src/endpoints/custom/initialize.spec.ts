@@ -722,3 +722,28 @@ describe('initializeCustom – native Anthropic provider', () => {
     expect(options.provider).toBeUndefined();
   });
 });
+
+describe('initializeCustom – MindStone reply statuses (MindStone-Agent #416)', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  const run = async (headers: Record<string, string> | undefined, baseURL?: string) => {
+    const configOptions: { fetch?: typeof fetch } = {};
+    mockGetOpenAIConfig.mockReturnValueOnce({ llmConfig: { model: 'test-model' }, configOptions });
+    await initializeCustom(createParams({ headers, ...(baseURL ? { baseURL } : {}) }));
+    return configOptions;
+  };
+
+  it('gives the MindStone endpoint (x-mindstone headers) the fetch that takes reply statuses out of the stream', async () => {
+    const options = await run({ 'x-mindstone-user-id': '{{LIBRECHAT_USER_ID}}' });
+    expect(typeof options.fetch).toBe('function');
+    expect(options.fetch).not.toBe(globalThis.fetch);
+  });
+
+  it('leaves another custom endpoint, and one whose user supplies the URL, as they were', async () => {
+    expect((await run({ Authorization: 'Bearer x' })).fetch).toBeUndefined();
+    expect((await run(undefined)).fetch).toBeUndefined();
+    expect((await run({ 'x-mindstone-user-id': 'u' }, 'user_provided')).fetch).toBeUndefined();
+  });
+});
