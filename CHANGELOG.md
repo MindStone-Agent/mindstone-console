@@ -6,6 +6,15 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.6-beta] - 2026-12-12
+
+Tested with **MindStone-Agent 0.3.8-beta**.
+
+### What's new for you
+- **Replies carry your agent's own name** on the message, the header and the conversation list, instead of "MindStone".
+- **A Claude subscription sign-in stored before keeps working, with a clear warning** on the Model providers page and a **Replace with API key** button. Claude Pro/Max sign-in is no longer offered, because Anthropic's terms don't allow third-party apps to offer it.
+- **First-run polish:** the Updates card's notes read at a comfortable width, the Users page shows each change's result with a **Dismiss** button, and the shell tools choices are shown disabled, with the reason, until advanced settings are on.
+
 ### Added
 - **The agent's own name on replies, the header and the conversation list** (MindStone-Agent #417 item 1). A MindStone reply is headed by its agent's name (the first heading of its IDENTITY.md, as the model menu already shows it) instead of "MindStone"; so is the reply in search results, and neither reveals `mindstone/<id>` on hover. The conversation header shows it as before, now capped. A MindStone conversation's entry in the list names its agent in its icon's tooltip and, for screen readers, as the entry's description (a visible caption per entry is part of the agent picker, #391). An agent still on setup's placeholder, one whose IDENTITY.md has no title (the gateway then gives the agent's id, such as "default"), or one whose name isn't known yet, reads "MindStone". Names come from the existing `/api/mindstone-model-names` (no second source, no gateway change) and are rendered as text only. Where they are shown, characters that show nothing or change the text around them are taken out (controls, formatting characters such as bidi marks and overrides, zero-width characters, the soft hyphen and tag characters, line and paragraph separators, and the blank letters the route also refuses in descriptions), as are broken surrogate halves, and a name is cut to 40 characters as a reader sees them (a flag or a skin-toned emoji is never split) with an ellipsis and the whole name in a tooltip; the " (id)" the route adds to tell two same-named agents apart is kept when a name is cut. A rename shows without a reload within one cache window plus one poll (about 20 s at most): the page polls the names once, and the rows read them without polls of their own. The journey's J5 checks the placeholder on the first reply, and J13's new N7 names the agent in its IDENTITY.md, checks the name on a reply, the header and the list, renames it without a reload and checks again. Its stack-mode write (`docker compose exec` into the gateway container) is self-tested offline in X5 against a fake `docker` (`lib/stack-files.selftest.mjs`): the exact command, the text on stdin as given, paths outside the data dir refused, and a failed exec throwing rather than falling back to the host file.
 
@@ -156,7 +165,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.5-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.6-beta...HEAD
+[0.2.6-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.5-beta...v0.2.6-beta
 [0.2.5-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.4-beta...v0.2.5-beta
 [0.2.4-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.3-beta...v0.2.4-beta
 [0.2.3-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.2-beta...v0.2.3-beta
