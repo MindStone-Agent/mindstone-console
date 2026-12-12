@@ -4,6 +4,7 @@ import { useRecoilValue } from 'recoil';
 import { Constants } from 'librechat-data-provider';
 import type { TMessage, TMessageContentParts } from 'librechat-data-provider';
 import type { TMessageProps, TMessageIcon, TMessageChatContext } from '~/common';
+import ReplyStatusLine from '~/components/Chat/Messages/Content/ReplyStatusLine';
 import StoppedBeforeReply, {
   isStoppedBeforeReply,
 } from '~/components/Chat/Messages/Content/StoppedBeforeReply';
@@ -241,6 +242,11 @@ const ContentRender = memo(function ContentRender({
           content={msg.content as Array<TMessageContentParts | undefined>}
         />
       </ErrorSourceProvider>
+      {/** The gateway's status about the reply while it streams ("Writing a proposal for your
+       *   approval…"): a line under the reply, not part of it. */}
+      {isSubmitting && isLatestMessage && msg.isCreatedByUser !== true && (
+        <ReplyStatusLine conversationId={conversation?.conversationId} messageId={msg.messageId} />
+      )}
       {/** A turn that ran out of agent steps is incomplete, not broken. Rendered
        *   here rather than inside `ContentParts` because it is a message-level
        *   outcome, and `ContentParts` also serves surfaces (subagent panels,

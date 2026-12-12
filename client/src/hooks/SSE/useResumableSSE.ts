@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { v4 } from 'uuid';
 import { SSE } from 'sse.js';
 import { useStore } from 'jotai';
+import { applyMindStoneReplyStatusEvent, clearMindStoneReplyStatus } from './mindstoneReplyStatus';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSetRecoilState, useRecoilCallback } from 'recoil';
 import {
@@ -1330,6 +1331,8 @@ export default function useResumableSSE(
       generationProtocolVersion: GenerationProtocolVersion = 1,
       lifecycleSignal?: AbortSignal,
     ) => {
+      // A status line from an earlier stream never shows on this one (a new submission, a resume, a reconnect).
+      clearMindStoneReplyStatus(jotaiStore);
       /** Every effect owns one AbortSignal, while every reconnect owns one SSE
        * instance. Both identities matter: cleanup can close an attachment after
        * its async listener has already crossed an `await`, and a reconnect can
@@ -2000,6 +2003,9 @@ export default function useResumableSSE(
           }
           const data = JSON.parse(e.data);
           if (finalReceived) {
+            return;
+          }
+          if (applyMindStoneReplyStatusEvent(jotaiStore, data)) {
             return;
           }
 
@@ -3024,6 +3030,7 @@ export default function useResumableSSE(
         if (!isCurrentSubscription()) {
           return;
         }
+        clearMindStoneReplyStatus(jotaiStore);
         const responseCode = (e as MessageEvent & { responseCode?: number }).responseCode;
 
         if (finalReceived) {
@@ -4609,6 +4616,7 @@ export default function useResumableSSE(
     const steerRetryFrames = steerRetryFramesRef.current;
     return () => {
       logger.log('ResumableSSE', 'Cleanup - closing SSE, resetting UI state');
+      clearMindStoneReplyStatus(jotaiStore);
       startController.abort();
       // Cleanup on unmount/navigation - close connection but DO NOT abort backend
       // Reset UI state so it doesn't leak to other conversations

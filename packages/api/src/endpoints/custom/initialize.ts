@@ -18,6 +18,7 @@ import { getLLMConfig as getAnthropicLLMConfig } from '~/endpoints/anthropic/llm
 import { extractDefaultParams } from '~/endpoints/openai/llm';
 import { isUserProvided, checkUserKeyExpiry } from '~/utils';
 import { getOpenAIConfig } from '~/endpoints/openai/config';
+import { isMindStoneGatewayEndpoint, wrapMindStoneReplyStatusFetch } from '~/mindstone/replyStatus';
 import { getScopedTokenConfigKey } from '~/endpoints/keys';
 import { getCustomEndpointConfig } from '~/app/config';
 import { resolveEndpointRuntime } from '~/types';
@@ -340,6 +341,16 @@ export async function initializeCustom(
     if (options != null) {
       options.useLegacyContent = true;
       options.endpointTokenConfig = endpointTokenConfig;
+      /** The MindStone gateway's reply statuses become a line under the reply, not thinking. */
+      if (
+        !userProvidesURL &&
+        options.configOptions &&
+        isMindStoneGatewayEndpoint(endpointConfig.headers)
+      ) {
+        options.configOptions.fetch = wrapMindStoneReplyStatusFetch(
+          options.configOptions.fetch ?? globalThis.fetch,
+        );
+      }
     }
   }
 
