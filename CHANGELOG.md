@@ -6,6 +6,16 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Added
+- **The Skills page uploads a skill with its files** (MindStone-Agent #403). An Admin chooses a skill's folder, or a zip of it, in "Upload a skill with files", and reviews what was read before making a draft: the id, label and description as plain text, and every file's path and size. The gateway checks every file; the Console only carries them.
+  - The folder or zip holds SKILL.md, an optional skill.json, and the skill's files, either in a `files` folder or beside SKILL.md. A SKILL.md longer than 16,000 characters is added from the gateway host with `mindstone skill build --from-dir`.
+  - A draft and an installed skill show the gateway's file list, each file's path, size and sha256, so the files are checked before Install. Uninstalling a skill with files says its files are deleted with it.
+  - A file the gateway refuses is named on the page, with the gateway's reason, when making the draft and when installing it. macOS metadata (a `__MACOSX` folder at the top of a zip, and `.DS_Store` files) is left out and listed; any other hidden file or folder is refused, with its path.
+  - Before the folder picker, the page says that a folder upload sends the contents of any file a link in the folder points to, so the Admin checks the file list before creating the draft. A zip that holds a link is refused.
+
+### Changed
+- **The release journey's stack step S2 accepts the doctor's pre-setup failure** (MindStone-Agent #561). Before setup, a gateway that has no model set up ends `mindstone doctor` with `Result: failed` and one failure, `routing.mode: No model configured`. S2 now passes on exactly that, and, only for a doctor that says `Result: ok`, an older gateway without the `routing/setup-incomplete` module (read from the running gateway container on the stack; a feature check, not a version): with the module present `Result: ok` fails, and an unknown answer fails. The doctor is judged first, so the documented failure passes whether or not the gateway can be read; any other failure, a second failure, or another title on the `routing.mode` line fails it. The judging is `e2e/mindstone-journey/lib/doctor-before-setup.js`, with its own self-test run in X5. Land this with, or before, MindStone-Agent #569, or every stack run fails S2.
+
 ## [0.2.7-beta] - 2026-12-12
 
 Tested with **MindStone-Agent 0.3.9-beta**.
