@@ -1014,7 +1014,7 @@ describe('MindStone admin proxy', () => {
       const [url, init] = fetchMock.mock.calls[0];
       expect(url).toBe('http://gateway.test:19790/admin/skills/drafts');
       expect(init.method).toBe('POST');
-      expect(init.body === JSON.stringify(body)).toBe(true);
+      expect(Buffer.from(JSON.stringify(body)).equals(init.body)).toBe(true);
     });
 
     it('forwards a small draft read by the same reader, and its answer', async () => {
