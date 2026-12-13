@@ -68,13 +68,14 @@ const vectors = JSON.parse(vectorsText.toString('utf8')) as {
   negatives: Negative[];
 };
 
-const USER: ForwardedIdentityValues = {
+/** Every identity header, each with a value: checked as ForwardedIdentityValues, typed as strings (a header map). */
+const USER = {
   'x-mindstone-user-id': '6650f1c2a9b3e4d5f6a7b8c9',
   'x-mindstone-user-role': 'USER',
   'x-mindstone-conversation-id': 'c-1',
   'x-mindstone-history': 'full',
   'x-mindstone-parent-message-id': '00000000-0000-0000-0000-000000000000',
-};
+} satisfies ForwardedIdentityValues;
 
 function useKey(privateKey: string): void {
   process.env[MINDSTONE_IDENTITY_KEY_ENV] = privateKey;

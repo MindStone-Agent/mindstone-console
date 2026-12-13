@@ -22,7 +22,7 @@ import yaml from 'js-yaml';
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { getChatModelClass } from '@librechat/agents';
+import { Providers, getChatModelClass } from '@librechat/agents';
 import type { AddressInfo } from 'node:net';
 import {
   IDENTITY_SIGNATURE_HEADER,
@@ -171,7 +171,7 @@ function resolvedRun() {
     user,
     body: requestBody,
   });
-  const ChatModel = getChatModelClass('openAI' as never);
+  const ChatModel = getChatModelClass(Providers.OPENAI);
   const chatOptions = { ...modelParameters, streaming: false };
   // The self-summary reuses the agent's client options and names its own model (the agents
   // package's buildSummarizationClientConfig: `{ ...agentContext.clientOptions }`, then model).
@@ -262,7 +262,7 @@ describe('the window bound, computed from the configuration the run uses', () =>
     });
     await new Promise<void>((resolve) => recorder.listen(0, '127.0.0.1', resolve));
     const url = `http://127.0.0.1:${(recorder.address() as AddressInfo).port}/v1`;
-    const ChatModel = getChatModelClass('openAI' as never);
+    const ChatModel = getChatModelClass(Providers.OPENAI);
     const params = runModelParameters(url);
     await new ChatModel({ ...params, streaming: false } as never).invoke('hi');
     await new Promise((resolve) => recorder.close(resolve));
