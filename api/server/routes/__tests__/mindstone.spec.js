@@ -225,6 +225,9 @@ describe('MindStone admin proxy', () => {
   let fetchMock;
   /** How much of the last request's body had been read when its answer was finished. */
   let bodyAtAnswer;
+  /** The last request the app saw, and how many listeners of each kind it had before the router ran. */
+  let lastRequest;
+  let listenersBefore;
   const savedEnv = {};
   const ENV = {
     MINDSTONE_GATEWAY_URL: 'http://gateway.test:19790/v1',
@@ -246,6 +249,10 @@ describe('MindStone admin proxy', () => {
       res.on('finish', () => {
         bodyAtAnswer = { complete: req.complete, parsed: req.body !== undefined };
       });
+      lastRequest = req;
+      listenersBefore = Object.fromEntries(
+        ['data', 'end', 'aborted', 'close', 'error'].map((name) => [name, req.listenerCount(name)]),
+      );
       const caller = req.get('x-test-caller');
       if (caller && CALLERS[caller]) {
         req.user = CALLERS[caller];
@@ -897,6 +904,374 @@ describe('MindStone admin proxy', () => {
       );
       expect(small.status).toBe(200);
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('a skill draft with files and its larger body (MindStone-Agent #403)', () => {
+    const DRAFTS = '/api/mindstone/admin/skills/drafts';
+    const MIB = 1024 * 1024;
+    const LIMIT = 12 * MIB;
+    /** A draft whose one file is `bytes` long once in base64 (the gateway decodes and checks it). */
+    const draft = (bytes) => ({
+      id: 'receipts',
+      label: 'Receipts',
+      description: 'Checks receipts',
+      instructions: '# Receipts',
+      files: [{ path: 'references/big.md', contentBase64: 'QUJD'.repeat(Math.ceil(bytes / 4)) }],
+    });
+
+    let server;
+    beforeAll(
+      () =>
+        new Promise((resolve) => {
+          server = app.listen(0, '127.0.0.1', resolve);
+        }),
+    );
+    // Kept alive, as a browser sends it: an answer that comes before the whole body has gone (401, 403,
+    // 413) is read while the proxy drops the rest.
+    const agent = new http.Agent({ keepAlive: true });
+    afterAll(() => {
+      agent.destroy();
+      return new Promise((resolve) => server.close(resolve));
+    });
+
+    /**
+     * A POST to the proxy. `chunked` sends no length, so only the running count can stop the read;
+     * `bytes` sends that many bytes of the given text; an answer before the whole body went is kept.
+     */
+    function post(path, caller, body, { chunked = false, bytes } = {}) {
+      const text = typeof body === 'string' ? body : JSON.stringify(body);
+      const payload = bytes === undefined ? Buffer.from(text) : Buffer.alloc(bytes, 'a');
+      return new Promise((resolve, reject) => {
+        let answered;
+        const req = http.request(
+          {
+            host: '127.0.0.1',
+            port: server.address().port,
+            path,
+            method: 'POST',
+            agent,
+            headers: {
+              'content-type': 'application/json',
+              ...(chunked ? {} : { 'content-length': payload.length }),
+              ...(caller === 'none' ? {} : { 'x-test-caller': caller }),
+            },
+          },
+          (res) => {
+            const chunks = [];
+            res.on('data', (chunk) => chunks.push(chunk));
+            res.on('end', () => {
+              let json;
+              try {
+                json = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+              } catch {
+                json = undefined;
+              }
+              answered = { status: res.statusCode, body: json };
+              resolve(answered);
+            });
+          },
+        );
+        // A refused upload can be cut off under the sender once the answer is out.
+        req.on('error', (error) => (answered ? resolve(answered) : reject(error)));
+        if (chunked) {
+          for (let at = 0; at < payload.length; at += 256 * 1024) {
+            req.write(payload.subarray(at, at + 256 * 1024));
+          }
+          req.end();
+        } else {
+          req.end(payload);
+        }
+      });
+    }
+
+    const until = async (check, ms = 3000) => {
+      const started = Date.now();
+      while (!check()) {
+        if (Date.now() - started > ms) {
+          throw new Error('timed out waiting');
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+    /** How the last request's draft read went (the reader keeps it on that request's res.locals). */
+    const draftRead = () => lastRequest?.res?.locals?.skillDraftRead;
+    /** This reader's listeners are gone from the request: none more than before the router ran. */
+    const listenersReleased = () =>
+      ['data', 'aborted', 'close', 'error'].every(
+        (name) => lastRequest.listenerCount(name) <= listenersBefore[name],
+      );
+
+    it('takes its limit from the one constant, the gateway request limit', () => {
+      expect(require('../mindstone').SKILL_DRAFT_BODY_BYTES).toBe(12582912);
+    });
+
+    it('forwards a draft with about 6 MiB of files intact (S1)', async () => {
+      const body = draft(6 * MIB);
+      const response = await post(DRAFTS, 'manage', body);
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe('http://gateway.test:19790/admin/skills/drafts');
+      expect(init.method).toBe('POST');
+      expect(init.body === JSON.stringify(body)).toBe(true);
+    });
+
+    it('forwards a small draft read by the same reader, and its answer', async () => {
+      const response = await post(DRAFTS, 'manage', draft(16));
+      expect(response.status).toBe(200);
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).files[0].path).toBe('references/big.md');
+      expect(draftRead().outcome).toBe('read');
+    });
+
+    it('refuses a declared length over the limit at once, reading none of it (S2)', async () => {
+      bodyAtAnswer = undefined;
+      const response = await post(DRAFTS, 'manage', '', { bytes: LIMIT + 1 });
+      expect(response.status).toBe(413);
+      expect(response.body).toEqual({
+        ok: false,
+        error:
+          'This skill is too large to send: a draft with files is at most 12 MiB as JSON (its files at most 8 MiB).',
+        code: 'request_too_large',
+      });
+      expect(bodyAtAnswer).toEqual({ complete: false, parsed: false });
+      expect(draftRead().maxHeld).toBe(0);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('stops a body sent without a length at 12 MiB + 1 byte, holding no more than the cap and one chunk (S2b)', async () => {
+      const response = await post(DRAFTS, 'manage', '', { bytes: LIMIT + 1, chunked: true });
+      expect(response.status).toBe(413);
+      expect(response.body.code).toBe('request_too_large');
+      const reads = draftRead();
+      expect(reads.outcome).toBe('too_large');
+      // The count ran up to the cap: it stopped there, not at a declared length.
+      expect(reads.maxHeld).toBeGreaterThan(LIMIT);
+      expect(reads.maxHeld).toBeLessThanOrEqual(LIMIT + 256 * 1024);
+      expect(fetchMock).toHaveBeenCalledTimes(0);
+      expect(listenersReleased()).toBe(true);
+    });
+
+    it('drops a body whose sender goes away part-way: no gateway request and no error (S2c)', async () => {
+      const unhandled = [];
+      const onError = (error) => unhandled.push(error);
+      process.on('unhandledRejection', onError);
+      process.on('uncaughtException', onError);
+      try {
+        lastRequest = undefined;
+        await new Promise((resolve) => {
+          const req = http.request({
+            host: '127.0.0.1',
+            port: server.address().port,
+            path: DRAFTS,
+            method: 'POST',
+            agent: false,
+            headers: {
+              'content-type': 'application/json',
+              'content-length': 8 * MIB,
+              'x-test-caller': 'manage',
+            },
+          });
+          req.on('error', () => resolve());
+          req.write(Buffer.alloc(MIB, 'a'), () => {
+            // Part of the body has gone: wait until the proxy is reading it, then go away.
+            until(() => (draftRead()?.maxHeld ?? 0) > 0).then(() => {
+              req.destroy();
+              resolve();
+            });
+          });
+        });
+        await until(() => draftRead()?.outcome === 'gone');
+        // A moment for anything that would come after: a forward, an error.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(listenersReleased()).toBe(true);
+        expect(unhandled).toEqual([]);
+      } finally {
+        process.removeListener('unhandledRejection', onError);
+        process.removeListener('uncaughtException', onError);
+      }
+    });
+
+    it.each([
+      ['none', 401],
+      ['user', 403],
+      ['adminOnly', 403],
+      ['readOnly', 403],
+      ['noAdminAccess', 403],
+      ['tenant', 403],
+      ['userWithAdminCaps', 403],
+      ['customRoleWithAdminCaps', 403],
+    ])(
+      'refuses a large draft from the caller "%s" with %i, without reading it (S3)',
+      async (caller, status) => {
+        bodyAtAnswer = undefined;
+        const response = await post(DRAFTS, caller, draft(6 * MIB));
+        expect([response.status, bodyAtAnswer]).toEqual([
+          status,
+          { complete: false, parsed: false },
+        ]);
+        expect(fetchMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it("passes the gateway's file refusal through as it came (S4)", async () => {
+      const refusal = {
+        ok: false,
+        error: 'the path "a/-rf" has a part that isn\'t allowed',
+        code: 'invalid_files',
+        path: 'a/-rf',
+      };
+      fetchMock.mockImplementationOnce(async () => gatewayAnswer(400, JSON.stringify(refusal)));
+      const response = await post(DRAFTS, 'manage', draft(16));
+      expect([response.status, response.body]).toEqual([400, refusal]);
+    });
+
+    it("passes the gateway's 403 on install through as it came (S4)", async () => {
+      const refusal = {
+        ok: false,
+        error: 'installing a skill needs the advanced-settings permission',
+      };
+      fetchMock.mockImplementationOnce(async () => gatewayAnswer(403, JSON.stringify(refusal)));
+      const response = await request(proxyServer)
+        .post('/api/mindstone/admin/skills/receipts/install')
+        .set('x-test-caller', 'manage')
+        .send({});
+      expect([response.status, response.body]).toEqual([403, refusal]);
+    });
+
+    it('keeps the app-wide limit on other spellings of the path (S5)', async () => {
+      for (const path of [
+        'skills/%64rafts',
+        'skills/drafts/',
+        'Skills/drafts',
+        'skills/drafts/x',
+      ]) {
+        const response = await post(`/api/mindstone/admin/${path}`, 'manage', draft(4 * MIB));
+        expect([path, response.status]).toEqual([path, 413]);
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("writes nothing to the Console's disk while it carries a draft (S6)", async () => {
+      const fs = require('fs');
+      const spies = [
+        jest.spyOn(fs, 'writeFile'),
+        jest.spyOn(fs, 'writeFileSync'),
+        jest.spyOn(fs, 'appendFile'),
+        jest.spyOn(fs, 'appendFileSync'),
+        jest.spyOn(fs, 'createWriteStream'),
+        jest.spyOn(fs, 'mkdir'),
+        jest.spyOn(fs, 'mkdirSync'),
+        jest.spyOn(fs, 'openSync'),
+        jest.spyOn(fs.promises, 'writeFile'),
+        jest.spyOn(fs.promises, 'mkdir'),
+        jest.spyOn(fs.promises, 'open'),
+      ];
+      try {
+        const response = await post(DRAFTS, 'manage', draft(2 * MIB));
+        expect(response.status).toBe(200);
+        for (const spy of spies) {
+          expect(spy).not.toHaveBeenCalled();
+        }
+      } finally {
+        for (const spy of spies) {
+          spy.mockRestore();
+        }
+      }
+    });
+
+    it('answers a body that is not JSON with fixed words, never the body', async () => {
+      const response = await post(DRAFTS, 'manage', '{"id":"<script>x</script>"');
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({
+        ok: false,
+        error: 'the request body is not valid JSON',
+        code: 'invalid_json',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    describe('the reader on its own, for each way a sender can go away (S2c)', () => {
+      const { EventEmitter } = require('events');
+      /** A request as the reader sees one: a POST to skills/drafts, its body still arriving. */
+      function arriving() {
+        const req = new EventEmitter();
+        Object.assign(req, {
+          method: 'POST',
+          params: { path: ['skills', 'drafts'] },
+          headers: {},
+          complete: false,
+          body: undefined,
+          resume: jest.fn(),
+          destroy: jest.fn(),
+        });
+        const res = {
+          status: jest.fn(() => res),
+          json: jest.fn(() => res),
+          set: jest.fn(() => res),
+          locals: {},
+        };
+        const next = jest.fn();
+        require('../mindstone').readSkillDraft(req, res, next);
+        return { req, res, next };
+      }
+      const counts = (req) =>
+        ['data', 'end', 'aborted', 'close', 'error'].map((name) => req.listenerCount(name));
+
+      it.each([
+        ['aborted', (req) => req.emit('aborted')],
+        ['close before the end', (req) => req.emit('close')],
+        ['an error', (req) => req.emit('error', new Error('aborted'))],
+      ])(
+        'drops what arrived on %s: nothing forwarded, nothing answered, listeners gone',
+        (_name, goAway) => {
+          const { req, res, next } = arriving();
+          req.emit('data', Buffer.from('{"id":"receipts","files":['));
+          goAway(req);
+          expect(res.locals.skillDraftRead.outcome).toBe('gone');
+          // A late end after the sender went is ignored.
+          req.emit('end');
+          expect(next).not.toHaveBeenCalled();
+          expect(res.status).not.toHaveBeenCalled();
+          expect(counts(req)).toEqual([0, 0, 0, 0, 0]);
+        },
+      );
+
+      it('reads a body that had all arrived when close came before its end', () => {
+        const { req, next } = arriving();
+        req.emit('data', Buffer.from('{"id":"receipts"}'));
+        // Every byte came off the socket; the end is still to be read.
+        req.complete = true;
+        req.emit('close');
+        req.emit('end');
+        expect(next).toHaveBeenCalledTimes(1);
+        expect(req.body).toEqual({ id: 'receipts' });
+      });
+
+      it('reads a whole body, and a close after its end changes nothing', () => {
+        const { req, next } = arriving();
+        req.emit('data', Buffer.from('{"id":"receipts"}'));
+        req.complete = true;
+        req.emit('end');
+        req.emit('close');
+        expect(next).toHaveBeenCalledTimes(1);
+        expect(req.body).toEqual({ id: 'receipts' });
+        expect(counts(req)).toEqual([0, 0, 0, 0, 0]);
+      });
+    });
+
+    it('drops keys that start with $ or hold a dot, as the app-wide sanitizer does', async () => {
+      const response = await post(DRAFTS, 'manage', {
+        ...draft(16),
+        $where: 'x',
+        'a.b': 'y',
+      });
+      expect(response.status).toBe(200);
+      const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(Object.keys(sent).sort()).toEqual(
+        ['description', 'files', 'id', 'instructions', 'label'].sort(),
+      );
     });
   });
 

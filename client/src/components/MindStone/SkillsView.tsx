@@ -21,11 +21,14 @@ import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
 import type { SkillDraftFields } from './skillDraft';
 import type { SkillEditing } from './SkillDraftForm';
+import type { ShownRefusal } from './SkillUpload';
 import type { TranslationKeys } from '~/hooks';
 import { EMPTY_SKILL_DRAFT, draftBody, fieldsFromSkill } from './skillDraft';
+import { filesRefusal } from './uploadedSkill';
 import SkillDraftForm from './SkillDraftForm';
 import { visibleText } from './visibleText';
 import UnlockBanner from './UnlockBanner';
+import SkillUpload from './SkillUpload';
 import { useLocalize } from '~/hooks';
 
 type Source = 'installed' | 'draft' | 'builtin';
@@ -47,8 +50,13 @@ type Summary = {
   overBudget?: boolean;
   /** Installed skills only: switched off by an admin, so the agent doesn't use it (MindStone-Agent #287). */
   disabled?: boolean;
+  /** A skill with files (MindStone-Agent #403): how many, and their bytes in all. */
+  fileCount?: number;
+  fileBytes?: number;
   error?: string;
 };
+/** One file of a skill, as the gateway's manifest lists it (MindStone-Agent #403). */
+type ManifestEntry = { path: string; size: number; sha256: string };
 type Detail = Summary & {
   goal?: string;
   whenToUse?: string[];
@@ -57,6 +65,8 @@ type Detail = Summary & {
   skillMarkdown: string;
   /** SKILL.md is only the outline made from the fields (MindStone-Agent #287). */
   outline?: boolean;
+  /** Its files' manifest (MindStone-Agent #403): what the gateway checked, and what install checks again. */
+  files?: ManifestEntry[];
 };
 const BASE = '/api/mindstone/admin';
 const SOURCES: Source[] = ['installed', 'draft', 'builtin'];
@@ -103,6 +113,8 @@ export default function MindStoneSkillsView() {
   const statusLine = useRef<HTMLParagraphElement>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  // An install refused because its files don't match the draft's list (MindStone-Agent #403): which, and why.
+  const [installRefusal, setInstallRefusal] = useState<ShownRefusal | null>(null);
   /** The gateway loads skills on demand (MindStone-Agent #342 item 5): an over-budget skill can still be loaded. */
   const [loadOnDemand, setLoadOnDemand] = useState(false);
 
@@ -183,6 +195,7 @@ export default function MindStoneSkillsView() {
 
   const open = async (id: string, source: Source) => {
     setConfirmDiscard(false);
+    setInstallRefusal(null);
     try {
       const result = await request.get<{ skill: Detail }>(
         `${BASE}/skills/${encodeURIComponent(id)}?source=${source}`,
@@ -300,6 +313,7 @@ export default function MindStoneSkillsView() {
     if (acting.current) return;
     acting.current = true;
     setBusy(true);
+    setInstallRefusal(null);
     try {
       await request.post(
         `${BASE}/skills/${encodeURIComponent(id)}/install`,
@@ -331,6 +345,12 @@ export default function MindStoneSkillsView() {
         shown = localize('com_mindstone_skill_install_invalid', { 0: id, 1: text ?? '' });
       } else if (code === 'not_found') {
         shown = localize('com_mindstone_skill_install_no_draft', { 0: id });
+      } else if (code === 'invalid_files') {
+        shown = localize('com_mindstone_skill_install_files_refused', { 0: id });
+        setInstallRefusal(filesRefusal(error) ?? null);
+      } else if (status === 403) {
+        // Advanced settings aren't on (or ran out): said plainly, in the gateway's words when it gave some.
+        shown = text ?? localize('com_mindstone_skill_install_needs_advanced');
       }
       setMessage({ ok: false, text: shown });
       // Advanced settings may have run out (they last an hour), or the draft may be gone: read again.
@@ -616,6 +636,20 @@ export default function MindStoneSkillsView() {
                           <span className="text-xs text-text-secondary">
                             {skill.error ?? visibleText(skill.description ?? '')}
                           </span>
+                          {!skill.error && (skill.fileCount ?? 0) > 0 && (
+                            <>
+                              <br />
+                              <span
+                                className="text-xs text-text-secondary"
+                                data-testid={`ms-skill-files-${source}-${skill.id}`}
+                              >
+                                {localize('com_mindstone_skill_files_count', {
+                                  0: String(skill.fileCount),
+                                  1: String(skill.fileBytes ?? 0),
+                                })}
+                              </span>
+                            </>
+                          )}
                         </button>
                         <div className="flex flex-wrap gap-2">
                           {!skill.error && (
@@ -757,6 +791,10 @@ export default function MindStoneSkillsView() {
                               0: visibleText(skill.label),
                             })}{' '}
                             {localize(uninstallNote(skill.id))}
+                            {(skill.fileCount ?? 0) > 0 &&
+                              ` ${localize('com_mindstone_skill_uninstall_files', {
+                                0: String(skill.fileCount),
+                              })}`}
                             {/* The copy advice needs the skill to open: one with an error can't. */}
                             {uninstallNote(skill.id) === 'com_mindstone_skill_uninstall_no_draft' &&
                               !skill.error &&
@@ -837,6 +875,24 @@ export default function MindStoneSkillsView() {
           )}
         </section>
 
+        <section className={card} aria-labelledby="ms-skill-upload-heading">
+          <h2 id="ms-skill-upload-heading" className="mb-2 text-lg font-medium">
+            {localize('com_mindstone_skill_upload_heading')}
+          </h2>
+          <SkillUpload
+            busy={busy}
+            onDrafted={async (id) => {
+              setInstallRefusal(null);
+              setMessage({
+                ok: true,
+                text: localize('com_mindstone_skill_upload_drafted', { 0: id }),
+              });
+              await load();
+              await open(id, 'draft');
+            }}
+          />
+        </section>
+
         {detail && (
           <section className={card} aria-labelledby="ms-skill-detail">
             <h2 id="ms-skill-detail" className="mb-1 text-lg font-medium">
@@ -862,6 +918,63 @@ export default function MindStoneSkillsView() {
             <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-secondary p-2 text-sm [overflow-wrap:anywhere]">
               {visibleText(detail.skillMarkdown)}
             </pre>
+            {detail.files && detail.files.length > 0 && (
+              <div className="mt-3" data-testid="ms-skill-manifest">
+                <p className="mb-1 text-sm font-medium">
+                  {localize('com_mindstone_skill_files_heading', {
+                    0: String(detail.files.length),
+                    1: String(detail.files.reduce((sum, file) => sum + file.size, 0)),
+                  })}
+                </p>
+                {detail.source === 'draft' && (
+                  <p className="mb-1 text-xs text-text-secondary">
+                    {localize('com_mindstone_skill_files_draft_note')}
+                  </p>
+                )}
+                <div className="max-h-96 overflow-auto rounded bg-surface-secondary">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr>
+                        <th className="p-1">{localize('com_mindstone_skill_files_col_path')}</th>
+                        <th className="p-1">{localize('com_mindstone_skill_files_col_size')}</th>
+                        <th className="p-1">{localize('com_mindstone_skill_files_col_sha256')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {detail.files.map((file) => (
+                        <tr key={file.path}>
+                          <td className="break-all p-1 font-mono">
+                            {visibleText(String(file.path))}
+                          </td>
+                          <td className="p-1">{String(file.size)}</td>
+                          <td className="break-all p-1 font-mono">{String(file.sha256)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+            {installRefusal && detail.source === 'draft' && (
+              <div
+                role="alert"
+                className="mt-2 text-sm text-status-error"
+                data-testid="ms-skill-install-refusal"
+              >
+                {installRefusal.path !== undefined && (
+                  <p>
+                    {localize('com_mindstone_skill_upload_refused_path', {
+                      0: visibleText(installRefusal.path),
+                    })}
+                  </p>
+                )}
+                <p>
+                  {localize('com_mindstone_skill_upload_refused_reason', {
+                    0: visibleText(installRefusal.reason),
+                  })}
+                </p>
+              </div>
+            )}
             {detail.source === 'draft' && !confirmDiscard && (
               <div className="mt-3 flex gap-2">
                 <button

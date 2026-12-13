@@ -242,17 +242,157 @@ function isKbDocumentUpload(method, path) {
 }
 
 /**
- * Wraps the app-wide JSON parser so it leaves a document upload alone. The app-wide parser runs
- * before anyone is signed in; the upload's body is read here instead, by readKbDocument, after the
- * session and capability checks. Only the exact path is left alone: an encoded or differently cased
- * spelling of it gets the app-wide parser and its limit.
+ * A skill draft with files (MindStone-Agent #403): POST skills/drafts carries the skill's files as
+ * base64 in its JSON body, up to the gateway's SKILL_FILES_LIMITS.maxRequestBytes (12 MiB, 8 MiB of
+ * files as base64 plus the fields): keep the two numbers the same. The Console only carries the body:
+ * it never writes the files anywhere and never reads their paths, and the gateway checks every file.
+ */
+const SKILL_DRAFT_BODY_BYTES = 12 * 1024 * 1024;
+const SKILL_DRAFT_PATH = /^skills\/drafts$/;
+/** How long a refused upload's remaining bytes are read and dropped (so the 413 reaches the sender) before the connection is closed. */
+const SKILL_DRAFT_DISCARD_MS = 2000;
+
+function isSkillDraftUpload(method, path) {
+  return method === 'POST' && SKILL_DRAFT_PATH.test(path);
+}
+
+/**
+ * Wraps the app-wide JSON parser so it leaves a document upload and a skill draft alone. The app-wide
+ * parser runs before anyone is signed in; those bodies are read here instead, by readKbDocument and
+ * readSkillDraft, after the session and capability checks. Only the exact path is left alone: an
+ * encoded or differently cased spelling of it gets the app-wide parser and its limit.
  */
 function exceptKbDocumentUpload(parser) {
-  return (req, res, next) =>
-    req.path.startsWith(ADMIN_MOUNT) &&
-    isKbDocumentUpload(req.method, req.path.slice(ADMIN_MOUNT.length))
-      ? next()
-      : parser(req, res, next);
+  return (req, res, next) => {
+    if (req.path.startsWith(ADMIN_MOUNT)) {
+      const path = req.path.slice(ADMIN_MOUNT.length);
+      if (isKbDocumentUpload(req.method, path) || isSkillDraftUpload(req.method, path)) {
+        return next();
+      }
+    }
+    return parser(req, res, next);
+  };
+}
+
+/** The rest of a refused upload is read and dropped, never kept, then the connection goes. */
+function discardRest(req) {
+  const timer = setTimeout(() => req.destroy(), SKILL_DRAFT_DISCARD_MS);
+  timer.unref?.();
+  req.once('end', () => clearTimeout(timer));
+  req.resume();
+}
+
+/**
+ * Reads a skill draft's body as it streams in, counting bytes: past SKILL_DRAFT_BODY_BYTES (declared or
+ * read) it stops keeping them, answers 413 request_too_large and drops the rest, so no more than the
+ * limit plus one chunk is ever held. A sender that goes away before the end (aborted, or closed before
+ * the end) leaves nothing behind: the bytes are dropped and nothing is sent to the gateway. Either way
+ * this reader's listeners are removed. The whole body is parsed as JSON only once it has all arrived;
+ * keys that start with $ or hold a dot are dropped, as the app-wide sanitizer does.
+ */
+function readSkillDraft(req, res, next) {
+  const segments = req.params.path;
+  const path = Array.isArray(segments) ? segments.join('/') : (segments ?? '');
+  if (!isSkillDraftUpload(req.method, path) || req.body !== undefined) {
+    return next();
+  }
+  // How much this request's read held at most, and how it ended: on its own res.locals, so the tests
+  // can check the cap. Nothing else reads it, and no request shares it.
+  const reads = { maxHeld: 0, outcome: null };
+  res.locals.skillDraftRead = reads;
+  const tooLarge = () => {
+    reads.outcome = 'too_large';
+    discardRest(req);
+    return res.status(413).json({
+      ok: false,
+      error:
+        'This skill is too large to send: a draft with files is at most 12 MiB as JSON (its files at most 8 MiB).',
+      code: 'request_too_large',
+    });
+  };
+  const declared = Number(req.headers['content-length']);
+  if (Number.isFinite(declared) && declared > SKILL_DRAFT_BODY_BYTES) {
+    return tooLarge();
+  }
+  let chunks = [];
+  let held = 0;
+  let done = false;
+  const release = () => {
+    done = true;
+    chunks = [];
+    held = 0;
+    req.removeListener('data', onData);
+    req.removeListener('end', onEnd);
+    req.removeListener('aborted', onGone);
+    req.removeListener('close', onClose);
+    req.removeListener('error', onGone);
+  };
+  function onData(chunk) {
+    if (done) {
+      return;
+    }
+    held += chunk.length;
+    reads.maxHeld = Math.max(reads.maxHeld, held);
+    if (held > SKILL_DRAFT_BODY_BYTES) {
+      release();
+      tooLarge();
+      return;
+    }
+    chunks.push(chunk);
+  }
+  function onGone() {
+    if (done) {
+      return;
+    }
+    // Nobody is waiting for an answer, and nothing goes to the gateway.
+    release();
+    reads.outcome = 'gone';
+  }
+  function onClose() {
+    if (!req.complete) {
+      onGone();
+    }
+  }
+  function onEnd() {
+    if (done) {
+      return;
+    }
+    const raw = Buffer.concat(chunks, held);
+    release();
+    let body;
+    try {
+      const text = raw.toString('utf-8');
+      body = text.trim().length > 0 ? JSON.parse(text.replace(/^\uFEFF/, '')) : {};
+    } catch {
+      // Fixed words only: a parse error can quote the body.
+      reads.outcome = 'invalid_json';
+      return res
+        .status(400)
+        .json({ ok: false, error: 'the request body is not valid JSON', code: 'invalid_json' });
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      reads.outcome = 'invalid_json';
+      return res
+        .status(400)
+        .json({ ok: false, error: 'the request body must be a JSON object', code: 'invalid_json' });
+    }
+    try {
+      req.body = mongoSanitize.sanitize(body);
+    } catch {
+      reads.outcome = 'invalid_json';
+      return res
+        .status(400)
+        .json({ ok: false, error: 'The request body could not be read.', code: 'bad_request' });
+    }
+    reads.outcome = 'read';
+    return next();
+  }
+  req.on('data', onData);
+  req.on('end', onEnd);
+  req.on('aborted', onGone);
+  req.on('close', onClose);
+  req.on('error', onGone);
+  return undefined;
 }
 
 /**
@@ -505,7 +645,7 @@ function channelsPatchProblem(path, body) {
 }
 
 // Express 5 path syntax: a named wildcard, whose value is an array of segments.
-router.all('/admin/*path', requireForMethod, readKbDocument, async (req, res) => {
+router.all('/admin/*path', requireForMethod, readKbDocument, readSkillDraft, async (req, res) => {
   // Nothing here may be cached: the config is masked, but it is still the config.
   res.set('Cache-Control', 'no-store');
   const segments = req.params.path;
@@ -748,3 +888,5 @@ module.exports.channelsPatchProblem = channelsPatchProblem;
 module.exports.LONG_WAIT = LONG_WAIT;
 module.exports.exceptKbDocumentUpload = exceptKbDocumentUpload;
 module.exports.KB_DOCUMENT_BODY_BYTES = KB_DOCUMENT_BODY_BYTES;
+module.exports.SKILL_DRAFT_BODY_BYTES = SKILL_DRAFT_BODY_BYTES;
+module.exports.readSkillDraft = readSkillDraft;
