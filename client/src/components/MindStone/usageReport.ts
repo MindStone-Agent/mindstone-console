@@ -281,7 +281,8 @@ export function isRateLimited(error: unknown): boolean {
 
 /**
  * Waits until a day page may start, then logs its start in `started`: no more than DAY_PAGES_PER_SECOND
- * starts in any second, across every read that shares the log.
+ * starts in any second, across every read that shares the log. True when the page may be asked for; false,
+ * without logging a start, for a read that is no longer wanted, so it takes no slot.
  */
 async function startPage(started: number[], superseded: () => boolean): Promise<boolean> {
   for (;;) {
@@ -300,6 +301,8 @@ async function startPage(started: number[], superseded: () => boolean): Promise<
 /**
  * Every day group within the filter, newest first, following the gateway's cursor. `started` is the log
  * of page starts the pace is kept by; reads that share one share the pace.
+ * Null when the read was superseded before its first page; a read superseded later returns the pages it
+ * had, which the caller drops.
  */
 export async function fetchAllDays(
   filter: UsageFilter,

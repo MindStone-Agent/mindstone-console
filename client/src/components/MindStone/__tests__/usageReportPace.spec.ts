@@ -7,12 +7,14 @@ import { fetchAllDays } from '../usageReport';
 
 const calls: { at: number; who: string }[] = [];
 const START = 1_000_000;
+let mockDelay = 0;
 jest.mock('librechat-data-provider', () => ({
   ...jest.requireActual('librechat-data-provider'),
   request: {
     get: jest.fn(async (url: string) => {
       const u = new URL(url, 'http://x');
       calls.push({ at: Date.now(), who: u.searchParams.get('purpose') ?? '?' });
+      if (mockDelay) await new Promise((resolve) => setTimeout(resolve, mockDelay));
       const page = Number((u.searchParams.get('cursor') ?? 'p0').slice(1));
       return {
         ok: true,
@@ -35,6 +37,7 @@ const mostInASecond = (times: number[]) => {
 
 beforeEach(() => {
   calls.length = 0;
+  mockDelay = 0;
   jest.useFakeTimers({ now: START, doNotFake: ['nextTick', 'queueMicrotask'] });
 });
 afterEach(() => {
@@ -85,4 +88,14 @@ it('a read superseded while it waits for its first page asks for nothing and tak
   expect(log.filter((at) => at > last - 1000)).toHaveLength(
     calls.filter((c) => c.at > last - 1000).length,
   );
+});
+
+it('a page that tries at 995 ms, not woken by a wait, still waits for 1000 ms', async () => {
+  mockDelay = 199;
+  const done = fetchAllDays({ purpose: 'a' } as never, () => false, []);
+  await jest.advanceTimersByTimeAsync(5000);
+  await done;
+  const at = calls.map((c) => c.at - START);
+  expect(at.slice(0, 5)).toEqual([0, 199, 398, 597, 796]);
+  expect(at[5]).toBe(1000);
 });

@@ -547,7 +547,9 @@ describe('the per-user request limit', () => {
     );
     const pages = startedAt[`${BASE}/summary`].slice(-11);
     for (let i = 5; i < pages.length; i += 1) {
-      expect(pages[i] - pages[i - 5]).toBeGreaterThanOrEqual(1000);
+      // The mock records a start a few microtasks after the page's own log does, so a gap can read
+      // 999: the exact 1000 ms boundary is pinned in usageReportPace.spec.ts.
+      expect(pages[i] - pages[i - 5]).toBeGreaterThanOrEqual(990);
     }
     await screen.findByTestId('ms-usage-groups');
     expect(screen.queryByTestId('ms-usage-error')).not.toBeInTheDocument();
@@ -710,6 +712,51 @@ describe('what the page does at once, and what it waits for', () => {
     expect(requested.filter((url) => url === `${BASE}/scope`).length - before).toBe(1);
   });
 
+  it('a second Try again, after a scope retry that is refused again, reads the scope again', async () => {
+    refuseScope = true;
+    renderPage();
+    await settle(0);
+    await settle(300);
+    const scopes = () => requested.filter((url) => url === `${BASE}/scope`).length;
+    const before = scopes();
+    refuseScope = true;
+    fireEvent.click(screen.getByTestId('ms-usage-retry'));
+    await settle(0);
+    expect(scopes() - before).toBe(1);
+    fireEvent.click(screen.getByTestId('ms-usage-retry'));
+    await settle(0);
+    expect(scopes() - before).toBe(2);
+  });
+
+  it('a week read left while a day page is in flight asks for no further page', async () => {
+    dayPages = 3;
+    let release: () => void = () => undefined;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const real = mockGet.getMockImplementation() as typeof mockGet;
+    mockGet.mockImplementation(async (url: string) => {
+      const answer = await real(url);
+      if (url.includes('cursor=p1')) await hold;
+      return answer;
+    });
+    try {
+      await open();
+      fireEvent.click(screen.getByTestId('ms-usage-view-week'));
+      await settle(300);
+      const pages = () => requested.filter((url) => url.includes('limit=500')).length;
+      expect(pages()).toBe(2);
+      fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+      await settle(0);
+      release();
+      await settle(0);
+      await settle(300);
+      expect(pages()).toBe(2);
+    } finally {
+      mockGet.mockImplementation(real);
+    }
+  });
+
   it('the price table reloads the report at once when it is saved, with no timer run', async () => {
     seenModels = [{ model: 'ollama/qwen3', calls: 4, price: null, pricing: 'unpriced' }];
     await open();
@@ -831,7 +878,9 @@ describe('Try again, load more and the banner', () => {
       requested.filter((url) => url.includes('/summary'))[i]?.includes('limit=500'),
     );
     for (let i = 5; i < starts.length; i += 1) {
-      expect(starts[i] - starts[i - 5]).toBeGreaterThanOrEqual(1000);
+      // The mock records a start a few microtasks after the page's own log does, so a gap can read
+      // 999: the exact 1000 ms boundary is pinned in usageReportPace.spec.ts.
+      expect(starts[i] - starts[i - 5]).toBeGreaterThanOrEqual(990);
     }
     expect(screen.queryByTestId('ms-usage-error')).not.toBeInTheDocument();
   }, 20000);
@@ -868,7 +917,7 @@ describe('Try again, load more and the banner', () => {
     expect(requested.length - after).toBe(0);
   }, 15000);
 
-  it('a read left for another view while it waits for its first page slot asks for no page, and takes no slot', async () => {
+  it('a read left for another view while it waits for its first page slot asks for no page', async () => {
     dayPages = 11;
     renderPage();
     await screen.findByTestId('ms-usage-groups');
