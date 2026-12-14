@@ -7,7 +7,7 @@
 import { join } from 'path';
 import { readFileSync } from 'fs';
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import english from '~/locales/en/translation.json';
 import UsageView from '../UsageView';
 
@@ -37,9 +37,26 @@ const refuseOnce = new Set<string>();
 let refuseScope = false;
 /** Day pages the gateway holds: more than one when the range is long. */
 let dayPages = 1;
+/** When set, the model grouping has a second page, and that page is refused once. */
+let pagedModel = false;
+let refuseMore = false;
+/** When set, every summary has no groups: a real empty answer. */
+let emptyReport = false;
 const refusal = () => ({
   response: { status: 429, data: { ok: false, error: RATE_WORDS, code: 'rate_limited' } },
 });
+/** Counts one limited request, and refuses it past 10 in a second, as the Console's limiter does. */
+function hit() {
+  if (!limitOn) return;
+  const now = Date.now();
+  while (hits.length && now - hits[0] >= 1000) hits.shift();
+  hits.push(now);
+  if (hits.length > 10) throw refusal();
+}
+/** When set, the scope read waits for it. */
+let holdScope: Promise<void> | null = null;
+/** The models the price table lists. */
+let seenModels: Record<string, unknown>[] = [];
 
 function totals(over: Record<string, unknown> = {}) {
   return {
@@ -65,26 +82,60 @@ const UNPRICED = totals({ calls: 2, totalTokens: 200, unpricedCalls: 2, pricing:
 const mockGet = jest.fn(async (url: string) => {
   requested.push(url);
   (startedAt[new URL(url, 'http://x').pathname] ??= []).push(Date.now());
-  if (limitOn) {
-    const now = Date.now();
-    while (hits.length && now - hits[0] >= 1000) hits.shift();
-    hits.push(now);
-    if (hits.length > 10) throw refusal();
-  }
+  if (!url.startsWith('/api/mindstone/admin')) hit();
   if (url === `${BASE}/scope`) {
     if (refuseScope) {
       refuseScope = false;
       throw refusal();
     }
+    if (holdScope) await holdScope;
     return { scope };
   }
   // The price table's reads (admins only): no models priced.
-  if (url === `${BASE}/models`) return { ok: true, models: [] };
+  if (url === `${BASE}/models`) return { ok: true, models: seenModels };
   if (url === '/api/mindstone/admin/usage/prices') return { ok: true, prices: [], etag: '"e1"' };
   const parsed = new URL(url, 'http://x');
   if (parsed.pathname === `${BASE}/summary`) {
     const groupBy = parsed.searchParams.get('groupBy');
     if (groupBy && refuseOnce.delete(groupBy)) throw refusal();
+    if (pagedModel && groupBy === 'model') {
+      const cursor = parsed.searchParams.get('cursor');
+      if (!cursor) {
+        return {
+          ok: true,
+          scope,
+          currency: 'USD',
+          totals: totals(),
+          groupBy,
+          groups: [{ key: 'm1', ...PRICED }],
+          next: 'c1',
+        };
+      }
+      if (refuseMore) {
+        refuseMore = false;
+        throw refusal();
+      }
+      return {
+        ok: true,
+        scope,
+        currency: 'USD',
+        totals: totals(),
+        groupBy,
+        groups: [{ key: 'm2', ...PRICED }],
+        next: null,
+      };
+    }
+    if (emptyReport) {
+      return {
+        ok: true,
+        scope,
+        currency: 'USD',
+        totals: totals(),
+        groupBy,
+        groups: [],
+        next: null,
+      };
+    }
     const all = totals({
       calls: 5,
       totalTokens: 500,
@@ -196,6 +247,7 @@ jest.mock('librechat-data-provider', () => ({
   request: {
     get: (url: string) => mockGet(url),
     getResponse: jest.fn(),
+    put: jest.fn(async () => ({ ok: true })),
   },
 }));
 
@@ -217,6 +269,11 @@ beforeEach(() => {
   refuseOnce.clear();
   refuseScope = false;
   dayPages = 1;
+  holdScope = null;
+  emptyReport = false;
+  pagedModel = false;
+  refuseMore = false;
+  seenModels = [];
   requested.length = 0;
   mockGet.mockClear();
 });
@@ -534,6 +591,252 @@ describe('the per-user request limit', () => {
   });
 });
 
+describe('what the page does at once, and what it waits for', () => {
+  const { request } = jest.requireMock('librechat-data-provider') as {
+    request: { getResponse: jest.Mock; put: jest.Mock };
+  };
+  beforeEach(() => {
+    scope = 'all';
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'queueMicrotask'] });
+    request.getResponse.mockReset();
+    request.getResponse.mockResolvedValue({ data: new Blob(['x']), headers: {} });
+    URL.createObjectURL = jest.fn(() => 'blob:report');
+    URL.revokeObjectURL = jest.fn();
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+  const settle = (ms = 0) =>
+    act(async () => {
+      await jest.advanceTimersByTimeAsync(ms);
+    });
+  const summaries = () => requested.filter((url) => url.includes('/summary')).length;
+  const open = async () => {
+    renderPage();
+    await settle(0);
+    expect(screen.getByTestId('ms-usage-groups')).toBeInTheDocument();
+  };
+
+  it('two view changes 100 ms apart are one read', async () => {
+    await open();
+    const before = summaries();
+    fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+    await settle(100);
+    fireEvent.click(screen.getByTestId('ms-usage-view-model'));
+    await settle(400);
+    expect(summaries() - before).toBe(1);
+    expect(requested[requested.length - 1]).toContain('groupBy=model');
+  });
+
+  it('two view changes 300 ms apart are two reads', async () => {
+    await open();
+    const before = summaries();
+    fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+    await settle(300);
+    fireEvent.click(screen.getByTestId('ms-usage-view-model'));
+    await settle(300);
+    expect(summaries() - before).toBe(2);
+  });
+
+  it('a change is not read before 250 ms have passed', async () => {
+    await open();
+    const before = summaries();
+    fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+    await settle(200);
+    expect(summaries() - before).toBe(0);
+    await settle(100);
+    expect(summaries() - before).toBe(1);
+  });
+
+  it('an export asks at once, with no timer run', async () => {
+    await open();
+    fireEvent.click(screen.getByText('com_mindstone_usage_export_csv'));
+    await settle(0);
+    expect(request.getResponse).toHaveBeenCalledTimes(1);
+  });
+
+  it('Try again reads at once, with no timer run', async () => {
+    await open();
+    refuseOnce.add('model');
+    fireEvent.click(screen.getByTestId('ms-usage-view-model'));
+    await settle(300);
+    expect(screen.getByTestId('ms-usage-error')).toBeInTheDocument();
+    const before = summaries();
+    fireEvent.click(screen.getByTestId('ms-usage-retry'));
+    await settle(0);
+    expect(summaries() - before).toBe(1);
+    expect(screen.queryByTestId('ms-usage-error')).not.toBeInTheDocument();
+  });
+
+  it('Try again after a refused scope read, when the scope changes, reads the rows at once', async () => {
+    refuseScope = true;
+    renderPage();
+    await settle(0);
+    expect(screen.getByTestId('ms-usage-error')).toBeInTheDocument();
+    await settle(300);
+    const before = summaries();
+    fireEvent.click(screen.getByTestId('ms-usage-retry'));
+    await settle(0);
+    expect(screen.getByTestId('ms-usage-view-user')).toBeInTheDocument();
+    expect(summaries() - before).toBe(1);
+  });
+
+  it('the price table reloads the report at once when it is saved, with no timer run', async () => {
+    seenModels = [{ model: 'ollama/qwen3', calls: 4, price: null, pricing: 'unpriced' }];
+    await open();
+    await settle(0);
+    fireEvent.click(screen.getByTestId('ms-prices-edit-ollama/qwen3'));
+    const form = screen.getByTestId('ms-prices-form');
+    fireEvent.change(within(form).getByLabelText('com_mindstone_prices_input'), {
+      target: { value: '0' },
+    });
+    fireEvent.change(within(form).getByLabelText('com_mindstone_prices_output'), {
+      target: { value: '0.5' },
+    });
+    fireEvent.change(within(form).getByLabelText('com_mindstone_prices_source'), {
+      target: { value: 'our GPU cost' },
+    });
+    const before = summaries();
+    fireEvent.click(screen.getByTestId('ms-prices-save'));
+    await settle(0);
+    expect(request.put).toHaveBeenCalledTimes(1);
+    expect(summaries() - before).toBe(1);
+  });
+
+  it('a price save that finishes after another view was chosen reads the view on screen', async () => {
+    seenModels = [{ model: 'ollama/qwen3', calls: 4, price: null, pricing: 'unpriced' }];
+    await open();
+    fireEvent.click(screen.getByTestId('ms-prices-edit-ollama/qwen3'));
+    const form = screen.getByTestId('ms-prices-form');
+    for (const [label, value] of [
+      ['com_mindstone_prices_input', '0'],
+      ['com_mindstone_prices_output', '0.5'],
+      ['com_mindstone_prices_source', 'our GPU cost'],
+    ])
+      fireEvent.change(within(form).getByLabelText(label), { target: { value } });
+    let release: () => void = () => undefined;
+    request.put.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ok: true });
+        }),
+    );
+    fireEvent.click(screen.getByTestId('ms-prices-save'));
+    await settle(0);
+    fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+    await settle(400);
+    release();
+    await settle(0);
+    expect(requested[requested.length - 1]).toContain('groupBy=agent');
+    expect(screen.queryByTestId('ms-usage-empty')).not.toBeInTheDocument();
+  });
+});
+
+describe('Try again, load more and the banner', () => {
+  beforeEach(() => {
+    scope = 'all';
+  });
+
+  it('Try again after a refused scope read never reads the view that was left', async () => {
+    scope = 'own';
+    refuseScope = true;
+    renderPage();
+    await screen.findByTestId('ms-usage-error');
+    let release: () => void = () => undefined;
+    holdScope = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fireEvent.click(screen.getByTestId('ms-usage-retry'));
+    fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    release();
+    expect(await screen.findByTestId('ms-usage-none')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-usage-empty')).not.toBeInTheDocument();
+    expect(requested[requested.length - 1]).toContain('groupBy=agent');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // One read for the view on screen: Try again added none for the view it was clicked in.
+    expect(requested.filter((url) => url.includes('groupBy=agent'))).toHaveLength(1);
+  });
+
+  it('Load more that is refused shows the banner, and the next one that is answered clears it', async () => {
+    pagedModel = true;
+    refuseMore = true;
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.click(screen.getByTestId('ms-usage-view-model'));
+    const more = await screen.findByText('com_mindstone_usage_more');
+    fireEvent.click(more);
+    expect(await screen.findByTestId('ms-usage-error')).toHaveTextContent(
+      'com_mindstone_usage_rate_limited',
+    );
+    expect(screen.getByRole('button', { name: 'm1' })).toBeInTheDocument();
+    fireEvent.click(screen.getByText('com_mindstone_usage_more'));
+    expect(await screen.findByRole('button', { name: 'm2' })).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-usage-error')).not.toBeInTheDocument();
+  });
+
+  it('Week, Month, Week in quick turn share one pace: 5 page starts in any second', async () => {
+    limitOn = true;
+    dayPages = 11;
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.change(screen.getByTestId('ms-usage-range'), { target: { value: 'all' } });
+    for (const view of ['week', 'month', 'week']) {
+      fireEvent.click(screen.getByTestId(`ms-usage-view-${view}`));
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    }
+    await waitFor(
+      () =>
+        expect(requested.filter((url) => url.includes('limit=500')).length).toBeGreaterThanOrEqual(
+          11,
+        ),
+      { timeout: 10000 },
+    );
+    const starts = startedAt[`${BASE}/summary`].filter((_, i) =>
+      requested.filter((url) => url.includes('/summary'))[i]?.includes('limit=500'),
+    );
+    for (let i = 5; i < starts.length; i += 1) {
+      expect(starts[i] - starts[i - 5]).toBeGreaterThanOrEqual(990);
+    }
+    expect(screen.queryByTestId('ms-usage-error')).not.toBeInTheDocument();
+  }, 20000);
+
+  it('leaving the page ends a read that is paging: no more pages are asked for', async () => {
+    dayPages = 11;
+    const view = renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.click(screen.getByTestId('ms-usage-view-week'));
+    await waitFor(() =>
+      expect(requested.filter((url) => url.includes('limit=500')).length).toBeGreaterThanOrEqual(5),
+    );
+    view.unmount();
+    const after = requested.length;
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    expect(requested.length - after).toBeLessThanOrEqual(1);
+  }, 15000);
+
+  it('a refused scope read does not put "no data" beside its banner', async () => {
+    refuseScope = true;
+    emptyReport = true;
+    renderPage();
+    await screen.findByTestId('ms-usage-error');
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(requested.some((url) => url.includes('/summary'))).toBe(true);
+    expect(screen.queryByTestId('ms-usage-empty')).not.toBeInTheDocument();
+  });
+
+  it("a refused scope read and a rows failure of another kind: the banner gives the rows' own words", async () => {
+    refuseScope = true;
+    failAgents = true;
+    renderPage();
+    await screen.findByTestId('ms-usage-error');
+    fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-usage-error')).toHaveTextContent('the gateway is down'),
+    );
+  });
+});
+
 describe('exports', () => {
   const { request } = jest.requireMock('librechat-data-provider') as {
     request: { getResponse: jest.Mock };
@@ -650,6 +953,42 @@ describe('exports', () => {
     expect(await screen.findByTestId('ms-usage-export-note')).toHaveTextContent(
       'com_mindstone_usage_rate_limited',
     );
+  });
+
+  it('the page driven past the limit: a view change and a run of exports in one second say the limit in both places', async () => {
+    limitOn = true;
+    request.getResponse.mockImplementation(async () => {
+      try {
+        hit();
+      } catch (error) {
+        const failed = error as { response: { status: number; data: unknown } };
+        throw {
+          response: {
+            status: failed.response.status,
+            data: new Blob([JSON.stringify(failed.response.data)], { type: 'application/json' }),
+          },
+        };
+      }
+      return { data: new Blob(['x']), headers: {} };
+    });
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    // Page open used 3 of the 10 in the second; eight exports use the rest, and the next is refused.
+    for (let i = 0; i < 9; i += 1)
+      fireEvent.click(screen.getByText('com_mindstone_usage_export_csv'));
+    fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+    // The export that was refused says the limit, as an alert.
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-usage-export-note')).toHaveTextContent(
+        'com_mindstone_usage_rate_limited',
+      ),
+    );
+    expect(screen.getByTestId('ms-usage-export-note')).toHaveAttribute('role', 'alert');
+    // The view change that was refused says the limit, and is never "no data".
+    expect(await screen.findByTestId('ms-usage-error')).toHaveTextContent(
+      'com_mindstone_usage_rate_limited',
+    );
+    expect(screen.queryByTestId('ms-usage-empty')).not.toBeInTheDocument();
   });
 
   it('the CSV still takes no week grouping: one line per call', async () => {

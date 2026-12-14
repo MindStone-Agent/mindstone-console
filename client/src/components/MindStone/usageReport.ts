@@ -279,30 +279,44 @@ export function isRateLimited(error: unknown): boolean {
   return response?.status === 429 || response?.data?.code === 'rate_limited';
 }
 
-/** Every day group within the filter, newest first, following the gateway's cursor. */
+/**
+ * Waits until a day page may start, then logs its start in `started`: no more than DAY_PAGES_PER_SECOND
+ * starts in any second, across every read that shares the log.
+ */
+async function startPage(started: number[]): Promise<void> {
+  for (;;) {
+    const now = Date.now();
+    while (started.length > 0 && started[0] <= now - 1000) started.shift();
+    if (started.length < DAY_PAGES_PER_SECOND) {
+      started.push(now);
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, started[0] + 1000 - now));
+  }
+}
+
+/**
+ * Every day group within the filter, newest first, following the gateway's cursor. `started` is the log
+ * of page starts the pace is kept by; reads that share one share the pace.
+ */
 export async function fetchAllDays(
   filter: UsageFilter,
   /** True once the answer is no longer wanted (another view was chosen): no further page is asked for. */
   superseded: () => boolean = () => false,
+  started: number[] = [],
 ): Promise<{
   summary: UsageSummary;
   groups: UsageGroup[];
   truncated: boolean;
 }> {
-  /** When each page was started, for the pace. */
-  const started: number[] = [Date.now()];
+  await startPage(started);
   let summary = await fetchSummary(filter, 'day', { sort: 'key', limit: 500 });
   const groups = [...(summary.groups ?? [])];
   let pages = 1;
   while (summary.next && pages < MAX_DAY_PAGES) {
-    // No more than DAY_PAGES_PER_SECOND page starts in any second.
     if (superseded()) break;
-    if (started.length >= DAY_PAGES_PER_SECOND) {
-      const wait = started[started.length - DAY_PAGES_PER_SECOND] + 1000 - Date.now();
-      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-    }
+    await startPage(started);
     if (superseded()) break;
-    started.push(Date.now());
     const page = await fetchSummary(filter, 'day', {
       sort: 'key',
       limit: 500,

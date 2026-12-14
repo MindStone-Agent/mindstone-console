@@ -188,7 +188,7 @@ export default function UsageView() {
     setNext(null);
     try {
       if (view === 'week' || view === 'month') {
-        const all = await fetchAllDays(filter, () => seq !== loadSeq.current);
+        const all = await fetchAllDays(filter, () => seq !== loadSeq.current, pageStarts.current);
         if (seq !== loadSeq.current) return;
         setLoaded({ for: key, groups: rollUp(all.groups, view), totals: all.summary.totals });
         setTruncated(all.truncated);
@@ -215,12 +215,26 @@ export default function UsageView() {
 
   /** The first read is at once; a later change of view, range or filter waits, so a burst is one read. */
   const firstLoad = useRef(true);
-  const scopeRead = useRef(scope);
-  scopeRead.current = scope;
+  /** Set by Try again: the next run of the effect reads at once, with the view and scope as they are now. */
+  const readNow = useRef(false);
+  const [retryTick, setRetryTick] = useState(0);
+  /** The latest `load`, for a reload (the price table's) that is called after a wait. */
+  const loadRef = useRef(load);
+  loadRef.current = load;
+  /** When the day pages of any read on this page were started: one pace for the page. */
+  const pageStarts = useRef<number[]>([]);
+  // Leaving the page ends a read that is still paging: no page is asked for after it.
+  useEffect(
+    () => () => {
+      loadSeq.current += 1;
+    },
+    [],
+  );
   useEffect(() => {
     if (scope === null) return;
-    if (firstLoad.current) {
+    if (firstLoad.current || readNow.current) {
       firstLoad.current = false;
+      readNow.current = false;
       void load();
       return;
     }
@@ -232,16 +246,19 @@ export default function UsageView() {
     setLimited(false);
     const timer = setTimeout(() => void load(), LOAD_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [load, scope]);
+  }, [load, scope, retryTick]);
 
   /** Try again after a refusal: the scope again if that was refused, then the rows. */
   const retry = async () => {
+    const seq = loadSeq.current;
     if (scopeRefused) {
-      const read = await readScope();
-      // A scope that changed reads the rows through the effect; an unchanged one doesn't, so read here.
-      if (read !== scopeRead.current) return;
+      await readScope();
+      // A view, range or filter chosen meanwhile has its own read, and this one would be for the old.
+      if (seq !== loadSeq.current) return;
     }
-    void load();
+    // Read at once, by the effect, which holds the view and scope as they are now.
+    readNow.current = true;
+    setRetryTick((tick) => tick + 1);
   };
 
   const loadMore = async () => {
@@ -249,6 +266,8 @@ export default function UsageView() {
     // A page for the grouping on screen: dropped if the grouping or filter changed while it loaded.
     const seq = loadSeq.current;
     setLoading(true);
+    setError(null);
+    setLimited(false);
     try {
       const page = await fetchSummary(filter, view as GroupBy, {
         sort: view === 'day' ? 'key' : 'cost',
@@ -488,7 +507,8 @@ export default function UsageView() {
         {(error !== null || scopeRefused) && (
           <div role="alert" className="flex flex-wrap items-center gap-3 text-status-error">
             <p data-testid="ms-usage-error">
-              {limited || scopeRefused
+              {/* The rows' own failure decides the words; the scope's refusal speaks alone. */}
+              {limited || error === null
                 ? localize('com_mindstone_usage_rate_limited')
                 : error || localize('com_mindstone_usage_load_failed')}
             </p>
@@ -594,7 +614,7 @@ export default function UsageView() {
             <p className="text-text-secondary">{localize('com_mindstone_loading')}</p>
           )}
           {/* A refused or failed read is the banner's to say; it is never "no data". */}
-          {!loading && groups.length === 0 && error === null && (
+          {!loading && groups.length === 0 && error === null && !scopeRefused && (
             <p className="text-text-secondary" data-testid="ms-usage-empty">
               {localize('com_mindstone_usage_empty')}
             </p>
@@ -668,7 +688,7 @@ export default function UsageView() {
             </button>
           )}
         </section>
-        {isAdmin && <UsagePrices onSaved={() => void load()} />}
+        {isAdmin && <UsagePrices onSaved={() => void loadRef.current()} />}
       </div>
     </div>
   );
