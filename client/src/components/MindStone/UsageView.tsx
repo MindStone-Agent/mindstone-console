@@ -189,7 +189,7 @@ export default function UsageView() {
     try {
       if (view === 'week' || view === 'month') {
         const all = await fetchAllDays(filter, () => seq !== loadSeq.current, pageStarts.current);
-        if (seq !== loadSeq.current) return;
+        if (seq !== loadSeq.current || all === null) return;
         setLoaded({ for: key, groups: rollUp(all.groups, view), totals: all.summary.totals });
         setTruncated(all.truncated);
         setNext(null);
@@ -249,10 +249,18 @@ export default function UsageView() {
   }, [load, scope, retryTick]);
 
   /** Try again after a refusal: the scope again if that was refused, then the rows. */
+  const retrying = useRef(false);
   const retry = async () => {
+    // A second click while the scope is read again asks nothing more.
+    if (retrying.current) return;
     const seq = loadSeq.current;
     if (scopeRefused) {
-      await readScope();
+      retrying.current = true;
+      try {
+        await readScope();
+      } finally {
+        retrying.current = false;
+      }
       // A view, range or filter chosen meanwhile has its own read, and this one would be for the old.
       if (seq !== loadSeq.current) return;
     }

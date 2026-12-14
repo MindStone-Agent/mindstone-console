@@ -283,13 +283,15 @@ export function isRateLimited(error: unknown): boolean {
  * Waits until a day page may start, then logs its start in `started`: no more than DAY_PAGES_PER_SECOND
  * starts in any second, across every read that shares the log.
  */
-async function startPage(started: number[]): Promise<void> {
+async function startPage(started: number[], superseded: () => boolean): Promise<boolean> {
   for (;;) {
+    // A read no longer wanted neither asks nor takes a start from the reads that are.
+    if (superseded()) return false;
     const now = Date.now();
     while (started.length > 0 && started[0] <= now - 1000) started.shift();
     if (started.length < DAY_PAGES_PER_SECOND) {
       started.push(now);
-      return;
+      return true;
     }
     await new Promise((resolve) => setTimeout(resolve, started[0] + 1000 - now));
   }
@@ -308,15 +310,13 @@ export async function fetchAllDays(
   summary: UsageSummary;
   groups: UsageGroup[];
   truncated: boolean;
-}> {
-  await startPage(started);
+} | null> {
+  if (!(await startPage(started, superseded))) return null;
   let summary = await fetchSummary(filter, 'day', { sort: 'key', limit: 500 });
   const groups = [...(summary.groups ?? [])];
   let pages = 1;
   while (summary.next && pages < MAX_DAY_PAGES) {
-    if (superseded()) break;
-    await startPage(started);
-    if (superseded()) break;
+    if (!(await startPage(started, superseded))) break;
     const page = await fetchSummary(filter, 'day', {
       sort: 'key',
       limit: 500,

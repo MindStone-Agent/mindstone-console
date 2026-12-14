@@ -7,7 +7,7 @@
 import { join } from 'path';
 import { readFileSync } from 'fs';
 import { MemoryRouter } from 'react-router-dom';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import english from '~/locales/en/translation.json';
 import UsageView from '../UsageView';
 
@@ -547,7 +547,7 @@ describe('the per-user request limit', () => {
     );
     const pages = startedAt[`${BASE}/summary`].slice(-11);
     for (let i = 5; i < pages.length; i += 1) {
-      expect(pages[i] - pages[i - 5]).toBeGreaterThanOrEqual(990);
+      expect(pages[i] - pages[i - 5]).toBeGreaterThanOrEqual(1000);
     }
     await screen.findByTestId('ms-usage-groups');
     expect(screen.queryByTestId('ms-usage-error')).not.toBeInTheDocument();
@@ -681,6 +681,35 @@ describe('what the page does at once, and what it waits for', () => {
     expect(summaries() - before).toBe(1);
   });
 
+  it('after Try again, a later view change still waits 250 ms', async () => {
+    await open();
+    refuseOnce.add('agent');
+    fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+    await settle(300);
+    fireEvent.click(screen.getByTestId('ms-usage-retry'));
+    await settle(0);
+    expect(screen.queryByTestId('ms-usage-error')).not.toBeInTheDocument();
+    const before = summaries();
+    fireEvent.click(screen.getByTestId('ms-usage-view-model'));
+    await settle(200);
+    expect(summaries() - before).toBe(0);
+    await settle(100);
+    expect(summaries() - before).toBe(1);
+  });
+
+  it('a double click on Try again after a refused scope read reads the scope once', async () => {
+    refuseScope = true;
+    renderPage();
+    await settle(0);
+    await settle(300);
+    const button = screen.getByTestId('ms-usage-retry');
+    const before = requested.filter((url) => url === `${BASE}/scope`).length;
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await settle(0);
+    expect(requested.filter((url) => url === `${BASE}/scope`).length - before).toBe(1);
+  });
+
   it('the price table reloads the report at once when it is saved, with no timer run', async () => {
     seenModels = [{ model: 'ollama/qwen3', calls: 4, price: null, pricing: 'unpriced' }];
     await open();
@@ -748,12 +777,18 @@ describe('Try again, load more and the banner', () => {
     });
     fireEvent.click(screen.getByTestId('ms-usage-retry'));
     fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
-    await new Promise((resolve) => setTimeout(resolve, 400));
-    release();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    await act(async () => {
+      release();
+    });
     expect(await screen.findByTestId('ms-usage-none')).toBeInTheDocument();
     expect(screen.queryByTestId('ms-usage-empty')).not.toBeInTheDocument();
     expect(requested[requested.length - 1]).toContain('groupBy=agent');
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
     // One read for the view on screen: Try again added none for the view it was clicked in.
     expect(requested.filter((url) => url.includes('groupBy=agent'))).toHaveLength(1);
   });
@@ -796,7 +831,7 @@ describe('Try again, load more and the banner', () => {
       requested.filter((url) => url.includes('/summary'))[i]?.includes('limit=500'),
     );
     for (let i = 5; i < starts.length; i += 1) {
-      expect(starts[i] - starts[i - 5]).toBeGreaterThanOrEqual(990);
+      expect(starts[i] - starts[i - 5]).toBeGreaterThanOrEqual(1000);
     }
     expect(screen.queryByTestId('ms-usage-error')).not.toBeInTheDocument();
   }, 20000);
@@ -812,7 +847,47 @@ describe('Try again, load more and the banner', () => {
     view.unmount();
     const after = requested.length;
     await new Promise((resolve) => setTimeout(resolve, 2200));
-    expect(requested.length - after).toBeLessThanOrEqual(1);
+    expect(requested.length - after).toBe(0);
+  }, 15000);
+
+  it('leaving the page while a second read waits for its first page slot asks for no page at all', async () => {
+    dayPages = 11;
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.change(screen.getByTestId('ms-usage-range'), { target: { value: 'all' } });
+    fireEvent.click(screen.getByTestId('ms-usage-view-week'));
+    await waitFor(() =>
+      expect(requested.filter((url) => url.includes('limit=500')).length).toBeGreaterThanOrEqual(5),
+    );
+    // The five slots of this second are used; the Month read waits for its first page.
+    fireEvent.click(screen.getByTestId('ms-usage-view-month'));
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    cleanup();
+    const after = requested.length;
+    await new Promise((resolve) => setTimeout(resolve, 1800));
+    expect(requested.length - after).toBe(0);
+  }, 15000);
+
+  it('a read left for another view while it waits for its first page slot asks for no page, and takes no slot', async () => {
+    dayPages = 11;
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.change(screen.getByTestId('ms-usage-range'), { target: { value: 'all' } });
+    fireEvent.click(screen.getByTestId('ms-usage-view-week'));
+    await waitFor(() =>
+      expect(requested.filter((url) => url.includes('limit=500')).length).toBeGreaterThanOrEqual(5),
+    );
+    fireEvent.click(screen.getByTestId('ms-usage-view-month'));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350));
+    });
+    const pagesBefore = requested.filter((url) => url.includes('limit=500')).length;
+    fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1800));
+    });
+    expect(requested.filter((url) => url.includes('limit=500')).length).toBe(pagesBefore);
+    expect(await screen.findByTestId('ms-usage-none')).toBeInTheDocument();
   }, 15000);
 
   it('a refused scope read does not put "no data" beside its banner', async () => {
