@@ -94,6 +94,24 @@ function errorBody(error: unknown): { error?: string; code?: string; status?: nu
 export { draftBody } from './skillDraft';
 
 /**
+ * Off only because it is a built-in a new install leaves off (MindStone-Agent #462), not because an Admin disabled
+ * it: the gateway sends `disabled` for both, and `offByDefault` only for this one. Says "Off", never "Disabled".
+ */
+function offOnly(skill?: Pick<Summary, 'disabled' | 'offByDefault'>): boolean {
+  return skill?.disabled === true && skill.offByDefault === true;
+}
+
+/** The confirm before installing a draft over an installed skill of the same id: on, Off, or disabled. */
+function replaceConfirmKey(
+  installed?: Pick<Summary, 'disabled' | 'offByDefault'>,
+): TranslationKeys {
+  if (offOnly(installed)) return 'com_mindstone_skill_confirm_install_replace_off';
+  return installed?.disabled
+    ? 'com_mindstone_skill_confirm_install_replace_disabled'
+    : 'com_mindstone_skill_confirm_install_replace';
+}
+
+/**
  * The words of an installed skill's on/off button (MindStone-Agent #462): Turn on for a built-in that is off by
  * default, Enable for one an Admin disabled, Disable for one that is on. Both turn-ons are the same Enable action.
  */
@@ -311,6 +329,7 @@ export default function MindStoneSkillsView() {
       const installedNow = edited ? installedOf(edited.id) : undefined;
       let saved: TranslationKeys = 'com_mindstone_skill_drafted';
       if (edited && !installedNow) saved = 'com_mindstone_skill_draft_saved';
+      else if (offOnly(installedNow)) saved = 'com_mindstone_skill_draft_saved_off';
       else if (installedNow?.disabled) saved = 'com_mindstone_skill_draft_saved_disabled';
       else if (installedNow) saved = 'com_mindstone_skill_draft_saved_active';
       setMessage({ ok: true, text: localize(saved, { 0: result.skill.id }) });
@@ -362,18 +381,11 @@ export default function MindStoneSkillsView() {
       // A skill installed over a disabled one stays disabled (the gateway keeps it so): the
       // message says what the list now shows, not that it is active.
       const list = await load();
-      const stillDisabled =
-        list?.some((entry) => entry.id === id && entry.source === 'installed' && entry.disabled) ??
-        false;
-      setMessage({
-        ok: true,
-        text: localize(
-          stillDisabled
-            ? 'com_mindstone_skill_installed_disabled'
-            : 'com_mindstone_skill_installed',
-          { 0: id },
-        ),
-      });
+      const now = list?.find((entry) => entry.id === id && entry.source === 'installed');
+      let installedText: TranslationKeys = 'com_mindstone_skill_installed';
+      if (offOnly(now)) installedText = 'com_mindstone_skill_installed_off';
+      else if (now?.disabled) installedText = 'com_mindstone_skill_installed_disabled';
+      setMessage({ ok: true, text: localize(installedText, { 0: id }) });
       await open(id, 'installed');
     } catch (error) {
       const { error: text, code, status } = errorBody(error);
@@ -577,18 +589,30 @@ export default function MindStoneSkillsView() {
           ? ['com_mindstone_skill_state_off_with', { 0: listers }]
           : 'com_mindstone_skill_state_off';
       else if (flags.disabled) main = 'com_mindstone_skill_state_disabled';
-      else if (flags.onWithPersona)
-        main = ['com_mindstone_skill_state_on_with', { 0: visibleText(flags.onWithPersona) }];
       else if (flags.inPrompt === false)
         main =
           loadOnDemand && flags.overBudget === true
             ? 'com_mindstone_skill_state_over_budget_on_demand'
             : 'com_mindstone_skill_state_over_budget';
-      return has(skill.id, 'draft') ? [main, 'com_mindstone_skill_state_draft_pending'] : [main];
+      // Brought on by the active persona (MindStone-Agent #462): said, and with the over-budget label too when both apply.
+      const labels: StateLabel[] = [main];
+      if (!flags.disabled && flags.onWithPersona) {
+        const onWith: StateLabel = [
+          'com_mindstone_skill_state_on_with',
+          { 0: visibleText(flags.onWithPersona) },
+        ];
+        if (flags.inPrompt === false) labels.unshift(onWith);
+        else labels[0] = onWith;
+      }
+      return has(skill.id, 'draft')
+        ? [...labels, 'com_mindstone_skill_state_draft_pending']
+        : labels;
     }
     if (skill.source === 'draft' && has(skill.id, 'installed')) {
+      const replaced = installedOf(skill.id);
+      if (offOnly(replaced)) return ['com_mindstone_skill_state_draft_replaces_off'];
       return [
-        installedOf(skill.id)?.disabled
+        replaced?.disabled
           ? 'com_mindstone_skill_state_draft_replaces_disabled'
           : 'com_mindstone_skill_state_draft_replaces',
       ];
@@ -803,12 +827,9 @@ export default function MindStoneSkillsView() {
                           className="flex flex-col gap-2 rounded bg-surface-secondary p-2"
                         >
                           <p className="text-sm">
-                            {localize(
-                              installedOf(skill.id)?.disabled
-                                ? 'com_mindstone_skill_confirm_install_replace_disabled'
-                                : 'com_mindstone_skill_confirm_install_replace',
-                              { 0: visibleText(skill.label) },
-                            )}
+                            {localize(replaceConfirmKey(installedOf(skill.id)), {
+                              0: visibleText(skill.label),
+                            })}
                           </p>
                           <div className="flex gap-2">
                             <button
@@ -922,7 +943,10 @@ export default function MindStoneSkillsView() {
                   ? {
                       ...editing,
                       replacesActive: has(editing.id, 'installed'),
-                      activeDisabled: installedOf(editing.id)?.disabled === true,
+                      activeDisabled:
+                        installedOf(editing.id)?.disabled === true &&
+                        !offOnly(installedOf(editing.id)),
+                      activeOff: offOnly(installedOf(editing.id)),
                     }
                   : undefined
               }

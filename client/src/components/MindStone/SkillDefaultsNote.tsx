@@ -7,8 +7,8 @@
  * good. The gateway checks the list again when it is sent: anything changed since it was read is refused, and the
  * note is shown again as it is now.
  *
- * Shown only when the gateway says so (`note.show`); a gateway from before #462 has no such route, and the note
- * doesn't show.
+ * Shown only when the gateway says so (`note.show`); a gateway from before #462 has no such route (404), and the note
+ * doesn't show; nor for a caller the proxy refuses (403). Any other failure to read it is said, in one line.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { request } from 'librechat-data-provider';
@@ -33,11 +33,20 @@ export type SkillDefaultsNoteData = {
 
 const BASE = '/api/mindstone/admin';
 
-function errorOf(error: unknown): { text?: string; code?: string; note?: SkillDefaultsNoteData } {
-  const data = (
-    error as { response?: { data?: { error?: unknown; code?: unknown; note?: unknown } } }
-  )?.response?.data;
+function errorOf(error: unknown): {
+  text?: string;
+  code?: string;
+  status?: number;
+  note?: SkillDefaultsNoteData;
+} {
+  const response = (
+    error as {
+      response?: { status?: number; data?: { error?: unknown; code?: unknown; note?: unknown } };
+    }
+  )?.response;
+  const data = response?.data;
   return {
+    status: response?.status,
     text: typeof data?.error === 'string' ? data.error : undefined,
     code: typeof data?.code === 'string' ? data.code : undefined,
     note:
@@ -68,8 +77,14 @@ export default function SkillDefaultsNote({
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // The note couldn't be read (anything but "no such route" or "not for you"): said, in one line.
+  const [loadError, setLoadError] = useState<string | null>(null);
   // Set before the state that disables the buttons arrives: a second click never sends a second request.
   const acting = useRef(false);
+  // Focus: into the list when it opens, back to the button that opened it when it closes.
+  const trimButton = useRef<HTMLButtonElement>(null);
+  const firstBox = useRef<HTMLInputElement>(null);
+  const wasOpen = useRef(false);
 
   const show = useCallback((next: SkillDefaultsNoteData | null) => {
     setNote(next);
@@ -85,14 +100,33 @@ export default function SkillDefaultsNote({
       .then((result) => {
         if (live) show(result?.note ?? null);
       })
-      .catch(() => {
-        // A gateway from before #462, or one that can't say: no note.
-        if (live) show(null);
+      .catch((error) => {
+        if (!live) return;
+        show(null);
+        // A gateway from before #462 (404), or a caller the proxy refuses (403): no note. Anything else is said.
+        const { status, text } = errorOf(error);
+        if (status !== 404 && status !== 403) {
+          setLoadError(text ?? (error instanceof Error ? error.message : String(error)));
+        }
       });
     return () => {
       live = false;
     };
   }, [show]);
+
+  useEffect(() => {
+    if (open) firstBox.current?.focus();
+    else if (wasOpen.current) trimButton.current?.focus();
+    wasOpen.current = open;
+  }, [open]);
+
+  if (loadError && !note) {
+    return (
+      <p role="alert" className="text-sm text-status-error" data-testid="ms-skill-note-error">
+        {localize('com_mindstone_skill_note_unreadable', { 0: loadError })}
+      </p>
+    );
+  }
 
   if (!note?.show || note.skills.length === 0) return null;
 
@@ -127,7 +161,11 @@ export default function SkillDefaultsNote({
       }
     } catch (error) {
       const { text, note: fresh } = errorOf(error);
-      if (fresh) {
+      if (fresh && !fresh.show) {
+        // Closed elsewhere meanwhile (kept or trimmed in another tab): the note goes, and the page says why and reloads.
+        show(null);
+        await onChanged(localize('com_mindstone_skill_note_changed_closed'));
+      } else if (fresh) {
         // The skills changed since the list was read: the list as it is now, checked afresh.
         show(fresh);
         setMessage(localize('com_mindstone_skill_note_changed'));
@@ -164,7 +202,12 @@ export default function SkillDefaultsNote({
       data-testid="ms-skill-note"
     >
       <h2 id="ms-skill-note-title" className="mb-1 text-base font-medium">
-        {localize('com_mindstone_skill_note_title', { 0: String(note.skills.length) })}
+        {localize(
+          note.skills.length === 1
+            ? 'com_mindstone_skill_note_title_one'
+            : 'com_mindstone_skill_note_title',
+          { 0: String(note.skills.length) },
+        )}
       </h2>
       <p className="mb-2 text-sm text-text-secondary">
         {localize('com_mindstone_skill_note_hint')}
@@ -175,7 +218,7 @@ export default function SkillDefaultsNote({
         </p>
       )}
       {message && (
-        <p role="status" className="mb-2 text-sm text-status-error">
+        <p role="alert" className="mb-2 text-sm text-status-error">
           {message}
         </p>
       )}
@@ -185,13 +228,24 @@ export default function SkillDefaultsNote({
             {localize('com_mindstone_skill_note_choose')}
           </legend>
           <ul className="flex flex-col gap-2">
-            {note.skills.map((skill) => {
+            {note.skills.map((skill, index) => {
               const name = visibleText(skill.label);
-              const listers = skill.listedBy.map((entry) => visibleText(entry.name)).join(', ');
+              // Which kind each lister is: "persona X", "workflow Y".
+              const listers = skill.listedBy
+                .map((entry) =>
+                  localize(
+                    entry.kind === 'workflow'
+                      ? 'com_mindstone_skill_note_lister_workflow'
+                      : 'com_mindstone_skill_note_lister_persona',
+                    { 0: visibleText(entry.name) },
+                  ),
+                )
+                .join(', ');
               return (
                 <li key={skill.id} data-testid={`ms-skill-note-${skill.id}`}>
                   <label className="flex items-start gap-2 text-sm">
                     <input
+                      ref={index === 0 ? firstBox : undefined}
                       type="checkbox"
                       className="mt-1"
                       checked={checked.has(skill.id)}
@@ -216,6 +270,7 @@ export default function SkillDefaultsNote({
                         <>
                           <br />
                           <span
+                            role="status"
                             className="text-xs text-status-warning"
                             data-testid={`ms-skill-note-warning-${skill.id}`}
                           >
@@ -236,7 +291,12 @@ export default function SkillDefaultsNote({
               disabled={busy || disabled || count === 0}
               onClick={() => void act(false)}
             >
-              {localize('com_mindstone_skill_note_confirm', { 0: String(count) })}
+              {localize(
+                count === 1
+                  ? 'com_mindstone_skill_note_confirm_one'
+                  : 'com_mindstone_skill_note_confirm',
+                { 0: String(count) },
+              )}
             </button>
             <button
               type="button"
@@ -254,6 +314,7 @@ export default function SkillDefaultsNote({
       ) : (
         <div className="flex flex-wrap gap-2">
           <button
+            ref={trimButton}
             type="button"
             className={primary}
             disabled={busy || disabled}

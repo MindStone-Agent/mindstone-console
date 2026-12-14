@@ -112,7 +112,7 @@ describe('The skills note on an upgraded install (MindStone-Agent #462)', () => 
       'com_mindstone_skill_note_no_record',
     );
     expect(screen.getByTestId('ms-skill-note-control-mapping')).toHaveTextContent(
-      'com_mindstone_skill_note_listed_by GRC / Compliance Analyst',
+      'com_mindstone_skill_note_listed_by com_mindstone_skill_note_lister_persona GRC / Compliance Analyst',
     );
     expect(
       screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm 3' }),
@@ -126,7 +126,7 @@ describe('The skills note on an upgraded install (MindStone-Agent #462)', () => 
     expect(screen.queryByTestId('ms-skill-note-warning-control-mapping')).toBeNull();
     fireEvent.click(box('control-mapping'));
     expect(screen.getByTestId('ms-skill-note-warning-control-mapping')).toHaveTextContent(
-      'com_mindstone_skill_note_still_on GRC / Compliance Analyst',
+      'com_mindstone_skill_note_still_on com_mindstone_skill_note_lister_persona GRC / Compliance Analyst',
     );
     fireEvent.click(box('control-mapping'));
     expect(screen.queryByTestId('ms-skill-note-warning-control-mapping')).toBeNull();
@@ -188,13 +188,13 @@ describe('The skills note on an upgraded install (MindStone-Agent #462)', () => 
     const onChanged = renderNote();
     fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
     fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm 3' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('com_mindstone_skill_note_changed');
+    expect(await screen.findByRole('alert')).toHaveTextContent('com_mindstone_skill_note_changed');
     expect(onChanged).not.toHaveBeenCalled();
     expect(screen.getAllByRole('checkbox')).toHaveLength(4);
     expect(box('meeting-notes')).not.toBeChecked();
     expect(box('assessment-plan')).toBeChecked();
     mockPost.mockResolvedValueOnce({ ok: true });
-    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm_one 1' }));
     await waitFor(() =>
       expect(mockPost).toHaveBeenLastCalledWith(`${BASE}/skill-defaults/trim`, {
         skills: ['assessment-plan'],
@@ -244,6 +244,85 @@ describe('The skills note on an upgraded install (MindStone-Agent #462)', () => 
     renderNote();
     fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
     fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm 3' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('qa is on by default');
+    expect(await screen.findByRole('alert')).toHaveTextContent('qa is on by default');
+  });
+
+  it('closes when the refusal says the note was closed elsewhere, and tells the page', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    mockPost.mockRejectedValueOnce(
+      refusal(409, {
+        code: 'note_closed',
+        error: 'closed',
+        note: { ...NOTE, show: false, state: 'kept', etag: '"etag-k"' },
+      }),
+    );
+    const onChanged = renderNote();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm 3' }));
+    await waitFor(() =>
+      expect(onChanged).toHaveBeenCalledWith('com_mindstone_skill_note_changed_closed'),
+    );
+    expect(screen.queryByTestId('ms-skill-note')).toBeNull();
+  });
+
+  it('says when the note cannot be read, but not for an older gateway or a caller refused', async () => {
+    mockGet.mockRejectedValueOnce(refusal(500, { error: 'gateway down' }));
+    const { unmount } = render(<SkillDefaultsNote onChanged={jest.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'com_mindstone_skill_note_unreadable gateway down',
+    );
+    unmount();
+    mockGet.mockRejectedValueOnce(new Error('Network Error'));
+    const second = render(<SkillDefaultsNote onChanged={jest.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Network Error');
+    second.unmount();
+    for (const status of [404, 403]) {
+      mockGet.mockRejectedValueOnce(refusal(status, { error: 'no' }));
+      const view = render(<SkillDefaultsNote onChanged={jest.fn()} />);
+      await waitFor(() => expect(mockGet).toHaveBeenCalled());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.queryByTestId('ms-skill-note')).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it('says one skill in the singular', async () => {
+    mockGet.mockResolvedValue({ note: { ...NOTE, skills: [NOTE.skills[0]] } });
+    renderNote();
+    expect(await screen.findByText('com_mindstone_skill_note_title_one 1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_note_trim' }));
+    expect(
+      screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm_one 1' }),
+    ).toBeEnabled();
+  });
+
+  it('names a lister as a persona or a workflow, and announces the warning', async () => {
+    const skills = [
+      {
+        ...NOTE.skills[0],
+        listedBy: [{ kind: 'workflow' as const, id: 'weekly', name: 'Weekly flow' }],
+      },
+    ];
+    mockGet.mockResolvedValue({ note: { ...NOTE, skills } });
+    renderNote();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
+    expect(screen.getByTestId('ms-skill-note-assessment-plan')).toHaveTextContent(
+      'com_mindstone_skill_note_lister_workflow Weekly flow',
+    );
+    expect(screen.getByTestId('ms-skill-note-warning-assessment-plan')).toHaveAttribute(
+      'role',
+      'status',
+    );
+  });
+
+  it('moves focus into the list when it opens, and back to its button on Cancel', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    renderNote();
+    const trim = await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' });
+    fireEvent.click(trim);
+    expect(box('assessment-plan')).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_note_cancel' }));
+    expect(screen.getByRole('button', { name: 'com_mindstone_skill_note_trim' })).toHaveFocus();
   });
 });

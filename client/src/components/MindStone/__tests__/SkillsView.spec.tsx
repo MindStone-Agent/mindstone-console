@@ -1657,4 +1657,80 @@ describe('Skill states on the Skills page (MindStone-Agent #462)', () => {
       within(off).getByRole('button', { name: 'com_mindstone_skill_turn_on_named Deck review' }),
     ).toBeDisabled();
   });
+
+  it('never says Disabled about a skill that is Off by default: a draft of it, its install confirm', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${BASE}/skills`)
+        return Promise.resolve({
+          skills: [
+            ...ROWS,
+            { id: 'deck-review', label: 'Deck review', description: 'My edit', source: 'draft' },
+          ],
+          loadOnDemand: true,
+        });
+      if (url === `${BASE}/permissions`)
+        return Promise.resolve({ permissions: { advancedSettings: true } });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    renderPage();
+    const draft = await screen.findByTestId('ms-skill-draft-deck-review');
+    expect(draft).toHaveTextContent('com_mindstone_skill_state_draft_replaces_off');
+    expect(draft).not.toHaveTextContent('_disabled');
+    fireEvent.click(
+      within(draft).getByRole('button', { name: 'com_mindstone_skill_install_named Deck review' }),
+    );
+    expect(
+      await screen.findByText('com_mindstone_skill_confirm_install_replace_off Deck review'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/confirm_install_replace_disabled/)).toBeNull();
+  });
+
+  it('a skill an Admin disabled still reads Disabled on its draft row', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${BASE}/skills`)
+        return Promise.resolve({
+          skills: [
+            ...ROWS,
+            { id: 'old-one', label: 'Old one', description: 'Edit', source: 'draft' },
+          ],
+          loadOnDemand: true,
+        });
+      if (url === `${BASE}/permissions`)
+        return Promise.resolve({ permissions: { advancedSettings: true } });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    renderPage();
+    expect(await screen.findByTestId('ms-skill-draft-old-one')).toHaveTextContent(
+      'com_mindstone_skill_state_draft_replaces_disabled',
+    );
+  });
+
+  it('shows On with a persona and over the budget together', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${BASE}/skills`)
+        return Promise.resolve({
+          skills: [
+            {
+              id: 'market-research',
+              label: 'Market research',
+              description: 'Researches',
+              source: 'installed',
+              inPrompt: false,
+              overBudget: true,
+              offByDefault: true,
+              onWithPersona: 'Business Development Specialist',
+            },
+          ],
+          loadOnDemand: true,
+        });
+      if (url === `${BASE}/permissions`)
+        return Promise.resolve({ permissions: { advancedSettings: true } });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    renderPage();
+    const row = await screen.findByTestId('ms-skill-installed-market-research');
+    expect(row).toHaveTextContent(
+      'com_mindstone_skill_state_on_with Business Development Specialist · com_mindstone_skill_state_over_budget_on_demand',
+    );
+  });
 });
