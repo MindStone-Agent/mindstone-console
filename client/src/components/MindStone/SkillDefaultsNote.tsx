@@ -68,8 +68,8 @@ export default function SkillDefaultsNote({
 }: {
   /** The page is busy with another action. */
   disabled?: boolean;
-  /** After a trim or keep: the page's status line and a reload of the skills list. */
-  onChanged: (text: string) => Promise<void> | void;
+  /** After a trim or keep (or a refusal that hides the note): the page's status line and a reload of the list. */
+  onChanged: (text: string, ok?: boolean) => Promise<void> | void;
 }) {
   const localize = useLocalize();
   const [note, setNote] = useState<SkillDefaultsNoteData | null>(null);
@@ -85,6 +85,8 @@ export default function SkillDefaultsNote({
   const trimButton = useRef<HTMLButtonElement>(null);
   const firstBox = useRef<HTMLInputElement>(null);
   const wasOpen = useRef(false);
+  const alertLine = useRef<HTMLParagraphElement>(null);
+  const focusAlert = useRef(false);
 
   const show = useCallback((next: SkillDefaultsNoteData | null) => {
     setNote(next);
@@ -113,6 +115,12 @@ export default function SkillDefaultsNote({
       live = false;
     };
   }, [show]);
+
+  useEffect(() => {
+    // After a refusal that refreshed the list, focus goes to the line saying so (the confirm may be off now).
+    if (message && focusAlert.current) alertLine.current?.focus();
+    focusAlert.current = false;
+  }, [message]);
 
   useEffect(() => {
     if (open) firstBox.current?.focus();
@@ -160,14 +168,25 @@ export default function SkillDefaultsNote({
         );
       }
     } catch (error) {
-      const { text, note: fresh } = errorOf(error);
-      if (fresh && !fresh.show) {
+      const { code, text, note: fresh } = errorOf(error);
+      if (code === 'note_closed') {
         // Closed elsewhere meanwhile (kept or trimmed in another tab): the note goes, and the page says why and reloads.
         show(null);
         await onChanged(localize('com_mindstone_skill_note_changed_closed'));
+      } else if (fresh && !fresh.show) {
+        // Any other refusal whose note can't show now (say, the list of disabled skills can't be read): the note goes,
+        // and the page shows the gateway's words as an error and reloads.
+        show(null);
+        await onChanged(
+          localize('com_mindstone_skill_note_gone', {
+            0: text ?? localize('com_mindstone_not_changed'),
+          }),
+          false,
+        );
       } else if (fresh) {
         // The skills changed since the list was read: the list as it is now, checked afresh.
         show(fresh);
+        focusAlert.current = true;
         setMessage(localize('com_mindstone_skill_note_changed'));
       } else {
         setMessage(text ?? localize('com_mindstone_not_changed'));
@@ -218,7 +237,7 @@ export default function SkillDefaultsNote({
         </p>
       )}
       {message && (
-        <p role="alert" className="mb-2 text-sm text-status-error">
+        <p ref={alertLine} tabIndex={-1} role="alert" className="mb-2 text-sm text-status-error">
           {message}
         </p>
       )}
@@ -266,18 +285,16 @@ export default function SkillDefaultsNote({
                           ? ` · ${localize('com_mindstone_skill_note_listed_by', { 0: listers })}`
                           : ''}
                       </span>
-                      {checked.has(skill.id) && listers && (
-                        <>
-                          <br />
-                          <span
-                            role="status"
-                            className="text-xs text-status-warning"
-                            data-testid={`ms-skill-note-warning-${skill.id}`}
-                          >
-                            {localize('com_mindstone_skill_note_still_on', { 0: listers })}
-                          </span>
-                        </>
-                      )}
+                      {/* The live region is always there, so a screen reader can pick up the warning when it appears. */}
+                      <span
+                        role="status"
+                        className="block text-xs text-status-warning"
+                        data-testid={`ms-skill-note-warning-${skill.id}`}
+                      >
+                        {checked.has(skill.id) && listers
+                          ? localize('com_mindstone_skill_note_still_on', { 0: listers })
+                          : ''}
+                      </span>
                     </span>
                   </label>
                 </li>

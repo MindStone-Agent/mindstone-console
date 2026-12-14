@@ -1275,6 +1275,104 @@ describe('MindStone Skill Builder page', () => {
       });
     });
 
+    describe('when the installed skill is off by default, nothing says Disabled (MindStone-Agent #462)', () => {
+      const OFF = {
+        id: 'weekly-report',
+        label: 'Weekly report',
+        source: 'installed',
+        inPrompt: false,
+        disabled: true,
+        offByDefault: true,
+      };
+      const PENDING = { id: 'weekly-report', label: 'Weekly report', source: 'draft' };
+
+      const editOff = async () => {
+        world({
+          skills: [OFF],
+          details: {
+            'weekly-report?source=installed': { ...INSTALLED, disabled: true, offByDefault: true },
+            'weekly-report?source=draft': { ...INSTALLED, source: 'draft' },
+          },
+        });
+        renderPage();
+        fireEvent.click(
+          named(
+            await row('ms-skill-installed-weekly-report'),
+            'com_mindstone_skill_edit_named Weekly report',
+          ),
+        );
+        return screen.findByRole('note');
+      };
+
+      it('Edit says the installed skill is Off', async () => {
+        const note = await editOff();
+        expect(note).toHaveTextContent('com_mindstone_skill_edit_installed_off_note Weekly report');
+        expect(note).not.toHaveTextContent(
+          /_disabled_note|com_mindstone_skill_edit_installed_note/,
+        );
+      });
+
+      it('saving a draft of it says the installed skill stays Off', async () => {
+        await editOff();
+        mockPost.mockResolvedValueOnce({
+          ok: true,
+          skill: { id: 'weekly-report', source: 'draft' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_save_draft' }));
+        await waitFor(() =>
+          expect(screen.getByRole('status')).toHaveTextContent(
+            'com_mindstone_skill_draft_saved_off weekly-report',
+          ),
+        );
+        expect(screen.getByRole('status')).not.toHaveTextContent(/draft_saved_(disabled|active)/);
+      });
+
+      it('Install says the skill stays Off', async () => {
+        world({
+          skills: [OFF, PENDING],
+          details: {
+            'weekly-report?source=installed': { ...INSTALLED, disabled: true, offByDefault: true },
+          },
+        });
+        renderPage();
+        const draft = await row('ms-skill-draft-weekly-report');
+        fireEvent.click(named(draft, 'com_mindstone_skill_install_named Weekly report'));
+        mockPost.mockResolvedValueOnce({
+          ok: true,
+          skill: { id: 'weekly-report', source: 'installed' },
+        });
+        fireEvent.click(
+          within(within(draft).getByRole('group')).getByRole('button', {
+            name: 'com_mindstone_skill_install_replace_confirm Weekly report',
+          }),
+        );
+        await waitFor(() =>
+          expect(screen.getByRole('status')).toHaveTextContent(
+            'com_mindstone_skill_installed_off weekly-report',
+          ),
+        );
+        expect(screen.getByRole('status')).not.toHaveTextContent('installed_disabled');
+      });
+
+      it('a skill the active persona turned on is live: its draft row never says Off', async () => {
+        world({
+          skills: [
+            {
+              ...OFF,
+              disabled: undefined,
+              inPrompt: true,
+              onWithPersona: 'Business Development Specialist',
+            },
+            PENDING,
+          ],
+        });
+        renderPage();
+        const draft = await row('ms-skill-draft-weekly-report');
+        expect(draft).toHaveTextContent(/com_mindstone_skill_state_draft_replaces(?!_)/);
+        expect(draft).not.toHaveTextContent(/draft_replaces_(off|disabled)/);
+      });
+    });
+
     it('says when the gateway cannot read its list of disabled skills', async () => {
       mockGet.mockImplementation((url: string) => {
         if (url === `${BASE}/skills`)

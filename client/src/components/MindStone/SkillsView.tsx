@@ -647,8 +647,8 @@ export default function MindStoneSkillsView() {
         <p className="text-sm text-text-secondary">{localize('com_mindstone_skill_intro')}</p>
         <SkillDefaultsNote
           disabled={busy}
-          onChanged={async (text) => {
-            setMessage({ ok: true, text });
+          onChanged={async (text, ok) => {
+            setMessage({ ok: ok !== false, text });
             await load();
           }}
         />

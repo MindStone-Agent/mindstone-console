@@ -123,13 +123,17 @@ describe('The skills note on an upgraded install (MindStone-Agent #462)', () => 
     mockGet.mockResolvedValue({ note: NOTE });
     renderNote();
     fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
-    expect(screen.queryByTestId('ms-skill-note-warning-control-mapping')).toBeNull();
+    // The live region is in place, empty, before the box is checked, so the warning is a change to it.
+    const warning = screen.getByTestId('ms-skill-note-warning-control-mapping');
+    expect(warning).toHaveAttribute('role', 'status');
+    expect(warning).toBeEmptyDOMElement();
     fireEvent.click(box('control-mapping'));
-    expect(screen.getByTestId('ms-skill-note-warning-control-mapping')).toHaveTextContent(
+    expect(screen.getByTestId('ms-skill-note-warning-control-mapping')).toBe(warning);
+    expect(warning).toHaveTextContent(
       'com_mindstone_skill_note_still_on com_mindstone_skill_note_lister_persona GRC / Compliance Analyst',
     );
     fireEvent.click(box('control-mapping'));
-    expect(screen.queryByTestId('ms-skill-note-warning-control-mapping')).toBeNull();
+    expect(warning).toBeEmptyDOMElement();
   });
 
   it('turns off exactly the checked skills, with the etag it read, then hands the result to the page', async () => {
@@ -265,6 +269,76 @@ describe('The skills note on an upgraded install (MindStone-Agent #462)', () => 
     expect(screen.queryByTestId('ms-skill-note')).toBeNull();
   });
 
+  it('a Keep the gateway refuses because the note was closed elsewhere closes it too, and tells the page', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    mockPost.mockRejectedValueOnce(
+      refusal(409, {
+        code: 'note_closed',
+        error: 'the note was closed (trimmed) since it was read; nothing changed',
+        note: { ...NOTE, show: false, state: 'trimmed', etag: '"etag-t"' },
+      }),
+    );
+    const onChanged = renderNote();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_keep' }));
+    await waitFor(() =>
+      expect(onChanged).toHaveBeenCalledWith('com_mindstone_skill_note_changed_closed'),
+    );
+    expect(screen.queryByTestId('ms-skill-note')).toBeNull();
+  });
+
+  it.each([
+    ['a trim', 'com_mindstone_skill_note_confirm 3'],
+    ['a Keep', 'com_mindstone_skill_note_keep'],
+  ])(
+    'any other refusal whose note cannot show gives the page the gateway words as an error, not "closed elsewhere" (%s)',
+    async (_n, button) => {
+      mockGet.mockResolvedValue({ note: NOTE });
+      mockPost.mockRejectedValueOnce(
+        refusal(409, {
+          code: 'not_on',
+          error: 'not on here now: deck-review',
+          note: { ...NOTE, show: false, state: 'open', skills: [] },
+        }),
+      );
+      const onChanged = renderNote();
+      if (button !== 'com_mindstone_skill_note_keep') {
+        fireEvent.click(
+          await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }),
+        );
+      }
+      fireEvent.click(await screen.findByRole('button', { name: button }));
+      await waitFor(() =>
+        expect(onChanged).toHaveBeenCalledWith(
+          'com_mindstone_skill_note_gone not on here now: deck-review',
+          false,
+        ),
+      );
+      expect(onChanged).not.toHaveBeenCalledWith('com_mindstone_skill_note_changed_closed');
+      expect(screen.queryByTestId('ms-skill-note')).toBeNull();
+    },
+  );
+
+  it('after a refusal that refreshed the list with nothing to suggest, focus goes to the line saying so', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    const fresh: SkillDefaultsNoteData = {
+      ...NOTE,
+      etag: '"etag-2"',
+      skills: NOTE.skills.map((skill) => ({ ...skill, unused: false })),
+    };
+    mockPost.mockRejectedValueOnce(
+      refusal(409, { code: 'state_changed', error: 'changed', note: fresh }),
+    );
+    renderNote();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm 3' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('com_mindstone_skill_note_changed');
+    expect(
+      screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm 0' }),
+    ).toBeDisabled();
+    await waitFor(() => expect(alert).toHaveFocus());
+  });
+
   it('says when the note cannot be read, but not for an older gateway or a caller refused', async () => {
     mockGet.mockRejectedValueOnce(refusal(500, { error: 'gateway down' }));
     const { unmount } = render(<SkillDefaultsNote onChanged={jest.fn()} />);
@@ -297,7 +371,7 @@ describe('The skills note on an upgraded install (MindStone-Agent #462)', () => 
     ).toBeEnabled();
   });
 
-  it('names a lister as a persona or a workflow, and announces the warning', async () => {
+  it('names a lister as a persona or a workflow, and keeps a status region for the warning', async () => {
     const skills = [
       {
         ...NOTE.skills[0],
