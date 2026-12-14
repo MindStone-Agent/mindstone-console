@@ -6,6 +6,15 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.8-beta] - 2026-12-14
+
+Tested with **MindStone-Agent 0.3.11-beta**.
+
+### What's new for you
+- **The Console signs who each request is for.** The Console signs the user and role it passes to MindStone with a key only the Console holds, and MindStone-Agent 0.3.11-beta checks the signature, so a request can't claim to be one of your Users or an Admin without the Console. MindStone-Agent's stack installer makes the key for you; a Console you run yourself gets it in README step 2.
+- **Upload a skill with its files.** On the Skills page, choose a skill's folder or a zip of it, check what was read (the skill's name, description and every file with its size), then make a draft and install it. A file MindStone refuses is named on the page with the reason.
+- **The Usage page keeps up with fast clicking.** Quick changes of view are now one request, and when more requests come in one second than each user is allowed, the page says "Too many requests. Wait a moment, then try again." with a Try again button, instead of showing no data. A refused export says so too.
+
 ### Added
 - **The Skills page uploads a skill with its files** (MindStone-Agent #403). An Admin chooses a skill's folder, or a zip of it, in "Upload a skill with files", and reviews what was read before making a draft: the id, label and description as plain text, and every file's path and size. The gateway checks every file; the Console only carries them.
   - The folder or zip holds SKILL.md, an optional skill.json, and the skill's files, either in a `files` folder or beside SKILL.md. A SKILL.md longer than 16,000 characters is added from the gateway host with `mindstone skill build --from-dir`.
@@ -207,7 +216,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.7-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.8-beta...HEAD
+[0.2.8-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.7-beta...v0.2.8-beta
 [0.2.7-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.6-beta...v0.2.7-beta
 [0.2.6-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.5-beta...v0.2.6-beta
 [0.2.5-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.4-beta...v0.2.5-beta
