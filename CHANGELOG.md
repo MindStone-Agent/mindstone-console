@@ -6,6 +6,12 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Added
+- **The Skills page's note for an upgraded install (MindStone-Agent #462).** With a MindStone-Agent that turns on only QA by default and has more built-in skills on from before, the Skills page says "MindStone now turns on only QA by default; N built-in skills are on here", with two actions. **Turn off the ones not used in the last 30 days** shows each of those skills with its last use and the personas or workflows that list it, with the ones MindStone found unused already checked; the Admin can check any others, and sees "<persona> still turns this on when active" under a checked skill a persona lists before confirming. **Keep them** leaves them. Either closes the note for good. The skills turned off go back to Off: nothing is uninstalled, and Turn on brings each back. If the skills changed since the list was read, the gateway refuses and the note shows the list as it is now. The admin proxy allows `GET skill-defaults` (read) and `POST skill-defaults/trim` and `skill-defaults/keep` (manage), the POSTs only as two segments as they arrived. An older MindStone-Agent has no note, and none shows.
+
+### Changed
+- **Skill states on the Skills page (MindStone-Agent #462):** an installed skill reads **On** (was "Active"), and `qa` **On (default)**. A built-in that is off by default reads **Off**, or **Off · on with <persona>** when a persona or workflow lists it, with **Turn on** (the Enable action, which needs advanced settings); one the active persona brings on reads **On with <persona>**. **Disabled** is only for a skill an Admin disabled, with Enable as before.
+
 ## [0.2.8-beta] - 2026-12-14
 
 Tested with **MindStone-Agent 0.3.11-beta**.

@@ -1,0 +1,249 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import SkillDefaultsNote, { type SkillDefaultsNoteData } from '../SkillDefaultsNote';
+
+jest.mock('~/hooks', () => {
+  const localize = (key: string, values?: Record<string, string>) =>
+    values ? `${key} ${Object.values(values).join(' ')}` : key;
+  return { useLocalize: () => localize };
+});
+
+const mockGet = jest.fn();
+const mockPost = jest.fn();
+jest.mock('librechat-data-provider', () => ({
+  ...jest.requireActual('librechat-data-provider'),
+  request: {
+    get: (...args: unknown[]) => mockGet(...args),
+    post: (...args: unknown[]) => mockPost(...args),
+  },
+}));
+
+const BASE = '/api/mindstone/admin';
+const NOTE: SkillDefaultsNoteData = {
+  show: true,
+  state: 'open',
+  usage: {
+    since: '2026-10-01T00:00:00.000Z',
+    judgeableFrom: '2026-10-31T00:00:00.000Z',
+    known: true,
+  },
+  etag: '"etag-1"',
+  skills: [
+    {
+      id: 'assessment-plan',
+      label: 'Security assessment plan',
+      lastLoad: null,
+      listedBy: [],
+      unused: true,
+    },
+    {
+      id: 'control-mapping',
+      label: 'Control mapping',
+      lastLoad: null,
+      listedBy: [
+        { kind: 'persona', id: 'grc-compliance-analyst', name: 'GRC / Compliance Analyst' },
+      ],
+      unused: false,
+    },
+    { id: 'deck-review', label: 'Deck review', lastLoad: null, listedBy: [], unused: true },
+    {
+      id: 'market-research',
+      label: 'Market research',
+      lastLoad: '2026-12-12T09:00:00.000Z',
+      listedBy: [],
+      unused: false,
+    },
+    { id: 'meeting-notes', label: 'Meeting notes', lastLoad: null, listedBy: [], unused: true },
+  ],
+};
+const refusal = (status: number, data: Record<string, unknown>) => ({ response: { status, data } });
+
+function renderNote(onChanged = jest.fn()) {
+  render(<SkillDefaultsNote onChanged={onChanged} />);
+  return onChanged;
+}
+const box = (id: string) => within(screen.getByTestId(`ms-skill-note-${id}`)).getByRole('checkbox');
+
+describe('The skills note on an upgraded install (MindStone-Agent #462)', () => {
+  afterEach(() => {
+    mockGet.mockReset();
+    mockPost.mockReset();
+  });
+
+  it('shows nothing on a gateway without the note, or when the note is closed', async () => {
+    mockGet.mockRejectedValueOnce(refusal(404, { error: 'unknown admin endpoint' }));
+    const { unmount } = render(<SkillDefaultsNote onChanged={jest.fn()} />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith(`${BASE}/skill-defaults`));
+    expect(screen.queryByTestId('ms-skill-note')).toBeNull();
+    unmount();
+    mockGet.mockResolvedValueOnce({ note: { ...NOTE, show: false, state: 'kept' } });
+    render(<SkillDefaultsNote onChanged={jest.fn()} />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('ms-skill-note')).toBeNull();
+  });
+
+  it('says how many built-ins are on, with the two actions', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    renderNote();
+    expect(await screen.findByText('com_mindstone_skill_note_title 5')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'com_mindstone_skill_note_trim' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'com_mindstone_skill_note_keep' }),
+    ).toBeInTheDocument();
+    // The list waits for the Admin to ask for it.
+    expect(screen.queryByRole('checkbox')).toBeNull();
+  });
+
+  it('lists every skill on, with its last use and what lists it; the unused ones start checked', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    renderNote();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
+    expect(screen.getAllByRole('checkbox')).toHaveLength(5);
+    expect(box('assessment-plan')).toBeChecked();
+    expect(box('deck-review')).toBeChecked();
+    expect(box('meeting-notes')).toBeChecked();
+    expect(box('control-mapping')).not.toBeChecked();
+    expect(box('market-research')).not.toBeChecked();
+    expect(screen.getByTestId('ms-skill-note-market-research')).toHaveTextContent(
+      'com_mindstone_skill_note_last_used',
+    );
+    expect(screen.getByTestId('ms-skill-note-deck-review')).toHaveTextContent(
+      'com_mindstone_skill_note_no_record',
+    );
+    expect(screen.getByTestId('ms-skill-note-control-mapping')).toHaveTextContent(
+      'com_mindstone_skill_note_listed_by GRC / Compliance Analyst',
+    );
+    expect(
+      screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm 3' }),
+    ).toBeEnabled();
+  });
+
+  it('warns before confirming a skill a persona still turns on', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    renderNote();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
+    expect(screen.queryByTestId('ms-skill-note-warning-control-mapping')).toBeNull();
+    fireEvent.click(box('control-mapping'));
+    expect(screen.getByTestId('ms-skill-note-warning-control-mapping')).toHaveTextContent(
+      'com_mindstone_skill_note_still_on GRC / Compliance Analyst',
+    );
+    fireEvent.click(box('control-mapping'));
+    expect(screen.queryByTestId('ms-skill-note-warning-control-mapping')).toBeNull();
+  });
+
+  it('turns off exactly the checked skills, with the etag it read, then hands the result to the page', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    mockPost.mockResolvedValue({
+      ok: true,
+      turnedOff: [],
+      note: { ...NOTE, show: false, state: 'trimmed' },
+    });
+    const onChanged = renderNote();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
+    // The Admin unchecks one suggestion and checks the persona-listed skill.
+    fireEvent.click(box('meeting-notes'));
+    fireEvent.click(box('control-mapping'));
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm 3' }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    expect(mockPost).toHaveBeenCalledWith(`${BASE}/skill-defaults/trim`, {
+      skills: ['assessment-plan', 'control-mapping', 'deck-review'],
+      etag: '"etag-1"',
+    });
+    await waitFor(() =>
+      expect(onChanged).toHaveBeenCalledWith(
+        'com_mindstone_skill_note_trimmed Security assessment plan, Control mapping, Deck review',
+      ),
+    );
+    expect(screen.queryByTestId('ms-skill-note')).toBeNull();
+  });
+
+  it('sends nothing with no skill checked', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    renderNote();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
+    for (const id of ['assessment-plan', 'deck-review', 'meeting-notes']) fireEvent.click(box(id));
+    const confirm = screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm 0' });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('shows the list again as it is now when the skills changed since it was read', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    const fresh: SkillDefaultsNoteData = {
+      ...NOTE,
+      etag: '"etag-2"',
+      skills: NOTE.skills
+        .filter((skill) => skill.id !== 'deck-review')
+        .map((skill) =>
+          skill.id === 'meeting-notes'
+            ? { ...skill, unused: false, lastLoad: '2026-12-14T08:00:00.000Z' }
+            : skill,
+        ),
+    };
+    mockPost.mockRejectedValueOnce(
+      refusal(409, { code: 'state_changed', error: 'changed', note: fresh }),
+    );
+    const onChanged = renderNote();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm 3' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('com_mindstone_skill_note_changed');
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(screen.getAllByRole('checkbox')).toHaveLength(4);
+    expect(box('meeting-notes')).not.toBeChecked();
+    expect(box('assessment-plan')).toBeChecked();
+    mockPost.mockResolvedValueOnce({ ok: true });
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm 1' }));
+    await waitFor(() =>
+      expect(mockPost).toHaveBeenLastCalledWith(`${BASE}/skill-defaults/trim`, {
+        skills: ['assessment-plan'],
+        etag: '"etag-2"',
+      }),
+    );
+  });
+
+  it('keeps them: the note closes for good', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    mockPost.mockResolvedValue({ ok: true, note: { ...NOTE, show: false, state: 'kept' } });
+    const onChanged = renderNote();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_keep' }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith(`${BASE}/skill-defaults/keep`, {}));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledWith('com_mindstone_skill_note_kept'));
+    expect(screen.queryByTestId('ms-skill-note')).toBeNull();
+  });
+
+  it('says when it can suggest, before recording has run 30 days', async () => {
+    mockGet.mockResolvedValue({
+      note: {
+        ...NOTE,
+        usage: {
+          since: '2026-12-10T00:00:00.000Z',
+          judgeableFrom: '2027-01-09T00:00:00.000Z',
+          known: false,
+          unknownReason: 'too_soon',
+        },
+        skills: NOTE.skills.map((skill) => ({ ...skill, unused: false })),
+      },
+    });
+    renderNote();
+    expect(await screen.findByTestId('ms-skill-note-usage')).toHaveTextContent(
+      'com_mindstone_skill_note_too_soon',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_note_trim' }));
+    expect(
+      screen.getAllByRole('checkbox').every((input) => !(input as HTMLInputElement).checked),
+    ).toBe(true);
+  });
+
+  it('shows a refusal without a note as it came', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    mockPost.mockRejectedValueOnce(
+      refusal(400, { code: 'default_skill', error: 'qa is on by default' }),
+    );
+    renderNote();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm 3' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('qa is on by default');
+  });
+});
