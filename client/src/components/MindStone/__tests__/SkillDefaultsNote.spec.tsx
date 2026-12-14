@@ -287,19 +287,29 @@ describe('The skills note on an upgraded install (MindStone-Agent #462)', () => 
   });
 
   it.each([
-    ['a trim', 'com_mindstone_skill_note_confirm 3'],
-    ['a Keep', 'com_mindstone_skill_note_keep'],
+    [
+      'a trim',
+      'com_mindstone_skill_note_confirm 3',
+      {
+        code: 'not_on',
+        error: 'not on here now: deck-review',
+        note: { ...NOTE, show: false, state: 'open', skills: [] },
+      },
+    ],
+    [
+      'a Keep',
+      'com_mindstone_skill_note_keep',
+      {
+        code: 'no_note',
+        error: 'there is no note to close on this install',
+        note: { ...NOTE, show: false },
+      },
+    ],
   ])(
     'any other refusal whose note cannot show gives the page the gateway words as an error, not "closed elsewhere" (%s)',
-    async (_n, button) => {
+    async (_n, button, body) => {
       mockGet.mockResolvedValue({ note: NOTE });
-      mockPost.mockRejectedValueOnce(
-        refusal(409, {
-          code: 'not_on',
-          error: 'not on here now: deck-review',
-          note: { ...NOTE, show: false, state: 'open', skills: [] },
-        }),
-      );
+      mockPost.mockRejectedValueOnce(refusal(409, body));
       const onChanged = renderNote();
       if (button !== 'com_mindstone_skill_note_keep') {
         fireEvent.click(
@@ -309,7 +319,7 @@ describe('The skills note on an upgraded install (MindStone-Agent #462)', () => 
       fireEvent.click(await screen.findByRole('button', { name: button }));
       await waitFor(() =>
         expect(onChanged).toHaveBeenCalledWith(
-          'com_mindstone_skill_note_gone not on here now: deck-review',
+          `com_mindstone_skill_note_gone ${body.error}`,
           false,
         ),
       );
@@ -317,6 +327,33 @@ describe('The skills note on an upgraded install (MindStone-Agent #462)', () => 
       expect(screen.queryByTestId('ms-skill-note')).toBeNull();
     },
   );
+
+  it('drops a full stop at the end of the gateway words, so the line has one', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    mockPost.mockRejectedValueOnce(
+      refusal(409, { code: 'no_note', error: 'nothing to close.', note: { ...NOTE, show: false } }),
+    );
+    const onChanged = renderNote();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_keep' }));
+    await waitFor(() =>
+      expect(onChanged).toHaveBeenCalledWith(
+        'com_mindstone_skill_note_gone nothing to close',
+        false,
+      ),
+    );
+  });
+
+  it('a refusal with no words of its own says so plainly, once', async () => {
+    mockGet.mockResolvedValue({ note: NOTE });
+    mockPost.mockRejectedValueOnce(
+      refusal(409, { code: 'no_note', note: { ...NOTE, show: false } }),
+    );
+    const onChanged = renderNote();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_keep' }));
+    await waitFor(() =>
+      expect(onChanged).toHaveBeenCalledWith('com_mindstone_skill_note_gone_plain', false),
+    );
+  });
 
   it('after a refusal that refreshed the list with nothing to suggest, focus goes to the line saying so', async () => {
     mockGet.mockResolvedValue({ note: NOTE });

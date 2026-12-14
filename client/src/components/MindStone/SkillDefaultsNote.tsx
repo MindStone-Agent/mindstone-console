@@ -178,9 +178,9 @@ export default function SkillDefaultsNote({
         // and the page shows the gateway's words as an error and reloads.
         show(null);
         await onChanged(
-          localize('com_mindstone_skill_note_gone', {
-            0: text ?? localize('com_mindstone_not_changed'),
-          }),
+          text
+            ? localize('com_mindstone_skill_note_gone', { 0: text.replace(/\.$/, '') })
+            : localize('com_mindstone_skill_note_gone_plain'),
           false,
         );
       } else if (fresh) {

@@ -3146,6 +3146,7 @@
   "com_mindstone_skill_note_changed": "The skills changed since this list was read. Check it again.",
   "com_mindstone_skill_note_changed_closed": "The skills were changed elsewhere meanwhile (kept or turned off in another tab), so this note is closed. Nothing more was turned off.",
   "com_mindstone_skill_note_gone": "The note can't show now: {{0}}. Nothing was turned off.",
+  "com_mindstone_skill_note_gone_plain": "The note can't show now. Nothing was turned off.",
   "com_mindstone_skill_note_unreadable": "The skills note couldn't be read: {{0}}",
   "com_mindstone_skill_note_lister_persona": "persona {{0}}",
   "com_mindstone_skill_note_lister_workflow": "workflow {{0}}",

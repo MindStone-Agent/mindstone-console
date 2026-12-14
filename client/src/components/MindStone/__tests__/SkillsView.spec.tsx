@@ -1394,6 +1394,71 @@ describe('MindStone Skill Builder page', () => {
     });
   });
 
+  describe("the skills note's refusals on the page (MindStone-Agent #462)", () => {
+    const NOTE = {
+      show: true,
+      state: 'open',
+      usage: { known: true },
+      etag: '"etag-1"',
+      skills: [
+        { id: 'deck-review', label: 'Deck review', lastLoad: null, listedBy: [], unused: true },
+      ],
+    };
+    beforeEach(() => {
+      mockGet.mockImplementation((url: string) => {
+        if (url === `${BASE}/skills`) return Promise.resolve({ skills: [] });
+        if (url === `${BASE}/permissions`)
+          return Promise.resolve({ permissions: { advancedSettings: true } });
+        if (url === `${BASE}/skill-defaults`) return Promise.resolve({ note: NOTE });
+        return Promise.reject(new Error(`unexpected ${url}`));
+      });
+    });
+
+    it('a refusal that leaves no note to show is an error on the page, and the list is read again', async () => {
+      mockPost.mockRejectedValueOnce(
+        refusal(409, {
+          code: 'not_on',
+          error: 'not a built-in skill that is on here: deck-review',
+          note: { ...NOTE, show: false, skills: [] },
+        }),
+      );
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
+      fireEvent.click(
+        screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm_one 1' }),
+      );
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent(
+          'com_mindstone_skill_note_gone not a built-in skill that is on here: deck-review',
+        ),
+      );
+      expect(screen.getByRole('status')).toHaveClass('text-status-error');
+      expect(screen.queryByTestId('ms-skill-note')).toBeNull();
+      await waitFor(() =>
+        expect(mockGet.mock.calls.filter(([url]) => url === `${BASE}/skills`)).toHaveLength(2),
+      );
+      await waitFor(() => expect(screen.getByRole('status')).toHaveFocus());
+    });
+
+    it('a note closed elsewhere is said as news, not an error', async () => {
+      mockPost.mockRejectedValueOnce(
+        refusal(409, {
+          code: 'note_closed',
+          error: 'the note was closed (trimmed) since it was read; nothing changed',
+          note: { ...NOTE, show: false, state: 'trimmed' },
+        }),
+      );
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_keep' }));
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent(
+          'com_mindstone_skill_note_changed_closed',
+        ),
+      );
+      expect(screen.getByRole('status')).toHaveClass('text-status-success');
+    });
+  });
+
   it('drafts a skill from scratch, then opens the draft for review', async () => {
     gateway(true);
     renderPage();
