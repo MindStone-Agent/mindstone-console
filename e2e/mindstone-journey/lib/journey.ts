@@ -257,6 +257,40 @@ const stall = require('./stall.js') as {
   responseOrStall: (page: Page, request: { method: string; path: string; timeoutMs?: number }, action: () => Promise<unknown>) => Promise<{ status: number }>;
 };
 export const isStall = stall.isStall;
+
+// The harness's own signer (MindStone-Agent #394), shared with run-journey.sh's probes and checked by
+// lib/sign-identity.selftest.mjs against the contract's test vectors.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const identity = require('./sign-identity.js') as {
+  signedRequestHeaders: (request: {
+    keyFile: string | undefined;
+    method: string;
+    url: string;
+    root: string;
+    body?: string | null;
+    headers: Record<string, string>;
+  }) => Record<string, string>;
+};
+
+/**
+ * `headers` with a request-scope identity signature for this exact request, made right before it is
+ * sent, with the Console's key (UAT_IDENTITY_KEY_FILE); unchanged when the install has no key.
+ */
+function signedForGateway(
+  method: string,
+  url: string,
+  headers: Record<string, string>,
+  body?: string,
+): Record<string, string> {
+  return identity.signedRequestHeaders({
+    keyFile: process.env.UAT_IDENTITY_KEY_FILE,
+    method,
+    url,
+    root: process.env.UAT_GATEWAY_URL ?? url,
+    body: body ?? null,
+    headers,
+  });
+}
 /** Each harness request's timeout (UAT_API_TIMEOUT_MS, default 30 s): a request with no answer by then is a STALL. */
 export const API_TIMEOUT_MS = stall.apiTimeoutMs();
 /** Every STALL of the run, one `<step>\t<message>` line each, for SUMMARY's stalls line. */
@@ -830,7 +864,12 @@ export async function probeGatewayAdmin(route: string): Promise<{ route: string;
     ['x-mindstone-user-role', 'admin'],
   ]);
   // Times out like consoleApi: no answer in API_TIMEOUT_MS is "STALL: GET <route> no response in Ns", recorded.
-  const response = await stall.nodeFetch(`${base}${route}`, { headers, timeoutMs: API_TIMEOUT_MS }).catch(stallRecorded);
+  const response = await stall
+    .nodeFetch(`${base}${route}`, {
+      headers: signedForGateway('GET', `${base}${route}`, headers),
+      timeoutMs: API_TIMEOUT_MS,
+    })
+    .catch(stallRecorded);
   let body: { error?: string } = {};
   try {
     body = JSON.parse(response.text) as { error?: string };
@@ -858,7 +897,12 @@ export async function gatewayJson<T = unknown>(
     ['x-mindstone-user-id', caller.userId],
     ['x-mindstone-user-role', caller.role],
   ]);
-  const response = await stall.nodeFetch(`${base}${route}`, { headers, timeoutMs: API_TIMEOUT_MS }).catch(stallRecorded);
+  const response = await stall
+    .nodeFetch(`${base}${route}`, {
+      headers: signedForGateway('GET', `${base}${route}`, headers),
+      timeoutMs: API_TIMEOUT_MS,
+    })
+    .catch(stallRecorded);
   let json: unknown;
   try {
     json = JSON.parse(response.text);
@@ -887,11 +931,12 @@ export async function gatewayPostJson<T = unknown>(
     ['x-mindstone-user-role', caller.role],
     ['content-type', 'application/json'],
   ]);
+  const text = JSON.stringify(body);
   const response = await stall
     .nodeFetch(`${base}${route}`, {
       method: 'POST',
-      headers,
-      body: JSON.stringify(body),
+      headers: signedForGateway('POST', `${base}${route}`, headers, text),
+      body: text,
       timeoutMs: API_TIMEOUT_MS,
     })
     .catch(stallRecorded);

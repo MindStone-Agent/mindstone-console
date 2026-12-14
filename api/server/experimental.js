@@ -56,7 +56,16 @@ const {
   createCodeApiUploadRegistry,
   cacheConfig,
   createClusteredFileSweep,
+  loadMindStoneIdentityKey,
 } = require('@librechat/api');
+
+/**
+ * The MindStone identity signing key (MindStone-Agent #394): read here, before any worker is forked, and the variable
+ * is left empty in process.env. Each worker inherits the empty variable; its own dotenv loads don't override a variable
+ * that is set, so a worker has no key and signs nothing, and a gateway that checks signed identity refuses its requests.
+ * MindStone installs run api/server/index.js.
+ */
+const identityKeyAtStart = loadMindStoneIdentityKey();
 const { connectDb, indexSync } = require('~/db');
 const initializeOAuthReconnectManager = require('./services/initializeOAuthReconnectManager');
 const { capabilityContextMiddleware } = require('./middleware/roles/capabilities');
@@ -190,6 +199,11 @@ const flushRedisCache = async () => {
  */
 if (cluster.isMaster) {
   logger.info(wrapLogMessage(`Master ${process.pid} is starting...`));
+  if (identityKeyAtStart === 'loaded') {
+    logger.warn(
+      "[mindstone] this cluster entry's workers get an empty MINDSTONE_IDENTITY_SIGNING_KEY, so their requests to the MindStone gateway are not signed. Run api/server/index.js to sign.",
+    );
+  }
   logger.info(`Spawning ${workers} workers to simulate multi-pod environment`);
 
   let activeWorkers = 0;

@@ -73,6 +73,13 @@ endpoints:
       # message, so it is sent each time and the message reads the same. A new turn, a regenerate and
       # an edit of a user message still carry their own files.
       resendFiles: 'text'
+      # No retries (MindStone-Agent #394). A run signs its identity headers once and reuses them for
+      # every call, and the gateway accepts that signature for 300 s, so a run's calls must start
+      # within it: a summary (at most 180 s on the gateway) and then the chat, with no retry in
+      # between. A retried chat call would also run the turn on the gateway a second time.
+      # maxRetries is a client option: it never reaches the gateway in the request body.
+      addParams:
+        maxRetries: 0
       headers:
         x-mindstone-user-id: '{{LIBRECHAT_USER_ID}}'
         x-mindstone-user-role: '{{LIBRECHAT_USER_ROLE}}'
