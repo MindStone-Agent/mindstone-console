@@ -14,6 +14,11 @@ jest.mock('@librechat/data-schemas', () => ({
   SystemCapabilities: { ACCESS_ADMIN: 'access:admin', READ_CONFIGS: 'read:configs' },
 }));
 
+// The per-user limit (MindStone-Agent #394) has its own spec (mindstoneSigning.spec.js); here it would
+// count this file's many requests as one user's.
+jest.mock('~/server/middleware/limiters/mindstoneUserLimiter', () => ({
+  mindStoneUserLimiter: (req, res, next) => next(),
+}));
 jest.mock('~/server/middleware', () => ({
   requireJwtAuth: (req, res, next) =>
     req.user ? next() : res.status(401).json({ message: 'Unauthorized' }),

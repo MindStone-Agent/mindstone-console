@@ -1,0 +1,2 @@
+signed-identity-signer-v1
+This release of the Console signs forwarded identity for the MindStone gateway (MindStone-Agent docs/gateway/SIGNED_IDENTITY.md).

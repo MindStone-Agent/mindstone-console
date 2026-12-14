@@ -821,8 +821,8 @@ describe('MindStone admin proxy', () => {
       expect(url).toBe(
         'http://gateway.test:19790/admin/personas/analyst/knowledgebases/notes/sources',
       );
-      expect(init.body.length).toBe(JSON.stringify(body).length);
-      expect(init.body === JSON.stringify(body)).toBe(true);
+      expect(init.body.length).toBe(Buffer.byteLength(JSON.stringify(body)));
+      expect(Buffer.from(JSON.stringify(body)).equals(init.body)).toBe(true);
     });
 
     it('takes its limit from the one constant, the gateway request limit', () => {
@@ -1014,7 +1014,7 @@ describe('MindStone admin proxy', () => {
       const [url, init] = fetchMock.mock.calls[0];
       expect(url).toBe('http://gateway.test:19790/admin/skills/drafts');
       expect(init.method).toBe('POST');
-      expect(init.body === JSON.stringify(body)).toBe(true);
+      expect(Buffer.from(JSON.stringify(body)).equals(init.body)).toBe(true);
     });
 
     it('forwards a small draft read by the same reader, and its answer', async () => {
@@ -1408,7 +1408,7 @@ describe('MindStone admin proxy', () => {
         ['POST', 'http://gateway.test:19790/admin/knowledgebases/documents/sources'],
         ['DELETE', `http://gateway.test:19790/admin/knowledgebases/documents/sources/${DOC}`],
       ]);
-      expect(fetchMock.mock.calls[1][1].body).toBe(
+      expect(fetchMock.mock.calls[1][1].body.toString('utf8')).toBe(
         JSON.stringify({ kind: 'document', title: 'handbook.md', content: '# Handbook' }),
       );
     });
@@ -1420,7 +1420,7 @@ describe('MindStone admin proxy', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       const [url, init] = fetchMock.mock.calls[0];
       expect(url).toBe('http://gateway.test:19790/admin/knowledgebases/documents/sources');
-      expect(init.body === JSON.stringify(body)).toBe(true);
+      expect(Buffer.from(JSON.stringify(body)).equals(init.body)).toBe(true);
     });
 
     it('refuses a body over the limit, and never calls the gateway', async () => {
