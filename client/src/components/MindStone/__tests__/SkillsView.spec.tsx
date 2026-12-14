@@ -155,7 +155,8 @@ describe('MindStone Skill Builder page', () => {
     expect(big).not.toHaveTextContent('com_mindstone_skill_state_active');
     // Without skills on demand, the old wording: it is not the on-demand one.
     expect(big).not.toHaveTextContent('com_mindstone_skill_state_over_budget_on_demand');
-    expect(screen.getByText('com_mindstone_skill_installed_list 2')).toBeInTheDocument();
+    // Two installed, one of them on: the over-budget one isn't counted as on (its row doesn't say On).
+    expect(screen.getByText('com_mindstone_skill_installed_list 2 1')).toBeInTheDocument();
     expect(screen.getByText('com_mindstone_skill_draft_list 2')).toBeInTheDocument();
     // A broken skill shows its error and can't be opened.
     const broken = screen.getByTestId('ms-skill-draft-broken');
@@ -1778,6 +1779,17 @@ describe('Skill states on the Skills page (MindStone-Agent #462)', () => {
     expect(screen.getByTestId('ms-skill-installed-old-one')).toHaveTextContent(
       'com_mindstone_skill_state_disabled',
     );
+  });
+
+  it('the installed heading counts every installed skill, and as on only the rows that say On', async () => {
+    states(true);
+    renderPage();
+    await screen.findByTestId('ms-skill-installed-qa');
+    // Six installed: qa On (default), weekly-report On, market-research On with a persona; deck-review Off,
+    // control-mapping Off on with, old-one Disabled. Three are on.
+    expect(
+      screen.getByRole('heading', { name: 'com_mindstone_skill_installed_list 6 3' }),
+    ).toBeInTheDocument();
   });
 
   it('offers Turn on for a skill off by default, and Enable only for one an Admin disabled', async () => {

@@ -2,8 +2,8 @@
  * MindStone Skill Builder (MindStone-Agent #104): the skills the gateway
  * knows (installed, drafts and built-ins), a form that drafts a new one from
  * a built-in or from scratch, and the draft review: read it, then install or
- * discard it. An installed skill is active: the agent sees it on the owner's
- * turns. Installing needs advanced settings, as approving a skill that the
+ * discard it. An installed skill is On or Off (MindStone-Agent #462); the agent
+ * uses the On ones on an Admin's turns. Installing needs advanced settings, as approving a skill that the
  * agent proposed in chat does; drafting doesn't, and neither does uninstalling
  * (mindstone-console #117): each installed skill has an Uninstall button that
  * says what it does before it does it.
@@ -619,6 +619,16 @@ export default function MindStoneSkillsView() {
     }
     return [state[skill.source]];
   };
+  // A row is on when the label it shows first says so (On, On (default), On with): the heading counts the rows' own state.
+  const ON_LABELS: TranslationKeys[] = [
+    'com_mindstone_skill_state_active',
+    'com_mindstone_skill_state_on_default',
+    'com_mindstone_skill_state_on_with',
+  ];
+  const rowIsOn = (skill: StateFlags) => {
+    const first = stateOf(skill)[0];
+    return ON_LABELS.includes(Array.isArray(first) ? first[0] : first);
+  };
   const stateText = (skill: StateFlags) =>
     stateOf(skill)
       .map((label) => (Array.isArray(label) ? localize(label[0], label[1]) : localize(label)))
@@ -689,7 +699,10 @@ export default function MindStoneSkillsView() {
           return (
             <section key={source} className={card} aria-labelledby={`ms-skills-${source}`}>
               <h2 id={`ms-skills-${source}`} className="mb-2 text-lg font-medium">
-                {localize(heading[source], { 0: String(group.length) })}
+                {localize(heading[source], {
+                  0: String(group.length),
+                  ...(source === 'installed' ? { 1: String(group.filter(rowIsOn).length) } : {}),
+                })}
               </h2>
               {group.length === 0 ? (
                 <p className="text-sm text-text-secondary">

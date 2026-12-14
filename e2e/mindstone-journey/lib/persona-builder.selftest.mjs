@@ -159,8 +159,17 @@ check(sv({ built: components(A, { skillsInPrompt: undefined }) }).reasons.some((
 check(sv({ built: undefined }).reasons.some((r) => /no metadata.personaComponents/.test(r)), 'skills: no personaComponents on A fails');
 check(sv({ control: components(B, { skills: 'all', skillsInPrompt: [P] }) }).reasons.some((r) => /positive control/.test(r)), "skills: B's prompt missing the other skill fails the positive control");
 check(sv({ control: components(B, { skills: [P] }) }).reasons.some((r) => /should list none/.test(r)), 'skills: a control persona that lists skills fails');
+check(
+  sv({ control: components(B, { skills: 'all', skillsInPrompt: [] }) }).reasons.some((r) =>
+    /positive control/.test(r),
+  ),
+  'skills: a control persona with no list that gets no skill fails the positive control',
+);
 const one = skillsVerdict({ picked: P, installed: [P], built, control: undefined });
-check(!one.provable && one.reasons.length === 0 && /only one skill is installed/.test(one.why), 'skills: with one installed skill the restriction is not provable (PENDING), not a pass');
+check(
+  !one.provable && one.reasons.length === 0 && /only one skill is on/.test(one.why),
+  'skills: with one installed skill the restriction is not provable (PENDING), not a pass',
+);
 
 // --- personaRestore: J10's finally puts the active persona back ---
 const pr = (before, now, known = [A, B, 'journey-x']) => personaRestore({ before, now, known });

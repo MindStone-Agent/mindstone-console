@@ -873,7 +873,13 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
     await expect(skills).toBeVisible();
     await expect(page.getByTestId('ms-skill-builtin-integration-builder')).toBeVisible();
     // The qa skill is installed on a fresh stack, with nothing done (MindStone-Agent #342 item 4: QA is mandatory).
-    await expect(page.getByTestId('ms-skill-installed-qa'), 'qa is installed by default').toContainText('Active');
+    // MindStone-Agent #462: qa is the one built-in on by default, and its row says so (com_mindstone_skill_state_on_default).
+    const qaRow = page.getByTestId('ms-skill-installed-qa');
+    await expect(
+      qaRow.getByText('· On (default)', { exact: true }),
+      'qa is installed and on by default',
+    ).toBeVisible();
+    await expect(qaRow, 'qa is not disabled').not.toContainText('Disabled');
     await shot(page, testInfo, 'skills');
   });
 
@@ -920,7 +926,13 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
     await shot(page, testInfo, 'scratch-draft');
     await detail.getByRole('button', { name: 'Install', exact: true }).click();
     await expect(page.getByRole('status')).toContainText(`Installed ${consoleSkill}`);
-    await expect(page.getByTestId(`ms-skill-installed-${consoleSkill}`)).toContainText('Active');
+    // An installed skill that is on reads On (com_mindstone_skill_state_active, #462); never Disabled.
+    const consoleRow = page.getByTestId(`ms-skill-installed-${consoleSkill}`);
+    await expect(
+      consoleRow.getByText('· On', { exact: true }),
+      `${consoleSkill} is installed and on`,
+    ).toBeVisible();
+    await expect(consoleRow, `${consoleSkill} is not disabled`).not.toContainText('Disabled');
     await expect(page.getByTestId(`ms-skill-draft-${consoleSkill}`)).toHaveCount(0);
     await shot(page, testInfo, 'installed');
   });
@@ -982,7 +994,12 @@ test('J7 Skill Builder from the Console and from chat', async ({}, testInfo) => 
     await expect(page.getByRole('status')).toContainText('Approved.');
     await navigate(page, '/mindstone/skills');
     await expect(skills).toBeVisible();
-    await expect(page.getByTestId(`ms-skill-installed-${chatSkill}`)).toContainText('Active');
+    const chatRow = page.getByTestId(`ms-skill-installed-${chatSkill}`);
+    await expect(
+      chatRow.getByText('· On', { exact: true }),
+      `${chatSkill} is installed and on`,
+    ).toBeVisible();
+    await expect(chatRow, `${chatSkill} is not disabled`).not.toContainText('Disabled');
     await shot(page, testInfo, 'chat-skill-installed');
   });
 
@@ -2757,17 +2774,42 @@ test('J10 persona builder in the Console: a skill and a private KB, saved not ac
         'J10 was not judged. J9 and J12 change it and put it back; if one could not, restore-failures.tsv names it.',
     );
   }
-  const skillList = await consoleApi<{ skills?: { id: string; source: string; error?: string }[] }>(page, 'GET', '/api/mindstone/admin/skills');
+  type SkillRow = {
+    id: string;
+    source: string;
+    error?: string;
+    disabled?: boolean;
+    offByDefault?: boolean;
+  };
+  const skillList = await consoleApi<{ skills?: SkillRow[] }>(
+    page,
+    'GET',
+    '/api/mindstone/admin/skills',
+  );
   const installed = (skillList.json.skills ?? []).filter((s) => s.source === 'installed' && !s.error).map((s) => s.id).sort();
-  if (!installed.length) throw new Error('blocked: no installed skill to pick (J7 installs two); J10 was not judged');
-  const picked = installed[0];
+  // The skills that are on for a persona that lists none (MindStone-Agent #462): installed, not disabled by an Admin, not
+  // off by default. That is qa plus what the journey installed (J7's two) or turned on, read from the gateway's own
+  // rows (a row is `disabled` when an Admin disabled it or it is off by default; `offByDefault` even while the active
+  // persona brings it on, which a persona with no list doesn't).
+  const onSkills = (skillList.json.skills ?? [])
+    .filter(
+      (s) => s.source === 'installed' && !s.error && s.disabled !== true && s.offByDefault !== true,
+    )
+    .map((s) => s.id)
+    .sort();
+  if (!onSkills.length) {
+    throw new Error(
+      'blocked: no skill is on to pick (qa is on by default and J7 installs two); J10 was not judged',
+    );
+  }
+  const picked = onSkills[0];
   const globals = await consoleApi<{ knowledgebases?: { id: string; error?: string }[] }>(page, 'GET', '/api/mindstone/admin/knowledgebases');
   expect(globals.status, 'GET /api/mindstone/admin/knowledgebases (the editor lists global collections from it)').toBe(200);
   const globalKb = (globals.json.knowledgebases ?? []).find((kb) => !kb.error)?.id;
   const activeBefore = (await listPersonas()).active ?? null;
   note(
     testInfo,
-    `installed skills: ${installed.join(', ')} (picked ${picked}); global KBs: ${globalKb ?? 'none on this install, so none attached'}; active persona before: ${activeBefore ?? 'none'}`,
+    `installed skills: ${installed.join(', ')}; on: ${onSkills.join(', ')} (picked ${picked}); global KBs: ${globalKb ?? 'none on this install, so none attached'}; active persona before: ${activeBefore ?? 'none'}`,
   );
 
   // Fresh ids and a fact token only this run uses, so nothing earlier can match. The token shares nothing with the
@@ -2778,7 +2820,17 @@ test('J10 persona builder in the Console: a skill and a private KB, saved not ac
   const KB = `j10-facts-${stamp}`;
   const token = `${['lumen', 'corvid', 'tallow', 'quill'][Date.now() % 4]}-${Math.random().toString(36).slice(2, 8).padEnd(6, '7')}`;
   const descA = 'Built by the journey test: one skill and a private knowledge base.';
-  const proof: Record<string, unknown> = { A, B, KB, token, picked, installed, globalKb: globalKb ?? null, activeBefore };
+  const proof: Record<string, unknown> = {
+    A,
+    B,
+    KB,
+    token,
+    picked,
+    installed,
+    onSkills,
+    globalKb: globalKb ?? null,
+    activeBefore,
+  };
   const saveProof = () => attachText(testInfo, 'evidence.json', JSON.stringify(proof, null, 2));
   const editor = page.getByTestId('ms-persona-editor');
 
@@ -2960,7 +3012,12 @@ test('J10 persona builder in the Console: a skill and a private KB, saved not ac
     });
 
     // Only the picked skill in A's prompt, from the turn records; B (none listed) is the positive control.
-    const skills = skillsVerdict({ picked, installed, built: built.components, control: control.components });
+    const skills = skillsVerdict({
+      picked,
+      installed: onSkills,
+      built: built.components,
+      control: control.components,
+    });
     proof.skills = skills;
     await saveProof();
     note(testInfo, `skills: ${skills.reasons.length ? `NOT shown: ${skills.reasons.join('; ')}` : skills.provable ? `only ${picked} in A's prompt; ${skills.why}` : skills.why}`);
