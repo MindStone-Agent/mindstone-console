@@ -12,6 +12,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Constants, request } from 'librechat-data-provider';
 import { useLocalize } from '~/hooks';
+import { isRateLimited } from './usageReport';
 
 type PlanItem = { text: string; status: 'pending' | 'in_progress' | 'done' };
 /** A plan with the conversation it was read for: shown only while that conversation is the open one. */
@@ -48,6 +49,8 @@ export default function PlanCard({
   const [open, setOpen] = useState(true);
   const [clearing, setClearing] = useState(false);
   const [error, setError] = useState(false);
+  /** The last read was refused by the per-user limit: the plan on screen is what was read before. */
+  const [refreshFailed, setRefreshFailed] = useState(false);
   /** Bumped by each successful Clear: a read that started before it is stale and dropped. */
   const generation = useRef(0);
   const titleId = useId();
@@ -61,6 +64,7 @@ export default function PlanCard({
       }
       const startedAt = generation.current;
       try {
+        setRefreshFailed(false);
         const answer = await request.get<{
           ok?: boolean;
           items?: PlanItem[];
@@ -80,9 +84,15 @@ export default function PlanCard({
               }
             : null,
         );
-      } catch {
+      } catch (failure) {
+        if (signal.cancelled) return;
+        // Refused by the limit: the plan read before stays, with a line to say it wasn't refreshed.
+        if (isRateLimited(failure)) {
+          setRefreshFailed(true);
+          return;
+        }
         // The gateway unreachable, or a 404 from an older Console server: nothing to show.
-        if (!signal.cancelled) setPlan(null);
+        setPlan(null);
       }
     },
     [id],
@@ -122,6 +132,9 @@ export default function PlanCard({
   // A plan read for another conversation (the one just left, its new one still loading) is never shown.
   if (!id || !plan || plan.id !== id) return null;
   const shown = plan;
+  let notice = '';
+  if (error) notice = localize('com_mindstone_plan_clear_failed');
+  else if (refreshFailed) notice = localize('com_mindstone_plan_refresh_failed');
   const summary = localize('com_mindstone_plan_summary', {
     0: String(shown.counts.done),
     1: String(shown.counts.total),
@@ -180,7 +193,7 @@ export default function PlanCard({
         </ol>
       )}
       <p role="alert" className="text-xs text-status-error" data-testid="ms-plan-error">
-        {error ? localize('com_mindstone_plan_clear_failed') : ''}
+        {notice}
       </p>
     </section>
   );

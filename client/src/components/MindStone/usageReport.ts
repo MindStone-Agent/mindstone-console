@@ -265,16 +265,44 @@ export async function downloadExport(
 /** At most this many day pages (500 days each) are read for a week or month view. */
 export const MAX_DAY_PAGES = 20;
 
+/**
+ * Day pages started in any one second. The page's requests share the signed-in user's 10 a second
+ * (api/server/middleware/limiters/mindstoneUserLimiter.js); 500 is the gateway's largest page, so a long
+ * range is paced instead: at most half the budget, leaving the rest for the page's other requests.
+ */
+export const DAY_PAGES_PER_SECOND = 5;
+
+/** True when the Console's per-user limit refused the request (429, or its own code). */
+export function isRateLimited(error: unknown): boolean {
+  const response = (error as { response?: { status?: number; data?: { code?: unknown } } })
+    ?.response;
+  return response?.status === 429 || response?.data?.code === 'rate_limited';
+}
+
 /** Every day group within the filter, newest first, following the gateway's cursor. */
-export async function fetchAllDays(filter: UsageFilter): Promise<{
+export async function fetchAllDays(
+  filter: UsageFilter,
+  /** True once the answer is no longer wanted (another view was chosen): no further page is asked for. */
+  superseded: () => boolean = () => false,
+): Promise<{
   summary: UsageSummary;
   groups: UsageGroup[];
   truncated: boolean;
 }> {
+  /** When each page was started, for the pace. */
+  const started: number[] = [Date.now()];
   let summary = await fetchSummary(filter, 'day', { sort: 'key', limit: 500 });
   const groups = [...(summary.groups ?? [])];
   let pages = 1;
   while (summary.next && pages < MAX_DAY_PAGES) {
+    // No more than DAY_PAGES_PER_SECOND page starts in any second.
+    if (superseded()) break;
+    if (started.length >= DAY_PAGES_PER_SECOND) {
+      const wait = started[started.length - DAY_PAGES_PER_SECOND] + 1000 - Date.now();
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+    if (superseded()) break;
+    started.push(Date.now());
     const page = await fetchSummary(filter, 'day', {
       sort: 'key',
       limit: 500,

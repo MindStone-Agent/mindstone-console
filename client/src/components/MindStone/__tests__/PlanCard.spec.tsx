@@ -245,3 +245,48 @@ it('Clear on a plan that has gone already (a 404) just hides the card', async ()
   fireEvent.click(await screen.findByTestId('ms-plan-clear'));
   await waitFor(() => expect(screen.queryByTestId('ms-plan')).toBeNull());
 });
+
+describe('a read refused by the per-user limit (429)', () => {
+  const refuse = () => {
+    mockGet.mockRejectedValueOnce({
+      response: { status: 429, data: { ok: false, code: 'rate_limited' } },
+    });
+  };
+
+  it('keeps the plan on screen and says it could not be refreshed', async () => {
+    const { rerender } = render(<PlanCard conversationId="c1" isSubmitting />);
+    await act(async () => undefined);
+    rerender(<PlanCard conversationId="c1" isSubmitting={false} />);
+    expect(await screen.findByTestId('ms-plan')).toBeInTheDocument();
+    refuse();
+    rerender(<PlanCard conversationId="c1" isSubmitting />);
+    rerender(<PlanCard conversationId="c1" isSubmitting={false} />);
+    expect(await screen.findByText('com_mindstone_plan_refresh_failed')).toBeInTheDocument();
+    expect(screen.getByTestId('ms-plan-items').querySelectorAll('li')).toHaveLength(3);
+    // The next read that is answered takes the line away.
+    rerender(<PlanCard conversationId="c1" isSubmitting />);
+    rerender(<PlanCard conversationId="c1" isSubmitting={false} />);
+    await waitFor(() =>
+      expect(screen.queryByText('com_mindstone_plan_refresh_failed')).not.toBeInTheDocument(),
+    );
+  });
+
+  it('with no plan shown for the conversation, shows nothing', async () => {
+    refuse();
+    const { container } = render(<PlanCard conversationId="c1" isSubmitting={false} />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
+    await act(async () => undefined);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it('any other failure still takes the card away, as before', async () => {
+    const { rerender } = render(<PlanCard conversationId="c1" isSubmitting />);
+    await act(async () => undefined);
+    rerender(<PlanCard conversationId="c1" isSubmitting={false} />);
+    await screen.findByTestId('ms-plan');
+    mockGet.mockRejectedValueOnce({ response: { status: 502, data: { ok: false } } });
+    rerender(<PlanCard conversationId="c1" isSubmitting />);
+    rerender(<PlanCard conversationId="c1" isSubmitting={false} />);
+    await waitFor(() => expect(screen.queryByTestId('ms-plan')).not.toBeInTheDocument());
+  });
+});

@@ -28,6 +28,7 @@ import {
   fetchAllDays,
   fetchScope,
   fetchSummary,
+  isRateLimited,
   money,
   rollUp,
 } from './usageReport';
@@ -83,6 +84,9 @@ const VIEWS: { view: View; label: TranslationKeys; adminOnly?: boolean }[] = [
   { view: 'conversation', label: 'com_mindstone_usage_by_chat' },
 ];
 
+/** How long a change of view, range or filter waits for the next one before it is read. */
+export const LOAD_DEBOUNCE_MS = 250;
+
 function errorText(error: unknown): string | undefined {
   const data = (error as { response?: { data?: { error?: unknown } } })?.response?.data;
   return typeof data?.error === 'string' ? data.error : undefined;
@@ -111,7 +115,12 @@ export default function UsageView() {
   const [truncated, setTruncated] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The failure shown was the per-user limit's refusal (429). */
+  const [limited, setLimited] = useState(false);
+  /** The scope read was refused by the limit: "own" is shown for now, and Try again reads it again. */
+  const [scopeRefused, setScopeRefused] = useState(false);
   const [exportNote, setExportNote] = useState<string | null>(null);
+  const [exportFailed, setExportFailed] = useState(false);
   const [conversation, setConversation] = useState<string | null>(null);
 
   const isAdmin = scope === 'all';
@@ -144,11 +153,26 @@ export default function UsageView() {
     [localize],
   );
 
+  /** Reads the scope. Only a refusal by the limit is told apart: any other failure is "own", as before. */
+  const readScope = useCallback(
+    () =>
+      fetchScope()
+        .then((read) => {
+          setScopeRefused(false);
+          setScope(read);
+          return read;
+        })
+        .catch((e) => {
+          setScopeRefused(isRateLimited(e));
+          setScope('own');
+          return 'own' as const;
+        }),
+    [],
+  );
+
   useEffect(() => {
-    fetchScope()
-      .then(setScope)
-      .catch(() => setScope('own'));
-  }, []);
+    void readScope();
+  }, [readScope]);
 
   /** Each load's number: only the newest one's answer is shown, so a slow earlier one can't overwrite it. */
   const loadSeq = useRef(0);
@@ -159,11 +183,12 @@ export default function UsageView() {
     const key = `${view}|${JSON.stringify(filter)}`;
     setLoading(true);
     setError(null);
+    setLimited(false);
     // The old cursor goes with the old rows: it pages the previous grouping, not this one.
     setNext(null);
     try {
       if (view === 'week' || view === 'month') {
-        const all = await fetchAllDays(filter);
+        const all = await fetchAllDays(filter, () => seq !== loadSeq.current);
         if (seq !== loadSeq.current) return;
         setLoaded({ for: key, groups: rollUp(all.groups, view), totals: all.summary.totals });
         setTruncated(all.truncated);
@@ -179,15 +204,45 @@ export default function UsageView() {
         setTruncated(false);
       }
     } catch (e) {
-      if (seq === loadSeq.current) setError(errorText(e) ?? '');
+      if (seq === loadSeq.current) {
+        setLimited(isRateLimited(e));
+        setError(errorText(e) ?? '');
+      }
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
   }, [scope, view, filter]);
 
+  /** The first read is at once; a later change of view, range or filter waits, so a burst is one read. */
+  const firstLoad = useRef(true);
+  const scopeRead = useRef(scope);
+  scopeRead.current = scope;
   useEffect(() => {
+    if (scope === null) return;
+    if (firstLoad.current) {
+      firstLoad.current = false;
+      void load();
+      return;
+    }
+    // Rows from before are not shown, and an answer still on its way is dropped: this change is the
+    // one that is read.
+    loadSeq.current += 1;
+    setLoading(true);
+    setError(null);
+    setLimited(false);
+    const timer = setTimeout(() => void load(), LOAD_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [load, scope]);
+
+  /** Try again after a refusal: the scope again if that was refused, then the rows. */
+  const retry = async () => {
+    if (scopeRefused) {
+      const read = await readScope();
+      // A scope that changed reads the rows through the effect; an unchanged one doesn't, so read here.
+      if (read !== scopeRead.current) return;
+    }
     void load();
-  }, [load]);
+  };
 
   const loadMore = async () => {
     if (!next || view === 'week' || view === 'month') return;
@@ -208,7 +263,10 @@ export default function UsageView() {
       );
       setNext(page.next ?? null);
     } catch (e) {
-      if (seq === loadSeq.current) setError(errorText(e) ?? '');
+      if (seq === loadSeq.current) {
+        setLimited(isRateLimited(e));
+        setError(errorText(e) ?? '');
+      }
     } finally {
       if (seq === loadSeq.current) setLoading(false);
     }
@@ -253,6 +311,7 @@ export default function UsageView() {
 
   const runExport = async (format: ExportFormat) => {
     setExportNote(null);
+    setExportFailed(false);
     try {
       if (format === 'csv') {
         const groupBy = view === 'week' || view === 'month' ? undefined : (view as GroupBy);
@@ -272,13 +331,16 @@ export default function UsageView() {
           : localize('com_mindstone_usage_report_done'),
       );
     } catch (e) {
+      setExportFailed(true);
       setExportNote(
-        errorText(e) ??
-          localize(
-            format === 'csv'
-              ? 'com_mindstone_usage_export_failed'
-              : 'com_mindstone_usage_report_failed',
-          ),
+        isRateLimited(e)
+          ? localize('com_mindstone_usage_rate_limited')
+          : (errorText(e) ??
+              localize(
+                format === 'csv'
+                  ? 'com_mindstone_usage_export_failed'
+                  : 'com_mindstone_usage_report_failed',
+              )),
       );
     }
   };
@@ -410,16 +472,36 @@ export default function UsageView() {
             </div>
           )}
           {exportNote && (
-            <p className="mt-2 text-sm text-text-secondary" role="status">
+            <p
+              className={cn(
+                'mt-2 text-sm',
+                exportFailed ? 'text-status-error' : 'text-text-secondary',
+              )}
+              role={exportFailed ? 'alert' : 'status'}
+              data-testid="ms-usage-export-note"
+            >
               {exportNote}
             </p>
           )}
         </section>
 
-        {error !== null && (
-          <p role="alert" className="text-status-error" data-testid="ms-usage-error">
-            {error || localize('com_mindstone_usage_load_failed')}
-          </p>
+        {(error !== null || scopeRefused) && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-status-error">
+            <p data-testid="ms-usage-error">
+              {limited || scopeRefused
+                ? localize('com_mindstone_usage_rate_limited')
+                : error || localize('com_mindstone_usage_load_failed')}
+            </p>
+            <button
+              type="button"
+              className={secondary}
+              data-testid="ms-usage-retry"
+              disabled={loading}
+              onClick={() => void retry()}
+            >
+              {localize('com_mindstone_usage_try_again')}
+            </button>
+          </div>
         )}
 
         {totals && (
@@ -511,7 +593,8 @@ export default function UsageView() {
           {loading && groups.length === 0 && (
             <p className="text-text-secondary">{localize('com_mindstone_loading')}</p>
           )}
-          {!loading && groups.length === 0 && (
+          {/* A refused or failed read is the banner's to say; it is never "no data". */}
+          {!loading && groups.length === 0 && error === null && (
             <p className="text-text-secondary" data-testid="ms-usage-empty">
               {localize('com_mindstone_usage_empty')}
             </p>

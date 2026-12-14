@@ -17,6 +17,7 @@ jest.mock('~/hooks', () => ({
 }));
 
 const BASE = '/api/mindstone-usage';
+const RATE_WORDS = 'Too many requests to MindStone. Try again in a moment.';
 let scope: 'all' | 'own';
 /** When set, the Chats summary waits for it: a slow answer, to catch rows left over from the last view. */
 let holdChats: Promise<void> | null = null;
@@ -25,6 +26,20 @@ let chatsAnswered = false;
 /** When set, the agent grouping fails. */
 let failAgents = false;
 const requested: string[] = [];
+/** A stand-in for the Console's per-user limit: 10 requests in any second, 429 past it. */
+let limitOn = false;
+const hits: number[] = [];
+/** Each request's start time, for the pace. */
+const startedAt: Record<string, number[]> = {};
+/** Groupings whose next summary read is refused (429), once each. */
+const refuseOnce = new Set<string>();
+/** The next scope read is refused (429). */
+let refuseScope = false;
+/** Day pages the gateway holds: more than one when the range is long. */
+let dayPages = 1;
+const refusal = () => ({
+  response: { status: 429, data: { ok: false, error: RATE_WORDS, code: 'rate_limited' } },
+});
 
 function totals(over: Record<string, unknown> = {}) {
   return {
@@ -49,13 +64,27 @@ const UNPRICED = totals({ calls: 2, totalTokens: 200, unpricedCalls: 2, pricing:
 
 const mockGet = jest.fn(async (url: string) => {
   requested.push(url);
-  if (url === `${BASE}/scope`) return { scope };
+  (startedAt[new URL(url, 'http://x').pathname] ??= []).push(Date.now());
+  if (limitOn) {
+    const now = Date.now();
+    while (hits.length && now - hits[0] >= 1000) hits.shift();
+    hits.push(now);
+    if (hits.length > 10) throw refusal();
+  }
+  if (url === `${BASE}/scope`) {
+    if (refuseScope) {
+      refuseScope = false;
+      throw refusal();
+    }
+    return { scope };
+  }
   // The price table's reads (admins only): no models priced.
   if (url === `${BASE}/models`) return { ok: true, models: [] };
   if (url === '/api/mindstone/admin/usage/prices') return { ok: true, prices: [], etag: '"e1"' };
   const parsed = new URL(url, 'http://x');
   if (parsed.pathname === `${BASE}/summary`) {
     const groupBy = parsed.searchParams.get('groupBy');
+    if (groupBy && refuseOnce.delete(groupBy)) throw refusal();
     const all = totals({
       calls: 5,
       totalTokens: 500,
@@ -63,6 +92,18 @@ const mockGet = jest.fn(async (url: string) => {
       unpricedCalls: 2,
       pricing: 'partial',
     });
+    if (groupBy === 'day' && parsed.searchParams.get('limit') === '500' && dayPages > 1) {
+      const page = Number((parsed.searchParams.get('cursor') ?? 'p0').slice(1));
+      return {
+        ok: true,
+        scope,
+        currency: 'USD',
+        totals: all,
+        groupBy,
+        groups: [{ key: `2026-12-${String(10 + (page % 20)).padStart(2, '0')}`, ...PRICED }],
+        next: page + 1 < dayPages ? `p${page + 1}` : null,
+      };
+    }
     if (groupBy === 'day') {
       return {
         ok: true,
@@ -170,6 +211,12 @@ beforeEach(() => {
   holdChats = null;
   chatsAnswered = false;
   failAgents = false;
+  limitOn = false;
+  hits.length = 0;
+  for (const key of Object.keys(startedAt)) delete startedAt[key];
+  refuseOnce.clear();
+  refuseScope = false;
+  dayPages = 1;
   requested.length = 0;
   mockGet.mockClear();
 });
@@ -266,6 +313,11 @@ describe('an admin', () => {
       release = resolve;
     });
     fireEvent.click(screen.getByTestId('ms-usage-view-conversation'));
+    // Chats is read once the page has waited out the burst of clicks (a click right after would
+    // replace it before it was asked for): its answer is held, and the day view is then chosen.
+    await waitFor(() =>
+      expect(requested.some((url) => url.includes('groupBy=conversation'))).toBe(true),
+    );
     fireEvent.click(screen.getByTestId('ms-usage-view-day'));
     expect(await screen.findByRole('button', { name: '2026-12-06' })).toBeInTheDocument();
     release();
@@ -335,6 +387,150 @@ describe('an admin', () => {
     expect(calls).toHaveTextContent('com_mindstone_usage_unpriced');
     fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_usage_back' }));
     expect(await screen.findByTestId('ms-usage-groups')).toBeInTheDocument();
+  });
+});
+
+describe('the per-user request limit', () => {
+  beforeEach(() => {
+    scope = 'all';
+  });
+  const summaries = () => requested.filter((url) => url.includes('/summary')).length;
+
+  it('a burst of view changes is one read: sixteen clicks stay far under the limit, no refusal shows', async () => {
+    limitOn = true;
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    const before = requested.length;
+    const views = ['day', 'week', 'month', 'user', 'agent', 'model', 'purpose', 'conversation'];
+    for (const view of [...views, ...views]) {
+      fireEvent.click(screen.getByTestId(`ms-usage-view-${view}`));
+    }
+    // The last click was Chats: its one read is what lands.
+    expect(await screen.findByRole('button', { name: 'conv-1' })).toBeInTheDocument();
+    expect(requested.length - before).toBe(1);
+    expect(screen.queryByTestId('ms-usage-error')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-usage-empty')).not.toBeInTheDocument();
+  });
+
+  it('a refused read never reads as no data: the banner says so, with Try again, and Try again reads it', async () => {
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    refuseOnce.add('model');
+    fireEvent.click(screen.getByTestId('ms-usage-view-model'));
+    const banner = await screen.findByTestId('ms-usage-error');
+    expect(banner).toHaveTextContent('com_mindstone_usage_rate_limited');
+    expect(screen.queryByTestId('ms-usage-empty')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ms-usage-totals')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ms-usage-retry'));
+    await waitFor(() => expect(screen.queryByTestId('ms-usage-error')).not.toBeInTheDocument());
+    // Read again, the answer is a real (empty) one, and only then does it say so.
+    expect(await screen.findByTestId('ms-usage-empty')).toBeInTheDocument();
+  });
+
+  it('a refused week or month read is the same: the banner, never no data', async () => {
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    refuseOnce.add('day');
+    fireEvent.click(screen.getByTestId('ms-usage-view-week'));
+    expect(await screen.findByTestId('ms-usage-error')).toHaveTextContent(
+      'com_mindstone_usage_rate_limited',
+    );
+    expect(screen.queryByTestId('ms-usage-empty')).not.toBeInTheDocument();
+  });
+
+  it('a refusal with no words of its own (a proxy) still says the limit', async () => {
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    mockGet.mockRejectedValueOnce({ response: { status: 429, data: 'Too Many Requests' } });
+    fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+    expect(await screen.findByTestId('ms-usage-error')).toHaveTextContent(
+      'com_mindstone_usage_rate_limited',
+    );
+  });
+
+  it('a refused scope read says so and keeps "own" for now; Try again reads the scope, then the rows', async () => {
+    refuseScope = true;
+    renderPage();
+    expect(await screen.findByTestId('ms-usage-error')).toHaveTextContent(
+      'com_mindstone_usage_rate_limited',
+    );
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'com_mindstone_usage_my_title' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-usage-view-user')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ms-usage-retry'));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'com_mindstone_usage_title' }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('ms-usage-view-user')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-usage-error')).not.toBeInTheDocument();
+    expect(requested.filter((url) => url === `${BASE}/scope`)).toHaveLength(2);
+  });
+
+  it('any other scope failure is still "own", with no banner', async () => {
+    mockGet.mockRejectedValueOnce({ response: { status: 502, data: { error: 'down' } } });
+    renderPage();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'com_mindstone_usage_my_title' }),
+    ).toBeInTheDocument();
+    await screen.findByTestId('ms-usage-groups');
+    expect(screen.queryByTestId('ms-usage-error')).not.toBeInTheDocument();
+  });
+
+  it('"All time" over 500 days is paced: at most 5 pages start in any second, and the limit never trips', async () => {
+    limitOn = true;
+    dayPages = 11;
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.change(screen.getByTestId('ms-usage-range'), { target: { value: 'all' } });
+    fireEvent.click(screen.getByTestId('ms-usage-view-week'));
+    await waitFor(
+      () => expect(requested.filter((url) => url.includes('limit=500')).length).toBe(11),
+      { timeout: 8000 },
+    );
+    const pages = startedAt[`${BASE}/summary`].slice(-11);
+    for (let i = 5; i < pages.length; i += 1) {
+      expect(pages[i] - pages[i - 5]).toBeGreaterThanOrEqual(990);
+    }
+    await screen.findByTestId('ms-usage-groups');
+    expect(screen.queryByTestId('ms-usage-error')).not.toBeInTheDocument();
+  }, 15000);
+
+  it('a refused chat read says the limit, with no turns shown', async () => {
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.click(screen.getByTestId('ms-usage-view-conversation'));
+    const chat = await screen.findByRole('button', { name: 'conv-1' });
+    mockGet.mockRejectedValueOnce({ response: { status: 429, data: 'Too Many Requests' } });
+    fireEvent.click(chat);
+    expect(await screen.findByTestId('ms-usage-chat-error')).toHaveTextContent(
+      'com_mindstone_usage_rate_limited',
+    );
+    expect(screen.queryByTestId('ms-usage-turns')).not.toBeInTheDocument();
+  });
+
+  it('a week read already left asks for no more pages', async () => {
+    dayPages = 11;
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.click(screen.getByTestId('ms-usage-view-week'));
+    await waitFor(() =>
+      expect(requested.filter((url) => url.includes('limit=500')).length).toBeGreaterThan(0),
+    );
+    fireEvent.click(screen.getByTestId('ms-usage-view-agent'));
+    // Past the 5 pages the pace allows in the first second, and the wait after them.
+    await new Promise((resolve) => setTimeout(resolve, 1400));
+    expect(requested.filter((url) => url.includes('limit=500')).length).toBeLessThanOrEqual(5);
+    expect(await screen.findByTestId('ms-usage-none')).toBeInTheDocument();
+  }, 10000);
+
+  it('a 30-day range is one request for a week view', async () => {
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    const before = summaries();
+    fireEvent.click(screen.getByTestId('ms-usage-view-week'));
+    await waitFor(() => expect(summaries() - before).toBe(1));
+    await screen.findByText('com_mindstone_usage_week_of:2026-11-30');
   });
 });
 
@@ -417,6 +613,43 @@ describe('exports', () => {
     await screen.findByTestId('ms-usage-groups');
     fireEvent.click(screen.getByTestId('ms-usage-export-pdf'));
     expect(await screen.findByText('com_mindstone_usage_report_failed')).toBeInTheDocument();
+  });
+
+  it.each(['csv', 'docx', 'pdf'])(
+    'a %s export refused by the rate limit says so, as an alert, with no file made',
+    async (format) => {
+      request.getResponse.mockRejectedValueOnce({
+        response: {
+          status: 429,
+          data: new Blob([JSON.stringify({ ok: false, error: RATE_WORDS, code: 'rate_limited' })], {
+            type: 'application/json',
+          }),
+        },
+      });
+      renderPage();
+      await screen.findByTestId('ms-usage-groups');
+      fireEvent.click(
+        format === 'csv'
+          ? screen.getByText('com_mindstone_usage_export_csv')
+          : screen.getByTestId(`ms-usage-export-${format}`),
+      );
+      const note = await screen.findByTestId('ms-usage-export-note');
+      expect(note).toHaveTextContent('com_mindstone_usage_rate_limited');
+      expect(note).toHaveAttribute('role', 'alert');
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
+    },
+  );
+
+  it('a CSV refused with a 429 that has no JSON body still says the rate limit', async () => {
+    request.getResponse.mockRejectedValueOnce({
+      response: { status: 429, data: new Blob(['Too Many Requests'], { type: 'text/plain' }) },
+    });
+    renderPage();
+    await screen.findByTestId('ms-usage-groups');
+    fireEvent.click(screen.getByText('com_mindstone_usage_export_csv'));
+    expect(await screen.findByTestId('ms-usage-export-note')).toHaveTextContent(
+      'com_mindstone_usage_rate_limited',
+    );
   });
 
   it('the CSV still takes no week grouping: one line per call', async () => {
