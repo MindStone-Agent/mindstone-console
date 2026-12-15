@@ -186,6 +186,12 @@ const ENDPOINTS = [
   // USER.md from Settings (MindStone-Agent #140).
   { method: 'get', path: 'user', write: false },
   { method: 'patch', path: 'user', write: true },
+  // The Agents page (MindStone-Agent #534); the id rule and the rest are in mindstoneAgentsProxy.spec.js.
+  { method: 'get', path: 'agents', write: false },
+  { method: 'get', path: 'agents/options', write: false },
+  { method: 'post', path: 'agents', write: true },
+  { method: 'patch', path: 'agents/research_bot', write: true },
+  { method: 'delete', path: 'agents/research_bot', write: true },
 ];
 
 /** What each caller should get from an allowlisted endpoint. */
