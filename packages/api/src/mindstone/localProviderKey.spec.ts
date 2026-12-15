@@ -1,5 +1,6 @@
 import {
   MINDSTONE_LOCAL_PROVIDER_PRESETS,
+  MINDSTONE_OLLAMA_CLOUD_KEY_ENV_NAMES,
   localProviderKeyEnvName,
   localProviderKeySourceProblem,
 } from './localProviderKey';
@@ -11,7 +12,10 @@ const LOCAL = [
   ['openai-compatible', 'local-openai', 'MINDSTONE_LOCAL_LOCAL_OPENAI_API_KEY'],
 ] as const;
 
-/** Sources a local provider's key may never come from. */
+/** Ollama Cloud's two variables (MindStone-Agent's names). */
+const CLOUD = ['OLLAMA_API_KEY', 'MINDSTONE_OLLAMA_CLOUD_API_KEY'] as const;
+
+/** Sources a local provider's key may never come from (Ollama Cloud's variables included). */
 const REFUSED = [
   'ANTHROPIC_API_KEY',
   'OPENAI_API_KEY',
@@ -21,9 +25,26 @@ const REFUSED = [
   '$MINDSTONE_LOCAL_OLLAMA_API_KEY',
   '!printf key',
   'mindstone_local_ollama_api_key',
+  ...CLOUD,
   42,
   null,
   ['MINDSTONE_LOCAL_OLLAMA_API_KEY'],
+];
+
+/** Sources Ollama Cloud's key may never come from. */
+const CLOUD_REFUSED = [
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'EMBEDDER_API_KEY',
+  'FOO_API_KEY',
+  '${OLLAMA_API_KEY}',
+  '$OLLAMA_API_KEY',
+  '!printf key',
+  'ollama_api_key',
+  ...LOCAL.map(([, , name]) => name),
+  42,
+  null,
+  ['OLLAMA_API_KEY'],
 ];
 
 describe('localProviderKeyEnvName', () => {
@@ -59,6 +80,24 @@ describe('localProviderKeySourceProblem', () => {
     }
   });
 
+  it('ollama-cloud: only OLLAMA_API_KEY or MINDSTONE_OLLAMA_CLOUD_API_KEY is taken', () => {
+    expect(MINDSTONE_OLLAMA_CLOUD_KEY_ENV_NAMES).toEqual(CLOUD);
+    for (const env of CLOUD) {
+      expect(
+        localProviderKeySourceProblem('POST', 'providers/ollama-cloud', { env }),
+      ).toBeUndefined();
+    }
+    for (const env of CLOUD_REFUSED) {
+      const problem = localProviderKeySourceProblem('POST', 'providers/ollama-cloud', { env });
+      expect([
+        env,
+        problem?.includes(
+          'rename the variable to OLLAMA_API_KEY or MINDSTONE_OLLAMA_CLOUD_API_KEY',
+        ),
+      ]).toEqual([env, true]);
+    }
+  });
+
   it('a stored secret, no key, and every other route are left to the gateway', () => {
     expect(
       localProviderKeySourceProblem('POST', 'providers/ollama', { secret: 'ollama.key' }),
@@ -69,7 +108,7 @@ describe('localProviderKeySourceProblem', () => {
       }),
     ).toBeUndefined();
     expect(
-      localProviderKeySourceProblem('POST', 'providers/ollama-cloud', { env: 'FOO_API_KEY' }),
+      localProviderKeySourceProblem('POST', 'providers/ollama-cloud', { secret: 'cloud.key' }),
     ).toBeUndefined();
     expect(
       localProviderKeySourceProblem('POST', 'providers/enterprise/azure-openai', {
@@ -84,7 +123,7 @@ describe('localProviderKeySourceProblem', () => {
     ).toBeUndefined();
   });
 
-  it('a preset that is neither local nor hosted takes no env', () => {
+  it('a preset that is neither local nor Ollama Cloud takes no env', () => {
     const refused = expect.stringMatching(/only for a local provider/);
     expect(localProviderKeySourceProblem('POST', 'providers/nope', { env: 'FOO_API_KEY' })).toEqual(
       refused,

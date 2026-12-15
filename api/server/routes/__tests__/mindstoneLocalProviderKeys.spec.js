@@ -1,7 +1,8 @@
 /**
  * A local provider's registration through the Console's admin proxy (routes/mindstone.js): a local provider's key
- * comes only from a stored secret or its own MINDSTONE_LOCAL_<ID>_API_KEY, so a `POST providers/<local preset>`
- * whose `env` names any other variable is refused here, with the rule and the fix, and never reaches the gateway.
+ * comes only from a stored secret or its own MINDSTONE_LOCAL_<ID>_API_KEY, and Ollama Cloud's only from a stored
+ * secret, OLLAMA_API_KEY or MINDSTONE_OLLAMA_CLOUD_API_KEY, so a `POST providers/<preset>` whose `env` names any
+ * other variable is refused here, with the rule and the fix, and never reaches the gateway.
  * Pinned on the wire against a stub gateway that records every request as it arrives.
  * scripts/mindstone-local-provider-keys-mutation.mjs removes the check and checks the tests named for it fail.
  *
@@ -58,6 +59,9 @@ const LOCAL = [
   ['lmstudio', 'MINDSTONE_LOCAL_LMSTUDIO_API_KEY'],
   ['openai-compatible', 'MINDSTONE_LOCAL_LOCAL_OPENAI_API_KEY'],
 ];
+/** Ollama Cloud's two variables (MindStone-Agent's names). */
+const CLOUD = ['OLLAMA_API_KEY', 'MINDSTONE_OLLAMA_CLOUD_API_KEY'];
+const CLOUD_FIX = 'rename the variable to OLLAMA_API_KEY or MINDSTONE_OLLAMA_CLOUD_API_KEY';
 /** Every other source: other variables, a template, a command, another provider's own variable, not a name. */
 const refusedFor = (own) => [
   'ANTHROPIC_API_KEY',
@@ -67,6 +71,7 @@ const refusedFor = (own) => [
   '${ANTHROPIC_API_KEY}',
   '!printf key',
   ...LOCAL.map(([, name]) => name).filter((name) => name !== own),
+  ...CLOUD.filter((name) => name !== own),
   42,
 ];
 
@@ -159,11 +164,32 @@ describe('a local provider registration through the proxy', () => {
     expect(JSON.parse(seen[0].body)).toEqual(body);
   });
 
-  it('reaches the gateway: a stored secret, no key, and Ollama Cloud with a variable', async () => {
+  it('refused before the gateway: ollama-cloud with any env but its two variables', async () => {
+    const cloudRefused = refusedFor(undefined).filter((env) => !CLOUD.includes(env));
+    for (const env of [...cloudRefused, '${OLLAMA_API_KEY}', '$OLLAMA_API_KEY']) {
+      seen = [];
+      const res = await register('manage', 'ollama-cloud', { env, models: ['m1'] });
+      expect([env, res.status]).toEqual([env, 400]);
+      expect([env, res.body.ok]).toEqual([env, false]);
+      expect([env, res.body.error.includes(CLOUD_FIX)]).toEqual([env, true]);
+      expect([env, seen.length]).toEqual([env, 0]);
+    }
+  });
+
+  it.each(CLOUD)('reaches the gateway: ollama-cloud with %s', async (env) => {
+    const body = { env, models: ['m1'] };
+    const res = await register('manage', 'ollama-cloud', body);
+    expect(res.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect(`${seen[0].method} ${seen[0].url}`).toBe('POST /admin/providers/ollama-cloud');
+    expect(JSON.parse(seen[0].body)).toEqual(body);
+  });
+
+  it('reaches the gateway: a stored secret and no key', async () => {
     for (const [preset, body] of [
       ['ollama', { secret: 'ollama.key' }],
       ['lmstudio', { baseUrl: 'http://127.0.0.1:1234/v1' }],
-      ['ollama-cloud', { env: 'FOO_API_KEY' }],
+      ['ollama-cloud', { secret: 'cloud.key' }],
     ]) {
       seen = [];
       const res = await register('manage', preset, body);

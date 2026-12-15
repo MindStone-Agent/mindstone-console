@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Mutation check for a local provider's key source in the admin proxy (a local provider's key comes only from a
- * stored secret or its own MINDSTONE_LOCAL_<ID>_API_KEY). Each mutant breaks one part of the rule in the real
+ * Mutation check for a provider's key source in the admin proxy (a local provider's key comes only from a
+ * stored secret or its own MINDSTONE_LOCAL_<ID>_API_KEY; Ollama Cloud's only from a stored secret,
+ * OLLAMA_API_KEY or MINDSTONE_OLLAMA_CLOUD_API_KEY). Each mutant breaks one part of the rule in the real
  * code; a test named for it must then fail on an assertion. A mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
  * - it parses (`node --check` for a .js file; a .ts file that doesn't compile stops its suite, which is no kill);
@@ -51,15 +52,15 @@ const MUTANTS = [
       `${ROUTE} refused before the gateway: ollama with any env but its own`,
       `${ROUTE} refused before the gateway: lmstudio with any env but its own`,
       `${ROUTE} refused before the gateway: openai-compatible with any env but its own`,
+      `${ROUTE} refused before the gateway: ollama-cloud with any env but its two variables`,
     ],
   },
   {
     id: 'K2',
     name: "any MINDSTONE_LOCAL_ variable is taken, not only the provider's own",
     file: RULE,
-    find: '  if ((body as { env?: unknown }).env === own) {',
-    replace:
-      '  if (/^MINDSTONE_LOCAL_[A-Z0-9_]+_API_KEY$/.test(String((body as { env?: unknown }).env))) {',
+    find: '  if (env === own) {',
+    replace: '  if (/^MINDSTONE_LOCAL_[A-Z0-9_]+_API_KEY$/.test(String(env))) {',
     run: UNIT_SPEC,
     kills: [
       `${UNIT} ollama: only its own variable is taken`,
@@ -69,13 +70,22 @@ const MUTANTS = [
   },
   {
     id: 'K3',
-    name: 'a preset that is neither local nor hosted takes any env',
+    name: 'a preset that is neither local nor Ollama Cloud takes any env',
     file: RULE,
     find: "  if (providerId === undefined) {\n    return `env isn't taken",
     replace:
       "  if (providerId === undefined) {\n    return undefined;\n    return `env isn't taken",
     run: UNIT_SPEC,
-    kills: [`${UNIT} a preset that is neither local nor hosted takes no env`],
+    kills: [`${UNIT} a preset that is neither local nor Ollama Cloud takes no env`],
+  },
+  {
+    id: 'K4',
+    name: 'Ollama Cloud takes any env again (passed through to the gateway unchecked)',
+    file: RULE,
+    find: "  if (preset === 'ollama-cloud') {\n",
+    replace: "  if (preset === 'ollama-cloud') {\n    return undefined;\n",
+    run: UNIT_SPEC,
+    kills: [`${UNIT} ollama-cloud: only OLLAMA_API_KEY or MINDSTONE_OLLAMA_CLOUD_API_KEY is taken`],
   },
 ];
 
