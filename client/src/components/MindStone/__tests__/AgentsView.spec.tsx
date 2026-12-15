@@ -5,8 +5,9 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { AgentView } from '../AgentsView';
-import MindStoneAgentsView from '../AgentsView';
 import english from '~/locales/en/translation.json';
+import agentsFixture from './agents.fixture.json';
+import MindStoneAgentsView from '../AgentsView';
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
@@ -34,7 +35,7 @@ const mockLocalize = (key: string, values?: Record<string, string>) => {
 };
 jest.mock('~/hooks', () => ({ useLocalize: () => mockLocalize }));
 
-const AGENTS = (require('./agents.fixture.json') as { ok: boolean; agents: AgentView[] }).agents;
+const AGENTS = (agentsFixture as { ok: boolean; agents: AgentView[] }).agents;
 const DEFAULT_AGENT = AGENTS[0];
 const RESEARCH_BOT = AGENTS[1];
 
@@ -137,9 +138,7 @@ describe('MindStone > Agents (console #203)', () => {
 
   it('shows the persona, or No persona when the agent has none', async () => {
     renderView();
-    expect(await screen.findByTestId('ms-agent-persona-research_bot')).toHaveTextContent(
-      'Analyst',
-    );
+    expect(await screen.findByTestId('ms-agent-persona-research_bot')).toHaveTextContent('Analyst');
     expect(screen.getByTestId('ms-agent-persona-default')).toHaveTextContent('No persona');
   });
 

@@ -7,9 +7,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
+import type { TranslationKeys } from '~/hooks';
 import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
-import type { TranslationKeys } from '~/hooks';
 
 const BASE = '/api/mindstone/admin';
 
@@ -59,7 +59,9 @@ export type AgentView = {
 
 type Localize = ReturnType<typeof useLocalize>;
 
-type RequestError = { response?: { status?: number; data?: { error?: unknown; message?: unknown } } };
+type RequestError = {
+  response?: { status?: number; data?: { error?: unknown; message?: unknown } };
+};
 
 function errorText(error: unknown): string | undefined {
   const data = (error as RequestError)?.response?.data;
@@ -175,8 +177,7 @@ export default function MindStoneAgentsView() {
 
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
   const chip = 'rounded-full border border-border-medium px-2 py-0.5 text-xs';
-  const primary =
-    'rounded bg-surface-submit px-3 py-1 text-sm text-white disabled:opacity-50';
+  const primary = 'rounded bg-surface-submit px-3 py-1 text-sm text-white disabled:opacity-50';
   const secondary =
     'rounded border border-accent-primary px-3 py-1 text-sm text-accent-primary hover:bg-surface-hover disabled:opacity-50';
 
@@ -187,7 +188,7 @@ export default function MindStoneAgentsView() {
           <h1 className="text-2xl font-semibold">{localize('com_mindstone_agents_title')}</h1>
         </div>
         <p className="text-sm text-text-secondary">{localize('com_mindstone_agents_intro')}</p>
-        {loadError !== null ? (
+        {loadError !== null && (
           <div
             role="alert"
             className="flex flex-col gap-2 rounded-xl border border-status-error p-4 text-sm text-status-error"
@@ -203,11 +204,13 @@ export default function MindStoneAgentsView() {
               {localize('com_mindstone_agents_retry')}
             </button>
           </div>
-        ) : agents === null ? (
+        )}
+        {loadError === null && agents === null && (
           <p className="text-sm text-text-secondary" data-testid="ms-agents-loading">
             {localize('com_mindstone_agents_loading')}
           </p>
-        ) : (
+        )}
+        {loadError === null && agents !== null && (
           <>
             {agents.length === 1 && (
               <p
@@ -226,111 +229,108 @@ export default function MindStoneAgentsView() {
               {agents.map((agent) => {
                 const badge = defaultBadgeText(agent, localize);
                 return (
-                <li key={agent.id} className={card} data-testid={`ms-agent-${agent.id}`}>
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="flex flex-col gap-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h2
-                          className="text-lg font-medium"
-                          data-testid={`ms-agent-name-${agent.id}`}
-                        >
-                          {visibleText(agentName(agent))}
-                        </h2>
-                        {badge !== null && (
-                          <span
-                            className={chip}
-                            data-testid={`ms-agent-default-${agent.id}`}
+                  <li key={agent.id} className={card} data-testid={`ms-agent-${agent.id}`}>
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="flex flex-col gap-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h2
+                            className="text-lg font-medium"
+                            data-testid={`ms-agent-name-${agent.id}`}
                           >
-                            {badge}
-                          </span>
-                        )}
-                        {!agent.addressable && (
-                          <span
-                            className={chip}
-                            title={localize('com_mindstone_agents_readonly_note')}
-                            data-testid={`ms-agent-readonly-${agent.id}`}
+                            {visibleText(agentName(agent))}
+                          </h2>
+                          {badge !== null && (
+                            <span className={chip} data-testid={`ms-agent-default-${agent.id}`}>
+                              {badge}
+                            </span>
+                          )}
+                          {!agent.addressable && (
+                            <span
+                              className={chip}
+                              title={localize('com_mindstone_agents_readonly_note')}
+                              data-testid={`ms-agent-readonly-${agent.id}`}
+                            >
+                              {localize('com_mindstone_agents_readonly')}
+                            </span>
+                          )}
+                        </div>
+                        {agent.purpose && (
+                          <p
+                            className="text-sm text-text-secondary"
+                            data-testid={`ms-agent-purpose-${agent.id}`}
                           >
-                            {localize('com_mindstone_agents_readonly')}
-                          </span>
+                            {visibleText(agent.purpose)}
+                          </p>
                         )}
                       </div>
-                      {agent.purpose && (
-                        <p
-                          className="text-sm text-text-secondary"
-                          data-testid={`ms-agent-purpose-${agent.id}`}
-                        >
-                          {visibleText(agent.purpose)}
-                        </p>
-                      )}
                     </div>
-                  </div>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <span className={chip} data-testid={`ms-agent-model-${agent.id}`}>
-                      {modelChipText(agent, localize)}
-                    </span>
-                    {agent.model.allowed === false && (
-                      <span
-                        role="status"
-                        className="rounded border border-status-warning px-2 py-0.5 text-xs text-text-warning"
-                        data-testid={`ms-agent-model-removed-${agent.id}`}
-                      >
-                        {localize('com_mindstone_agents_model_removed')}
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <span className={chip} data-testid={`ms-agent-model-${agent.id}`}>
+                        {modelChipText(agent, localize)}
                       </span>
-                    )}
-                    <span className={chip} data-testid={`ms-agent-persona-${agent.id}`}>
-                      {agent.persona
-                        ? visibleText(agent.persona.name)
-                        : localize('com_mindstone_agents_no_persona')}
-                    </span>
-                    <span className={chip} data-testid={`ms-agent-access-${agent.id}`}>
-                      {accessText(agent, localize)}
-                    </span>
-                  </div>
-                  <div
-                    className="mt-2 flex flex-wrap gap-2"
-                    data-testid={`ms-agent-talks-${agent.id}`}
-                  >
-                    {talkChips(agent, localize).map((talk) => (
-                      <span
-                        key={talk.key}
-                        className={chip}
-                        title={talk.title}
-                        data-testid={`ms-agent-talk-${agent.id}-${talk.key}`}
-                      >
-                        {talk.text}
+                      {agent.model.allowed === false && (
+                        <span
+                          role="status"
+                          className="rounded border border-status-warning px-2 py-0.5 text-xs text-text-warning"
+                          data-testid={`ms-agent-model-removed-${agent.id}`}
+                        >
+                          {localize('com_mindstone_agents_model_removed')}
+                        </span>
+                      )}
+                      <span className={chip} data-testid={`ms-agent-persona-${agent.id}`}>
+                        {agent.persona
+                          ? visibleText(agent.persona.name)
+                          : localize('com_mindstone_agents_no_persona')}
                       </span>
-                    ))}
-                  </div>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      className={primary}
-                      disabled={!agent.addressable}
-                      onClick={() => navigate(chatUrl(agent.id))}
-                      data-testid={`ms-agent-chat-${agent.id}`}
+                      <span className={chip} data-testid={`ms-agent-access-${agent.id}`}>
+                        {accessText(agent, localize)}
+                      </span>
+                    </div>
+                    <div
+                      className="mt-2 flex flex-wrap gap-2"
+                      data-testid={`ms-agent-talks-${agent.id}`}
                     >
-                      {localize('com_mindstone_agents_chat')}
-                    </button>
-                    <button
-                      type="button"
-                      className={secondary}
-                      disabled
-                      title={localize('com_mindstone_agents_editor_soon')}
-                      data-testid={`ms-agent-edit-${agent.id}`}
-                    >
-                      {localize('com_mindstone_agents_edit')}
-                    </button>
-                    <button
-                      type="button"
-                      className={secondary}
-                      disabled
-                      title={localize('com_mindstone_agents_editor_soon')}
-                      data-testid={`ms-agent-remove-${agent.id}`}
-                    >
-                      {localize('com_mindstone_agents_remove')}
-                    </button>
-                  </div>
-                </li>
+                      {talkChips(agent, localize).map((talk) => (
+                        <span
+                          key={talk.key}
+                          className={chip}
+                          title={talk.title}
+                          data-testid={`ms-agent-talk-${agent.id}-${talk.key}`}
+                        >
+                          {talk.text}
+                        </span>
+                      ))}
+                    </div>
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        className={primary}
+                        disabled={!agent.addressable}
+                        onClick={() => navigate(chatUrl(agent.id))}
+                        data-testid={`ms-agent-chat-${agent.id}`}
+                      >
+                        {localize('com_mindstone_agents_chat')}
+                      </button>
+                      <button
+                        type="button"
+                        className={secondary}
+                        disabled
+                        title={localize('com_mindstone_agents_editor_soon')}
+                        data-testid={`ms-agent-edit-${agent.id}`}
+                      >
+                        {localize('com_mindstone_agents_edit')}
+                      </button>
+                      <button
+                        type="button"
+                        className={secondary}
+                        disabled
+                        title={localize('com_mindstone_agents_editor_soon')}
+                        data-testid={`ms-agent-remove-${agent.id}`}
+                      >
+                        {localize('com_mindstone_agents_remove')}
+                      </button>
+                    </div>
+                  </li>
                 );
               })}
             </ul>

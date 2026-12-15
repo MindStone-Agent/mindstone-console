@@ -91,7 +91,8 @@ const MUTANTS = [
       '                  <MindStoneAgentsView />\n' +
       '                </MindStoneAdminRoute>\n' +
       '              ),\n',
-    replace: "              path: 'mindstone/agents',\n              element: <MindStoneAgentsView />,\n",
+    replace:
+      "              path: 'mindstone/agents',\n              element: <MindStoneAgentsView />,\n",
     spec: ROUTE_SPEC,
     kills: [
       'agents route (console #203) shows a non-Admin the not-allowed page, not the Agents page',
@@ -102,15 +103,15 @@ const MUTANTS = [
     name: 'Edit wired to a request instead of being disabled',
     file: VIEW,
     find:
-      '                      disabled\n' +
-      "                      title={localize('com_mindstone_agents_editor_soon')}\n" +
-      '                      data-testid={`ms-agent-edit-${agent.id}`}',
+      '                        disabled\n' +
+      "                        title={localize('com_mindstone_agents_editor_soon')}\n" +
+      '                        data-testid={`ms-agent-edit-${agent.id}`}',
     replace:
-      '                      onClick={() =>\n' +
-      '                        void request.patch(`${BASE}/agents/${agent.id}`, { name: agent.name })\n' +
-      '                      }\n' +
-      "                      title={localize('com_mindstone_agents_editor_soon')}\n" +
-      '                      data-testid={`ms-agent-edit-${agent.id}`}',
+      '                        onClick={() =>\n' +
+      '                          void request.patch(`${BASE}/agents/${agent.id}`, { name: agent.name })\n' +
+      '                        }\n' +
+      "                        title={localize('com_mindstone_agents_editor_soon')}\n" +
+      '                        data-testid={`ms-agent-edit-${agent.id}`}',
     spec: VIEW_SPEC,
     kills: [
       'MindStone > Agents (console #203) Edit and Remove are disabled with the editor tooltip and send no request',
@@ -142,8 +143,7 @@ const MUTANTS = [
     id: 'A8',
     name: 'Chat opens on the bare id, not the agent model',
     file: VIEW,
-    find:
-      "  const params = new URLSearchParams({ endpoint: 'MindStone', model: `mindstone/${id}` });",
+    find: "  const params = new URLSearchParams({ endpoint: 'MindStone', model: `mindstone/${id}` });",
     replace: "  const params = new URLSearchParams({ endpoint: 'MindStone', model: id });",
     spec: VIEW_SPEC,
     kills: ['MindStone > Agents (console #203) Chat opens a new chat on the agent model'],
@@ -267,7 +267,9 @@ function checkParses(path) {
       module: ts.ModuleKind.ESNext,
     },
   });
-  const errors = (result.diagnostics ?? []).filter((d) => d.category === ts.DiagnosticCategory.Error);
+  const errors = (result.diagnostics ?? []).filter(
+    (d) => d.category === ts.DiagnosticCategory.Error,
+  );
   if (errors.length) {
     throw new Error(ts.flattenDiagnosticMessageText(errors[0].messageText, ' '));
   }
