@@ -14,17 +14,26 @@ import {
 import { withOfficeContrast } from '~/utils/officePreview';
 import { getMarkdownFiles } from '~/utils/markdown';
 import { getMermaidFiles } from '~/utils/mermaid';
+import useLocalize from '~/hooks/useLocalize';
 
 export default function useArtifactProps({ artifact }: { artifact: Artifact }) {
   const { resolvedMode, highContrast } = useContext(ThemeContext);
   const isDarkMode = resolvedMode === 'dark';
+  const localize = useLocalize();
 
   const [fileKey, files] = useMemo(() => {
     const key = getKey(artifact.type ?? '', artifact.language);
     const type = artifact.type ?? '';
 
     if (key.includes('mermaid')) {
-      return ['diagram.mmd', getMermaidFiles(artifact.content ?? '', isDarkMode, highContrast)];
+      return [
+        'diagram.mmd',
+        getMermaidFiles(artifact.content ?? '', isDarkMode, highContrast, (hosts) =>
+          hosts.length > 0
+            ? localize('com_ui_mermaid_remote_sources', { 0: hosts.join(', ') })
+            : localize('com_ui_mermaid_remote_sources_unread'),
+        ),
+      ];
     }
 
     /* CODE bucket: source files render through the same static-markdown
@@ -79,6 +88,7 @@ export default function useArtifactProps({ artifact }: { artifact: Artifact }) {
     artifact.title,
     isDarkMode,
     highContrast,
+    localize,
   ]);
 
   const template = useMemo(

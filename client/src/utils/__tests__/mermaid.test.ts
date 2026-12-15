@@ -6,6 +6,7 @@ import {
   contrastMermaidVariables,
   getMermaidFiles,
 } from '~/utils/mermaid';
+import { MERMAID_LOCKS } from '~/utils/diagram/sources';
 
 const makeSvg = (clusters: string): Element => {
   const parser = new DOMParser();
@@ -435,5 +436,54 @@ describe('high contrast mermaid palette', () => {
     expect(dark.pieSectionTextColor).toBe('#000000');
     expect(dark.pieTitleTextColor).toBe('#ffffff');
     expect(dark.pieLegendTextColor).toBe('#ffffff');
+  });
+});
+
+describe('artifact preview of a diagram that loads from other hosts', () => {
+  const notice = (hosts: string[]) => `not drawn: ${hosts.join(', ') || 'unreadable'}`;
+  const COMPONENT = '/components/ui/MermaidDiagram.tsx';
+
+  it.each([
+    ['an image shape', 'flowchart TD\n  A@{ img: "https://remote.example/a.png" }'],
+    [
+      'a sequence actor icon',
+      'sequenceDiagram\n  participant A\n  properties A: {"icon": "https://remote.example/i.png"}',
+    ],
+    ['a CSS url()', 'stateDiagram-v2\n  A --> B\n  classDef c fill:url(//remote.example/f.svg#g)'],
+  ])('shows a notice instead of rendering %s, and keeps the source', (_label, content) => {
+    const files = getMermaidFiles(content, true, false, notice);
+
+    expect(files['App.tsx']).not.toContain('MermaidDiagram');
+    expect(files['App.tsx']).toContain(JSON.stringify('not drawn: remote.example'));
+    expect(files['diagram.mmd']).toBe(content);
+  });
+
+  it('refuses a relative image path, which the preview would request from its own origin', () => {
+    const files = getMermaidFiles(
+      'flowchart TD\n  A@{ img: "/images/a.png" }',
+      true,
+      false,
+      notice,
+    );
+
+    expect(files['App.tsx']).not.toContain('MermaidDiagram');
+    expect(files['App.tsx']).toContain(JSON.stringify('not drawn: unreadable'));
+  });
+
+  it('still renders a diagram with nothing to load', () => {
+    const files = getMermaidFiles('graph TD\n  A-->B', true, false, notice);
+
+    expect(files['App.tsx']).toContain(
+      "import MermaidDiagram from '/components/ui/MermaidDiagram'",
+    );
+  });
+
+  it("locks the preview's label sanitizer and the keys a diagram's directive may not set", () => {
+    const component = getMermaidFiles('graph TD\n  A-->B')[COMPONENT];
+
+    expect(component).toContain(`secure: ${JSON.stringify(MERMAID_LOCKS.secure)}`);
+    expect(component).toContain(
+      `dompurifyConfig: ${JSON.stringify(MERMAID_LOCKS.dompurifyConfig)}`,
+    );
   });
 });

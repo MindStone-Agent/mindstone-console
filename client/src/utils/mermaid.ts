@@ -2,6 +2,12 @@ import dedent from 'dedent';
 import DOMPurify from 'dompurify';
 import { highContrastDarkTheme, highContrastLightTheme } from '@librechat/client';
 import type { IThemeRGB } from '@librechat/client';
+import {
+  MERMAID_LOCKS,
+  findRemoteDiagramSources,
+  RemoteDiagramSourcesError,
+  isInstallSourceFromPreview,
+} from '~/utils/diagram/sources';
 
 interface MermaidButtonStyles {
   bg: string;
@@ -463,6 +469,8 @@ const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ content }) => {
       ${themeVariables ? `themeVariables: ${JSON.stringify(themeVariables)},` : ''}
       securityLevel: "strict",
       flowchart: ${JSON.stringify(artifactFlowchartConfig, null, 8)},
+      secure: ${JSON.stringify(MERMAID_LOCKS.secure)},
+      dompurifyConfig: ${JSON.stringify(MERMAID_LOCKS.dompurifyConfig)},
     });
 
     const renderDiagram = async () => {
@@ -633,7 +641,32 @@ export default App;
 `);
 };
 
-export const getMermaidFiles = (content: string, isDarkMode = true, highContrast = false) => {
+/** Shown in place of a diagram that refers to images or styles on other hosts; mermaid never runs. */
+const wrapRefusal = (notice: string) =>
+  dedent(`import React from 'react';
+
+const App = () => (
+  <p className="mermaid-error" role="status" style={{ padding: "16px", fontFamily: "system-ui, sans-serif" }}>
+    {${JSON.stringify(notice)}}
+  </p>
+);
+
+export default App;
+`);
+
+/**
+ * @param describeRefusal - the localized notice for a diagram that isn't drawn, given the hosts
+ *   it would load from (empty when its address can't be read)
+ */
+export const getMermaidFiles = (
+  content: string,
+  isDarkMode = true,
+  highContrast = false,
+  describeRefusal?: (hosts: string[]) => string,
+) => {
+  const remoteSources = findRemoteDiagramSources(content, isInstallSourceFromPreview);
+  const refusal =
+    remoteSources.length > 0 ? new RemoteDiagramSourcesError(remoteSources) : undefined;
   const themeVariables = contrastMermaidVariables(isDarkMode, highContrast);
   const standardTheme = isDarkMode ? 'dark' : 'neutral';
   /** `base` is the only built-in mermaid theme that honours themeVariables. */
@@ -652,7 +685,9 @@ body {
 
   return {
     'diagram.mmd': content || '# No mermaid diagram content provided',
-    'App.tsx': wrapMermaidDiagram(content),
+    'App.tsx': refusal
+      ? wrapRefusal(describeRefusal?.(refusal.hosts) ?? refusal.message)
+      : wrapMermaidDiagram(content),
     'index.tsx': dedent(`import React, { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";

@@ -4,6 +4,12 @@ import { Md5 } from 'ts-md5';
 import { ThemeContext } from '@librechat/client';
 import type { MermaidConfig } from 'mermaid';
 import {
+  MERMAID_LOCKS,
+  isInstallSource,
+  findRemoteDiagramSources,
+  RemoteDiagramSourcesError,
+} from '~/utils/diagram/sources';
+import {
   contrastMermaidVariables,
   inlineFlowchartConfig,
   sanitizeMermaidSvg,
@@ -111,6 +117,8 @@ export const useMermaid = ({
       ...(themeVariables ? { theme: 'base' as const, themeVariables } : {}),
       // Security hardening: MUST come after ...config spread to prevent override
       securityLevel: 'strict',
+      htmlLabels: false,
+      ...MERMAID_LOCKS,
       maxTextSize: config?.maxTextSize ?? 50000,
       maxEdges: config?.maxEdges ?? 500,
     };
@@ -121,6 +129,12 @@ export const useMermaid = ({
     // SSR guard
     if (typeof window === 'undefined') {
       return '';
+    }
+
+    /* Before mermaid sees the source: it requests these while it lays the diagram out. */
+    const remoteSources = findRemoteDiagramSources(content, isInstallSource);
+    if (remoteSources.length > 0) {
+      throw new RemoteDiagramSourcesError(remoteSources);
     }
 
     try {

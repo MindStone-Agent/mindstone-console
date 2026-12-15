@@ -6,6 +6,7 @@ import { useRecoilValue, useSetRecoilState } from 'recoil';
 import type { ProcessedMermaidSvg } from '~/utils/diagram/export';
 import ArtifactRow from '~/components/Chat/Messages/Content/Parts/ArtifactRow';
 import { MERMAID_ARTIFACT_TYPE, type Artifact } from '~/common/artifacts';
+import { isRemoteDiagramSourcesError } from '~/utils/diagram/sources';
 import { artifactRowKind } from '~/utils/artifacts';
 import useSvgProcessing from './useSvgProcessing';
 import { useMessageContext } from '~/Providers';
@@ -430,6 +431,37 @@ export const MermaidRenderer = memo(function MermaidRenderer({
         >
           {children}
         </pre>
+      </div>
+    );
+  }
+
+  if (error && isRemoteDiagramSourcesError(error)) {
+    return (
+      <div className="w-full overflow-hidden rounded-lg border border-border-light">
+        {showHeader && (
+          <MermaidHeader
+            codeContent={children}
+            showCode={showCode}
+            onToggleCode={handleToggleCode}
+          />
+        )}
+        {showCode ? (
+          <div className="border-t border-border-light bg-surface-primary-alt p-4">
+            <pre className="overflow-auto whitespace-pre-wrap text-xs text-text-secondary">
+              {children}
+            </pre>
+          </div>
+        ) : (
+          <p
+            role="status"
+            data-testid="mermaid-remote-sources"
+            className="border-t border-border-light bg-surface-secondary p-4 text-sm text-text-secondary"
+          >
+            {error.hosts.length > 0
+              ? localize('com_ui_mermaid_remote_sources', { 0: error.hosts.join(', ') })
+              : localize('com_ui_mermaid_remote_sources_unread')}
+          </p>
+        )}
       </div>
     );
   }

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Mutation check for how chat replies load images and for the default CSP's img-src. Each mutant
- * breaks one rule in the real code; a test named for that rule must then fail on an assertion. A
- * mutant counts as killed only when all of this holds:
+ * Mutation check for how chat replies and skills load images, how diagrams that load from other
+ * hosts are refused, and for the default CSP's img-src. Each mutant breaks one rule in the real
+ * code; a test named for that rule must then fail on an assertion. A mutant counts as killed only
+ * when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
  * - it compiles (`tsc --noEmit` in its TypeScript workspace, `node --check` for a file in api/), so
  *   a mutant that breaks compilation is never a kill;
@@ -38,6 +39,18 @@ const REQUESTS_SPEC =
 const MEDIA_SPEC = 'src/utils/__tests__/media.spec.ts';
 const CSP_SPEC = 'src/security/csp.spec.ts';
 const SERVER_CSP_SPEC = 'server/csp.spec.js';
+const SOURCES = 'client/src/utils/diagram/sources.ts';
+const USE_MERMAID = 'client/src/hooks/Mermaid/useMermaid.ts';
+const MERMAID_UTILS = 'client/src/utils/mermaid.ts';
+const MERMAID_VIEW = 'client/src/components/Messages/Content/Mermaid/Mermaid.tsx';
+const SKILL_RENDERER = 'client/src/components/Skills/display/SkillMarkdownRenderer.tsx';
+const SOURCES_SPEC = 'src/utils/diagram/__tests__/sources.spec.ts';
+const HOOK_SPEC = 'src/hooks/Mermaid/__tests__/useMermaidSources.spec.tsx';
+const MERMAID_FILES_SPEC = 'src/utils/__tests__/mermaid.test.ts';
+const MERMAID_VIEW_SPEC = 'src/components/Messages/Content/Mermaid/Mermaid.test.tsx';
+const SKILL_SPEC = 'src/components/Skills/display/__tests__/SkillMarkdownRenderer.spec.tsx';
+const HOOK = 'useMermaid and diagrams that load from other hosts';
+const PREVIEW = 'artifact preview of a diagram that loads from other hosts';
 
 const REMOTE = 'markdown img from another host';
 const INSTALL = 'markdown img from the install';
@@ -299,6 +312,262 @@ const MUTANTS = [
     find: "return url.protocol === 'https:' ? url.origin : undefined;",
     replace: 'return /^https?:$/.test(url.protocol) ? url.origin : undefined;',
     kills: [[CSP_SPEC, 'img-src adds nothing for icon values that are not https URLs']],
+  },
+  {
+    id: 'M1',
+    name: 'image shapes are not checked',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    ...imageShapeSources(content, isLocal),\n',
+    replace: '',
+    kills: [
+      [SOURCES_SPEC, 'image shapes finds a remote img in node metadata'],
+      [
+        HOOK_SPEC,
+        `${HOOK} makes no request to the other host for an image shape, and never calls mermaid`,
+      ],
+    ],
+  },
+  {
+    id: 'M2',
+    name: 'sequence actor icons are not checked',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    ...actorIconSources(content, isLocal),\n',
+    replace: '',
+    kills: [
+      [SOURCES_SPEC, 'sequence actor icons finds a remote icon in an actor properties statement'],
+      [
+        HOOK_SPEC,
+        `${HOOK} makes no request to the other host for a sequence actor icon, and never calls mermaid`,
+      ],
+    ],
+  },
+  {
+    id: 'M3',
+    name: 'CSS resources are not checked',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    ...cssSources(content, isLocal),\n',
+    replace: '',
+    kills: [
+      [SOURCES_SPEC, 'CSS resources finds url()'],
+      [
+        HOOK_SPEC,
+        `${HOOK} makes no request to the other host for a CSS url() in a classDef, and never calls mermaid`,
+      ],
+    ],
+  },
+  {
+    id: 'M4',
+    name: 'CSS escapes in a function name are not resolved',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: 'const name = unescapeCss(match[1]).toLowerCase();',
+    replace: 'const name = match[1].toLowerCase();',
+    kills: [[SOURCES_SPEC, 'CSS resources finds an escaped url()']],
+  },
+  {
+    id: 'M5',
+    name: 'image-set() and the other string-taking image functions are not checked',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    if (IMAGE_FUNCTIONS.has(name)) {',
+    replace: '    if (IMAGE_FUNCTIONS.has(`${name}-unchecked`)) {',
+    kills: [[SOURCES_SPEC, 'CSS resources refuses image-set(), which loads strings as addresses']],
+  },
+  {
+    id: 'M6',
+    name: '@import and @font-face are not checked',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: "const FETCHING_AT_RULES = new Set(['import', 'font-face']);",
+    replace: 'const FETCHING_AT_RULES = new Set<string>([]);',
+    kills: [
+      [SOURCES_SPEC, 'CSS resources refuses @import with a string'],
+      [SOURCES_SPEC, 'CSS resources refuses @font-face'],
+      [SOURCES_SPEC, 'CSS resources refuses an @import spelled with a CSS escape'],
+    ],
+  },
+  {
+    id: 'M7',
+    name: 'image metadata with escapes or aliases is read as plain text',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: "    if (block.includes('\\\\') || YAML_INDIRECTION.test(block)) {",
+    replace: '    if (block.length < 0) {',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'image shapes refuses to read a backslash escape that could spell the key, and counts it as remote',
+      ],
+      [SOURCES_SPEC, 'image shapes refuses to read an alias, and counts it as remote'],
+    ],
+  },
+  {
+    id: 'M8',
+    name: 'actor properties with markup are parsed as written',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    if (/[<&]/.test(text)) {',
+    replace: '    if (text.length < 0) {',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'sequence actor icons refuses to read text with markup, which mermaid would sanitize before parsing',
+      ],
+    ],
+  },
+  {
+    id: 'M9',
+    name: 'the preview treats a relative path as local',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: 'return /^[a-z][a-z\\d+.-]*:\\/\\//i.test(trimmed) && isInstallSource(trimmed);',
+    replace: 'return isInstallSource(trimmed);',
+    kills: [
+      [
+        MERMAID_FILES_SPEC,
+        `${PREVIEW} refuses a relative image path, which the preview would request from its own origin`,
+      ],
+    ],
+  },
+  ...['htmlLabels', 'flowchart', 'themeCSS', 'fontFamily', 'altFontFamily', 'dompurifyConfig'].map(
+    (key, index) => ({
+      id: `L${index + 1}`,
+      name: `a diagram's directive may set ${key}`,
+      workspace: CLIENT,
+      file: SOURCES,
+      find: `  '${key}',\n`,
+      replace: '',
+      kills: [[SOURCES_SPEC, `mermaid locks won't let a diagram's directive set ${key}`]],
+    }),
+  ),
+  {
+    id: 'L7',
+    name: 'labels keep images',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: "    'mark',\n  ],",
+    replace: "    'mark',\n    'img',\n  ],",
+    kills: [
+      [
+        SOURCES_SPEC,
+        'mermaid locks sanitizes labels down to text formatting, dropping images and style',
+      ],
+    ],
+  },
+  {
+    id: 'L8',
+    name: 'labels keep inline style',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: "  ALLOWED_ATTR: ['class'],",
+    replace: "  ALLOWED_ATTR: ['class', 'style'],",
+    kills: [
+      [
+        SOURCES_SPEC,
+        'mermaid locks sanitizes labels down to text formatting, dropping images and style',
+      ],
+    ],
+  },
+  {
+    id: 'G1',
+    name: 'the chat renders a diagram without checking it',
+    workspace: CLIENT,
+    file: USE_MERMAID,
+    find: '    if (remoteSources.length > 0) {\n      throw new RemoteDiagramSourcesError(remoteSources);\n    }\n',
+    replace: '',
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} makes no request to the other host for an image shape, and never calls mermaid`,
+      ],
+    ],
+  },
+  {
+    id: 'G2',
+    name: 'the chat passes mermaid no locks',
+    workspace: CLIENT,
+    file: USE_MERMAID,
+    find: '      ...MERMAID_LOCKS,\n',
+    replace: '',
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} locks the label sanitizer, HTML labels and CSS options against the diagram's own directives`,
+      ],
+    ],
+  },
+  {
+    id: 'G3',
+    name: 'the chat leaves HTML labels to the caller',
+    workspace: CLIENT,
+    file: USE_MERMAID,
+    find: '      htmlLabels: false,\n',
+    replace: '',
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} locks the label sanitizer, HTML labels and CSS options against the diagram's own directives`,
+      ],
+    ],
+  },
+  {
+    id: 'G4',
+    name: 'the artifact preview renders a diagram without checking it',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: 'const remoteSources = findRemoteDiagramSources(content, isInstallSourceFromPreview);',
+    replace: "const remoteSources = findRemoteDiagramSources('', isInstallSourceFromPreview);",
+    kills: [
+      [
+        MERMAID_FILES_SPEC,
+        `${PREVIEW} shows a notice instead of rendering an image shape, and keeps the source`,
+      ],
+    ],
+  },
+  {
+    id: 'G5',
+    name: 'the artifact preview passes mermaid no locks',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: '      secure: ${JSON.stringify(MERMAID_LOCKS.secure)},\n',
+    replace: '',
+    kills: [
+      [
+        MERMAID_FILES_SPEC,
+        `${PREVIEW} locks the preview's label sanitizer and the keys a diagram's directive may not set`,
+      ],
+    ],
+  },
+  {
+    id: 'G6',
+    name: 'a refused diagram is reported as a render failure',
+    workspace: CLIENT,
+    file: MERMAID_VIEW,
+    find: '  if (error && isRemoteDiagramSourcesError(error)) {',
+    replace: '  if (error && isRemoteDiagramSourcesError(error) && error.hosts.length < 0) {',
+    kills: [
+      [
+        MERMAID_VIEW_SPEC,
+        'Mermaid Artifact expansion says a diagram loading from other hosts is not drawn, with no retry',
+      ],
+    ],
+  },
+  {
+    id: 'S1',
+    name: 'the skills renderer loads images from other hosts eagerly',
+    workspace: CLIENT,
+    file: SKILL_RENDERER,
+    find: 'const MARKDOWN_COMPONENTS = { code: codeNoExecution, img };',
+    replace: 'const MARKDOWN_COMPONENTS = { code: codeNoExecution };',
+    kills: [
+      [
+        SKILL_SPEC,
+        'SkillMarkdownRenderer shows an image from another host as a placeholder, with no img before the click',
+      ],
+    ],
   },
 ];
 

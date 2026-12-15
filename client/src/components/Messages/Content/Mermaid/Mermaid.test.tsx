@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { RecoilRoot, useRecoilValue, useResetRecoilState } from 'recoil';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Artifact } from '~/common';
+import { RemoteDiagramSourcesError } from '~/utils/diagram/sources';
 import Mermaid, { MermaidRenderer } from './Mermaid';
 import { MessageContext } from '~/Providers';
 import store from '~/store';
@@ -15,7 +16,7 @@ let mockSvgProcessingState = {
   processedSvg: mockProcessedSvg,
   svgDimensions: { width: 400, height: 200 },
   isLoading: false,
-  error: null,
+  error: null as Error | null,
   lastValidSvgRef: { current: null as string | null },
   initialScale: 1,
   calculatedHeight: 240,
@@ -419,6 +420,35 @@ describe('Mermaid Artifact expansion', () => {
 
     expect(screen.getByRole('button', { name: mockOpenAsArtifactLabel })).toBeInTheDocument();
     expect(screen.getByTestId('mermaid-export')).toHaveTextContent(mockProcessedSvg);
+  });
+
+  it.each([
+    [[{ kind: 'image-shape' as const, host: 'remote.example' }], 'com_ui_mermaid_remote_sources'],
+    [[{ kind: 'css' as const, host: null }], 'com_ui_mermaid_remote_sources_unread'],
+  ])('says a diagram loading from other hosts is not drawn, with no retry', (sources, message) => {
+    mockSvgProcessingState = {
+      ...mockSvgProcessingState,
+      blobUrl: '',
+      processedSvg: '',
+      error: new RemoteDiagramSourcesError(sources),
+    };
+    const { container } = render(
+      <RecoilRoot>
+        <MemoryRouter initialEntries={['/c/conversation-1']}>
+          <Mermaid id="mermaid-0">
+            {'flowchart TD\nA@{ img: "https://remote.example/a.png" }'}
+          </Mermaid>
+        </MemoryRouter>
+      </RecoilRoot>,
+    );
+
+    expect(screen.queryByText('com_ui_mermaid_failed')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /com_ui_retry/ })).not.toBeInTheDocument();
+    expect(screen.getByTestId('mermaid-remote-sources')).toHaveTextContent(message);
+    expect(container.querySelector('img')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'com_ui_show_code' }));
+    expect(container.querySelector('pre')?.textContent).toContain('remote.example');
   });
 
   it('switches exclusively between the inline diagram and its source', () => {
