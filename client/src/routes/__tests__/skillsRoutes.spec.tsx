@@ -73,7 +73,7 @@ describe('skills routes', () => {
 
   it('routes /agents only to a redirect to a new chat (there is no agent marketplace)', () => {
     const agentRoutes = flattenRoutes((router as unknown as { routes: RouteNode[] }).routes).filter(
-      (route) => route.path != null && /(^|\/)agents(\/|$|\*)/.test(route.path),
+      (route) => route.path != null && /^agents(\/|$|\*)/.test(route.path),
     );
 
     expect(agentRoutes.map((route) => route.path)).toEqual(['agents/*']);

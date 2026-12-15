@@ -1,0 +1,61 @@
+{
+  "ok": true,
+  "agents": [
+    {
+      "id": "default",
+      "kind": "configured",
+      "owner": null,
+      "name": "MindStone",
+      "nameIsPlaceholder": false,
+      "purpose": "Answers questions and connector messages.",
+      "model": {
+        "id": "qwen3:14b",
+        "provider": "ollama",
+        "contextWindowTokens": 40960,
+        "pages": 63,
+        "follows": "own",
+        "allowed": true,
+        "available": true
+      },
+      "persona": null,
+      "access": "always",
+      "talks": { "state": "on" },
+      "pairView": [{ "id": "research_bot", "name": "Research bot", "state": "on" }],
+      "askSelf": true,
+      "identity": "formed",
+      "isDefault": true,
+      "answersConnectors": true,
+      "addressable": true,
+      "etag": "\"agent-default-1\"",
+      "removable": { "ok": false, "reason": "default" }
+    },
+    {
+      "id": "research_bot",
+      "kind": "configured",
+      "owner": null,
+      "name": "Research bot",
+      "nameIsPlaceholder": false,
+      "purpose": "Looks things up and sums them up.",
+      "model": {
+        "id": "qwen3:14b",
+        "provider": "ollama",
+        "contextWindowTokens": 40960,
+        "pages": 63,
+        "follows": "install-default",
+        "allowed": true,
+        "available": true
+      },
+      "persona": { "id": "analyst", "name": "Analyst" },
+      "access": "admins",
+      "talks": { "state": "on" },
+      "pairView": [{ "id": "default", "name": "MindStone", "state": "on" }],
+      "askSelf": false,
+      "identity": "formed",
+      "isDefault": false,
+      "answersConnectors": false,
+      "addressable": true,
+      "etag": "\"agent-research-1\"",
+      "removable": { "ok": true }
+    }
+  ]
+}

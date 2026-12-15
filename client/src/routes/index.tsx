@@ -15,6 +15,7 @@ import MindStoneDocumentsView from '~/components/MindStone/DocumentsView';
 import MindStoneProvidersView from '~/components/MindStone/ProvidersView';
 import MindStoneSettingsView from '~/components/MindStone/SettingsView';
 import MindStonePersonasView from '~/components/MindStone/PersonasView';
+import MindStoneAgentsView from '~/components/MindStone/AgentsView';
 import MindStoneSecretsView from '~/components/MindStone/SecretsView';
 import MindStoneModelsView from '~/components/MindStone/ModelsView';
 import MindStoneSkillsView from '~/components/MindStone/SkillsView';
@@ -242,6 +243,15 @@ export const router = createBrowserRouter(
               element: (
                 <MindStoneAdminRoute>
                   <MindStoneMcpView />
+                </MindStoneAdminRoute>
+              ),
+            },
+            {
+              /** MindStone agents (console #203): the configured agents, read-only for now. The server routes enforce admin. */
+              path: 'mindstone/agents',
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneAgentsView />
                 </MindStoneAdminRoute>
               ),
             },
