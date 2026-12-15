@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Mutation check for how chat replies and skills load images, how diagrams that load from other
- * hosts are refused, and for the default CSP's img-src. Each mutant breaks one rule in the real
+ * hosts are refused, the default CSP's img-src, and how artifact previews wait for Run (the A
+ * mutants). Each mutant breaks one rule in the real
  * code; a test named for that rule must then fail on an assertion. A mutant counts as killed only
  * when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -51,6 +52,16 @@ const MERMAID_VIEW_SPEC = 'src/components/Messages/Content/Mermaid/Mermaid.test.
 const SKILL_SPEC = 'src/components/Skills/display/__tests__/SkillMarkdownRenderer.spec.tsx';
 const HOOK = 'useMermaid and diagrams that load from other hosts';
 const PREVIEW = 'artifact preview of a diagram that loads from other hosts';
+
+const SHARE_ARTIFACTS = 'client/src/components/Share/ShareArtifacts.tsx';
+const USE_ARTIFACTS = 'client/src/hooks/Artifacts/useArtifacts.ts';
+const SANDBOX_TABS = 'client/src/components/Artifacts/SandboxArtifactTabs.tsx';
+const RUN_CARD = 'client/src/components/Artifacts/ArtifactRunCard.tsx';
+const BUNDLER = 'client/src/utils/bundler.ts';
+const RUN_SPEC = 'src/components/Artifacts/__tests__/ArtifactRun.test.tsx';
+const PREVIEW_REQUESTS_SPEC = 'src/components/Artifacts/__tests__/ArtifactPreviewRequests.test.tsx';
+const BUNDLER_SPEC = 'src/utils/__tests__/bundler.spec.ts';
+const PREVIEW_REQUESTS = 'requests an artifact preview makes';
 
 const REMOTE = 'markdown img from another host';
 const INSTALL = 'markdown img from the install';
@@ -566,6 +577,139 @@ const MUTANTS = [
       [
         SKILL_SPEC,
         'SkillMarkdownRenderer shows an image from another host as a placeholder, with no img before the click',
+      ],
+    ],
+  },
+  {
+    id: 'A1',
+    name: 'the share view opens the artifact panel by itself',
+    workspace: CLIENT,
+    file: SHARE_ARTIFACTS,
+    find: '    artifactsVisibility === true && artifactsContextValue != null && hasSelectedArtifact;',
+    replace:
+      '    artifactsVisibility === true &&\n    artifactsContextValue != null &&\n    (hasSelectedArtifact || Object.values(artifacts ?? {}).some((artifact) => artifact != null));',
+    kills: [
+      [
+        PREVIEW_REQUESTS_SPEC,
+        `${PREVIEW_REQUESTS} (b) opens no panel and makes no remote request on a shared link until a row is clicked and Run`,
+      ],
+    ],
+  },
+  {
+    id: 'A2',
+    name: 'the streaming auto-select runs the preview it selects',
+    workspace: CLIENT,
+    file: USE_ARTIFACTS,
+    find: '    setCurrentArtifactId(latestArtifactId);\n',
+    replace:
+      "    setCurrentArtifactId(latestArtifactId);\n    setRanPreviews((prev) => new Map(prev).set(latestArtifactId, latestArtifact?.content ?? ''));\n",
+    kills: [
+      [RUN_SPEC, 'Run is not carried to an artifact that streams in while the panel is open'],
+      [
+        PREVIEW_REQUESTS_SPEC,
+        `${PREVIEW_REQUESTS} (a) makes no request to the bundler or the artifact hosts when a new artifact streams in after the panel was opened once`,
+      ],
+      [
+        PREVIEW_REQUESTS_SPEC,
+        `${PREVIEW_REQUESTS} (a) does not carry a Run to an artifact that streams in after it`,
+      ],
+    ],
+  },
+  {
+    id: 'A3',
+    name: 'the preview mounts without Run (the card is bypassed)',
+    workspace: CLIENT,
+    file: SANDBOX_TABS,
+    find: '        {isPreviewRun ? (',
+    replace: '        {isPreviewRun || artifact.id !== "" ? (',
+    kills: [
+      [
+        RUN_SPEC,
+        'the Run card shows the bundler host, the line saying the code is sent there, and the source hosts',
+      ],
+      [
+        PREVIEW_REQUESTS_SPEC,
+        `${PREVIEW_REQUESTS} (c) makes no remote request when the panel is first opened, and only the bundler request after Run`,
+      ],
+    ],
+  },
+  {
+    id: 'A4',
+    name: 'the card hides the bundler host',
+    workspace: CLIENT,
+    file: RUN_CARD,
+    find: "localize('com_ui_artifact_run_sent_to', { 0: bundlerHost })",
+    replace: "localize('com_ui_artifact_run_sent_to', { 0: '' })",
+    kills: [
+      [
+        RUN_SPEC,
+        'the Run card shows the bundler host, the line saying the code is sent there, and the source hosts',
+      ],
+      [
+        PREVIEW_REQUESTS_SPEC,
+        `${PREVIEW_REQUESTS} (c) makes no remote request when the panel is first opened, and only the bundler request after Run`,
+      ],
+    ],
+  },
+  {
+    id: 'A5',
+    name: "the card names Sandpack's host when the install hosts its own bundler",
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '  const configured = buildSandpackOptions(template, startupConfig)?.bundlerURL;',
+    replace: "  const configured = '' as string | undefined;",
+    kills: [
+      [RUN_SPEC, 'the Run card shows a self-hosted bundler URL as its own host'],
+      [
+        BUNDLER_SPEC,
+        "previewBundlerHost names the install's own bundler host when SANDPACK_BUNDLER_URL is set",
+      ],
+    ],
+  },
+  {
+    id: 'A6',
+    name: 'the Run state is carried to a different artifact',
+    workspace: CLIENT,
+    file: USE_ARTIFACTS,
+    find: "    ranPreviews.get(currentArtifact.id) === (currentArtifact.content ?? '');",
+    replace: '    ranPreviews.size > 0;',
+    kills: [[RUN_SPEC, 'Run mounts the preview for that artifact only']],
+  },
+  {
+    id: 'A7',
+    name: 'the Run state is carried to a new version of the same artifact',
+    workspace: CLIENT,
+    file: USE_ARTIFACTS,
+    find: "    ranPreviews.get(currentArtifact.id) === (currentArtifact.content ?? '');",
+    replace: '    ranPreviews.has(currentArtifact.id);',
+    kills: [[RUN_SPEC, 'Run is needed again for a new version of the same artifact']],
+  },
+  {
+    id: 'A8',
+    name: 'the card lists source addresses with their path and query',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '    return url.host || null;',
+    replace: '    return url.href || null;',
+    kills: [
+      [
+        RUN_SPEC,
+        'the Run card shows the bundler host, the line saying the code is sent there, and the source hosts',
+      ],
+      [BUNDLER_SPEC, 'findSourceHosts reads hosts only, never a path, query or credentials'],
+    ],
+  },
+  {
+    id: 'A9',
+    name: "Run is offered before the install's settings have loaded",
+    workspace: CLIENT,
+    file: RUN_CARD,
+    find: 'disabled={bundlerHost == null}',
+    replace: 'disabled={false}',
+    kills: [
+      [
+        RUN_SPEC,
+        "the Run card waits for the install's settings before it says where the code goes or offers Run",
       ],
     ],
   },

@@ -122,6 +122,8 @@ Then check these in `.env`:
    ```
    Put the printed `ed25519:…` value on the gateway host in `gateway.consoleIdentity.publicKeys` in its `config.json`, keeping any key already there (at most two); MindStone-Agent's README, B5 step 7, has a command that does this. The gateway checks signatures from its next request. If this Console is already running, restart it first (`docker compose up -d --force-recreate console`), so its requests are signed before the gateway checks them. The Console's `.env` is the only copy of the private half.
 
+5. **Artifact previews (recommended: your own bundler).** An artifact's preview runs only when the user clicks **Run preview**, and its code is then sent to a Sandpack bundler to build. Without these settings that is Sandpack's hosted service on codesandbox.io. To keep previews on your own infrastructure, host the Sandpack bundler and its static preview server, and set `SANDPACK_BUNDLER_URL` and `SANDPACK_STATIC_BUNDLER_URL` (both are in `.env.example`, with what each needs). The card before Run always names the host the code goes to.
+
 **Check:** `grep -cE '^(CREDS_KEY|CREDS_IV|JWT_SECRET|JWT_REFRESH_SECRET|MINDSTONE_GATEWAY_TOKEN|MINDSTONE_ADMIN_TOKEN)=.+' .env` prints `6`, and `grep -c '^MINDSTONE_IDENTITY_SIGNING_KEY=ed25519-priv:' .env` prints `1` once the key is set. They count lines and never show a value.
 
 ### 3. Start it

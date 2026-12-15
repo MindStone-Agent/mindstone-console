@@ -16,6 +16,9 @@ interface ArtifactTabsProps {
   artifact: Artifact;
   previewRef: React.MutableRefObject<SandpackPreviewRef>;
   isSharedConvo?: boolean;
+  /** Whether the user clicked Run on this artifact, at this version; a Sandpack preview waits for it. */
+  isPreviewRun: boolean;
+  onRunPreview: (artifact: Artifact) => void;
   onMermaidExportReady?: (data: ProcessedMermaidSvg | null) => void;
 }
 
@@ -37,7 +40,7 @@ function MermaidArtifactTabs({
   artifact,
   isSharedConvo,
   onMermaidExportReady,
-}: Omit<ArtifactTabsProps, 'previewRef'>) {
+}: Omit<ArtifactTabsProps, 'previewRef' | 'isPreviewRun' | 'onRunPreview'>) {
   const localize = useLocalize();
   const { currentCode, setCurrentCode } = useCodeState();
   const monacoRef = useRef<editor.IStandaloneCodeEditor | null>(null);

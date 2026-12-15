@@ -1,6 +1,7 @@
-import { useMemo, useState, useEffect, useRef } from 'react';
+import { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import { Constants } from 'librechat-data-provider';
 import { useRecoilState, useRecoilValue, useResetRecoilState } from 'recoil';
+import type { Artifact } from '~/common';
 import { isCodeOnlyArtifact } from '~/utils/artifacts';
 import { useArtifactsContext } from '~/Providers';
 import { logger } from '~/utils';
@@ -144,6 +145,8 @@ export default function useArtifacts() {
   const resetArtifacts = useResetRecoilState(store.artifactsState);
   const resetCurrentArtifactId = useResetRecoilState(store.currentArtifactId);
   const [currentArtifactId, setCurrentArtifactId] = useRecoilState(store.currentArtifactId);
+  /** Each artifact the user clicked Run on, with the content they ran. */
+  const [ranPreviews, setRanPreviews] = useState<ReadonlyMap<string, string>>(() => new Map());
 
   const { orderedArtifactIds, latestAutoOpenArtifactId } = useMemo(() => {
     const ids = Object.keys(artifacts ?? {}).sort(
@@ -169,6 +172,7 @@ export default function useArtifacts() {
     const resetState = () => {
       resetArtifacts();
       resetCurrentArtifactId();
+      setRanPreviews(new Map());
       prevConversationIdRef.current = conversationId;
       lastRunMessageIdRef.current = null;
       lastContentRef.current = null;
@@ -285,6 +289,15 @@ export default function useArtifacts() {
 
   const currentIndex = orderedArtifactIds.indexOf(currentArtifactId ?? '');
 
+  /** A preview runs only for the artifact, and the version of it, the user clicked Run on. */
+  const isPreviewRun =
+    currentArtifact != null &&
+    ranPreviews.get(currentArtifact.id) === (currentArtifact.content ?? '');
+
+  const runPreview = useCallback((artifact: Artifact) => {
+    setRanPreviews((prev) => new Map(prev).set(artifact.id, artifact.content ?? ''));
+  }, []);
+
   return {
     activeTab,
     setActiveTab,
@@ -292,5 +305,7 @@ export default function useArtifacts() {
     currentArtifact,
     orderedArtifactIds,
     setCurrentArtifactId,
+    isPreviewRun,
+    runPreview,
   };
 }
