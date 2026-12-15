@@ -655,7 +655,11 @@ export default function MindStoneModelsView() {
                       0: agent.name,
                       1:
                         agent.own === null
-                          ? localize('com_mindstone_models_agent_uses_default')
+                          ? localize(
+                              storedDefault === ''
+                                ? 'com_mindstone_models_agent_uses_unset_default'
+                                : 'com_mindstone_models_agent_uses_default',
+                            )
                           : visibleText(agent.own),
                     })}
                     {agent.outsideList && (

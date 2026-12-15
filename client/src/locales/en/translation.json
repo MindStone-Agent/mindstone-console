@@ -3688,6 +3688,7 @@
   "com_mindstone_models_each_agent_hint": "An agent with no model of its own answers on the default model above. Changing an agent's own model is done in the agents section of the configuration in Settings, which needs advanced settings.",
   "com_mindstone_models_agent_line": "{{0}}: {{1}}",
   "com_mindstone_models_agent_uses_default": "uses the default model",
+  "com_mindstone_models_agent_uses_unset_default": "uses the default model, which isn't set",
   "com_mindstone_models_agent_outside_list": "(not in the available models; it keeps working)",
   "com_mindstone_models_agents_link": "See each agent's model on the Agents page",
   "com_mindstone_models_vision": "Vision model",

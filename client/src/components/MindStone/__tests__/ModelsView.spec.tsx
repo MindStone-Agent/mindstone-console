@@ -922,6 +922,10 @@ describe('Models page: available models and the default for new agents (MindSton
     expect(screen.getByTestId('ms-models-default-followers')).not.toHaveTextContent(
       'com_mindstone_models_default_followers:',
     );
+    // The agent's own line agrees: it follows a default that isn't set.
+    expect(screen.getByTestId('ms-models-agent-line-default')).toHaveTextContent(
+      'com_mindstone_models_agent_line:MindStone|com_mindstone_models_agent_uses_unset_default',
+    );
   });
 
   it('says when every agent has a model of its own', async () => {
