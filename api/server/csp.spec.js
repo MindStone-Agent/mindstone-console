@@ -33,6 +33,8 @@ jest.mock('~/server/services/Config', () => ({
     },
     fileStrategy: 'local',
     imageOutputType: 'PNG',
+    /* An endpoint icon by URL: its host joins img-src (configuredIconUrls). */
+    endpoints: { custom: [{ name: 'Icons', iconURL: 'https://icons.example.com/e.png' }] },
   }),
   setCachedTools: jest.fn(),
 }));
@@ -217,6 +219,15 @@ describe('Content Security Policy', () => {
     expect(csp).toContain("frame-ancestors 'self'");
     expect(csp).toContain("connect-src 'self' https: wss: https://telemetry.example.com");
     expect(csp).toContain("object-src 'none'");
+  });
+
+  it('allows images only from the install and the hosts the config names', async () => {
+    const response = await request(app).get('/');
+    const imgSrc = response.headers['content-security-policy']
+      ?.split('; ')
+      .find((directive) => directive.startsWith('img-src '));
+
+    expect(imgSrc).toBe("img-src 'self' data: blob: https://icons.example.com");
   });
 
   it('does not attach the policy to API responses', async () => {

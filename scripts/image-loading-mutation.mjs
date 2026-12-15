@@ -1,0 +1,506 @@
+#!/usr/bin/env node
+/**
+ * Mutation check for how chat replies load images and for the default CSP's img-src. Each mutant
+ * breaks one rule in the real code; a test named for that rule must then fail on an assertion. A
+ * mutant counts as killed only when all of this holds:
+ * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
+ * - it compiles (`tsc --noEmit` in its TypeScript workspace, `node --check` for a file in api/), so
+ *   a mutant that breaks compilation is never a kill;
+ * - one of its named tests fails with an assertion (jest's matcher result), in a suite that ran; a
+ *   suite that failed to run, or a test that died on an error, is NOT a kill;
+ * - the same named tests pass on the unmutated code (the control run, done first).
+ * Every file is restored after its mutant, and also when the run stops early: on SIGINT or SIGTERM,
+ * on a thrown error, or on any other exit. The client's and api's tests load the workspace packages
+ * from their dist folders: build them first (`npm run build`).
+ *
+ *   node scripts/image-loading-mutation.mjs               # every mutant
+ *   node scripts/image-loading-mutation.mjs --only I1,C2  # mutants with these ids (or names containing them)
+ * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
+ */
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+const CLIENT = 'client';
+const API = 'packages/api';
+const SERVER = 'api';
+const COMPONENT = 'client/src/components/Chat/Messages/Content/MarkdownComponents.tsx';
+const MEDIA = 'client/src/utils/media.ts';
+const CSP = 'packages/api/src/security/csp.ts';
+
+const IMAGE_SPEC = 'src/components/Chat/Messages/Content/__tests__/MarkdownImage.test.tsx';
+const REQUESTS_SPEC =
+  'src/components/Chat/Messages/Content/__tests__/MarkdownImageRequests.test.tsx';
+const MEDIA_SPEC = 'src/utils/__tests__/media.spec.ts';
+const CSP_SPEC = 'src/security/csp.spec.ts';
+const SERVER_CSP_SPEC = 'server/csp.spec.js';
+
+const REMOTE = 'markdown img from another host';
+const INSTALL = 'markdown img from the install';
+const REQUESTS = 'requests a reply with an image makes';
+
+/** Each mutant: one exact replacement, and the tests (spec and full name) any of which must kill it. */
+const MUTANTS = [
+  {
+    id: 'I1',
+    name: 'a remote image loads eagerly instead of as a placeholder',
+    workspace: CLIENT,
+    file: COMPONENT,
+    find: "  if (source.kind !== 'install') {",
+    replace: "  if (source.kind === 'unavailable') {",
+    kills: [
+      [
+        IMAGE_SPEC,
+        `${REMOTE} renders a placeholder and no img element with that source before any click`,
+      ],
+      [
+        REQUESTS_SPEC,
+        `${REQUESTS} makes no request to the remote host before the click, and one after`,
+      ],
+    ],
+  },
+  {
+    id: 'I2',
+    name: 'the placeholder hides the destination host',
+    workspace: CLIENT,
+    file: COMPONENT,
+    find: "localize('com_ui_image_open_remote', { 0: source.host })",
+    replace: "localize('com_ui_image_open_remote', { 0: '' })",
+    kills: [
+      [
+        IMAGE_SPEC,
+        `${REMOTE} shows the alt text and the destination host, never the path or query`,
+      ],
+    ],
+  },
+  {
+    id: 'I3',
+    name: 'the placeholder shows the full address, path and query included',
+    workspace: CLIENT,
+    file: MEDIA,
+    find: "return { kind: 'remote', href: url.href, host: url.host };",
+    replace: "return { kind: 'remote', href: url.href, host: url.href };",
+    kills: [
+      [
+        IMAGE_SPEC,
+        `${REMOTE} shows the alt text and the destination host, never the path or query`,
+      ],
+    ],
+  },
+  {
+    id: 'I4',
+    name: 'the new tab is opened with the page as referrer',
+    workspace: CLIENT,
+    file: COMPONENT,
+    find: '          referrerPolicy="no-referrer"\n',
+    replace: '',
+    kills: [
+      [
+        IMAGE_SPEC,
+        `${REMOTE} opens the image in a new tab with no referrer and no opener when clicked`,
+      ],
+      [
+        REQUESTS_SPEC,
+        `${REQUESTS} opens that one request in a new tab, with no referrer and no opener`,
+      ],
+    ],
+  },
+  {
+    id: 'I5',
+    name: 'the new tab is opened with an opener',
+    workspace: CLIENT,
+    file: COMPONENT,
+    find: '          rel="noopener noreferrer"\n',
+    replace: '',
+    kills: [
+      [
+        IMAGE_SPEC,
+        `${REMOTE} opens the image in a new tab with no referrer and no opener when clicked`,
+      ],
+    ],
+  },
+  {
+    id: 'I6',
+    name: 'any scheme is offered as a link',
+    workspace: CLIENT,
+    file: MEDIA,
+    find: "  if (url.protocol !== 'http:' && url.protocol !== 'https:') {\n    return UNAVAILABLE_SOURCE;\n  }\n",
+    replace: '',
+    kills: [[IMAGE_SPEC, `${REMOTE} never offers a javascript: address as a link`]],
+  },
+  {
+    id: 'I7',
+    name: 'a blob: from another origin is loaded',
+    workspace: CLIENT,
+    file: MEDIA,
+    find: 'return url.origin === pageOrigin ? INSTALL_SOURCE : UNAVAILABLE_SOURCE;',
+    replace: 'return INSTALL_SOURCE;',
+    kills: [
+      [
+        IMAGE_SPEC,
+        `${INSTALL} does not load a blob: image from another origin, or offer it as a link`,
+      ],
+    ],
+  },
+  {
+    id: 'I8',
+    name: "a turn's attachment stored on another host becomes a placeholder",
+    workspace: CLIENT,
+    file: COMPONENT,
+    find: 'attachment != null && resolved ? INSTALL_SOURCE : classifyImageSource(resolved, baseURL)',
+    replace: 'classifyImageSource(resolved, baseURL)',
+    kills: [
+      [IMAGE_SPEC, `${INSTALL} loads a turn's attachment directly, wherever its file is stored`],
+    ],
+  },
+  {
+    id: 'I9',
+    name: 'a data: image becomes a placeholder',
+    workspace: CLIENT,
+    file: MEDIA,
+    find: "  if (url.protocol === 'data:') {\n    return INSTALL_SOURCE;\n  }\n",
+    replace: '',
+    kills: [[IMAGE_SPEC, `${INSTALL} loads a data: image directly`]],
+  },
+  {
+    id: 'I10',
+    name: "the API base's origin is not treated as the install",
+    workspace: CLIENT,
+    file: MEDIA,
+    find: ' || url.origin === originOf(`${baseUrl}/`, pageUrl)',
+    replace: '',
+    kills: [
+      [IMAGE_SPEC, 'markdown img still prefixes the API base onto a bare /images/ path'],
+      [MEDIA_SPEC, 'classifyImageSource treats the API base origin as the install too'],
+    ],
+  },
+  {
+    id: 'C1',
+    name: 'https: back in the default img-src',
+    workspace: API,
+    file: CSP,
+    find: "['img-src', [\"'self'\", 'data:', 'blob:', ...imageHosts]]",
+    replace: "['img-src', [\"'self'\", 'data:', 'blob:', 'https:', ...imageHosts]]",
+    kills: [[CSP_SPEC, 'img-src does not allow images from any https host by default']],
+  },
+  {
+    id: 'C2',
+    name: 'the Google avatar host dropped',
+    workspace: API,
+    file: CSP,
+    find: "  ['GOOGLE_CLIENT_ID', 'https://lh3.googleusercontent.com'],\n",
+    replace: '',
+    kills: [
+      [CSP_SPEC, 'img-src allows a Google sign-in avatar while Google sign-in is configured'],
+    ],
+  },
+  {
+    id: 'C3',
+    name: 'the GitHub avatar host dropped',
+    workspace: API,
+    file: CSP,
+    find: "  ['GITHUB_CLIENT_ID', 'https://avatars.githubusercontent.com'],\n",
+    replace: '',
+    kills: [
+      [CSP_SPEC, 'img-src allows a GitHub sign-in avatar while GitHub sign-in is configured'],
+    ],
+  },
+  {
+    id: 'C4',
+    name: 'the Discord avatar host dropped',
+    workspace: API,
+    file: CSP,
+    find: "  ['DISCORD_CLIENT_ID', 'https://cdn.discordapp.com'],\n",
+    replace: '',
+    kills: [
+      [CSP_SPEC, 'img-src allows a Discord sign-in avatar while Discord sign-in is configured'],
+    ],
+  },
+  {
+    id: 'C5',
+    name: 'an avatar host allowed with its sign-in not configured',
+    workspace: API,
+    file: CSP,
+    find: 'SIGN_IN_AVATAR_HOSTS.filter(([envName]) => env[envName]?.trim())',
+    replace: 'SIGN_IN_AVATAR_HOSTS.filter(() => true)',
+    kills: [
+      [CSP_SPEC, 'img-src allows a GitHub sign-in avatar while GitHub sign-in is configured'],
+    ],
+  },
+  ...['BRAND_LOGO_URL', 'BRAND_LOGO_URL_DARK', 'BRAND_FAVICON_URL'].map((name, index) => ({
+    id: `C${6 + index}`,
+    name: `${name} dropped`,
+    workspace: API,
+    file: CSP,
+    find: `  '${name}',\n`,
+    replace: '',
+    kills: [
+      [CSP_SPEC, 'img-src allows the brand logo, dark logo and favicon hosts the deployment sets'],
+    ],
+  })),
+  ...['OPENID_IMAGE_URL', 'SAML_IMAGE_URL'].map((name, index) => ({
+    id: `C${9 + index}`,
+    name: `${name} dropped`,
+    workspace: API,
+    file: CSP,
+    find: `  '${name}',\n`,
+    replace: '',
+    kills: [
+      [CSP_SPEC, 'img-src allows the OpenID and SAML sign-in button icons the deployment sets'],
+    ],
+  })),
+  ...[
+    [
+      'custom endpoint icons',
+      '    ...(config?.endpoints?.custom ?? []).map((endpoint) => endpoint.iconURL),\n',
+    ],
+    ['model spec icons', '    ...(config?.modelSpecs?.list ?? []).map((spec) => spec.iconURL),\n'],
+    [
+      'MCP server icons',
+      '    ...Object.values(config?.mcpConfig ?? {}).map((server) => server.iconPath),\n',
+    ],
+  ].map(([label, find], index) => ({
+    id: `C${11 + index}`,
+    name: `${label} dropped`,
+    workspace: API,
+    file: CSP,
+    find,
+    replace: '',
+    kills: [
+      [
+        CSP_SPEC,
+        'img-src allows the endpoint, model spec and MCP server icons the app config names',
+      ],
+    ],
+  })),
+  {
+    id: 'W1',
+    name: "the server builds its policy without the config's icon URLs",
+    workspace: SERVER,
+    file: 'api/server/index.js',
+    find: 'createCspPolicy(process.env, { imageUrls: configuredIconUrls(appConfig) })',
+    replace: 'createCspPolicy(process.env)',
+    kills: [
+      [
+        SERVER_CSP_SPEC,
+        'Content Security Policy allows images only from the install and the hosts the config names',
+      ],
+    ],
+  },
+  {
+    id: 'C14',
+    name: 'an http: image URL allowed as a source',
+    workspace: API,
+    file: CSP,
+    find: "return url.protocol === 'https:' ? url.origin : undefined;",
+    replace: 'return /^https?:$/.test(url.protocol) ? url.origin : undefined;',
+    kills: [[CSP_SPEC, 'img-src adds nothing for icon values that are not https URLs']],
+  },
+];
+
+const args = process.argv.slice(2);
+let only;
+for (let i = 0; i < args.length; i += 1) {
+  const arg = args[i];
+  if (arg.startsWith('--only=')) {
+    only = arg.slice('--only='.length);
+  } else if (arg === '--only' && args[i + 1] !== undefined && !args[i + 1].startsWith('--')) {
+    only = args[i + 1];
+    i += 1;
+  } else {
+    console.log(
+      `FAIL usage: node scripts/image-loading-mutation.mjs [--only <ids>] (got ${JSON.stringify(arg)})`,
+    );
+    process.exit(2);
+  }
+}
+const wanted = only === undefined ? undefined : only.split(',').filter(Boolean);
+if (wanted && wanted.length === 0) {
+  console.log('FAIL --only names no mutant');
+  process.exit(1);
+}
+const selected = wanted
+  ? MUTANTS.filter((m) => wanted.some((w) => m.id === w || m.name.includes(w)))
+  : MUTANTS;
+if (selected.length === 0) {
+  console.log(`FAIL no mutant matches --only ${JSON.stringify(only)}`);
+  process.exit(1);
+}
+
+const scratch = mkdtempSync(join(tmpdir(), 'image-loading-mutation-'));
+
+/** Each file mutated and not yet restored, with its original text. */
+const mutated = new Map();
+
+function restoreAll() {
+  for (const [path, original] of mutated) {
+    try {
+      writeFileSync(path, original);
+      mutated.delete(path);
+    } catch (error) {
+      console.log(
+        `FAIL could not restore ${path} (${error.message}); run: git checkout -- ${path}`,
+      );
+    }
+  }
+}
+
+function stop(signal) {
+  restoreAll();
+  rmSync(scratch, { recursive: true, force: true });
+  console.log(`\nstopped by ${signal}: every mutated file restored`);
+  process.exit(signal === 'SIGINT' ? 130 : 143);
+}
+
+process.on('exit', restoreAll);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop(signal));
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Runs one spec in its workspace; returns { name -> { status, assertion } } and whether it ran. */
+function runSpec(workspace, spec, names) {
+  const out = join(scratch, `jest-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
+  const run = spawnSync(
+    'npx',
+    ['jest', spec, '--coverage=false', '--json', `--outputFile=${out}`, '--silent'],
+    { cwd: join(ROOT, workspace), encoding: 'utf8', env: { ...process.env, CI: '1' } },
+  );
+  if (run.signal === 'SIGINT' || run.signal === 'SIGTERM') stop(run.signal);
+  let report;
+  try {
+    report = JSON.parse(readFileSync(out, 'utf8'));
+  } catch {
+    return { ran: false, results: {} };
+  }
+  const suite = report.testResults[0];
+  const ran =
+    Boolean(suite) &&
+    !/Test suite failed to run/.test(suite.message ?? '') &&
+    report.numRuntimeErrorTestSuites === 0;
+  const results = {};
+  for (const name of names) {
+    const found = suite?.assertionResults?.find((r) => r.fullName === name);
+    results[name] = found
+      ? {
+          status: found.status,
+          assertion: (found.failureDetails ?? []).some((d) => d && d.matcherResult),
+        }
+      : { status: 'missing', assertion: false };
+  }
+  return { ran, results };
+}
+
+/** Runs every named test, grouped by spec; returns a map "spec\u0000name" -> result, or null if a spec didn't run. */
+function runKills(workspace, kills) {
+  const bySpec = new Map();
+  for (const [spec, name] of kills) {
+    bySpec.set(spec, [...(bySpec.get(spec) ?? []), name]);
+  }
+  const results = new Map();
+  for (const [spec, names] of bySpec) {
+    const run = runSpec(workspace, spec, names);
+    if (!run.ran) {
+      return { ran: false, spec, results };
+    }
+    for (const name of names) results.set(`${spec}\u0000${name}`, run.results[name]);
+  }
+  return { ran: true, results };
+}
+
+let problems = 0;
+const rows = [];
+
+console.log('-- control run (unmutated)');
+for (const workspace of [...new Set(selected.map((m) => m.workspace))]) {
+  const kills = selected
+    .filter((m) => m.workspace === workspace)
+    .flatMap((m) => m.kills)
+    .filter(([spec, name], i, all) => all.findIndex(([s, n]) => s === spec && n === name) === i);
+  const control = runKills(workspace, kills);
+  await tick();
+  for (const [spec, name] of kills) {
+    const result = control.results.get(`${spec}\u0000${name}`);
+    if (!control.ran || result?.status !== 'passed') {
+      problems += 1;
+      console.log(
+        `FAIL control: "${name}" (${workspace}/${spec}) is ${control.ran ? result?.status : 'not run'} on the unmutated code`,
+      );
+    }
+  }
+}
+if (problems) {
+  rmSync(scratch, { recursive: true, force: true });
+  process.exit(1);
+}
+console.log('ok control: every named test passes on the unmutated code');
+
+for (const mutant of selected) {
+  const path = join(ROOT, mutant.file);
+  const original = readFileSync(path, 'utf8');
+  const count = original.split(mutant.find).length - 1;
+  if (count !== 1) {
+    problems += 1;
+    console.log(
+      `FAIL ${mutant.id} ${mutant.name}: its text is found ${count} times in ${mutant.file}`,
+    );
+    rows.push([mutant.id, mutant.name, 'NOT APPLIED']);
+    continue;
+  }
+  mutated.set(path, original);
+  writeFileSync(path, original.replace(mutant.find, mutant.replace));
+  let verdict = 'SURVIVED';
+  try {
+    if (mutant.workspace === SERVER) {
+      execFileSync(process.execPath, ['--check', path], { stdio: 'pipe' });
+    } else {
+      execFileSync('npx', ['tsc', '--noEmit'], {
+        cwd: join(ROOT, mutant.workspace),
+        stdio: 'pipe',
+      });
+    }
+    const run = runKills(mutant.workspace, mutant.kills);
+    const killedBy = [];
+    if (!run.ran) {
+      console.log(`   ${mutant.id}: ${run.spec} did not run (crash, not a kill)`);
+    }
+    for (const [spec, name] of run.ran ? mutant.kills : []) {
+      const result = run.results.get(`${spec}\u0000${name}`);
+      if (result?.status === 'failed' && result.assertion) killedBy.push(`"${name}"`);
+      else if (result?.status === 'failed')
+        console.log(
+          `   ${mutant.id}: "${name}" failed without an assertion (an error, not a kill)`,
+        );
+    }
+    if (killedBy.length) {
+      verdict = 'KILLED';
+      console.log(`ok ${mutant.id} ${mutant.name}: killed by ${killedBy.join('; ')}`);
+    } else {
+      problems += 1;
+      console.log(`FAIL ${mutant.id} ${mutant.name}: survived`);
+    }
+  } catch (error) {
+    problems += 1;
+    verdict = 'INVALID';
+    const detail = `${error.stdout ?? ''}${error.message}`.split('\n').find((line) => line.trim());
+    console.log(`FAIL ${mutant.id} ${mutant.name}: does not compile: ${detail} (not a kill)`);
+  } finally {
+    writeFileSync(path, original);
+    mutated.delete(path);
+  }
+  rows.push([mutant.id, mutant.name, verdict]);
+  await tick();
+}
+
+rmSync(scratch, { recursive: true, force: true });
+console.log('\n| id | mutant | verdict |\n|---|---|---|');
+for (const [id, name, verdict] of rows) console.log(`| ${id} | ${name} | ${verdict} |`);
+console.log(
+  problems
+    ? `\n${problems} problem(s)`
+    : `\nall ${rows.length} mutants killed by a named test failing on an assertion`,
+);
+process.exit(problems ? 1 : 0);
