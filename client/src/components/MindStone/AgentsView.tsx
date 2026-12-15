@@ -1,11 +1,12 @@
 /**
  * The Agents page (console #203): the agents this install defines, one card per agent, read-only for
  * now. The list is the gateway's admin read route through the Console's admin proxy
- * (GET /api/mindstone/admin/agents). The New agent page, the editor and removing an agent come in a
- * later change, so Edit and Remove are shown but disabled and this page sends no write at all.
+ * (GET /api/mindstone/admin/agents). A card's name opens the agent's detail page. The New agent
+ * page, the editor and removing an agent come in a later change, so Edit and Remove are shown but
+ * disabled and this page sends no write at all.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
 import { visibleText } from './visibleText';
@@ -158,6 +159,59 @@ export function chatUrl(id: string): string {
   return `/c/new?${params.toString()}`;
 }
 
+/**
+ * An id that goes into the detail page's path as it is: letters, digits, underscore, dash and dot
+ * (\w is A-Z, a-z, 0-9 and underscore without the u flag). It is its own rule, not Chat's.
+ */
+const PLAIN_SEGMENT = /^[\w.-]+$/;
+
+/** Starts an encoded segment; a plain segment never holds it. */
+const ENCODED_MARK = '~';
+
+const ENCODED_HEX = /^(?:[0-9a-f]{4})*$/;
+
+function isPlainSegment(text: string): boolean {
+  return PLAIN_SEGMENT.test(text) && text !== '.' && text !== '..';
+}
+
+/**
+ * The detail page's path segment for an agent id. An id of letters, digits, underscore, dash and dot
+ * (other than "." and "..", which a browser and React Router resolve as relative segments) is used
+ * as it is. Any other id, the empty one included, is "~" followed by each of its UTF-16 code units
+ * as four lowercase hex digits ("a b" is "~006100200062", "." is "~002e"). The result only ever
+ * holds characters a URL keeps as they are, so nothing on the way decodes or resolves it, and the
+ * encoding never throws, even for a lone surrogate.
+ */
+export function agentPathSegment(id: string): string {
+  if (isPlainSegment(id)) return id;
+  let hex = '';
+  for (let index = 0; index < id.length; index += 1) {
+    hex += id.charCodeAt(index).toString(16).padStart(4, '0');
+  }
+  return `${ENCODED_MARK}${hex}`;
+}
+
+/**
+ * The agent id a detail page path segment names: the reverse of agentPathSegment. A segment that
+ * agentPathSegment could not have made (a stray percent sign, a space, hex of the wrong length)
+ * names no agent and gives null.
+ */
+export function agentIdFromPathSegment(segment: string): string | null {
+  if (!segment.startsWith(ENCODED_MARK)) return isPlainSegment(segment) ? segment : null;
+  const hex = segment.slice(ENCODED_MARK.length);
+  if (!ENCODED_HEX.test(hex)) return null;
+  let id = '';
+  for (let index = 0; index < hex.length; index += 4) {
+    id += String.fromCharCode(parseInt(hex.slice(index, index + 4), 16));
+  }
+  return id;
+}
+
+/** The detail page's path for an agent id (see agentPathSegment). */
+export function agentDetailPath(id: string): string {
+  return `/mindstone/agents/${agentPathSegment(id)}`;
+}
+
 export default function MindStoneAgentsView() {
   const localize = useLocalize();
   const navigate = useNavigate();
@@ -247,7 +301,13 @@ export default function MindStoneAgentsView() {
                             className="text-lg font-medium"
                             data-testid={`ms-agent-name-${agent.id}`}
                           >
-                            {name}
+                            <Link
+                              to={agentDetailPath(agent.id)}
+                              className="hover:underline"
+                              data-testid={`ms-agent-open-${agent.id}`}
+                            >
+                              {name}
+                            </Link>
                           </h2>
                           {badge !== null && (
                             <span className={chip} data-testid={`ms-agent-default-${agent.id}`}>

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Mutation check for the Agents page (console #203): the read-only list of agents in
- * client/src/components/MindStone/AgentsView.tsx and its admin route. Each mutant breaks one rule in
+ * client/src/components/MindStone/AgentsView.tsx, one agent's detail page in
+ * client/src/components/MindStone/AgentDetailView.tsx, and their admin routes. Each mutant breaks one rule in
  * the real code; the test named for that rule must then fail on an assertion. A mutant counts as
  * killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -29,6 +30,8 @@ const CLIENT = join(ROOT, 'client');
 const VIEW = 'client/src/components/MindStone/AgentsView.tsx';
 const ROUTES = 'client/src/routes/index.tsx';
 const VIEW_SPEC = 'src/components/MindStone/__tests__/AgentsView.spec.tsx';
+const DETAIL = 'client/src/components/MindStone/AgentDetailView.tsx';
+const DETAIL_SPEC = 'src/components/MindStone/__tests__/AgentDetailView.spec.tsx';
 const ROUTE_SPEC = 'src/routes/__tests__/agentsRoute.spec.tsx';
 
 const require = createRequire(import.meta.url);
@@ -236,6 +239,224 @@ const MUTANTS = [
     replace: "  if (!id) return '';\n",
     spec: VIEW_SPEC,
     kills: ['MindStone > Agents (console #203) says No model set when the model id is null'],
+  },
+  {
+    id: 'D1',
+    name: 'the unknown-id state removed from the agent detail page',
+    file: DETAIL,
+    find: '        {loadError === null && agents !== null && agent === null && (',
+    replace: '        {loadError === null && agents !== null && false && (',
+    spec: DETAIL_SPEC,
+    kills: [
+      "MindStone > Agent detail (console #203) says the agent isn't in the install's config with a link back to the list",
+    ],
+  },
+  {
+    id: 'D2',
+    name: 'a one-way pair listed as on in the agent detail page',
+    file: DETAIL,
+    find: "  'one-way': 'com_mindstone_agents_pair_one_way',\n",
+    replace: "  'one-way': 'com_mindstone_agents_pair_on',\n",
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) lists every pair with its state, and a one-way pair with its reason',
+    ],
+  },
+  {
+    id: 'D3',
+    name: 'the formed and pending identity words swapped on the agent detail page',
+    file: DETAIL,
+    find:
+      "  formed: 'com_mindstone_agents_identity_formed',\n" +
+      "  pending: 'com_mindstone_agents_identity_pending',\n",
+    replace:
+      "  formed: 'com_mindstone_agents_identity_pending',\n" +
+      "  pending: 'com_mindstone_agents_identity_formed',\n",
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) shows the identity state as plain words: Formed, Pending and Missing',
+    ],
+  },
+  {
+    id: 'D4',
+    name: 'the admin gate removed from the agent detail route',
+    file: ROUTES,
+    find:
+      "              path: 'mindstone/agents/:agentId',\n" +
+      '              element: (\n' +
+      '                <MindStoneAdminRoute>\n' +
+      '                  <MindStoneAgentDetailView />\n' +
+      '                </MindStoneAdminRoute>\n' +
+      '              ),\n',
+    replace:
+      "              path: 'mindstone/agents/:agentId',\n" +
+      '              element: <MindStoneAgentDetailView />,\n',
+    spec: ROUTE_SPEC,
+    kills: [
+      'agent detail route (console #203) shows a non-Admin the not-allowed page, not the agent detail page',
+    ],
+  },
+  {
+    id: 'D5',
+    name: 'the Chat rule inverted: an id that cannot be opened gets Chat, and a valid id does not',
+    file: VIEW,
+    find: '  return OPENABLE_AGENT_ID.test(agent.id);\n',
+    replace: '  return !OPENABLE_AGENT_ID.test(agent.id);\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) shows Read-only and disables Chat for an id that cannot be opened',
+    ],
+  },
+  {
+    id: 'D6',
+    name: 'Edit wired to a request instead of being disabled on the agent detail page',
+    file: DETAIL,
+    find:
+      '                type="button"\n' +
+      '                className={secondary}\n' +
+      '                disabled\n' +
+      "                title={localize('com_mindstone_agents_editor_soon')}\n" +
+      '                aria-describedby="ms-agent-detail-editor-note"\n' +
+      '                data-testid="ms-agent-detail-edit"',
+    replace:
+      '                type="button"\n' +
+      '                className={secondary}\n' +
+      '                onClick={() =>\n' +
+      '                  void request.patch(`${BASE}/agents/${agent.id}`, { name: agent.name })\n' +
+      '                }\n' +
+      "                title={localize('com_mindstone_agents_editor_soon')}\n" +
+      '                aria-describedby="ms-agent-detail-editor-note"\n' +
+      '                data-testid="ms-agent-detail-edit"',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) Edit and Remove are disabled with the visible reason and send no request',
+    ],
+  },
+  {
+    id: 'D7',
+    name: 'the amber note for a removed model never shown on the agent detail page',
+    file: DETAIL,
+    find: '                  {agent.model.allowed === false && (',
+    replace: '                  {false && (',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) shows an amber note when the model was removed from the available list',
+    ],
+  },
+  {
+    id: 'D8',
+    name: 'reads images and does not read images swapped on the agent detail page',
+    file: DETAIL,
+    find:
+      '        readsImages\n' +
+      "          ? 'com_mindstone_agents_model_reads_images'\n" +
+      "          : 'com_mindstone_agents_model_no_images',\n",
+    replace:
+      '        readsImages\n' +
+      "          ? 'com_mindstone_agents_model_no_images'\n" +
+      "          : 'com_mindstone_agents_model_reads_images',\n",
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) shows the model with its provider, size and that it reads images',
+    ],
+  },
+  {
+    id: 'D9',
+    name: 'a model the options list does not name said not to read images',
+    file: DETAIL,
+    find: "  if (typeof readsImages === 'boolean') {\n",
+    replace: '  if (true) {\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) leaves out whether it reads images when the options list does not say',
+    ],
+  },
+  {
+    id: 'D10',
+    name: 'the detail page uses the path segment as the id without decoding it',
+    file: DETAIL,
+    find: '  const agentId = segment === undefined ? null : agentIdFromPathSegment(segment);\n',
+    replace: '  const agentId = segment ?? null;\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) opens the detail page from the card for a dot',
+      'MindStone > Agent detail (console #203) opens the detail page from the card for a slash',
+    ],
+  },
+  {
+    id: 'D11',
+    name: 'a dot-segment agent id sent as a plain path segment',
+    file: VIEW,
+    find: "  return PLAIN_SEGMENT.test(text) && text !== '.' && text !== '..';\n",
+    replace: '  return PLAIN_SEGMENT.test(text);\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) opens the detail page from the card for a dot',
+      'MindStone > Agent detail (console #203) opens the detail page from the card for two dots',
+    ],
+  },
+  {
+    id: 'D12',
+    name: 'the empty agent id sent as a plain (empty) path segment',
+    file: VIEW,
+    find: 'const PLAIN_SEGMENT = /^[\\w.-]+$/;\n',
+    replace: 'const PLAIN_SEGMENT = /^[\\w.-]*$/;\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) opens the detail page from the card for the empty id',
+    ],
+  },
+  {
+    id: 'D13',
+    name: 'encodeURIComponent used for an id that is not plain (throws on a lone surrogate)',
+    file: VIEW,
+    find: '  return `${ENCODED_MARK}${hex}`;\n',
+    replace: '  return `${ENCODED_MARK}${encodeURIComponent(id)}`;\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail path (console #203) shows the list when an agent id holds a lone surrogate',
+    ],
+  },
+  {
+    id: 'D14',
+    name: 'any segment without the ~ mark read as an id, even one no card writes',
+    file: VIEW,
+    find: '  if (!segment.startsWith(ENCODED_MARK)) return isPlainSegment(segment) ? segment : null;\n',
+    replace: '  if (!segment.startsWith(ENCODED_MARK)) return segment;\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      "MindStone > Agent detail (console #203) says the agent isn't in the install's config for a path no card links to",
+    ],
+  },
+  {
+    id: 'D15',
+    name: 'reads images matched on the model id alone, ignoring the provider',
+    file: DETAIL,
+    find: '      .filter((model) => model.provider === provider && model.id === id)\n',
+    replace: '      .filter((model) => model.id === id)\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) takes reads images from the option whose provider and model both match',
+    ],
+  },
+  {
+    id: 'D16',
+    name: 'an agent with no provider takes reads images from any option with its model id',
+    file: DETAIL,
+    find:
+      '  if (!id || !provider) return undefined;\n' +
+      '  const answers = new Set(\n' +
+      '    models\n' +
+      '      .filter((model) => model.provider === provider && model.id === id)\n',
+    replace:
+      '  if (!id) return undefined;\n' +
+      '  const answers = new Set(\n' +
+      '    models\n' +
+      '      .filter((model) => (!provider || model.provider === provider) && model.id === id)\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) says nothing about images when the agent has no provider',
+    ],
   },
 ];
 
