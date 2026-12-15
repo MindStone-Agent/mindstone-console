@@ -59,6 +59,13 @@ const LEARNED_UNDO_PATH = /^memory\/learned\/\d{8}T\d{9}Z-[0-9a-f]{8}\/undo$/;
  */
 const WEIGHTS_MEMORY_ID =
   /^(?:(?:memory|learned|journal):(?:[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}[\\/]){0,8}[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}\.md|transcript:[A-Za-z0-9_-]{1,400}\.jsonl:[A-Za-z0-9-]{1,64})(?:#\d{1,6})?$/;
+/**
+ * One configured agent on the Agents page (MindStone-Agent #534), by its config id: the ids a turn can
+ * address, letters, digits, underscore, dash and dot, never starting with a dot, at most 64 characters
+ * (`research_bot` passes; `.x`, `..` and an encoded slash don't). The gateway checks the id is a
+ * configured agent.
+ */
+const AGENT_PATH = /^agents\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/;
 
 /** The gateway admin endpoints the Console may reach, and nothing else. */
 const ALLOWED = [
@@ -141,6 +148,14 @@ const ALLOWED = [
   // Four segments as they arrived, so an encoded slash (`<id>%2Fundo`) can't make up the path.
   { method: 'POST', path: LEARNED_UNDO_PATH, segments: 4 },
   { method: 'GET', path: /^personas$/ },
+  // The Agents page (MindStone-Agent #534): the configured agents, the New agent form's choices, and a new
+  // agent; then a change to one agent (its talk switch and pairs included) or its removal, each with the
+  // agent's own etag as ifMatch. The gateway checks every field, the etag and the advanced-settings rule.
+  { method: 'GET', path: /^agents$/ },
+  { method: 'GET', path: /^agents\/options$/ },
+  { method: 'POST', path: /^agents$/ },
+  { method: 'PATCH', path: AGENT_PATH },
+  { method: 'DELETE', path: AGENT_PATH },
   // What the agent knows about the owner, its USER.md (MindStone-Agent #140).
   { method: 'GET', path: /^user$/ },
   { method: 'PATCH', path: /^user$/ },

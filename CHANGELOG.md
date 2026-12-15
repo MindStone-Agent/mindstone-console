@@ -6,6 +6,10 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Added
+- **The admin proxy allows the Agents page's routes** (MindStone-Agent #534), for the page that comes with it: `GET agents` and `GET agents/options` (read), `POST agents`, and `PATCH` and `DELETE agents/<id>` (manage). An id is a configured agent's id: letters, digits, underscore, dash and dot, never starting with a dot, at most 64 characters (`research_bot` passes, `.x` is refused before the gateway). As on every admin route, only an Admin by role reaches the gateway, which is told role `admin` and the signed-in user's id in a signed request, and the page's `ifMatch` goes on as If-Match, so the gateway's `etag_required` and `stale` answers reach the page. The gateway routes themselves come with a later MindStone-Agent release; nothing in the Console calls these yet.
+  - `api/server/routes/__tests__/mindstoneAgentsProxy.spec.js` checks each rule against a stub gateway on the wire, and `scripts/mindstone-agents-proxy-mutation.mjs` breaks each rule in the code (12 mutants) and checks the test named for it fails.
+
 ## [0.2.9-beta] - 2026-12-15
 
 Tested with **MindStone-Agent 0.3.12-beta**.
