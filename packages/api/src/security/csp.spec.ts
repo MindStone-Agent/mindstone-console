@@ -359,11 +359,35 @@ describe('img-src', () => {
     expect(allowsImage(header, 'https://mcp-icons.example.com/m.png')).toBe(true);
   });
 
+  it('allows web search favicons while the interface leaves web search on', () => {
+    const favicon = 'https://www.google.com/s2/favicons?domain=news.example&sz=32';
+
+    expect(
+      allowsImage(
+        headerFor({}, { imageUrls: configuredIconUrls({ interfaceConfig: {} }) }),
+        favicon,
+      ),
+    ).toBe(true);
+    expect(
+      allowsImage(
+        headerFor({}, { imageUrls: configuredIconUrls({ interfaceConfig: { webSearch: false } }) }),
+        favicon,
+      ),
+    ).toBe(false);
+  });
+
+  it('never allows web search thumbnails, which come from any site', () => {
+    const header = headerFor({}, { imageUrls: configuredIconUrls({ interfaceConfig: {} }) });
+
+    expect(allowsImage(header, 'https://cdn.news.example/story/thumb.jpg')).toBe(false);
+  });
+
   it('adds nothing for icon values that are not https URLs', () => {
     const imageUrls = configuredIconUrls({
       endpoints: { custom: [{ iconURL: '/assets/local.png' }, { iconURL: 'openAI' }, {}] },
       modelSpecs: { list: [{ iconURL: 'http://plain.example.com/s.png' }] },
       mcpConfig: { tools: { iconPath: 'data:image/png;base64,AA==' } },
+      interfaceConfig: { webSearch: false },
     });
     const header = headerFor({ BRAND_LOGO_URL: '/brand/logo.svg', OPENID_IMAGE_URL: 'not a url' });
 
@@ -373,6 +397,8 @@ describe('img-src', () => {
 
   it('reads no icons from a missing config', () => {
     expect(configuredIconUrls(undefined)).toEqual([]);
-    expect(configuredIconUrls({ mcpConfig: null })).toEqual([]);
+    expect(configuredIconUrls({ mcpConfig: null, interfaceConfig: { webSearch: false } })).toEqual(
+      [],
+    );
   });
 });

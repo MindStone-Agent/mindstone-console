@@ -227,7 +227,10 @@ describe('Content Security Policy', () => {
       ?.split('; ')
       .find((directive) => directive.startsWith('img-src '));
 
-    expect(imgSrc).toBe("img-src 'self' data: blob: https://icons.example.com");
+    /* The mocked config leaves web search on, as LibreChat's default does. */
+    expect(imgSrc).toBe(
+      "img-src 'self' data: blob: https://icons.example.com https://www.google.com",
+    );
   });
 
   it('does not attach the policy to API responses', async () => {

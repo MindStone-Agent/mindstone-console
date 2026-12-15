@@ -455,7 +455,7 @@ export const MermaidRenderer = memo(function MermaidRenderer({
           <p
             role="status"
             data-testid="mermaid-remote-sources"
-            className="border-t border-border-light bg-surface-secondary p-4 text-sm text-text-secondary"
+            className="whitespace-normal break-words border-t border-border-light bg-surface-secondary p-4 font-sans text-sm text-text-secondary [overflow-wrap:anywhere]"
           >
             {error.hosts.length > 0
               ? localize('com_ui_mermaid_remote_sources', { 0: error.hosts.join(', ') })

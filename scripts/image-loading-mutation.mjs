@@ -41,16 +41,20 @@ const CSP_SPEC = 'src/security/csp.spec.ts';
 const SERVER_CSP_SPEC = 'server/csp.spec.js';
 const SOURCES = 'client/src/utils/diagram/sources.ts';
 const USE_MERMAID = 'client/src/hooks/Mermaid/useMermaid.ts';
-const MERMAID_UTILS = 'client/src/utils/mermaid.ts';
+const DEBOUNCED_MERMAID = 'client/src/hooks/Mermaid/useDebouncedMermaid.ts';
+const FRAME = 'client/src/utils/diagram/frame.ts';
+const ARTIFACT_TABS = 'client/src/components/Artifacts/ArtifactTabs.tsx';
 const MERMAID_VIEW = 'client/src/components/Messages/Content/Mermaid/Mermaid.tsx';
 const SKILL_RENDERER = 'client/src/components/Skills/display/SkillMarkdownRenderer.tsx';
 const SOURCES_SPEC = 'src/utils/diagram/__tests__/sources.spec.ts';
 const HOOK_SPEC = 'src/hooks/Mermaid/__tests__/useMermaidSources.spec.tsx';
-const MERMAID_FILES_SPEC = 'src/utils/__tests__/mermaid.test.ts';
+const ARTIFACT_TABS_SPEC = 'src/components/Artifacts/__tests__/ArtifactTabs.mermaid.test.tsx';
+/** Run with Playwright from the repo root (see runPlaywright); the rest run with jest. */
+const BROWSER_SPEC = 'e2e/diagrams/diagrams.spec.ts';
 const MERMAID_VIEW_SPEC = 'src/components/Messages/Content/Mermaid/Mermaid.test.tsx';
 const SKILL_SPEC = 'src/components/Skills/display/__tests__/SkillMarkdownRenderer.spec.tsx';
 const HOOK = 'useMermaid and diagrams that load from other hosts';
-const PREVIEW = 'artifact preview of a diagram that loads from other hosts';
+const FRAME_ALONE = 'the frame alone, with the text check off';
 
 const REMOTE = 'markdown img from another host';
 const INSTALL = 'markdown img from the install';
@@ -318,13 +322,13 @@ const MUTANTS = [
     name: 'image shapes are not checked',
     workspace: CLIENT,
     file: SOURCES,
-    find: '    ...imageShapeSources(content, isLocal),\n',
+    find: '      ...imageShapeSources(content, isLocal),\n',
     replace: '',
     kills: [
       [SOURCES_SPEC, 'image shapes finds a remote img in node metadata'],
       [
         HOOK_SPEC,
-        `${HOOK} makes no request to the other host for an image shape, and never calls mermaid`,
+        `${HOOK} makes no request to the other host for an image shape, and never renders it`,
       ],
     ],
   },
@@ -333,13 +337,13 @@ const MUTANTS = [
     name: 'sequence actor icons are not checked',
     workspace: CLIENT,
     file: SOURCES,
-    find: '    ...actorIconSources(content, isLocal),\n',
+    find: '      ...actorIconSources(content, isLocal),\n',
     replace: '',
     kills: [
       [SOURCES_SPEC, 'sequence actor icons finds a remote icon in an actor properties statement'],
       [
         HOOK_SPEC,
-        `${HOOK} makes no request to the other host for a sequence actor icon, and never calls mermaid`,
+        `${HOOK} makes no request to the other host for a sequence actor icon, and never renders it`,
       ],
     ],
   },
@@ -348,13 +352,13 @@ const MUTANTS = [
     name: 'CSS resources are not checked',
     workspace: CLIENT,
     file: SOURCES,
-    find: '    ...cssSources(content, isLocal),\n',
+    find: '      ...cssSources(content, isLocal),\n',
     replace: '',
     kills: [
       [SOURCES_SPEC, 'CSS resources finds url()'],
       [
         HOOK_SPEC,
-        `${HOOK} makes no request to the other host for a CSS url() in a classDef, and never calls mermaid`,
+        `${HOOK} makes no request to the other host for a CSS url() in a classDef, and never renders it`,
       ],
     ],
   },
@@ -394,8 +398,8 @@ const MUTANTS = [
     name: 'image metadata with escapes or aliases is read as plain text',
     workspace: CLIENT,
     file: SOURCES,
-    find: "    if (block.includes('\\\\') || YAML_INDIRECTION.test(block)) {",
-    replace: '    if (block.length < 0) {',
+    find: "    if (block.includes('\\n') || block.includes('\\\\') || YAML_INDIRECTION.test(block)) {",
+    replace: "    if (block.includes('\\n')) {",
     kills: [
       [
         SOURCES_SPEC,
@@ -409,8 +413,8 @@ const MUTANTS = [
     name: 'actor properties with markup are parsed as written',
     workspace: CLIENT,
     file: SOURCES,
-    find: '    if (/[<&]/.test(text)) {',
-    replace: '    if (text.length < 0) {',
+    find: '      properties = /[<&]/.test(text) ? undefined : JSON.parse(text);',
+    replace: '      properties = JSON.parse(text);',
     kills: [
       [
         SOURCES_SPEC,
@@ -419,16 +423,165 @@ const MUTANTS = [
     ],
   },
   {
-    id: 'M9',
-    name: 'the preview treats a relative path as local',
+    id: 'T1',
+    name: 'image metadata over several lines is read as one line',
     workspace: CLIENT,
     file: SOURCES,
-    find: 'return /^[a-z][a-z\\d+.-]*:\\/\\//i.test(trimmed) && isInstallSource(trimmed);',
-    replace: 'return isInstallSource(trimmed);',
+    find: "    if (block.includes('\\n') || block.includes('\\\\') || YAML_INDIRECTION.test(block)) {",
+    replace: "    if (block.includes('\\\\') || YAML_INDIRECTION.test(block)) {",
     kills: [
       [
-        MERMAID_FILES_SPEC,
-        `${PREVIEW} refuses a relative image path, which the preview would request from its own origin`,
+        SOURCES_SPEC,
+        'image shapes refuses to read a value on the next line, and counts it as remote',
+      ],
+      [SOURCES_SPEC, 'image shapes refuses to read an explicit ? img key, and counts it as remote'],
+      [
+        SOURCES_SPEC,
+        'image shapes refuses to read a value behind a comment, and counts it as remote',
+      ],
+      [
+        HOOK_SPEC,
+        `${HOOK} makes no request to the other host for an image value on the next line, and never renders it`,
+      ],
+    ],
+  },
+  {
+    id: 'T2',
+    name: 'an actor statement is read past the ; or # that ends it for mermaid',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: ':([^\\n;#]*)/gi;',
+    replace: ':([^\\n]*)/gi;',
+    kills: [
+      [SOURCES_SPEC, 'sequence actor icons reads a statement ended by ; where mermaid ends it'],
+      [SOURCES_SPEC, 'sequence actor icons reads a statement ended by # where mermaid ends it'],
+    ],
+  },
+  {
+    id: 'T3',
+    name: 'actor properties that are not JSON pass',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: "    if (properties == null || typeof properties !== 'object') {\n      found.push(UNREADABLE);\n      continue;\n    }",
+    replace:
+      "    if (properties == null || typeof properties !== 'object') {\n      continue;\n    }",
+    kills: [[SOURCES_SPEC, 'sequence actor icons refuses text that is not JSON']],
+  },
+  {
+    id: 'T4',
+    name: 'a lone carriage return is read as text',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    if (ODD_LINE_BREAK.test(content)) {\n      return [UNREADABLE];\n    }\n',
+    replace: '',
+    kills: [
+      [SOURCES_SPEC, 'text the check cannot read refuses a lone carriage return as a line break'],
+      [
+        HOOK_SPEC,
+        `${HOOK} makes no request to the other host for lines ended by a lone CR, and never renders it`,
+      ],
+    ],
+  },
+  {
+    id: 'T5',
+    name: 'an error inside the check lets the diagram through',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '  } catch {\n    return [UNREADABLE];\n  }\n}',
+    replace: '  } catch {\n    return [];\n  }\n}',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'text the check cannot read counts any failure inside the check as unreadable instead of throwing',
+      ],
+    ],
+  },
+  {
+    id: 'T6',
+    name: 'an escape past U+10FFFF is not replaced',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '  if (value === 0 || (value >= 0xd800 && value <= 0xdfff) || value > 0x10ffff) {',
+    replace: '  if (value === 0) {',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'CSS strings and escapes reads an escape past U+10FFFF as U+FFFD, without throwing',
+      ],
+    ],
+  },
+  {
+    id: 'T7',
+    name: 'a quoted url() is cut at its first )',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: `  if (quote !== '"' && quote !== "'") {`,
+    replace: '  if (from >= 0) {',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'CSS strings and escapes reads a quoted url() with a ) inside single quotes to its closing quote',
+      ],
+      [
+        HOOK_SPEC,
+        `${HOOK} makes no request to the other host for a quoted url() with ) inside, and never renders it`,
+      ],
+    ],
+  },
+  {
+    id: 'T8',
+    name: 'a quoted url() that never closes passes',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '  }\n  return null;\n}\n\n/**\n * CSS resource references',
+    replace: "  }\n  return '';\n}\n\n/**\n * CSS resource references",
+    kills: [
+      [
+        SOURCES_SPEC,
+        'CSS strings and escapes refuses a quoted url() still open at the end of the diagram',
+      ],
+    ],
+  },
+  {
+    id: 'T11',
+    name: 'a quoted url() is read across a line break',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: "    } else if (content[j] === '\\n') {\n      return null;\n    }",
+    replace: '    }',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'CSS strings and escapes refuses a quoted url() whose quote closes only on a later line, as CSS does',
+      ],
+    ],
+  },
+  {
+    id: 'T9',
+    name: 'an image block with no end passes',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '      blocks.push(null);',
+    replace: "      blocks.push('');",
+    kills: [
+      [SOURCES_SPEC, 'image shapes refuses to read a block with no end, and counts it as remote'],
+    ],
+  },
+  {
+    id: 'T10',
+    name: 'the chat draws a diagram the check could not read',
+    workspace: CLIENT,
+    file: USE_MERMAID,
+    find: '      if (remoteSources.length > 0) {',
+    replace: "      if (remoteSources.some((source) => source.kind !== 'unreadable')) {",
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} makes no request to the other host for lines ended by a lone CR, and never renders it`,
+      ],
+      [
+        HOOK_SPEC,
+        `${HOOK} makes no request to the other host for an image value on the next line, and never renders it`,
       ],
     ],
   },
@@ -476,28 +629,23 @@ const MUTANTS = [
     name: 'the chat renders a diagram without checking it',
     workspace: CLIENT,
     file: USE_MERMAID,
-    find: '    if (remoteSources.length > 0) {\n      throw new RemoteDiagramSourcesError(remoteSources);\n    }\n',
+    find: '      if (remoteSources.length > 0) {\n        throw new RemoteDiagramSourcesError(remoteSources);\n      }\n',
     replace: '',
     kills: [
       [
         HOOK_SPEC,
-        `${HOOK} makes no request to the other host for an image shape, and never calls mermaid`,
+        `${HOOK} makes no request to the other host for an image shape, and never renders it`,
       ],
     ],
   },
   {
     id: 'G2',
-    name: 'the chat passes mermaid no locks',
+    name: 'the chat sends the renderer no locks',
     workspace: CLIENT,
     file: USE_MERMAID,
     find: '      ...MERMAID_LOCKS,\n',
     replace: '',
-    kills: [
-      [
-        HOOK_SPEC,
-        `${HOOK} locks the label sanitizer, HTML labels and CSS options against the diagram's own directives`,
-      ],
-    ],
+    kills: [[HOOK_SPEC, `${HOOK} sends the renderer the locks, whatever the caller's config says`]],
   },
   {
     id: 'G3',
@@ -506,40 +654,7 @@ const MUTANTS = [
     file: USE_MERMAID,
     find: '      htmlLabels: false,\n',
     replace: '',
-    kills: [
-      [
-        HOOK_SPEC,
-        `${HOOK} locks the label sanitizer, HTML labels and CSS options against the diagram's own directives`,
-      ],
-    ],
-  },
-  {
-    id: 'G4',
-    name: 'the artifact preview renders a diagram without checking it',
-    workspace: CLIENT,
-    file: MERMAID_UTILS,
-    find: 'const remoteSources = findRemoteDiagramSources(content, isInstallSourceFromPreview);',
-    replace: "const remoteSources = findRemoteDiagramSources('', isInstallSourceFromPreview);",
-    kills: [
-      [
-        MERMAID_FILES_SPEC,
-        `${PREVIEW} shows a notice instead of rendering an image shape, and keeps the source`,
-      ],
-    ],
-  },
-  {
-    id: 'G5',
-    name: 'the artifact preview passes mermaid no locks',
-    workspace: CLIENT,
-    file: MERMAID_UTILS,
-    find: '      secure: ${JSON.stringify(MERMAID_LOCKS.secure)},\n',
-    replace: '',
-    kills: [
-      [
-        MERMAID_FILES_SPEC,
-        `${PREVIEW} locks the preview's label sanitizer and the keys a diagram's directive may not set`,
-      ],
-    ],
+    kills: [[HOOK_SPEC, `${HOOK} sends the renderer the locks, whatever the caller's config says`]],
   },
   {
     id: 'G6',
@@ -553,6 +668,106 @@ const MUTANTS = [
         MERMAID_VIEW_SPEC,
         'Mermaid Artifact expansion says a diagram loading from other hosts is not drawn, with no retry',
       ],
+    ],
+  },
+  {
+    id: 'R1',
+    name: 'a refusal is retried',
+    workspace: CLIENT,
+    file: USE_MERMAID,
+    find: '    shouldRetryOnError: (retryError) => !isRemoteDiagramSourcesError(retryError),',
+    replace: '    shouldRetryOnError: true,',
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} shows a refusal at once and never asks again, with the production retry settings`,
+      ],
+    ],
+  },
+  {
+    id: 'R2',
+    name: 'a refusal waits for three failures before it shows',
+    workspace: CLIENT,
+    file: DEBOUNCED_MERMAID,
+    find: '    (errorCount > 2 || forceRender || isRemoteDiagramSourcesError(result.error));',
+    replace: '    (errorCount > 2 || forceRender);',
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} surfaces a refusal through the debounced hook the diagram component uses, at once`,
+      ],
+    ],
+  },
+  {
+    id: 'B1',
+    name: 'the artifact panel draws a diagram with no error boundary',
+    workspace: CLIENT,
+    file: ARTIFACT_TABS,
+    find: "import MermaidErrorBoundary from '~/components/Messages/Content/Mermaid/MermaidErrorBoundary';",
+    replace:
+      'const MermaidErrorBoundary = ({ children }: { children: React.ReactNode; code: string }) => <>{children}</>;',
+    kills: [
+      [
+        ARTIFACT_TABS_SPEC,
+        'ArtifactTabs with a diagram shows the diagram source instead of failing the whole panel when the renderer throws',
+      ],
+    ],
+  },
+  {
+    id: 'F1',
+    name: 'the frame lets images load from any host',
+    workspace: CLIENT,
+    file: FRAME,
+    find: "    'img-src data: blob:',",
+    replace: "    'img-src data: blob: https: http:',",
+    kills: [
+      [BROWSER_SPEC, `${FRAME_ALONE} actorIconSemicolon: makes no request outside the install`],
+      [BROWSER_SPEC, `${FRAME_ALONE} imageNextLine: makes no request outside the install`],
+      [BROWSER_SPEC, `${FRAME_ALONE} cssQuotedUrl: makes no request outside the install`],
+    ],
+  },
+  {
+    id: 'F2',
+    name: 'the frame shares the page origin',
+    workspace: CLIENT,
+    file: FRAME,
+    find: "export const FRAME_SANDBOX = 'allow-scripts';",
+    replace: "export const FRAME_SANDBOX = 'allow-scripts allow-same-origin';",
+    kills: [
+      [BROWSER_SPEC, 'the diagram frame is sandboxed to scripts only and cannot reach the page'],
+    ],
+  },
+  {
+    id: 'F3',
+    name: "mermaid's SVG is put into the page",
+    workspace: CLIENT,
+    file: FRAME,
+    find: "          request.resolve(message.svg ?? '');",
+    replace:
+      "          document.body.insertAdjacentHTML('beforeend', message.svg ?? '');\n          request.resolve(message.svg ?? '');",
+    kills: [[BROWSER_SPEC, `${FRAME_ALONE} keeps the SVG mermaid drew out of the page itself`]],
+  },
+  {
+    id: 'N1',
+    name: 'the notice keeps the code block from wrapping it',
+    workspace: CLIENT,
+    file: MERMAID_VIEW,
+    find: 'className="whitespace-normal break-words border-t',
+    replace: 'className="break-words border-t',
+    kills: [
+      [BROWSER_SPEC, 'the notice wraps and stays fully visible at 390 px'],
+      [BROWSER_SPEC, 'the notice wraps and stays fully visible at 1280 px'],
+    ],
+  },
+  {
+    id: 'W2',
+    name: 'web search favicons are not allowed while web search is on',
+    workspace: API,
+    file: CSP,
+    find: '    ...(webSearchOn ? [WEB_SEARCH_FAVICON_URL] : []),',
+    replace: '    ...(webSearchOn ? [] : [WEB_SEARCH_FAVICON_URL]),',
+    kills: [
+      [CSP_SPEC, 'img-src allows web search favicons while the interface leaves web search on'],
     ],
   },
   {
@@ -663,6 +878,64 @@ function runSpec(workspace, spec, names) {
   return { ran, results };
 }
 
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Runs the named browser tests with Playwright (Chromium, against the client's Vite dev server);
+ * returns { name -> { status, assertion } } and whether the run reached the tests.
+ */
+function runPlaywright(names) {
+  const out = join(scratch, `pw-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
+  const run = spawnSync(
+    process.execPath,
+    [
+      join(ROOT, 'node_modules/@playwright/test/cli.js'),
+      'test',
+      '--config',
+      'e2e/playwright.config.diagrams.ts',
+      '--reporter=json',
+      '--grep',
+      names.map(escapeRegExp).join('|'),
+    ],
+    {
+      cwd: ROOT,
+      encoding: 'utf8',
+      maxBuffer: 256 * 1024 * 1024,
+      env: {
+        ...process.env,
+        CI: '1',
+        PLAYWRIGHT_JSON_OUTPUT_FILE: out,
+        E2E_DIAGRAMS_PORT: '47844',
+      },
+    },
+  );
+  if (run.signal === 'SIGINT' || run.signal === 'SIGTERM') stop(run.signal);
+  let report;
+  try {
+    report = JSON.parse(readFileSync(out, 'utf8'));
+  } catch {
+    return { ran: false, results: {} };
+  }
+  const found = new Map();
+  const walk = (suite, titles) => {
+    const path = suite.file === suite.title ? titles : [...titles, suite.title];
+    for (const spec of suite.specs ?? []) {
+      const result = spec.tests?.[0]?.results?.at(-1);
+      found.set([...path, spec.title].join(' '), {
+        status: result?.status === 'timedOut' ? 'failed' : (result?.status ?? 'missing'),
+        assertion: (result?.errors ?? []).some((error) => /\bexpect\(/.test(error.message ?? '')),
+      });
+    }
+    for (const child of suite.suites ?? []) walk(child, path);
+  };
+  for (const suite of report.suites ?? []) walk(suite, []);
+  const results = {};
+  for (const name of names) {
+    results[name] = found.get(name) ?? { status: 'missing', assertion: false };
+  }
+  return { ran: (report.errors ?? []).length === 0, results };
+}
+
 /** Runs every named test, grouped by spec; returns a map "spec\u0000name" -> result, or null if a spec didn't run. */
 function runKills(workspace, kills) {
   const bySpec = new Map();
@@ -671,7 +944,7 @@ function runKills(workspace, kills) {
   }
   const results = new Map();
   for (const [spec, names] of bySpec) {
-    const run = runSpec(workspace, spec, names);
+    const run = spec === BROWSER_SPEC ? runPlaywright(names) : runSpec(workspace, spec, names);
     if (!run.ran) {
       return { ran: false, spec, results };
     }

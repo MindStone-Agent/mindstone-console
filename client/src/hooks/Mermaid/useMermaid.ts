@@ -8,31 +8,19 @@ import {
   isInstallSource,
   findRemoteDiagramSources,
   RemoteDiagramSourcesError,
+  isDiagramSourceCheckEnabled,
+  isRemoteDiagramSourcesError,
 } from '~/utils/diagram/sources';
 import {
   contrastMermaidVariables,
   inlineFlowchartConfig,
   sanitizeMermaidSvg,
 } from '~/utils/mermaid';
+import { renderDiagramInFrame } from '~/utils/diagram/frame';
 
 // Constants
 const MD5_LENGTH_THRESHOLD = 10_000;
 const DEFAULT_ID_PREFIX = 'mermaid-diagram';
-
-// Lazy load mermaid library (~2MB)
-let mermaidPromise: Promise<typeof import('mermaid').default> | null = null;
-
-const loadMermaid = () => {
-  if (typeof window === 'undefined') {
-    return Promise.resolve(null);
-  }
-
-  if (!mermaidPromise) {
-    mermaidPromise = import('mermaid').then((mod) => mod.default);
-  }
-
-  return mermaidPromise;
-};
 
 interface UseMermaidOptions {
   /** Mermaid diagram content */
@@ -131,40 +119,22 @@ export const useMermaid = ({
       return '';
     }
 
-    /* Before mermaid sees the source: it requests these while it lays the diagram out. */
-    const remoteSources = findRemoteDiagramSources(content, isInstallSource);
-    if (remoteSources.length > 0) {
-      throw new RemoteDiagramSourcesError(remoteSources);
+    /* A diagram that asks for another host's images or styles is reported, not drawn. The frame
+     * mermaid runs in would refuse those requests anyway. */
+    if (isDiagramSourceCheckEnabled()) {
+      const remoteSources = findRemoteDiagramSources(content, isInstallSource);
+      if (remoteSources.length > 0) {
+        throw new RemoteDiagramSourcesError(remoteSources);
+      }
     }
 
     try {
-      // Load mermaid library (cached after first load)
-      const mermaidInstance = await loadMermaid();
-
-      if (!mermaidInstance) {
-        throw new Error('Failed to load mermaid library');
-      }
-
-      // Validate syntax first and capture detailed error
-      try {
-        await mermaidInstance.parse(content);
-      } catch (parseError) {
-        // Extract meaningful error message from mermaid's parse error
-        let errorMessage = 'Invalid mermaid syntax';
-        if (parseError instanceof Error) {
-          errorMessage = parseError.message;
-        } else if (typeof parseError === 'string') {
-          errorMessage = parseError;
-        }
-
-        throw new Error(errorMessage);
-      }
-
-      // Initialize with config
-      mermaidInstance.initialize(mermaidConfig);
-
-      // Render to SVG
-      const { svg } = await mermaidInstance.render(diagramId, content);
+      /* Parsed, laid out and rendered inside the sandboxed frame; only the SVG text comes back. */
+      const svg = await renderDiagramInFrame({
+        id: diagramId,
+        text: content,
+        config: mermaidConfig,
+      });
 
       const sanitizedSvg = sanitizeMermaidSvg(svg);
 
@@ -191,7 +161,8 @@ export const useMermaid = ({
     dedupingInterval: 3000,
     errorRetryCount: 2,
     errorRetryInterval: 1000,
-    shouldRetryOnError: true,
+    /* A refusal is decided from the text alone, so asking again changes nothing. */
+    shouldRetryOnError: (retryError) => !isRemoteDiagramSourcesError(retryError),
   });
 
   return {

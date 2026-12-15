@@ -2,6 +2,7 @@ import React from 'react';
 import { Avatar } from '@librechat/client';
 import { render } from '@testing-library/react';
 import type { TUser } from 'librechat-data-provider';
+import { FaviconImage } from '~/components/Web/SourceHovercard';
 import { URLIcon } from '../URLIcon';
 
 /**
@@ -20,6 +21,15 @@ describe('remote images the deployment chose', () => {
     const { container } = render(<Avatar user={user} />);
 
     expect(container.querySelector('img')).toHaveAttribute('src', avatar);
+  });
+
+  it("renders a web search result's favicon from Google's favicon service", () => {
+    const { container } = render(<FaviconImage domain="news.example" />);
+
+    expect(container.querySelector('img')).toHaveAttribute(
+      'src',
+      'https://www.google.com/s2/favicons?domain=news.example&sz=32',
+    );
   });
 
   it('renders a configured endpoint or model spec icon from its own URL', () => {

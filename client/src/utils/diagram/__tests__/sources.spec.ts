@@ -6,7 +6,8 @@ import {
   MERMAID_LABEL_SANITIZER,
   findRemoteDiagramSources,
   RemoteDiagramSourcesError,
-  isInstallSourceFromPreview,
+  setDiagramSourceCheckForTests,
+  isDiagramSourceCheckEnabled,
 } from '../sources';
 
 /** The test page is http://localhost:3080, so that origin is the install. */
@@ -25,7 +26,6 @@ describe('image shapes', () => {
     ['single-quoted', "A@{ img: 'https://remote.example/a.png' }"],
     ['a quoted key', 'A@{ "img": "https://remote.example/a.png" }'],
     ['protocol-relative', 'A@{ img: "//remote.example/a.png" }'],
-    ['written over several lines', 'A@{\n  label: x\n  img: https://remote.example/a.png\n}'],
     ['after a } inside a quoted label', 'A@{ label: "a}b", img: "https://remote.example/a.png" }'],
   ])('finds it %s', (_label, shape) => {
     expect(hosts(`flowchart TD\n  ${shape}`)).toEqual(['remote.example']);
@@ -48,8 +48,21 @@ describe('image shapes', () => {
     ],
     ['an alias', 'A@{ label: &u "https://remote.example/a.png", img: *u }'],
     ['a block scalar', 'A@{\n  img: >\n    https://remote.example/a.png\n}'],
+    ['written over several lines', 'A@{\n  label: x\n  img: https://remote.example/a.png\n}'],
+    [
+      'a value on the next line',
+      'A@{\n    img:\n      "https://remote.example/n.png"\n    label: x\n  }',
+    ],
+    [
+      'an explicit ? img key',
+      'A@{\n    ? img\n    : https://remote.example/e.png\n    label: x\n  }',
+    ],
+    ['a value behind a comment', 'A@{\n    img: #c\n      https://remote.example/c.png\n  }'],
+    ['a comment where the value should be', 'A@{ img: #c }'],
+    ['an empty value', 'A@{ img: , label: x }'],
+    ['a block with no end', 'A@{ img: "https://remote.example/a.png", label: x'],
   ])('refuses to read %s, and counts it as remote', (_label, shape) => {
-    expect(check(`flowchart TD\n  ${shape}`)).toEqual([{ kind: 'image-shape', host: null }]);
+    expect(check(`flowchart TD\n  ${shape}`)).toEqual([{ kind: 'unreadable', host: null }]);
   });
 
   it('reports each remote shape among local ones', () => {
@@ -88,9 +101,7 @@ describe('sequence actor icons', () => {
 
   it.each([
     ['an embedded icon', 'properties A: {"icon": "@local-icon"}'],
-    ['a data: icon', 'properties A: {"icon": "data:image/png;base64,AA=="}'],
     ['no icon', 'properties A: {"class": "x"}'],
-    ['text that is not JSON (mermaid sets no icon either)', 'properties A: {icon: nope'],
   ])('keeps %s', (_label, statement) => {
     expect(check(diagram(statement))).toEqual([]);
   });
@@ -101,9 +112,32 @@ describe('sequence actor icons', () => {
   ])(
     'refuses to read text with %s, which mermaid would sanitize before parsing',
     (_l, statement) => {
-      expect(check(diagram(statement))).toEqual([{ kind: 'actor-icon', host: null }]);
+      expect(check(diagram(statement))).toEqual([{ kind: 'unreadable', host: null }]);
     },
   );
+
+  it.each([
+    ['ended by ;', 'properties A: {"icon": "https://remote.example/semi.png"};'],
+    ['ended by #', 'properties A: {"icon": "https://remote.example/hash.png"} #c'],
+    [
+      'followed by a statement after ;',
+      'properties A: {"icon": "https://remote.example/s.png"}; A->>A: hi',
+    ],
+  ])('reads a statement %s where mermaid ends it', (_label, statement) => {
+    expect(hosts(diagram(statement))).toEqual(['remote.example']);
+  });
+
+  it.each([
+    ['not JSON', 'properties A: {icon: nope'],
+    ['cut short by a # inside it', 'properties A: {"icon": "https://remote.example/a#b.png"}'],
+    ['an icon that is not text', 'properties A: {"icon": ["https://remote.example/a.png"]}'],
+    [
+      'a data: icon, whose ; ends the statement for mermaid too',
+      'properties A: {"icon": "data:image/png;base64,AA=="}',
+    ],
+  ])('refuses text that is %s', (_label, statement) => {
+    expect(check(diagram(statement))).toEqual([{ kind: 'unreadable', host: null }]);
+  });
 });
 
 describe('CSS resources', () => {
@@ -168,18 +202,90 @@ describe('CSS resources', () => {
   });
 });
 
-describe('local sources in the artifact preview', () => {
+describe('CSS strings and escapes', () => {
+  const state = (classDef: string) => `stateDiagram-v2\n  A --> B\n  ${classDef}\n  class A c`;
+
   it.each([
-    ['a data: image', 'data:image/png;base64,AA==', true],
-    ['an absolute address on the install', 'http://localhost:3080/images/a.png', true],
     [
-      'a relative path, which the preview would request from its own origin',
-      '/images/a.png',
-      false,
+      'a ) inside single quotes',
+      "classDef c background-image:url('https://remote.example/q)x.png')",
     ],
-    ['another host', 'https://remote.example/a.png', false],
-  ])('treats %s as local: %s', (_label, url, local) => {
-    expect(isInstallSourceFromPreview(url)).toBe(local);
+    [
+      'a ) inside double quotes',
+      'classDef c background-image:url("https://remote.example/q)x.png")',
+    ],
+    [
+      'an escaped quote inside the string',
+      "classDef c fill:url('https://remote.example/a\\'b.svg#g')",
+    ],
+  ])('reads a quoted url() with %s to its closing quote', (_label, classDef) => {
+    expect(hosts(state(classDef))).toEqual(['remote.example']);
+  });
+
+  it('refuses a quoted url() still open at the end of the diagram', () => {
+    expect(
+      check("stateDiagram-v2\n  A --> B\n  classDef c fill:url('https://remote.example/a.svg#g)"),
+    ).toEqual([{ kind: 'unreadable', host: null }]);
+  });
+
+  it('refuses a quoted url() whose quote closes only on a later line, as CSS does', () => {
+    expect(
+      check(
+        "stateDiagram-v2\n  classDef c fill:url('https://remote.example/a.svg#g)\n  class A c'",
+      ),
+    ).toEqual([{ kind: 'unreadable', host: null }]);
+  });
+
+  it('refuses a quoted url() that never closes', () => {
+    expect(check(state("classDef c fill:url('https://remote.example/a.svg#g)"))).toEqual([
+      { kind: 'unreadable', host: null },
+    ]);
+  });
+
+  it.each([
+    ['past U+10FFFF', 'classDef c fill:u\\110000rl(x)'],
+    ['a surrogate', 'classDef c fill:u\\d800rl(x)'],
+    ['zero', 'classDef c fill:u\\0rl(x)'],
+  ])('reads an escape %s as U+FFFD, without throwing', (_label, classDef) => {
+    expect(() => check(state(classDef))).not.toThrow();
+    expect(check(state(classDef))).toEqual([]);
+  });
+});
+
+describe('text the check cannot read', () => {
+  it.each([
+    [
+      'a lone carriage return',
+      'sequenceDiagram\r  participant A\r  properties A: {"icon": "https://remote.example/cr.png"}',
+    ],
+    ['a line separator', 'flowchart TD\u2028  A --> B'],
+    ['a paragraph separator', 'flowchart TD\u2029  A --> B'],
+  ])('refuses %s as a line break', (_label, content) => {
+    expect(check(content)).toEqual([{ kind: 'unreadable', host: null }]);
+  });
+
+  it('reads CRLF line endings as mermaid does', () => {
+    const content =
+      'sequenceDiagram\r\n  participant A\r\n  properties A: {"icon": "https://remote.example/i.png"}\r\n';
+    expect(hosts(content)).toEqual(['remote.example']);
+    expect(check('flowchart TD\r\n  A --> B\r\n')).toEqual([]);
+  });
+
+  it('counts any failure inside the check as unreadable instead of throwing', () => {
+    const throwing = () => {
+      throw new Error('broken predicate');
+    };
+    const content = 'flowchart TD\n  A@{ img: "https://remote.example/a.png" }';
+    expect(findRemoteDiagramSources(content, throwing)).toEqual([
+      { kind: 'unreadable', host: null },
+    ]);
+  });
+
+  it('is on unless a browser test turns it off', () => {
+    expect(isDiagramSourceCheckEnabled()).toBe(true);
+    setDiagramSourceCheckForTests(false);
+    expect(isDiagramSourceCheckEnabled()).toBe(false);
+    setDiagramSourceCheckForTests(true);
   });
 });
 

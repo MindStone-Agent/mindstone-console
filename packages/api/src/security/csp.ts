@@ -67,19 +67,33 @@ const IMAGE_URL_ENV = [
   'SAML_IMAGE_URL',
 ];
 
-/** The parts of the app config that name an icon by URL. */
+/**
+ * Web search shows each result's favicon from Google's favicon service
+ * (`client/src/components/Web/SourceHovercard.tsx`). Result thumbnails come from whatever site the
+ * result names, so no host can be listed for them: an enforcing policy blocks them unless the
+ * operator adds hosts with `CSP_IMG_SRC_EXTRA`.
+ */
+export const WEB_SEARCH_FAVICON_URL = 'https://www.google.com/s2/favicons';
+
+/** The parts of the app config that name an icon by URL, or turn web search off. */
 export interface ConfiguredIconSources {
   endpoints?: { custom?: ReadonlyArray<{ iconURL?: string }> };
   modelSpecs?: { list?: ReadonlyArray<{ iconURL?: string }> };
   mcpConfig?: Readonly<Record<string, { iconPath?: string }>> | null;
+  interfaceConfig?: { webSearch?: boolean } | null;
 }
 
-/** Endpoint, model spec and MCP server icons the app config names, for `createCspPolicy`. */
+/**
+ * Endpoint, model spec and MCP server icons the app config names, and the web search favicon
+ * service unless the interface turns web search off, for `createCspPolicy`.
+ */
 export function configuredIconUrls(config: ConfiguredIconSources | null | undefined): string[] {
+  const webSearchOn = config != null && config.interfaceConfig?.webSearch !== false;
   const urls: Array<string | undefined> = [
     ...(config?.endpoints?.custom ?? []).map((endpoint) => endpoint.iconURL),
     ...(config?.modelSpecs?.list ?? []).map((spec) => spec.iconURL),
     ...Object.values(config?.mcpConfig ?? {}).map((server) => server.iconPath),
+    ...(webSearchOn ? [WEB_SEARCH_FAVICON_URL] : []),
   ];
   return urls.filter((url): url is string => typeof url === 'string' && url.length > 0);
 }

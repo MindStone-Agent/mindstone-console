@@ -1,22 +1,25 @@
 /**
- * Mermaid sources that make the browser request a URL while a diagram renders, with no click.
- * Checked in mermaid 11.17.2 by reading its source and by rendering each one in Chromium:
+ * The text check on a Mermaid diagram, the second layer behind the sandboxed frame in `./frame`.
+ * The frame is what stops a diagram from loading anything; this check makes a diagram that asks to
+ * load from another host visible to the User as a notice instead of a silently broken drawing, and
+ * it fails closed: text it can't fully read counts as remote.
  *
- * - an image node shape, `A@{ img: "<url>" }` (preloaded with `new Image()`, then an `<image>`);
- * - a sequence actor's icon, `properties A: {"icon": "<url>"}` (an `<image>`);
- * - a CSS resource in a `style` or `classDef` value (`url()`, `image-set()` and the like, escaped
- *   or not), which class, state and block diagrams pass through as written.
- *
- * A diagram with any of these pointing anywhere but the install is not drawn. HTML in labels and
- * CSS through `themeCSS`, `fontFamily` or `altFontFamily` are closed by `MERMAID_LOCKS` instead,
- * since mermaid itself applies those. Click links request nothing until clicked; icon shapes (no
- * icon packs are registered) and C4 sprites request nothing.
+ * What mermaid 11.17.2 requests while it lays a diagram out (read in its source and rendered in
+ * Chromium):
+ * - an image node shape, `A@{ img: "<url>" }`;
+ * - a sequence actor's icon, `properties A: {"icon": "<url>"}`;
+ * - a CSS resource in a `style` or `classDef` value (`url()`, `image-set()` and the like), which
+ *   class, state and block diagrams pass through as written;
+ * - an `<img>` in a label, and CSS set through `themeCSS`, `fontFamily` or `altFontFamily`, which
+ *   `MERMAID_LOCKS` closes in mermaid's own config.
+ * Click links request nothing until clicked; icon shapes (no icon packs are registered) and C4
+ * sprites request nothing.
  */
 
 import { apiBaseUrl } from 'librechat-data-provider';
 import { classifyImageSource } from '~/utils/media';
 
-export type RemoteDiagramSourceKind = 'image-shape' | 'actor-icon' | 'css';
+export type RemoteDiagramSourceKind = 'image-shape' | 'actor-icon' | 'css' | 'unreadable';
 
 export interface RemoteDiagramSource {
   kind: RemoteDiagramSourceKind;
@@ -27,23 +30,23 @@ export interface RemoteDiagramSource {
 /** Whether the browser fetching this address stays on the install. */
 export type IsLocalSource = (url: string) => boolean;
 
-/** In the chat: anything the install serves, as for images in replies. */
+/** Anything the install serves, as for images in replies. */
 export const isInstallSource: IsLocalSource = (url) =>
   classifyImageSource(url, apiBaseUrl()).kind === 'install';
 
-/**
- * In the artifact preview, which runs on the bundler's origin: a relative address would be
- * requested from there, so only `data:` and absolute addresses on the install count.
- */
-export const isInstallSourceFromPreview: IsLocalSource = (url) => {
-  const trimmed = url.trim();
-  if (/^data:/i.test(trimmed)) {
-    return true;
-  }
-  return /^[a-z][a-z\d+.-]*:\/\//i.test(trimmed) && isInstallSource(trimmed);
-};
+let sourceCheckEnabled = true;
 
-/** Thrown before mermaid is called when a diagram refers to images or styles on other hosts. */
+/**
+ * For browser tests only: turns the text check off, so a test can show the frame alone keeps a
+ * diagram from loading anything. Nothing in the app calls it.
+ */
+export function setDiagramSourceCheckForTests(enabled: boolean): void {
+  sourceCheckEnabled = enabled;
+}
+
+export const isDiagramSourceCheckEnabled = (): boolean => sourceCheckEnabled;
+
+/** Thrown before a diagram is rendered when it refers to images or styles on other hosts. */
 export class RemoteDiagramSourcesError extends Error {
   readonly hosts: string[];
 
@@ -108,11 +111,13 @@ export const MERMAID_LABEL_SANITIZER = {
   ALLOWED_ATTR: ['class'],
 };
 
-/** Added to every mermaid config the Console builds, inline and in the artifact preview. */
+/** Added to the mermaid config the chat builds. */
 export const MERMAID_LOCKS = {
   secure: [...MERMAID_SECURE_KEYS],
   dompurifyConfig: MERMAID_LABEL_SANITIZER,
 };
+
+const UNREADABLE: RemoteDiagramSource = { kind: 'unreadable', host: null };
 
 /** The host of an absolute or protocol-relative address; a relative path names none. */
 function hostOf(url: string): string | null {
@@ -128,6 +133,16 @@ function hostOf(url: string): string | null {
 }
 
 const HEX_ESCAPE = /^[0-9A-Fa-f]{1,6}/;
+const REPLACEMENT_CHARACTER = 0xfffd;
+
+/** CSS Syntax 3, consume an escaped code point: zero, a surrogate or past U+10FFFF is U+FFFD. */
+function escapedCodePoint(hex: string): number {
+  const value = parseInt(hex, 16);
+  if (value === 0 || (value >= 0xd800 && value <= 0xdfff) || value > 0x10ffff) {
+    return REPLACEMENT_CHARACTER;
+  }
+  return value;
+}
 
 /** Resolves CSS escapes (`\75` or `\u`) the way the browser's CSS tokenizer does. */
 function unescapeCss(value: string): string {
@@ -139,7 +154,7 @@ function unescapeCss(value: string): string {
     }
     const hex = HEX_ESCAPE.exec(value.slice(i + 1));
     if (hex) {
-      out += String.fromCodePoint(parseInt(hex[0], 16) || 0xfffd);
+      out += String.fromCodePoint(escapedCodePoint(hex[0]));
       i += hex[0].length;
       if (/\s/.test(value[i + 1] ?? '')) {
         i += 1;
@@ -152,9 +167,12 @@ function unescapeCss(value: string): string {
   return out;
 }
 
-/** `@{ ... }` node metadata, ended as mermaid's lexer ends it: the first `}` outside `"`. */
-function shapeBlocks(content: string): string[] {
-  const blocks: string[] = [];
+/**
+ * `@{ ... }` node metadata, ended as mermaid's lexer ends it: the first `}` outside `"`. A block
+ * with no end is returned as `null`.
+ */
+function shapeBlocks(content: string): Array<string | null> {
+  const blocks: Array<string | null> = [];
   let start = content.indexOf('@{');
   while (start !== -1) {
     let end = start + 2;
@@ -165,6 +183,10 @@ function shapeBlocks(content: string): string[] {
       } else if (content[end] === '}' && !quoted) {
         break;
       }
+    }
+    if (end >= content.length) {
+      blocks.push(null);
+      break;
     }
     blocks.push(content.slice(start + 2, end));
     start = content.indexOf('@{', end);
@@ -181,32 +203,33 @@ function readYamlValue(block: string, from: number): string {
     const close = block.indexOf(quote, from + 1);
     return close === -1 ? block.slice(from + 1) : block.slice(from + 1, close);
   }
-  return block
-    .slice(from)
-    .split(/[,\n}]/, 1)[0]
-    .trim();
+  return block.slice(from).split(/[,}]/, 1)[0].trim();
 }
 
 /**
- * Image shapes. Mermaid reads the metadata as YAML; a backslash escape or an anchor, alias or tag
- * could spell or move the `img` key, so a block using any of them, or a value that is not plain
- * text, is not read further and counts as remote.
+ * Image shapes. Mermaid reads the metadata as YAML, where a value can sit on a later line, behind a
+ * comment, an explicit `? img` key, an escape, an anchor or an alias. Only a one-line block with a
+ * plain `img: <value>` is read; any other block that mentions `img` counts as unreadable.
  */
 function imageShapeSources(content: string, isLocal: IsLocalSource): RemoteDiagramSource[] {
   const found: RemoteDiagramSource[] = [];
   for (const block of shapeBlocks(content)) {
+    if (block == null) {
+      found.push(UNREADABLE);
+      continue;
+    }
     if (!block.includes('img')) {
       continue;
     }
-    if (block.includes('\\') || YAML_INDIRECTION.test(block)) {
-      found.push({ kind: 'image-shape', host: null });
+    if (block.includes('\n') || block.includes('\\') || YAML_INDIRECTION.test(block)) {
+      found.push(UNREADABLE);
       continue;
     }
     for (const match of block.matchAll(IMG_KEY)) {
       const value = readYamlValue(block, (match.index ?? 0) + match[0].length).trim();
-      if (/^[|>[{]/.test(value)) {
-        found.push({ kind: 'image-shape', host: null });
-      } else if (value && !isLocal(value)) {
+      if (!value || /^[#|>[{]/.test(value)) {
+        found.push(UNREADABLE);
+      } else if (!isLocal(value)) {
         found.push({ kind: 'image-shape', host: hostOf(value) });
       }
     }
@@ -214,28 +237,36 @@ function imageShapeSources(content: string, isLocal: IsLocalSource): RemoteDiagr
   return found;
 }
 
-const PROPERTIES_STATEMENT = /(?:^|[;\n])[ \t]*properties\b[^:\n;]*:([^\n]*)/gi;
+/**
+ * Mermaid's sequence lexer ends a statement at a newline, `;` or `#`, and the `properties` text
+ * there is parsed as JSON after HTML sanitizing.
+ */
+const PROPERTIES_STATEMENT = /(?:^|[;\n])[ \t]*properties\b[^:\n;#]*:([^\n;#]*)/gi;
 
 /**
- * Sequence actor icons. Mermaid sanitizes the text as HTML before `JSON.parse`, so text with `<`
- * or `&` could parse differently there; it counts as remote. Text that doesn't parse sets no icon.
+ * Sequence actor icons. Text with `<` or `&` (which HTML sanitizing could change) or that isn't a
+ * JSON object counts as unreadable.
  */
 function actorIconSources(content: string, isLocal: IsLocalSource): RemoteDiagramSource[] {
   const found: RemoteDiagramSource[] = [];
   for (const match of content.matchAll(PROPERTIES_STATEMENT)) {
     const text = match[1].trim();
-    if (/[<&]/.test(text)) {
-      found.push({ kind: 'actor-icon', host: null });
-      continue;
-    }
     let properties: unknown;
     try {
-      properties = JSON.parse(text);
+      properties = /[<&]/.test(text) ? undefined : JSON.parse(text);
     } catch {
+      properties = undefined;
+    }
+    if (properties == null || typeof properties !== 'object') {
+      found.push(UNREADABLE);
       continue;
     }
-    const icon = (properties as { icon?: unknown } | null)?.icon;
+    const icon = (properties as { icon?: unknown }).icon;
+    if (icon === undefined) {
+      continue;
+    }
     if (typeof icon !== 'string') {
+      found.push(UNREADABLE);
       continue;
     }
     const src = icon.trim();
@@ -269,6 +300,32 @@ function firstHost(text: string): string | null {
 }
 
 /**
+ * The argument of `url(` or `src(` starting at `from`, as the browser reads it: a quoted string to
+ * its matching unescaped quote, or unquoted text to `)`. `null` when the quote never closes.
+ */
+function readUrlArgument(content: string, from: number): string | null {
+  let i = from;
+  while (/\s/.test(content[i] ?? '')) {
+    i += 1;
+  }
+  const quote = content[i];
+  if (quote !== '"' && quote !== "'") {
+    const close = content.indexOf(')', i);
+    return unescapeCss(content.slice(i, close === -1 ? undefined : close)).trim();
+  }
+  for (let j = i + 1; j < content.length; j += 1) {
+    if (content[j] === '\\') {
+      j += 1;
+    } else if (content[j] === quote) {
+      return unescapeCss(content.slice(i + 1, j));
+    } else if (content[j] === '\n') {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
  * CSS resource references anywhere in the source, since every diagram type has its own style
  * syntax. A `url()` to `#fragment` (same document), or to an address `isLocal` accepts, is kept.
  */
@@ -277,16 +334,17 @@ function cssSources(content: string, isLocal: IsLocalSource): RemoteDiagramSourc
   for (const match of content.matchAll(CSS_FUNCTION)) {
     const name = unescapeCss(match[1]).toLowerCase();
     const argsStart = (match.index ?? 0) + match[0].length;
-    const close = content.indexOf(')', argsStart);
-    const args = unescapeCss(content.slice(argsStart, close === -1 ? undefined : close));
     if (IMAGE_FUNCTIONS.has(name)) {
-      found.push({ kind: 'css', host: firstHost(args) });
+      const close = content.indexOf(')', argsStart);
+      found.push({
+        kind: 'css',
+        host: firstHost(unescapeCss(content.slice(argsStart, close === -1 ? undefined : close))),
+      });
     } else if (URL_FUNCTIONS.has(name)) {
-      const target = args
-        .trim()
-        .replace(/^(["'])([\s\S]*)\1$/, '$2')
-        .trim();
-      if (target && !target.startsWith('#') && !isLocal(target)) {
+      const target = readUrlArgument(content, argsStart);
+      if (target == null) {
+        found.push(UNREADABLE);
+      } else if (target && !target.startsWith('#') && !isLocal(target)) {
         found.push({ kind: 'css', host: hostOf(target) });
       }
     }
@@ -299,14 +357,30 @@ function cssSources(content: string, isLocal: IsLocalSource): RemoteDiagramSourc
   return found;
 }
 
-/** Every source in the diagram that would be requested from somewhere `isLocal` rejects. */
+/**
+ * Mermaid turns `\r` into `\n` before lexing. A `\r` before `\n` changes nothing below; a lone
+ * `\r`, U+2028 or U+2029 is not read here at all.
+ */
+const ODD_LINE_BREAK = /\r(?!\n)|[\u2028\u2029]/;
+
+/**
+ * Every source in the diagram that would be requested from somewhere `isLocal` rejects, plus an
+ * `unreadable` entry for anything the check can't fully read. It never throws.
+ */
 export function findRemoteDiagramSources(
   content: string,
   isLocal: IsLocalSource,
 ): RemoteDiagramSource[] {
-  return [
-    ...imageShapeSources(content, isLocal),
-    ...actorIconSources(content, isLocal),
-    ...cssSources(content, isLocal),
-  ];
+  try {
+    if (ODD_LINE_BREAK.test(content)) {
+      return [UNREADABLE];
+    }
+    return [
+      ...imageShapeSources(content, isLocal),
+      ...actorIconSources(content, isLocal),
+      ...cssSources(content, isLocal),
+    ];
+  } catch {
+    return [UNREADABLE];
+  }
 }
