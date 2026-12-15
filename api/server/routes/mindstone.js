@@ -123,6 +123,11 @@ const ALLOWED = [
   // Disable and enable an installed skill (MindStone-Agent #287). The gateway decides who may: enable
   // needs advanced settings, disable doesn't.
   { method: 'POST', path: /^skills\/[a-z0-9][a-z0-9-]{0,63}\/(disable|enable)$/ },
+  // The upgraded install's skills note (MindStone-Agent #462): read it, turn the chosen built-ins back to the
+  // default (off), or keep them. The gateway checks the list again and audits each skill.
+  { method: 'GET', path: /^skill-defaults$/ },
+  // Two segments as they arrived, so an encoded slash (`skill-defaults%2Ftrim`) can't make up the path.
+  { method: 'POST', path: /^skill-defaults\/(trim|keep)$/, segments: 2 },
   { method: 'POST', path: /^onboarding\/complete$/ },
   { method: 'POST', path: /^memory\/check$/ },
   { method: 'POST', path: /^memory\/pull$/ },
