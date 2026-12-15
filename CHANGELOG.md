@@ -6,6 +6,13 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Added
+- **Available models on the Models page (MindStone-Agent #534).** A new card sets `routing.availableModels`: **Every model your providers offer** (the setting removed) or **Only the models I choose**, a checklist of the providers' models that starts with all of them checked. A listed model the providers no longer offer stays in the checklist, checked and labelled so. An empty list is refused on the page before anything is sent, since the gateway refuses it, and the same models in another order are no change. Saving it needs no advanced settings, as on the gateway.
+
+### Changed
+- **The Models page's default model is now "Default model for new agents" (MindStone-Agent #534).** It offers only the available models, from the saved list (the one the gateway checks), not from unsaved changes to it. It names the agents that use it: those with no model of their own, or only the agent placeholder that setup writes, by the names the model menu shows. A stored default outside the list stays shown and is flagged: agents that use it keep working, and the page asks for a replacement from the list. The per-agent model selects are gone. A card says each agent has its own model, chosen when the agent is created, and links to the Agents page once the Console has one. The page now also reads `GET /admin/status` for the agents' names; when that fails, agents are named by id as the model menu names them.
+- **The raw config editor in Settings lists the `agents` section only with advanced settings on (MindStone-Agent #534).** Without them, a line under the section picker says so, and turning advanced settings off while that section is open goes back to `routing`.
+
 ## [0.2.9-beta] - 2026-12-15
 
 Tested with **MindStone-Agent 0.3.12-beta**.
