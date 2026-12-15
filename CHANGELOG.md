@@ -6,9 +6,16 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Before you upgrade
+- **A script that registers a local model provider through the Console with `env` must use the provider's own variable.** The admin proxy now refuses `POST providers/ollama`, `providers/lmstudio` or `providers/openai-compatible` with any `env` other than `MINDSTONE_LOCAL_OLLAMA_API_KEY`, `MINDSTONE_LOCAL_LMSTUDIO_API_KEY` or `MINDSTONE_LOCAL_LOCAL_OPENAI_API_KEY`, as MindStone-Agent does. The Console's own pages never send one; a stored secret works as before.
+
 ### Added
 - **The admin proxy allows the Agents page's routes** (MindStone-Agent #534), for the page that comes with it: `GET agents` and `GET agents/options` (read), `POST agents`, and `PATCH` and `DELETE agents/<id>` (manage). An id is a configured agent's id: letters, digits, underscore, dash and dot, never starting with a dot, at most 64 characters (`research_bot` passes, `.x` is refused before the gateway). As on every admin route, only an Admin by role reaches the gateway, which is told role `admin` and the signed-in user's id in a signed request, and the page's `ifMatch` goes on as If-Match, so the gateway's `etag_required` and `stale` answers reach the page. The gateway routes themselves come with a later MindStone-Agent release; nothing in the Console calls these yet.
   - `api/server/routes/__tests__/mindstoneAgentsProxy.spec.js` checks each rule against a stub gateway on the wire, and `scripts/mindstone-agents-proxy-mutation.mjs` breaks each rule in the code (13 mutants) and checks the test named for it fails.
+
+### Changed
+- **Local providers: keys only from a stored secret or the local-provider namespace.** A local provider's key comes only from a key the Admin enters (stored as a secret) or from `MINDSTONE_LOCAL_<ID>_API_KEY`, `<ID>` being the provider id upper-cased with every other character as `_`. The admin proxy refuses a registration (`POST providers/<local preset>`) whose `env` names any other variable, a template, a command or another provider's own variable, with `400` and the rule and the fix, before the gateway is asked; a preset that is neither local nor Ollama Cloud takes no `env`. Ollama Cloud, whose address the gateway fixes, and every other route are unchanged. The rule is `localProviderKeySourceProblem` in `packages/api/src/mindstone/localProviderKey.ts`, with the same preset table and name rule as MindStone-Agent's.
+  - `api/server/routes/__tests__/mindstoneLocalProviderKeys.spec.js` checks it on the wire against a stub gateway, and `packages/api/src/mindstone/localProviderKey.spec.ts` checks the rule itself; `scripts/mindstone-local-provider-keys-mutation.mjs` breaks it in the code (3 mutants) and checks the test named for each fails.
 
 ## [0.2.9-beta] - 2026-12-15
 
