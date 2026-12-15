@@ -8,7 +8,8 @@
  * - one of its named tests fails with an assertion (jest's matcher result), in a suite that ran; a suite
  *   that failed to run, or a test that died on an error, is NOT a kill;
  * - the same named tests pass on the unmutated code (the control run, done first).
- * Every file is restored after its mutant. The api workspace's specs load @librechat/api from
+ * Every file is restored after its mutant, and also when the run stops early: on SIGINT (Ctrl-C) or
+ * SIGTERM, on a thrown error, or on any other exit. The api workspace's specs load @librechat/api from
  * packages/api/dist: build it first (`npm run build:api`).
  *
  *   node scripts/mindstone-agents-proxy-mutation.mjs               # every mutant
@@ -142,6 +143,14 @@ const MUTANTS = [
       `${ROLE} signed as the proxy signs: each agents request verifies for exactly what the gateway received`,
     ],
   },
+  {
+    id: 'P13',
+    name: 'the id rule made case-insensitive (Agents/<id> allowed)',
+    file: PROXY,
+    find: 'const AGENT_PATH = /^agents\\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/;',
+    replace: 'const AGENT_PATH = /^agents\\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/i;',
+    kills: [`${ENTRIES} no other agents path or method reaches the gateway`],
+  },
 ];
 
 const args = process.argv.slice(2);
@@ -175,14 +184,48 @@ if (selected.length === 0) {
 
 const scratch = mkdtempSync(join(tmpdir(), 'mindstone-agents-proxy-mutation-'));
 
+/** Each file mutated and not yet restored, with its original text. */
+const mutated = new Map();
+
+/** Writes every mutated file back; a file that can't be written is named, with the command that restores it. */
+function restoreAll() {
+  for (const [path, original] of mutated) {
+    try {
+      writeFileSync(path, original);
+      mutated.delete(path);
+    } catch (error) {
+      console.log(
+        `FAIL could not restore ${path} (${error.message}); run: git checkout -- ${path}`,
+      );
+    }
+  }
+}
+
+/** Stops the run at once: every file restored, the scratch folder removed, exit 130 (SIGINT) or 143 (SIGTERM). */
+function stop(signal) {
+  restoreAll();
+  rmSync(scratch, { recursive: true, force: true });
+  console.log(`\nstopped by ${signal}: every mutated file restored`);
+  process.exit(signal === 'SIGINT' ? 130 : 143);
+}
+
+// A thrown error, or any exit not through stop(), still restores (the exit handler runs synchronously).
+process.on('exit', restoreAll);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop(signal));
+
+/** Lets a signal that arrived while a spec ran be handled before the next step. */
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
 /** Runs SPEC; returns { name -> { status, assertion } } and whether the suite ran. */
 function runSpec(names) {
   const out = join(scratch, `jest-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
-  spawnSync('npx', ['jest', SPEC, '--json', `--outputFile=${out}`, '--silent'], {
+  const run = spawnSync('npx', ['jest', SPEC, '--json', `--outputFile=${out}`, '--silent'], {
     cwd: API,
     encoding: 'utf8',
     env: { ...process.env, CI: '1' },
   });
+  // A Ctrl-C reaches jest too (the whole process group): stop here rather than read its death as a result.
+  if (run.signal === 'SIGINT' || run.signal === 'SIGTERM') stop(run.signal);
   let report;
   try {
     report = JSON.parse(readFileSync(out, 'utf8'));
@@ -213,6 +256,7 @@ const rows = [];
 console.log('-- control run (unmutated)');
 const controlNames = [...new Set(selected.flatMap((m) => m.kills))];
 const control = runSpec(controlNames);
+await tick();
 for (const name of controlNames) {
   if (!control.ran || control.results[name].status !== 'passed') {
     problems += 1;
@@ -239,6 +283,7 @@ for (const mutant of selected) {
     rows.push([mutant.id, mutant.name, 'NOT APPLIED']);
     continue;
   }
+  mutated.set(path, original);
   writeFileSync(path, original.replace(mutant.find, mutant.replace));
   let verdict = 'SURVIVED';
   try {
@@ -269,8 +314,10 @@ for (const mutant of selected) {
     console.log(`FAIL ${mutant.id} ${mutant.name}: ${error.message.split('\n')[0]} (not a kill)`);
   } finally {
     writeFileSync(path, original);
+    mutated.delete(path);
   }
   rows.push([mutant.id, mutant.name, verdict]);
+  await tick();
 }
 
 rmSync(scratch, { recursive: true, force: true });

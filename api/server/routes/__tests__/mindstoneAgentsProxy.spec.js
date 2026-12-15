@@ -242,6 +242,9 @@ describe('the agents entries in the allowlist', () => {
       ['patch', 'x/agents/research_bot'],
       ['delete', 'x/agents/research_bot'],
       ['get', 'Agents'],
+      // The id rule is case-sensitive about the word "agents", as the gateway's routes are.
+      ['patch', 'Agents/research_bot'],
+      ['delete', 'AGENTS/research_bot'],
     ];
     for (const [method, path] of outside) {
       const res = await send('manage', method, path, {});
