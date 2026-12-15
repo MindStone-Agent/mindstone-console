@@ -3,8 +3,8 @@
  * gateway admin API, through the server-side proxy at /api/mindstone/admin.
  * Onboarding checklist, per-section config editing (secrets masked), secret
  * storage, and the advanced-settings permission. The raw agents section is
- * offered only with advanced settings on (MindStone-Agent #534): agents are
- * set on their own pages, and the available models on the Models page.
+ * offered only with advanced settings on (MindStone-Agent #534); the Models
+ * page shows each agent's model and sets the available models.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -138,7 +138,8 @@ export default function MindStoneSettingsView() {
     () => SECTIONS.filter((name) => advancedOn || !ADVANCED_SECTIONS.has(name)),
     [advancedOn],
   );
-  // Advanced settings turned off (or expired) while the agents section was open: back to routing.
+  // The last permissions read found advanced settings off (turned off here, say) while the agents
+  // section was open: back to routing. An expiry shows only at the next read (a save or a reload).
   useEffect(() => {
     if (!sections.includes(section)) setSection('routing');
   }, [sections, section]);

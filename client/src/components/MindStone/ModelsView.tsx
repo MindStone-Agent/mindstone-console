@@ -3,7 +3,8 @@
  * (routing.availableModels), the default model for new agents, the vision
  * model and how long conversations get before older messages are dropped or
  * summarized, as controls instead of raw config. Each agent's own model is
- * chosen on the agent, not here: the page says which agents use the default.
+ * shown read only, flagged when it is outside the saved list, and the page
+ * says which agents use the default.
  * Every save is a patch of one config section through the admin proxy
  * (PATCH config/<section>, with the etag read with the config), so the
  * gateway applies its own checks. The session reload size is the one setting
@@ -40,7 +41,9 @@ import {
   followsDefaultModel,
   readAvailableChoice,
   readAvailableModels,
+  AVAILABLE_MODELS_MAX,
   BACKGROUND_MODEL_MAX,
+  availableModelsNote,
   availableModelsPatch,
   backgroundModelProblem,
   availableModelsProblem,
@@ -330,15 +333,27 @@ export default function MindStoneModelsView() {
   const allowed = usable.filter((id) => modelAllowed(allowedList, id));
   const storedDefault = config?.routing?.defaultModel ?? '';
   const defaultOutsideList = storedDefault !== '' && !modelAllowed(allowedList, storedDefault);
-  /** The agents that answer on the default model, by the names the model menu shows. */
-  const followers = useMemo(() => {
+  /**
+   * Each agent, by the name the model menu shows, with its own model, or null when it answers on
+   * the default model; flagged when its own model is outside the saved list (it keeps working).
+   */
+  const agentModels = useMemo(() => {
     const described = describedAgents(config as Record<string, unknown> | null, statusAgents);
     const names = new Map(described.map((agent) => [agent.id, agent.name]));
     const ids = [...new Set([...described.map((agent) => agent.id), ...agentIds(config)])];
-    return ids
-      .filter((id) => followsDefaultModel(config, id))
-      .map((id) => visibleText(menuAgentName(id, names.get(id))));
-  }, [config, statusAgents]);
+    return ids.map((id) => {
+      const own = followsDefaultModel(config, id)
+        ? null
+        : (config?.agents?.[id]?.defaultModel ?? null);
+      return {
+        id,
+        name: visibleText(menuAgentName(id, names.get(id))),
+        own,
+        outsideList: own !== null && !modelAllowed(allowedList, own),
+      };
+    });
+  }, [config, statusAgents, allowedList]);
+  const followers = agentModels.filter((agent) => agent.own === null).map((agent) => agent.name);
   /** The models the Available models card offers: the providers' own, then any others it lists. */
   const availableOptions = useMemo(
     () => [...new Set([...usable, ...(allowedList ?? []), ...available.ids])],
@@ -371,6 +386,13 @@ export default function MindStoneModelsView() {
       const current = await request.get<{ config: ModelConfig; etag?: string }>(`${BASE}/config`);
       // Only the saved section takes the stored values; edits not yet saved elsewhere stay.
       showConfig(current.config ?? {}, current.etag ?? null, [key]);
+      if (key === 'available') {
+        // An unsaved default the new list leaves out goes back to the stored one.
+        const saved = readAvailableModels(current.config ?? {});
+        setDefaultModel((chosen) =>
+          modelAllowed(saved, chosen) ? chosen : (current.config?.routing?.defaultModel ?? ''),
+        );
+      }
     } catch (error) {
       const response = (error as Refusal)?.response;
       let text = localize('com_mindstone_models_not_saved');
@@ -409,6 +431,7 @@ export default function MindStoneModelsView() {
     Object.keys(pendingLength).length > 0;
   const pendingAvailable = availableModelsPatch(config, available);
   const availableProblem = availableModelsProblem(available);
+  const availableNote = availableModelsNote(config);
   const pendingBackground = backgroundPatch(config, background);
   const backgroundProblems = BACKGROUND_KEYS.map((key) => backgroundModelProblem(background[key]));
   const backgroundBlocked =
@@ -520,7 +543,23 @@ export default function MindStoneModelsView() {
                   className="mt-1 text-sm text-status-error"
                   data-testid="ms-models-available-problem"
                 >
-                  {localize('com_mindstone_models_available_empty')}
+                  {availableProblem === 'empty'
+                    ? localize('com_mindstone_models_available_empty')
+                    : localize('com_mindstone_models_available_too_many', {
+                        0: String(AVAILABLE_MODELS_MAX),
+                      })}
+                </p>
+              )}
+              {availableNote && (
+                <p
+                  className="mt-1 text-sm text-text-secondary"
+                  data-testid="ms-models-available-note"
+                >
+                  {localize(
+                    availableNote === 'unreadable'
+                      ? 'com_mindstone_models_available_unreadable'
+                      : 'com_mindstone_models_available_duplicates',
+                  )}
                 </p>
               )}
               <button
@@ -570,18 +609,26 @@ export default function MindStoneModelsView() {
                 className="mt-1 text-sm text-text-secondary"
                 data-testid="ms-models-default-followers"
               >
-                {followers.length > 0
-                  ? localize('com_mindstone_models_default_followers', {
-                      0: followers.join(', '),
-                    })
-                  : localize('com_mindstone_models_default_no_followers')}
+                {followers.length === 0
+                  ? localize('com_mindstone_models_default_no_followers')
+                  : localize(
+                      storedDefault === ''
+                        ? 'com_mindstone_models_default_unset_followers'
+                        : 'com_mindstone_models_default_followers',
+                      { 0: followers.join(', ') },
+                    )}
               </p>
               <div className="mt-2 flex items-center gap-3">
                 <button
                   type="button"
                   className={primary}
                   data-testid="ms-models-default-save"
-                  disabled={busy !== null || defaultModel === '' || defaultModel === storedDefault}
+                  disabled={
+                    busy !== null ||
+                    defaultModel === storedDefault ||
+                    // Only a model on the saved list: the gateway checks a default against it.
+                    !allowed.includes(defaultModel)
+                  }
                   onClick={() => void save('default', 'routing', { defaultModel })}
                 >
                   {localize('com_mindstone_models_save')}
@@ -601,6 +648,27 @@ export default function MindStoneModelsView() {
               <p className="text-sm text-text-secondary">
                 {localize('com_mindstone_models_each_agent_hint')}
               </p>
+              <ul className="mt-2 flex flex-col gap-1 text-sm" data-testid="ms-models-agent-models">
+                {agentModels.map((agent) => (
+                  <li key={agent.id} data-testid={`ms-models-agent-line-${agent.id}`}>
+                    {localize('com_mindstone_models_agent_line', {
+                      0: agent.name,
+                      1:
+                        agent.own === null
+                          ? localize('com_mindstone_models_agent_uses_default')
+                          : visibleText(agent.own),
+                    })}
+                    {agent.outsideList && (
+                      <span
+                        className="ml-1 text-status-warning"
+                        data-testid={`ms-models-agent-outside-${agent.id}`}
+                      >
+                        {localize('com_mindstone_models_agent_outside_list')}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
               {agentsLink && (
                 <Link
                   to={agentsLink}

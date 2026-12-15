@@ -1,7 +1,6 @@
 /**
  * The raw config editor's agents section is offered only with advanced settings on
- * (MindStone-Agent #534): agents are set on their own pages and the available models on the
- * Models page, so no field those pages cover needs the raw agents editor.
+ * (MindStone-Agent #534); the Models page shows each agent's model and sets the available models.
  */
 import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';

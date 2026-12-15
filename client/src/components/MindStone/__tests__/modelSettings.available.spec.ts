@@ -9,6 +9,7 @@ import {
   followsDefaultModel,
   readAvailableModels,
   readAvailableChoice,
+  availableModelsNote,
   availableModelsPatch,
   AVAILABLE_MODELS_MAX,
   availableModelsProblem,
@@ -74,10 +75,23 @@ describe('the Available models patch', () => {
     });
   });
 
-  it('flags an empty list, which the gateway refuses', () => {
+  it('flags an empty list and one over the limit, which the gateway refuses', () => {
     expect(availableModelsProblem({ every: false, ids: [] })).toBe('empty');
     expect(availableModelsProblem({ every: true, ids: [] })).toBeUndefined();
     expect(availableModelsProblem({ every: false, ids: ['a/b'] })).toBeUndefined();
+    const ids = Array.from({ length: AVAILABLE_MODELS_MAX }, (_, i) => `p/m${i}`);
+    expect(availableModelsProblem({ every: false, ids })).toBeUndefined();
+    expect(availableModelsProblem({ every: false, ids: [...ids, 'p/m0'] })).toBeUndefined();
+    expect(availableModelsProblem({ every: false, ids: [...ids, 'p/extra'] })).toBe('too_many');
+    expect(availableModelsProblem({ every: true, ids: [...ids, 'p/extra'] })).toBeUndefined();
+  });
+
+  it('says why a stored list is saved again: unreadable, or a model named twice', () => {
+    expect(availableModelsNote(null)).toBeUndefined();
+    expect(availableModelsNote(withList(['a/b']))).toBeUndefined();
+    expect(availableModelsNote(withList([]))).toBe('unreadable');
+    expect(availableModelsNote(withList({ 0: 'a/b' }))).toBe('unreadable');
+    expect(availableModelsNote(withList(['a/b', 'a/b']))).toBe('duplicates');
   });
 });
 

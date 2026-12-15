@@ -227,9 +227,28 @@ export function readAvailableChoice(config: ModelConfig | null): AvailableChoice
   return list === null ? { every: true, ids: [] } : { every: false, ids: list };
 }
 
-/** Why the Available models card can't be saved as it is: the gateway refuses an empty list. */
-export function availableModelsProblem(choice: AvailableChoice): 'empty' | undefined {
-  return !choice.every && choice.ids.length === 0 ? 'empty' : undefined;
+/**
+ * Why the Available models card can't be saved as it is: the gateway refuses an empty list and
+ * one of more than AVAILABLE_MODELS_MAX models (mindstone-core config/model-allowlist.ts).
+ */
+export function availableModelsProblem(choice: AvailableChoice): 'empty' | 'too_many' | undefined {
+  if (choice.every) return undefined;
+  const count = new Set(choice.ids).size;
+  if (count === 0) return 'empty';
+  return count > AVAILABLE_MODELS_MAX ? 'too_many' : undefined;
+}
+
+/**
+ * Why Save is offered for a list nobody changed on the page: the stored value isn't a list the
+ * gateway can read (so every model is allowed now), or it names a model more than once.
+ */
+export function availableModelsNote(
+  config: ModelConfig | null,
+): 'unreadable' | 'duplicates' | undefined {
+  if (config?.routing?.availableModels === undefined) return undefined;
+  const list = readAvailableModels(config);
+  if (list === null) return 'unreadable';
+  return new Set(list).size !== list.length ? 'duplicates' : undefined;
 }
 
 /**

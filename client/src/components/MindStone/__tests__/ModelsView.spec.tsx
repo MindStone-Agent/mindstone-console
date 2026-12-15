@@ -185,7 +185,7 @@ describe('Models page (MindStone-Agent #297)', () => {
     );
   });
 
-  it('has no per-agent model selects: each agent has its own model, chosen on the agent', async () => {
+  it('has no per-agent model selects: each agent has its own model, shown read only', async () => {
     const { container } = renderPage();
     const card = await screen.findByTestId('ms-models-each-agent');
     expect(within(card).getByText('com_mindstone_models_each_agent')).toBeInTheDocument();
@@ -865,25 +865,62 @@ describe('Models page: available models and the default for new agents (MindSton
     );
   });
 
-  it('counts the routing default agent and any configured agent as an alias', async () => {
+  it('counts an alias of the routing default agent as following the default', async () => {
+    // The routing default agent isn't a configured agent here, so only that rule makes it an alias.
     store = {
       routing: { defaultModel: 'ollama/qwen3', defaultAgentId: 'main' },
       agents: {
-        main: { id: 'main', defaultModel: 'mindstone/main' },
         helper: { id: 'helper', defaultModel: 'mindstone/main' },
         solo: { id: 'solo', defaultModel: 'ollama/gemma' },
       },
     };
     statusAgents = [
-      { agentId: 'main', name: 'Main' },
       { agentId: 'helper', name: 'Helper' },
       { agentId: 'solo', name: 'Solo' },
     ];
     renderPage();
     await waitFor(() =>
       expect(screen.getByTestId('ms-models-default-followers')).toHaveTextContent(
-        'com_mindstone_models_default_followers:Main, Helper',
+        'com_mindstone_models_default_followers:Helper',
       ),
+    );
+  });
+
+  it('counts an alias of another configured agent as following the default', async () => {
+    // No routing default agent and not "default": only the configured-agent rule makes it an alias.
+    store = {
+      routing: { defaultModel: 'ollama/qwen3' },
+      agents: {
+        default: { id: 'default' },
+        sibling: { id: 'sibling' },
+        helper: { id: 'helper', defaultModel: 'mindstone/sibling' },
+        solo: { id: 'solo', defaultModel: 'ollama/gemma' },
+      },
+    };
+    statusAgents = [
+      { agentId: 'default', name: 'MindStone Agent' },
+      { agentId: 'sibling', name: 'Sibling' },
+      { agentId: 'helper', name: 'Helper' },
+      { agentId: 'solo', name: 'Solo' },
+    ];
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-models-default-followers')).toHaveTextContent(
+        'com_mindstone_models_default_followers:MindStone, Sibling, Helper',
+      ),
+    );
+  });
+
+  it('says no default is set when agents have nothing to follow', async () => {
+    store = { ...store, routing: { mode: 'pi-session' } };
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-models-default-followers')).toHaveTextContent(
+        'com_mindstone_models_default_unset_followers:MindStone',
+      ),
+    );
+    expect(screen.getByTestId('ms-models-default-followers')).not.toHaveTextContent(
+      'com_mindstone_models_default_followers:',
     );
   });
 
@@ -913,6 +950,146 @@ describe('Models page: available models and the default for new agents (MindSton
         'com_mindstone_models_default_followers:MindStone, MindStone (writer)',
       ),
     );
+  });
+
+  it('a list save puts an unsaved default the new list leaves out back to the saved default', async () => {
+    renderPage();
+    const select = (await screen.findByTestId('ms-models-default-select')) as HTMLSelectElement;
+    // An unsaved default in one card, then a list without it saved in the other.
+    fireEvent.change(select, { target: { value: 'ollama/gemma' } });
+    fireEvent.click(screen.getByTestId('ms-models-available-chosen'));
+    fireEvent.click(box('ollama/gemma'));
+    fireEvent.click(screen.getByTestId('ms-models-available-save'));
+    await waitFor(() =>
+      expect((store.routing as Json).availableModels).toEqual(['ollama/qwen3', 'ollama/llava']),
+    );
+    await waitFor(() =>
+      expect((screen.getByTestId('ms-models-default-select') as HTMLSelectElement).value).toBe(
+        'ollama/qwen3',
+      ),
+    );
+    expect(screen.getByTestId('ms-models-default-save')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('ms-models-default-save'));
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect((store.routing as Json).defaultModel).toBe('ollama/qwen3');
+  });
+
+  it('keeps an unsaved default the saved list leaves out from being saved, when the list changed elsewhere', async () => {
+    renderPage();
+    const select = (await screen.findByTestId('ms-models-default-select')) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'ollama/gemma' } });
+    expect(screen.getByTestId('ms-models-default-save')).toBeEnabled();
+    // Another Admin saves a list without gemma; this page reads it back on its next save (vision).
+    store = {
+      ...store,
+      routing: { ...(store.routing as Json), availableModels: ['ollama/qwen3', 'ollama/llava'] },
+    };
+    fireEvent.change(screen.getByTestId('ms-models-vision-select'), {
+      target: { value: 'ollama/llava' },
+    });
+    fireEvent.click(screen.getByTestId('ms-models-vision-save'));
+    await waitFor(() =>
+      expect(optionsOf('ms-models-default-select')).toEqual(['', 'ollama/qwen3', 'ollama/llava']),
+    );
+    await waitFor(() => expect(screen.getByTestId('ms-models-default-save')).toBeDisabled());
+    fireEvent.click(screen.getByTestId('ms-models-default-save'));
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect((store.routing as Json).defaultModel).toBe('ollama/qwen3');
+  });
+
+  it("shows each agent's own model, or that it uses the default, and flags one outside the list", async () => {
+    store = {
+      ...store,
+      routing: { defaultModel: 'ollama/qwen3', availableModels: ['ollama/qwen3', 'ollama/llava'] },
+      agents: {
+        default: { id: 'default' },
+        research: { id: 'research', defaultModel: 'ollama/gemma' },
+        writer: { id: 'writer', defaultModel: 'ollama/llava' },
+      },
+    };
+    statusAgents = [
+      { agentId: 'default', name: 'MindStone Agent' },
+      { agentId: 'research', name: 'Researcher' },
+      { agentId: 'writer', name: 'Writer' },
+    ];
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-models-agent-line-research')).toHaveTextContent(
+        'com_mindstone_models_agent_line:Researcher|ollama/gemma',
+      ),
+    );
+    expect(screen.getByTestId('ms-models-agent-line-default')).toHaveTextContent(
+      'com_mindstone_models_agent_line:MindStone|com_mindstone_models_agent_uses_default',
+    );
+    expect(screen.getByTestId('ms-models-agent-line-writer')).toHaveTextContent(
+      'com_mindstone_models_agent_line:Writer|ollama/llava',
+    );
+    expect(screen.getByTestId('ms-models-agent-outside-research')).toHaveTextContent(
+      'com_mindstone_models_agent_outside_list',
+    );
+    expect(screen.queryByTestId('ms-models-agent-outside-writer')).toBeNull();
+    expect(screen.queryByTestId('ms-models-agent-outside-default')).toBeNull();
+  });
+
+  it('flags no agent while every model is available', async () => {
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-models-agent-line-research')).toHaveTextContent(
+        'com_mindstone_models_agent_line:Researcher|ollama/gemma',
+      ),
+    );
+    expect(screen.queryByTestId('ms-models-agent-outside-research')).toBeNull();
+  });
+
+  it('says why Save is offered for a saved list the gateway cannot read', async () => {
+    store = { ...store, routing: { defaultModel: 'ollama/qwen3', availableModels: [] } };
+    renderPage();
+    expect(await screen.findByTestId('ms-models-available-note')).toHaveTextContent(
+      'com_mindstone_models_available_unreadable',
+    );
+    expect((screen.getByTestId('ms-models-available-every') as HTMLInputElement).checked).toBe(
+      true,
+    );
+    expect(screen.getByTestId('ms-models-available-save')).toBeEnabled();
+  });
+
+  it('says why Save is offered for a saved list that names a model twice', async () => {
+    store = {
+      ...store,
+      routing: { defaultModel: 'ollama/qwen3', availableModels: ['ollama/qwen3', 'ollama/qwen3'] },
+    };
+    renderPage();
+    expect(await screen.findByTestId('ms-models-available-note')).toHaveTextContent(
+      'com_mindstone_models_available_duplicates',
+    );
+    expect(screen.getByTestId('ms-models-available-save')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('ms-models-available-save'));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
+    expect(mockPatch.mock.calls[0][1]).toEqual({ availableModels: ['ollama/qwen3'] });
+    await waitFor(() => expect(screen.queryByTestId('ms-models-available-note')).toBeNull());
+  });
+
+  it('refuses a list over the gateway limit before sending it', async () => {
+    const saved = MODELS.models;
+    MODELS.models = [
+      ...saved,
+      ...Array.from({ length: 500 }, (_, i) => ({ id: `ollama/m${i}`, provider: 'ollama' })),
+    ] as typeof saved;
+    try {
+      renderPage();
+      fireEvent.click(await screen.findByTestId('ms-models-available-chosen'));
+      expect(screen.getByTestId('ms-models-available-problem')).toHaveTextContent(
+        'com_mindstone_models_available_too_many:500',
+      );
+      expect(screen.getByTestId('ms-models-available-save')).toBeDisabled();
+      fireEvent.click(box('ollama/qwen3'));
+      fireEvent.click(box('ollama/llava'));
+      fireEvent.click(box('ollama/gemma'));
+      expect(screen.queryByTestId('ms-models-available-problem')).toBeNull();
+      expect(screen.getByTestId('ms-models-available-save')).toBeEnabled();
+    } finally {
+      MODELS.models = saved;
+    }
   });
 
   it('shows no link to the Agents page while the MindStone section has no such page', async () => {
