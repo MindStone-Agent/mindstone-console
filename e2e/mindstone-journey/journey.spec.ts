@@ -3120,8 +3120,14 @@ async function downloadOrRefusal(p: Page, format: string, button: Locator) {
  * The page must not say "No model calls in these dates" while the admin's price table lists models with calls (console
  * #218's bug: a refused read showed the empty state). Only valid where the range is All time: the price table's calls
  * come from /models, which takes no date filter, so under a narrower range an empty page beside a full price table is
- * true. Call it right after the view loads and before waiting for rows, since the bad page never shows the rows. When
- * the empty state shows, the price table is given a moment to load before it is read.
+ * true. Call it after a range select or a view click, never right after navigation: the page can show the empty state
+ * for a moment on its first paint, before the user's scope arrives. Call it before waiting for rows, since the bad page
+ * never shows them. When the empty state shows, the price table is given 15 s to appear.
+ *
+ * Model calls happened earlier in this run at every call site (U1 asserts the gateway's All-time total is above 0 before
+ * it looks, and U2, U4 and U7 follow it), so the empty state with no price table on screen, or a table with no calls cell
+ * read, is a failure too, not a pass: the table's /models read shares the rate limit that empties the rows, and a selector
+ * that matches nothing must not read as "nothing to contradict".
  */
 async function expectRowsNotFalselyEmpty(p: Page, what: string) {
   const empty = p.getByTestId('ms-usage-empty');
@@ -3134,9 +3140,20 @@ async function expectRowsNotFalselyEmpty(p: Page, what: string) {
   if (emptyText === null) return;
   const table = p.getByTestId('ms-prices-table');
   await table.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => undefined);
-  const cells = await table.locator('tbody tr td:nth-child(2)').allTextContents();
+  const priceTable = (await table.isVisible()) ? ('listed' as const) : ('unread' as const);
+  const priceErrorNote = p.getByTestId('ms-prices-error');
+  const priceError =
+    (await priceErrorNote.count()) > 0
+      ? ((await priceErrorNote.first().textContent()) ?? '').trim()
+      : null;
+  const cells =
+    priceTable === 'listed'
+      ? await table.locator('tbody tr td:nth-child(2)').allTextContents()
+      : [];
   const verdict = emptyStateVerdict({
     emptyText,
+    priceTable,
+    priceError,
     priceCalls: cells.map((c) => Number(c.replace(/,/g, ''))),
   });
   expect(verdict.ok, `${what}: ${verdict.ok ? '' : verdict.why}`).toBe(true);

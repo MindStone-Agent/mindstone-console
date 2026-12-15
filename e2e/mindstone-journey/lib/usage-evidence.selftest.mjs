@@ -3,8 +3,11 @@
 // - with no download, a note with role="alert" is "refused", and the message holds the format (csv, docx, pdf) and the page's own words;
 // - with no download, a note with role="status" (the success note), or no note, is "no-download", never "refused";
 // - an empty state shown while the price table lists calls fails, naming the count and the page's own words;
-// - an empty state with no price table rows, or only zero calls, passes; an empty state not shown passes;
-// - a price table calls cell that can't be read while the empty state is shown fails (never a pass).
+// - a model with exactly 1 call is a listed call;
+// - an empty state with only zero-call price rows passes; an empty state not shown passes;
+// - an empty state shown with the price table not on screen fails (the table did not render, or a selector matched
+//   nothing), saying what the price section said; so does a table shown with no calls cell read, and an unreadable cell;
+// - the wiring in journey.spec.ts is in lib/usage-wiring.selftest.mjs.
 // Run by run-journey.sh with X5; lib/usage-evidence.mutation.mjs breaks each rule and each break must fail the case named for it.
 //
 //   node usage-evidence.selftest.mjs [path/to/usage-evidence.js]
@@ -27,7 +30,7 @@ function check(name, condition, detail) {
 }
 
 const NOT_EXPORTED = "The CSV couldn't be exported.";
-const REPORT_FAILED = "The report couldn't be made.";
+const REPORT_FAILED = "The report couldn't be exported.";
 const EMPTY = 'No model calls in these dates.';
 const show = (v) => JSON.stringify(v);
 
@@ -81,7 +84,10 @@ for (const format of ['docx', 'pdf']) {
   });
   check(
     'export 4: no download and a status note is "no-download", never "refused", and says the note was not an alert',
-    v.kind === 'no-download' && v.message.includes('role status') && v.message.includes('60 s'),
+    v.kind === 'no-download' &&
+      v.message.includes('role status') &&
+      v.message.includes('60 s') &&
+      v.message.includes('The CSV is downloaded.'),
     show(v),
   );
 }
@@ -107,10 +113,14 @@ for (const format of ['docx', 'pdf']) {
     show(v),
   );
 }
-// empty 2: the empty state with no price rows passes (nothing contradicts it).
+// empty 2: the table shown but no calls cell read fails (a wrong column or row selector must not pass).
 {
-  const v = emptyStateVerdict({ emptyText: EMPTY, priceCalls: [] });
-  check('empty 2: the empty state with no price table rows passes', v.ok === true, show(v));
+  const v = emptyStateVerdict({ emptyText: EMPTY, priceTable: 'listed', priceCalls: [] });
+  check(
+    'empty 2: the empty state with the price table shown but no calls cell read fails',
+    v.ok === false && v.why.includes('no calls cell'),
+    show(v),
+  );
 }
 // empty 3: the empty state with only zero-call rows passes.
 {
@@ -135,6 +145,44 @@ for (const format of ['docx', 'pdf']) {
 {
   const v = emptyStateVerdict({ emptyText: EMPTY, priceCalls: [5, Number.NaN] });
   check('empty 6: an unreadable cell among readable ones fails', v.ok === false, show(v));
+}
+
+// empty 7: a model with exactly 1 call is a listed call.
+{
+  const v = emptyStateVerdict({ emptyText: EMPTY, priceCalls: [1] });
+  check(
+    'empty 7: one model with exactly 1 call under the empty state fails',
+    v.ok === false && v.why.includes('1 model(s)') && v.why.includes('1 calls'),
+    show(v),
+  );
+}
+// empty 8: the price table not on screen fails, with what the price section said.
+{
+  const v = emptyStateVerdict({
+    emptyText: EMPTY,
+    priceTable: 'unread',
+    priceError: 'Too many requests.',
+    priceCalls: [],
+  });
+  check(
+    'empty 8: the empty state with the price table not on screen fails, quoting the price section',
+    v.ok === false && v.why.includes('not on screen') && v.why.includes('Too many requests.'),
+    show(v),
+  );
+}
+// empty 9: the price table not on screen, with nothing said, still fails.
+{
+  const v = emptyStateVerdict({ emptyText: EMPTY, priceTable: 'unread', priceCalls: [] });
+  check(
+    'empty 9: the empty state with the price table not on screen and no message fails',
+    v.ok === false && v.why.includes('not on screen'),
+    show(v),
+  );
+}
+// empty 10: no empty state passes even when the price table is not on screen.
+{
+  const v = emptyStateVerdict({ emptyText: null, priceTable: 'unread', priceCalls: [] });
+  check('empty 10: no empty state passes whatever the price table', v.ok === true, show(v));
 }
 
 if (failures.length) {

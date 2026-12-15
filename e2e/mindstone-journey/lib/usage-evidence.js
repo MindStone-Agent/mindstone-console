@@ -8,8 +8,8 @@
  *   note, is never called a refusal: that is "no download", said as such.
  * - emptyStateVerdict: the empty state (UsageView's ms-usage-empty) must not show while the price table
  *   (UsagePrices' ms-prices-table, read with no date filter) lists models with calls. An empty state shown
- *   while the table lists calls is the page lying about a refused read (console #218). A calls cell that can't
- *   be read as a number is never a pass.
+ *   while the table lists calls is the page lying about a refused read (console #218). Nothing unreadable is a
+ *   pass: a price table not on screen, a table with no calls cell read, or a cell that isn't a number.
  */
 
 /**
@@ -34,11 +34,29 @@ function exportOutcome({ format, downloaded, note, waitedMs }) {
 }
 
 /**
- * @param {{ emptyText: string | null, priceCalls: number[] }} input emptyText is the empty state's text, or null when it is not shown.
+ * J14 runs this only where the admin has already made model calls in this run (U1 asserts the gateway's All-time total is
+ * above 0 before it looks), so an empty state shown there with no readable price table is a failure too: a price table
+ * that did not render (its /models read shares the rate limit that empties the rows) or a selector that matches nothing
+ * must not pass for "nothing to contradict the empty state".
+ * @param {{ emptyText: string | null, priceTable?: 'listed' | 'unread', priceError?: string | null, priceCalls: number[] }} input
+ *   emptyText is the empty state's text, or null when it is not shown; priceTable says whether the price table was on screen.
  * @returns {{ ok: true } | { ok: false, why: string }}
  */
-function emptyStateVerdict({ emptyText, priceCalls }) {
+function emptyStateVerdict({ emptyText, priceTable = 'listed', priceError = null, priceCalls }) {
   if (emptyText === null) return { ok: true };
+  if (priceTable === 'unread') {
+    const said = priceError ? `: "${priceError}"` : '';
+    return {
+      ok: false,
+      why: `the page says "${emptyText}", and its price table was not on screen${said}, so the empty state can't be checked`,
+    };
+  }
+  if (priceCalls.length === 0) {
+    return {
+      ok: false,
+      why: `the page says "${emptyText}", and its price table is shown but no calls cell could be read`,
+    };
+  }
   const unreadable = priceCalls.filter((n) => !Number.isFinite(n));
   if (unreadable.length > 0) {
     return {

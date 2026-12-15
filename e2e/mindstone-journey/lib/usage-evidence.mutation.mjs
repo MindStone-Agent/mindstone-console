@@ -70,6 +70,30 @@ const MUTANTS = [
     replace: '',
   },
   {
+    name: 'a price table not on screen is a pass (nothing to contradict the empty state)',
+    kills: 'empty 8:',
+    find: "if (priceTable === 'unread') {",
+    replace: 'if (false) {',
+  },
+  {
+    name: 'a price table shown with no calls cell read is a pass',
+    kills: 'empty 2:',
+    find: 'if (priceCalls.length === 0) {',
+    replace: 'if (false) {',
+  },
+  {
+    name: 'a model with exactly 1 call is not a listed call',
+    kills: 'empty 7:',
+    find: 'priceCalls.filter((n) => n > 0)',
+    replace: 'priceCalls.filter((n) => n > 1)',
+  },
+  {
+    name: "the no-download message drops the note's words",
+    kills: 'export 4:',
+    find: '"${String(note.text ?? \'\').trim()}"`',
+    replace: '`',
+  },
+  {
     name: 'an unreadable calls cell is skipped (a pass)',
     kills: 'empty 5:',
     find: 'if (unreadable.length > 0) {',

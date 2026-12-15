@@ -1598,6 +1598,8 @@ export const { exportOutcome, emptyStateVerdict } = require('./usage-evidence.js
   }) => ExportOutcome;
   emptyStateVerdict: (arg: {
     emptyText: string | null;
+    priceTable?: 'listed' | 'unread';
+    priceError?: string | null;
     priceCalls: number[];
   }) => { ok: true } | { ok: false; why: string };
 };
