@@ -169,9 +169,11 @@ const same = (a, b) => Array.isArray(a) && Array.isArray(b) && a.length === b.le
  * skillsInPrompt is exactly [picked]. That is a restriction only if another
  * skill is installed; `installed` (GET /admin/skills) says. With one, the
  * restriction can't be told apart from "all": `provable` is false and `why`
- * says so. The control persona lists no skills, so its prompt must hold the
- * other installed skills (a positive control: the record can show a skill
- * that is there). Returns { provable, why, reasons } (reasons empty when shown).
+ * says so. `installed` is the skills that are on for a persona with no list
+ * (MindStone-Agent #462: built-ins off by default are left out by the caller).
+ * The control persona lists no skills, so its prompt must hold the other skills
+ * that are on (a positive control: the record can show a skill that is there).
+ * Returns { provable, why, reasons } (reasons empty when shown).
  */
 function skillsVerdict({ picked, installed, built, control }) {
   const reasons = [];
@@ -183,14 +185,24 @@ function skillsVerdict({ picked, installed, built, control }) {
     else if (!same(built.skillsInPrompt, [picked])) reasons.push(`the built persona's prompt held skills ${JSON.stringify(built.skillsInPrompt)}, not only "${picked}"`);
   }
   if (!others.length) {
-    return { provable: false, why: `only one skill is installed (${picked}), so a prompt holding just it doesn't show a restriction`, reasons };
+    return {
+      provable: false,
+      why: `only one skill is on (${picked}), so a prompt holding just it doesn't show a restriction`,
+      reasons,
+    };
   }
   if (!control) reasons.push("the control persona's reply carries no metadata.personaComponents (the positive control can't run)");
   else if (control.skills !== 'all') reasons.push(`the control persona lists skills ${JSON.stringify(control.skills)}; it should list none ("all")`);
   else if (!Array.isArray(control.skillsInPrompt) || !others.every((id) => control.skillsInPrompt.includes(id))) {
-    reasons.push(`positive control: with no skills listed, the control persona's prompt should hold every installed skill (${others.join(', ')}), but held ${JSON.stringify(control.skillsInPrompt)}`);
+    reasons.push(
+      `positive control: with no skills listed, the control persona's prompt should hold every other skill that is on (${others.join(', ')}), but held ${JSON.stringify(control.skillsInPrompt)}`,
+    );
   }
-  return { provable: true, why: `${others.length} other installed skill(s) (${others.join(', ')}) were left out of the built persona's prompt`, reasons };
+  return {
+    provable: true,
+    why: `${others.length} other skill(s) that are on (${others.join(', ')}) were left out of the built persona's prompt`,
+    reasons,
+  };
 }
 
 /**

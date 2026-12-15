@@ -21,11 +21,14 @@ export type SkillEditing = {
   replacesActive: boolean;
   /** That installed skill is disabled (MindStone-Agent #287): it isn't live, and a replacement stays disabled. */
   activeDisabled?: boolean;
+  /** That installed skill is a built-in that is Off by default (MindStone-Agent #462): a replacement stays Off. */
+  activeOff?: boolean;
 };
 
 /** What the form says it is editing, and what stays live meanwhile. */
 function editNote(editing: SkillEditing): TranslationKeys {
   if (!editing.replacesActive) return 'com_mindstone_skill_edit_draft_note';
+  if (editing.activeOff) return 'com_mindstone_skill_edit_installed_off_note';
   return editing.activeDisabled
     ? 'com_mindstone_skill_edit_installed_disabled_note'
     : 'com_mindstone_skill_edit_installed_note';

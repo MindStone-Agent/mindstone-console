@@ -2,8 +2,8 @@
  * MindStone Skill Builder (MindStone-Agent #104): the skills the gateway
  * knows (installed, drafts and built-ins), a form that drafts a new one from
  * a built-in or from scratch, and the draft review: read it, then install or
- * discard it. An installed skill is active: the agent sees it on the owner's
- * turns. Installing needs advanced settings, as approving a skill that the
+ * discard it. An installed skill is On or Off (MindStone-Agent #462); the agent
+ * uses the On ones on an Admin's turns. Installing needs advanced settings, as approving a skill that the
  * agent proposed in chat does; drafting doesn't, and neither does uninstalling
  * (mindstone-console #117): each installed skill has an Uninstall button that
  * says what it does before it does it.
@@ -24,6 +24,7 @@ import type { SkillEditing } from './SkillDraftForm';
 import type { ShownRefusal } from './SkillUpload';
 import type { TranslationKeys } from '~/hooks';
 import { EMPTY_SKILL_DRAFT, draftBody, fieldsFromSkill } from './skillDraft';
+import SkillDefaultsNote from './SkillDefaultsNote';
 import { filesRefusal } from './uploadedSkill';
 import SkillDraftForm from './SkillDraftForm';
 import { visibleText } from './visibleText';
@@ -48,8 +49,17 @@ type Summary = {
    * active persona's list or disabled. With skills on demand, only such a skill can still be loaded.
    */
   overBudget?: boolean;
-  /** Installed skills only: switched off by an admin, so the agent doesn't use it (MindStone-Agent #287). */
+  /**
+   * Installed skills only: off, so the agent doesn't use it (MindStone-Agent #287). With `offByDefault` it is off
+   * because it is a built-in a new install leaves off, not because an Admin disabled it (MindStone-Agent #462).
+   */
   disabled?: boolean;
+  /** Installed skills only: off by default (MindStone-Agent #462); on while a persona or workflow that lists it answers. */
+  offByDefault?: boolean;
+  /** Installed skills only: the active persona that brings this off-by-default skill on now (MindStone-Agent #462). */
+  onWithPersona?: string;
+  /** Installed skills only: the personas and workflows whose lists name it (MindStone-Agent #462). */
+  listedBy?: { kind: 'persona' | 'workflow'; id: string; name: string }[];
   /** A skill with files (MindStone-Agent #403): how many, and their bytes in all. */
   fileCount?: number;
   fileBytes?: number;
@@ -82,6 +92,53 @@ function errorBody(error: unknown): { error?: string; code?: string; status?: nu
 }
 
 export { draftBody } from './skillDraft';
+
+/**
+ * Off only because it is a built-in a new install leaves off (MindStone-Agent #462), not because an Admin disabled
+ * it: the gateway sends `disabled` for both, and `offByDefault` only for this one. Says "Off", never "Disabled".
+ */
+function offOnly(skill?: Pick<Summary, 'disabled' | 'offByDefault'>): boolean {
+  return skill?.disabled === true && skill.offByDefault === true;
+}
+
+/** The confirm before installing a draft over an installed skill of the same id: on, Off, or disabled. */
+function replaceConfirmKey(
+  installed?: Pick<Summary, 'disabled' | 'offByDefault'>,
+): TranslationKeys {
+  if (offOnly(installed)) return 'com_mindstone_skill_confirm_install_replace_off';
+  return installed?.disabled
+    ? 'com_mindstone_skill_confirm_install_replace_disabled'
+    : 'com_mindstone_skill_confirm_install_replace';
+}
+
+/**
+ * The words of an installed skill's on/off button (MindStone-Agent #462): Turn on for a built-in that is off by
+ * default, Enable for one an Admin disabled, Disable for one that is on. Both turn-ons are the same Enable action.
+ */
+function toggleWords(
+  skill: Pick<Summary, 'offByDefault'>,
+  enable: boolean,
+): { button: TranslationKeys; named: TranslationKeys; done: TranslationKeys } {
+  if (!enable) {
+    return {
+      button: 'com_mindstone_skill_disable',
+      named: 'com_mindstone_skill_disable_named',
+      done: 'com_mindstone_skill_disabled',
+    };
+  }
+  if (skill.offByDefault) {
+    return {
+      button: 'com_mindstone_skill_turn_on',
+      named: 'com_mindstone_skill_turn_on_named',
+      done: 'com_mindstone_skill_turned_on',
+    };
+  }
+  return {
+    button: 'com_mindstone_skill_enable',
+    named: 'com_mindstone_skill_enable_named',
+    done: 'com_mindstone_skill_enabled',
+  };
+}
 
 export default function MindStoneSkillsView() {
   const localize = useLocalize();
@@ -272,6 +329,7 @@ export default function MindStoneSkillsView() {
       const installedNow = edited ? installedOf(edited.id) : undefined;
       let saved: TranslationKeys = 'com_mindstone_skill_drafted';
       if (edited && !installedNow) saved = 'com_mindstone_skill_draft_saved';
+      else if (offOnly(installedNow)) saved = 'com_mindstone_skill_draft_saved_off';
       else if (installedNow?.disabled) saved = 'com_mindstone_skill_draft_saved_disabled';
       else if (installedNow) saved = 'com_mindstone_skill_draft_saved_active';
       setMessage({ ok: true, text: localize(saved, { 0: result.skill.id }) });
@@ -323,18 +381,11 @@ export default function MindStoneSkillsView() {
       // A skill installed over a disabled one stays disabled (the gateway keeps it so): the
       // message says what the list now shows, not that it is active.
       const list = await load();
-      const stillDisabled =
-        list?.some((entry) => entry.id === id && entry.source === 'installed' && entry.disabled) ??
-        false;
-      setMessage({
-        ok: true,
-        text: localize(
-          stillDisabled
-            ? 'com_mindstone_skill_installed_disabled'
-            : 'com_mindstone_skill_installed',
-          { 0: id },
-        ),
-      });
+      const now = list?.find((entry) => entry.id === id && entry.source === 'installed');
+      let installedText: TranslationKeys = 'com_mindstone_skill_installed';
+      if (offOnly(now)) installedText = 'com_mindstone_skill_installed_off';
+      else if (now?.disabled) installedText = 'com_mindstone_skill_installed_disabled';
+      setMessage({ ok: true, text: localize(installedText, { 0: id }) });
       await open(id, 'installed');
     } catch (error) {
       const { error: text, code, status } = errorBody(error);
@@ -387,9 +438,7 @@ export default function MindStoneSkillsView() {
       );
       setMessage({
         ok: true,
-        text: localize(enable ? 'com_mindstone_skill_enabled' : 'com_mindstone_skill_disabled', {
-          0: name,
-        }),
+        text: localize(toggleWords(skill, enable).done, { 0: name }),
       });
       await load();
     } catch (error) {
@@ -512,38 +561,77 @@ export default function MindStoneSkillsView() {
     setForm({ ...form, ...patch });
     setDraftExists(false);
   };
-  // Installed and in the prompt is Active; disabled or past the budget says so. A draft says
-  // whether installing it replaces a live skill; an installed skill whether a draft of it waits.
-  const stateOf = (
-    skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'overBudget' | 'disabled'>,
-  ): TranslationKeys[] => {
+  // Installed and in the prompt is On ("On (default)" for qa); off by default is Off, and says which personas or
+  // workflows bring it on (MindStone-Agent #462); Disabled is only an Admin's Disable; past the budget says so. A
+  // draft says whether installing it replaces a live skill; an installed skill whether a draft of it waits.
+  type StateLabel = TranslationKeys | [TranslationKeys, Record<string, string>];
+  type StateFlags = Pick<
+    Summary,
+    | 'id'
+    | 'source'
+    | 'inPrompt'
+    | 'overBudget'
+    | 'disabled'
+    | 'offByDefault'
+    | 'onWithPersona'
+    | 'listedBy'
+  >;
+  const stateOf = (skill: StateFlags): StateLabel[] => {
     // The list is read again after every change; what an opened skill said may be older.
     const listed = skills?.find((entry) => entry.id === skill.id && entry.source === skill.source);
     const flags = listed ?? skill;
     if (skill.source === 'installed') {
-      let main: TranslationKeys = state.installed;
-      if (flags.disabled) main = 'com_mindstone_skill_state_disabled';
+      let main: StateLabel =
+        skill.id === 'qa' ? 'com_mindstone_skill_state_on_default' : state.installed;
+      const listers = (flags.listedBy ?? []).map((entry) => visibleText(entry.name)).join(', ');
+      if (flags.disabled && flags.offByDefault)
+        main = listers
+          ? ['com_mindstone_skill_state_off_with', { 0: listers }]
+          : 'com_mindstone_skill_state_off';
+      else if (flags.disabled) main = 'com_mindstone_skill_state_disabled';
       else if (flags.inPrompt === false)
         main =
           loadOnDemand && flags.overBudget === true
             ? 'com_mindstone_skill_state_over_budget_on_demand'
             : 'com_mindstone_skill_state_over_budget';
-      return has(skill.id, 'draft') ? [main, 'com_mindstone_skill_state_draft_pending'] : [main];
+      // Brought on by the active persona (MindStone-Agent #462): said, and with the over-budget label too when both apply.
+      const labels: StateLabel[] = [main];
+      if (!flags.disabled && flags.onWithPersona) {
+        const onWith: StateLabel = [
+          'com_mindstone_skill_state_on_with',
+          { 0: visibleText(flags.onWithPersona) },
+        ];
+        if (flags.inPrompt === false) labels.unshift(onWith);
+        else labels[0] = onWith;
+      }
+      return has(skill.id, 'draft')
+        ? [...labels, 'com_mindstone_skill_state_draft_pending']
+        : labels;
     }
     if (skill.source === 'draft' && has(skill.id, 'installed')) {
+      const replaced = installedOf(skill.id);
+      if (offOnly(replaced)) return ['com_mindstone_skill_state_draft_replaces_off'];
       return [
-        installedOf(skill.id)?.disabled
+        replaced?.disabled
           ? 'com_mindstone_skill_state_draft_replaces_disabled'
           : 'com_mindstone_skill_state_draft_replaces',
       ];
     }
     return [state[skill.source]];
   };
-  const stateText = (
-    skill: Pick<Summary, 'id' | 'source' | 'inPrompt' | 'overBudget' | 'disabled'>,
-  ) =>
+  // A row is on when the label it shows first says so (On, On (default), On with): the heading counts the rows' own state.
+  const ON_LABELS: TranslationKeys[] = [
+    'com_mindstone_skill_state_active',
+    'com_mindstone_skill_state_on_default',
+    'com_mindstone_skill_state_on_with',
+  ];
+  const rowIsOn = (skill: StateFlags) => {
+    const first = stateOf(skill)[0];
+    return ON_LABELS.includes(Array.isArray(first) ? first[0] : first);
+  };
+  const stateText = (skill: StateFlags) =>
     stateOf(skill)
-      .map((key) => localize(key))
+      .map((label) => (Array.isArray(label) ? localize(label[0], label[1]) : localize(label)))
       .join(' · ');
   const list = (label: TranslationKeys, items?: string[]) =>
     items && items.length > 0 ? (
@@ -567,6 +655,13 @@ export default function MindStoneSkillsView() {
           </Link>
         </div>
         <p className="text-sm text-text-secondary">{localize('com_mindstone_skill_intro')}</p>
+        <SkillDefaultsNote
+          disabled={busy}
+          onChanged={async (text, ok) => {
+            setMessage({ ok: ok !== false, text });
+            await load();
+          }}
+        />
         <UnlockBanner
           onChange={async () => {
             await load();
@@ -604,7 +699,10 @@ export default function MindStoneSkillsView() {
           return (
             <section key={source} className={card} aria-labelledby={`ms-skills-${source}`}>
               <h2 id={`ms-skills-${source}`} className="mb-2 text-lg font-medium">
-                {localize(heading[source], { 0: String(group.length) })}
+                {localize(heading[source], {
+                  0: String(group.length),
+                  ...(source === 'installed' ? { 1: String(group.filter(rowIsOn).length) } : {}),
+                })}
               </h2>
               {group.length === 0 ? (
                 <p className="text-sm text-text-secondary">
@@ -696,19 +794,13 @@ export default function MindStoneSkillsView() {
                               type="button"
                               className={secondary}
                               aria-label={localize(
-                                skill.disabled
-                                  ? 'com_mindstone_skill_enable_named'
-                                  : 'com_mindstone_skill_disable_named',
+                                toggleWords(skill, skill.disabled === true).named,
                                 { 0: visibleText(skill.label) },
                               )}
                               disabled={busy || (skill.disabled === true && !advanced)}
                               onClick={() => void toggle(skill, skill.disabled === true)}
                             >
-                              {localize(
-                                skill.disabled
-                                  ? 'com_mindstone_skill_enable'
-                                  : 'com_mindstone_skill_disable',
-                              )}
+                              {localize(toggleWords(skill, skill.disabled === true).button)}
                             </button>
                           )}
                           {source === 'builtin' && !skill.error && (
@@ -748,12 +840,9 @@ export default function MindStoneSkillsView() {
                           className="flex flex-col gap-2 rounded bg-surface-secondary p-2"
                         >
                           <p className="text-sm">
-                            {localize(
-                              installedOf(skill.id)?.disabled
-                                ? 'com_mindstone_skill_confirm_install_replace_disabled'
-                                : 'com_mindstone_skill_confirm_install_replace',
-                              { 0: visibleText(skill.label) },
-                            )}
+                            {localize(replaceConfirmKey(installedOf(skill.id)), {
+                              0: visibleText(skill.label),
+                            })}
                           </p>
                           <div className="flex gap-2">
                             <button
@@ -867,7 +956,10 @@ export default function MindStoneSkillsView() {
                   ? {
                       ...editing,
                       replacesActive: has(editing.id, 'installed'),
-                      activeDisabled: installedOf(editing.id)?.disabled === true,
+                      activeDisabled:
+                        installedOf(editing.id)?.disabled === true &&
+                        !offOnly(installedOf(editing.id)),
+                      activeOff: offOnly(installedOf(editing.id)),
                     }
                   : undefined
               }
