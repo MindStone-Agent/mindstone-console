@@ -1583,6 +1583,27 @@ export type ShellTurnVerdict = {
   otherTools: string[];
 };
 
+// J14's two page checks (lib/usage-evidence.js, console #220), shared with lib/usage-evidence.selftest.mjs.
+export type ExportOutcome =
+  | { kind: 'downloaded' }
+  | { kind: 'refused'; text: string; message: string }
+  | { kind: 'no-download'; message: string };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+export const { exportOutcome, emptyStateVerdict } = require('./usage-evidence.js') as {
+  exportOutcome: (arg: {
+    format: string;
+    downloaded: boolean;
+    note: { role: string | null; text: string } | null;
+    waitedMs?: number;
+  }) => ExportOutcome;
+  emptyStateVerdict: (arg: {
+    emptyText: string | null;
+    priceTable?: 'listed' | 'unread';
+    priceError?: string | null;
+    priceCalls: number[];
+  }) => { ok: true } | { ok: false; why: string };
+};
+
 /**
  * J15: what the gateway recorded for the turn that asked the agent to run a command (lib/shell-evidence.js), from
  * the conversation's Pi session file. The session file can land a moment after the reply, so it waits up to `waitMs`

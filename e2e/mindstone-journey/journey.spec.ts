@@ -34,7 +34,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { expect, test } from '@playwright/test';
-import type { BrowserContext, Page, Request, TestInfo } from '@playwright/test';
+import type { BrowserContext, Locator, Page, Request, TestInfo } from '@playwright/test';
 import {
   doctorAfterSetup,
   ENDPOINT_LABEL,
@@ -140,6 +140,8 @@ import {
   repliesReasons,
   statusReasons,
   panelReasons,
+  exportOutcome,
+  emptyStateVerdict,
 } from './lib/journey';
 import type { FlowName, IndexVector, ParityRow, PersonaTurnEvidence, Reply, StoredMessage } from './lib/journey';
 
@@ -3126,6 +3128,94 @@ async function tableCalls(p: Page): Promise<number[]> {
   return cells.map((c) => Number(c.replace(/,/g, '')));
 }
 
+/**
+ * An export click that ends in a download, or fails with what the page said (console #220). The page shows its refusal
+ * in the export note (ms-usage-export-note, role="alert" when the export failed, role="status" when it worked), which
+ * the bare download wait never saw: a refused export read as "waiting for event download". The click clears the last
+ * note first (UsageView's runExport), so a note read after it is this export's. lib/usage-evidence.js decides.
+ */
+async function downloadOrRefusal(p: Page, format: string, button: Locator) {
+  const waitMs = 60_000;
+  const started = Date.now();
+  const download = p.waitForEvent('download', { timeout: waitMs });
+  const alert = p
+    .locator('[data-testid="ms-usage-export-note"][role="alert"]')
+    .waitFor({ state: 'visible', timeout: waitMs });
+  // Either losing wait ends in a rejection nobody reads: keep each from being an unhandled rejection.
+  download.catch(() => undefined);
+  alert.catch(() => undefined);
+  await button.click();
+  const won = await Promise.race([
+    download.then(
+      () => 'download' as const,
+      () => 'none' as const,
+    ),
+    alert.then(
+      () => 'alert' as const,
+      () => 'none' as const,
+    ),
+  ]);
+  const note = p.getByTestId('ms-usage-export-note');
+  const shown =
+    (await note.count()) > 0
+      ? {
+          role: await note.first().getAttribute('role'),
+          text: ((await note.first().textContent()) ?? '').trim(),
+        }
+      : null;
+  const outcome = exportOutcome({
+    format,
+    downloaded: won === 'download',
+    note: shown,
+    waitedMs: Date.now() - started,
+  });
+  if (outcome.kind !== 'downloaded') throw new Error(outcome.message);
+  return download;
+}
+
+/**
+ * The page must not say "No model calls in these dates" while the admin's price table lists models with calls (console
+ * #218's bug: a refused read showed the empty state). Only valid where the range is All time: the price table's calls
+ * come from /models, which takes no date filter, so under a narrower range an empty page beside a full price table is
+ * true. Call it after a range select or a view click, never right after navigation: the page can show the empty state
+ * for a moment on its first paint, before the user's scope arrives. Call it before waiting for rows, since the bad page
+ * never shows them. When the empty state shows, the price table is given 15 s to appear.
+ *
+ * Model calls happened earlier in this run at every call site (U1 asserts the gateway's All-time total is above 0 before
+ * it looks, and U2, U4 and U7 follow it), so the empty state with no price table on screen, or a table with no calls cell
+ * read, is a failure too, not a pass: the table's /models read shares the rate limit that empties the rows, and a selector
+ * that matches nothing must not read as "nothing to contradict".
+ */
+async function expectRowsNotFalselyEmpty(p: Page, what: string) {
+  const empty = p.getByTestId('ms-usage-empty');
+  await expect(
+    p.getByTestId('ms-usage-groups').or(empty),
+    `${what}: the page shows rows or its empty state`,
+  ).toBeVisible({ timeout: 30_000 });
+  const emptyText =
+    (await empty.count()) > 0 ? ((await empty.first().textContent()) ?? '').trim() : null;
+  if (emptyText === null) return;
+  const table = p.getByTestId('ms-prices-table');
+  await table.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => undefined);
+  const priceTable = (await table.isVisible()) ? ('listed' as const) : ('unread' as const);
+  const priceErrorNote = p.getByTestId('ms-prices-error');
+  const priceError =
+    (await priceErrorNote.count()) > 0
+      ? ((await priceErrorNote.first().textContent()) ?? '').trim()
+      : null;
+  const cells =
+    priceTable === 'listed'
+      ? await table.locator('tbody tr td:nth-child(2)').allTextContents()
+      : [];
+  const verdict = emptyStateVerdict({
+    emptyText,
+    priceTable,
+    priceError,
+    priceCalls: cells.map((c) => Number(c.replace(/,/g, ''))),
+  });
+  expect(verdict.ok, `${what}: ${verdict.ok ? '' : verdict.why}`).toBe(true);
+}
+
 test('J14 usage and cost report: an admin sees everyone’s usage, a user only their own; unpriced shown as unpriced; a chat opens to its turns; CSV', async ({ browser }, testInfo) => {
   const expectUsage = process.env.UAT_EXPECT_USAGE === '1';
   testInfo.annotations.push({ type: 'label', description: expectUsage ? 'gated: UAT_EXPECT_USAGE=1' : 'not gated' });
@@ -3157,6 +3247,7 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
     await page.getByTestId('nav-usage').click();
     await expect(page.getByRole('heading', { level: 1, name: 'Usage', exact: true })).toBeVisible({ timeout: 30_000 });
     await page.getByTestId('ms-usage-range').selectOption('all');
+    await expectRowsNotFalselyEmpty(page, 'U1 (All time)');
     await expect(page.getByTestId('ms-usage-groups')).toBeVisible({ timeout: 30_000 });
     const calls = await shownCalls(page);
     const after = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
@@ -3177,6 +3268,7 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
   await test.step('U2: weeks roll up the days: the week rows add up to the total', async () => {
     const total = await shownCalls(page);
     await page.getByTestId('ms-usage-view-week').click();
+    await expectRowsNotFalselyEmpty(page, 'U2 (weeks, All time)');
     await expect(page.getByTestId('ms-usage-groups')).toContainText('Week of', { timeout: 30_000 });
     const sum = (await tableCalls(page)).reduce((a, b) => a + b, 0);
     evidence.u2 = { total, weekSum: sum };
@@ -3224,11 +3316,13 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
   await test.step('U4: the CSV export downloads the day view, one line per day, whose calls add up', async () => {
     await page.getByTestId('ms-usage-range').selectOption('all');
     await page.getByTestId('ms-usage-view-day').click();
+    await expectRowsNotFalselyEmpty(page, 'U4 (days, All time)');
     const before = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
-    const [download] = await Promise.all([
-      page.waitForEvent('download', { timeout: 60_000 }),
-      page.getByRole('button', { name: 'Export CSV', exact: true }).click(),
-    ]);
+    const download = await downloadOrRefusal(
+      page,
+      'csv',
+      page.getByRole('button', { name: 'Export CSV', exact: true }),
+    );
     const file = path.join(LOGS, 'j14-usage.csv');
     await download.saveAs(file);
     const after = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
@@ -3255,7 +3349,7 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
       ['pdf', 'ms-usage-export-pdf'],
     ] as const) {
       const before = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
-      const [download] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), page.getByTestId(button).click()]);
+      const download = await downloadOrRefusal(page, format, page.getByTestId(button));
       const file = path.join(LOGS, `j14-usage-report.${format}`);
       await download.saveAs(file);
       const after = await gatewayJson<UsageSummaryJ14>('/admin/usage/summary', asAdmin);
@@ -3372,6 +3466,7 @@ test('J14 usage and cost report: an admin sees everyone’s usage, a user only t
     await navigate(page, '/mindstone/usage');
     await expect(page.getByRole('heading', { level: 1, name: 'Usage', exact: true })).toBeVisible({ timeout: 30_000 });
     await page.getByTestId('ms-usage-range').selectOption('all');
+    await expectRowsNotFalselyEmpty(page, 'U7 (All time)');
     const table = page.getByTestId('ms-prices-table');
     await expect(table).toBeVisible({ timeout: 30_000 });
     // The first row is the most used unpriced model (unpriced first, then by calls).
