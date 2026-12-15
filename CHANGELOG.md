@@ -6,6 +6,17 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.9-beta] - 2026-12-15
+
+Tested with **MindStone-Agent 0.3.12-beta**.
+
+### What's new for you
+- **The Skills page helps you trim built-in skills after an upgrade.** With MindStone-Agent 0.3.12-beta, which turns on only QA by default, an install upgraded with other built-in skills on shows a note saying how many are on. **Turn off the ones not used in the last 30 days** opens the list: each skill with its last use and the personas or workflows that bring it on. After 30 days of records, the ones not loaded in that time (and not brought on by a persona or workflow in use, or turned on recently) start checked, and you can check others. **Turn off N skills** puts the checked ones back to Off (still installed; Turn on brings each back, with advanced settings). **Keep them** leaves them. Either way the note closes for good.
+- **Clearer skill states.** A skill that is on reads On (it was Active), and QA reads On (default). A built-in that is off by default reads Off, or "Off · on with <name>" when a persona or workflow lists it, with **Turn on** (advanced settings). One the active persona brings on reads "On with <persona>". Disabled is kept for a skill an Admin disabled. The heading reads "Installed skills: N (M on)".
+
+### Before you upgrade
+- **Update MindStone-Agent to 0.3.12-beta with this release.** Against 0.3.11-beta the page works without the note or the Off states: the note stays hidden with no error, and installed skills read On.
+
 ### Added
 - **The Skills page's note for an upgraded install (MindStone-Agent #462).** With a MindStone-Agent that turns on only QA by default and has more built-in skills on from before, the Skills page says "MindStone now turns on only QA by default; N built-in skills are on here", with two actions. **Turn off the ones not used in the last 30 days** shows each of those skills with its last use and the personas or workflows that list it, with the ones MindStone found unused already checked; the Admin can check any others, and sees "Still comes on with <persona>" under a checked skill a persona or workflow lists before confirming. **Keep them** leaves them. Either closes the note for good. The skills turned off go back to Off: nothing is uninstalled, and Turn on brings each back. If the skills changed since the list was read, the gateway refuses and the note shows the list as it is now; if the note was kept or trimmed elsewhere meanwhile (a trim or a Keep refused with `note_closed`), it closes and the page says so; any other refusal that leaves no note to show closes it with the gateway's words as an error. A note that can't be read (other than on an older gateway) is said in one line. Listers are named as a persona or a workflow, and one skill reads in the singular. The warning is written into a status region that stays on each row while the list is open; checking or unchecking a box changes only its text. Focus moves into the list when it opens, back to its button on Cancel, and to the line saying the list changed after a refusal that refreshed it. The admin proxy allows `GET skill-defaults` (read) and `POST skill-defaults/trim` and `skill-defaults/keep` (manage), the POSTs only as two segments as they arrived. An older MindStone-Agent has no note, and none shows.
 
@@ -227,7 +238,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.8-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.9-beta...HEAD
+[0.2.9-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.8-beta...v0.2.9-beta
 [0.2.8-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.7-beta...v0.2.8-beta
 [0.2.7-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.6-beta...v0.2.7-beta
 [0.2.6-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.5-beta...v0.2.6-beta
