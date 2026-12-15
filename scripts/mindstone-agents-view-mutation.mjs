@@ -179,6 +179,40 @@ const MUTANTS = [
     ],
   },
   {
+    id: 'A13',
+    name: 'the dot dropped from the openable agent id characters',
+    file: VIEW,
+    find: 'export const OPENABLE_AGENT_ID = /^[A-Za-z0-9_.-]+$/;',
+    replace: 'export const OPENABLE_AGENT_ID = /^[A-Za-z0-9_-]+$/;',
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) keeps Chat enabled for a non-addressable agent whose id starts with a dot',
+      'MindStone > Agents (console #203) keeps Chat enabled for a non-addressable agent whose id has a dash and upper case',
+    ],
+  },
+  {
+    id: 'A14',
+    name: 'the dash dropped from the openable agent id characters',
+    file: VIEW,
+    find: 'export const OPENABLE_AGENT_ID = /^[A-Za-z0-9_.-]+$/;',
+    replace: 'export const OPENABLE_AGENT_ID = /^[A-Za-z0-9_.]+$/;',
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) keeps Chat enabled for a non-addressable agent whose id has a dash and upper case',
+    ],
+  },
+  {
+    id: 'A15',
+    name: 'upper case letters dropped from the openable agent id characters',
+    file: VIEW,
+    find: 'export const OPENABLE_AGENT_ID = /^[A-Za-z0-9_.-]+$/;',
+    replace: 'export const OPENABLE_AGENT_ID = /^[a-z0-9_.-]+$/;',
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) keeps Chat enabled for a non-addressable agent whose id has a dash and upper case',
+    ],
+  },
+  {
     id: 'R1',
     name: 'Everyone reads as Everyone (always)',
     file: VIEW,

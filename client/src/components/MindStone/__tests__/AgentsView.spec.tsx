@@ -72,6 +72,27 @@ function renderView() {
 const nameOf = (id: string) => screen.getByTestId(`ms-agent-name-${id}`);
 const textOf = async (testId: string) => (await screen.findByTestId(testId)).textContent;
 
+/** The text of the note aria-describedby names, not the title tooltip; the attribute must resolve. */
+function describedBy(el: HTMLElement): string {
+  const id = el.getAttribute('aria-describedby');
+  expect(id).toBeTruthy();
+  const note = id ? document.getElementById(id) : null;
+  expect(note).not.toBeNull();
+  return note?.textContent ?? '';
+}
+
+/** A non-addressable agent whose id can be opened keeps an active Chat that opens on mindstone/<id>. */
+async function expectChatOpenable(id: string, name: string) {
+  const chat = await screen.findByTestId(`ms-agent-chat-${id}`);
+  expect(screen.queryByTestId(`ms-agent-readonly-${id}`)).toBeNull();
+  expect(chat).not.toBeDisabled();
+  expect(chat).toHaveAccessibleName(`Chat with ${name}`);
+  fireEvent.click(chat);
+  expect(screen.getByTestId('where').textContent).toBe(
+    `/c/new?endpoint=MindStone&model=${encodeURIComponent(`mindstone/${id}`)}`,
+  );
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   serve([DEFAULT_AGENT, RESEARCH_BOT]);
@@ -197,6 +218,7 @@ describe('MindStone > Agents (console #203)', () => {
     );
     const oneWay = await screen.findByTestId('ms-agent-talk-network_bot-one-way');
     expect(oneWay.textContent).toBe('One-way with: Other bot, set in config');
+    expect(describedBy(oneWay)).toBe('routing.delegation.agents');
     expect(oneWay).toHaveAccessibleDescription('routing.delegation.agents');
   });
 
@@ -217,6 +239,7 @@ describe('MindStone > Agents (console #203)', () => {
     renderView();
     const chip = await screen.findByTestId('ms-agent-talk-research_bot-config');
     expect(chip.textContent).toBe('One-way, set in config');
+    expect(describedBy(chip)).toBe('routing.delegation.agents');
     expect(chip).toHaveAccessibleDescription('routing.delegation.agents');
   });
 
@@ -233,6 +256,7 @@ describe('MindStone > Agents (console #203)', () => {
     expect(await textOf('ms-agent-talk-research_bot-with')).toBe('Talks with: MindStone');
     const oneWay = await screen.findByTestId('ms-agent-talk-research_bot-one-way');
     expect(oneWay.textContent).toBe('One-way with: Other, set in config');
+    expect(describedBy(oneWay)).toBe('routing.delegation.agents');
     expect(oneWay).toHaveAccessibleDescription('routing.delegation.agents');
   });
 
@@ -293,14 +317,23 @@ describe('MindStone > Agents (console #203)', () => {
   it('disables Chat and shows a read-only note for an agent whose id cannot be opened', async () => {
     serve([withAgent({ id: 'bad id', addressable: false })]);
     renderView();
+    await screen.findByTestId('ms-agents-list');
+    expect(screen.queryByTestId('ms-agent-readonly-bad id')).not.toBeNull();
     const readonly = await screen.findByTestId('ms-agent-readonly-bad id');
     expect(readonly.textContent).toBe('Read-only');
+    expect(describedBy(readonly)).toBe(
+      "This agent's id can't be opened from the Console; rename it in the config.",
+    );
     expect(readonly).toHaveAccessibleDescription(
       "This agent's id can't be opened from the Console; rename it in the config.",
     );
+    expect(screen.queryByTestId('ms-agent-chat-bad id')).not.toBeNull();
     const chat = screen.getByTestId('ms-agent-chat-bad id');
     expect(chat).toBeDisabled();
     expect(chat).toHaveAccessibleName('Chat with Research bot');
+    expect(describedBy(chat)).toBe(
+      "This agent's id can't be opened from the Console; rename it in the config.",
+    );
     expect(chat).toHaveAccessibleDescription(
       "This agent's id can't be opened from the Console; rename it in the config.",
     );
@@ -311,8 +344,14 @@ describe('MindStone > Agents (console #203)', () => {
   it('disables Chat for an id that cannot be opened even when the gateway marks it addressable', async () => {
     serve([withAgent({ id: 'bad id', addressable: true })]);
     renderView();
+    await screen.findByTestId('ms-agents-list');
+    expect(screen.queryByTestId('ms-agent-readonly-bad id')).not.toBeNull();
     const readonly = await screen.findByTestId('ms-agent-readonly-bad id');
     expect(readonly.textContent).toBe('Read-only');
+    expect(describedBy(readonly)).toBe(
+      "This agent's id can't be opened from the Console; rename it in the config.",
+    );
+    expect(screen.queryByTestId('ms-agent-chat-bad id')).not.toBeNull();
     expect(screen.getByTestId('ms-agent-chat-bad id')).toBeDisabled();
     expect(screen.getByTestId('ms-agent-edit-bad id')).toBeDisabled();
     expect(screen.getByTestId('ms-agent-remove-bad id')).toBeDisabled();
@@ -321,6 +360,7 @@ describe('MindStone > Agents (console #203)', () => {
   it('keeps Chat enabled for a non-addressable agent whose id can be opened', async () => {
     serve([withAgent({ addressable: false })]);
     renderView();
+    await screen.findByTestId('ms-agents-list');
     const chat = await screen.findByTestId('ms-agent-chat-research_bot');
     expect(chat).not.toBeDisabled();
     expect(screen.queryByTestId('ms-agent-readonly-research_bot')).toBeNull();
@@ -330,6 +370,30 @@ describe('MindStone > Agents (console #203)', () => {
     expect(screen.getByTestId('where').textContent).toBe(
       '/c/new?endpoint=MindStone&model=mindstone%2Fresearch_bot',
     );
+  });
+
+  it('keeps Chat enabled for a non-addressable agent whose id starts with a dot', async () => {
+    serve([withAgent({ id: '.archive', name: 'Archive bot', addressable: false })]);
+    renderView();
+    await screen.findByTestId('ms-agents-list');
+    expect(screen.queryByTestId('ms-agent-readonly-.archive')).toBeNull();
+    await expectChatOpenable('.archive', 'Archive bot');
+  });
+
+  it('keeps Chat enabled for a non-addressable agent whose id is lowercase letters', async () => {
+    serve([withAgent({ id: 'options', name: 'Options bot', addressable: false })]);
+    renderView();
+    await screen.findByTestId('ms-agents-list');
+    expect(screen.queryByTestId('ms-agent-readonly-options')).toBeNull();
+    await expectChatOpenable('options', 'Options bot');
+  });
+
+  it('keeps Chat enabled for a non-addressable agent whose id has a dash and upper case', async () => {
+    serve([withAgent({ id: 'Notes-Bot.v2', name: 'Notes bot', addressable: false })]);
+    renderView();
+    await screen.findByTestId('ms-agents-list');
+    expect(screen.queryByTestId('ms-agent-readonly-Notes-Bot.v2')).toBeNull();
+    await expectChatOpenable('Notes-Bot.v2', 'Notes bot');
   });
 
   it('shows a callout on a one-agent install and not with two agents', async () => {
@@ -361,9 +425,11 @@ describe('MindStone > Agents (console #203)', () => {
     const remove = screen.getByTestId('ms-agent-remove-research_bot');
     expect(edit).toBeDisabled();
     expect(edit).toHaveAttribute('title', 'Arrives with the agent editor');
+    expect(describedBy(edit)).toBe('Arrives with the agent editor');
     expect(edit).toHaveAccessibleDescription('Arrives with the agent editor');
     expect(remove).toBeDisabled();
     expect(remove).toHaveAttribute('title', 'Arrives with the agent editor');
+    expect(describedBy(remove)).toBe('Arrives with the agent editor');
     expect(remove).toHaveAccessibleDescription('Arrives with the agent editor');
     fireEvent.click(edit);
     fireEvent.click(remove);
