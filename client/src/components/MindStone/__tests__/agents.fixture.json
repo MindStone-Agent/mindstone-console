@@ -56,6 +56,43 @@
       "addressable": true,
       "etag": "\"agent-research-1\"",
       "removable": { "ok": true }
+    },
+    {
+      "id": "network_bot",
+      "kind": "configured",
+      "owner": null,
+      "name": "Network bot",
+      "nameIsPlaceholder": false,
+      "purpose": "Passes questions between the other agents.",
+      "model": {
+        "id": "qwen3:14b",
+        "provider": "ollama",
+        "contextWindowTokens": 40960,
+        "pages": 63,
+        "follows": "install-default",
+        "allowed": true,
+        "available": true
+      },
+      "persona": { "id": "router", "name": "Router" },
+      "access": "admins",
+      "talks": { "state": "on" },
+      "pairView": [
+        { "id": "default", "name": "MindStone", "state": "on" },
+        { "id": "research_bot", "name": "Research bot", "state": "on" },
+        {
+          "id": "other_bot",
+          "name": "Other bot",
+          "state": "one-way",
+          "reason": "routing.delegation.agents"
+        }
+      ],
+      "askSelf": false,
+      "identity": "formed",
+      "isDefault": false,
+      "answersConnectors": false,
+      "addressable": true,
+      "etag": "\"agent-network-1\"",
+      "removable": { "ok": true }
     }
   ]
 }

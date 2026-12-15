@@ -38,6 +38,7 @@ jest.mock('~/hooks', () => ({ useLocalize: () => mockLocalize }));
 const AGENTS = (agentsFixture as { ok: boolean; agents: AgentView[] }).agents;
 const DEFAULT_AGENT = AGENTS[0];
 const RESEARCH_BOT = AGENTS[1];
+const NETWORK_BOT = AGENTS[2];
 
 const AGENTS_URL = '/api/mindstone/admin/agents';
 
@@ -69,6 +70,7 @@ function renderView() {
 }
 
 const nameOf = (id: string) => screen.getByTestId(`ms-agent-name-${id}`);
+const textOf = async (testId: string) => (await screen.findByTestId(testId)).textContent;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -76,10 +78,10 @@ beforeEach(() => {
 });
 
 describe('MindStone > Agents (console #203)', () => {
-  it('shows a loading line while the list is on its way', () => {
+  it('shows a loading line while the list is on its way', async () => {
     mockGet.mockImplementation(() => new Promise(() => {}));
     renderView();
-    expect(screen.getByTestId('ms-agents-loading')).toHaveTextContent('Loading agents…');
+    expect(await textOf('ms-agents-loading')).toBe('Loading agents…');
     expect(screen.queryByTestId('ms-agents-list')).toBeNull();
   });
 
@@ -98,83 +100,110 @@ describe('MindStone > Agents (console #203)', () => {
     expect(screen.queryByTestId('ms-agents-load-error')).toBeNull();
   });
 
-  it('shows one card per agent, with the gateway name when it is not a placeholder', async () => {
+  it('shows one card per agent with its exact name', async () => {
     renderView();
     expect(await screen.findByTestId('ms-agents-list')).toBeInTheDocument();
-    expect(nameOf('default')).toHaveTextContent('MindStone');
-    expect(nameOf('research_bot')).toHaveTextContent('Research bot');
+    expect(nameOf('default').textContent).toBe('MindStone');
+    expect(nameOf('research_bot').textContent).toBe('Research bot');
   });
 
-  it('a placeholder name reads MindStone (<id>), never the raw title', async () => {
-    serve([withAgent({ id: 'notes_bot', name: 'MindStone Agent', nameIsPlaceholder: true })]);
+  it('shows a placeholder name from the gateway as it came, MindStone (<id>)', async () => {
+    serve([
+      withAgent({
+        id: 'notes_bot',
+        name: 'MindStone (notes_bot)',
+        nameIsPlaceholder: true,
+      }),
+    ]);
     renderView();
     await screen.findByTestId('ms-agent-notes_bot');
-    expect(nameOf('notes_bot')).toHaveTextContent('MindStone (notes_bot)');
-    expect(nameOf('notes_bot')).not.toHaveTextContent('MindStone Agent');
+    expect(nameOf('notes_bot').textContent).toBe('MindStone (notes_bot)');
   });
 
-  it('a placeholder name on the default agent reads MindStone, not MindStone (default)', async () => {
-    serve([{ ...DEFAULT_AGENT, name: 'MindStone Agent', nameIsPlaceholder: true }]);
+  it('shows a placeholder name on the default agent from the gateway as it came, MindStone', async () => {
+    serve([{ ...DEFAULT_AGENT, name: 'MindStone', nameIsPlaceholder: true }]);
     renderView();
     await screen.findByTestId('ms-agent-default');
     expect(nameOf('default').textContent).toBe('MindStone');
-    expect(nameOf('default')).not.toHaveTextContent('MindStone (default)');
   });
 
   it('shows the purpose', async () => {
     renderView();
-    expect(await screen.findByTestId('ms-agent-purpose-research_bot')).toHaveTextContent(
-      'Looks things up and sums them up.',
-    );
+    expect(await textOf('ms-agent-purpose-research_bot')).toBe('Looks things up and sums them up.');
   });
 
   it('shows the model chip provider · model, about N pages', async () => {
     renderView();
-    expect(await screen.findByTestId('ms-agent-model-research_bot')).toHaveTextContent(
-      'ollama · qwen3:14b, about 63 pages',
-    );
+    expect(await textOf('ms-agent-model-research_bot')).toBe('ollama · qwen3:14b, about 63 pages');
     expect(screen.queryByTestId('ms-agent-model-removed-research_bot')).toBeNull();
+  });
+
+  it('shows the model chip without a provider', async () => {
+    serve([withAgent({ model: { ...RESEARCH_BOT.model, provider: null } })]);
+    renderView();
+    expect(await textOf('ms-agent-model-research_bot')).toBe('qwen3:14b, about 63 pages');
+  });
+
+  it('shows the model chip without a size', async () => {
+    serve([withAgent({ model: { ...RESEARCH_BOT.model, pages: null } })]);
+    renderView();
+    expect(await textOf('ms-agent-model-research_bot')).toBe('ollama · qwen3:14b');
+  });
+
+  it('shows the model chip with neither a provider nor a size as the model alone', async () => {
+    serve([withAgent({ model: { ...RESEARCH_BOT.model, provider: null, pages: null } })]);
+    renderView();
+    expect(await textOf('ms-agent-model-research_bot')).toBe('qwen3:14b');
+  });
+
+  it('says No model set when the model id is null', async () => {
+    serve([withAgent({ model: { ...RESEARCH_BOT.model, id: null } })]);
+    renderView();
+    expect(await textOf('ms-agent-model-research_bot')).toBe('No model set');
   });
 
   it('shows the persona, or No persona when the agent has none', async () => {
     renderView();
-    expect(await screen.findByTestId('ms-agent-persona-research_bot')).toHaveTextContent('Analyst');
-    expect(screen.getByTestId('ms-agent-persona-default')).toHaveTextContent('No persona');
+    expect(await textOf('ms-agent-persona-research_bot')).toBe('Analyst');
+    expect(await textOf('ms-agent-persona-default')).toBe('No persona');
   });
 
   it('says Admins only for an agent only Admins can use', async () => {
     renderView();
-    expect(await screen.findByTestId('ms-agent-access-research_bot')).toHaveTextContent(
-      'Admins only',
-    );
+    expect(await textOf('ms-agent-access-research_bot')).toBe('Admins only');
   });
 
   it('says Everyone for an agent everyone can use', async () => {
     serve([withAgent({ access: 'everyone' })]);
     renderView();
-    expect(await screen.findByTestId('ms-agent-access-research_bot')).toHaveTextContent('Everyone');
+    expect(await textOf('ms-agent-access-research_bot')).toBe('Everyone');
   });
 
   it('says Everyone (always) for the default agent', async () => {
     renderView();
-    expect(await screen.findByTestId('ms-agent-access-default')).toHaveTextContent(
-      'Everyone (always)',
-    );
+    expect(await textOf('ms-agent-access-default')).toBe('Everyone (always)');
   });
 
   it('lists the agents it talks with', async () => {
     renderView();
-    expect(await screen.findByTestId('ms-agent-talk-research_bot-with')).toHaveTextContent(
-      'Talks with: MindStone',
+    expect(await textOf('ms-agent-talk-research_bot-with')).toBe('Talks with: MindStone');
+  });
+
+  it('lists the on pairs it talks with, separated by commas, and not its one-way pair', async () => {
+    serve([NETWORK_BOT]);
+    renderView();
+    expect(await textOf('ms-agent-talk-network_bot-with')).toBe(
+      'Talks with: MindStone, Research bot',
     );
+    const oneWay = await screen.findByTestId('ms-agent-talk-network_bot-one-way');
+    expect(oneWay.textContent).toBe('One-way with: Other bot, set in config');
+    expect(oneWay).toHaveAccessibleDescription('routing.delegation.agents');
   });
 
   it('says talks to other agents is off when the agent talks to none', async () => {
     serve([withAgent({ talks: { state: 'off' }, pairView: [], askSelf: false })]);
     renderView();
-    expect(await screen.findByTestId('ms-agent-talk-research_bot-off')).toHaveTextContent(
-      'Talks to other agents: off',
-    );
+    expect(await textOf('ms-agent-talk-research_bot-off')).toBe('Talks to other agents: off');
   });
 
   it('says one-way, set in config when the config limits talking', async () => {
@@ -186,12 +215,12 @@ describe('MindStone > Agents (console #203)', () => {
       }),
     ]);
     renderView();
-    expect(await screen.findByTestId('ms-agent-talk-research_bot-config')).toHaveTextContent(
-      'One-way, set in config',
-    );
+    const chip = await screen.findByTestId('ms-agent-talk-research_bot-config');
+    expect(chip.textContent).toBe('One-way, set in config');
+    expect(chip).toHaveAccessibleDescription('routing.delegation.agents');
   });
 
-  it('says one-way, set in config for a one-way pair beside the ones it talks with', async () => {
+  it('names a one-way pair and its reason beside the agents it talks with', async () => {
     serve([
       withAgent({
         pairView: [
@@ -201,30 +230,28 @@ describe('MindStone > Agents (console #203)', () => {
       }),
     ]);
     renderView();
-    expect(await screen.findByTestId('ms-agent-talk-research_bot-with')).toHaveTextContent(
-      'Talks with: MindStone',
-    );
-    expect(screen.getByTestId('ms-agent-talk-research_bot-one-way')).toHaveTextContent(
-      'One-way, set in config',
-    );
+    expect(await textOf('ms-agent-talk-research_bot-with')).toBe('Talks with: MindStone');
+    const oneWay = await screen.findByTestId('ms-agent-talk-research_bot-one-way');
+    expect(oneWay.textContent).toBe('One-way with: Other, set in config');
+    expect(oneWay).toHaveAccessibleDescription('routing.delegation.agents');
+  });
+
+  it('leaves out the talk row when the agent has no talk chips', async () => {
+    serve([withAgent({ talks: { state: 'on' }, pairView: [], askSelf: false })]);
+    renderView();
+    await screen.findByTestId('ms-agent-research_bot');
+    expect(screen.queryByTestId('ms-agent-talks-research_bot')).toBeNull();
   });
 
   it('says the agent can ask itself', async () => {
     renderView();
-    expect(await screen.findByTestId('ms-agent-talk-default-self')).toHaveTextContent(
-      'Can ask itself',
-    );
+    expect(await textOf('ms-agent-talk-default-self')).toBe('Can ask itself');
     expect(screen.queryByTestId('ms-agent-talk-research_bot-self')).toBeNull();
   });
 
   it('shows the default badge on the default agent only', async () => {
     renderView();
-    expect(await screen.findByTestId('ms-agent-default-default')).toHaveTextContent(
-      'Default · answers connectors',
-    );
-    expect(screen.getByTestId('ms-agent-default-default').textContent).toBe(
-      'Default · answers connectors',
-    );
+    expect(await textOf('ms-agent-default-default')).toBe('Default · answers connectors');
     expect(screen.queryByTestId('ms-agent-default-research_bot')).toBeNull();
   });
 
@@ -240,7 +267,7 @@ describe('MindStone > Agents (console #203)', () => {
     renderView();
     await screen.findByTestId('ms-agents-list');
     expect(screen.queryByTestId('ms-agent-default-research_bot')).not.toBeNull();
-    expect(screen.getByTestId('ms-agent-default-research_bot').textContent).toBe('Default');
+    expect(await textOf('ms-agent-default-research_bot')).toBe('Default');
   });
 
   it('shows Answers connectors when a different agent answers connectors', async () => {
@@ -248,9 +275,7 @@ describe('MindStone > Agents (console #203)', () => {
     renderView();
     await screen.findByTestId('ms-agents-list');
     expect(screen.queryByTestId('ms-agent-default-research_bot')).not.toBeNull();
-    expect(screen.getByTestId('ms-agent-default-research_bot').textContent).toBe(
-      'Answers connectors',
-    );
+    expect(await textOf('ms-agent-default-research_bot')).toBe('Answers connectors');
   });
 
   it('shows an amber chip when the model was removed from the available list', async () => {
@@ -259,21 +284,52 @@ describe('MindStone > Agents (console #203)', () => {
     await screen.findByTestId('ms-agents-list');
     expect(screen.queryByTestId('ms-agent-model-removed-research_bot')).not.toBeNull();
     const chip = screen.getByTestId('ms-agent-model-removed-research_bot');
-    expect(chip).toHaveTextContent(
+    expect(chip.textContent).toBe(
       'This model was removed from the available list. The agent keeps working until the model is unavailable; choose a replacement.',
     );
     expect(chip).toHaveClass('border-status-warning', 'text-text-warning');
   });
 
-  it('shows an agent whose id is not addressable as a read-only card', async () => {
+  it('disables Chat and shows a read-only note for an agent whose id cannot be opened', async () => {
+    serve([withAgent({ id: 'bad id', addressable: false })]);
+    renderView();
+    const readonly = await screen.findByTestId('ms-agent-readonly-bad id');
+    expect(readonly.textContent).toBe('Read-only');
+    expect(readonly).toHaveAccessibleDescription(
+      "This agent's id can't be opened from the Console; rename it in the config.",
+    );
+    const chat = screen.getByTestId('ms-agent-chat-bad id');
+    expect(chat).toBeDisabled();
+    expect(chat).toHaveAccessibleName('Chat with Research bot');
+    expect(chat).toHaveAccessibleDescription(
+      "This agent's id can't be opened from the Console; rename it in the config.",
+    );
+    expect(screen.getByTestId('ms-agent-edit-bad id')).toBeDisabled();
+    expect(screen.getByTestId('ms-agent-remove-bad id')).toBeDisabled();
+  });
+
+  it('disables Chat for an id that cannot be opened even when the gateway marks it addressable', async () => {
+    serve([withAgent({ id: 'bad id', addressable: true })]);
+    renderView();
+    const readonly = await screen.findByTestId('ms-agent-readonly-bad id');
+    expect(readonly.textContent).toBe('Read-only');
+    expect(screen.getByTestId('ms-agent-chat-bad id')).toBeDisabled();
+    expect(screen.getByTestId('ms-agent-edit-bad id')).toBeDisabled();
+    expect(screen.getByTestId('ms-agent-remove-bad id')).toBeDisabled();
+  });
+
+  it('keeps Chat enabled for a non-addressable agent whose id can be opened', async () => {
     serve([withAgent({ addressable: false })]);
     renderView();
-    expect(await screen.findByTestId('ms-agent-readonly-research_bot')).toHaveTextContent(
-      'Read-only',
-    );
-    expect(screen.getByTestId('ms-agent-chat-research_bot')).toBeDisabled();
+    const chat = await screen.findByTestId('ms-agent-chat-research_bot');
+    expect(chat).not.toBeDisabled();
+    expect(screen.queryByTestId('ms-agent-readonly-research_bot')).toBeNull();
     expect(screen.getByTestId('ms-agent-edit-research_bot')).toBeDisabled();
     expect(screen.getByTestId('ms-agent-remove-research_bot')).toBeDisabled();
+    fireEvent.click(chat);
+    expect(screen.getByTestId('where').textContent).toBe(
+      '/c/new?endpoint=MindStone&model=mindstone%2Fresearch_bot',
+    );
   });
 
   it('shows a callout on a one-agent install and not with two agents', async () => {
@@ -291,7 +347,9 @@ describe('MindStone > Agents (console #203)', () => {
 
   it('Chat opens a new chat on the agent model', async () => {
     renderView();
-    fireEvent.click(await screen.findByTestId('ms-agent-chat-research_bot'));
+    const chat = await screen.findByTestId('ms-agent-chat-research_bot');
+    expect(chat).toHaveAccessibleName('Chat with Research bot');
+    fireEvent.click(chat);
     expect(screen.getByTestId('where').textContent).toBe(
       '/c/new?endpoint=MindStone&model=mindstone%2Fresearch_bot',
     );
@@ -303,8 +361,10 @@ describe('MindStone > Agents (console #203)', () => {
     const remove = screen.getByTestId('ms-agent-remove-research_bot');
     expect(edit).toBeDisabled();
     expect(edit).toHaveAttribute('title', 'Arrives with the agent editor');
+    expect(edit).toHaveAccessibleDescription('Arrives with the agent editor');
     expect(remove).toBeDisabled();
     expect(remove).toHaveAttribute('title', 'Arrives with the agent editor');
+    expect(remove).toHaveAccessibleDescription('Arrives with the agent editor');
     fireEvent.click(edit);
     fireEvent.click(remove);
     expect(mockPost).not.toHaveBeenCalled();

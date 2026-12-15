@@ -69,10 +69,12 @@ function errorText(error: unknown): string | undefined {
   return typeof data?.message === 'string' ? data.message : undefined;
 }
 
-/** The name on the card: a placeholder name reads "MindStone" for the default agent, "MindStone (<id>)" for any other. */
-export function agentName(agent: AgentView): string {
-  if (!agent.nameIsPlaceholder) return agent.name;
-  return agent.id === 'default' ? 'MindStone' : `MindStone (${agent.id})`;
+/** An agent id the Console can open in a chat: letters, digits, underscore, dash and dot. */
+export const OPENABLE_AGENT_ID = /^[A-Za-z0-9_.-]+$/;
+
+/** Whether Chat can open this agent; the id's shape decides, not the gateway's addressable flag. */
+export function canOpenChat(agent: AgentView): boolean {
+  return OPENABLE_AGENT_ID.test(agent.id);
 }
 
 /** "provider · model, about N pages", or the model alone when its provider or size isn't known. */
@@ -138,7 +140,9 @@ export function talkChips(agent: AgentView, localize: Localize): TalkChip[] {
       .filter((reason): reason is string => Boolean(reason));
     chips.push({
       key: 'one-way',
-      text: localize('com_mindstone_agents_talk_config'),
+      text: localize('com_mindstone_agents_talk_one_way', {
+        0: oneWay.map((pair) => visibleText(pair.name)).join(', '),
+      }),
       ...(reasons.length > 0 ? { title: visibleText(reasons.join(' ')) } : {}),
     });
   }
@@ -226,8 +230,14 @@ export default function MindStoneAgentsView() {
               </p>
             )}
             <ul className="flex flex-col gap-3" data-testid="ms-agents-list">
-              {agents.map((agent) => {
+              {agents.map((agent, index) => {
                 const badge = defaultBadgeText(agent, localize);
+                const name = visibleText(agent.name);
+                const chatEnabled = canOpenChat(agent);
+                const talks = talkChips(agent, localize);
+                const domId = `ms-agent-${index}`;
+                const readonlyNoteId = `${domId}-readonly-note`;
+                const editorNoteId = `${domId}-editor-note`;
                 return (
                   <li key={agent.id} className={card} data-testid={`ms-agent-${agent.id}`}>
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -237,21 +247,27 @@ export default function MindStoneAgentsView() {
                             className="text-lg font-medium"
                             data-testid={`ms-agent-name-${agent.id}`}
                           >
-                            {visibleText(agentName(agent))}
+                            {name}
                           </h2>
                           {badge !== null && (
                             <span className={chip} data-testid={`ms-agent-default-${agent.id}`}>
                               {badge}
                             </span>
                           )}
-                          {!agent.addressable && (
-                            <span
-                              className={chip}
-                              title={localize('com_mindstone_agents_readonly_note')}
-                              data-testid={`ms-agent-readonly-${agent.id}`}
-                            >
-                              {localize('com_mindstone_agents_readonly')}
-                            </span>
+                          {!chatEnabled && (
+                            <>
+                              <span
+                                className={chip}
+                                title={localize('com_mindstone_agents_readonly_note')}
+                                aria-describedby={readonlyNoteId}
+                                data-testid={`ms-agent-readonly-${agent.id}`}
+                              >
+                                {localize('com_mindstone_agents_readonly')}
+                              </span>
+                              <span id={readonlyNoteId} className="sr-only">
+                                {localize('com_mindstone_agents_readonly_note')}
+                              </span>
+                            </>
                           )}
                         </div>
                         {agent.purpose && (
@@ -286,26 +302,44 @@ export default function MindStoneAgentsView() {
                         {accessText(agent, localize)}
                       </span>
                     </div>
-                    <div
-                      className="mt-2 flex flex-wrap gap-2"
-                      data-testid={`ms-agent-talks-${agent.id}`}
-                    >
-                      {talkChips(agent, localize).map((talk) => (
-                        <span
-                          key={talk.key}
-                          className={chip}
-                          title={talk.title}
-                          data-testid={`ms-agent-talk-${agent.id}-${talk.key}`}
-                        >
-                          {talk.text}
-                        </span>
-                      ))}
-                    </div>
+                    {talks.length > 0 && (
+                      <div
+                        className="mt-2 flex flex-wrap gap-2"
+                        data-testid={`ms-agent-talks-${agent.id}`}
+                      >
+                        {talks.map((talk) => (
+                          <span
+                            key={talk.key}
+                            className={chip}
+                            title={talk.title}
+                            aria-describedby={
+                              talk.title ? `${domId}-talk-${talk.key}-note` : undefined
+                            }
+                            data-testid={`ms-agent-talk-${agent.id}-${talk.key}`}
+                          >
+                            {talk.text}
+                          </span>
+                        ))}
+                        {talks.map((talk) =>
+                          talk.title ? (
+                            <span
+                              key={`${talk.key}-note`}
+                              id={`${domId}-talk-${talk.key}-note`}
+                              className="sr-only"
+                            >
+                              {talk.title}
+                            </span>
+                          ) : null,
+                        )}
+                      </div>
+                    )}
                     <div className="mt-3 flex flex-wrap gap-2">
                       <button
                         type="button"
                         className={primary}
-                        disabled={!agent.addressable}
+                        disabled={!chatEnabled}
+                        aria-label={localize('com_mindstone_agents_chat_with', { 0: name })}
+                        aria-describedby={chatEnabled ? undefined : readonlyNoteId}
                         onClick={() => navigate(chatUrl(agent.id))}
                         data-testid={`ms-agent-chat-${agent.id}`}
                       >
@@ -317,6 +351,7 @@ export default function MindStoneAgentsView() {
                         disabled
                         title={localize('com_mindstone_agents_editor_soon')}
                         data-testid={`ms-agent-edit-${agent.id}`}
+                        aria-describedby={editorNoteId}
                       >
                         {localize('com_mindstone_agents_edit')}
                       </button>
@@ -326,9 +361,13 @@ export default function MindStoneAgentsView() {
                         disabled
                         title={localize('com_mindstone_agents_editor_soon')}
                         data-testid={`ms-agent-remove-${agent.id}`}
+                        aria-describedby={editorNoteId}
                       >
                         {localize('com_mindstone_agents_remove')}
                       </button>
+                      <span id={editorNoteId} className="sr-only">
+                        {localize('com_mindstone_agents_editor_soon')}
+                      </span>
                     </div>
                   </li>
                 );

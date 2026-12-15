@@ -14,7 +14,7 @@
  * (node_modules is shared and read-only); jest runs from client/.
  *
  *   node scripts/mindstone-agents-view-mutation.mjs               # every mutant
- *   node scripts/mindstone-agents-view-mutation.mjs --only A1,A4  # mutants with these ids (or names containing them)
+ *   node scripts/mindstone-agents-view-mutation.mjs --only A2,A4  # mutants with these ids (or names containing them)
  * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
  */
 import { spawnSync } from 'node:child_process';
@@ -36,19 +36,6 @@ const ts = require('typescript');
 
 /** Each mutant: one exact replacement, the spec it runs, and the tests (full names) any of which must kill it. */
 const MUTANTS = [
-  {
-    id: 'A1',
-    name: 'the placeholder name rule removed (the raw title shows)',
-    file: VIEW,
-    find:
-      '  if (!agent.nameIsPlaceholder) return agent.name;\n' +
-      "  return agent.id === 'default' ? 'MindStone' : `MindStone (${agent.id})`;",
-    replace: '  return agent.name;',
-    spec: VIEW_SPEC,
-    kills: [
-      'MindStone > Agents (console #203) a placeholder name reads MindStone (<id>), never the raw title',
-    ],
-  },
   {
     id: 'A2',
     name: 'the default badge shown on every agent',
@@ -119,13 +106,13 @@ const MUTANTS = [
   },
   {
     id: 'A6',
-    name: 'an unaddressable agent Chat left enabled',
+    name: 'an agent whose id cannot be opened has Chat left enabled',
     file: VIEW,
-    find: '                      disabled={!agent.addressable}\n',
-    replace: '                      disabled={false}\n',
+    find: '                        disabled={!chatEnabled}\n',
+    replace: '                        disabled={false}\n',
     spec: VIEW_SPEC,
     kills: [
-      'MindStone > Agents (console #203) shows an agent whose id is not addressable as a read-only card',
+      'MindStone > Agents (console #203) disables Chat and shows a read-only note for an agent whose id cannot be opened',
     ],
   },
   {
@@ -147,17 +134,6 @@ const MUTANTS = [
     replace: "  const params = new URLSearchParams({ endpoint: 'MindStone', model: id });",
     spec: VIEW_SPEC,
     kills: ['MindStone > Agents (console #203) Chat opens a new chat on the agent model'],
-  },
-  {
-    id: 'A9',
-    name: 'the default-agent placeholder exception removed (MindStone (default) shows)',
-    file: VIEW,
-    find: "  return agent.id === 'default' ? 'MindStone' : `MindStone (${agent.id})`;",
-    replace: '  return `MindStone (${agent.id})`;',
-    spec: VIEW_SPEC,
-    kills: [
-      'MindStone > Agents (console #203) a placeholder name on the default agent reads MindStone, not MindStone (default)',
-    ],
   },
   {
     id: 'A10',
@@ -190,6 +166,76 @@ const MUTANTS = [
     kills: [
       'MindStone > Agents (console #203) shows an amber chip when the model was removed from the available list',
     ],
+  },
+  {
+    id: 'A12',
+    name: 'Chat disabled only when the gateway also marks the agent not addressable',
+    file: VIEW,
+    find: '                        disabled={!chatEnabled}\n',
+    replace: '                        disabled={!agent.addressable && !chatEnabled}\n',
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) disables Chat for an id that cannot be opened even when the gateway marks it addressable',
+    ],
+  },
+  {
+    id: 'R1',
+    name: 'Everyone reads as Everyone (always)',
+    file: VIEW,
+    find: "  everyone: 'com_mindstone_agents_access_everyone',\n",
+    replace: "  everyone: 'com_mindstone_agents_access_always',\n",
+    spec: VIEW_SPEC,
+    kills: ['MindStone > Agents (console #203) says Everyone for an agent everyone can use'],
+  },
+  {
+    id: 'R2',
+    name: 'a one-way pair listed as a partner the agent talks with',
+    file: VIEW,
+    find: "      .filter((pair) => pair.state === 'on')\n",
+    replace: "      .filter((pair) => pair.state === 'on' || pair.state === 'one-way')\n",
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) lists the on pairs it talks with, separated by commas, and not its one-way pair',
+    ],
+  },
+  {
+    id: 'R3',
+    name: "the talk-with names joined by a space instead of ', '",
+    file: VIEW,
+    find: "        text: localize('com_mindstone_agents_talk_with', { 0: names.join(', ') }),\n",
+    replace: "        text: localize('com_mindstone_agents_talk_with', { 0: names.join(' ') }),\n",
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) lists the on pairs it talks with, separated by commas, and not its one-way pair',
+    ],
+  },
+  {
+    id: 'R4',
+    name: 'the model chip provider and size fallbacks removed',
+    file: VIEW,
+    find:
+      '  const head = provider ? `${visibleText(provider)} · ${model}` : model;\n' +
+      "  return typeof pages === 'number'\n" +
+      "    ? localize('com_mindstone_agents_model_chip', { 0: head, 1: String(pages) })\n" +
+      '    : head;',
+    replace:
+      "  const head = `${visibleText(provider ?? '')} · ${model}`;\n" +
+      "  return localize('com_mindstone_agents_model_chip', { 0: head, 1: String(pages) });",
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) shows the model chip without a provider',
+      'MindStone > Agents (console #203) shows the model chip without a size',
+      'MindStone > Agents (console #203) shows the model chip with neither a provider nor a size as the model alone',
+    ],
+  },
+  {
+    id: 'R5',
+    name: 'the No model set fallback removed for a null model id',
+    file: VIEW,
+    find: "  if (!id) return localize('com_mindstone_agents_model_unset');\n",
+    replace: "  if (!id) return '';\n",
+    spec: VIEW_SPEC,
+    kills: ['MindStone > Agents (console #203) says No model set when the model id is null'],
   },
 ];
 
