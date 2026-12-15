@@ -9,6 +9,8 @@
 // - U1, U2, U4 and U7 each call expectRowsNotFalselyEmpty inside their own step, and it is named for that step;
 // - expectRowsNotFalselyEmpty reads ms-usage-empty, ms-prices-table and its calls column (td:nth-child(2)), tells the
 //   verdict whether the table was on screen, and fails the step on the verdict.
+// Comments are blanked first, so a check commented out, or kept only in a comment, doesn't count. It reads text: deliberate
+// obfuscation (an alias, a string built at runtime) isn't caught, and the gate's journey run is the check of behaviour.
 // Run by run-journey.sh with X5; lib/usage-wiring.mutation.mjs breaks the spec each way and each break must fail the case named for it.
 //
 //   node usage-wiring.selftest.mjs [path/to/journey.spec.ts]
@@ -18,7 +20,13 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const specPath = path.resolve(process.argv[2] ?? path.join(here, '..', 'journey.spec.ts'));
-const spec = fs.readFileSync(specPath, 'utf8');
+/** The spec with its comments blanked (line and block), so a check taken out by commenting it, or text kept only in a comment, never counts. Strings are left alone. */
+function withoutComments(text) {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
+    .replace(/^(\s*)\/\/.*$/gm, '$1');
+}
+const spec = withoutComments(fs.readFileSync(specPath, 'utf8'));
 
 const failures = [];
 function check(name, condition, detail) {
@@ -60,7 +68,7 @@ check(
 
 check(
   "wire 1: J14 has no bare waitForEvent('download')",
-  !j14.includes("waitForEvent('download'"),
+  !/waitForEvent\(\s*['"`]download/.test(j14),
   'J14 waits for a download on its own',
 );
 check(
@@ -97,7 +105,9 @@ check(
 
 for (const id of ['U1', 'U2', 'U4', 'U7']) {
   const text = step(id);
-  const calls = [...text.matchAll(/expectRowsNotFalselyEmpty\(page, '([^']*)'/g)].map((m) => m[1]);
+  const calls = [
+    ...text.matchAll(/^\s*await expectRowsNotFalselyEmpty\(page, '([^']*)'\);$/gm),
+  ].map((m) => m[1]);
   check(
     `wire 7: ${id} calls expectRowsNotFalselyEmpty in its own step, named for it`,
     calls.length === 1 && calls[0].startsWith(`${id} (`),
@@ -105,8 +115,9 @@ for (const id of ['U1', 'U2', 'U4', 'U7']) {
   );
 }
 check(
-  'wire 8: the empty state check reads ms-usage-empty',
-  emptyHelper.includes("getByTestId('ms-usage-empty')"),
+  'wire 8: the empty state check waits for rows or the empty state, and reads ms-usage-empty',
+  emptyHelper.includes("getByTestId('ms-usage-empty')") &&
+    /await expect\(\s*p\.getByTestId\('ms-usage-groups'\)\.or\(empty\)/.test(emptyHelper),
   'no ms-usage-empty read',
 );
 check(

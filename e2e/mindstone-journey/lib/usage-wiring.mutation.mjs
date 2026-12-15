@@ -28,6 +28,70 @@ const MUTANTS = [
     ],
   },
   {
+    name: 'all four empty-state check calls commented out',
+    kills: 'wire 7: U1',
+    edits: [
+      {
+        find: "    await expectRowsNotFalselyEmpty(page, 'U1 (All time)');\n",
+        replace: "    // await expectRowsNotFalselyEmpty(page, 'U1 (All time)');\n",
+      },
+      {
+        find: "    await expectRowsNotFalselyEmpty(page, 'U2 (weeks, All time)');\n",
+        replace: "    // await expectRowsNotFalselyEmpty(page, 'U2 (weeks, All time)');\n",
+      },
+      {
+        find: "    await expectRowsNotFalselyEmpty(page, 'U4 (days, All time)');\n",
+        replace: "    // await expectRowsNotFalselyEmpty(page, 'U4 (days, All time)');\n",
+      },
+      {
+        find: "    await expectRowsNotFalselyEmpty(page, 'U7 (All time)');\n",
+        replace: "    // await expectRowsNotFalselyEmpty(page, 'U7 (All time)');\n",
+      },
+    ],
+  },
+  {
+    name: "U1's empty-state check call is not awaited",
+    kills: 'wire 7: U1',
+    edits: [
+      {
+        find: "await expectRowsNotFalselyEmpty(page, 'U1 (All time)')",
+        replace: "void expectRowsNotFalselyEmpty(page, 'U1 (All time)')",
+      },
+    ],
+  },
+  {
+    name: 'U4 back to a bare download wait written with backticks, the old call kept in a comment',
+    kills: 'wire 1:',
+    edits: [
+      {
+        find: "    const download = await downloadOrRefusal(\n      page,\n      'csv',\n      page.getByRole('button', { name: 'Export CSV', exact: true }),\n    );",
+        replace:
+          "    // was: downloadOrRefusal(page, 'csv', page.getByRole('button', { name: 'Export CSV', exact: true }))\n    const [download] = await Promise.all([\n      page.waitForEvent(`download`, { timeout: 60_000 }),\n      page.getByRole('button', { name: 'Export CSV', exact: true }).click(),\n    ]);",
+      },
+    ],
+  },
+  {
+    name: 'the role="alert" selector kept only in a comment, the waiter without it',
+    kills: 'wire 4:',
+    edits: [
+      {
+        find: '  const alert = p\n    .locator(\'[data-testid="ms-usage-export-note"][role="alert"]\')',
+        replace:
+          '  // [data-testid="ms-usage-export-note"][role="alert"]\n  const alert = p\n    .locator(\'[data-testid="ms-usage-export-note"]\')',
+      },
+    ],
+  },
+  {
+    name: 'the wait for rows or the empty state skipped',
+    kills: 'wire 8:',
+    edits: [
+      {
+        find: "  await expect(\n    p.getByTestId('ms-usage-groups').or(empty),",
+        replace: "  await expect(\n    p.getByTestId('ms-usage-groups'),",
+      },
+    ],
+  },
+  {
     name: 'only U2 loses its empty-state check call',
     kills: 'wire 7: U2',
     edits: [{ find: "    await expectRowsNotFalselyEmpty(page, 'U2 (weeks, All time)');\n" }],
