@@ -6,9 +6,18 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Before you upgrade
+- **A script that registers a local model provider through the Console with `env` must use the provider's own variable.** The admin proxy now refuses `POST providers/ollama`, `providers/lmstudio` or `providers/openai-compatible` with any `env` other than `MINDSTONE_LOCAL_OLLAMA_API_KEY`, `MINDSTONE_LOCAL_LMSTUDIO_API_KEY` or `MINDSTONE_LOCAL_LOCAL_OPENAI_API_KEY`, as MindStone-Agent does. The Console's own pages never send one; a stored secret works as before.
+- **Ollama Cloud set up with an environment variable must use `OLLAMA_API_KEY` or `MINDSTONE_OLLAMA_CLOUD_API_KEY`.** The admin proxy now refuses `POST providers/ollama-cloud` with any other `env`, as MindStone-Agent does. A pasted key (stored as a secret) works as before.
+
 ### Added
 - **The admin proxy allows the Agents page's routes** (MindStone-Agent #534), for the page that comes with it: `GET agents` and `GET agents/options` (read), `POST agents`, and `PATCH` and `DELETE agents/<id>` (manage). An id is a configured agent's id: letters, digits, underscore, dash and dot, never starting with a dot, at most 64 characters (`research_bot` passes, `.x` is refused before the gateway). As on every admin route, only an Admin by role reaches the gateway, which is told role `admin` and the signed-in user's id in a signed request, and the page's `ifMatch` goes on as If-Match, so the gateway's `etag_required` and `stale` answers reach the page. The gateway routes themselves come with a later MindStone-Agent release; nothing in the Console calls these yet.
   - `api/server/routes/__tests__/mindstoneAgentsProxy.spec.js` checks each rule against a stub gateway on the wire, and `scripts/mindstone-agents-proxy-mutation.mjs` breaks each rule in the code (13 mutants) and checks the test named for it fails.
+
+### Changed
+- **Local providers: keys only from a stored secret or the local-provider namespace.** A local provider's key comes only from a key the Admin enters (stored as a secret) or from `MINDSTONE_LOCAL_<ID>_API_KEY`, `<ID>` being the provider id upper-cased with every other character as `_`. The admin proxy refuses a registration (`POST providers/<local preset>`) whose `env` names any other variable, a template, a command or another provider's own variable, with `400` and the rule and the fix, before the gateway is asked; a preset that is neither local nor Ollama Cloud takes no `env`. Every other route is unchanged. The rule is `localProviderKeySourceProblem` in `packages/api/src/mindstone/localProviderKey.ts`, with the same preset table and name rule as MindStone-Agent's.
+- **Ollama Cloud: keys only from a stored secret, `OLLAMA_API_KEY` or `MINDSTONE_OLLAMA_CLOUD_API_KEY`.** The admin proxy no longer passes an Ollama Cloud registration through unchecked: `POST providers/ollama-cloud` whose `env` names any other variable, a template or a command is refused with `400` and the rule and the fix, before the gateway is asked (`MINDSTONE_OLLAMA_CLOUD_KEY_ENV_NAMES`, the same names as MindStone-Agent's), and the Ollama Cloud setup screen's hint now names those two variables.
+  - `api/server/routes/__tests__/mindstoneLocalProviderKeys.spec.js` checks both rules on the wire against a stub gateway, and `packages/api/src/mindstone/localProviderKey.spec.ts` checks the rules themselves; `scripts/mindstone-local-provider-keys-mutation.mjs` breaks them in the code (4 mutants) and checks the test named for each fails.
 
 ## [0.2.9-beta] - 2026-12-15
 
