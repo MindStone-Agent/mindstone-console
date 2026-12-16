@@ -81,6 +81,22 @@ describe('requests a reply with an image makes', () => {
     ]);
   });
 
+  it('shows the placeholder for a data: image, with no img and no frame', async () => {
+    const dataUri =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    const { container } = renderReply(`Here it is: ![x](${dataUri})`);
+    await recorder.flush();
+
+    /* The pipeline's default urlTransform blanks the address before the image component sees it. */
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.querySelector('[src^="data:"]')).toBeNull();
+    expect(container.querySelector('iframe')).toBeNull();
+    expect(screen.queryByTestId('markdown-image-placeholder')).toBeInTheDocument();
+    expect(screen.queryByText("Its address can't be opened")).toBeInTheDocument();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(recorder.all()).toEqual([]);
+  });
+
   it('opens that one request in a new tab, with no referrer and no opener', async () => {
     renderReply(REPLY);
     const link = screen.getByRole('link', { name: /Image from images\.example\.net/ });
