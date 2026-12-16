@@ -21,6 +21,7 @@ const {
   applyCspNonce,
   createCspPolicy,
   shellCacheHeaders,
+  configuredIconUrls,
   escapeHtmlAttribute,
   ErrorController,
   memoryDiagnostics,
@@ -305,7 +306,7 @@ const startServer = async () => {
 
   indexHTML = injectAppTitle(indexHTML, process.env.APP_TITLE);
 
-  const cspPolicy = createCspPolicy();
+  const cspPolicy = createCspPolicy(process.env, { imageUrls: configuredIconUrls(appConfig) });
   const shellCache = shellCacheHeaders(cspPolicy != null);
 
   const sendIndexHtml = (req, res) => {

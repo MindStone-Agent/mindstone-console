@@ -41,6 +41,86 @@ const SOURCE_EXTRA_ENV: Record<string, string> = {
   'form-action': 'CSP_FORM_ACTION_EXTRA',
 };
 
+/**
+ * `img-src` does not allow every `https:` host. The Console loads an image from another host
+ * without a click only where the deployment itself chose that host, listed here; an image a chat
+ * reply points at elsewhere is opened in a new tab when the user clicks it, which `img-src` does
+ * not govern.
+ *
+ * Google, GitHub and Discord sign-ins store the account picture's URL as the user's avatar when
+ * files are stored locally (`api/strategies/process.js`), so each host is allowed while that
+ * sign-in is configured. Facebook requests no picture, and OpenID and SAML pictures are saved
+ * through the file strategy and served by the install.
+ */
+const SIGN_IN_AVATAR_HOSTS: ReadonlyArray<readonly [envName: string, source: string]> = [
+  ['GOOGLE_CLIENT_ID', 'https://lh3.googleusercontent.com'],
+  ['GITHUB_CLIENT_ID', 'https://avatars.githubusercontent.com'],
+  ['DISCORD_CLIENT_ID', 'https://cdn.discordapp.com'],
+];
+
+/** Images an operator gives by URL: the brand logo and favicon, and the OpenID and SAML button icons. */
+const IMAGE_URL_ENV = [
+  'BRAND_LOGO_URL',
+  'BRAND_LOGO_URL_DARK',
+  'BRAND_FAVICON_URL',
+  'OPENID_IMAGE_URL',
+  'SAML_IMAGE_URL',
+];
+
+/**
+ * Web search shows each result's favicon from Google's favicon service
+ * (`client/src/components/Web/SourceHovercard.tsx`). Result thumbnails come from whatever site the
+ * result names, so no host can be listed for them: an enforcing policy blocks them unless the
+ * operator adds hosts with `CSP_IMG_SRC_EXTRA`.
+ */
+export const WEB_SEARCH_FAVICON_URL = 'https://www.google.com/s2/favicons';
+
+/** The parts of the app config that name an icon by URL, or turn web search off. */
+export interface ConfiguredIconSources {
+  endpoints?: { custom?: ReadonlyArray<{ iconURL?: string }> };
+  modelSpecs?: { list?: ReadonlyArray<{ iconURL?: string }> };
+  mcpConfig?: Readonly<Record<string, { iconPath?: string }>> | null;
+  interfaceConfig?: { webSearch?: boolean } | null;
+}
+
+/**
+ * Endpoint, model spec and MCP server icons the app config names, and the web search favicon
+ * service unless the interface turns web search off, for `createCspPolicy`.
+ */
+export function configuredIconUrls(config: ConfiguredIconSources | null | undefined): string[] {
+  const webSearchOn = config != null && config.interfaceConfig?.webSearch !== false;
+  const urls: Array<string | undefined> = [
+    ...(config?.endpoints?.custom ?? []).map((endpoint) => endpoint.iconURL),
+    ...(config?.modelSpecs?.list ?? []).map((spec) => spec.iconURL),
+    ...Object.values(config?.mcpConfig ?? {}).map((server) => server.iconPath),
+    ...(webSearchOn ? [WEB_SEARCH_FAVICON_URL] : []),
+  ];
+  return urls.filter((url): url is string => typeof url === 'string' && url.length > 0);
+}
+
+/** The origin of an https URL; anything else (a path, a data URI, an endpoint name) gives nothing. */
+function httpsOrigin(value: string | undefined): string | undefined {
+  if (!value) {
+    return undefined;
+  }
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'https:' ? url.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function imageSources(env: NodeJS.ProcessEnv, imageUrls: readonly string[]): string[] {
+  const avatarHosts = SIGN_IN_AVATAR_HOSTS.filter(([envName]) => env[envName]?.trim()).map(
+    ([, source]) => source,
+  );
+  const configured = [...IMAGE_URL_ENV.map((name) => env[name]), ...imageUrls]
+    .map(httpsOrigin)
+    .filter((origin): origin is string => origin != null);
+  return [...avatarHosts, ...configured];
+}
+
 function splitSourceList(value: string | undefined): string[] {
   if (!value) {
     return [];
@@ -88,6 +168,7 @@ function defaultDirectives(
   frameAncestors: string[],
   allowWasm: boolean,
   allowDataWorkers: boolean,
+  imageHosts: string[],
 ): CspDirective[] {
   return [
     ['default-src', ["'self'"]],
@@ -96,7 +177,8 @@ function defaultDirectives(
     ['script-src', scriptSources(scriptExtras, allowWasm)],
     ['script-src-attr', ["'none'"]],
     ['style-src', ["'self'", "'unsafe-inline'"]],
-    ['img-src', ["'self'", 'data:', 'blob:', 'https:']],
+    /* See SIGN_IN_AVATAR_HOSTS for why `https:` is not here. */
+    ['img-src', ["'self'", 'data:', 'blob:', ...imageHosts]],
     ['font-src', ["'self'", 'data:']],
     ['connect-src', ["'self'", 'https:', 'wss:']],
     ['media-src', ["'self'", 'data:', 'blob:']],
@@ -159,7 +241,16 @@ function mergeDirectives(directives: CspDirective[]): CspDirective[] {
   return order.map((name) => [name, merged.get(name) ?? []]);
 }
 
-export function buildCspDirectives(env: NodeJS.ProcessEnv = process.env): CspDirective[] {
+/** What the policy is built from besides the environment. */
+export interface CspOptions {
+  /** Image URLs the app config names (`configuredIconUrls`); each https origin joins `img-src`. */
+  imageUrls?: readonly string[];
+}
+
+export function buildCspDirectives(
+  env: NodeJS.ProcessEnv = process.env,
+  options: CspOptions = {},
+): CspDirective[] {
   const scriptExtras = splitSourceList(env.CSP_SCRIPT_SRC_EXTRA);
   const frameAncestors = splitSourceList(env.CSP_FRAME_ANCESTORS);
   const directives = defaultDirectives(
@@ -167,6 +258,7 @@ export function buildCspDirectives(env: NodeJS.ProcessEnv = process.env): CspDir
     frameAncestors.length > 0 ? frameAncestors : ["'self'"],
     parseEnvSwitch('CSP_ALLOW_WASM', env.CSP_ALLOW_WASM, true),
     parseEnvSwitch('CSP_ALLOW_DATA_WORKERS', env.CSP_ALLOW_DATA_WORKERS, true),
+    imageSources(env, options.imageUrls ?? []),
   );
 
   for (const [directive, envName] of Object.entries(SOURCE_EXTRA_ENV)) {
@@ -197,7 +289,10 @@ export function serializeCspDirectives(directives: CspDirective[]): string {
  * Resolves the policy once at startup. Returns `null` unless `CSP_ENABLED` is set,
  * so existing deployments are unaffected until they opt in.
  */
-export function createCspPolicy(env: NodeJS.ProcessEnv = process.env): CspPolicy | null {
+export function createCspPolicy(
+  env: NodeJS.ProcessEnv = process.env,
+  options: CspOptions = {},
+): CspPolicy | null {
   if (!isEnabled(env.CSP_ENABLED)) {
     return null;
   }
@@ -209,7 +304,7 @@ export function createCspPolicy(env: NodeJS.ProcessEnv = process.env): CspPolicy
     return null;
   }
 
-  const serialized = serializeCspDirectives(buildCspDirectives(env));
+  const serialized = serializeCspDirectives(buildCspDirectives(env, options));
   const [prefix, suffix] = serialized.split(NONCE_SLOT);
   if (suffix == null) {
     logger.error(
