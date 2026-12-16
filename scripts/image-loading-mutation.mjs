@@ -47,6 +47,7 @@ const FRAME = 'client/src/utils/diagram/frame.ts';
 const MERMAID_UTILS = 'client/src/utils/mermaid.ts';
 const ARTIFACT_TABS = 'client/src/components/Artifacts/ArtifactTabs.tsx';
 const MERMAID_VIEW = 'client/src/components/Messages/Content/Mermaid/Mermaid.tsx';
+const MARKDOWN_BLOCKS = 'client/src/components/Chat/Messages/Content/MarkdownBlocks.tsx';
 const SKILL_RENDERER = 'client/src/components/Skills/display/SkillMarkdownRenderer.tsx';
 const SOURCES_SPEC = 'src/utils/diagram/__tests__/sources.spec.ts';
 /** Small inputs a slow pattern takes about a second on, each in a file of its own (see E1, E2). */
@@ -1503,6 +1504,20 @@ const MUTANTS = [
       [
         MERMAID_VIEW_SPEC,
         'Mermaid Artifact expansion gives a later reply streaming under the same preliminary id a scope of its own',
+      ],
+    ],
+  },
+  {
+    id: 'D1',
+    name: 'the reply pipeline passes a data: image address through to the image component',
+    workspace: CLIENT,
+    file: MARKDOWN_BLOCKS,
+    find: '            components={components}\n          >',
+    replace: '            components={components}\n            urlTransform={(url: string) => url}\n          >',
+    kills: [
+      [
+        REQUESTS_SPEC,
+        `${REQUESTS} shows the placeholder for a data: image, with no img and no frame`,
       ],
     ],
   },
