@@ -192,9 +192,10 @@ export function agentPathSegment(id: string): string {
 }
 
 /**
- * The agent id a detail page path segment names: the reverse of agentPathSegment. A segment that
- * agentPathSegment could not have made (a stray percent sign, a space, hex of the wrong length)
- * names no agent and gives null.
+ * The agent id a detail page path segment names: the reverse of agentPathSegment, and only for the
+ * exact segment agentPathSegment would write. A segment it could not have made (a stray percent
+ * sign, a space, hex of the wrong length or in upper case, a "~" around an id that is its own
+ * segment anyway) names no agent and gives null, so no two paths name the same agent.
  */
 export function agentIdFromPathSegment(segment: string): string | null {
   if (!segment.startsWith(ENCODED_MARK)) return isPlainSegment(segment) ? segment : null;
@@ -204,7 +205,7 @@ export function agentIdFromPathSegment(segment: string): string | null {
   for (let index = 0; index < hex.length; index += 4) {
     id += String.fromCharCode(parseInt(hex.slice(index, index + 4), 16));
   }
-  return id;
+  return agentPathSegment(id) === segment ? id : null;
 }
 
 /** The detail page's path for an agent id (see agentPathSegment). */

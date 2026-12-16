@@ -2,7 +2,8 @@
 /**
  * Mutation check for the Agents page (console #203): the read-only list of agents in
  * client/src/components/MindStone/AgentsView.tsx, one agent's detail page in
- * client/src/components/MindStone/AgentDetailView.tsx, and their admin routes. Each mutant breaks one rule in
+ * client/src/components/MindStone/AgentDetailView.tsx, their admin routes, and the sidebar section
+ * that links to them (client/src/components/MindStone/MindStoneSection.tsx). Each mutant breaks one rule in
  * the real code; the test named for that rule must then fail on an assertion. A mutant counts as
  * killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -32,6 +33,8 @@ const ROUTES = 'client/src/routes/index.tsx';
 const VIEW_SPEC = 'src/components/MindStone/__tests__/AgentsView.spec.tsx';
 const DETAIL = 'client/src/components/MindStone/AgentDetailView.tsx';
 const DETAIL_SPEC = 'src/components/MindStone/__tests__/AgentDetailView.spec.tsx';
+const NAV = 'client/src/components/MindStone/MindStoneSection.tsx';
+const NAV_SPEC = 'src/components/MindStone/__tests__/MindStoneSection.spec.tsx';
 const ROUTE_SPEC = 'src/routes/__tests__/agentsRoute.spec.tsx';
 
 const require = createRequire(import.meta.url);
@@ -490,6 +493,205 @@ const MUTANTS = [
     spec: DETAIL_SPEC,
     kills: [
       'MindStone > Agent detail (console #203) says nothing about images when the agent has no provider',
+    ],
+  },
+  {
+    id: 'D17',
+    name: 'a path segment that is not the canonical one for an id opens that agent',
+    file: VIEW,
+    find: '  return agentPathSegment(id) === segment ? id : null;\n',
+    replace: '  return id;\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      "MindStone > Agent detail (console #203) says the agent isn't in the install's config for a path no card links to",
+      'MindStone > Agent detail path (console #203) reads a segment no card writes as no agent',
+    ],
+  },
+  {
+    id: 'D18',
+    name: 'the detail page reads the router param (percent-decoded) instead of the raw path segment',
+    file: DETAIL,
+    find: "  const segment = param === undefined ? undefined : location.pathname.split('/').pop();\n",
+    replace: '  const segment = param;\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      "MindStone > Agent detail (console #203) says the agent isn't in the install's config for a path no card links to",
+    ],
+  },
+  {
+    id: 'D19',
+    name: 'a long agent name left to be clipped (no wrapping on the name heading)',
+    file: DETAIL,
+    find: '              className="min-w-0 text-2xl font-semibold [overflow-wrap:anywhere]"\n',
+    replace: '              className="text-2xl font-semibold"\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) wraps a long name, id and reason inside the card instead of cutting them off',
+    ],
+  },
+  {
+    id: 'D20',
+    name: 'a long purpose or field value left to be clipped (no wrapping on the definition list)',
+    file: DETAIL,
+    find: '<dl className="mt-3 flex flex-col gap-3 text-sm [&_dd]:[overflow-wrap:anywhere]">',
+    replace: '<dl className="mt-3 flex flex-col gap-3 text-sm">',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) wraps a long name, id and reason inside the card instead of cutting them off',
+    ],
+  },
+  {
+    id: 'D21',
+    name: 'a long agent id left to be clipped (break-all dropped)',
+    file: DETAIL,
+    find: '                  <dd className="break-all" data-testid="ms-agent-detail-id">',
+    replace: '                  <dd data-testid="ms-agent-detail-id">',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) wraps a long name, id and reason inside the card instead of cutting them off',
+    ],
+  },
+  {
+    id: 'D22',
+    name: 'a long talk-switch reason left to be clipped',
+    file: DETAIL,
+    find: '                  className="mt-1 text-sm text-text-secondary [overflow-wrap:anywhere]"\n',
+    replace: '                  className="mt-1 text-sm text-text-secondary"\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) wraps a long name, id and reason inside the card instead of cutting them off',
+    ],
+  },
+  {
+    id: 'D23',
+    name: 'a long pair name left to be clipped',
+    file: DETAIL,
+    find:
+      '                      <span\n' +
+      '                        className="min-w-0 [overflow-wrap:anywhere]"\n',
+    replace: '                      <span\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) wraps a long name, id and reason inside the card instead of cutting them off',
+    ],
+  },
+  {
+    id: 'D24',
+    name: 'a long pair reason left to be clipped',
+    file: DETAIL,
+    find: '                          className="min-w-0 text-xs text-text-secondary [overflow-wrap:anywhere]"\n',
+    replace: '                          className="text-xs text-text-secondary"\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) wraps a long name, id and reason inside the card instead of cutting them off',
+    ],
+  },
+  {
+    id: 'D25',
+    name: 'the removed-model note is a dd with role=status instead of a status inside the dd',
+    file: DETAIL,
+    find:
+      '                    <dd\n' +
+      '                      className="mt-1 rounded border border-status-warning px-2 py-0.5 text-xs text-text-warning"\n' +
+      '                      data-testid="ms-agent-detail-model-removed"\n' +
+      '                    >\n' +
+      '                      <span role="status">{localize(\'com_mindstone_agents_model_removed\')}</span>\n' +
+      '                    </dd>\n',
+    replace:
+      '                    <dd\n' +
+      '                      role="status"\n' +
+      '                      className="mt-1 rounded border border-status-warning px-2 py-0.5 text-xs text-text-warning"\n' +
+      '                      data-testid="ms-agent-detail-model-removed"\n' +
+      '                    >\n' +
+      "                      {localize('com_mindstone_agents_model_removed')}\n" +
+      '                    </dd>\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) shows an amber note when the model was removed from the available list',
+    ],
+  },
+  {
+    id: 'D26',
+    name: 'the agent picked by an id that matches regardless of case',
+    file: DETAIL,
+    find: '  const agent = agentId === null ? null : (agents?.find((item) => item.id === agentId) ?? null);\n',
+    replace:
+      '  const agent =\n' +
+      '    agentId === null\n' +
+      '      ? null\n' +
+      '      : (agents?.find((item) => item.id.toLowerCase() === agentId.toLowerCase()) ?? null);\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) opens the agent whose id matches exactly, not one that differs only in case',
+    ],
+  },
+  {
+    id: 'D27',
+    name: 'matching options that disagree given one answer for reads images',
+    file: DETAIL,
+    find: '  return answers.size === 1 ? [...answers][0] : undefined;\n',
+    replace: '  return answers.size > 0 ? [...answers][0] : undefined;\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) leaves out whether it reads images when matching options disagree',
+    ],
+  },
+  {
+    id: 'D28',
+    name: 'the talk-switch reason never shown on the agent detail page',
+    file: DETAIL,
+    find: '              {agent.talks.reason && (\n',
+    replace: '              {false && (\n',
+    spec: DETAIL_SPEC,
+    kills: ['MindStone > Agent detail (console #203) shows the talk switch state and its reason'],
+  },
+  {
+    id: 'D29',
+    name: 'a pair reason never shown on the agent detail page',
+    file: DETAIL,
+    find: '                      {pair.reason && (\n',
+    replace: '                      {false && (\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) lists every pair with its state, and a one-way pair with its reason',
+    ],
+  },
+  {
+    id: 'D30',
+    name: 'a placeholder name cut to MindStone instead of shown as the gateway sends it',
+    file: DETAIL,
+    find: "              {agent ? name : localize('com_mindstone_agents_title')}\n",
+    replace:
+      "              {agent ? (agent.nameIsPlaceholder ? 'MindStone' : name) : localize('com_mindstone_agents_title')}\n",
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) shows a placeholder name from the gateway as it came, MindStone (research_bot)',
+    ],
+  },
+  {
+    id: 'N1',
+    name: 'the sidebar drops the Agents highlight on an agent detail page',
+    file: NAV,
+    find:
+      '        const current =\n' +
+      '          location.pathname === to ||\n' +
+      "          (to !== '/mindstone' && location.pathname.startsWith(`${to}/`));\n",
+    replace: '        const current = location.pathname === to;\n',
+    spec: NAV_SPEC,
+    kills: [
+      'MindStone sidebar section (#53) keeps the Agents link highlighted on an agent detail page, and not Settings (#203)',
+    ],
+  },
+  {
+    id: 'N2',
+    name: 'the sidebar highlights Settings on every MindStone page',
+    file: NAV,
+    find: "          (to !== '/mindstone' && location.pathname.startsWith(`${to}/`));\n",
+    replace: '          location.pathname.startsWith(`${to}/`);\n',
+    spec: NAV_SPEC,
+    kills: [
+      'MindStone sidebar section (#53) keeps the Agents link highlighted on an agent detail page, and not Settings (#203)',
+      'MindStone sidebar section (#53) highlights Settings only on its own path, not on a MindStone page',
     ],
   },
 ];

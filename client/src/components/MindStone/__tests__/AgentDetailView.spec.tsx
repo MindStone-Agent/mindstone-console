@@ -168,11 +168,20 @@ beforeEach(() => {
 });
 
 describe('MindStone > Agent detail (console #203)', () => {
+  afterEach(() => {
+    for (const mock of [mockPost, mockPut, mockPatch, mockDelete]) {
+      // A check every test here must pass: the detail page sends no write at all.
+      // eslint-disable-next-line jest/no-standalone-expect -- a check every test here must pass
+      expect(mock).not.toHaveBeenCalled();
+    }
+  });
+
   it('shows a loading line while the list is on its way', async () => {
     mockGet.mockImplementation(() => new Promise(() => {}));
     renderDetail('research_bot');
     expect(await textOf('ms-agent-detail-loading')).toBe('Loading agents…');
     expect(screen.queryByTestId('ms-agent-detail-id')).toBeNull();
+    expect(screen.queryByTestId('ms-agent-detail-not-found')).toBeNull();
   });
 
   it('says the gateway could not be reached, and Retry reads the list again', async () => {
@@ -277,10 +286,19 @@ describe('MindStone > Agent detail (console #203)', () => {
   );
 
   it("says the agent isn't in the install's config for a path no card links to", async () => {
-    serve([withAgent({ id: 'bad id' }), withAgent({ id: 'a/b' })]);
+    serve([
+      withAgent({ id: 'bad id' }),
+      withAgent({ id: 'a/b' }),
+      withAgent({ id: 'a+b' }),
+      withAgent({ id: 'a', name: 'Plain A' }),
+    ]);
     for (const path of [
       '/mindstone/agents/bad%20id',
       '/mindstone/agents/a%2Fb',
+      '/mindstone/agents/a+b',
+      '/mindstone/agents/%61',
+      '/mindstone/agents/%72esearch_bot',
+      '/mindstone/agents/~0061',
       '/mindstone/agents/~abc',
       '/mindstone/agents/~0061002F0062',
     ]) {
@@ -300,6 +318,29 @@ describe('MindStone > Agent detail (console #203)', () => {
       expect(screen.queryByTestId('ms-agent-detail-id')).toBeNull();
       view.unmount();
     }
+  });
+
+  it('opens the agent whose id matches exactly, not one that differs only in case', async () => {
+    serve([
+      withAgent({ id: 'research_bot', name: 'Lower bot' }),
+      withAgent({ id: 'Research_Bot', name: 'Upper bot' }),
+    ]);
+    const lower = renderDetail('research_bot');
+    expect(await textOf('ms-agent-detail-id')).toBe('research_bot');
+    expect(screen.getByTestId('ms-agent-detail-name').textContent).toBe('Lower bot');
+    lower.unmount();
+    renderDetail('Research_Bot');
+    expect(await textOf('ms-agent-detail-id')).toBe('Research_Bot');
+    expect(screen.getByTestId('ms-agent-detail-name').textContent).toBe('Upper bot');
+  });
+
+  it('shows a placeholder name from the gateway as it came, MindStone (research_bot)', async () => {
+    serve([withAgent({ name: 'MindStone (research_bot)', nameIsPlaceholder: true })]);
+    renderDetail('research_bot');
+    expect(await textOf('ms-agent-detail-id')).toBe('research_bot');
+    const name = screen.getByTestId('ms-agent-detail-name');
+    expect(name.tagName).toBe('H1');
+    expect(name.textContent).toBe('MindStone (research_bot)');
   });
 
   it('shows the purpose, or No purpose when it is empty', async () => {
@@ -349,6 +390,18 @@ describe('MindStone > Agent detail (console #203)', () => {
     serve(
       [RESEARCH_BOT],
       [{ id: 'qwen3:14b', provider: 'openrouter', pages: 63, readsImages: true }],
+    );
+    renderDetail('research_bot');
+    expect(await textOf('ms-agent-detail-model')).toBe('ollama · qwen3:14b, holds about 63 pages');
+  });
+
+  it('leaves out whether it reads images when matching options disagree', async () => {
+    serve(
+      [RESEARCH_BOT],
+      [
+        { id: 'qwen3:14b', provider: 'ollama', pages: 63, readsImages: true },
+        { id: 'qwen3:14b', provider: 'ollama', pages: 63, readsImages: false },
+      ],
     );
     renderDetail('research_bot');
     expect(await textOf('ms-agent-detail-model')).toBe('ollama · qwen3:14b, holds about 63 pages');
@@ -412,10 +465,48 @@ describe('MindStone > Agent detail (console #203)', () => {
     await screen.findByTestId('ms-agent-detail-id');
     const note = screen.queryByTestId('ms-agent-detail-model-removed');
     expect(note).not.toBeNull();
+    expect(note?.tagName).toBe('DD');
+    expect(note).not.toHaveAttribute('role');
     expect(note?.textContent).toBe(
       'This model was removed from the available list. The agent keeps working until the model is unavailable; choose a replacement.',
     );
+    expect(note?.querySelector('[role="status"]')?.textContent).toBe(
+      'This model was removed from the available list. The agent keeps working until the model is unavailable; choose a replacement.',
+    );
     expect(note).toHaveClass('border-status-warning', 'text-text-warning');
+  });
+
+  it('wraps a long name, id and reason inside the card instead of cutting them off', async () => {
+    serve([
+      withAgent({
+        id: 'x'.repeat(64),
+        name: 'n'.repeat(80),
+        purpose: 'p'.repeat(120),
+        talks: { state: 'config', reason: 'routing.delegation.agents' },
+        pairView: [
+          { id: 'other_bot', name: 'o'.repeat(80), state: 'one-way', reason: 'r'.repeat(80) },
+        ],
+      }),
+    ]);
+    renderDetail('x'.repeat(64));
+    await screen.findByTestId('ms-agent-detail-id');
+    const name = screen.getByTestId('ms-agent-detail-name');
+    expect(name).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
+    const details = screen.getByTestId('ms-agent-detail-id').closest('dl');
+    expect(details).toHaveClass('[&_dd]:[overflow-wrap:anywhere]');
+    expect(screen.getByTestId('ms-agent-detail-id')).toHaveClass('break-all');
+    expect(screen.getByTestId('ms-agent-detail-id').textContent).toBe('x'.repeat(64));
+    expect(screen.getByTestId('ms-agent-detail-talks-reason')).toHaveClass(
+      '[overflow-wrap:anywhere]',
+    );
+    expect(screen.getByTestId('ms-agent-detail-pair-name-other_bot')).toHaveClass(
+      'min-w-0',
+      '[overflow-wrap:anywhere]',
+    );
+    expect(screen.getByTestId('ms-agent-detail-pair-reason-other_bot')).toHaveClass(
+      'min-w-0',
+      '[overflow-wrap:anywhere]',
+    );
   });
 
   it('shows no amber note when the model is still available', async () => {
@@ -481,7 +572,9 @@ describe('MindStone > Agent detail (console #203)', () => {
     ]);
     renderDetail('research_bot');
     expect(await textOf('ms-agent-detail-talks-state')).toBe('One-way, set in config');
-    expect(await textOf('ms-agent-detail-talks-reason')).toBe('routing.delegation.agents');
+    expect(screen.queryByTestId('ms-agent-detail-talks-reason')?.textContent).toBe(
+      'routing.delegation.agents',
+    );
   });
 
   it('lists every pair with its state, and a one-way pair with its reason', async () => {
@@ -494,7 +587,9 @@ describe('MindStone > Agent detail (console #203)', () => {
     expect(await textOf('ms-agent-detail-pair-state-research_bot')).toBe('On');
     expect(await textOf('ms-agent-detail-pair-name-other_bot')).toBe('Other bot');
     expect(await textOf('ms-agent-detail-pair-state-other_bot')).toBe('One-way');
-    expect(await textOf('ms-agent-detail-pair-reason-other_bot')).toBe('routing.delegation.agents');
+    expect(screen.queryByTestId('ms-agent-detail-pair-reason-other_bot')?.textContent).toBe(
+      'routing.delegation.agents',
+    );
     expect(screen.queryByTestId('ms-agent-detail-pair-reason-default')).toBeNull();
     first.unmount();
     serve([
@@ -631,10 +726,21 @@ describe('MindStone > Agent detail path (console #203)', () => {
 
   it('reads a segment no card writes as no agent', () => {
     expect(
-      ['', '.', '..', 'bad id', 'a%2Fb', '%', '~abc', '~0061002F0062', '~006g', 'a~b'].map(
-        agentIdFromPathSegment,
-      ),
-    ).toEqual([null, null, null, null, null, null, null, null, null, null]);
+      [
+        '',
+        '.',
+        '..',
+        'bad id',
+        'a%2Fb',
+        '%',
+        '~abc',
+        '~0061002F0062',
+        '~006g',
+        'a~b',
+        '~0061',
+        '~00720065007300650061007200630068005f0062006f0074',
+      ].map(agentIdFromPathSegment),
+    ).toEqual([null, null, null, null, null, null, null, null, null, null, null, null]);
   });
 
   it('shows the list when an agent id holds a lone surrogate', async () => {

@@ -7,7 +7,7 @@
  * path names the agent through agentPathSegment, the same helper the card's link uses.
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
 import {
@@ -134,9 +134,13 @@ export function pairStateText(pair: AgentPairView, localize: Localize): string {
 export default function MindStoneAgentDetailView() {
   const localize = useLocalize();
   const navigate = useNavigate();
-  const { agentId: segment } = useParams<{ agentId: string }>();
-  // The card links with agentPathSegment, whose characters React Router passes through unchanged,
-  // so the param is the segment as the card wrote it. A segment no card writes names no agent.
+  const location = useLocation();
+  const { agentId: param } = useParams<{ agentId: string }>();
+  // The card links with agentPathSegment, whose characters a URL keeps as they are, and its
+  // result is the canonical segment for the id. React Router percent-decodes the param before the
+  // page sees it (%61 would arrive as "a"), so the id is read from the raw path segment instead:
+  // a segment no card writes, that one included, names no agent.
+  const segment = param === undefined ? undefined : location.pathname.split('/').pop();
   const agentId = segment === undefined ? null : agentIdFromPathSegment(segment);
   const [agents, setAgents] = useState<AgentView[] | null>(null);
   const [models, setModels] = useState<ModelOptionView[]>([]);
@@ -185,7 +189,10 @@ export default function MindStoneAgentDetailView() {
             {localize('com_mindstone_agents_back')}
           </Link>
           <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-semibold" data-testid="ms-agent-detail-name">
+            <h1
+              className="min-w-0 text-2xl font-semibold [overflow-wrap:anywhere]"
+              data-testid="ms-agent-detail-name"
+            >
               {agent ? name : localize('com_mindstone_agents_title')}
             </h1>
             {agent !== null && badge !== null && (
@@ -258,12 +265,14 @@ export default function MindStoneAgentDetailView() {
               <h2 className="text-lg font-medium">
                 {localize('com_mindstone_agents_detail_details')}
               </h2>
-              <dl className="mt-3 flex flex-col gap-3 text-sm">
+              <dl className="mt-3 flex flex-col gap-3 text-sm [&_dd]:[overflow-wrap:anywhere]">
                 <div>
                   <dt className="text-xs text-text-secondary">
                     {localize('com_mindstone_agents_field_id')}
                   </dt>
-                  <dd data-testid="ms-agent-detail-id">{visibleText(agent.id)}</dd>
+                  <dd className="break-all" data-testid="ms-agent-detail-id">
+                    {visibleText(agent.id)}
+                  </dd>
                 </div>
                 <div>
                   <dt className="text-xs text-text-secondary">
@@ -290,11 +299,10 @@ export default function MindStoneAgentDetailView() {
                   </dd>
                   {agent.model.allowed === false && (
                     <dd
-                      role="status"
                       className="mt-1 rounded border border-status-warning px-2 py-0.5 text-xs text-text-warning"
                       data-testid="ms-agent-detail-model-removed"
                     >
-                      {localize('com_mindstone_agents_model_removed')}
+                      <span role="status">{localize('com_mindstone_agents_model_removed')}</span>
                     </dd>
                   )}
                 </div>
@@ -334,7 +342,7 @@ export default function MindStoneAgentDetailView() {
               </p>
               {agent.talks.reason && (
                 <p
-                  className="mt-1 text-sm text-text-secondary"
+                  className="mt-1 text-sm text-text-secondary [overflow-wrap:anywhere]"
                   data-testid="ms-agent-detail-talks-reason"
                 >
                   {visibleText(agent.talks.reason)}
@@ -348,7 +356,10 @@ export default function MindStoneAgentDetailView() {
                       className="flex flex-wrap items-center gap-2 text-sm"
                       data-testid={`ms-agent-detail-pair-${pair.id}`}
                     >
-                      <span data-testid={`ms-agent-detail-pair-name-${pair.id}`}>
+                      <span
+                        className="min-w-0 [overflow-wrap:anywhere]"
+                        data-testid={`ms-agent-detail-pair-name-${pair.id}`}
+                      >
                         {visibleText(pair.name)}
                       </span>
                       <span className={chip} data-testid={`ms-agent-detail-pair-state-${pair.id}`}>
@@ -356,7 +367,7 @@ export default function MindStoneAgentDetailView() {
                       </span>
                       {pair.reason && (
                         <span
-                          className="text-xs text-text-secondary"
+                          className="min-w-0 text-xs text-text-secondary [overflow-wrap:anywhere]"
                           data-testid={`ms-agent-detail-pair-reason-${pair.id}`}
                         >
                           {visibleText(pair.reason)}

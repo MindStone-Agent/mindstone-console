@@ -58,7 +58,12 @@ const MindStoneSection = memo(function MindStoneSection() {
         {localize('com_mindstone_nav')}
       </h2>
       {MINDSTONE_PAGES.map(({ to, label, icon: Icon }) => {
-        const current = location.pathname === to;
+        // A page keeps its link highlighted on the pages under it, such as an agent's details
+        // under /mindstone/agents. Settings sits at /mindstone, the parent of every MindStone
+        // path, so only its own path highlights it.
+        const current =
+          location.pathname === to ||
+          (to !== '/mindstone' && location.pathname.startsWith(`${to}/`));
         return (
           <a
             key={to}
