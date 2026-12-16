@@ -159,6 +159,33 @@ describe('MindStone > Agents (console #203)', () => {
     expect(screen.queryByTestId('ms-agent-model-removed-research_bot')).toBeNull();
   });
 
+  it('does not repeat a provider the model id already names', async () => {
+    serve([
+      withAgent({ model: { ...RESEARCH_BOT.model, id: 'ollama/glm-5.3-flash:cloud' } }),
+      withAgent({
+        id: 'mirror_bot',
+        name: 'Mirror bot',
+        model: { ...RESEARCH_BOT.model, id: 'ollama-mirror/qwen3:14b' },
+      }),
+    ]);
+    renderView();
+    expect(await textOf('ms-agent-model-research_bot')).toBe(
+      'ollama/glm-5.3-flash:cloud, about 63 pages',
+    );
+    expect(await textOf('ms-agent-model-mirror_bot')).toBe(
+      'ollama · ollama-mirror/qwen3:14b, about 63 pages',
+    );
+  });
+
+  it('keeps the model chip on one line, cut with an ellipsis, with the full text as its tooltip', async () => {
+    renderView();
+    const chip = await screen.findByTestId('ms-agent-model-research_bot');
+    expect(chip.className.split(/\s+/)).toEqual(
+      expect.arrayContaining(['truncate', 'max-w-full', 'min-w-0']),
+    );
+    expect(chip).toHaveAttribute('title', 'ollama · qwen3:14b, about 63 pages');
+  });
+
   it('shows the model chip without a provider', async () => {
     serve([withAgent({ model: { ...RESEARCH_BOT.model, provider: null } })]);
     renderView();
@@ -337,8 +364,6 @@ describe('MindStone > Agents (console #203)', () => {
     expect(chat).toHaveAccessibleDescription(
       "This agent's id can't be opened from the Console; rename it in the config.",
     );
-    expect(screen.getByTestId('ms-agent-edit-bad id')).toBeDisabled();
-    expect(screen.getByTestId('ms-agent-remove-bad id')).toBeDisabled();
   });
 
   it('disables Chat for an id that cannot be opened even when the gateway marks it addressable', async () => {
@@ -353,8 +378,6 @@ describe('MindStone > Agents (console #203)', () => {
     );
     expect(screen.queryByTestId('ms-agent-chat-bad id')).not.toBeNull();
     expect(screen.getByTestId('ms-agent-chat-bad id')).toBeDisabled();
-    expect(screen.getByTestId('ms-agent-edit-bad id')).toBeDisabled();
-    expect(screen.getByTestId('ms-agent-remove-bad id')).toBeDisabled();
   });
 
   it('keeps Chat enabled for a non-addressable agent whose id can be opened', async () => {
@@ -364,8 +387,6 @@ describe('MindStone > Agents (console #203)', () => {
     const chat = await screen.findByTestId('ms-agent-chat-research_bot');
     expect(chat).not.toBeDisabled();
     expect(screen.queryByTestId('ms-agent-readonly-research_bot')).toBeNull();
-    expect(screen.getByTestId('ms-agent-edit-research_bot')).toBeDisabled();
-    expect(screen.getByTestId('ms-agent-remove-research_bot')).toBeDisabled();
     fireEvent.click(chat);
     expect(screen.getByTestId('where').textContent).toBe(
       '/c/new?endpoint=MindStone&model=mindstone%2Fresearch_bot',
@@ -419,20 +440,18 @@ describe('MindStone > Agents (console #203)', () => {
     );
   });
 
-  it('Edit and Remove are disabled with the editor tooltip and send no request', async () => {
+  it('shows no Edit or Remove until the agent editor arrives, and sends no request', async () => {
+    serve([...AGENTS, withAgent({ id: 'bad id' })]);
     renderView();
-    const edit = await screen.findByTestId('ms-agent-edit-research_bot');
-    const remove = screen.getByTestId('ms-agent-remove-research_bot');
-    expect(edit).toBeDisabled();
-    expect(edit).toHaveAttribute('title', 'Arrives with the agent editor');
-    expect(describedBy(edit)).toBe('Arrives with the agent editor');
-    expect(edit).toHaveAccessibleDescription('Arrives with the agent editor');
-    expect(remove).toBeDisabled();
-    expect(remove).toHaveAttribute('title', 'Arrives with the agent editor');
-    expect(describedBy(remove)).toBe('Arrives with the agent editor');
-    expect(remove).toHaveAccessibleDescription('Arrives with the agent editor');
-    fireEvent.click(edit);
-    fireEvent.click(remove);
+    const list = await screen.findByTestId('ms-agents-list');
+    const cards = list.querySelectorAll('li');
+    expect(cards).toHaveLength(AGENTS.length + 1);
+    for (const card of Array.from(cards)) {
+      const labels = Array.from(card.querySelectorAll('button')).map((b) => b.textContent);
+      expect(labels).toEqual(['Chat']);
+    }
+    expect(screen.queryByRole('button', { name: /edit|remove/i })).toBeNull();
+    for (const button of screen.getAllByRole('button')) fireEvent.click(button);
     expect(mockPost).not.toHaveBeenCalled();
     expect(mockPut).not.toHaveBeenCalled();
     expect(mockPatch).not.toHaveBeenCalled();
