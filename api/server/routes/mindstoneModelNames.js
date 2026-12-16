@@ -77,8 +77,13 @@ async function gatewayError(what, response) {
   return new Error(`gateway ${what} ${response.status}${code ? ` ${code}` : ''}`);
 }
 
-/** The titles setup gives an agent before its identity has a name of its own: "MindStone Agent" on a fresh install, "MindStone Agent Identity Pending" before that. */
-const PLACEHOLDER_TITLE = /^mindstone agent(?: identity pending)?$/i;
+/**
+ * The titles setup gives an agent before its identity has a name of its own. The gateway sends the
+ * identity file's heading as the name with no placeholder flag, so the Console decides: "Default
+ * MindStone Agent" is the heading MindStone-Agent's installer writes (scripts/init-runtime.sh), and
+ * "MindStone Agent" and "MindStone Agent Identity Pending" are the titles earlier setups used.
+ */
+const PLACEHOLDER_TITLE = /^(?:default )?mindstone agent(?: identity pending)?$/i;
 
 /** An agent without a name of its own reads as MindStone, not as its id or setup's placeholder. */
 function fallbackName(id) {

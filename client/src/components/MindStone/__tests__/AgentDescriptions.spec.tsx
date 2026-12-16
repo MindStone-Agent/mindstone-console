@@ -94,6 +94,12 @@ describe('menuAgentName', () => {
   it("gives an agent the name the model menu gives it: its own, or MindStone in place of setup's placeholder", () => {
     expect(menuAgentName('default', 'Juniper')).toBe('Juniper');
     expect(menuAgentName('default', 'MindStone Agent')).toBe('MindStone');
+    // MindStone-Agent's installer heading (scripts/init-runtime.sh).
+    expect(menuAgentName('default', 'Default MindStone Agent')).toBe('MindStone');
+    expect(menuAgentName('helper', 'default mindstone agent')).toBe('MindStone (helper)');
+    expect(menuAgentName('kept', 'Default MindStone Agent Smith')).toBe(
+      'Default MindStone Agent Smith',
+    );
     expect(menuAgentName('default', 'mindstone agent identity pending')).toBe('MindStone');
     expect(menuAgentName('default', undefined)).toBe('MindStone');
     expect(menuAgentName('analyst', 'MindStone Agent')).toBe('MindStone (analyst)');

@@ -85,8 +85,12 @@ export function describedAgents(
     }));
 }
 
-/** The titles setup gives an agent before it has a name of its own, as the names route knows them. */
-const PLACEHOLDER_TITLE = /^mindstone agent(?: identity pending)?$/i;
+/**
+ * The titles setup gives an agent before it has a name of its own, as the names route knows them:
+ * "Default MindStone Agent" (MindStone-Agent's installer, scripts/init-runtime.sh), "MindStone Agent"
+ * and "MindStone Agent Identity Pending".
+ */
+const PLACEHOLDER_TITLE = /^(?:default )?mindstone agent(?: identity pending)?$/i;
 
 /**
  * The name the model menu shows for an agent when the menu's names cannot be
