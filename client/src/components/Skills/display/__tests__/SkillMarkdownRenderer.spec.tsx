@@ -73,6 +73,23 @@ describe('SkillMarkdownRenderer', () => {
     expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', href);
   });
 
+  it('shows an image from another host as a placeholder, with no img before the click', () => {
+    const { container } = renderMarkdown('![diagram](https://images.example.net/skill.png?v=2)');
+
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByTestId('markdown-image-placeholder')).toHaveTextContent('diagram');
+    expect(screen.getByRole('link', { name: /Image from images\.example\.net/ })).toHaveAttribute(
+      'href',
+      'https://images.example.net/skill.png?v=2',
+    );
+  });
+
+  it('still shows an image served by the install', () => {
+    const { container } = renderMarkdown('![logo](/images/skill/logo.png)');
+
+    expect(container.querySelector('img')?.getAttribute('src')).toBe('/images/skill/logo.png');
+  });
+
   it('continues to sanitize unsafe URL protocols', () => {
     renderMarkdown('[unsafe](javascript:alert(1))');
 
