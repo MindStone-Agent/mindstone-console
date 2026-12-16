@@ -279,7 +279,8 @@ function actorIconSources(content: string, isLocal: IsLocalSource): RemoteDiagra
 
 const CSS_ESCAPE = String.raw`\\(?:[0-9A-Fa-f]{1,6}\s?|[^\n0-9A-Fa-f])`;
 const CSS_NAME = String.raw`(?:-?(?:[A-Za-z_]|${CSS_ESCAPE})(?:[\w-]|${CSS_ESCAPE})*)`;
-const CSS_FUNCTION = new RegExp(`(${CSS_NAME})\\(`, 'g');
+/** A name starts at a boundary, so a long word is scanned once rather than from every letter. */
+const CSS_FUNCTION = new RegExp(`(?<![\\w\\\\-])(${CSS_NAME})\\(`, 'g');
 const CSS_AT_RULE = new RegExp(`@(${CSS_NAME})`, 'g');
 
 /** CSS functions that load a resource by URL (CSS Values 4, CSS Images 4). */
@@ -351,17 +352,22 @@ function cssSources(content: string, isLocal: IsLocalSource): RemoteDiagramSourc
   }
   for (const match of content.matchAll(CSS_AT_RULE)) {
     if (FETCHING_AT_RULES.has(unescapeCss(match[1]).toLowerCase())) {
-      found.push({ kind: 'css', host: firstHost(content.slice(match.index ?? 0)) });
+      const from = match.index ?? 0;
+      found.push({ kind: 'css', host: firstHost(content.slice(from, from + 500)) });
     }
   }
   return found;
 }
 
 /**
- * Mermaid turns `\r` into `\n` before lexing. A `\r` before `\n` changes nothing below; a lone
- * `\r`, U+2028 or U+2029 is not read here at all.
+ * Mermaid's lexers skip any whitespace, and turn `\r` into `\n`. Only space, tab, `\n` and a `\r`
+ * before `\n` are read here; any other whitespace (a lone `\r`, a vertical tab, a form feed, a
+ * no-break space, U+2028 and the rest of Unicode's spaces) makes the text unreadable.
  */
-const ODD_LINE_BREAK = /\r(?!\n)|[\u2028\u2029]/;
+const ODD_WHITESPACE = /\r(?!\n)|[^\S \t\n\r]/;
+
+/** Mermaid's own default `maxTextSize`: it refuses longer text, and so does this check. */
+export const MAX_DIAGRAM_TEXT = 50_000;
 
 /**
  * Every source in the diagram that would be requested from somewhere `isLocal` rejects, plus an
@@ -372,7 +378,7 @@ export function findRemoteDiagramSources(
   isLocal: IsLocalSource,
 ): RemoteDiagramSource[] {
   try {
-    if (ODD_LINE_BREAK.test(content)) {
+    if (content.length > MAX_DIAGRAM_TEXT || ODD_WHITESPACE.test(content)) {
       return [UNREADABLE];
     }
     return [

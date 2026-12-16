@@ -6,6 +6,7 @@ import {
   MERMAID_LABEL_SANITIZER,
   findRemoteDiagramSources,
   RemoteDiagramSourcesError,
+  MAX_DIAGRAM_TEXT,
   setDiagramSourceCheckForTests,
   isDiagramSourceCheckEnabled,
 } from '../sources';
@@ -262,6 +263,29 @@ describe('text the check cannot read', () => {
     ['a paragraph separator', 'flowchart TD\u2029  A --> B'],
   ])('refuses %s as a line break', (_label, content) => {
     expect(check(content)).toEqual([{ kind: 'unreadable', host: null }]);
+  });
+
+  it.each([
+    ['a vertical tab', '\u000b'],
+    ['a form feed', '\u000c'],
+    ['a no-break space', '\u00a0'],
+    ['an ideographic space', '\u3000'],
+  ])('refuses %s before a statement, which mermaid reads as a space', (_label, space) => {
+    const content = `sequenceDiagram\n  participant A\n${space}properties A: {"icon": "https://remote.example/x.png"}\n  A->>A: hi`;
+    expect(check(content)).toEqual([{ kind: 'unreadable', host: null }]);
+  });
+
+  it('refuses text longer than mermaid accepts', () => {
+    const content = `flowchart TD\n  A --> B\n  %% ${'a'.repeat(MAX_DIAGRAM_TEXT)}`;
+    expect(check(content)).toEqual([{ kind: 'unreadable', host: null }]);
+  });
+
+  it('reads a diagram with one very long word quickly', () => {
+    const content = `flowchart TD\n  A --> B\n  %% ${'a'.repeat(MAX_DIAGRAM_TEXT - 100)}`;
+    const started = performance.now();
+
+    expect(check(content)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('reads CRLF line endings as mermaid does', () => {

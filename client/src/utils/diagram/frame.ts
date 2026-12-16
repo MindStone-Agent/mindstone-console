@@ -16,6 +16,10 @@ import type { MermaidConfig } from 'mermaid';
  *   `Cross-Origin-Resource-Policy: same-origin` refuses.
  * - A `srcdoc` frame inherits the page's CSP as well, so when the Console sends one, the frame's
  *   scripts carry the page's nonce and both policies hold.
+ * - The page hands the frame a `MessagePort` once, when the frame first reports in, and diagrams
+ *   and results travel only over that port. A frame that loads a second document (it navigated
+ *   itself) is dropped along with its port, and the next diagram gets a new frame, so a document
+ *   the frame navigates to never receives a diagram or answers for one.
  */
 
 export const FRAME_SANDBOX = 'allow-scripts';
@@ -29,50 +33,60 @@ export const frameContentSecurityPolicy = (nonce: string): string =>
     'font-src data:',
   ].join('; ');
 
-/** Runs in the frame: loads mermaid from the source it is sent, then renders one diagram at a time. */
+/**
+ * Runs in the frame. It takes one thing from the page by `postMessage`, a `load` with mermaid's
+ * source and a `MessagePort`; every render request and result then goes over that port, which a
+ * document the frame might navigate to never holds.
+ */
 const BOOTSTRAP = `(() => {
   const nonce = document.currentScript.nonce;
-  const send = (message) => parent.postMessage(message, '*');
+  let port = null;
   let queue = Promise.resolve();
   const clearDiagram = (id) => {
     for (const prefix of ['', 'd', 'i']) {
       document.getElementById(prefix + id)?.remove();
     }
   };
+  const render = (data) => async () => {
+    try {
+      await window.mermaid.parse(data.text);
+      window.mermaid.initialize(data.config);
+      const result = await window.mermaid.render(data.id, data.text);
+      port.postMessage({ type: 'result', requestId: data.requestId, svg: result.svg });
+    } catch (error) {
+      port.postMessage({
+        type: 'result',
+        requestId: data.requestId,
+        error: String((error && error.message) || error || 'Invalid mermaid syntax'),
+      });
+    } finally {
+      clearDiagram(data.id);
+    }
+  };
   addEventListener('message', (event) => {
-    if (event.source !== parent || !event.data) {
+    const data = event.data;
+    if (event.source !== parent || !data || data.type !== 'load' || !event.ports[0]) {
       return;
     }
-    const data = event.data;
-    if (data.type === 'load' && typeof data.source === 'string' && !window.mermaid) {
+    if (port) {
+      port.close();
+    }
+    port = event.ports[0];
+    if (!window.mermaid && typeof data.source === 'string') {
       const script = document.createElement('script');
       script.nonce = nonce;
       script.textContent = data.source;
       document.head.appendChild(script);
-      send({ type: window.mermaid ? 'ready' : 'failed' });
-      return;
     }
-    if (data.type !== 'render') {
-      return;
-    }
-    queue = queue.then(async () => {
-      try {
-        await window.mermaid.parse(data.text);
-        window.mermaid.initialize(data.config);
-        const result = await window.mermaid.render(data.id, data.text);
-        send({ type: 'result', requestId: data.requestId, svg: result.svg });
-      } catch (error) {
-        send({
-          type: 'result',
-          requestId: data.requestId,
-          error: String((error && error.message) || error || 'Invalid mermaid syntax'),
-        });
-      } finally {
-        clearDiagram(data.id);
+    port.onmessage = (portEvent) => {
+      const request = portEvent.data;
+      if (request && request.type === 'render') {
+        queue = queue.then(render(request));
       }
-    });
+    };
+    port.postMessage({ type: window.mermaid ? 'ready' : 'failed' });
   });
-  send({ type: 'booted' });
+  parent.postMessage({ type: 'booted' }, '*');
 })();`;
 
 const escapeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
@@ -105,20 +119,25 @@ type Pending = {
   timer: ReturnType<typeof setTimeout>;
 };
 
-type FrameMessage =
-  | { type: 'booted' }
+type PortMessage =
   | { type: 'ready' }
   | { type: 'failed' }
-  | { type: 'result'; requestId: number; svg?: string; error?: string };
+  | { type: 'result'; requestId: number; svg?: unknown; error?: unknown };
 
 interface DiagramFrame {
   iframe: HTMLIFrameElement;
   ready: Promise<void>;
   pending: Map<number, Pending>;
   nextRequestId: number;
+  /** `load` events seen. The first is the `srcdoc` document; any later one is a navigation. */
+  loads: number;
+  port: MessagePort | null;
+  dispose: () => void;
 }
 
 let current: DiagramFrame | null = null;
+
+const resetError = () => new Error('The diagram renderer was reset');
 
 function createFrame(): DiagramFrame {
   const iframe = document.createElement('iframe');
@@ -130,47 +149,101 @@ function createFrame(): DiagramFrame {
   iframe.style.cssText =
     'position:fixed;left:-20000px;top:0;width:1200px;height:800px;opacity:0;pointer-events:none;border:0';
 
-  const pending = new Map<number, Pending>();
-  const ready = new Promise<void>((resolve, reject) => {
-    const onMessage = (event: MessageEvent<FrameMessage>) => {
-      if (event.source !== iframe.contentWindow || event.data == null) {
+  const frame: DiagramFrame = {
+    iframe,
+    ready: Promise.resolve(),
+    pending: new Map<number, Pending>(),
+    nextRequestId: 1,
+    loads: 0,
+    port: null,
+    dispose: () => undefined,
+  };
+
+  frame.ready = new Promise<void>((resolve, reject) => {
+    let handshaken = false;
+
+    const onPortMessage = (event: MessageEvent<PortMessage>) => {
+      const message = event.data;
+      if (frame.loads > 1 || message == null) {
         return;
       }
-      const message = event.data;
-      if (message.type === 'booted') {
-        import('mermaid/dist/mermaid.min.js?raw')
-          .then(({ default: source }) =>
-            iframe.contentWindow?.postMessage({ type: 'load', source }, '*'),
-          )
-          .catch(reject);
-      } else if (message.type === 'ready') {
+      if (message.type === 'ready') {
         resolve();
       } else if (message.type === 'failed') {
         reject(new Error('Failed to load mermaid library'));
       } else if (message.type === 'result') {
-        const request = pending.get(message.requestId);
-        if (!request) {
+        const request = frame.pending.get(message.requestId);
+        const settled = typeof message.svg === 'string' || typeof message.error === 'string';
+        if (!request || !settled) {
           return;
         }
-        pending.delete(message.requestId);
+        frame.pending.delete(message.requestId);
         clearTimeout(request.timer);
-        if (message.error != null) {
+        if (typeof message.error === 'string') {
           request.reject(new Error(message.error));
         } else {
-          request.resolve(message.svg ?? '');
+          request.resolve(message.svg as string);
         }
       }
     };
-    window.addEventListener('message', onMessage);
+
+    /* The page answers one `booted`, from the frame's own window, before anything has navigated it. */
+    const onWindowMessage = (event: MessageEvent<{ type?: string } | null>) => {
+      if (
+        event.source !== iframe.contentWindow ||
+        handshaken ||
+        frame.loads > 1 ||
+        event.data?.type !== 'booted'
+      ) {
+        return;
+      }
+      handshaken = true;
+      const channel = new MessageChannel();
+      frame.port = channel.port1;
+      channel.port1.onmessage = onPortMessage;
+      const frameWindow = event.source as Window;
+      import('mermaid/dist/mermaid.min.js?raw')
+        .then(({ default: source }) =>
+          frameWindow.postMessage({ type: 'load', source }, '*', [channel.port2]),
+        )
+        .catch(reject);
+    };
+    window.addEventListener('message', onWindowMessage);
+
+    frame.dispose = () => {
+      window.removeEventListener('message', onWindowMessage);
+      frame.port?.close();
+      frame.port = null;
+      for (const request of frame.pending.values()) {
+        clearTimeout(request.timer);
+        request.reject(resetError());
+      }
+      frame.pending.clear();
+      iframe.remove();
+      if (current === frame) {
+        current = null;
+      }
+      reject(resetError());
+    };
+  });
+  frame.ready.catch(() => undefined);
+
+  /* A second load means the frame left its own document: drop it, and with it the port. */
+  iframe.addEventListener('load', () => {
+    frame.loads += 1;
+    if (frame.loads > 1) {
+      frame.dispose();
+    }
   });
 
   iframe.srcdoc = frameDocument(pageNonce() ?? randomNonce());
   document.body.appendChild(iframe);
-  return { iframe, ready, pending, nextRequestId: 1 };
+  return frame;
 }
 
 function diagramFrame(): DiagramFrame {
-  if (current == null || !current.iframe.isConnected) {
+  if (current == null || !current.iframe.isConnected || current.loads > 1) {
+    current?.dispose();
     current = createFrame();
   }
   return current;
@@ -187,6 +260,10 @@ export interface FrameRenderRequest {
 export async function renderDiagramInFrame({ id, text, config }: FrameRenderRequest) {
   const frame = diagramFrame();
   await frame.ready;
+  const port = frame.port;
+  if (frame.loads > 1 || port == null) {
+    throw resetError();
+  }
   const requestId = frame.nextRequestId++;
   return new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -194,9 +271,12 @@ export async function renderDiagramInFrame({ id, text, config }: FrameRenderRequ
       reject(new Error('The diagram took too long to render'));
     }, RENDER_TIMEOUT_MS);
     frame.pending.set(requestId, { resolve, reject, timer });
-    frame.iframe.contentWindow?.postMessage(
-      { type: 'render', requestId, id, text, config: JSON.parse(JSON.stringify(config)) },
-      '*',
-    );
+    port.postMessage({
+      type: 'render',
+      requestId,
+      id,
+      text,
+      config: JSON.parse(JSON.stringify(config)),
+    });
   });
 }

@@ -14,7 +14,7 @@ const { MERMAID_LOCKS, isRemoteDiagramSourcesError } = sources;
  * jsdom can't host the sandboxed frame mermaid runs in, so the frame is a stand-in that requests
  * every address in the diagram, as an unconfined renderer would. The request log then shows
  * whether the hook let a diagram reach the renderer at all. The frame itself is tested in
- * Chromium (`e2e/specs/diagrams/`).
+ * Chromium (`e2e/diagrams/`).
  */
 jest.mock('~/utils/diagram/frame', () => ({
   renderDiagramInFrame: jest.fn(),

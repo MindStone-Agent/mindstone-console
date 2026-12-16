@@ -44,13 +44,30 @@ function Case({ id }: { id: string }) {
   );
 }
 
+/** `window.addDiagramCase(id)` adds a case after the page has loaded. */
+function Cases({ initial }: { initial: string[] }) {
+  const [ids, setIds] = React.useState(initial);
+  React.useEffect(() => {
+    (window as unknown as { addDiagramCase: (id: string) => void }).addDiagramCase = (id) =>
+      setIds((previous) => (id in DIAGRAM_CASES ? [...previous, id] : previous));
+    document.body.dataset.harnessReady = 'true';
+  }, []);
+  return (
+    <main className="mx-auto max-w-[900px] p-4">
+      {ids.map((id) => (
+        <Case key={id} id={id} />
+      ))}
+    </main>
+  );
+}
+
 async function main() {
   const params = new URLSearchParams(window.location.search);
   if (params.get('check') === 'off') {
     (sources as SourceCheckSwitch).setDiagramSourceCheckForTests?.(false);
   }
   await initializeI18n();
-  const ids = (params.get('case') ?? '').split(',').filter((id) => id in DIAGRAM_CASES);
+  const initial = (params.get('case') ?? '').split(',').filter((id) => id in DIAGRAM_CASES);
   createRoot(document.getElementById('root') as HTMLElement).render(
     <QueryClientProvider client={new QueryClient()}>
       <RecoilRoot>
@@ -59,11 +76,7 @@ async function main() {
             <MemoryRouter initialEntries={['/c/c1']}>
               <ArtifactProvider>
                 <CodeBlockProvider>
-                  <main className="mx-auto max-w-[900px] p-4">
-                    {ids.map((id) => (
-                      <Case key={id} id={id} />
-                    ))}
-                  </main>
+                  <Cases initial={initial} />
                 </CodeBlockProvider>
               </ArtifactProvider>
             </MemoryRouter>
@@ -72,7 +85,6 @@ async function main() {
       </RecoilRoot>
     </QueryClientProvider>,
   );
-  document.body.dataset.harnessReady = 'true';
 }
 
 main();

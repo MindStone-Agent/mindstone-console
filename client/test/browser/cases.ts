@@ -21,6 +21,9 @@ export const REMOTE_DIAGRAMS: Record<string, string> = {
 export const DIAGRAM_CASES: Record<string, string> = {
   ...REMOTE_DIAGRAMS,
   plain: 'flowchart TD\n  A[Start] --> B[End]',
+  plainAgain: 'flowchart LR\n  C[Again] --> D[Done]',
+  /** Text that must never reach a document the frame navigated to. */
+  secret: 'flowchart TD\n  Secret[conversation text SECRET-123] --> B',
   /** Drawn: the label sanitizer drops the `<img>`, and the frame would refuse it anyway. */
   labelImage: `flowchart TD\n  A["<img src='${R}/label.png'> hi"] --> B`,
 };

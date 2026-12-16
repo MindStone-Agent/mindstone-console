@@ -673,10 +673,73 @@ root.render(<App />);
   };
 };
 
-/** Sanitize mermaid SVG and serialize as XML, preserving foreignObject HTML (cure53/DOMPurify#1002). */
-export const sanitizeMermaidSvg = (svg: string): string =>
-  new XMLSerializer().serializeToString(
-    DOMPurify().sanitize(svg, {
+/** Attributes that make a viewer request an address. Only `#fragment` and `data:` values stay. */
+const ADDRESS_ATTRIBUTES = [
+  'href',
+  'xlink:href',
+  'src',
+  'srcset',
+  'poster',
+  'data',
+  'background',
+  'action',
+  'formaction',
+];
+const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi;
+/** Text that could load a resource in a way the `url()` rewrite below doesn't read. */
+const CSS_UNREAD = /\\|(?:image-set|image|cross-fade|src)\(/i;
+const CSS_REFERENCE = /url\(|@import|\\|(?:image-set|image|cross-fade|src)\(/i;
+
+const isLocalReference = (value: string) => /^\s*(?:#|data:)/i.test(value);
+
+/**
+ * CSS with every reference to another document removed: `@import` rules go, and a `url()` that
+ * isn't `#fragment` or `data:` becomes `none`. CSS with an escape or a string-taking image function
+ * is dropped whole; mermaid's own output has neither.
+ */
+function stripCssReferences(css: string): string {
+  if (CSS_UNREAD.test(css)) {
+    return '';
+  }
+  return css
+    .replace(/@import[^;]*;?/gi, '')
+    .replace(CSS_URL, (whole: string, double?: string, single?: string, bare?: string) =>
+      isLocalReference(double ?? single ?? bare ?? '') ? whole : 'none',
+    );
+}
+
+/** Removes from each element whatever would make a viewer of the SVG request another address. */
+function stripReferences(node: Element) {
+  for (const name of ADDRESS_ATTRIBUTES) {
+    const value = node.getAttribute(name);
+    if (value != null && !isLocalReference(value)) {
+      node.removeAttribute(name);
+    }
+  }
+  for (const attribute of Array.from(node.attributes ?? [])) {
+    if (CSS_REFERENCE.test(attribute.value)) {
+      const cleaned = stripCssReferences(attribute.value);
+      if (cleaned) {
+        node.setAttribute(attribute.name, cleaned);
+      } else {
+        node.removeAttribute(attribute.name);
+      }
+    }
+  }
+  if (node.nodeName.toLowerCase() === 'style') {
+    node.textContent = stripCssReferences(node.textContent ?? '');
+  }
+}
+
+/**
+ * Sanitize mermaid SVG and serialize as XML, preserving foreignObject HTML (cure53/DOMPurify#1002).
+ * References to other documents are removed as well, so an exported SVG loads nothing either.
+ */
+export const sanitizeMermaidSvg = (svg: string): string => {
+  const purify = DOMPurify();
+  purify.addHook('afterSanitizeAttributes', stripReferences);
+  return new XMLSerializer().serializeToString(
+    purify.sanitize(svg, {
       USE_PROFILES: { svg: true, svgFilters: true, html: true },
       ADD_TAGS: ['foreignObject', 'use', 'switch'],
       ADD_ATTR: [
@@ -690,3 +753,4 @@ export const sanitizeMermaidSvg = (svg: string): string =>
       RETURN_DOM_FRAGMENT: true,
     }),
   );
+};

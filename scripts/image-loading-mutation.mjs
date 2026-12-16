@@ -43,6 +43,7 @@ const SOURCES = 'client/src/utils/diagram/sources.ts';
 const USE_MERMAID = 'client/src/hooks/Mermaid/useMermaid.ts';
 const DEBOUNCED_MERMAID = 'client/src/hooks/Mermaid/useDebouncedMermaid.ts';
 const FRAME = 'client/src/utils/diagram/frame.ts';
+const MERMAID_UTILS = 'client/src/utils/mermaid.ts';
 const ARTIFACT_TABS = 'client/src/components/Artifacts/ArtifactTabs.tsx';
 const MERMAID_VIEW = 'client/src/components/Messages/Content/Mermaid/Mermaid.tsx';
 const SKILL_RENDERER = 'client/src/components/Skills/display/SkillMarkdownRenderer.tsx';
@@ -51,10 +52,12 @@ const HOOK_SPEC = 'src/hooks/Mermaid/__tests__/useMermaidSources.spec.tsx';
 const ARTIFACT_TABS_SPEC = 'src/components/Artifacts/__tests__/ArtifactTabs.mermaid.test.tsx';
 /** Run with Playwright from the repo root (see runPlaywright); the rest run with jest. */
 const BROWSER_SPEC = 'e2e/diagrams/diagrams.spec.ts';
+const MERMAID_UTILS_SPEC = 'src/utils/__tests__/mermaid.test.ts';
 const MERMAID_VIEW_SPEC = 'src/components/Messages/Content/Mermaid/Mermaid.test.tsx';
 const SKILL_SPEC = 'src/components/Skills/display/__tests__/SkillMarkdownRenderer.spec.tsx';
 const HOOK = 'useMermaid and diagrams that load from other hosts';
 const FRAME_ALONE = 'the frame alone, with the text check off';
+const MESSAGES = 'the diagram frame and its messages';
 
 const REMOTE = 'markdown img from another host';
 const INSTALL = 'markdown img from the install';
@@ -469,11 +472,11 @@ const MUTANTS = [
   },
   {
     id: 'T4',
-    name: 'a lone carriage return is read as text',
+    name: 'unusual whitespace is read as text',
     workspace: CLIENT,
     file: SOURCES,
-    find: '    if (ODD_LINE_BREAK.test(content)) {\n      return [UNREADABLE];\n    }\n',
-    replace: '',
+    find: 'content.length > MAX_DIAGRAM_TEXT || ODD_WHITESPACE.test(content)',
+    replace: 'content.length > MAX_DIAGRAM_TEXT',
     kills: [
       [SOURCES_SPEC, 'text the check cannot read refuses a lone carriage return as a line break'],
       [
@@ -742,10 +745,103 @@ const MUTANTS = [
     name: "mermaid's SVG is put into the page",
     workspace: CLIENT,
     file: FRAME,
-    find: "          request.resolve(message.svg ?? '');",
+    find: '          request.resolve(message.svg as string);',
     replace:
-      "          document.body.insertAdjacentHTML('beforeend', message.svg ?? '');\n          request.resolve(message.svg ?? '');",
+      "          document.body.insertAdjacentHTML('beforeend', message.svg as string);\n          request.resolve(message.svg as string);",
     kills: [[BROWSER_SPEC, `${FRAME_ALONE} keeps the SVG mermaid drew out of the page itself`]],
+  },
+  {
+    id: 'P1',
+    name: "the frame's loads are not counted, so a navigated frame is kept",
+    workspace: CLIENT,
+    file: FRAME,
+    find: '    frame.loads += 1;\n',
+    replace: '',
+    kills: [
+      [
+        BROWSER_SPEC,
+        `${MESSAGES} a frame that navigates itself is dropped, and the next diagram never reaches the page it went to`,
+      ],
+    ],
+  },
+  {
+    id: 'P2',
+    name: 'the page answers a booted message from any window',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '        event.source !== iframe.contentWindow ||\n',
+    replace: '',
+    kills: [[BROWSER_SPEC, `${MESSAGES} the page hands its port only to the frame`]],
+  },
+  {
+    id: 'P3',
+    name: 'the frame takes a load message from any window',
+    workspace: CLIENT,
+    file: FRAME,
+    find: "    if (event.source !== parent || !data || data.type !== 'load' || !event.ports[0]) {",
+    replace: "    if (!data || data.type !== 'load' || !event.ports[0]) {",
+    kills: [[BROWSER_SPEC, `${MESSAGES} the frame takes its port only from the page`]],
+  },
+  {
+    id: 'P4',
+    name: 'the frame allows connections to any host',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '    "default-src \'none\'",',
+    replace: "    'default-src *',",
+    kills: [[BROWSER_SPEC, `${MESSAGES} opens no other kind of connection from inside the frame`]],
+  },
+  {
+    id: 'N2',
+    name: 'only line separators count as unusual whitespace',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: 'const ODD_WHITESPACE = /\\r(?!\\n)|[^\\S \\t\\n\\r]/;',
+    replace: 'const ODD_WHITESPACE = /\\r(?!\\n)|[\\u2028\\u2029]/;',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'text the check cannot read refuses a vertical tab before a statement, which mermaid reads as a space',
+      ],
+      [
+        SOURCES_SPEC,
+        'text the check cannot read refuses a no-break space before a statement, which mermaid reads as a space',
+      ],
+    ],
+  },
+  {
+    id: 'N3',
+    name: 'text of any length is scanned',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: 'content.length > MAX_DIAGRAM_TEXT || ODD_WHITESPACE.test(content)',
+    replace: 'ODD_WHITESPACE.test(content)',
+    kills: [[SOURCES_SPEC, 'text the check cannot read refuses text longer than mermaid accepts']],
+  },
+  {
+    id: 'N4',
+    name: 'a CSS name is looked for from every letter of a word',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: 'new RegExp(`(?<![\\\\w\\\\\\\\-])(${CSS_NAME})\\\\(`',
+    replace: 'new RegExp(`(${CSS_NAME})\\\\(`',
+    kills: [
+      [SOURCES_SPEC, 'text the check cannot read reads a diagram with one very long word quickly'],
+    ],
+  },
+  {
+    id: 'N5',
+    name: 'the SVG keeps references to other hosts',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: "  purify.addHook('afterSanitizeAttributes', stripReferences);\n",
+    replace: '',
+    kills: [
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents keeps no reference to another host, so an exported file loads nothing',
+      ],
+    ],
   },
   {
     id: 'N1',

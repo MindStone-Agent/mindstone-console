@@ -437,3 +437,44 @@ describe('high contrast mermaid palette', () => {
     expect(dark.pieLegendTextColor).toBe('#ffffff');
   });
 });
+
+describe('sanitizeMermaidSvg and references to other documents', () => {
+  const REMOTE_SVG = [
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">',
+    '<style>@import url(https://remote.example/a.css); .x { fill: url(https://remote.example/p.svg#g); } .y { fill: url(#grad); }</style>',
+    '<defs><linearGradient id="grad"></linearGradient></defs>',
+    '<image href="https://remote.example/i.png" width="9" height="9"></image>',
+    '<image xlink:href="https://remote.example/j.png" width="9" height="9"></image>',
+    '<use href="https://remote.example/u.svg#a"></use>',
+    '<filter id="f"><feImage href="https://remote.example/f.png"></feImage></filter>',
+    '<rect class="x" fill="url(https://remote.example/r.svg#g)" style="stroke: url(\'https://remote.example/s.svg#g\')" width="5" height="5"></rect>',
+    '<rect class="y" fill="url(#grad)" width="5" height="5"></rect>',
+    '<foreignObject width="9" height="9"><div xmlns="http://www.w3.org/1999/xhtml"><img src="https://remote.example/k.png" /></div></foreignObject>',
+    '<a href="https://remote.example/link"><text>link</text></a>',
+    '</svg>',
+  ].join('');
+
+  it('keeps no reference to another host, so an exported file loads nothing', () => {
+    const clean = sanitizeMermaidSvg(REMOTE_SVG);
+
+    expect(clean).not.toContain('remote.example');
+    expect(clean).not.toContain('@import');
+  });
+
+  it('keeps references within the diagram itself', () => {
+    const clean = sanitizeMermaidSvg(REMOTE_SVG);
+
+    expect(clean).toContain('fill="url(#grad)"');
+    expect(clean).toContain('.y { fill: url(#grad); }');
+    expect(clean.match(/<rect/g)).toHaveLength(2);
+  });
+
+  it('drops CSS written with an escape or a string-taking image function', () => {
+    const clean = sanitizeMermaidSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><style>.z { fill: \\75 rl(//remote.example/e.svg#g); }</style><rect style="background-image: image-set(&quot;//remote.example/s.png&quot; 1x)" width="5" height="5"></rect></svg>',
+    );
+
+    expect(clean).not.toContain('remote.example');
+    expect(clean).toContain('<rect');
+  });
+});
