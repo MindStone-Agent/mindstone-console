@@ -13,6 +13,7 @@ import type { TranslationKeys } from '~/hooks';
 import {
   accessText,
   agentIdFromPathSegment,
+  lastPathSegment,
   canOpenChat,
   chatUrl,
   defaultBadgeText,
@@ -140,8 +141,7 @@ export default function MindStoneAgentDetailView() {
   // result is the canonical segment for the id. React Router percent-decodes the param before the
   // page sees it (%61 would arrive as "a"), so the id is read from the raw path segment instead:
   // a segment no card writes, that one included, names no agent.
-  const segment =
-    param === undefined ? undefined : location.pathname.replace(/\/+$/, '').split('/').pop();
+  const segment = param === undefined ? undefined : lastPathSegment(location.pathname);
   const agentId = segment === undefined ? null : agentIdFromPathSegment(segment);
   const [agents, setAgents] = useState<AgentView[] | null>(null);
   const [models, setModels] = useState<ModelOptionView[]>([]);

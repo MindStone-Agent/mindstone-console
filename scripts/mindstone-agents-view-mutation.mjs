@@ -511,7 +511,7 @@ const MUTANTS = [
     id: 'D18',
     name: 'the detail page reads the router param (percent-decoded) instead of the raw path segment',
     file: DETAIL,
-    find: "  const segment =\n    param === undefined ? undefined : location.pathname.replace(/\\/+$/, '').split('/').pop();\n",
+    find: '  const segment = param === undefined ? undefined : lastPathSegment(location.pathname);\n',
     replace: '  const segment = param;\n',
     spec: DETAIL_SPEC,
     kills: [
@@ -671,13 +671,12 @@ const MUTANTS = [
   {
     id: 'D31',
     name: 'a path ending with a slash read as an empty segment (the trailing slash not dropped)',
-    file: DETAIL,
-    find: "  const segment =\n    param === undefined ? undefined : location.pathname.replace(/\\/+$/, '').split('/').pop();\n",
-    replace:
-      "  const segment =\n    param === undefined ? undefined : location.pathname.split('/').pop();\n",
+    file: VIEW,
+    find: "  return pathname.replace(/\\/+$/, '').split('/').pop();\n",
+    replace: "  return pathname.split('/').pop();\n",
     spec: DETAIL_SPEC,
     kills: [
-      'MindStone > Agent detail (console #203) opens the agent when the path ends with a slash',
+      'MindStone > Agent detail (console #203) reads the agent id from a path that ends with a slash',
     ],
   },
   {

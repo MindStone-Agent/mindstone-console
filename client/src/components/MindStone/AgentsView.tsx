@@ -197,6 +197,15 @@ export function agentPathSegment(id: string): string {
  * sign, a space, hex of the wrong length or in upper case, a "~" around an id that is its own
  * segment anyway) names no agent and gives null, so no two paths name the same agent.
  */
+/**
+ * The last segment of a detail page path, as the browser has it: React Router decodes its params,
+ * so the raw path is read, with any trailing slash dropped (/mindstone/agents/research_bot/ names
+ * research_bot).
+ */
+export function lastPathSegment(pathname: string): string | undefined {
+  return pathname.replace(/\/+$/, '').split('/').pop();
+}
+
 export function agentIdFromPathSegment(segment: string): string | null {
   if (!segment.startsWith(ENCODED_MARK)) return isPlainSegment(segment) ? segment : null;
   const hex = segment.slice(ENCODED_MARK.length);

@@ -11,6 +11,7 @@ import MindStoneAgentsView, {
   agentDetailPath,
   agentIdFromPathSegment,
   agentPathSegment,
+  lastPathSegment,
   type AgentView,
 } from '../AgentsView';
 import english from '~/locales/en/translation.json';
@@ -285,16 +286,11 @@ describe('MindStone > Agent detail (console #203)', () => {
     },
   );
 
-  it('opens the agent when the path ends with a slash', async () => {
-    render(
-      <MemoryRouter initialEntries={['/mindstone/agents/research_bot/']}>
-        <Routes>
-          <Route path="mindstone/agents/:agentId" element={<MindStoneAgentDetailView />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    expect(await textOf('ms-agent-detail-id')).toBe('research_bot');
-    expect(screen.queryByTestId('ms-agent-detail-not-found')).toBeNull();
+  it('reads the agent id from a path that ends with a slash', () => {
+    expect(lastPathSegment('/mindstone/agents/research_bot/')).toBe('research_bot');
+    expect(lastPathSegment('/mindstone/agents/research_bot//')).toBe('research_bot');
+    expect(lastPathSegment('/mindstone/agents/research_bot')).toBe('research_bot');
+    expect(lastPathSegment('/mindstone/agents/~002e/')).toBe('~002e');
   });
 
   it("says the agent isn't in the install's config for a path no card links to", async () => {
