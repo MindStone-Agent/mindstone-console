@@ -7,6 +7,7 @@ import type { ProcessedMermaidSvg } from '~/utils/diagram/export';
 import ArtifactRow from '~/components/Chat/Messages/Content/Parts/ArtifactRow';
 import { MERMAID_ARTIFACT_TYPE, type Artifact } from '~/common/artifacts';
 import { isRemoteDiagramSourcesError } from '~/utils/diagram/sources';
+import { isDiagramNotDrawnError } from '~/utils/diagram/notDrawn';
 import { artifactRowKind } from '~/utils/artifacts';
 import useSvgProcessing from './useSvgProcessing';
 import { useMessageContext } from '~/Providers';
@@ -18,6 +19,12 @@ import { isArtifactRoute } from '~/utils';
 import { useLocalize } from '~/hooks';
 import cn from '~/utils/cn';
 import store from '~/store';
+
+const NOT_DRAWN_MESSAGES = {
+  'too-large': 'com_ui_mermaid_too_large',
+  'too-many-sources': 'com_ui_mermaid_too_many_sources',
+  'renderer-unavailable': 'com_ui_mermaid_renderer_unavailable',
+} as const;
 
 interface MermaidProps {
   children: string;
@@ -51,6 +58,11 @@ interface MermaidRendererProps
   exportFilename: string;
   showExpandButton?: boolean;
   showHeader?: boolean;
+  /**
+   * Diagrams with the same scope share a renderer frame: the chat passes the message id, so a frame
+   * only holds one message's diagrams. Without one, each render gets a frame of its own.
+   */
+  renderScope?: string;
 }
 
 const Mermaid: React.FC<MermaidProps> = memo((props) => {
@@ -67,6 +79,12 @@ const Mermaid: React.FC<MermaidProps> = memo((props) => {
   const location = useLocation();
   const instanceId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const { messageId, partIndex } = useMessageContext();
+  /* A reply streaming under its preliminary id (`<id>_`) can share that id with an earlier
+   * regeneration of the same reply, so such a diagram doesn't share a frame with anything. */
+  let renderScope = messageId || undefined;
+  if (renderScope?.endsWith('_')) {
+    renderScope = `${renderScope}${instanceId}`;
+  }
   const artifactButtonRef = useRef<HTMLButtonElement>(null);
   const shouldFocusArtifactCardRef = useRef(false);
   const currentArtifactId = useRecoilValue(store.currentArtifactId);
@@ -188,6 +206,7 @@ const Mermaid: React.FC<MermaidProps> = memo((props) => {
     <MermaidRenderer
       id={id}
       theme={theme}
+      renderScope={renderScope}
       exportFilename={artifact.title ?? defaultTitle}
       onExpand={canOpenArtifact ? handleExpand : undefined}
     >
@@ -206,6 +225,7 @@ export const MermaidRenderer = memo(function MermaidRenderer({
   fillContainer = false,
   showExpandButton = true,
   showHeader = true,
+  renderScope,
 }: MermaidRendererProps) {
   const localize = useLocalize();
   const [showCode, setShowCode] = useState(false);
@@ -232,7 +252,14 @@ export const MermaidRenderer = memo(function MermaidRenderer({
     lastValidSvgRef,
     initialScale,
     calculatedHeight,
-  } = useSvgProcessing({ content: children, id, theme, retryCount, containerRef });
+  } = useSvgProcessing({
+    content: children,
+    id,
+    theme,
+    retryCount,
+    containerRef,
+    scope: renderScope,
+  });
 
   const exportReadyRef = useRef(onExportReady);
 
@@ -435,6 +462,32 @@ export const MermaidRenderer = memo(function MermaidRenderer({
     );
   }
 
+  if (error && isDiagramNotDrawnError(error)) {
+    return (
+      <div className="w-full overflow-hidden rounded-lg border border-border-light">
+        {showHeader && (
+          <MermaidHeader
+            codeContent={children}
+            showCode={showCode}
+            onToggleCode={handleToggleCode}
+          />
+        )}
+        <p
+          role="status"
+          data-testid="mermaid-not-drawn"
+          className="whitespace-normal break-words border-t border-border-light bg-surface-secondary p-4 font-sans text-sm text-text-secondary [overflow-wrap:anywhere]"
+        >
+          {localize(NOT_DRAWN_MESSAGES[error.reason])}
+        </p>
+        <div className="border-t border-border-light bg-surface-primary-alt p-4">
+          <pre className="max-h-[350px] overflow-auto whitespace-pre-wrap text-xs text-text-secondary">
+            {children}
+          </pre>
+        </div>
+      </div>
+    );
+  }
+
   if (error && isRemoteDiagramSourcesError(error)) {
     return (
       <div className="w-full overflow-hidden rounded-lg border border-border-light">
@@ -455,7 +508,7 @@ export const MermaidRenderer = memo(function MermaidRenderer({
           <p
             role="status"
             data-testid="mermaid-remote-sources"
-            className="border-t border-border-light bg-surface-secondary p-4 text-sm text-text-secondary"
+            className="whitespace-normal break-words border-t border-border-light bg-surface-secondary p-4 font-sans text-sm text-text-secondary [overflow-wrap:anywhere]"
           >
             {error.hosts.length > 0
               ? localize('com_ui_mermaid_remote_sources', { 0: error.hosts.join(', ') })

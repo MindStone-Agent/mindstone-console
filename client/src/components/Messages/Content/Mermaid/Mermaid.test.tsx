@@ -4,6 +4,7 @@ import { RecoilRoot, useRecoilValue, useResetRecoilState } from 'recoil';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Artifact } from '~/common';
 import { RemoteDiagramSourcesError } from '~/utils/diagram/sources';
+import { DiagramNotDrawnError } from '~/utils/diagram/notDrawn';
 import Mermaid, { MermaidRenderer } from './Mermaid';
 import { MessageContext } from '~/Providers';
 import store from '~/store';
@@ -29,9 +30,13 @@ jest.mock('~/hooks', () => ({
       key,
 }));
 
+const mockSvgProcessingScopes: Array<string | undefined> = [];
 jest.mock('./useSvgProcessing', () => ({
   __esModule: true,
-  default: () => mockSvgProcessingState,
+  default: (options: { scope?: string }) => {
+    mockSvgProcessingScopes.push(options.scope);
+    return mockSvgProcessingState;
+  },
 }));
 
 jest.mock('./useMermaidZoom', () => ({
@@ -449,6 +454,84 @@ describe('Mermaid Artifact expansion', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'com_ui_show_code' }));
     expect(container.querySelector('pre')?.textContent).toContain('remote.example');
+  });
+
+  it.each([
+    ['too-large', 'com_ui_mermaid_too_large'],
+    ['too-many-sources', 'com_ui_mermaid_too_many_sources'],
+    ['renderer-unavailable', 'com_ui_mermaid_renderer_unavailable'],
+  ] as const)(
+    'shows a diagram not drawn (%s) as its source with the reason, and no retry',
+    (reason, key) => {
+      mockSvgProcessingState = {
+        ...mockSvgProcessingState,
+        blobUrl: '',
+        processedSvg: '',
+        error: new DiagramNotDrawnError(reason),
+      };
+      const { container } = render(
+        <RecoilRoot>
+          <MemoryRouter initialEntries={['/c/conversation-1']}>
+            <Mermaid id="mermaid-0">{'graph TD\nA-->B'}</Mermaid>
+          </MemoryRouter>
+        </RecoilRoot>,
+      );
+
+      expect(screen.queryByText('com_ui_mermaid_failed')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('mermaid-not-drawn')).toHaveTextContent(key);
+      expect(container.querySelector('pre')?.textContent).toBe('graph TD\nA-->B');
+      expect(screen.queryByRole('button', { name: /com_ui_retry/ })).not.toBeInTheDocument();
+      expect(container.querySelector('img')).toBeNull();
+    },
+  );
+
+  it.each([
+    ['a message', 'message-1', true],
+    [
+      'a reply streaming under its preliminary id, which a later regeneration can reuse',
+      'r1_',
+      false,
+    ],
+  ])('scopes the renderer frame of two diagrams in %s', (_label, messageId, shared) => {
+    mockSvgProcessingScopes.length = 0;
+    render(
+      <RecoilRoot>
+        <MemoryRouter initialEntries={['/c/conversation-1']}>
+          <MessageContext.Provider
+            value={{ messageId, conversationId: 'conversation-1', isExpanded: true } as never}
+          >
+            <Mermaid id="mermaid-0">{'graph TD\nA-->B'}</Mermaid>
+            <Mermaid id="mermaid-1">{'graph TD\nC-->D'}</Mermaid>
+          </MessageContext.Provider>
+        </MemoryRouter>
+      </RecoilRoot>,
+    );
+
+    const scopes = [...new Set(mockSvgProcessingScopes)];
+    expect(scopes.every((scope) => scope?.startsWith(messageId))).toBe(true);
+    expect(scopes).toHaveLength(shared ? 1 : 2);
+  });
+
+  it('gives a later reply streaming under the same preliminary id a scope of its own', () => {
+    mockSvgProcessingScopes.length = 0;
+    const reply = () => (
+      <RecoilRoot>
+        <MemoryRouter initialEntries={['/c/conversation-1']}>
+          <MessageContext.Provider
+            value={
+              { messageId: 'r1_', conversationId: 'conversation-1', isExpanded: true } as never
+            }
+          >
+            <Mermaid id="mermaid-0">{'graph TD\nA-->B'}</Mermaid>
+          </MessageContext.Provider>
+        </MemoryRouter>
+      </RecoilRoot>
+    );
+    /* The same reply regenerated twice: the second streams under the same id, at the same index. */
+    render(reply()).unmount();
+    render(reply());
+
+    expect(new Set(mockSvgProcessingScopes).size).toBe(2);
   });
 
   it('switches exclusively between the inline diagram and its source', () => {

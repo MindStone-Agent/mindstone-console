@@ -42,16 +42,28 @@ const CSP_SPEC = 'src/security/csp.spec.ts';
 const SERVER_CSP_SPEC = 'server/csp.spec.js';
 const SOURCES = 'client/src/utils/diagram/sources.ts';
 const USE_MERMAID = 'client/src/hooks/Mermaid/useMermaid.ts';
+const DEBOUNCED_MERMAID = 'client/src/hooks/Mermaid/useDebouncedMermaid.ts';
+const FRAME = 'client/src/utils/diagram/frame.ts';
 const MERMAID_UTILS = 'client/src/utils/mermaid.ts';
+const ARTIFACT_TABS = 'client/src/components/Artifacts/ArtifactTabs.tsx';
 const MERMAID_VIEW = 'client/src/components/Messages/Content/Mermaid/Mermaid.tsx';
 const SKILL_RENDERER = 'client/src/components/Skills/display/SkillMarkdownRenderer.tsx';
 const SOURCES_SPEC = 'src/utils/diagram/__tests__/sources.spec.ts';
+/** Small inputs a slow pattern takes about a second on, each in a file of its own (see E1, E2). */
+const ESCAPE_TIMING_SPEC = 'src/utils/diagram/__tests__/escapeTiming.spec.ts';
+const URL_TIMING_SPEC = 'src/utils/__tests__/mermaidUrlTiming.test.ts';
+const TIMING_SPEC = 'src/utils/diagram/__tests__/timing.spec.ts';
+const FRAME_READY_SPEC = 'src/utils/diagram/__tests__/frameReady.spec.ts';
 const HOOK_SPEC = 'src/hooks/Mermaid/__tests__/useMermaidSources.spec.tsx';
-const MERMAID_FILES_SPEC = 'src/utils/__tests__/mermaid.test.ts';
+const ARTIFACT_TABS_SPEC = 'src/components/Artifacts/__tests__/ArtifactTabs.mermaid.test.tsx';
+/** Run with Playwright from the repo root (see runPlaywright); the rest run with jest. */
+const BROWSER_SPEC = 'e2e/diagrams/diagrams.spec.ts';
+const MERMAID_UTILS_SPEC = 'src/utils/__tests__/mermaid.test.ts';
 const MERMAID_VIEW_SPEC = 'src/components/Messages/Content/Mermaid/Mermaid.test.tsx';
 const SKILL_SPEC = 'src/components/Skills/display/__tests__/SkillMarkdownRenderer.spec.tsx';
 const HOOK = 'useMermaid and diagrams that load from other hosts';
-const PREVIEW = 'artifact preview of a diagram that loads from other hosts';
+const FRAME_ALONE = 'the frame alone, with the text check off';
+const MESSAGES = 'the diagram frame and its messages';
 
 const SHARE_ARTIFACTS = 'client/src/components/Share/ShareArtifacts.tsx';
 const USE_ARTIFACTS = 'client/src/hooks/Artifacts/useArtifacts.ts';
@@ -335,7 +347,7 @@ const MUTANTS = [
       [SOURCES_SPEC, 'image shapes finds a remote img in node metadata'],
       [
         HOOK_SPEC,
-        `${HOOK} makes no request to the other host for an image shape, and never calls mermaid`,
+        `${HOOK} makes no request to the other host for an image shape, and never renders it`,
       ],
     ],
   },
@@ -350,7 +362,7 @@ const MUTANTS = [
       [SOURCES_SPEC, 'sequence actor icons finds a remote icon in an actor properties statement'],
       [
         HOOK_SPEC,
-        `${HOOK} makes no request to the other host for a sequence actor icon, and never calls mermaid`,
+        `${HOOK} makes no request to the other host for a sequence actor icon, and never renders it`,
       ],
     ],
   },
@@ -365,7 +377,7 @@ const MUTANTS = [
       [SOURCES_SPEC, 'CSS resources finds url()'],
       [
         HOOK_SPEC,
-        `${HOOK} makes no request to the other host for a CSS url() in a classDef, and never calls mermaid`,
+        `${HOOK} makes no request to the other host for a CSS url() in a classDef, and never renders it`,
       ],
     ],
   },
@@ -374,8 +386,8 @@ const MUTANTS = [
     name: 'CSS escapes in a function name are not resolved',
     workspace: CLIENT,
     file: SOURCES,
-    find: 'const name = unescapeCss(match[1]).toLowerCase();',
-    replace: 'const name = match[1].toLowerCase();',
+    find: 'const name = unescapeCss(token.name).toLowerCase();',
+    replace: 'const name = token.name.toLowerCase();',
     kills: [[SOURCES_SPEC, 'CSS resources finds an escaped url()']],
   },
   {
@@ -383,8 +395,8 @@ const MUTANTS = [
     name: 'image-set() and the other string-taking image functions are not checked',
     workspace: CLIENT,
     file: SOURCES,
-    find: '    if (IMAGE_FUNCTIONS.has(name)) {',
-    replace: '    if (IMAGE_FUNCTIONS.has(`${name}-unchecked`)) {',
+    find: '    } else if (IMAGE_FUNCTIONS.has(name)) {',
+    replace: '    } else if (IMAGE_FUNCTIONS.has(`${name}-unchecked`)) {',
     kills: [[SOURCES_SPEC, 'CSS resources refuses image-set(), which loads strings as addresses']],
   },
   {
@@ -405,8 +417,8 @@ const MUTANTS = [
     name: 'image metadata with escapes or aliases is read as plain text',
     workspace: CLIENT,
     file: SOURCES,
-    find: "    if (block.includes('\\\\') || YAML_INDIRECTION.test(block)) {",
-    replace: '    if (block.length < 0) {',
+    find: "    if (block.includes('\\n') || block.includes('\\\\') || YAML_INDIRECTION.test(block)) {",
+    replace: "    if (block.includes('\\n')) {",
     kills: [
       [
         SOURCES_SPEC,
@@ -420,8 +432,8 @@ const MUTANTS = [
     name: 'actor properties with markup are parsed as written',
     workspace: CLIENT,
     file: SOURCES,
-    find: '    if (/[<&]/.test(text)) {',
-    replace: '    if (text.length < 0) {',
+    find: '      properties = /[<&]/.test(text) ? undefined : JSON.parse(text);',
+    replace: '      properties = JSON.parse(text);',
     kills: [
       [
         SOURCES_SPEC,
@@ -430,16 +442,150 @@ const MUTANTS = [
     ],
   },
   {
-    id: 'M9',
-    name: 'the preview treats a relative path as local',
+    id: 'T1',
+    name: 'image metadata over several lines is read as one line',
     workspace: CLIENT,
     file: SOURCES,
-    find: 'return /^[a-z][a-z\\d+.-]*:\\/\\//i.test(trimmed) && isInstallSource(trimmed);',
-    replace: 'return isInstallSource(trimmed);',
+    find: "    if (block.includes('\\n') || block.includes('\\\\') || YAML_INDIRECTION.test(block)) {",
+    replace: "    if (block.includes('\\\\') || YAML_INDIRECTION.test(block)) {",
     kills: [
       [
-        MERMAID_FILES_SPEC,
-        `${PREVIEW} refuses a relative image path, which the preview would request from its own origin`,
+        SOURCES_SPEC,
+        'image shapes refuses to read a value on the next line, and counts it as remote',
+      ],
+      [SOURCES_SPEC, 'image shapes refuses to read an explicit ? img key, and counts it as remote'],
+      [
+        SOURCES_SPEC,
+        'image shapes refuses to read a value behind a comment, and counts it as remote',
+      ],
+      [
+        HOOK_SPEC,
+        `${HOOK} makes no request to the other host for an image value on the next line, and never renders it`,
+      ],
+    ],
+  },
+  {
+    id: 'T2',
+    name: 'an actor statement is read past the ; or # that ends it for mermaid',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: ':([^\\n;#]*)/gi;',
+    replace: ':([^\\n]*)/gi;',
+    kills: [
+      [SOURCES_SPEC, 'sequence actor icons reads a statement ended by ; where mermaid ends it'],
+      [SOURCES_SPEC, 'sequence actor icons reads a statement ended by # where mermaid ends it'],
+    ],
+  },
+  {
+    id: 'T3',
+    name: 'actor properties that are not JSON pass',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: "    if (properties == null || typeof properties !== 'object') {\n      add(found, UNREADABLE);\n      continue;\n    }",
+    replace:
+      "    if (properties == null || typeof properties !== 'object') {\n      continue;\n    }",
+    kills: [[SOURCES_SPEC, 'sequence actor icons refuses text that is not JSON']],
+  },
+  {
+    id: 'T5',
+    name: 'an error inside the check lets the diagram through',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    return [error instanceof TooManySources ? TOO_MANY : UNREADABLE];',
+    replace: '    return error instanceof TooManySources ? [TOO_MANY] : [];',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'text the check cannot read counts any failure inside the check as unreadable instead of throwing',
+      ],
+    ],
+  },
+  {
+    id: 'T6',
+    name: 'an escape past U+10FFFF is not replaced',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '  if (value === 0 || (value >= 0xd800 && value <= 0xdfff) || value > 0x10ffff) {',
+    replace: '  if (value === 0) {',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'CSS strings and escapes reads an escape past U+10FFFF as U+FFFD, without throwing',
+      ],
+    ],
+  },
+  {
+    id: 'T7',
+    name: 'a quoted url() is cut at its first )',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: `  if (quote !== '"' && quote !== "'") {`,
+    replace: '  if (from >= 0) {',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'CSS strings and escapes reads a quoted url() with a ) inside single quotes to its closing quote',
+      ],
+      [
+        HOOK_SPEC,
+        `${HOOK} makes no request to the other host for a quoted url() with ) inside, and never renders it`,
+      ],
+    ],
+  },
+  {
+    id: 'T8',
+    name: 'a quoted url() that never closes passes',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    close === -1 ||\n    close - i > MAX_ADDRESS ||\n    (lineBreak',
+    replace: '    close - i > MAX_ADDRESS ||\n    (lineBreak',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'CSS strings and escapes refuses a quoted url() still open at the end of the diagram',
+      ],
+    ],
+  },
+  {
+    id: 'T11',
+    name: 'a quoted url() is read across a line break',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    (lineBreak !== -1 && lineBreak < close) ||\n',
+    replace: '',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'CSS strings and escapes refuses a quoted url() whose quote closes only on a later line, as CSS does',
+      ],
+    ],
+  },
+  {
+    id: 'T9',
+    name: 'an image block with no end passes',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '      blocks.push(null);',
+    replace: "      blocks.push('');",
+    kills: [
+      [SOURCES_SPEC, 'image shapes refuses to read a block with no end, and counts it as remote'],
+    ],
+  },
+  {
+    id: 'T10',
+    name: 'the chat draws a diagram the check could not read',
+    workspace: CLIENT,
+    file: USE_MERMAID,
+    find: '      if (remoteSources.length > 0) {',
+    replace: "      if (remoteSources.some((source) => source.kind !== 'unreadable')) {",
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} makes no request to the other host for lines ended by a lone CR, and never renders it`,
+      ],
+      [
+        HOOK_SPEC,
+        `${HOOK} makes no request to the other host for an image value on the next line, and never renders it`,
       ],
     ],
   },
@@ -487,28 +633,23 @@ const MUTANTS = [
     name: 'the chat renders a diagram without checking it',
     workspace: CLIENT,
     file: USE_MERMAID,
-    find: '    if (remoteSources.length > 0) {\n      throw new RemoteDiagramSourcesError(remoteSources);\n    }\n',
+    find: '      if (remoteSources.length > 0) {\n        throw new RemoteDiagramSourcesError(remoteSources);\n      }\n',
     replace: '',
     kills: [
       [
         HOOK_SPEC,
-        `${HOOK} makes no request to the other host for an image shape, and never calls mermaid`,
+        `${HOOK} makes no request to the other host for an image shape, and never renders it`,
       ],
     ],
   },
   {
     id: 'G2',
-    name: 'the chat passes mermaid no locks',
+    name: 'the chat sends the renderer no locks',
     workspace: CLIENT,
     file: USE_MERMAID,
     find: '      ...MERMAID_LOCKS,\n',
     replace: '',
-    kills: [
-      [
-        HOOK_SPEC,
-        `${HOOK} locks the label sanitizer, HTML labels and CSS options against the diagram's own directives`,
-      ],
-    ],
+    kills: [[HOOK_SPEC, `${HOOK} sends the renderer the locks, whatever the caller's config says`]],
   },
   {
     id: 'G3',
@@ -517,40 +658,7 @@ const MUTANTS = [
     file: USE_MERMAID,
     find: '      htmlLabels: false,\n',
     replace: '',
-    kills: [
-      [
-        HOOK_SPEC,
-        `${HOOK} locks the label sanitizer, HTML labels and CSS options against the diagram's own directives`,
-      ],
-    ],
-  },
-  {
-    id: 'G4',
-    name: 'the artifact preview renders a diagram without checking it',
-    workspace: CLIENT,
-    file: MERMAID_UTILS,
-    find: 'const remoteSources = findRemoteDiagramSources(content, isInstallSourceFromPreview);',
-    replace: "const remoteSources = findRemoteDiagramSources('', isInstallSourceFromPreview);",
-    kills: [
-      [
-        MERMAID_FILES_SPEC,
-        `${PREVIEW} shows a notice instead of rendering an image shape, and keeps the source`,
-      ],
-    ],
-  },
-  {
-    id: 'G5',
-    name: 'the artifact preview passes mermaid no locks',
-    workspace: CLIENT,
-    file: MERMAID_UTILS,
-    find: '      secure: ${JSON.stringify(MERMAID_LOCKS.secure)},\n',
-    replace: '',
-    kills: [
-      [
-        MERMAID_FILES_SPEC,
-        `${PREVIEW} locks the preview's label sanitizer and the keys a diagram's directive may not set`,
-      ],
-    ],
+    kills: [[HOOK_SPEC, `${HOOK} sends the renderer the locks, whatever the caller's config says`]],
   },
   {
     id: 'G6',
@@ -567,6 +675,166 @@ const MUTANTS = [
     ],
   },
   {
+    id: 'R1',
+    name: 'a refusal is retried',
+    workspace: CLIENT,
+    file: USE_MERMAID,
+    find: '      !isRemoteDiagramSourcesError(retryError) && !isDiagramNotDrawnError(retryError),',
+    replace: '      !isDiagramNotDrawnError(retryError),',
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} shows a refusal at once and never asks again, with the production retry settings`,
+      ],
+    ],
+  },
+  {
+    id: 'R2',
+    name: 'a refusal waits for three failures before it shows',
+    workspace: CLIENT,
+    file: DEBOUNCED_MERMAID,
+    find: '      isRemoteDiagramSourcesError(result.error) ||\n      isDiagramNotDrawnError(result.error));',
+    replace: '      isDiagramNotDrawnError(result.error));',
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} surfaces a refusal through the debounced hook the diagram component uses, at once`,
+      ],
+    ],
+  },
+  {
+    id: 'B1',
+    name: 'the artifact panel draws a diagram with no error boundary',
+    workspace: CLIENT,
+    file: ARTIFACT_TABS,
+    find: "import MermaidErrorBoundary from '~/components/Messages/Content/Mermaid/MermaidErrorBoundary';",
+    replace:
+      'const MermaidErrorBoundary = ({ children }: { children: React.ReactNode; code: string }) => <>{children}</>;',
+    kills: [
+      [
+        ARTIFACT_TABS_SPEC,
+        'ArtifactTabs with a diagram shows the diagram source instead of failing the whole panel when the renderer throws',
+      ],
+    ],
+  },
+  {
+    id: 'F1',
+    name: 'the frame lets images load from any host',
+    workspace: CLIENT,
+    file: FRAME,
+    find: "    'img-src data: blob:',",
+    replace: "    'img-src data: blob: https: http:',",
+    kills: [
+      [BROWSER_SPEC, `${FRAME_ALONE} actorIconSemicolon: makes no request outside the install`],
+      [BROWSER_SPEC, `${FRAME_ALONE} imageNextLine: makes no request outside the install`],
+      [BROWSER_SPEC, `${FRAME_ALONE} cssQuotedUrl: makes no request outside the install`],
+    ],
+  },
+  {
+    id: 'F2',
+    name: 'the frame shares the page origin',
+    workspace: CLIENT,
+    file: FRAME,
+    find: "export const FRAME_SANDBOX = 'allow-scripts';",
+    replace: "export const FRAME_SANDBOX = 'allow-scripts allow-same-origin';",
+    kills: [
+      [BROWSER_SPEC, 'the diagram frame is sandboxed to scripts only and cannot reach the page'],
+    ],
+  },
+  {
+    id: 'F3',
+    name: "mermaid's SVG is put into the page",
+    workspace: CLIENT,
+    file: FRAME,
+    find: '          request.resolve(message.svg as string);',
+    replace:
+      "          document.body.insertAdjacentHTML('beforeend', message.svg as string);\n          request.resolve(message.svg as string);",
+    kills: [[BROWSER_SPEC, `${FRAME_ALONE} keeps the SVG mermaid drew out of the page itself`]],
+  },
+  {
+    id: 'P1',
+    name: "the frame's loads are not counted, so a navigated frame is kept",
+    workspace: CLIENT,
+    file: FRAME,
+    find: '    frame.loads += 1;\n',
+    replace: '',
+    kills: [
+      [
+        BROWSER_SPEC,
+        `${MESSAGES} a frame that navigates itself is dropped, and the next diagram never reaches the page it went to`,
+      ],
+    ],
+  },
+  {
+    id: 'P2',
+    name: 'the page takes a port from any window',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '        event.source !== iframe.contentWindow ||\n',
+    replace: '',
+    kills: [[BROWSER_SPEC, `${MESSAGES} the page takes its port only from the frame`]],
+  },
+  {
+    id: 'P4',
+    name: 'the frame allows connections to any host',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '    "default-src \'none\'",',
+    replace: "    'default-src *',",
+    kills: [[BROWSER_SPEC, `${MESSAGES} opens no other kind of connection from inside the frame`]],
+  },
+  {
+    id: 'N3',
+    name: 'text of any length is scanned',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    if (content.length > MAX_DIAGRAM_TEXT) {\n      return [TOO_LARGE];',
+    replace: '    if (content.length < 0) {\n      return [TOO_LARGE];',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'text the check cannot read reports text of 50,001 characters, past what mermaid accepts, as too large',
+      ],
+    ],
+  },
+  {
+    id: 'N5',
+    name: 'the SVG keeps references to other hosts',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: "  purify.addHook('afterSanitizeAttributes', stripReferences);\n",
+    replace: '',
+    kills: [
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents keeps no reference to another host, so an exported file loads nothing',
+      ],
+    ],
+  },
+  {
+    id: 'N1',
+    name: 'the notice keeps the code block from wrapping it',
+    workspace: CLIENT,
+    file: MERMAID_VIEW,
+    find: 'data-testid="mermaid-remote-sources"\n            className="whitespace-normal break-words border-t',
+    replace: 'data-testid="mermaid-remote-sources"\n            className="break-words border-t',
+    kills: [
+      [BROWSER_SPEC, 'the notice wraps and stays fully visible at 390 px'],
+      [BROWSER_SPEC, 'the notice wraps and stays fully visible at 1280 px'],
+    ],
+  },
+  {
+    id: 'W2',
+    name: 'web search favicons are not allowed while web search is on',
+    workspace: API,
+    file: CSP,
+    find: '    ...(webSearchOn ? [WEB_SEARCH_FAVICON_URL] : []),',
+    replace: '    ...(webSearchOn ? [] : [WEB_SEARCH_FAVICON_URL]),',
+    kills: [
+      [CSP_SPEC, 'img-src allows web search favicons while the interface leaves web search on'],
+    ],
+  },
+  {
     id: 'S1',
     name: 'the skills renderer loads images from other hosts eagerly',
     workspace: CLIENT,
@@ -577,6 +845,664 @@ const MUTANTS = [
       [
         SKILL_SPEC,
         'SkillMarkdownRenderer shows an image from another host as a placeholder, with no img before the click',
+      ],
+    ],
+  },
+  {
+    id: 'U1',
+    name: 'Unicode spaces are not read as the spaces mermaid reads them as',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: "    const spaced = content.replace(UNICODE_SPACE, ' ');",
+    replace: '    const spaced = content;',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'spaces and line breaks reads a statement after a no-break space, as mermaid does, and names its host',
+      ],
+      [
+        SOURCES_SPEC,
+        'spaces and line breaks reads a statement after an ideographic space, as mermaid does, and names its host',
+      ],
+    ],
+  },
+  {
+    id: 'U2',
+    name: 'any Unicode space makes a diagram unreadable',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    if (content.length > MAX_DIAGRAM_TEXT) {\n      return [TOO_LARGE];',
+    replace:
+      '    if (content.length > MAX_DIAGRAM_TEXT || /[^\\S \\t\\n\\r]/.test(content)) {\n      return [TOO_LARGE];',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'spaces and line breaks reads a no-break space in a French label as plain text, with nothing to refuse',
+      ],
+      [
+        SOURCES_SPEC,
+        'spaces and line breaks reads an ideographic space in a Japanese label as plain text, with nothing to refuse',
+      ],
+    ],
+  },
+  {
+    id: 'U3',
+    name: 'characters that may break a line are read only as spaces',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    return [...sourcesIn(asSpaces, isLocalOnce), ...sourcesIn(asBreaks, isLocalOnce)];',
+    replace: '    return sourcesIn(asSpaces, isLocalOnce);',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'spaces and line breaks reads a lone carriage return as the line break mermaid makes of it',
+      ],
+    ],
+  },
+  {
+    id: 'E1',
+    name: 'CSS names are found with a pattern that backtracks over escapes',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '  for (const token of cssTokens(content)) {',
+    replace: [
+      "  const slowEscape = '\\\\\\\\(?:[0-9A-Fa-f]{1,6}\\\\s?|[^\\\\n0-9A-Fa-f])';",
+      "  const slowName = '(?:-?(?:[A-Za-z_]|' + slowEscape + ')(?:[\\\\w-]|' + slowEscape + ')*)';",
+      "  const slowPattern = new RegExp('(?<![\\\\w\\\\\\\\-])(' + slowName + ')\\\\(', 'g');",
+      '  const slowTokens = [...content.matchAll(slowPattern)].map(',
+      "    (match): CssToken => ({\n      kind: 'function',\n      name: match[1],\n      start: match.index ?? 0,\n      end: (match.index ?? 0) + match[0].length,\n    }),",
+      '  );',
+      '  for (const token of slowTokens) {',
+    ].join('\n'),
+    kills: [[ESCAPE_TIMING_SPEC, 'reads ten escapes in a row within the budget']],
+  },
+  {
+    id: 'E2',
+    name: 'url() in SVG styles is rewritten with a pattern that backtracks over spaces',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: "  return rewriteUrls(withoutImports(css)) ?? '';",
+    replace: [
+      '  return withoutImports(css).replace(',
+      '    /url\\(\\s*(?:"([^"]*)"|\'([^\']*)\'|([^)]*))\\s*\\)/gi,',
+      "    (match, a, b, c) => (isLocalReference(String(a ?? b ?? c ?? '')) ? match : 'none'),",
+      '  );',
+    ].join('\n'),
+    kills: [[URL_TIMING_SPEC, 'reads url( and 2,000 spaces within the budget']],
+  },
+  {
+    id: 'NC1',
+    name: 'an unquoted url() that never closes stays in the SVG',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: "      const close = css.indexOf(')', j);\n      if (close === -1) {\n        return null;\n      }",
+    replace:
+      "      const close = css.indexOf(')', j);\n      if (close === -1) {\n        return out + css.slice(i);\n      }",
+    kills: [
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents drops CSS whose url() never closes, in a style element',
+      ],
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents drops CSS whose url() never closes, in a style attribute',
+      ],
+    ],
+  },
+  {
+    id: 'NC2',
+    name: 'a quoted url() that never closes stays in the SVG',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: '      const close = css.indexOf(quote, j + 1);\n      if (close === -1) {\n        return null;\n      }',
+    replace:
+      '      const close = css.indexOf(quote, j + 1);\n      if (close === -1) {\n        return out + css.slice(i);\n      }',
+    kills: [
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents drops CSS whose url() never closes, quoted',
+      ],
+    ],
+  },
+  {
+    id: 'CAP',
+    name: 'an SVG of any size is sanitized',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: '  if (svg.length > MAX_DIAGRAM_SVG) {',
+    replace: '  if (svg.length > MAX_DIAGRAM_SVG * 1000) {',
+    kills: [
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents refuses an SVG longer than 5,000,000 characters before reading it',
+      ],
+    ],
+  },
+  {
+    id: 'TL1',
+    name: 'a diagram too large to draw shows the last diagram drawn',
+    workspace: CLIENT,
+    file: USE_MERMAID,
+    find: '      if (isDiagramNotDrawnError(error)) {\n        throw error;\n      }\n',
+    replace: '',
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} reports a diagram too large to draw rather than showing the last diagram it drew`,
+      ],
+    ],
+  },
+  {
+    id: 'TL2',
+    name: 'a diagram too large to draw is retried',
+    workspace: CLIENT,
+    file: USE_MERMAID,
+    find: '      !isRemoteDiagramSourcesError(retryError) && !isDiagramNotDrawnError(retryError),',
+    replace: '      !isRemoteDiagramSourcesError(retryError),',
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} shows a diagram too large to draw at once, through the debounced hook, and never asks again`,
+      ],
+    ],
+  },
+  {
+    id: 'TL3',
+    name: 'a diagram too large to draw waits for three failures before it shows',
+    workspace: CLIENT,
+    file: DEBOUNCED_MERMAID,
+    find: '      isRemoteDiagramSourcesError(result.error) ||\n      isDiagramNotDrawnError(result.error));',
+    replace: '      isRemoteDiagramSourcesError(result.error));',
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} shows a diagram too large to draw at once, through the debounced hook, and never asks again`,
+      ],
+    ],
+  },
+  {
+    id: 'TL4',
+    name: 'a diagram too large to draw is reported as a render failure',
+    workspace: CLIENT,
+    file: MERMAID_VIEW,
+    find: '  if (error && isDiagramNotDrawnError(error)) {',
+    replace: '  if (error && isDiagramNotDrawnError(error) && error.reason.length < 0) {',
+    kills: [
+      [
+        MERMAID_VIEW_SPEC,
+        'Mermaid Artifact expansion shows a diagram not drawn (too-large) as its source with the reason, and no retry',
+      ],
+    ],
+  },
+  {
+    id: 'AD1',
+    name: 'a diagram may have any number of sources',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '  if (found.length >= MAX_ADDRESSES) {',
+    replace: '  if (found.length >= MAX_ADDRESSES * 1000) {',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'text the check cannot read reports a diagram with 201 remote sources as too many to check',
+      ],
+    ],
+  },
+  {
+    id: 'AD2',
+    name: 'a diagram may name any number of different addresses',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '        if (judged.size >= MAX_ADDRESSES) {',
+    replace: '        if (judged.size >= MAX_ADDRESSES * 1000) {',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'text the check cannot read reports a diagram naming 201 different addresses as too many to check',
+      ],
+    ],
+  },
+  {
+    id: 'RV6',
+    name: 'a protocol-relative address counts as local in the SVG',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: 'const isLocalReference = (value: string) => /^\\s*(?:#|data:)/i.test(value);',
+    replace: 'const isLocalReference = (value: string) => /^\\s*(?:#|data:|\\/)/i.test(value);',
+    kills: [
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents removes protocol-relative addresses from href and src',
+      ],
+    ],
+  },
+  {
+    id: 'RV7',
+    name: 'srcset is not treated as an address',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: "  'srcset',\n",
+    replace: '',
+    kills: [
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents removes srcset from an image in a label',
+      ],
+    ],
+  },
+  {
+    id: 'RV9',
+    name: 'the check reads text up to 1,000,000 characters',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: 'export const MAX_DIAGRAM_TEXT = 50_000;',
+    replace: 'export const MAX_DIAGRAM_TEXT = 1_000_000;',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'text the check cannot read reports text of 50,001 characters, past what mermaid accepts, as too large',
+      ],
+    ],
+  },
+  {
+    id: 'H1',
+    name: 'the page takes a port from every booted message its frame sends',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '        handshaken ||\n',
+    replace: '',
+    kills: [
+      [
+        BROWSER_SPEC,
+        `${MESSAGES} a page the frame went to after it reported in gets no port and no diagram`,
+      ],
+    ],
+  },
+  {
+    id: 'TM1',
+    name: 'a diagram with too many sources is reported as loading from an unreadable address',
+    workspace: CLIENT,
+    file: USE_MERMAID,
+    find: "      if (remoteSources.some((source) => source.kind === 'too-many')) {",
+    replace: "      if (remoteSources.some((source) => (source.kind as string) === 'never')) {",
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} shows a diagram naming more than 200 addresses as its source with the reason, at once, without rendering it`,
+      ],
+    ],
+  },
+  {
+    id: 'TM2',
+    name: 'text past the limit is reported as loading from an unreadable address',
+    workspace: CLIENT,
+    file: USE_MERMAID,
+    find: "      if (remoteSources.some((source) => source.kind === 'too-large')) {",
+    replace: "      if (remoteSources.some((source) => (source.kind as string) === 'never')) {",
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} shows a diagram longer than 50,000 characters as its source with the reason, at once, without rendering it`,
+      ],
+    ],
+  },
+  {
+    id: 'TM3',
+    name: 'the check reports too many sources as unreadable',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    return [error instanceof TooManySources ? TOO_MANY : UNREADABLE];',
+    replace: '    return [UNREADABLE];',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'text the check cannot read reports a diagram with 201 remote sources as too many to check',
+      ],
+    ],
+  },
+  {
+    id: 'RT1',
+    name: 'a frame that never reports ready is kept',
+    workspace: CLIENT,
+    file: FRAME,
+    find: "    () => frame.dispose(new DiagramNotDrawnError('renderer-unavailable')),",
+    replace: '    () => undefined,',
+    kills: [
+      [
+        FRAME_READY_SPEC,
+        'a frame that never reports ready is removed after 30 seconds, and its diagram fails with the renderer-unavailable reason',
+      ],
+      [
+        BROWSER_SPEC,
+        `${MESSAGES} a frame that never reports ready shows the diagram as its source with the reason`,
+      ],
+    ],
+  },
+  {
+    id: 'RT2',
+    name: 'a frame that never reports ready fails its diagram as a reset, which is retried',
+    workspace: CLIENT,
+    file: FRAME,
+    find: "    () => frame.dispose(new DiagramNotDrawnError('renderer-unavailable')),",
+    replace: '    () => frame.dispose(),',
+    kills: [
+      [
+        FRAME_READY_SPEC,
+        'a frame that never reports ready is removed after 30 seconds, and its diagram fails with the renderer-unavailable reason',
+      ],
+    ],
+  },
+  {
+    id: 'LK',
+    name: 'the frame lets scripts load once mermaid is in',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '      document.head.appendChild(lock);\n',
+    replace: '',
+    kills: [[BROWSER_SPEC, `${MESSAGES} opens no other kind of connection from inside the frame`]],
+  },
+  {
+    id: 'SC1',
+    name: "a frame is reused for another message's diagrams",
+    workspace: CLIENT,
+    file: FRAME,
+    find: '    const existing = scope === undefined ? undefined : framesByScope.get(scope);',
+    replace:
+      '    const existing =\n      scope === undefined ? undefined : (framesByScope.get(scope) ?? [...framesByScope.values()][0]);',
+    kills: [
+      [
+        FRAME_READY_SPEC,
+        "a frame that never reports ready gives each message's diagrams a frame of their own",
+      ],
+      [
+        BROWSER_SPEC,
+        `${MESSAGES} gives each message's diagrams a frame of their own, and removes it when idle`,
+      ],
+    ],
+  },
+  {
+    id: 'SC2',
+    name: 'an idle frame is never removed',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '  frame.idleTimer = setTimeout(() => frame.dispose(), IDLE_MS);',
+    replace: '  frame.idleTimer = undefined;',
+    kills: [
+      [
+        BROWSER_SPEC,
+        `${MESSAGES} gives each message's diagrams a frame of their own, and removes it when idle`,
+      ],
+    ],
+  },
+  {
+    id: 'UR1',
+    name: 'an unquoted url() is read with a search that starts again from each url(',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: [
+      '    for (let end = i; end - i <= MAX_ADDRESS; end += 1) {',
+      '      const c = content[end];',
+      "      if (c === undefined || c === '(' || c === '\"' || c === \"'\") {",
+      '        return null;',
+      '      }',
+      "      if (c === ')') {",
+      '        return unescapeCss(content.slice(i, end)).trim();',
+      '      }',
+      "      if (c === '\\\\') {",
+      '        end += 1;',
+      '      }',
+      '    }',
+      '    return null;',
+    ].join('\n'),
+    replace: [
+      "    const close = find(')', i);",
+      '    if (close === -1 || close - i > MAX_ADDRESS) {',
+      '      return null;',
+      '    }',
+      '    return unescapeCss(content.slice(i, close)).trim();',
+    ].join('\n'),
+    kills: [
+      [
+        TIMING_SPEC,
+        'time the text check takes reads escaped url( names in blocks after a vertical tab well inside a tighter budget',
+      ],
+    ],
+  },
+  {
+    id: 'RV13',
+    name: 'only the no-break and ideographic spaces are read as spaces',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: 'const UNICODE_SPACE = /[^\\S \\t\\n\\r\\v\\f\\u2028\\u2029]/g;',
+    replace: 'const UNICODE_SPACE = /[\\u00a0\\u3000]/g;',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'spaces and line breaks reads a statement after a narrow no-break space, as mermaid does, and names its host',
+      ],
+      [
+        SOURCES_SPEC,
+        'spaces and line breaks reads a statement after a thin space, as mermaid does, and names its host',
+      ],
+    ],
+  },
+  {
+    id: 'RV14',
+    name: 'the escape scanner reads seven hex digits',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '  while (end < at + 7 && isHexDigit(text[end])) {',
+    replace: '  while (end < at + 8 && isHexDigit(text[end])) {',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'CSS strings and escapes reads a six-digit escape and the letter after it, as CSS does',
+      ],
+    ],
+  },
+  {
+    id: 'RV15',
+    name: 'an unquoted url() is read up to twice the address limit',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    for (let end = i; end - i <= MAX_ADDRESS; end += 1) {',
+    replace: '    for (let end = i; end - i <= MAX_ADDRESS * 2; end += 1) {',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'CSS strings and escapes refuses an unquoted url() longer than 2,048 characters',
+      ],
+    ],
+  },
+  {
+    id: 'RV21',
+    name: 'a line separator is read neither as a space nor as a line break',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: 'const LINE_LIKE = /\\r(?!\\n)|[\\v\\f\\u2028\\u2029]/g;',
+    replace: 'const LINE_LIKE = /\\r(?!\\n)|[\\v\\f\\u2029]/g;',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'spaces and line breaks reads a statement after a line separator, as mermaid does, and names its host',
+      ],
+    ],
+  },
+  {
+    id: 'LC1',
+    name: 'the SVG sanitizer finds url( and @import in a lower case that can change length',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: 'const asciiLower = (text: string) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());',
+    replace: 'const asciiLower = (text: string) => text.toLowerCase();',
+    kills: [
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents keeps no remote reference for a url() after a character whose lower case is longer',
+      ],
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents keeps no remote reference for an @import after a character whose lower case is longer',
+      ],
+    ],
+  },
+  {
+    id: 'KU1',
+    name: 'the SVG sanitizer keeps any url() whose value starts with #',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: '(KEPT_URL.test(value.trim()) ?',
+    replace: '(isLocalReference(value) ?',
+    kills: [
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents keeps no remote reference for a url() between quotes paired across comments',
+      ],
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents keeps no remote reference for a url() between quotes paired across strings',
+      ],
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents keeps no remote reference for a url() between quotes paired across comments in a style attribute',
+      ],
+    ],
+  },
+  {
+    id: 'FC1',
+    name: 'any number of frames is kept alive at once',
+    workspace: CLIENT,
+    file: FRAME,
+    find: 'const MAX_FRAMES = 4;',
+    replace: 'const MAX_FRAMES = 1000;',
+    kills: [
+      [
+        FRAME_READY_SPEC,
+        'a frame that never reports ready keeps at most four frames alive, and makes the next when one goes',
+      ],
+    ],
+  },
+  {
+    id: 'SR1',
+    name: 'diagram frames go in the document body, where a walk of window.frames finds them',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '  framesParent().appendChild(iframe);',
+    replace: '  document.body.appendChild(iframe);',
+    kills: [
+      [
+        BROWSER_SPEC,
+        'removed diagram frames are freed once the page collects garbage, so none stays in memory',
+      ],
+    ],
+  },
+  {
+    id: 'BL1',
+    name: 'a done frame keeps its document until it is removed',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '  iframe.srcdoc = BLANK_DOCUMENT;\n',
+    replace: '',
+    kills: [
+      [
+        FRAME_READY_SPEC,
+        'a frame that never reports ready is given an empty document before it is removed',
+      ],
+      [BROWSER_SPEC, 'a done frame loads its empty document before it is removed'],
+    ],
+  },
+  {
+    id: 'SP1',
+    name: 'a reply streaming under its preliminary id shares a frame by that id',
+    workspace: CLIENT,
+    file: MERMAID_VIEW,
+    find: "  if (renderScope?.endsWith('_')) {",
+    replace: "  if (renderScope?.endsWith('never-')) {",
+    kills: [
+      [
+        MERMAID_VIEW_SPEC,
+        'Mermaid Artifact expansion scopes the renderer frame of two diagrams in a reply streaming under its preliminary id, which a later regeneration can reuse',
+      ],
+    ],
+  },
+  {
+    id: 'RV23',
+    name: 'with four frames alive, an idle frame of another message is reused instead of removed',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '    if (idle) {\n      idle.dispose();\n    } else {',
+    replace:
+      '    if (idle) {\n      if (scope !== undefined) {\n        framesByScope.set(scope, idle);\n      }\n      clearTimeout(idle.idleTimer);\n      idle.active += 1;\n      return idle;\n    } else {',
+    kills: [
+      [
+        BROWSER_SPEC,
+        "frames at the cap a fifth message gets a new frame while four idle ones are alive, never another message's",
+      ],
+    ],
+  },
+  {
+    id: 'RV24',
+    name: 'the ready timer is not cleared once the frame is ready',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '  frame.ready.then(\n    () => clearTimeout(readyTimer),\n    () => clearTimeout(readyTimer),\n  );',
+    replace: '  frame.ready.then(\n    () => undefined,\n    () => clearTimeout(readyTimer),\n  );',
+    kills: [
+      [
+        BROWSER_SPEC,
+        'a frame in use for more than 30 seconds keeps drawing its message, with no ready timeout once it is ready',
+      ],
+    ],
+  },
+  {
+    id: 'RV30',
+    name: 'a single-diagram frame stays after its answer',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '  if (frame.scope === undefined || waitingForFrame.length > 0) {',
+    replace: '  if (waitingForFrame.length > 0) {',
+    kills: [
+      [
+        BROWSER_SPEC,
+        'a diagram outside a message gets a frame of its own, sent mermaid and that diagram only, and removed as soon as it answers',
+      ],
+    ],
+  },
+  {
+    id: 'RV41',
+    name: 'a done frame is removed before its empty document loads',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '  iframe.srcdoc = BLANK_DOCUMENT;\n',
+    replace: '  iframe.srcdoc = BLANK_DOCUMENT;\n  remove();\n',
+    kills: [[BROWSER_SPEC, 'a done frame loads its empty document before it is removed']],
+  },
+  {
+    id: 'RV42',
+    name: 'a frame dropped for navigating is removed without the empty document',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '      removeFrame(iframe);',
+    replace:
+      '      if (frame.loads > 1) {\n        iframe.remove();\n      } else {\n        removeFrame(iframe);\n      }',
+    kills: [
+      [
+        FRAME_READY_SPEC,
+        'a frame that never reports ready is given an empty document when it is dropped for loading a second one',
+      ],
+    ],
+  },
+  {
+    id: 'RV43',
+    name: "a reply streaming under its preliminary id is scoped by the diagram's index",
+    workspace: CLIENT,
+    file: MERMAID_VIEW,
+    find: '    renderScope = `${renderScope}${instanceId}`;',
+    replace: '    renderScope = `${renderScope}${id}`;',
+    kills: [
+      [
+        MERMAID_VIEW_SPEC,
+        'Mermaid Artifact expansion gives a later reply streaming under the same preliminary id a scope of its own',
       ],
     ],
   },
@@ -807,6 +1733,64 @@ function runSpec(workspace, spec, names) {
   return { ran, results };
 }
 
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Runs the named browser tests with Playwright (Chromium, against the client's Vite dev server);
+ * returns { name -> { status, assertion } } and whether the run reached the tests.
+ */
+function runPlaywright(names) {
+  const out = join(scratch, `pw-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
+  const run = spawnSync(
+    process.execPath,
+    [
+      join(ROOT, 'node_modules/@playwright/test/cli.js'),
+      'test',
+      '--config',
+      'e2e/playwright.config.diagrams.ts',
+      '--reporter=json',
+      '--grep',
+      names.map(escapeRegExp).join('|'),
+    ],
+    {
+      cwd: ROOT,
+      encoding: 'utf8',
+      maxBuffer: 256 * 1024 * 1024,
+      env: {
+        ...process.env,
+        CI: '1',
+        PLAYWRIGHT_JSON_OUTPUT_FILE: out,
+        E2E_DIAGRAMS_PORT: '47844',
+      },
+    },
+  );
+  if (run.signal === 'SIGINT' || run.signal === 'SIGTERM') stop(run.signal);
+  let report;
+  try {
+    report = JSON.parse(readFileSync(out, 'utf8'));
+  } catch {
+    return { ran: false, results: {} };
+  }
+  const found = new Map();
+  const walk = (suite, titles) => {
+    const path = suite.file === suite.title ? titles : [...titles, suite.title];
+    for (const spec of suite.specs ?? []) {
+      const result = spec.tests?.[0]?.results?.at(-1);
+      found.set([...path, spec.title].join(' '), {
+        status: result?.status === 'timedOut' ? 'failed' : (result?.status ?? 'missing'),
+        assertion: (result?.errors ?? []).some((error) => /\bexpect\(/.test(error.message ?? '')),
+      });
+    }
+    for (const child of suite.suites ?? []) walk(child, path);
+  };
+  for (const suite of report.suites ?? []) walk(suite, []);
+  const results = {};
+  for (const name of names) {
+    results[name] = found.get(name) ?? { status: 'missing', assertion: false };
+  }
+  return { ran: (report.errors ?? []).length === 0, results };
+}
+
 /** Runs every named test, grouped by spec; returns a map "spec\u0000name" -> result, or null if a spec didn't run. */
 function runKills(workspace, kills) {
   const bySpec = new Map();
@@ -815,7 +1799,7 @@ function runKills(workspace, kills) {
   }
   const results = new Map();
   for (const [spec, names] of bySpec) {
-    const run = runSpec(workspace, spec, names);
+    const run = spec === BROWSER_SPEC ? runPlaywright(names) : runSpec(workspace, spec, names);
     if (!run.ran) {
       return { ran: false, spec, results };
     }

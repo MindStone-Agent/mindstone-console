@@ -2,12 +2,7 @@ import dedent from 'dedent';
 import DOMPurify from 'dompurify';
 import { highContrastDarkTheme, highContrastLightTheme } from '@librechat/client';
 import type { IThemeRGB } from '@librechat/client';
-import {
-  MERMAID_LOCKS,
-  findRemoteDiagramSources,
-  RemoteDiagramSourcesError,
-  isInstallSourceFromPreview,
-} from '~/utils/diagram/sources';
+import { DiagramNotDrawnError } from '~/utils/diagram/notDrawn';
 
 interface MermaidButtonStyles {
   bg: string;
@@ -469,8 +464,6 @@ const MermaidDiagram: React.FC<MermaidDiagramProps> = ({ content }) => {
       ${themeVariables ? `themeVariables: ${JSON.stringify(themeVariables)},` : ''}
       securityLevel: "strict",
       flowchart: ${JSON.stringify(artifactFlowchartConfig, null, 8)},
-      secure: ${JSON.stringify(MERMAID_LOCKS.secure)},
-      dompurifyConfig: ${JSON.stringify(MERMAID_LOCKS.dompurifyConfig)},
     });
 
     const renderDiagram = async () => {
@@ -641,32 +634,7 @@ export default App;
 `);
 };
 
-/** Shown in place of a diagram that refers to images or styles on other hosts; mermaid never runs. */
-const wrapRefusal = (notice: string) =>
-  dedent(`import React from 'react';
-
-const App = () => (
-  <p className="mermaid-error" role="status" style={{ padding: "16px", fontFamily: "system-ui, sans-serif" }}>
-    {${JSON.stringify(notice)}}
-  </p>
-);
-
-export default App;
-`);
-
-/**
- * @param describeRefusal - the localized notice for a diagram that isn't drawn, given the hosts
- *   it would load from (empty when its address can't be read)
- */
-export const getMermaidFiles = (
-  content: string,
-  isDarkMode = true,
-  highContrast = false,
-  describeRefusal?: (hosts: string[]) => string,
-) => {
-  const remoteSources = findRemoteDiagramSources(content, isInstallSourceFromPreview);
-  const refusal =
-    remoteSources.length > 0 ? new RemoteDiagramSourcesError(remoteSources) : undefined;
+export const getMermaidFiles = (content: string, isDarkMode = true, highContrast = false) => {
   const themeVariables = contrastMermaidVariables(isDarkMode, highContrast);
   const standardTheme = isDarkMode ? 'dark' : 'neutral';
   /** `base` is the only built-in mermaid theme that honours themeVariables. */
@@ -685,9 +653,7 @@ body {
 
   return {
     'diagram.mmd': content || '# No mermaid diagram content provided',
-    'App.tsx': refusal
-      ? wrapRefusal(describeRefusal?.(refusal.hosts) ?? refusal.message)
-      : wrapMermaidDiagram(content),
+    'App.tsx': wrapMermaidDiagram(content),
     'index.tsx': dedent(`import React, { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
@@ -708,10 +674,157 @@ root.render(<App />);
   };
 };
 
-/** Sanitize mermaid SVG and serialize as XML, preserving foreignObject HTML (cure53/DOMPurify#1002). */
-export const sanitizeMermaidSvg = (svg: string): string =>
-  new XMLSerializer().serializeToString(
-    DOMPurify().sanitize(svg, {
+/** Attributes that make a viewer request an address. Only `#fragment` and `data:` values stay. */
+const ADDRESS_ATTRIBUTES = [
+  'href',
+  'xlink:href',
+  'src',
+  'srcset',
+  'poster',
+  'data',
+  'background',
+  'action',
+  'formaction',
+];
+/** Text that could load a resource in a way the `url()` rewrite below doesn't read. */
+const CSS_UNREAD = /\\|(?:image-set|image|cross-fade|src)\(/i;
+const CSS_REFERENCE = /url\(|@import|\\|(?:image-set|image|cross-fade|src)\(/i;
+
+const isLocalReference = (value: string) => /^\s*(?:#|data:)/i.test(value);
+
+const isCssSpace = (c: string | undefined) =>
+  c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
+
+/**
+ * Lower case for ASCII only. `toLowerCase` can change a string's length (U+0130 becomes two code
+ * units), so an index found in its result needn't be the same index in the original.
+ */
+const asciiLower = (text: string) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+/**
+ * A `url()` value kept as written: a fragment name, or a `data:` address with nothing in it that
+ * CSS could read as ending it. Anything else, including a value that runs on through a comment or
+ * string into other rules, becomes `none`.
+ */
+const KEPT_URL = /^(?:#[\w-]*|data:[^\s"'()\\{}]*)$/i;
+
+/**
+ * Each `url(...)` read once, left to right: one whose value isn't `KEPT_URL` becomes `none`.
+ * `null` when a `url(` never closes, since CSS reads it to the end of the text.
+ */
+function rewriteUrls(css: string): string | null {
+  const lower = asciiLower(css);
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const at = lower.indexOf('url(', i);
+    if (at === -1) {
+      return out + css.slice(i);
+    }
+    let j = at + 4;
+    while (j < css.length && isCssSpace(css[j])) {
+      j += 1;
+    }
+    let value: string;
+    const quote = css[j];
+    if (quote === '"' || quote === "'") {
+      const close = css.indexOf(quote, j + 1);
+      if (close === -1) {
+        return null;
+      }
+      value = css.slice(j + 1, close);
+      j = close + 1;
+      while (j < css.length && isCssSpace(css[j])) {
+        j += 1;
+      }
+      if (css[j] !== ')') {
+        return null;
+      }
+    } else {
+      const close = css.indexOf(')', j);
+      if (close === -1) {
+        return null;
+      }
+      value = css.slice(j, close).trim();
+      j = close;
+    }
+    out += css.slice(i, at) + (KEPT_URL.test(value.trim()) ? css.slice(at, j + 1) : 'none');
+    i = j + 1;
+  }
+}
+
+/** CSS without its `@import` rules, each cut to its `;` or the end, in one pass. */
+function withoutImports(css: string): string {
+  const lower = asciiLower(css);
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const at = lower.indexOf('@import', i);
+    if (at === -1) {
+      return out + css.slice(i);
+    }
+    const end = css.indexOf(';', at);
+    out += css.slice(i, at);
+    if (end === -1) {
+      return out;
+    }
+    i = end + 1;
+  }
+}
+
+/**
+ * CSS with every reference to another document removed: `@import` rules go, and a `url()` that
+ * isn't `#fragment` or `data:` becomes `none`. CSS with an escape, a string-taking image function
+ * or a `url(` that never closes is dropped whole; mermaid's own output has none of these. Time
+ * grows in proportion to the text.
+ */
+export function stripCssReferences(css: string): string {
+  if (CSS_UNREAD.test(css)) {
+    return '';
+  }
+  return rewriteUrls(withoutImports(css)) ?? '';
+}
+
+/** The longest SVG text the Console sanitizes. Past it, the diagram shows as its source text. */
+export const MAX_DIAGRAM_SVG = 5_000_000;
+
+/** Removes from each element whatever would make a viewer of the SVG request another address. */
+function stripReferences(node: Element) {
+  for (const name of ADDRESS_ATTRIBUTES) {
+    const value = node.getAttribute(name);
+    if (value != null && !isLocalReference(value)) {
+      node.removeAttribute(name);
+    }
+  }
+  for (const attribute of Array.from(node.attributes ?? [])) {
+    if (CSS_REFERENCE.test(attribute.value)) {
+      const cleaned = stripCssReferences(attribute.value);
+      if (cleaned) {
+        node.setAttribute(attribute.name, cleaned);
+      } else {
+        node.removeAttribute(attribute.name);
+      }
+    }
+  }
+  if (node.nodeName.toLowerCase() === 'style') {
+    node.textContent = stripCssReferences(node.textContent ?? '');
+  }
+}
+
+/**
+ * Sanitize mermaid SVG and serialize as XML, preserving foreignObject HTML (cure53/DOMPurify#1002).
+ * References to other documents are removed as well, so an exported SVG loads nothing either.
+ * Throws `DiagramNotDrawnError` (`too-large`) for an SVG past `MAX_DIAGRAM_SVG`, before any of it
+ * is read.
+ */
+export const sanitizeMermaidSvg = (svg: string): string => {
+  if (svg.length > MAX_DIAGRAM_SVG) {
+    throw new DiagramNotDrawnError('too-large');
+  }
+  const purify = DOMPurify();
+  purify.addHook('afterSanitizeAttributes', stripReferences);
+  return new XMLSerializer().serializeToString(
+    purify.sanitize(svg, {
       USE_PROFILES: { svg: true, svgFilters: true, html: true },
       ADD_TAGS: ['foreignObject', 'use', 'switch'],
       ADD_ATTR: [
@@ -725,3 +838,4 @@ export const sanitizeMermaidSvg = (svg: string): string =>
       RETURN_DOM_FRAGMENT: true,
     }),
   );
+};

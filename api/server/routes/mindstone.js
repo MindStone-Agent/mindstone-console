@@ -27,6 +27,7 @@ const {
   gatewayRequest,
   identityRefusal,
 } = require('~/server/services/MindStone/gateway');
+const { localProviderKeySourceProblem } = require('@librechat/api');
 const { HOST_ONLY_KEYS } = require('./hostOnlyKeys');
 
 const router = express.Router();
@@ -685,6 +686,12 @@ router.all('/admin/*path', requireForMethod, readKbDocument, readSkillDraft, asy
     if (problem) {
       return res.status(422).json({ ok: false, error: problem });
     }
+  }
+  // A local provider's key comes only from a stored secret or its own MINDSTONE_LOCAL_<ID>_API_KEY; Ollama
+  // Cloud's only from a stored secret, OLLAMA_API_KEY or MINDSTONE_OLLAMA_CLOUD_API_KEY.
+  const keySourceProblem = localProviderKeySourceProblem(req.method, path, req.body);
+  if (keySourceProblem) {
+    return res.status(400).json({ ok: false, error: keySourceProblem });
   }
   const base = gatewayBase();
   const token = process.env.MINDSTONE_GATEWAY_TOKEN;
