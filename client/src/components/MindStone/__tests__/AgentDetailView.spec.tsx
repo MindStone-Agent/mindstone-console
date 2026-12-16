@@ -285,12 +285,25 @@ describe('MindStone > Agent detail (console #203)', () => {
     },
   );
 
+  it('opens the agent when the path ends with a slash', async () => {
+    render(
+      <MemoryRouter initialEntries={['/mindstone/agents/research_bot/']}>
+        <Routes>
+          <Route path="mindstone/agents/:agentId" element={<MindStoneAgentDetailView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await textOf('ms-agent-detail-id')).toBe('research_bot');
+    expect(screen.queryByTestId('ms-agent-detail-not-found')).toBeNull();
+  });
+
   it("says the agent isn't in the install's config for a path no card links to", async () => {
     serve([
       withAgent({ id: 'bad id' }),
       withAgent({ id: 'a/b' }),
       withAgent({ id: 'a+b' }),
       withAgent({ id: 'a', name: 'Plain A' }),
+      RESEARCH_BOT,
     ]);
     for (const path of [
       '/mindstone/agents/bad%20id',
