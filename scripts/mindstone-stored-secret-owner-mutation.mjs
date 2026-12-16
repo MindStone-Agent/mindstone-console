@@ -89,6 +89,30 @@ const MUTANTS = [
       'the stored secret ownership texts and names each name gives the owner the gateway reads from it',
     ],
   },
+  {
+    id: 'C5',
+    name: "an MCP server's fix names another page than the gateway's",
+    file: RULE,
+    find: "on the Console's MCP servers page, which stores it",
+    replace: "on the Console's MCP server page, which stores it",
+    run: UNIT_SPEC,
+    kills: [
+      'the stored secret ownership texts and names each fix says where the key is entered again, in the gateway’s words',
+    ],
+  },
+  {
+    id: 'C6',
+    name: "the gateway's 422 (a secret entered for another address) no longer reaches the page",
+    file: PROXY,
+    find: '    if (response.status >= 500 || !isJson) {',
+    replace: '    if (response.status >= 422 || !isJson) {',
+    run: ROUTE_SPEC,
+    kills: [
+      `${ROUTE} the gateway's 422 (a secret entered for another address) reaches the page as it was sent: POST providers/openai-compatible`,
+      `${ROUTE} the gateway's 422 (a secret entered for another address) reaches the page as it was sent: POST mcp/servers/docs`,
+      `${ROUTE} the gateway's 422 (a secret entered for another address) reaches the page as it was sent: PATCH config/tools`,
+    ],
+  },
 ];
 
 const args = process.argv.slice(2);

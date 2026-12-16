@@ -18,7 +18,7 @@ const LOCAL_IDS = new Set(Object.values(MINDSTONE_LOCAL_PROVIDER_PRESETS));
 
 /** The rule, in the gateway's words. */
 export const STORED_SECRET_OWNER_RULE =
-  'a stored secret is used only by what stored it (the stored secret ownership rule)';
+  'a stored secret is used only by what stored it, and sent only to the address it was entered for (the stored secret ownership rule)';
 
 /** The connector token names the Console's cards write, and their connector. */
 const CONNECTOR_SECRET_NAMES: Readonly<Record<string, string>> = Object.freeze({
@@ -86,12 +86,31 @@ function ownSecretName(user: string): string {
 }
 
 /** The fix for a user that named another owner's secret (the gateway's secretOwnerFix). */
-function ownerFix(user: string): string {
+/**
+ * The fix for a user that named another owner's secret, naming where its key is entered again (the gateway's
+ * secretOwnerFix): the Console's Model providers page (hosted providers, enterprise endpoints), its MCP servers page,
+ * its Web search and pages settings, or, for a local provider (no key field in the Console), mindstone config or the
+ * admin API.
+ */
+export function ownerFix(user: string): string {
   const [kind, id] = user.split(':');
   if (kind === 'provider' && (LOCAL_IDS.has(id) || id === 'ollama-cloud')) {
     return providerKeyFix(id);
   }
-  return `enter the key in ${describe(user)}'s own setting, which stores it as ${ownSecretName(user)}`;
+  const own = ownSecretName(user);
+  if (user === 'web-search') {
+    return `enter the Brave key again in the Console's settings (Web search and pages), which stores it as ${own}, or store it with POST /admin/secrets/${own}`;
+  }
+  if (kind === 'mcp') {
+    return `enter the token again for ${id} on the Console's MCP servers page, which stores it as ${own} and saves the server again, or store it with POST /admin/secrets/${own} and save the server with POST /admin/mcp/servers/${id}`;
+  }
+  const enterpriseKind = Object.entries(ENTERPRISE_PROVIDERS).find(
+    ([, providerId]) => providerId === id,
+  )?.[0];
+  if (enterpriseKind) {
+    return `enter the key again in the Enterprise endpoints form on the Console's Model providers page, which stores it as ${own} and registers ${id} again, or store it with POST /admin/secrets/${own} and call POST /admin/providers/enterprise/${enterpriseKind}`;
+  }
+  return `enter the key again under Hosted providers (API key) on the Console's Model providers page, which stores it as ${own} and sets it for ${id}, or store it with POST /admin/secrets/${own} and call POST /admin/auth/${id}`;
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;

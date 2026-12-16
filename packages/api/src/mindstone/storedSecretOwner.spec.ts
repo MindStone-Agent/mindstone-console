@@ -2,6 +2,7 @@ import { join } from 'path';
 import { readFileSync } from 'fs';
 import {
   STORED_SECRET_OWNER_RULE,
+  ownerFix,
   secretOwnerFromName,
   storedSecretOwnerProblem,
 } from './storedSecretOwner';
@@ -14,12 +15,20 @@ const GATEWAY = JSON.parse(
   rule: string;
   providerKeyTexts: Record<string, string>;
   names: Record<string, string | null>;
+  fixes: Record<string, string>;
 };
 
 describe('the stored secret ownership texts and names', () => {
   it('the rule and the provider key texts are the gateway’s, word for word', () => {
     expect(STORED_SECRET_OWNER_RULE).toBe(GATEWAY.rule);
     expect({ ...PROVIDER_KEY_TEXTS }).toEqual(GATEWAY.providerKeyTexts);
+  });
+
+  it('each fix says where the key is entered again, in the gateway’s words', () => {
+    expect(Object.keys(GATEWAY.fixes).length).toBeGreaterThanOrEqual(7);
+    for (const [user, fix] of Object.entries(GATEWAY.fixes)) {
+      expect([user, ownerFix(user)]).toEqual([user, fix]);
+    }
   });
 
   it('each name gives the owner the gateway reads from it', () => {
@@ -65,8 +74,7 @@ describe('storedSecretOwnerProblem', () => {
   });
 
   it('an enterprise registration naming another owner’s key or secret header is refused', () => {
-    const fix =
-      "enter the key in provider enterprise-openai's own setting, which stores it as enterprise-openai.secret";
+    const fix = ownerFix('provider:enterprise-openai');
     refused(
       storedSecretOwnerProblem('POST', 'providers/enterprise/enterprise-openai', {
         secret: 'provider-openai.key',
@@ -87,7 +95,7 @@ describe('storedSecretOwnerProblem', () => {
         bearerTokenSecret: 'enterprise-azure.secret',
       }),
       'enterprise-azure.secret',
-      "enter the key in provider enterprise-bedrock's own setting, which stores it as enterprise-bedrock.bearerTokenSecret",
+      ownerFix('provider:enterprise-bedrock'),
     );
     expect(
       storedSecretOwnerProblem('POST', 'providers/enterprise/enterprise-openai', {
@@ -101,7 +109,7 @@ describe('storedSecretOwnerProblem', () => {
     refused(
       storedSecretOwnerProblem('POST', 'auth/anthropic', { secret: 'provider-openai.key' }),
       'provider-openai.key',
-      "enter the key in provider anthropic's own setting, which stores it as provider-anthropic.key",
+      ownerFix('provider:anthropic'),
     );
     expect(
       storedSecretOwnerProblem('POST', 'auth/anthropic', { secret: 'provider-anthropic.key' }),
@@ -112,7 +120,7 @@ describe('storedSecretOwnerProblem', () => {
         secret: 'mcp-docs.token',
       }),
       'mcp-docs.token',
-      "enter the key in MCP server other's own setting, which stores it as mcp-other.token",
+      ownerFix('mcp:other'),
     );
     expect(
       storedSecretOwnerProblem('POST', 'mcp/servers/docs', {
@@ -125,7 +133,7 @@ describe('storedSecretOwnerProblem', () => {
         web: { search: { tokenFile: 'secrets/provider-openai.key' } },
       }),
       'provider-openai.key',
-      "enter the key in the web search tool's own setting, which stores it as web-search-brave",
+      ownerFix('web-search'),
     );
     expect(
       storedSecretOwnerProblem('PATCH', 'config/tools', {

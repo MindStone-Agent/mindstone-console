@@ -57,6 +57,8 @@ let gateway;
 let consoleServer;
 /** What the gateway received, in order. */
 let seen;
+/** What the gateway answers: { status, body }; a 200 by default. */
+let reply;
 let savedEnv;
 let savedAgent;
 
@@ -74,8 +76,8 @@ beforeAll(async () => {
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
       seen.push({ method: req.method, url: req.url, body: Buffer.concat(chunks).toString('utf8') });
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end('{"ok":true}');
+      res.writeHead(reply.status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(reply.body));
     });
   });
   await new Promise((resolve) => gateway.listen(0, '127.0.0.1', resolve));
@@ -112,6 +114,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   seen = [];
+  reply = { status: 200, body: { ok: true } };
 });
 
 function send(method, path, body) {
@@ -215,6 +218,27 @@ describe('a stored secret named through the proxy', () => {
       expect(res.status).toBe(200);
       expect(seen).toHaveLength(1);
       expect(JSON.parse(seen[0].body)).toEqual(body);
+    },
+  );
+
+  it.each(PASSED)(
+    "the gateway's 422 (a secret entered for another address) reaches the page as it was sent: %s %s",
+    async (method, path, body) => {
+      const error =
+        'the stored secret local-openai.key was entered for http://127.0.0.1:9, not for http://127.0.0.1:10, ' +
+        'and a stored secret is used only by what stored it, and sent only to the address it was entered for ' +
+        '(the stored secret ownership rule). Fix: enter the key again where it is set.';
+      reply = {
+        status: 422,
+        body: {
+          error,
+          errors: [{ path: 'tools.web.search.tokenFile', error }],
+        },
+      };
+      const res = await send(method, path, body);
+      expect(res.status).toBe(422);
+      expect(res.body).toEqual(reply.body);
+      expect(seen).toHaveLength(1);
     },
   );
 
