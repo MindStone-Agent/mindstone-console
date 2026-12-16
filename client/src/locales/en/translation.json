@@ -2905,7 +2905,7 @@
   "com_mindstone_onb_provider_title": "Connect a model provider",
   "com_mindstone_onb_provider_hint": "Where MindStone's model runs:",
   "com_mindstone_onb_key_paste": "Paste an API key",
-  "com_mindstone_onb_key_env": "Use an environment variable on the gateway (its name must end in _API_KEY)",
+  "com_mindstone_onb_key_env": "Use an environment variable on the gateway (OLLAMA_API_KEY or MINDSTONE_OLLAMA_CLOUD_API_KEY)",
   "com_mindstone_onb_api_key": "API key",
   "com_mindstone_onb_env_name": "Environment variable name",
   "com_mindstone_onb_base_url": "Server address",

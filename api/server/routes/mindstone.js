@@ -687,7 +687,8 @@ router.all('/admin/*path', requireForMethod, readKbDocument, readSkillDraft, asy
       return res.status(422).json({ ok: false, error: problem });
     }
   }
-  // A local provider's key comes only from a stored secret or its own MINDSTONE_LOCAL_<ID>_API_KEY.
+  // A local provider's key comes only from a stored secret or its own MINDSTONE_LOCAL_<ID>_API_KEY; Ollama
+  // Cloud's only from a stored secret, OLLAMA_API_KEY or MINDSTONE_OLLAMA_CLOUD_API_KEY.
   const keySourceProblem = localProviderKeySourceProblem(req.method, path, req.body);
   if (keySourceProblem) {
     return res.status(400).json({ ok: false, error: keySourceProblem });
