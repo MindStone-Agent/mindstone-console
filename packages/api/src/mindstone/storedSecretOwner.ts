@@ -102,7 +102,7 @@ export function ownerFix(user: string): string {
     return `enter the Brave key again in the Console's settings (Web search and pages), which stores it as ${own}, or store it with POST /admin/secrets/${own}`;
   }
   if (kind === 'mcp') {
-    return `enter the token again for ${id} on the Console's MCP servers page, which stores it as ${own} and saves the server again, or store it with POST /admin/secrets/${own} and save the server with POST /admin/mcp/servers/${id}`;
+    return `remove ${id} on the Console's MCP servers page and add it again with its token, which stores it as ${own}, or store it with POST /admin/secrets/${own} and save the server with POST /admin/mcp/servers/${id}`;
   }
   const enterpriseKind = Object.entries(ENTERPRISE_PROVIDERS).find(
     ([, providerId]) => providerId === id,

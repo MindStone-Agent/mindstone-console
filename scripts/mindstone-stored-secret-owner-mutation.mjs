@@ -93,8 +93,8 @@ const MUTANTS = [
     id: 'C5',
     name: "an MCP server's fix names another page than the gateway's",
     file: RULE,
-    find: "on the Console's MCP servers page, which stores it",
-    replace: "on the Console's MCP server page, which stores it",
+    find: "on the Console's MCP servers page and add it again with its token",
+    replace: "on the Console's MCP server page and add it again with its token",
     run: UNIT_SPEC,
     kills: [
       'the stored secret ownership texts and names each fix says where the key is entered again, in the gateway’s words',
