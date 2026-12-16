@@ -17,6 +17,7 @@ import {
   canOpenChat,
   chatUrl,
   defaultBadgeText,
+  modelHead,
   type AgentPairView,
   type AgentView,
 } from './AgentsView';
@@ -79,11 +80,10 @@ export function modelReadsImages(agent: AgentView, models: ModelOptionView[]): b
 }
 
 /**
- * The model in full: "provider · model, holds about N pages, reads images", leaving out the
- * provider or the size when the gateway doesn't know it (and the provider when the model id already
- * starts with "<provider>/"), leaving out reads images or does not read
- * images when the options list doesn't say (see modelReadsImages), and "No model set" for a null
- * model id.
+ * The model in full: "provider · model, holds about N pages, reads images", with the provider shown
+ * by the list's rule (modelHead: left out when unknown or when the id already names it), leaving out
+ * the size when the gateway doesn't know it, leaving out reads images or does not read images when
+ * the options list doesn't say (see modelReadsImages), and "No model set" for a null model id.
  */
 export function modelDetailText(
   agent: AgentView,
@@ -92,9 +92,7 @@ export function modelDetailText(
 ): string {
   const { id, provider, pages } = agent.model;
   if (!id) return localize('com_mindstone_agents_model_unset');
-  const named = provider ? id.startsWith(`${provider}/`) : false;
-  const head =
-    provider && !named ? `${visibleText(provider)} · ${visibleText(id)}` : visibleText(id);
+  const head = modelHead(id, provider);
   const parts = [head];
   if (typeof pages === 'number') {
     parts.push(localize('com_mindstone_agents_model_pages', { 0: String(pages) }));

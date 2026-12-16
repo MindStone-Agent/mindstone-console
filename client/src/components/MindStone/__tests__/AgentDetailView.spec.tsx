@@ -56,7 +56,7 @@ const READONLY_NOTE = "This agent's id can't be opened from the Console; rename 
 // What GET /api/mindstone/admin/agents/options lists: the models the agents may use.
 const MODELS: ModelOptionView[] = [
   {
-    id: 'qwen3:14b',
+    id: 'ollama/qwen3:14b',
     provider: 'ollama',
     name: 'Qwen 3 14B',
     contextWindowTokens: 40960,
@@ -374,7 +374,7 @@ describe('MindStone > Agent detail (console #203)', () => {
   it('shows the model with its provider, size and that it reads images', async () => {
     const first = renderDetail('research_bot');
     expect(await textOf('ms-agent-detail-model')).toBe(
-      'ollama · qwen3:14b, holds about 63 pages, does not read images',
+      'ollama/qwen3:14b, holds about 63 pages, does not read images',
     );
     first.unmount();
     serve([withAgent({ model: { ...RESEARCH_BOT.model, id: 'llava:13b' } })]);
@@ -387,62 +387,65 @@ describe('MindStone > Agent detail (console #203)', () => {
   it('leaves out whether it reads images when the options list does not say', async () => {
     serve([withAgent({ model: { ...RESEARCH_BOT.model, allowed: false } })], []);
     const first = renderDetail('research_bot');
-    expect(await textOf('ms-agent-detail-model')).toBe('ollama · qwen3:14b, holds about 63 pages');
+    expect(await textOf('ms-agent-detail-model')).toBe('ollama/qwen3:14b, holds about 63 pages');
     first.unmount();
     serve([RESEARCH_BOT], null);
     const second = renderDetail('research_bot');
-    expect(await textOf('ms-agent-detail-model')).toBe('ollama · qwen3:14b, holds about 63 pages');
+    expect(await textOf('ms-agent-detail-model')).toBe('ollama/qwen3:14b, holds about 63 pages');
     second.unmount();
     serve(
       [RESEARCH_BOT],
-      [{ id: 'qwen3:14b', provider: 'openrouter', pages: 63, readsImages: true }],
+      [{ id: 'ollama/qwen3:14b', provider: 'openrouter', pages: 63, readsImages: true }],
     );
     renderDetail('research_bot');
-    expect(await textOf('ms-agent-detail-model')).toBe('ollama · qwen3:14b, holds about 63 pages');
+    expect(await textOf('ms-agent-detail-model')).toBe('ollama/qwen3:14b, holds about 63 pages');
   });
 
   it('leaves out whether it reads images when matching options disagree', async () => {
     serve(
       [RESEARCH_BOT],
       [
-        { id: 'qwen3:14b', provider: 'ollama', pages: 63, readsImages: true },
-        { id: 'qwen3:14b', provider: 'ollama', pages: 63, readsImages: false },
+        { id: 'ollama/qwen3:14b', provider: 'ollama', pages: 63, readsImages: true },
+        { id: 'ollama/qwen3:14b', provider: 'ollama', pages: 63, readsImages: false },
       ],
     );
     renderDetail('research_bot');
-    expect(await textOf('ms-agent-detail-model')).toBe('ollama · qwen3:14b, holds about 63 pages');
+    expect(await textOf('ms-agent-detail-model')).toBe('ollama/qwen3:14b, holds about 63 pages');
   });
 
   it('takes reads images from the option whose provider and model both match', async () => {
     serve(
       [RESEARCH_BOT],
       [
-        { id: 'qwen3:14b', provider: 'openrouter', pages: 63, readsImages: true },
-        { id: 'qwen3:14b-vision', provider: 'ollama', pages: 63, readsImages: true },
-        { id: 'qwen3:14b', provider: 'ollama', pages: 63, readsImages: false },
+        { id: 'ollama/qwen3:14b', provider: 'openrouter', pages: 63, readsImages: true },
+        { id: 'ollama/qwen3:14b-vision', provider: 'ollama', pages: 63, readsImages: true },
+        { id: 'ollama/qwen3:14b', provider: 'ollama', pages: 63, readsImages: false },
       ],
     );
     renderDetail('research_bot');
     expect(await textOf('ms-agent-detail-model')).toBe(
-      'ollama · qwen3:14b, holds about 63 pages, does not read images',
+      'ollama/qwen3:14b, holds about 63 pages, does not read images',
     );
   });
 
   it('says nothing about images when the agent has no provider', async () => {
     const noProvider = withAgent({ model: { ...RESEARCH_BOT.model, provider: null } });
-    serve([noProvider], [{ id: 'qwen3:14b', provider: 'ollama', pages: 63, readsImages: true }]);
+    serve(
+      [noProvider],
+      [{ id: 'ollama/qwen3:14b', provider: 'ollama', pages: 63, readsImages: true }],
+    );
     const first = renderDetail('research_bot');
-    expect(await textOf('ms-agent-detail-model')).toBe('qwen3:14b, holds about 63 pages');
+    expect(await textOf('ms-agent-detail-model')).toBe('ollama/qwen3:14b, holds about 63 pages');
     first.unmount();
     serve(
       [noProvider],
       [
-        { id: 'qwen3:14b', provider: 'ollama', pages: 63, readsImages: false },
-        { id: 'qwen3:14b', provider: 'openrouter', pages: 63, readsImages: true },
+        { id: 'ollama/qwen3:14b', provider: 'ollama', pages: 63, readsImages: false },
+        { id: 'ollama/qwen3:14b', provider: 'openrouter', pages: 63, readsImages: true },
       ],
     );
     renderDetail('research_bot');
-    expect(await textOf('ms-agent-detail-model')).toBe('qwen3:14b, holds about 63 pages');
+    expect(await textOf('ms-agent-detail-model')).toBe('ollama/qwen3:14b, holds about 63 pages');
   });
 
   it('does not repeat a provider the model id already names', async () => {
@@ -456,24 +459,32 @@ describe('MindStone > Agent detail (console #203)', () => {
     );
     first.unmount();
     serve([withAgent({ model: { ...RESEARCH_BOT.model, id: 'ollama-mirror/qwen3:14b' } })], []);
-    renderDetail('research_bot');
+    const second = renderDetail('research_bot');
     expect(await textOf('ms-agent-detail-model')).toBe(
       'ollama · ollama-mirror/qwen3:14b, holds about 63 pages',
     );
+    second.unmount();
+    // A model Pi doesn't list: the gateway sets its provider to the id itself.
+    serve(
+      [withAgent({ model: { ...RESEARCH_BOT.model, id: 'qwen3:14b', provider: 'qwen3:14b' } })],
+      [],
+    );
+    renderDetail('research_bot');
+    expect(await textOf('ms-agent-detail-model')).toBe('qwen3:14b, holds about 63 pages');
   });
 
   it('shows the model without a provider or a size', async () => {
     serve([withAgent({ model: { ...RESEARCH_BOT.model, provider: null } })]);
     const first = renderDetail('research_bot');
-    expect(await textOf('ms-agent-detail-model')).toBe('qwen3:14b, holds about 63 pages');
+    expect(await textOf('ms-agent-detail-model')).toBe('ollama/qwen3:14b, holds about 63 pages');
     first.unmount();
     serve([withAgent({ model: { ...RESEARCH_BOT.model, provider: null, pages: null } })]);
     const second = renderDetail('research_bot');
-    expect(await textOf('ms-agent-detail-model')).toBe('qwen3:14b');
+    expect(await textOf('ms-agent-detail-model')).toBe('ollama/qwen3:14b');
     second.unmount();
     serve([withAgent({ model: { ...RESEARCH_BOT.model, pages: null } })]);
     renderDetail('research_bot');
-    expect(await textOf('ms-agent-detail-model')).toBe('ollama · qwen3:14b, does not read images');
+    expect(await textOf('ms-agent-detail-model')).toBe('ollama/qwen3:14b, does not read images');
   });
 
   it('says No model set when the model id is null', async () => {

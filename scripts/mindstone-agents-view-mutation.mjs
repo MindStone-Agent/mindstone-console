@@ -140,7 +140,7 @@ const MUTANTS = [
     id: 'A17',
     name: 'the provider shown again when the model id already names it',
     file: VIEW,
-    find: '  const named = provider ? id.startsWith(`${provider}/`) : false;\n',
+    find: '  const named = id === provider || id.startsWith(`${provider}/`);\n',
     replace: '  const named = false;\n',
     spec: VIEW_SPEC,
     kills: [
@@ -151,8 +151,19 @@ const MUTANTS = [
     id: 'A18',
     name: 'the provider prefix matched without its slash',
     file: VIEW,
-    find: '  const named = provider ? id.startsWith(`${provider}/`) : false;\n',
-    replace: '  const named = provider ? id.startsWith(provider) : false;\n',
+    find: '  const named = id === provider || id.startsWith(`${provider}/`);\n',
+    replace: '  const named = id === provider || id.startsWith(provider);\n',
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) does not repeat a provider the model id already names',
+    ],
+  },
+  {
+    id: 'A21',
+    name: 'the provider shown again when the gateway set it to the model id',
+    file: VIEW,
+    find: '  const named = id === provider || id.startsWith(`${provider}/`);\n',
+    replace: '  const named = id.startsWith(`${provider}/`);\n',
     spec: VIEW_SPEC,
     kills: [
       'MindStone > Agents (console #203) does not repeat a provider the model id already names',
@@ -324,12 +335,12 @@ const MUTANTS = [
     name: 'the model chip provider and size fallbacks removed',
     file: VIEW,
     find:
-      '  const head = provider && !named ? `${visibleText(provider)} · ${model}` : model;\n' +
+      '  const head = modelHead(id, provider);\n' +
       "  return typeof pages === 'number'\n" +
       "    ? localize('com_mindstone_agents_model_chip', { 0: head, 1: String(pages) })\n" +
       '    : head;',
     replace:
-      "  const head = `${visibleText(provider ?? '')} · ${model}`;\n" +
+      "  const head = `${visibleText(provider ?? '')} · ${visibleText(id)}`;\n" +
       "  return localize('com_mindstone_agents_model_chip', { 0: head, 1: String(pages) });",
     spec: VIEW_SPEC,
     kills: [
@@ -461,21 +472,12 @@ const MUTANTS = [
   },
   {
     id: 'D33',
-    name: 'the provider shown again on the agent detail page when the model id already names it',
+    name: "the agent detail page shows the provider by its own rule, not the list's modelHead",
     file: DETAIL,
-    find: '  const named = provider ? id.startsWith(`${provider}/`) : false;\n',
-    replace: '  const named = false;\n',
-    spec: DETAIL_SPEC,
-    kills: [
-      'MindStone > Agent detail (console #203) does not repeat a provider the model id already names',
-    ],
-  },
-  {
-    id: 'D34',
-    name: 'the provider prefix matched without its slash on the agent detail page',
-    file: DETAIL,
-    find: '  const named = provider ? id.startsWith(`${provider}/`) : false;\n',
-    replace: '  const named = provider ? id.startsWith(provider) : false;\n',
+    find: '  const head = modelHead(id, provider);\n  const parts = [head];\n',
+    replace:
+      '  const head = provider ? `${visibleText(provider)} · ${visibleText(id)}` : visibleText(id);\n' +
+      '  const parts = [head];\n',
     spec: DETAIL_SPEC,
     kills: [
       'MindStone > Agent detail (console #203) does not repeat a provider the model id already names',
