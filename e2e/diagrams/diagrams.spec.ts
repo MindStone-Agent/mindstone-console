@@ -25,6 +25,7 @@ async function recordOutside(context: BrowserContext, origin: string): Promise<O
 
 const SETTLED = [
   '[data-testid="mermaid-remote-sources"]',
+  '[data-testid="mermaid-not-drawn"]',
   'img[src^="blob:"]',
   '.text-text-destructive',
 ].join(', ');
@@ -127,13 +128,13 @@ test.describe('the diagram frame', () => {
   });
 
   test('is sandboxed to scripts only and cannot reach the page', async ({ page }) => {
-    await openCases(page, ['plain']);
+    const inner = await liveFrame(page, 'plain');
 
-    const frame = page.locator('iframe[data-diagram-frame]');
-    await expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
-    const inner = page.frames().find((candidate) => candidate.url() === 'about:srcdoc');
-    expect(inner).toBeDefined();
-    const reach = await inner!.evaluate(() => {
+    await expect(page.locator('iframe[data-diagram-frame]')).toHaveAttribute(
+      'sandbox',
+      'allow-scripts',
+    );
+    const reach = await inner.evaluate(() => {
       try {
         return String(window.parent.document.title);
       } catch {
@@ -143,6 +144,68 @@ test.describe('the diagram frame', () => {
     expect(reach).toBe('blocked');
   });
 });
+
+/**
+ * Each frame renders one diagram and is removed when it answers. To act on a frame while it is
+ * live, a test holds the page's `render` message to it: the frame has reported ready (mermaid is in
+ * and the frame is locked) and waits for its diagram. Every `render` the page sends is recorded
+ * with the port it went to.
+ */
+async function holdRenders(page: Page) {
+  await page.addInitScript(() => {
+    const state = {
+      hold: true,
+      held: [] as Array<() => void>,
+      renders: [] as Array<{ port: MessagePort; text: string }>,
+    };
+    (window as unknown as { renders: typeof state }).renders = state;
+    const post = MessagePort.prototype.postMessage;
+    MessagePort.prototype.postMessage = function (
+      this: MessagePort,
+      message: unknown,
+      ...rest: unknown[]
+    ) {
+      const data = message as { type?: string; text?: string } | null;
+      if (data?.type === 'render') {
+        state.renders.push({ port: this, text: String(data.text) });
+        if (state.hold) {
+          state.held.push(() =>
+            (post as (...args: unknown[]) => void).call(this, message, ...rest),
+          );
+          return;
+        }
+      }
+      return (post as (...args: unknown[]) => void).call(this, message, ...rest);
+    } as typeof MessagePort.prototype.postMessage;
+  });
+}
+
+/** Sends each render as soon as the page makes it, still recording which port it went to. */
+const releaseRendersOnLoad = (page: Page) =>
+  page.addInitScript(() => {
+    (window as unknown as { renders: { hold: boolean } }).renders.hold = false;
+  });
+
+const releaseRenders = (page: Page) =>
+  page.evaluate(() => {
+    const state = (window as unknown as { renders: { hold: boolean; held: Array<() => void> } })
+      .renders;
+    state.hold = false;
+    for (const send of state.held.splice(0)) send();
+  });
+
+/** Adds a case, holds its render, and returns its frame, ready and waiting for the diagram. */
+async function liveFrame(page: Page, name: string) {
+  await holdRenders(page);
+  await openCases(page, []);
+  await addCase(page, name);
+  await page.waitForFunction(
+    () => (window as unknown as { renders: { held: unknown[] } }).renders.held.length > 0,
+  );
+  const frames = srcdocFrames(page);
+  expect(frames).toHaveLength(1);
+  return frames[0];
+}
 
 const SINK = 'https://images.remote.example/sink';
 const HOLD = 'https://images.remote.example/hold';
@@ -235,13 +298,14 @@ test.describe('the diagram frame and its messages', () => {
     baseURL,
   }) => {
     const outside = await routeSinks(context, originOf(baseURL));
-    await openCases(page, ['plain']);
+    const inner = await liveFrame(page, 'plain');
 
-    await srcdocFrames(page)[0].evaluate((url) => {
+    await inner.evaluate((url) => {
       window.location.href = url;
     }, SINK);
     await expect.poll(() => outside.some((request) => request.url === SINK)).toBe(true);
     await page.waitForTimeout(1000);
+    await releaseRenders(page);
     await addCase(page, 'secret');
 
     await expect(page.locator('section[data-case="secret"] img[src^="blob:"]')).toBeVisible({
@@ -252,8 +316,8 @@ test.describe('the diagram frame and its messages', () => {
     expect(svg).toContain('SECRET-123');
     expect(svg).not.toContain('FORGED');
     expect(outside.filter((request) => request.url !== SINK)).toEqual([]);
-    await expect(page.locator('iframe[data-diagram-frame]')).toHaveCount(1);
-    expect(srcdocFrames(page)).toHaveLength(1);
+    /* Each frame goes 5 seconds after its last answer. */
+    await expect(page.locator('iframe[data-diagram-frame]')).toHaveCount(0, { timeout: 10_000 });
   });
 
   test('a page the frame went to before it first reported in gets no port and no diagram', async ({
@@ -297,16 +361,16 @@ test.describe('the diagram frame and its messages', () => {
     baseURL,
   }) => {
     const outside = await routeSinks(context, originOf(baseURL));
-    await openCases(page, ['plain']);
+    const inner = await liveFrame(page, 'secret');
 
-    await srcdocFrames(page)[0].evaluate((url) => {
+    await inner.evaluate((url) => {
       window.location.href = url;
     }, HOLD);
     await expect
       .poll(() => outside.some((request) => request.url.endsWith('/never.png')))
       .toBe(true);
     await page.waitForTimeout(1000);
-    await addCase(page, 'secret');
+    await releaseRenders(page);
     await page.waitForTimeout(4000);
 
     expect(reported(outside)).toEqual([]);
@@ -314,9 +378,9 @@ test.describe('the diagram frame and its messages', () => {
   });
 
   test('the frame takes requests only over its own port', async ({ page }) => {
-    await openCases(page, ['plain']);
+    const inner = await liveFrame(page, 'plain');
 
-    await srcdocFrames(page)[0].evaluate(() => {
+    await inner.evaluate(() => {
       const channel = new MessageChannel();
       window.postMessage({ type: 'load', source: 'window.mermaid = undefined;' }, '*', [
         channel.port2,
@@ -324,11 +388,61 @@ test.describe('the diagram frame and its messages', () => {
       window.postMessage({ type: 'render', requestId: 1, id: 'x', text: 'x', config: {} }, '*');
     });
     await page.waitForTimeout(500);
-    await addCase(page, 'plainAgain');
+    await releaseRenders(page);
 
-    await expect(page.locator('section[data-case="plainAgain"] img[src^="blob:"]')).toBeVisible({
+    await expect(page.locator('section[data-case="plain"] img[src^="blob:"]')).toBeVisible({
       timeout: 20_000,
     });
+  });
+
+  test("gives each message's diagrams a frame of their own, and removes it when idle", async ({
+    page,
+  }) => {
+    await holdRenders(page);
+    await releaseRendersOnLoad(page);
+    await openCases(page, []);
+    const diagrams = ['a', 'b'].flatMap((message) =>
+      [0, 1, 2].map((i) => ({
+        name: `${message}${i}`,
+        message: `message-${message}`,
+        text: `flowchart TD\n  ${message}${i}Start --> ${message}${i}End`,
+      })),
+    );
+    for (const { name, text, message } of diagrams) {
+      await page.evaluate(
+        ([id, body, inMessage]) =>
+          (
+            window as unknown as {
+              addDiagramText: (name: string, text: string, message: string) => void;
+            }
+          ).addDiagramText(id, body, inMessage),
+        [name, text, message],
+      );
+    }
+    for (const { name } of diagrams) {
+      await expect(page.locator(`section[data-case="${name}"] img[src^="blob:"]`)).toBeVisible({
+        timeout: 30_000,
+      });
+    }
+
+    const textsPerPort = await page.evaluate(() => {
+      const { renders } = (
+        window as unknown as { renders: { renders: Array<{ port: MessagePort; text: string }> } }
+      ).renders;
+      const ports = new Map<MessagePort, string[]>();
+      for (const { port, text } of renders) {
+        ports.set(port, [...(ports.get(port) ?? []), text]);
+      }
+      return [...ports.values()];
+    });
+    const messagesPerPort = textsPerPort.map((texts) =>
+      [...new Set(texts.map((text) => /TD\n {2}([ab])/.exec(text)?.[1]))].sort(),
+    );
+    expect(messagesPerPort.every((messages) => messages.length === 1)).toBe(true);
+    expect(messagesPerPort.flat().sort()).toEqual(['a', 'b']);
+
+    /* Each frame goes 5 seconds after its last answer. */
+    await expect(page.locator('iframe[data-diagram-frame]')).toHaveCount(0, { timeout: 10_000 });
   });
 
   test('the page takes its port only from the frame', async ({ page }) => {
@@ -371,9 +485,9 @@ test.describe('the diagram frame and its messages', () => {
         outside.push({ url: socket.url(), type: 'websocket' });
       }
     });
-    await openCases(page, ['plain']);
+    const inner = await liveFrame(page, 'plain');
 
-    await srcdocFrames(page)[0].evaluate(() => {
+    await inner.evaluate(() => {
       const remote = 'https://images.remote.example';
       const attempt = (call: () => unknown) => {
         try {
@@ -412,10 +526,55 @@ test.describe('the diagram frame and its messages', () => {
         style.textContent = `@font-face { font-family: probe; src: url(${remote}/font.woff2); } body { font-family: probe; }`;
         document.head.appendChild(style);
       });
+      attempt(() => {
+        const script = document.createElement('script');
+        script.nonce = document.querySelector('script')?.nonce ?? '';
+        script.src = `${remote}/script.js`;
+        document.head.appendChild(script);
+      });
     });
     await page.waitForTimeout(2000);
+    await releaseRenders(page);
 
     expect(outside).toEqual([]);
+    await expect(page.locator('section[data-case="plain"] img[src^="blob:"]')).toBeVisible({
+      timeout: 20_000,
+    });
+  });
+
+  test('a frame that never reports ready shows the diagram as its source with the reason', async ({
+    page,
+  }) => {
+    await page.clock.install();
+    /* Every frame's bootstrap is changed so it never sends its first message. */
+    await page.addInitScript(() => {
+      const srcdoc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'srcdoc')!;
+      Object.defineProperty(HTMLIFrameElement.prototype, 'srcdoc', {
+        ...srcdoc,
+        set(this: HTMLIFrameElement, value: string) {
+          srcdoc.set!.call(
+            this,
+            value.replace("parent.postMessage({ type: 'booted' }", 'void ({ type: 0 }'),
+          );
+        },
+      });
+    });
+    await openCases(page, []);
+    await addCase(page, 'plain');
+    await expect(page.locator('iframe[data-diagram-frame]')).toHaveCount(1);
+    await page.clock.fastForward(29_000);
+    const section = page.locator('section[data-case="plain"]');
+    await expect(section.getByTestId('mermaid-not-drawn')).toHaveCount(0);
+
+    await page.clock.fastForward(2_000);
+
+    await expect(section.getByTestId('mermaid-not-drawn')).toHaveText(
+      "The diagram renderer didn't start, so the diagram is shown as text.",
+    );
+    await expect(section.locator('[data-testid="mermaid-not-drawn"] + div pre')).toContainText(
+      'flowchart TD',
+    );
+    await expect(page.locator('iframe[data-diagram-frame]')).toHaveCount(0);
   });
 });
 

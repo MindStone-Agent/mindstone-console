@@ -4,7 +4,7 @@ import { RecoilRoot, useRecoilValue, useResetRecoilState } from 'recoil';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Artifact } from '~/common';
 import { RemoteDiagramSourcesError } from '~/utils/diagram/sources';
-import { DiagramTooLargeError } from '~/utils/mermaid';
+import { DiagramNotDrawnError } from '~/utils/diagram/notDrawn';
 import Mermaid, { MermaidRenderer } from './Mermaid';
 import { MessageContext } from '~/Providers';
 import store from '~/store';
@@ -452,27 +452,34 @@ describe('Mermaid Artifact expansion', () => {
     expect(container.querySelector('pre')?.textContent).toContain('remote.example');
   });
 
-  it('shows a diagram too large to draw as its source with the reason, and no retry', () => {
-    mockSvgProcessingState = {
-      ...mockSvgProcessingState,
-      blobUrl: '',
-      processedSvg: '',
-      error: new DiagramTooLargeError(),
-    };
-    const { container } = render(
-      <RecoilRoot>
-        <MemoryRouter initialEntries={['/c/conversation-1']}>
-          <Mermaid id="mermaid-0">{'graph TD\nA-->B'}</Mermaid>
-        </MemoryRouter>
-      </RecoilRoot>,
-    );
+  it.each([
+    ['too-large', 'com_ui_mermaid_too_large'],
+    ['too-many-sources', 'com_ui_mermaid_too_many_sources'],
+    ['renderer-unavailable', 'com_ui_mermaid_renderer_unavailable'],
+  ] as const)(
+    'shows a diagram not drawn (%s) as its source with the reason, and no retry',
+    (reason, key) => {
+      mockSvgProcessingState = {
+        ...mockSvgProcessingState,
+        blobUrl: '',
+        processedSvg: '',
+        error: new DiagramNotDrawnError(reason),
+      };
+      const { container } = render(
+        <RecoilRoot>
+          <MemoryRouter initialEntries={['/c/conversation-1']}>
+            <Mermaid id="mermaid-0">{'graph TD\nA-->B'}</Mermaid>
+          </MemoryRouter>
+        </RecoilRoot>,
+      );
 
-    expect(screen.queryByText('com_ui_mermaid_failed')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('mermaid-too-large')).toHaveTextContent('com_ui_mermaid_too_large');
-    expect(container.querySelector('pre')?.textContent).toBe('graph TD\nA-->B');
-    expect(screen.queryByRole('button', { name: /com_ui_retry/ })).not.toBeInTheDocument();
-    expect(container.querySelector('img')).toBeNull();
-  });
+      expect(screen.queryByText('com_ui_mermaid_failed')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('mermaid-not-drawn')).toHaveTextContent(key);
+      expect(container.querySelector('pre')?.textContent).toBe('graph TD\nA-->B');
+      expect(screen.queryByRole('button', { name: /com_ui_retry/ })).not.toBeInTheDocument();
+      expect(container.querySelector('img')).toBeNull();
+    },
+  );
 
   it('switches exclusively between the inline diagram and its source', () => {
     const { container } = render(

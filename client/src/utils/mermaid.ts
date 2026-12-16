@@ -2,6 +2,7 @@ import dedent from 'dedent';
 import DOMPurify from 'dompurify';
 import { highContrastDarkTheme, highContrastLightTheme } from '@librechat/client';
 import type { IThemeRGB } from '@librechat/client';
+import { DiagramNotDrawnError } from '~/utils/diagram/notDrawn';
 
 interface MermaidButtonStyles {
   bg: string;
@@ -695,11 +696,24 @@ const isCssSpace = (c: string | undefined) =>
   c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
 
 /**
- * Each `url(...)` read once, left to right: one that isn't `#fragment` or `data:` becomes `none`.
+ * Lower case for ASCII only. `toLowerCase` can change a string's length (U+0130 becomes two code
+ * units), so an index found in its result needn't be the same index in the original.
+ */
+const asciiLower = (text: string) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());
+
+/**
+ * A `url()` value kept as written: a fragment name, or a `data:` address with nothing in it that
+ * CSS could read as ending it. Anything else, including a value that runs on through a comment or
+ * string into other rules, becomes `none`.
+ */
+const KEPT_URL = /^(?:#[\w-]*|data:[^\s"'()\\{}]*)$/i;
+
+/**
+ * Each `url(...)` read once, left to right: one whose value isn't `KEPT_URL` becomes `none`.
  * `null` when a `url(` never closes, since CSS reads it to the end of the text.
  */
 function rewriteUrls(css: string): string | null {
-  const lower = css.toLowerCase();
+  const lower = asciiLower(css);
   let out = '';
   let i = 0;
   for (;;) {
@@ -734,14 +748,14 @@ function rewriteUrls(css: string): string | null {
       value = css.slice(j, close).trim();
       j = close;
     }
-    out += css.slice(i, at) + (isLocalReference(value) ? css.slice(at, j + 1) : 'none');
+    out += css.slice(i, at) + (KEPT_URL.test(value.trim()) ? css.slice(at, j + 1) : 'none');
     i = j + 1;
   }
 }
 
 /** CSS without its `@import` rules, each cut to its `;` or the end, in one pass. */
 function withoutImports(css: string): string {
-  const lower = css.toLowerCase();
+  const lower = asciiLower(css);
   let out = '';
   let i = 0;
   for (;;) {
@@ -774,18 +788,6 @@ export function stripCssReferences(css: string): string {
 /** The longest SVG text the Console sanitizes. Past it, the diagram shows as its source text. */
 export const MAX_DIAGRAM_SVG = 5_000_000;
 
-/** Thrown for a diagram whose SVG is longer than `MAX_DIAGRAM_SVG`. */
-export class DiagramTooLargeError extends Error {
-  constructor() {
-    super('This diagram is too large to draw.');
-    this.name = 'DiagramTooLargeError';
-  }
-}
-
-/* Not a type guard: the error adds no members, so narrowing on it would rule out every Error. */
-export const isDiagramTooLargeError = (error: unknown): boolean =>
-  error instanceof Error && error.name === 'DiagramTooLargeError';
-
 /** Removes from each element whatever would make a viewer of the SVG request another address. */
 function stripReferences(node: Element) {
   for (const name of ADDRESS_ATTRIBUTES) {
@@ -812,11 +814,12 @@ function stripReferences(node: Element) {
 /**
  * Sanitize mermaid SVG and serialize as XML, preserving foreignObject HTML (cure53/DOMPurify#1002).
  * References to other documents are removed as well, so an exported SVG loads nothing either.
- * Throws `DiagramTooLargeError` for an SVG past `MAX_DIAGRAM_SVG`, before any of it is read.
+ * Throws `DiagramNotDrawnError` (`too-large`) for an SVG past `MAX_DIAGRAM_SVG`, before any of it
+ * is read.
  */
 export const sanitizeMermaidSvg = (svg: string): string => {
   if (svg.length > MAX_DIAGRAM_SVG) {
-    throw new DiagramTooLargeError();
+    throw new DiagramNotDrawnError('too-large');
   }
   const purify = DOMPurify();
   purify.addHook('afterSanitizeAttributes', stripReferences);

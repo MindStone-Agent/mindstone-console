@@ -7,7 +7,7 @@ import type { ProcessedMermaidSvg } from '~/utils/diagram/export';
 import ArtifactRow from '~/components/Chat/Messages/Content/Parts/ArtifactRow';
 import { MERMAID_ARTIFACT_TYPE, type Artifact } from '~/common/artifacts';
 import { isRemoteDiagramSourcesError } from '~/utils/diagram/sources';
-import { isDiagramTooLargeError } from '~/utils/mermaid';
+import { isDiagramNotDrawnError } from '~/utils/diagram/notDrawn';
 import { artifactRowKind } from '~/utils/artifacts';
 import useSvgProcessing from './useSvgProcessing';
 import { useMessageContext } from '~/Providers';
@@ -19,6 +19,12 @@ import { isArtifactRoute } from '~/utils';
 import { useLocalize } from '~/hooks';
 import cn from '~/utils/cn';
 import store from '~/store';
+
+const NOT_DRAWN_MESSAGES = {
+  'too-large': 'com_ui_mermaid_too_large',
+  'too-many-sources': 'com_ui_mermaid_too_many_sources',
+  'renderer-unavailable': 'com_ui_mermaid_renderer_unavailable',
+} as const;
 
 interface MermaidProps {
   children: string;
@@ -52,6 +58,11 @@ interface MermaidRendererProps
   exportFilename: string;
   showExpandButton?: boolean;
   showHeader?: boolean;
+  /**
+   * Diagrams with the same scope share a renderer frame: the chat passes the message id, so a frame
+   * only holds one message's diagrams. Without one, each render gets a frame of its own.
+   */
+  renderScope?: string;
 }
 
 const Mermaid: React.FC<MermaidProps> = memo((props) => {
@@ -189,6 +200,7 @@ const Mermaid: React.FC<MermaidProps> = memo((props) => {
     <MermaidRenderer
       id={id}
       theme={theme}
+      renderScope={messageId || undefined}
       exportFilename={artifact.title ?? defaultTitle}
       onExpand={canOpenArtifact ? handleExpand : undefined}
     >
@@ -207,6 +219,7 @@ export const MermaidRenderer = memo(function MermaidRenderer({
   fillContainer = false,
   showExpandButton = true,
   showHeader = true,
+  renderScope,
 }: MermaidRendererProps) {
   const localize = useLocalize();
   const [showCode, setShowCode] = useState(false);
@@ -233,7 +246,14 @@ export const MermaidRenderer = memo(function MermaidRenderer({
     lastValidSvgRef,
     initialScale,
     calculatedHeight,
-  } = useSvgProcessing({ content: children, id, theme, retryCount, containerRef });
+  } = useSvgProcessing({
+    content: children,
+    id,
+    theme,
+    retryCount,
+    containerRef,
+    scope: renderScope,
+  });
 
   const exportReadyRef = useRef(onExportReady);
 
@@ -436,7 +456,7 @@ export const MermaidRenderer = memo(function MermaidRenderer({
     );
   }
 
-  if (error && isDiagramTooLargeError(error)) {
+  if (error && isDiagramNotDrawnError(error)) {
     return (
       <div className="w-full overflow-hidden rounded-lg border border-border-light">
         {showHeader && (
@@ -448,10 +468,10 @@ export const MermaidRenderer = memo(function MermaidRenderer({
         )}
         <p
           role="status"
-          data-testid="mermaid-too-large"
+          data-testid="mermaid-not-drawn"
           className="whitespace-normal break-words border-t border-border-light bg-surface-secondary p-4 font-sans text-sm text-text-secondary [overflow-wrap:anywhere]"
         >
-          {localize('com_ui_mermaid_too_large')}
+          {localize(NOT_DRAWN_MESSAGES[error.reason])}
         </p>
         <div className="border-t border-border-light bg-surface-primary-alt p-4">
           <pre className="max-h-[350px] overflow-auto whitespace-pre-wrap text-xs text-text-secondary">

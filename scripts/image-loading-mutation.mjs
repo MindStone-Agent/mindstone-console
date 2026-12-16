@@ -51,6 +51,8 @@ const SOURCES_SPEC = 'src/utils/diagram/__tests__/sources.spec.ts';
 /** Small inputs a slow pattern takes about a second on, each in a file of its own (see E1, E2). */
 const ESCAPE_TIMING_SPEC = 'src/utils/diagram/__tests__/escapeTiming.spec.ts';
 const URL_TIMING_SPEC = 'src/utils/__tests__/mermaidUrlTiming.test.ts';
+const TIMING_SPEC = 'src/utils/diagram/__tests__/timing.spec.ts';
+const FRAME_READY_SPEC = 'src/utils/diagram/__tests__/frameReady.spec.ts';
 const HOOK_SPEC = 'src/hooks/Mermaid/__tests__/useMermaidSources.spec.tsx';
 const ARTIFACT_TABS_SPEC = 'src/components/Artifacts/__tests__/ArtifactTabs.mermaid.test.tsx';
 /** Run with Playwright from the repo root (see runPlaywright); the rest run with jest. */
@@ -478,8 +480,8 @@ const MUTANTS = [
     name: 'an error inside the check lets the diagram through',
     workspace: CLIENT,
     file: SOURCES,
-    find: '  } catch {\n    return [UNREADABLE];\n  }\n}',
-    replace: '  } catch {\n    return [];\n  }\n}',
+    find: '    return [error instanceof TooManySources ? TOO_MANY : UNREADABLE];',
+    replace: '    return error instanceof TooManySources ? [TOO_MANY] : [];',
     kills: [
       [
         SOURCES_SPEC,
@@ -666,8 +668,8 @@ const MUTANTS = [
     name: 'a refusal is retried',
     workspace: CLIENT,
     file: USE_MERMAID,
-    find: '      !isRemoteDiagramSourcesError(retryError) && !isDiagramTooLargeError(retryError),',
-    replace: '      !isDiagramTooLargeError(retryError),',
+    find: '      !isRemoteDiagramSourcesError(retryError) && !isDiagramNotDrawnError(retryError),',
+    replace: '      !isDiagramNotDrawnError(retryError),',
     kills: [
       [
         HOOK_SPEC,
@@ -680,8 +682,8 @@ const MUTANTS = [
     name: 'a refusal waits for three failures before it shows',
     workspace: CLIENT,
     file: DEBOUNCED_MERMAID,
-    find: '      isRemoteDiagramSourcesError(result.error) ||\n      isDiagramTooLargeError(result.error));',
-    replace: '      isDiagramTooLargeError(result.error));',
+    find: '      isRemoteDiagramSourcesError(result.error) ||\n      isDiagramNotDrawnError(result.error));',
+    replace: '      isDiagramNotDrawnError(result.error));',
     kills: [
       [
         HOOK_SPEC,
@@ -775,12 +777,12 @@ const MUTANTS = [
     name: 'text of any length is scanned',
     workspace: CLIENT,
     file: SOURCES,
-    find: '    if (content.length > MAX_DIAGRAM_TEXT) {\n      return [UNREADABLE];',
-    replace: '    if (content.length < 0) {\n      return [UNREADABLE];',
+    find: '    if (content.length > MAX_DIAGRAM_TEXT) {\n      return [TOO_LARGE];',
+    replace: '    if (content.length < 0) {\n      return [TOO_LARGE];',
     kills: [
       [
         SOURCES_SPEC,
-        'text the check cannot read refuses text of 50,001 characters, past what mermaid accepts',
+        'text the check cannot read reports text of 50,001 characters, past what mermaid accepts, as too large',
       ],
     ],
   },
@@ -858,9 +860,9 @@ const MUTANTS = [
     name: 'any Unicode space makes a diagram unreadable',
     workspace: CLIENT,
     file: SOURCES,
-    find: '    if (content.length > MAX_DIAGRAM_TEXT) {\n      return [UNREADABLE];',
+    find: '    if (content.length > MAX_DIAGRAM_TEXT) {\n      return [TOO_LARGE];',
     replace:
-      '    if (content.length > MAX_DIAGRAM_TEXT || /[^\\S \\t\\n\\r]/.test(content)) {\n      return [UNREADABLE];',
+      '    if (content.length > MAX_DIAGRAM_TEXT || /[^\\S \\t\\n\\r]/.test(content)) {\n      return [TOO_LARGE];',
     kills: [
       [
         SOURCES_SPEC,
@@ -970,7 +972,7 @@ const MUTANTS = [
     name: 'a diagram too large to draw shows the last diagram drawn',
     workspace: CLIENT,
     file: USE_MERMAID,
-    find: '      if (isDiagramTooLargeError(error)) {\n        throw error;\n      }\n',
+    find: '      if (isDiagramNotDrawnError(error)) {\n        throw error;\n      }\n',
     replace: '',
     kills: [
       [
@@ -984,7 +986,7 @@ const MUTANTS = [
     name: 'a diagram too large to draw is retried',
     workspace: CLIENT,
     file: USE_MERMAID,
-    find: '      !isRemoteDiagramSourcesError(retryError) && !isDiagramTooLargeError(retryError),',
+    find: '      !isRemoteDiagramSourcesError(retryError) && !isDiagramNotDrawnError(retryError),',
     replace: '      !isRemoteDiagramSourcesError(retryError),',
     kills: [
       [
@@ -998,7 +1000,7 @@ const MUTANTS = [
     name: 'a diagram too large to draw waits for three failures before it shows',
     workspace: CLIENT,
     file: DEBOUNCED_MERMAID,
-    find: '      isRemoteDiagramSourcesError(result.error) ||\n      isDiagramTooLargeError(result.error));',
+    find: '      isRemoteDiagramSourcesError(result.error) ||\n      isDiagramNotDrawnError(result.error));',
     replace: '      isRemoteDiagramSourcesError(result.error));',
     kills: [
       [
@@ -1012,12 +1014,12 @@ const MUTANTS = [
     name: 'a diagram too large to draw is reported as a render failure',
     workspace: CLIENT,
     file: MERMAID_VIEW,
-    find: '  if (error && isDiagramTooLargeError(error)) {',
-    replace: '  if (error && isDiagramTooLargeError(error) && !error) {',
+    find: '  if (error && isDiagramNotDrawnError(error)) {',
+    replace: '  if (error && isDiagramNotDrawnError(error) && error.reason.length < 0) {',
     kills: [
       [
         MERMAID_VIEW_SPEC,
-        'Mermaid Artifact expansion shows a diagram too large to draw as its source with the reason, and no retry',
+        'Mermaid Artifact expansion shows a diagram not drawn (too-large) as its source with the reason, and no retry',
       ],
     ],
   },
@@ -1031,7 +1033,7 @@ const MUTANTS = [
     kills: [
       [
         SOURCES_SPEC,
-        'text the check cannot read refuses a diagram with 201 remote sources as unreadable',
+        'text the check cannot read reports a diagram with 201 remote sources as too many to check',
       ],
     ],
   },
@@ -1045,7 +1047,7 @@ const MUTANTS = [
     kills: [
       [
         SOURCES_SPEC,
-        'text the check cannot read refuses a diagram naming 201 different addresses as unreadable',
+        'text the check cannot read reports a diagram naming 201 different addresses as too many to check',
       ],
     ],
   },
@@ -1087,7 +1089,7 @@ const MUTANTS = [
     kills: [
       [
         SOURCES_SPEC,
-        'text the check cannot read refuses text of 50,001 characters, past what mermaid accepts',
+        'text the check cannot read reports text of 50,001 characters, past what mermaid accepts, as too large',
       ],
     ],
   },
@@ -1102,6 +1104,270 @@ const MUTANTS = [
       [
         BROWSER_SPEC,
         `${MESSAGES} a page the frame went to after it reported in gets no port and no diagram`,
+      ],
+    ],
+  },
+  {
+    id: 'TM1',
+    name: 'a diagram with too many sources is reported as loading from an unreadable address',
+    workspace: CLIENT,
+    file: USE_MERMAID,
+    find: "      if (remoteSources.some((source) => source.kind === 'too-many')) {",
+    replace: "      if (remoteSources.some((source) => (source.kind as string) === 'never')) {",
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} shows a diagram naming more than 200 addresses as its source with the reason, at once, without rendering it`,
+      ],
+    ],
+  },
+  {
+    id: 'TM2',
+    name: 'text past the limit is reported as loading from an unreadable address',
+    workspace: CLIENT,
+    file: USE_MERMAID,
+    find: "      if (remoteSources.some((source) => source.kind === 'too-large')) {",
+    replace: "      if (remoteSources.some((source) => (source.kind as string) === 'never')) {",
+    kills: [
+      [
+        HOOK_SPEC,
+        `${HOOK} shows a diagram longer than 50,000 characters as its source with the reason, at once, without rendering it`,
+      ],
+    ],
+  },
+  {
+    id: 'TM3',
+    name: 'the check reports too many sources as unreadable',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    return [error instanceof TooManySources ? TOO_MANY : UNREADABLE];',
+    replace: '    return [UNREADABLE];',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'text the check cannot read reports a diagram with 201 remote sources as too many to check',
+      ],
+    ],
+  },
+  {
+    id: 'RT1',
+    name: 'a frame that never reports ready is kept',
+    workspace: CLIENT,
+    file: FRAME,
+    find: "    () => frame.dispose(new DiagramNotDrawnError('renderer-unavailable')),",
+    replace: '    () => undefined,',
+    kills: [
+      [
+        FRAME_READY_SPEC,
+        'a frame that never reports ready is removed after 30 seconds, and its diagram fails with the renderer-unavailable reason',
+      ],
+      [
+        BROWSER_SPEC,
+        `${MESSAGES} a frame that never reports ready shows the diagram as its source with the reason`,
+      ],
+    ],
+  },
+  {
+    id: 'RT2',
+    name: 'a frame that never reports ready fails its diagram as a reset, which is retried',
+    workspace: CLIENT,
+    file: FRAME,
+    find: "    () => frame.dispose(new DiagramNotDrawnError('renderer-unavailable')),",
+    replace: '    () => frame.dispose(),',
+    kills: [
+      [
+        FRAME_READY_SPEC,
+        'a frame that never reports ready is removed after 30 seconds, and its diagram fails with the renderer-unavailable reason',
+      ],
+    ],
+  },
+  {
+    id: 'LK',
+    name: 'the frame lets scripts load once mermaid is in',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '      document.head.appendChild(lock);\n',
+    replace: '',
+    kills: [[BROWSER_SPEC, `${MESSAGES} opens no other kind of connection from inside the frame`]],
+  },
+  {
+    id: 'SC1',
+    name: "a frame is reused for another message's diagrams",
+    workspace: CLIENT,
+    file: FRAME,
+    find: '    const existing = scope === undefined ? undefined : framesByScope.get(scope);',
+    replace:
+      '    const existing =\n      scope === undefined ? undefined : (framesByScope.get(scope) ?? [...framesByScope.values()][0]);',
+    kills: [
+      [
+        FRAME_READY_SPEC,
+        "a frame that never reports ready gives each message's diagrams a frame of their own",
+      ],
+      [
+        BROWSER_SPEC,
+        `${MESSAGES} gives each message's diagrams a frame of their own, and removes it when idle`,
+      ],
+    ],
+  },
+  {
+    id: 'SC2',
+    name: 'an idle frame is never removed',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '  frame.idleTimer = setTimeout(() => frame.dispose(), IDLE_MS);',
+    replace: '  frame.idleTimer = undefined;',
+    kills: [
+      [
+        BROWSER_SPEC,
+        `${MESSAGES} gives each message's diagrams a frame of their own, and removes it when idle`,
+      ],
+    ],
+  },
+  {
+    id: 'UR1',
+    name: 'an unquoted url() is read with a search that starts again from each url(',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: [
+      '    for (let end = i; end - i <= MAX_ADDRESS; end += 1) {',
+      '      const c = content[end];',
+      "      if (c === undefined || c === '(' || c === '\"' || c === \"'\") {",
+      '        return null;',
+      '      }',
+      "      if (c === ')') {",
+      '        return unescapeCss(content.slice(i, end)).trim();',
+      '      }',
+      "      if (c === '\\\\') {",
+      '        end += 1;',
+      '      }',
+      '    }',
+      '    return null;',
+    ].join('\n'),
+    replace: [
+      "    const close = find(')', i);",
+      '    if (close === -1 || close - i > MAX_ADDRESS) {',
+      '      return null;',
+      '    }',
+      '    return unescapeCss(content.slice(i, close)).trim();',
+    ].join('\n'),
+    kills: [
+      [
+        TIMING_SPEC,
+        'time the text check takes reads url(# blocks after a vertical tab within the budget',
+      ],
+    ],
+  },
+  {
+    id: 'RV13',
+    name: 'only the no-break and ideographic spaces are read as spaces',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: 'const UNICODE_SPACE = /[^\\S \\t\\n\\r\\v\\f\\u2028\\u2029]/g;',
+    replace: 'const UNICODE_SPACE = /[\\u00a0\\u3000]/g;',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'spaces and line breaks reads a statement after a narrow no-break space, as mermaid does, and names its host',
+      ],
+      [
+        SOURCES_SPEC,
+        'spaces and line breaks reads a statement after a thin space, as mermaid does, and names its host',
+      ],
+    ],
+  },
+  {
+    id: 'RV14',
+    name: 'the escape scanner reads seven hex digits',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '  while (end < at + 7 && isHexDigit(text[end])) {',
+    replace: '  while (end < at + 8 && isHexDigit(text[end])) {',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'CSS strings and escapes reads a six-digit escape and the letter after it, as CSS does',
+      ],
+    ],
+  },
+  {
+    id: 'RV15',
+    name: 'an unquoted url() is read up to twice the address limit',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: '    for (let end = i; end - i <= MAX_ADDRESS; end += 1) {',
+    replace: '    for (let end = i; end - i <= MAX_ADDRESS * 2; end += 1) {',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'CSS strings and escapes refuses an unquoted url() longer than 2,048 characters',
+      ],
+    ],
+  },
+  {
+    id: 'RV21',
+    name: 'a line separator is read neither as a space nor as a line break',
+    workspace: CLIENT,
+    file: SOURCES,
+    find: 'const LINE_LIKE = /\\r(?!\\n)|[\\v\\f\\u2028\\u2029]/g;',
+    replace: 'const LINE_LIKE = /\\r(?!\\n)|[\\v\\f\\u2029]/g;',
+    kills: [
+      [
+        SOURCES_SPEC,
+        'spaces and line breaks reads a statement after a line separator, as mermaid does, and names its host',
+      ],
+    ],
+  },
+  {
+    id: 'LC1',
+    name: 'the SVG sanitizer finds url( and @import in a lower case that can change length',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: 'const asciiLower = (text: string) => text.replace(/[A-Z]/g, (c) => c.toLowerCase());',
+    replace: 'const asciiLower = (text: string) => text.toLowerCase();',
+    kills: [
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents keeps no remote reference for a url() after a character whose lower case is longer',
+      ],
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents keeps no remote reference for an @import after a character whose lower case is longer',
+      ],
+    ],
+  },
+  {
+    id: 'KU1',
+    name: 'the SVG sanitizer keeps any url() whose value starts with #',
+    workspace: CLIENT,
+    file: MERMAID_UTILS,
+    find: '(KEPT_URL.test(value.trim()) ?',
+    replace: '(isLocalReference(value) ?',
+    kills: [
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents keeps no remote reference for a url() between quotes paired across comments',
+      ],
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents keeps no remote reference for a url() between quotes paired across strings',
+      ],
+      [
+        MERMAID_UTILS_SPEC,
+        'sanitizeMermaidSvg and references to other documents keeps no remote reference for a url() between quotes paired across comments in a style attribute',
+      ],
+    ],
+  },
+  {
+    id: 'FC1',
+    name: 'any number of frames is kept alive at once',
+    workspace: CLIENT,
+    file: FRAME,
+    find: 'const MAX_FRAMES = 4;',
+    replace: 'const MAX_FRAMES = 1000;',
+    kills: [
+      [
+        FRAME_READY_SPEC,
+        'a frame that never reports ready keeps at most four frames alive, and makes the next when one goes',
       ],
     ],
   },

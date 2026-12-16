@@ -1,7 +1,8 @@
 import type { MermaidConfig } from 'mermaid';
+import { DiagramNotDrawnError } from './notDrawn';
 
 /**
- * Mermaid runs in a sandboxed frame of its own, and only the SVG text comes back. Whatever a
+ * Mermaid runs in sandboxed frames of their own, and only the SVG text comes back. Whatever a
  * diagram asks for while mermaid lays it out (an image shape, an actor icon, a CSS resource, an
  * `<img>` in a label) is refused by the frame's own policy, so it never reaches the network,
  * whether or not the text check in `./sources` recognised it. The Console then shows the SVG as an
@@ -10,7 +11,8 @@ import type { MermaidConfig } from 'mermaid';
  * - `sandbox="allow-scripts"` and nothing else: the frame has an opaque origin, so it can't reach
  *   the Console's page, cookies or storage.
  * - Its CSP allows its own script by nonce, inline styles, and `data:` and `blob:` images and fonts;
- *   nothing else, so no other host and no `connect-src`.
+ *   nothing else, so no `connect-src`. Once mermaid is in, the bootstrap adds `script-src 'none'`,
+ *   so no further script runs or loads, whatever its nonce.
  * - mermaid arrives by `postMessage` and runs as a nonced inline script. A script from the
  *   Console's origin would be a cross-origin request from the frame, which the Console's
  *   `Cross-Origin-Resource-Policy: same-origin` refuses.
@@ -21,7 +23,14 @@ import type { MermaidConfig } from 'mermaid';
  *   and sends mermaid, diagrams and requests only over it. The end that answers stays in the
  *   document that made it: a document the frame navigates to, before or after that first message,
  *   doesn't hold it, and the page takes no second port. A frame that loads a second document is
- *   dropped, and the next diagram gets a new frame.
+ *   dropped.
+ * - A frame serves one scope: the diagrams of one assistant message, or a single diagram when the
+ *   caller names no scope. It is removed 5 seconds after its last answer, or at once for a single
+ *   diagram, so a frame only ever holds the text of its own message's diagrams. (A frame per
+ *   diagram would add about 175 ms of main-thread work to every diagram, for mermaid's script.)
+ *   At most `MAX_FRAMES` are alive at once.
+ * - A frame that doesn't report ready within 30 seconds is dropped, and its diagrams fail with
+ *   `DiagramNotDrawnError('renderer-unavailable')`, which the chat shows with the source.
  */
 
 export const FRAME_SANDBOX = 'allow-scripts';
@@ -74,6 +83,11 @@ const BOOTSTRAP = `(() => {
         script.textContent = data.source;
         document.head.appendChild(script);
       }
+      /* mermaid is in: from here on no script runs or loads, whatever its nonce. */
+      const lock = document.createElement('meta');
+      lock.httpEquiv = 'Content-Security-Policy';
+      lock.content = "script-src 'none'";
+      document.head.appendChild(lock);
       port.postMessage({ type: window.mermaid ? 'ready' : 'failed' });
     } else if (data && data.type === 'render') {
       queue = queue.then(render(data));
@@ -104,7 +118,18 @@ function randomNonce(): string {
   return btoa(String.fromCharCode(...bytes));
 }
 
+/**
+ * How long a frame has to report ready, and then to answer each diagram. Mermaid's script (about
+ * 3 MB) is parsed and run in well under a second; 30 seconds leaves room for a slow device.
+ */
 const RENDER_TIMEOUT_MS = 30_000;
+/** How long a scoped frame stays after its last answer, for the rest of its message's diagrams. */
+const IDLE_MS = 5_000;
+/**
+ * The most frames alive at once. Each holds its own copy of mermaid (about 5 MB of heap), so a
+ * long conversation opened at once waits for a frame rather than making one per message.
+ */
+const MAX_FRAMES = 4;
 
 type Pending = {
   resolve: (svg: string) => void;
@@ -119,20 +144,32 @@ type PortMessage =
 
 interface DiagramFrame {
   iframe: HTMLIFrameElement;
+  /** Resolves once the frame reports mermaid loaded. */
   ready: Promise<void>;
   pending: Map<number, Pending>;
   nextRequestId: number;
   /** `load` events seen. The first is the `srcdoc` document; any later one is a navigation. */
   loads: number;
   port: MessagePort | null;
-  dispose: () => void;
+  /** The scope the frame serves, or `undefined` for a single diagram. */
+  scope: string | undefined;
+  /** Renders started on this frame and not yet finished. */
+  active: number;
+  idleTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Removes the frame and settles whatever still waits on it, with this error. */
+  dispose: (error?: Error) => void;
 }
 
-let current: DiagramFrame | null = null;
+/** Live frames by scope. A frame is only ever looked up by its own scope. */
+const framesByScope = new Map<string, DiagramFrame>();
+/** Every live frame, scoped or not. */
+const liveFrames = new Set<DiagramFrame>();
+/** Renders waiting for a frame to be removed, so they can make one. */
+const waitingForFrame: Array<() => void> = [];
 
 const resetError = () => new Error('The diagram renderer was reset');
 
-function createFrame(): DiagramFrame {
+function createFrame(scope: string | undefined): DiagramFrame {
   const iframe = document.createElement('iframe');
   iframe.setAttribute('sandbox', FRAME_SANDBOX);
   iframe.setAttribute('aria-hidden', 'true');
@@ -149,11 +186,15 @@ function createFrame(): DiagramFrame {
     nextRequestId: 1,
     loads: 0,
     port: null,
+    scope,
+    active: 0,
+    idleTimer: undefined,
     dispose: () => undefined,
   };
 
   frame.ready = new Promise<void>((resolve, reject) => {
     let handshaken = false;
+    let disposed = false;
 
     const onPortMessage = (event: MessageEvent<PortMessage>) => {
       const message = event.data;
@@ -206,26 +247,40 @@ function createFrame(): DiagramFrame {
     };
     window.addEventListener('message', onWindowMessage);
 
-    frame.dispose = () => {
+    frame.dispose = (error = resetError()) => {
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      clearTimeout(frame.idleTimer);
       window.removeEventListener('message', onWindowMessage);
-      frame.port?.close();
+      if (frame.port) {
+        frame.port.onmessage = null;
+        frame.port.close();
+      }
       frame.port = null;
       for (const request of frame.pending.values()) {
         clearTimeout(request.timer);
-        request.reject(resetError());
+        request.reject(error);
       }
       frame.pending.clear();
       iframe.remove();
-      if (current === frame) {
-        current = null;
+      if (scope !== undefined && framesByScope.get(scope) === frame) {
+        framesByScope.delete(scope);
       }
-      reject(resetError());
+      liveFrames.delete(frame);
+      waitingForFrame.shift()?.();
+      reject(error);
     };
   });
   frame.ready.catch(() => undefined);
 
-  /* A frame that never says it is ready is dropped, so the next diagram gets a new one. */
-  const readyTimer = setTimeout(() => frame.dispose(), RENDER_TIMEOUT_MS);
+  /* A frame that never says it is ready is dropped; the diagrams waiting on it show as their source
+   * with the reason, at once and with no retry. */
+  const readyTimer = setTimeout(
+    () => frame.dispose(new DiagramNotDrawnError('renderer-unavailable')),
+    RENDER_TIMEOUT_MS,
+  );
   frame.ready.then(
     () => clearTimeout(readyTimer),
     () => clearTimeout(readyTimer),
@@ -241,15 +296,56 @@ function createFrame(): DiagramFrame {
 
   iframe.srcdoc = frameDocument(pageNonce() ?? randomNonce());
   document.body.appendChild(iframe);
+  liveFrames.add(frame);
   return frame;
 }
 
-function diagramFrame(): DiagramFrame {
-  if (current == null || !current.iframe.isConnected || current.loads > 1) {
-    current?.dispose();
-    current = createFrame();
+/**
+ * The live frame for this scope, or a new one; a frame of its own when there is no scope. With
+ * `MAX_FRAMES` alive, an idle one is removed to make room, or the render waits for one to go. The
+ * frame returned counts this render as active.
+ */
+async function frameFor(scope: string | undefined): Promise<DiagramFrame> {
+  for (;;) {
+    const existing = scope === undefined ? undefined : framesByScope.get(scope);
+    if (existing && existing.iframe.isConnected && existing.loads <= 1) {
+      clearTimeout(existing.idleTimer);
+      existing.active += 1;
+      return existing;
+    }
+    existing?.dispose();
+    if (liveFrames.size < MAX_FRAMES) {
+      break;
+    }
+    const idle = [...liveFrames].find((frame) => frame.active === 0);
+    if (idle) {
+      idle.dispose();
+    } else {
+      await new Promise<void>((resolve) => waitingForFrame.push(resolve));
+    }
   }
-  return current;
+  const frame = createFrame(scope);
+  if (scope !== undefined) {
+    framesByScope.set(scope, frame);
+  }
+  frame.active += 1;
+  return frame;
+}
+
+/**
+ * After an answer: a single-diagram frame goes now; a scoped one once it has been idle a while, or
+ * at once when another render is waiting for room.
+ */
+function release(frame: DiagramFrame) {
+  if (frame.active > 0) {
+    return;
+  }
+  if (frame.scope === undefined || waitingForFrame.length > 0) {
+    frame.dispose();
+    return;
+  }
+  clearTimeout(frame.idleTimer);
+  frame.idleTimer = setTimeout(() => frame.dispose(), IDLE_MS);
 }
 
 export interface FrameRenderRequest {
@@ -257,29 +353,39 @@ export interface FrameRenderRequest {
   id: string;
   text: string;
   config: MermaidConfig;
+  /**
+   * Diagrams with the same scope (the assistant message they are in) share a frame; with none, the
+   * diagram gets a frame of its own.
+   */
+  scope?: string;
 }
 
-/** Validates and renders a diagram inside the frame; resolves with mermaid's SVG text. */
-export async function renderDiagramInFrame({ id, text, config }: FrameRenderRequest) {
-  const frame = diagramFrame();
-  await frame.ready;
-  const port = frame.port;
-  if (frame.loads > 1 || port == null) {
-    throw resetError();
-  }
-  const requestId = frame.nextRequestId++;
-  return new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      frame.pending.delete(requestId);
-      reject(new Error('The diagram took too long to render'));
-    }, RENDER_TIMEOUT_MS);
-    frame.pending.set(requestId, { resolve, reject, timer });
-    port.postMessage({
-      type: 'render',
-      requestId,
-      id,
-      text,
-      config: JSON.parse(JSON.stringify(config)),
+/** Validates and renders a diagram inside its scope's frame; resolves with mermaid's SVG text. */
+export async function renderDiagramInFrame({ id, text, config, scope }: FrameRenderRequest) {
+  const frame = await frameFor(scope);
+  try {
+    await frame.ready;
+    const port = frame.port;
+    if (frame.loads > 1 || port == null) {
+      throw resetError();
+    }
+    const requestId = frame.nextRequestId++;
+    return await new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        frame.pending.delete(requestId);
+        reject(new Error('The diagram took too long to render'));
+      }, RENDER_TIMEOUT_MS);
+      frame.pending.set(requestId, { resolve, reject, timer });
+      port.postMessage({
+        type: 'render',
+        requestId,
+        id,
+        text,
+        config: JSON.parse(JSON.stringify(config)),
+      });
     });
-  });
+  } finally {
+    frame.active -= 1;
+    release(frame);
+  }
 }

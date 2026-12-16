@@ -2,9 +2,9 @@ import React from 'react';
 import { SWRConfig } from 'swr';
 import { ThemeContext } from '@librechat/client';
 import { renderHook, waitFor } from '@testing-library/react';
+import { isDiagramNotDrawnError } from '~/utils/diagram/notDrawn';
 import { renderDiagramInFrame } from '~/utils/diagram/frame';
 import { useDebouncedMermaid } from '../useDebouncedMermaid';
-import { isDiagramTooLargeError } from '~/utils/mermaid';
 import * as sources from '~/utils/diagram/sources';
 import { recordRequests } from 'test/requests';
 import useMermaid from '../useMermaid';
@@ -205,6 +205,34 @@ describe('useMermaid and diagrams that load from other hosts', () => {
 
   const TOO_LARGE_SVG = `<svg id="d">${' '.repeat(5_000_001)}</svg>`;
 
+  it.each([
+    [
+      'naming more than 200 addresses',
+      'too-many-sources',
+      'flowchart TD\n  A --> B\n' +
+        Array.from(
+          { length: 201 },
+          (_, i) => `  classDef c${i} fill:url(/images/p${i}.svg)\n`,
+        ).join(''),
+    ],
+    [
+      'longer than 50,000 characters',
+      'too-large',
+      `flowchart TD\n  A --> B\n  %% ${'ab '.repeat(17_000)}`,
+    ],
+  ])(
+    'shows a diagram %s as its source with the reason, at once, without rendering it',
+    async (_label, reason, content) => {
+      const { result } = renderHook(() => useDebouncedMermaid({ content }), { wrapper });
+
+      await waitFor(() => expect(isDiagramNotDrawnError(result.current.error)).toBe(true), {
+        timeout: 1500,
+      });
+      expect((result.current.error as { reason?: string }).reason).toBe(reason);
+      expect(frameMock).not.toHaveBeenCalled();
+    },
+  );
+
   it('reports a diagram too large to draw rather than showing the last diagram it drew', async () => {
     let content = 'flowchart TD\n  A --> B';
     const { result, rerender } = renderHook(() => useMermaid({ content }), { wrapper });
@@ -214,7 +242,7 @@ describe('useMermaid and diagrams that load from other hosts', () => {
     content = 'flowchart TD\n  A --> C';
     rerender();
 
-    await waitFor(() => expect(isDiagramTooLargeError(result.current.error)).toBe(true));
+    await waitFor(() => expect(isDiagramNotDrawnError(result.current.error)).toBe(true));
     expect(result.current.svg).toBeUndefined();
   });
 
@@ -227,7 +255,7 @@ describe('useMermaid and diagrams that load from other hosts', () => {
       },
     );
 
-    await waitFor(() => expect(isDiagramTooLargeError(result.current.error)).toBe(true), {
+    await waitFor(() => expect(isDiagramNotDrawnError(result.current.error)).toBe(true), {
       timeout: 1500,
     });
     expect(result.current.isLoading).toBe(false);

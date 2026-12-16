@@ -56,16 +56,20 @@ describe('time the text check takes', () => {
     ['different remote addresses', near(`${HEAD}${numbered((i) => `url(//h${i})`)}`)],
     ['one remote address repeated', near(`${HEAD}${fill('url(//h) ', 50_000)}`)],
     ['different hosts in image functions', near(`${HEAD}${numbered((i) => `image(//h${i} `)}`)],
+    [
+      'url(# blocks after a vertical tab',
+      near(`flowchart TD\n  A --> B\n\v  %% ${fill(`${'url(#'.repeat(408)})`, 50_000)}`),
+    ],
   ])('reads %s within the budget', (_name, text) => {
     expect(text.length).toBeLessThanOrEqual(MAX_DIAGRAM_TEXT);
     const { ms } = timed(text);
     expect(ms).toBeLessThan(BUDGET_MS);
   });
 
-  it('refuses 100,000 characters as unreadable at once', () => {
+  it('reports 100,000 characters as too large at once', () => {
     const { ms, sources } = timed(`${HEAD}${fill('\\abcdef', 100_000)}`);
 
-    expect(sources).toEqual([{ kind: 'unreadable', host: null }]);
+    expect(sources).toEqual([{ kind: 'too-large', host: null }]);
     expect(ms).toBeLessThan(BUDGET_MS);
   });
 });

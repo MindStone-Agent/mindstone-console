@@ -19,7 +19,17 @@
 import { apiBaseUrl } from 'librechat-data-provider';
 import { classifyImageSource } from '~/utils/media';
 
-export type RemoteDiagramSourceKind = 'image-shape' | 'actor-icon' | 'css' | 'unreadable';
+/**
+ * `too-large` (text past `MAX_DIAGRAM_TEXT`) and `too-many` (past `MAX_ADDRESSES`) say the text
+ * wasn't read in full; each is the only entry when present.
+ */
+export type RemoteDiagramSourceKind =
+  | 'image-shape'
+  | 'actor-icon'
+  | 'css'
+  | 'unreadable'
+  | 'too-large'
+  | 'too-many';
 
 export interface RemoteDiagramSource {
   kind: RemoteDiagramSourceKind;
@@ -119,13 +129,19 @@ export const MERMAID_LOCKS = {
 
 const UNREADABLE: RemoteDiagramSource = { kind: 'unreadable', host: null };
 
-/** The most sources, or different addresses, one diagram may have before it counts as unreadable. */
+const TOO_LARGE: RemoteDiagramSource = { kind: 'too-large', host: null };
+const TOO_MANY: RemoteDiagramSource = { kind: 'too-many', host: null };
+
+/** The most sources, or different addresses, the check reads in one diagram. */
 export const MAX_ADDRESSES = 200;
 
-/** Adds a source found; past `MAX_ADDRESSES` of them the text counts as unreadable. */
+/** Thrown inside the check past `MAX_ADDRESSES`, and reported as `too-many`. */
+class TooManySources extends Error {}
+
+/** Adds a source found; past `MAX_ADDRESSES` of them the diagram has too many to check. */
 function add(found: RemoteDiagramSource[], source: RemoteDiagramSource): void {
   if (found.length >= MAX_ADDRESSES) {
-    throw new Error('too many sources');
+    throw new TooManySources();
   }
   found.push(source);
 }
@@ -441,8 +457,9 @@ function firstHost(text: string): string | null {
 
 /**
  * The argument of `url(` or `src(` starting at `from`, as the browser reads it: a quoted string to
- * its closing quote, or unquoted text to `)`. `null` when it doesn't close, when a quoted string
- * holds an escape or a line break, or when it is longer than `MAX_ADDRESS`.
+ * its closing quote, or unquoted text to `)`. `null` when it doesn't close, when unquoted text meets
+ * a `(` or a quote first, when a quoted string holds an escape or a line break, or when it is longer
+ * than `MAX_ADDRESS`. Each character is read once.
  */
 function readUrlArgument(content: string, from: number, find: Find): string | null {
   let i = from;
@@ -451,11 +468,22 @@ function readUrlArgument(content: string, from: number, find: Find): string | nu
   }
   const quote = content[i];
   if (quote !== '"' && quote !== "'") {
-    const close = find(')', i);
-    if (close === -1 || close - i > MAX_ADDRESS) {
-      return null;
+    /* CSS reads an unquoted url( to its `)`; a `(` or a quote before it makes a bad URL, which
+     * loads nothing and counts here as unreadable. Stopping there keeps one argument from running
+     * over the next `url(`, so the text is read once. */
+    for (let end = i; end - i <= MAX_ADDRESS; end += 1) {
+      const c = content[end];
+      if (c === undefined || c === '(' || c === '"' || c === "'") {
+        return null;
+      }
+      if (c === ')') {
+        return unescapeCss(content.slice(i, end)).trim();
+      }
+      if (c === '\\') {
+        end += 1;
+      }
     }
-    return unescapeCss(content.slice(i, close)).trim();
+    return null;
   }
   const close = find(quote, i + 1);
   const lineBreak = find('\n', i + 1);
@@ -534,16 +562,16 @@ export function findRemoteDiagramSources(
 ): RemoteDiagramSource[] {
   try {
     if (content.length > MAX_DIAGRAM_TEXT) {
-      return [UNREADABLE];
+      return [TOO_LARGE];
     }
     /* The same address written many times is judged once, and past `MAX_ADDRESSES` different
-     * ones the text counts as unreadable (the throw is caught below). */
+     * ones the diagram has too many to check (the throw is caught below). */
     const judged = new Map<string, boolean>();
     const isLocalOnce: IsLocalSource = (url) => {
       let local = judged.get(url);
       if (local === undefined) {
         if (judged.size >= MAX_ADDRESSES) {
-          throw new Error('too many sources');
+          throw new TooManySources();
         }
         local = isLocal(url);
         judged.set(url, local);
@@ -557,7 +585,7 @@ export function findRemoteDiagramSources(
       return sourcesIn(asSpaces, isLocalOnce);
     }
     return [...sourcesIn(asSpaces, isLocalOnce), ...sourcesIn(asBreaks, isLocalOnce)];
-  } catch {
-    return [UNREADABLE];
+  } catch (error) {
+    return [error instanceof TooManySources ? TOO_MANY : UNREADABLE];
   }
 }

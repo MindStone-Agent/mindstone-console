@@ -219,6 +219,23 @@ describe('CSS strings and escapes', () => {
     expect(hosts(state(classDef))).toEqual(['remote.example']);
   });
 
+  it('reads a six-digit escape and the letter after it, as CSS does', () => {
+    expect(
+      check(state('classDef c background-image:ima\\000067e-set("//remote.example/x.png" 1x)')),
+    ).toEqual([{ kind: 'css', host: 'remote.example' }]);
+  });
+
+  it('refuses an unquoted url() longer than 2,048 characters', () => {
+    expect(check(state(`classDef c fill:url(/${'a'.repeat(2_100)})`))).toEqual([
+      { kind: 'unreadable', host: null },
+    ]);
+  });
+
+  it('refuses an unquoted url() that meets a ( or a quote before its )', () => {
+    expect(check(state('classDef c fill:url(/a(b)'))).toEqual([{ kind: 'unreadable', host: null }]);
+    expect(check(state("classDef c fill:url(/a'b)"))).toEqual([{ kind: 'unreadable', host: null }]);
+  });
+
   it('refuses a quoted url() with an escape inside the string', () => {
     expect(check(state("classDef c fill:url('https://remote.example/a\\'b.svg#g')"))).toEqual([
       { kind: 'unreadable', host: null },
@@ -274,6 +291,11 @@ describe('spaces and line breaks', () => {
     ['a form feed', '\u000c'],
     ['a no-break space', '\u00a0'],
     ['an ideographic space', '\u3000'],
+    ['a narrow no-break space', '\u202f'],
+    ['a thin space', '\u2009'],
+    ['a byte order mark', '\ufeff'],
+    ['a line separator', '\u2028'],
+    ['a paragraph separator', '\u2029'],
   ])('reads a statement after %s, as mermaid does, and names its host', (_label, space) => {
     const content = `sequenceDiagram\n  participant A\n${space}properties A: {"icon": "https://remote.example/x.png"}\n  A->>A: hi`;
     expect(check(content)).toContainEqual({ kind: 'actor-icon', host: 'remote.example' });
@@ -301,12 +323,12 @@ describe('spaces and line breaks', () => {
 });
 
 describe('text the check cannot read', () => {
-  it('refuses text of 50,001 characters, past what mermaid accepts', () => {
+  it('reports text of 50,001 characters, past what mermaid accepts, as too large', () => {
     const head = 'flowchart TD\n  A --> B\n  %% ';
     const content = head + 'a'.repeat(50_001 - head.length);
 
     expect(content).toHaveLength(50_001);
-    expect(check(content)).toEqual([{ kind: 'unreadable', host: null }]);
+    expect(check(content)).toEqual([{ kind: 'too-large', host: null }]);
   });
 
   it('reads text of exactly 50,000 characters', () => {
@@ -322,9 +344,9 @@ describe('text the check cannot read', () => {
     expect(check(addresses(200, (i) => `//h${i}.example/p.svg`))).toHaveLength(200);
   });
 
-  it('refuses a diagram with 201 remote sources as unreadable', () => {
+  it('reports a diagram with 201 remote sources as too many to check', () => {
     expect(check(addresses(201, () => '//remote.example/p.svg'))).toEqual([
-      { kind: 'unreadable', host: null },
+      { kind: 'too-many', host: null },
     ]);
   });
 
@@ -332,9 +354,9 @@ describe('text the check cannot read', () => {
     expect(check(addresses(200, (i) => `/images/p${i}.svg`))).toEqual([]);
   });
 
-  it('refuses a diagram naming 201 different addresses as unreadable', () => {
+  it('reports a diagram naming 201 different addresses as too many to check', () => {
     expect(check(addresses(201, (i) => `/images/p${i}.svg`))).toEqual([
-      { kind: 'unreadable', host: null },
+      { kind: 'too-many', host: null },
     ]);
   });
 

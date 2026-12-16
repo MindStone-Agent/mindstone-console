@@ -21,15 +21,19 @@ import '~/style.css';
 
 type SourceCheckSwitch = { setDiagramSourceCheckForTests?: (enabled: boolean) => void };
 
+/** Diagrams a test adds with `window.addDiagramText(name, text, message)`, and their messages. */
+const ADDED: Record<string, string> = {};
+const MESSAGE_OF: Record<string, string> = {};
+
 function Case({ id }: { id: string }) {
-  const markdown = '```mermaid\n' + DIAGRAM_CASES[id] + '\n```';
+  const markdown = '```mermaid\n' + (DIAGRAM_CASES[id] ?? ADDED[id]) + '\n```';
   return (
     <section data-case={id} className="my-3 rounded-lg border border-border-light p-3">
       <h2 className="mb-2 font-semibold">{id}</h2>
       <MessageContext.Provider
         value={
           {
-            messageId: `m-${id}`,
+            messageId: MESSAGE_OF[id] ?? `m-${id}`,
             conversationId: 'c1',
             isExpanded: true,
             isSubmitting: false,
@@ -44,12 +48,27 @@ function Case({ id }: { id: string }) {
   );
 }
 
-/** `window.addDiagramCase(id)` adds a case after the page has loaded. */
+/**
+ * `window.addDiagramCase(id)` adds a case after the page has loaded; `window.addDiagramText(name,
+ * text, message)` adds a diagram of any text under a new name, in the message with that id (each
+ * case is a message of its own otherwise).
+ */
 function Cases({ initial }: { initial: string[] }) {
   const [ids, setIds] = React.useState(initial);
   React.useEffect(() => {
     (window as unknown as { addDiagramCase: (id: string) => void }).addDiagramCase = (id) =>
       setIds((previous) => (id in DIAGRAM_CASES ? [...previous, id] : previous));
+    (
+      window as unknown as {
+        addDiagramText: (name: string, text: string, message?: string) => void;
+      }
+    ).addDiagramText = (name, text, message) => {
+      ADDED[name] = text;
+      if (message) {
+        MESSAGE_OF[name] = message;
+      }
+      setIds((previous) => [...previous, name]);
+    };
     document.body.dataset.harnessReady = 'true';
   }, []);
   return (

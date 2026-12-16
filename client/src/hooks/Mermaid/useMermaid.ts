@@ -14,9 +14,9 @@ import {
 import {
   sanitizeMermaidSvg,
   inlineFlowchartConfig,
-  isDiagramTooLargeError,
   contrastMermaidVariables,
 } from '~/utils/mermaid';
+import { DiagramNotDrawnError, isDiagramNotDrawnError } from '~/utils/diagram/notDrawn';
 import { renderDiagramInFrame } from '~/utils/diagram/frame';
 
 // Constants
@@ -34,6 +34,8 @@ interface UseMermaidOptions {
   config?: Partial<MermaidConfig>;
   /** Whether rendering should run */
   enabled?: boolean;
+  /** Diagrams with the same scope (their assistant message) share a renderer frame. */
+  scope?: string;
 }
 
 interface UseMermaidReturn {
@@ -53,6 +55,7 @@ export const useMermaid = ({
   theme: customTheme,
   config,
   enabled = true,
+  scope,
 }: UseMermaidOptions): UseMermaidReturn => {
   /** Read from context rather than derived here: under `system` both the scheme
    *  and the contrast come from media queries, so deriving either locally would
@@ -124,6 +127,13 @@ export const useMermaid = ({
      * mermaid runs in would refuse those requests anyway. */
     if (isDiagramSourceCheckEnabled()) {
       const remoteSources = findRemoteDiagramSources(content, isInstallSource);
+      /* Text the check didn't read in full shows as its source, with the reason. */
+      if (remoteSources.some((source) => source.kind === 'too-large')) {
+        throw new DiagramNotDrawnError('too-large');
+      }
+      if (remoteSources.some((source) => source.kind === 'too-many')) {
+        throw new DiagramNotDrawnError('too-many-sources');
+      }
       if (remoteSources.length > 0) {
         throw new RemoteDiagramSourcesError(remoteSources);
       }
@@ -135,6 +145,7 @@ export const useMermaid = ({
         id: diagramId,
         text: content,
         config: mermaidConfig,
+        scope,
       });
 
       const sanitizedSvg = sanitizeMermaidSvg(svg);
@@ -148,7 +159,7 @@ export const useMermaid = ({
 
       /* A diagram too large to sanitize says so; an earlier drawing of other text isn't shown
        * in its place. */
-      if (isDiagramTooLargeError(error)) {
+      if (isDiagramNotDrawnError(error)) {
         throw error;
       }
 
@@ -171,7 +182,7 @@ export const useMermaid = ({
     /* A refusal, or a diagram too large to sanitize, is decided from the text alone, so asking
      * again changes nothing. */
     shouldRetryOnError: (retryError) =>
-      !isRemoteDiagramSourcesError(retryError) && !isDiagramTooLargeError(retryError),
+      !isRemoteDiagramSourcesError(retryError) && !isDiagramNotDrawnError(retryError),
   });
 
   return {
