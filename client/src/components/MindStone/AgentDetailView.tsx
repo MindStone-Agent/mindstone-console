@@ -3,7 +3,7 @@
  * route, so this reads the same admin list as the Agents page (GET /api/mindstone/admin/agents) and
  * picks the agent whose id is in the path. Whether its model reads images comes from the agents
  * options read (GET /api/mindstone/admin/agents/options), since the list doesn't say. Edit and
- * Remove are shown but disabled with the reason in view, and this page sends no write at all. The
+ * Remove arrive with the agent editor, so the page has neither yet and sends no write at all. The
  * path names the agent through agentPathSegment, the same helper the card's link uses.
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -80,7 +80,8 @@ export function modelReadsImages(agent: AgentView, models: ModelOptionView[]): b
 
 /**
  * The model in full: "provider · model, holds about N pages, reads images", leaving out the
- * provider or the size when the gateway doesn't know it, leaving out reads images or does not read
+ * provider or the size when the gateway doesn't know it (and the provider when the model id already
+ * starts with "<provider>/"), leaving out reads images or does not read
  * images when the options list doesn't say (see modelReadsImages), and "No model set" for a null
  * model id.
  */
@@ -91,7 +92,9 @@ export function modelDetailText(
 ): string {
   const { id, provider, pages } = agent.model;
   if (!id) return localize('com_mindstone_agents_model_unset');
-  const head = provider ? `${visibleText(provider)} · ${visibleText(id)}` : visibleText(id);
+  const named = provider ? id.startsWith(`${provider}/`) : false;
+  const head =
+    provider && !named ? `${visibleText(provider)} · ${visibleText(id)}` : visibleText(id);
   const parts = [head];
   if (typeof pages === 'number') {
     parts.push(localize('com_mindstone_agents_model_pages', { 0: String(pages) }));
@@ -397,33 +400,6 @@ export default function MindStoneAgentDetailView() {
               >
                 {localize('com_mindstone_agents_chat')}
               </button>
-              <button
-                type="button"
-                className={secondary}
-                disabled
-                title={localize('com_mindstone_agents_editor_soon')}
-                aria-describedby="ms-agent-detail-editor-note"
-                data-testid="ms-agent-detail-edit"
-              >
-                {localize('com_mindstone_agents_edit')}
-              </button>
-              <button
-                type="button"
-                className={secondary}
-                disabled
-                title={localize('com_mindstone_agents_editor_soon')}
-                aria-describedby="ms-agent-detail-editor-note"
-                data-testid="ms-agent-detail-remove"
-              >
-                {localize('com_mindstone_agents_remove')}
-              </button>
-              <p
-                id="ms-agent-detail-editor-note"
-                className="text-sm text-text-secondary"
-                data-testid="ms-agent-detail-editor-note"
-              >
-                {localize('com_mindstone_agents_editor_soon')}
-              </p>
             </div>
           </>
         )}

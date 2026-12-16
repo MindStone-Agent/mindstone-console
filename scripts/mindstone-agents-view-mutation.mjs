@@ -93,21 +93,91 @@ const MUTANTS = [
   },
   {
     id: 'A5',
-    name: 'Edit wired to a request instead of being disabled',
+    name: 'an Edit button wired to a request before the editor exists',
     file: VIEW,
     find:
-      '                        disabled\n' +
-      "                        title={localize('com_mindstone_agents_editor_soon')}\n" +
-      '                        data-testid={`ms-agent-edit-${agent.id}`}',
+      "                        {localize('com_mindstone_agents_chat')}\n" +
+      '                      </button>\n' +
+      '                    </div>\n',
     replace:
+      "                        {localize('com_mindstone_agents_chat')}\n" +
+      '                      </button>\n' +
+      '                      <button\n' +
+      '                        type="button"\n' +
       '                        onClick={() =>\n' +
       '                          void request.patch(`${BASE}/agents/${agent.id}`, { name: agent.name })\n' +
       '                        }\n' +
-      "                        title={localize('com_mindstone_agents_editor_soon')}\n" +
-      '                        data-testid={`ms-agent-edit-${agent.id}`}',
+      '                      >\n' +
+      '                        Edit\n' +
+      '                      </button>\n' +
+      '                    </div>\n',
     spec: VIEW_SPEC,
     kills: [
-      'MindStone > Agents (console #203) Edit and Remove are disabled with the editor tooltip and send no request',
+      'MindStone > Agents (console #203) shows no Edit or Remove until the agent editor arrives, and sends no request',
+    ],
+  },
+  {
+    id: 'A16',
+    name: 'a disabled Remove button shown before the editor exists',
+    file: VIEW,
+    find:
+      "                        {localize('com_mindstone_agents_chat')}\n" +
+      '                      </button>\n' +
+      '                    </div>\n',
+    replace:
+      "                        {localize('com_mindstone_agents_chat')}\n" +
+      '                      </button>\n' +
+      '                      <button type="button" disabled>\n' +
+      '                        Remove\n' +
+      '                      </button>\n' +
+      '                    </div>\n',
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) shows no Edit or Remove until the agent editor arrives, and sends no request',
+    ],
+  },
+  {
+    id: 'A17',
+    name: 'the provider shown again when the model id already names it',
+    file: VIEW,
+    find: '  const named = provider ? id.startsWith(`${provider}/`) : false;\n',
+    replace: '  const named = false;\n',
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) does not repeat a provider the model id already names',
+    ],
+  },
+  {
+    id: 'A18',
+    name: 'the provider prefix matched without its slash',
+    file: VIEW,
+    find: '  const named = provider ? id.startsWith(`${provider}/`) : false;\n',
+    replace: '  const named = provider ? id.startsWith(provider) : false;\n',
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) does not repeat a provider the model id already names',
+    ],
+  },
+  {
+    id: 'A19',
+    name: 'the model chip allowed to wrap',
+    file: VIEW,
+    find: 'className={`${chip} min-w-0 max-w-full truncate`}',
+    replace: 'className={chip}',
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) keeps the model chip on one line, cut with an ellipsis, with the full text as its tooltip',
+    ],
+  },
+  {
+    id: 'A20',
+    name: 'the model chip tooltip removed',
+    file: VIEW,
+    find: '                        title={modelText}\n',
+    replace: '',
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) keeps the model chip on one line, cut with an ellipsis, with the full text as its tooltip',
     ],
   },
   {
@@ -254,7 +324,7 @@ const MUTANTS = [
     name: 'the model chip provider and size fallbacks removed',
     file: VIEW,
     find:
-      '  const head = provider ? `${visibleText(provider)} · ${model}` : model;\n' +
+      '  const head = provider && !named ? `${visibleText(provider)} · ${model}` : model;\n' +
       "  return typeof pages === 'number'\n" +
       "    ? localize('com_mindstone_agents_model_chip', { 0: head, 1: String(pages) })\n" +
       '    : head;',
@@ -346,27 +416,69 @@ const MUTANTS = [
   },
   {
     id: 'D6',
-    name: 'Edit wired to a request instead of being disabled on the agent detail page',
+    name: 'an Edit button wired to a request on the agent detail page before the editor exists',
     file: DETAIL,
     find:
-      '                type="button"\n' +
-      '                className={secondary}\n' +
-      '                disabled\n' +
-      "                title={localize('com_mindstone_agents_editor_soon')}\n" +
-      '                aria-describedby="ms-agent-detail-editor-note"\n' +
-      '                data-testid="ms-agent-detail-edit"',
+      "                {localize('com_mindstone_agents_chat')}\n" +
+      '              </button>\n' +
+      '            </div>\n',
     replace:
+      "                {localize('com_mindstone_agents_chat')}\n" +
+      '              </button>\n' +
+      '              <button\n' +
       '                type="button"\n' +
-      '                className={secondary}\n' +
       '                onClick={() =>\n' +
       '                  void request.patch(`${BASE}/agents/${agent.id}`, { name: agent.name })\n' +
       '                }\n' +
-      "                title={localize('com_mindstone_agents_editor_soon')}\n" +
-      '                aria-describedby="ms-agent-detail-editor-note"\n' +
-      '                data-testid="ms-agent-detail-edit"',
+      '              >\n' +
+      '                Edit\n' +
+      '              </button>\n' +
+      '            </div>\n',
     spec: DETAIL_SPEC,
     kills: [
-      'MindStone > Agent detail (console #203) Edit and Remove are disabled with the visible reason and send no request',
+      'MindStone > Agent detail (console #203) shows no Edit or Remove until the agent editor arrives, and sends no request',
+    ],
+  },
+  {
+    id: 'D32',
+    name: 'a disabled Remove button shown on the agent detail page before the editor exists',
+    file: DETAIL,
+    find:
+      "                {localize('com_mindstone_agents_chat')}\n" +
+      '              </button>\n' +
+      '            </div>\n',
+    replace:
+      "                {localize('com_mindstone_agents_chat')}\n" +
+      '              </button>\n' +
+      '              <button type="button" disabled>\n' +
+      '                Remove\n' +
+      '              </button>\n' +
+      '            </div>\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) shows no Edit or Remove until the agent editor arrives, and sends no request',
+    ],
+  },
+  {
+    id: 'D33',
+    name: 'the provider shown again on the agent detail page when the model id already names it',
+    file: DETAIL,
+    find: '  const named = provider ? id.startsWith(`${provider}/`) : false;\n',
+    replace: '  const named = false;\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) does not repeat a provider the model id already names',
+    ],
+  },
+  {
+    id: 'D34',
+    name: 'the provider prefix matched without its slash on the agent detail page',
+    file: DETAIL,
+    find: '  const named = provider ? id.startsWith(`${provider}/`) : false;\n',
+    replace: '  const named = provider ? id.startsWith(provider) : false;\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail (console #203) does not repeat a provider the model id already names',
     ],
   },
   {

@@ -9,15 +9,15 @@ import {
 } from '~/components/Auth';
 import AppearanceServerSync from '~/components/MindStone/appearance/AppearanceServerSync';
 import MindStoneDiagnosticsView from '~/components/MindStone/DiagnosticsView';
+import MindStoneAgentDetailView from '~/components/MindStone/AgentDetailView';
 import MindStoneOnboardingView from '~/components/MindStone/OnboardingView';
 import MindStoneApprovalsView from '~/components/MindStone/ApprovalsView';
 import MindStoneDocumentsView from '~/components/MindStone/DocumentsView';
 import MindStoneProvidersView from '~/components/MindStone/ProvidersView';
 import MindStoneSettingsView from '~/components/MindStone/SettingsView';
 import MindStonePersonasView from '~/components/MindStone/PersonasView';
-import MindStoneAgentsView from '~/components/MindStone/AgentsView';
-import MindStoneAgentDetailView from '~/components/MindStone/AgentDetailView';
 import MindStoneSecretsView from '~/components/MindStone/SecretsView';
+import MindStoneAgentsView from '~/components/MindStone/AgentsView';
 import MindStoneModelsView from '~/components/MindStone/ModelsView';
 import MindStoneSkillsView from '~/components/MindStone/SkillsView';
 import MindStoneMemoryView from '~/components/MindStone/MemoryView';

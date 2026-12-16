@@ -2,8 +2,8 @@
  * The Agents page (console #203): the agents this install defines, one card per agent, read-only for
  * now. The list is the gateway's admin read route through the Console's admin proxy
  * (GET /api/mindstone/admin/agents). A card's name opens the agent's detail page. The New agent
- * page, the editor and removing an agent come in a later change, so Edit and Remove are shown but
- * disabled and this page sends no write at all.
+ * page, the editor and removing an agent come in a later change, so the cards have no Edit or Remove
+ * yet and this page sends no write at all.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -78,12 +78,16 @@ export function canOpenChat(agent: AgentView): boolean {
   return OPENABLE_AGENT_ID.test(agent.id);
 }
 
-/** "provider · model, about N pages", or the model alone when its provider or size isn't known. */
+/**
+ * "provider · model, about N pages", or the model alone when its provider or size isn't known. A model
+ * id that already starts with "<provider>/" names its provider, so the provider isn't shown twice.
+ */
 export function modelChipText(agent: AgentView, localize: Localize): string {
   const { id, provider, pages } = agent.model;
   if (!id) return localize('com_mindstone_agents_model_unset');
   const model = visibleText(id);
-  const head = provider ? `${visibleText(provider)} · ${model}` : model;
+  const named = provider ? id.startsWith(`${provider}/`) : false;
+  const head = provider && !named ? `${visibleText(provider)} · ${model}` : model;
   return typeof pages === 'number'
     ? localize('com_mindstone_agents_model_chip', { 0: head, 1: String(pages) })
     : head;
@@ -301,7 +305,7 @@ export default function MindStoneAgentsView() {
                 const talks = talkChips(agent, localize);
                 const domId = `ms-agent-${index}`;
                 const readonlyNoteId = `${domId}-readonly-note`;
-                const editorNoteId = `${domId}-editor-note`;
+                const modelText = modelChipText(agent, localize);
                 return (
                   <li key={agent.id} className={card} data-testid={`ms-agent-${agent.id}`}>
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -351,8 +355,12 @@ export default function MindStoneAgentsView() {
                       </div>
                     </div>
                     <div className="mt-3 flex flex-wrap gap-2">
-                      <span className={chip} data-testid={`ms-agent-model-${agent.id}`}>
-                        {modelChipText(agent, localize)}
+                      <span
+                        className={`${chip} min-w-0 max-w-full truncate`}
+                        title={modelText}
+                        data-testid={`ms-agent-model-${agent.id}`}
+                      >
+                        {modelText}
                       </span>
                       {agent.model.allowed === false && (
                         <span
@@ -415,29 +423,6 @@ export default function MindStoneAgentsView() {
                       >
                         {localize('com_mindstone_agents_chat')}
                       </button>
-                      <button
-                        type="button"
-                        className={secondary}
-                        disabled
-                        title={localize('com_mindstone_agents_editor_soon')}
-                        data-testid={`ms-agent-edit-${agent.id}`}
-                        aria-describedby={editorNoteId}
-                      >
-                        {localize('com_mindstone_agents_edit')}
-                      </button>
-                      <button
-                        type="button"
-                        className={secondary}
-                        disabled
-                        title={localize('com_mindstone_agents_editor_soon')}
-                        data-testid={`ms-agent-remove-${agent.id}`}
-                        aria-describedby={editorNoteId}
-                      >
-                        {localize('com_mindstone_agents_remove')}
-                      </button>
-                      <span id={editorNoteId} className="sr-only">
-                        {localize('com_mindstone_agents_editor_soon')}
-                      </span>
                     </div>
                   </li>
                 );

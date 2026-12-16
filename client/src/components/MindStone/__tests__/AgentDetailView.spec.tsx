@@ -52,7 +52,6 @@ const NETWORK_BOT = AGENTS[2];
 const AGENTS_URL = '/api/mindstone/admin/agents';
 const OPTIONS_URL = '/api/mindstone/admin/agents/options';
 const READONLY_NOTE = "This agent's id can't be opened from the Console; rename it in the config.";
-const EDITOR_NOTE = 'Arrives with the agent editor';
 
 // What GET /api/mindstone/admin/agents/options lists: the models the agents may use.
 const MODELS: ModelOptionView[] = [
@@ -241,8 +240,6 @@ describe('MindStone > Agent detail (console #203)', () => {
     expect(chat).toBeDisabled();
     expect(chat).toHaveAccessibleName('Chat with Research bot');
     expect(chat).toHaveAccessibleDescription(READONLY_NOTE);
-    expect(screen.getByTestId('ms-agent-detail-edit')).toBeDisabled();
-    expect(screen.getByTestId('ms-agent-detail-remove')).toBeDisabled();
   });
 
   it('keeps Chat enabled for a non-addressable agent whose id can be opened', async () => {
@@ -448,6 +445,23 @@ describe('MindStone > Agent detail (console #203)', () => {
     expect(await textOf('ms-agent-detail-model')).toBe('qwen3:14b, holds about 63 pages');
   });
 
+  it('does not repeat a provider the model id already names', async () => {
+    serve(
+      [withAgent({ model: { ...RESEARCH_BOT.model, id: 'ollama/glm-5.3-flash:cloud' } })],
+      [{ id: 'ollama/glm-5.3-flash:cloud', provider: 'ollama', pages: 63, readsImages: false }],
+    );
+    const first = renderDetail('research_bot');
+    expect(await textOf('ms-agent-detail-model')).toBe(
+      'ollama/glm-5.3-flash:cloud, holds about 63 pages, does not read images',
+    );
+    first.unmount();
+    serve([withAgent({ model: { ...RESEARCH_BOT.model, id: 'ollama-mirror/qwen3:14b' } })], []);
+    renderDetail('research_bot');
+    expect(await textOf('ms-agent-detail-model')).toBe(
+      'ollama · ollama-mirror/qwen3:14b, holds about 63 pages',
+    );
+  });
+
   it('shows the model without a provider or a size', async () => {
     serve([withAgent({ model: { ...RESEARCH_BOT.model, provider: null } })]);
     const first = renderDetail('research_bot');
@@ -646,20 +660,14 @@ describe('MindStone > Agent detail (console #203)', () => {
     );
   });
 
-  it('Edit and Remove are disabled with the visible reason and send no request', async () => {
+  it('shows no Edit or Remove until the agent editor arrives, and sends no request', async () => {
     renderDetail('research_bot');
-    const edit = await screen.findByTestId('ms-agent-detail-edit');
-    const remove = screen.getByTestId('ms-agent-detail-remove');
-    const note = screen.getByTestId('ms-agent-detail-editor-note');
-    expect(note.textContent).toBe(EDITOR_NOTE);
-    expect(edit).toBeDisabled();
-    expect(edit).toHaveAttribute('title', EDITOR_NOTE);
-    expect(edit).toHaveAccessibleDescription(EDITOR_NOTE);
-    expect(remove).toBeDisabled();
-    expect(remove).toHaveAttribute('title', EDITOR_NOTE);
-    expect(remove).toHaveAccessibleDescription(EDITOR_NOTE);
-    fireEvent.click(edit);
-    fireEvent.click(remove);
+    await screen.findByTestId('ms-agent-detail-chat');
+    expect(screen.queryByTestId('ms-agent-detail-edit')).toBeNull();
+    expect(screen.queryByTestId('ms-agent-detail-remove')).toBeNull();
+    expect(screen.queryByTestId('ms-agent-detail-editor-note')).toBeNull();
+    expect(screen.queryByRole('button', { name: /edit|remove/i })).toBeNull();
+    for (const button of screen.getAllByRole('button')) fireEvent.click(button);
     expect(mockPost).not.toHaveBeenCalled();
     expect(mockPut).not.toHaveBeenCalled();
     expect(mockPatch).not.toHaveBeenCalled();
