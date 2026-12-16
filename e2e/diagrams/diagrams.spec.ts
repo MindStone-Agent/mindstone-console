@@ -803,10 +803,59 @@ test.describe('a diagram outside a message', () => {
   });
 });
 
+test.describe('a done frame', () => {
+  test('loads its empty document before it is removed', async ({ page }) => {
+    await page.addInitScript(() => {
+      const state = { removedAfterLoads: [] as number[] };
+      (window as unknown as { doneFrames: typeof state }).doneFrames = state;
+      const loads = new WeakMap<HTMLIFrameElement, number>();
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'srcdoc')!;
+      Object.defineProperty(HTMLIFrameElement.prototype, 'srcdoc', {
+        ...descriptor,
+        set(this: HTMLIFrameElement, value: string) {
+          if (!loads.has(this)) {
+            loads.set(this, 0);
+            this.addEventListener('load', () => loads.set(this, (loads.get(this) ?? 0) + 1));
+          }
+          descriptor.set!.call(this, value);
+        },
+      });
+      const remove = Element.prototype.remove;
+      Element.prototype.remove = function (this: Element) {
+        if (this instanceof HTMLIFrameElement && loads.has(this)) {
+          state.removedAfterLoads.push(loads.get(this)!);
+        }
+        return remove.call(this);
+      };
+    });
+    await openCases(page, []);
+    await page.evaluate(async () => {
+      const frame = await import(/* @vite-ignore */ '/src/utils/diagram/frame.ts' as string);
+      await frame.renderDiagramInFrame({
+        id: 'done',
+        text: 'flowchart TD\n  A --> B',
+        config: { startOnLoad: false },
+      });
+    });
+
+    /* Its bootstrap document, then the empty one, before it leaves the page. */
+    const removedAfterLoads = () =>
+      page.evaluate(
+        () =>
+          (window as unknown as { doneFrames: { removedAfterLoads: number[] } }).doneFrames
+            .removedAfterLoads,
+      );
+    await page.waitForFunction(
+      () =>
+        (window as unknown as { doneFrames: { removedAfterLoads: number[] } }).doneFrames
+          .removedAfterLoads.length > 0,
+    );
+    expect(await removedAfterLoads()).toEqual([2]);
+  });
+});
+
 test.describe('removed diagram frames', () => {
-  test('are freed once the page collects garbage, so at most four stay in memory', async ({
-    page,
-  }) => {
+  test('are freed once the page collects garbage, so none stays in memory', async ({ page }) => {
     test.setTimeout(240_000);
     await openCases(page, []);
     const count = 12;
@@ -841,6 +890,6 @@ test.describe('removed diagram frames', () => {
      * frame still in memory. */
     const images = await page.locator('img[src^="blob:"]').count();
     expect(images).toBe(count);
-    expect(frames - 1 - images).toBeLessThanOrEqual(4);
+    expect(frames - 1 - images).toBe(0);
   });
 });

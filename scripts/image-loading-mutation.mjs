@@ -1381,7 +1381,7 @@ const MUTANTS = [
     kills: [
       [
         BROWSER_SPEC,
-        'removed diagram frames are freed once the page collects garbage, so at most four stay in memory',
+        'removed diagram frames are freed once the page collects garbage, so none stays in memory',
       ],
     ],
   },
@@ -1397,6 +1397,7 @@ const MUTANTS = [
         FRAME_READY_SPEC,
         'a frame that never reports ready is given an empty document before it is removed',
       ],
+      [BROWSER_SPEC, 'a done frame loads its empty document before it is removed'],
     ],
   },
   {
@@ -1453,6 +1454,44 @@ const MUTANTS = [
       [
         BROWSER_SPEC,
         'a diagram outside a message gets a frame of its own, sent mermaid and that diagram only, and removed as soon as it answers',
+      ],
+    ],
+  },
+  {
+    id: 'RV41',
+    name: 'a done frame is removed before its empty document loads',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '  iframe.srcdoc = BLANK_DOCUMENT;\n',
+    replace: '  iframe.srcdoc = BLANK_DOCUMENT;\n  remove();\n',
+    kills: [[BROWSER_SPEC, 'a done frame loads its empty document before it is removed']],
+  },
+  {
+    id: 'RV42',
+    name: 'a frame dropped for navigating is removed without the empty document',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '      removeFrame(iframe);',
+    replace:
+      '      if (frame.loads > 1) {\n        iframe.remove();\n      } else {\n        removeFrame(iframe);\n      }',
+    kills: [
+      [
+        FRAME_READY_SPEC,
+        'a frame that never reports ready is given an empty document when it is dropped for loading a second one',
+      ],
+    ],
+  },
+  {
+    id: 'RV43',
+    name: "a reply streaming under its preliminary id is scoped by the diagram's index",
+    workspace: CLIENT,
+    file: MERMAID_VIEW,
+    find: '    renderScope = `${renderScope}${instanceId}`;',
+    replace: '    renderScope = `${renderScope}${id}`;',
+    kills: [
+      [
+        MERMAID_VIEW_SPEC,
+        'Mermaid Artifact expansion gives a later reply streaming under the same preliminary id a scope of its own',
       ],
     ],
   },

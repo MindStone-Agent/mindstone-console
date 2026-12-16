@@ -512,6 +512,28 @@ describe('Mermaid Artifact expansion', () => {
     expect(scopes).toHaveLength(shared ? 1 : 2);
   });
 
+  it('gives a later reply streaming under the same preliminary id a scope of its own', () => {
+    mockSvgProcessingScopes.length = 0;
+    const reply = () => (
+      <RecoilRoot>
+        <MemoryRouter initialEntries={['/c/conversation-1']}>
+          <MessageContext.Provider
+            value={
+              { messageId: 'r1_', conversationId: 'conversation-1', isExpanded: true } as never
+            }
+          >
+            <Mermaid id="mermaid-0">{'graph TD\nA-->B'}</Mermaid>
+          </MessageContext.Provider>
+        </MemoryRouter>
+      </RecoilRoot>
+    );
+    /* The same reply regenerated twice: the second streams under the same id, at the same index. */
+    render(reply()).unmount();
+    render(reply());
+
+    expect(new Set(mockSvgProcessingScopes).size).toBe(2);
+  });
+
   it('switches exclusively between the inline diagram and its source', () => {
     const { container } = render(
       <RecoilRoot>

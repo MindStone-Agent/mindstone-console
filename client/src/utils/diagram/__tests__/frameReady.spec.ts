@@ -113,6 +113,37 @@ describe('a frame that never reports ready', () => {
     expect(liveIframes()).toHaveLength(0);
   });
 
+  it('is given an empty document when it is dropped for loading a second one', async () => {
+    jest.useFakeTimers();
+    const srcdoc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'srcdoc')!;
+    const documents: string[] = [];
+    const spy = jest
+      .spyOn(HTMLIFrameElement.prototype, 'srcdoc', 'set')
+      .mockImplementation(function (this: HTMLIFrameElement, value: string) {
+        documents.push(value);
+        srcdoc.set!.call(this, value);
+      });
+    try {
+      const outcome = renderDiagramInFrame({
+        id: 'd1',
+        text: 'flowchart TD\n  A --> B',
+        config: {},
+      });
+      outcome.catch(() => undefined);
+      const [iframe] = liveIframes();
+      /* Its own document, then another one: the frame navigated. */
+      iframe.dispatchEvent(new Event('load'));
+      iframe.dispatchEvent(new Event('load'));
+      await jest.advanceTimersByTimeAsync(REMOVAL_MS);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(documents).toHaveLength(2);
+    expect(documents[1]).toBe('<!doctype html><title></title>');
+    expect(liveIframes()).toHaveLength(0);
+  });
+
   it('puts its frames in a shadow root, which window.frames does not list', () => {
     jest.useFakeTimers();
     const render = renderDiagramInFrame({ id: 'd1', text: 'flowchart TD\n  A --> B', config: {} });
