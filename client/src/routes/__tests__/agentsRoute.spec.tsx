@@ -3,8 +3,8 @@
  * signed-in user who is not an Admin sees the not-allowed page instead.
  */
 import React from 'react';
-import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { render, screen } from '@testing-library/react';
 
 let mockUser: { id: string; role: string } | undefined;
 
