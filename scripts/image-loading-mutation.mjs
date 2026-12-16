@@ -1253,7 +1253,7 @@ const MUTANTS = [
     kills: [
       [
         TIMING_SPEC,
-        'time the text check takes reads url(# blocks after a vertical tab within the budget',
+        'time the text check takes reads escaped url( names in blocks after a vertical tab well inside a tighter budget',
       ],
     ],
   },
@@ -1368,6 +1368,91 @@ const MUTANTS = [
       [
         FRAME_READY_SPEC,
         'a frame that never reports ready keeps at most four frames alive, and makes the next when one goes',
+      ],
+    ],
+  },
+  {
+    id: 'SR1',
+    name: 'diagram frames go in the document body, where a walk of window.frames finds them',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '  framesParent().appendChild(iframe);',
+    replace: '  document.body.appendChild(iframe);',
+    kills: [
+      [
+        BROWSER_SPEC,
+        'removed diagram frames are freed once the page collects garbage, so at most four stay in memory',
+      ],
+    ],
+  },
+  {
+    id: 'BL1',
+    name: 'a done frame keeps its document until it is removed',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '  iframe.srcdoc = BLANK_DOCUMENT;\n',
+    replace: '',
+    kills: [
+      [
+        FRAME_READY_SPEC,
+        'a frame that never reports ready is given an empty document before it is removed',
+      ],
+    ],
+  },
+  {
+    id: 'SP1',
+    name: 'a reply streaming under its preliminary id shares a frame by that id',
+    workspace: CLIENT,
+    file: MERMAID_VIEW,
+    find: "  if (renderScope?.endsWith('_')) {",
+    replace: "  if (renderScope?.endsWith('never-')) {",
+    kills: [
+      [
+        MERMAID_VIEW_SPEC,
+        'Mermaid Artifact expansion scopes the renderer frame of two diagrams in a reply streaming under its preliminary id, which a later regeneration can reuse',
+      ],
+    ],
+  },
+  {
+    id: 'RV23',
+    name: 'with four frames alive, an idle frame of another message is reused instead of removed',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '    if (idle) {\n      idle.dispose();\n    } else {',
+    replace:
+      '    if (idle) {\n      if (scope !== undefined) {\n        framesByScope.set(scope, idle);\n      }\n      clearTimeout(idle.idleTimer);\n      idle.active += 1;\n      return idle;\n    } else {',
+    kills: [
+      [
+        BROWSER_SPEC,
+        "frames at the cap a fifth message gets a new frame while four idle ones are alive, never another message's",
+      ],
+    ],
+  },
+  {
+    id: 'RV24',
+    name: 'the ready timer is not cleared once the frame is ready',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '  frame.ready.then(\n    () => clearTimeout(readyTimer),\n    () => clearTimeout(readyTimer),\n  );',
+    replace: '  frame.ready.then(\n    () => undefined,\n    () => clearTimeout(readyTimer),\n  );',
+    kills: [
+      [
+        BROWSER_SPEC,
+        'a frame in use for more than 30 seconds keeps drawing its message, with no ready timeout once it is ready',
+      ],
+    ],
+  },
+  {
+    id: 'RV30',
+    name: 'a single-diagram frame stays after its answer',
+    workspace: CLIENT,
+    file: FRAME,
+    find: '  if (frame.scope === undefined || waitingForFrame.length > 0) {',
+    replace: '  if (waitingForFrame.length > 0) {',
+    kills: [
+      [
+        BROWSER_SPEC,
+        'a diagram outside a message gets a frame of its own, sent mermaid and that diagram only, and removed as soon as it answers',
       ],
     ],
   },

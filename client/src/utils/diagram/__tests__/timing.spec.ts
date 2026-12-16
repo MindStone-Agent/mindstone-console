@@ -66,6 +66,17 @@ describe('time the text check takes', () => {
     expect(ms).toBeLessThan(BUDGET_MS);
   });
 
+  it('reads escaped url( names in blocks after a vertical tab well inside a tighter budget', () => {
+    /* A reader that searched again from each url( takes over 400 ms on this in jsdom; a single
+     * pass takes a few ms, so 40 ms (the median of three) is far from both. */
+    const text = near(
+      `flowchart TD\n  A --> B\n\v  %% ${fill(`${'\\75\\72\\6c(#'.repeat(186)})`, 50_000)}`,
+    );
+    const runs = [0, 1, 2].map(() => timed(text).ms).sort((a, b) => a - b);
+
+    expect(runs[1]).toBeLessThan(40);
+  });
+
   it('reports 100,000 characters as too large at once', () => {
     const { ms, sources } = timed(`${HEAD}${fill('\\abcdef', 100_000)}`);
 

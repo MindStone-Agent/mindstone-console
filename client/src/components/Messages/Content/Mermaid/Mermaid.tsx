@@ -79,6 +79,12 @@ const Mermaid: React.FC<MermaidProps> = memo((props) => {
   const location = useLocation();
   const instanceId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const { messageId, partIndex } = useMessageContext();
+  /* A reply streaming under its preliminary id (`<id>_`) can share that id with an earlier
+   * regeneration of the same reply, so such a diagram doesn't share a frame with anything. */
+  let renderScope = messageId || undefined;
+  if (renderScope?.endsWith('_')) {
+    renderScope = `${renderScope}${instanceId}`;
+  }
   const artifactButtonRef = useRef<HTMLButtonElement>(null);
   const shouldFocusArtifactCardRef = useRef(false);
   const currentArtifactId = useRecoilValue(store.currentArtifactId);
@@ -200,7 +206,7 @@ const Mermaid: React.FC<MermaidProps> = memo((props) => {
     <MermaidRenderer
       id={id}
       theme={theme}
-      renderScope={messageId || undefined}
+      renderScope={renderScope}
       exportFilename={artifact.title ?? defaultTitle}
       onExpand={canOpenArtifact ? handleExpand : undefined}
     >

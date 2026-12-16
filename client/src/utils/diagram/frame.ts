@@ -31,6 +31,8 @@ import { DiagramNotDrawnError } from './notDrawn';
  *   At most `MAX_FRAMES` are alive at once.
  * - A frame that doesn't report ready within 30 seconds is dropped, and its diagrams fail with
  *   `DiagramNotDrawnError('renderer-unavailable')`, which the chat shows with the source.
+ * - Frames sit in a shadow root, so a walk of `window.frames` doesn't find them, and a frame that is
+ *   done is given an empty document before it is removed (see `framesParent`, `removeFrame`).
  */
 
 export const FRAME_SANDBOX = 'allow-scripts';
@@ -169,6 +171,48 @@ const waitingForFrame: Array<() => void> = [];
 
 const resetError = () => new Error('The diagram renderer was reset');
 
+let frameRoot: ShadowRoot | null = null;
+
+/**
+ * Frames sit in a shadow root, which `window.frames` doesn't list. Ariakit's global listeners walk
+ * `window.frames` when a tooltip mounts and keep each child frame's window until the tooltip
+ * unmounts; a removed frame they had found would keep its document, and its copy of mermaid, in
+ * memory.
+ */
+function framesParent(): ShadowRoot {
+  if (frameRoot == null || !frameRoot.host.isConnected) {
+    const host = document.createElement('div');
+    host.dataset.diagramFrames = 'true';
+    document.body.appendChild(host);
+    frameRoot = host.attachShadow({ mode: 'open' });
+  }
+  return frameRoot;
+}
+
+/** What a frame shows once it is done: no script, nothing to hold on to. */
+const BLANK_DOCUMENT = '<!doctype html><title></title>';
+/** How long a done frame waits for its empty document before it is removed anyway. */
+const REMOVE_AFTER_MS = 2_000;
+
+/**
+ * Removes a done frame, after replacing its document with an empty one. Anything that still holds
+ * the frame's window (in an engine that lists shadow-root frames) then holds an empty page rather
+ * than mermaid. By then the page has closed the frame's port and stopped listening to it.
+ */
+function removeFrame(iframe: HTMLIFrameElement) {
+  let removed = false;
+  const remove = () => {
+    if (!removed) {
+      removed = true;
+      clearTimeout(timer);
+      iframe.remove();
+    }
+  };
+  const timer = setTimeout(remove, REMOVE_AFTER_MS);
+  iframe.addEventListener('load', remove, { once: true });
+  iframe.srcdoc = BLANK_DOCUMENT;
+}
+
 function createFrame(scope: string | undefined): DiagramFrame {
   const iframe = document.createElement('iframe');
   iframe.setAttribute('sandbox', FRAME_SANDBOX);
@@ -264,7 +308,7 @@ function createFrame(scope: string | undefined): DiagramFrame {
         request.reject(error);
       }
       frame.pending.clear();
-      iframe.remove();
+      removeFrame(iframe);
       if (scope !== undefined && framesByScope.get(scope) === frame) {
         framesByScope.delete(scope);
       }
@@ -295,7 +339,7 @@ function createFrame(scope: string | undefined): DiagramFrame {
   });
 
   iframe.srcdoc = frameDocument(pageNonce() ?? randomNonce());
-  document.body.appendChild(iframe);
+  framesParent().appendChild(iframe);
   liveFrames.add(frame);
   return frame;
 }

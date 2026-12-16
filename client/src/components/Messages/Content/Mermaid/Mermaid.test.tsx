@@ -30,9 +30,13 @@ jest.mock('~/hooks', () => ({
       key,
 }));
 
+const mockSvgProcessingScopes: Array<string | undefined> = [];
 jest.mock('./useSvgProcessing', () => ({
   __esModule: true,
-  default: () => mockSvgProcessingState,
+  default: (options: { scope?: string }) => {
+    mockSvgProcessingScopes.push(options.scope);
+    return mockSvgProcessingState;
+  },
 }));
 
 jest.mock('./useMermaidZoom', () => ({
@@ -480,6 +484,33 @@ describe('Mermaid Artifact expansion', () => {
       expect(container.querySelector('img')).toBeNull();
     },
   );
+
+  it.each([
+    ['a message', 'message-1', true],
+    [
+      'a reply streaming under its preliminary id, which a later regeneration can reuse',
+      'r1_',
+      false,
+    ],
+  ])('scopes the renderer frame of two diagrams in %s', (_label, messageId, shared) => {
+    mockSvgProcessingScopes.length = 0;
+    render(
+      <RecoilRoot>
+        <MemoryRouter initialEntries={['/c/conversation-1']}>
+          <MessageContext.Provider
+            value={{ messageId, conversationId: 'conversation-1', isExpanded: true } as never}
+          >
+            <Mermaid id="mermaid-0">{'graph TD\nA-->B'}</Mermaid>
+            <Mermaid id="mermaid-1">{'graph TD\nC-->D'}</Mermaid>
+          </MessageContext.Provider>
+        </MemoryRouter>
+      </RecoilRoot>,
+    );
+
+    const scopes = [...new Set(mockSvgProcessingScopes)];
+    expect(scopes.every((scope) => scope?.startsWith(messageId))).toBe(true);
+    expect(scopes).toHaveLength(shared ? 1 : 2);
+  });
 
   it('switches exclusively between the inline diagram and its source', () => {
     const { container } = render(

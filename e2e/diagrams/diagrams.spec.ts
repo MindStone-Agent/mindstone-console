@@ -157,6 +157,8 @@ async function holdRenders(page: Page) {
       hold: true,
       held: [] as Array<() => void>,
       renders: [] as Array<{ port: MessagePort; text: string }>,
+      /** The type of every typed message the page sends on any port, in order. */
+      sent: [] as string[],
     };
     (window as unknown as { renders: typeof state }).renders = state;
     const post = MessagePort.prototype.postMessage;
@@ -166,6 +168,10 @@ async function holdRenders(page: Page) {
       ...rest: unknown[]
     ) {
       const data = message as { type?: string; text?: string } | null;
+      /* React's scheduler posts untyped messages on a channel of its own. */
+      if (typeof data?.type === 'string') {
+        state.sent.push(data.type);
+      }
       if (data?.type === 'render') {
         state.renders.push({ port: this, text: String(data.text) });
         if (state.hold) {
@@ -663,5 +669,178 @@ test.describe('under the Console enforcing its CSP', () => {
     await openCases(page, ['actorIconSemicolon', 'imageNextLine'], { check: false });
 
     expect(outside).toEqual([]);
+  });
+});
+
+test.describe('frames at the cap', () => {
+  test("a fifth message gets a new frame while four idle ones are alive, never another message's", async ({
+    page,
+  }) => {
+    await holdRenders(page);
+    await releaseRendersOnLoad(page);
+    await openCases(page, []);
+    const add = (message: string) =>
+      page.evaluate(
+        ([id, body, inMessage]) =>
+          (
+            window as unknown as {
+              addDiagramText: (name: string, text: string, message: string) => void;
+            }
+          ).addDiagramText(id, body, inMessage),
+        [
+          `${message}0`,
+          `flowchart TD\n  ${message}0Start --> ${message}0End`,
+          `message-${message}`,
+        ],
+      );
+    const drawn = (message: string) =>
+      expect(page.locator(`section[data-case="${message}0"] img[src^="blob:"]`)).toBeVisible({
+        timeout: 30_000,
+      });
+    for (const message of ['a', 'b', 'c', 'd']) {
+      await add(message);
+    }
+    for (const message of ['a', 'b', 'c', 'd']) {
+      await drawn(message);
+    }
+    /* Four frames are alive and idle (each goes 5 seconds after its answer). */
+    await expect(page.locator('iframe[data-diagram-frame]')).toHaveCount(4);
+    await add('e');
+    await drawn('e');
+
+    const textsPerPort = await page.evaluate(() => {
+      const { renders } = (
+        window as unknown as { renders: { renders: Array<{ port: MessagePort; text: string }> } }
+      ).renders;
+      const ports = new Map<MessagePort, string[]>();
+      for (const { port, text } of renders) {
+        ports.set(port, [...(ports.get(port) ?? []), text]);
+      }
+      return [...ports.values()];
+    });
+    const messagesPerPort = textsPerPort.map((texts) => [
+      ...new Set(texts.map((text) => /TD\n {2}([a-e])0/.exec(text)?.[1])),
+    ]);
+    expect(messagesPerPort.every((messages) => messages.length === 1)).toBe(true);
+    expect(messagesPerPort.flat().sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
+  });
+});
+
+test.describe('a frame in use for more than 30 seconds', () => {
+  test('keeps drawing its message, with no ready timeout once it is ready', async ({ page }) => {
+    await page.clock.install();
+    await holdRenders(page);
+    await releaseRendersOnLoad(page);
+    await openCases(page, []);
+    const add = (name: string) =>
+      page.evaluate(
+        ([id, body]) =>
+          (
+            window as unknown as {
+              addDiagramText: (name: string, text: string, message: string) => void;
+            }
+          ).addDiagramText(id, body, 'message-long'),
+        [name, `flowchart TD\n  ${name}Start --> ${name}End`],
+      );
+    const hold = () =>
+      page.evaluate(() => {
+        (window as unknown as { renders: { hold: boolean } }).renders.hold = true;
+      });
+    const section = (name: string) => page.locator(`section[data-case="${name}"]`);
+
+    await add('l0');
+    await expect(section('l0').locator('img[src^="blob:"]')).toBeVisible({ timeout: 30_000 });
+    /* A render held keeps the frame busy, so it isn't removed while the clock moves on. */
+    await hold();
+    await add('l1');
+    await page.waitForFunction(
+      () => (window as unknown as { renders: { held: unknown[] } }).renders.held.length > 0,
+    );
+    await page.clock.fastForward(20_000);
+    await releaseRenders(page);
+    await expect(section('l1').locator('img[src^="blob:"]')).toBeVisible({ timeout: 30_000 });
+    await hold();
+    await add('l2');
+    await page.waitForFunction(
+      () => (window as unknown as { renders: { held: unknown[] } }).renders.held.length > 0,
+    );
+    /* The frame is now more than 30 seconds old; this diagram has waited 12. */
+    await page.clock.fastForward(12_000);
+    await releaseRenders(page);
+
+    await expect(section('l2').locator('img[src^="blob:"]')).toBeVisible({ timeout: 30_000 });
+    await expect(section('l2').getByTestId('mermaid-not-drawn')).toHaveCount(0);
+  });
+});
+
+test.describe('a diagram outside a message', () => {
+  test('gets a frame of its own, sent mermaid and that diagram only, and removed as soon as it answers', async ({
+    page,
+  }) => {
+    await holdRenders(page);
+    await releaseRendersOnLoad(page);
+    await openCases(page, []);
+
+    const svg = await page.evaluate(async () => {
+      const frame = await import(/* @vite-ignore */ '/src/utils/diagram/frame.ts' as string);
+      return frame.renderDiagramInFrame({
+        id: 'panel',
+        text: 'flowchart TD\n  P --> Q',
+        config: { startOnLoad: false },
+      });
+    });
+
+    expect(svg).toContain('<svg');
+    /* Well inside the 5 seconds a message's frame stays. */
+    await expect(page.locator('iframe[data-diagram-frame]')).toHaveCount(0, { timeout: 1_000 });
+    /* Its empty last document is loaded and the frame removed; nothing else was sent to it. */
+    await page.waitForTimeout(500);
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { renders: { sent: string[] } }).renders.sent,
+      ),
+    ).toEqual(['load', 'render']);
+  });
+});
+
+test.describe('removed diagram frames', () => {
+  test('are freed once the page collects garbage, so at most four stay in memory', async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    await openCases(page, []);
+    const count = 12;
+    for (let i = 0; i < count; i += 1) {
+      await page.evaluate(
+        ([name, text, message]) =>
+          (
+            window as unknown as {
+              addDiagramText: (name: string, text: string, message: string) => void;
+            }
+          ).addDiagramText(name, text, message),
+        [`g${i}`, `flowchart TD\n  G${i}a --> G${i}b`, `message-g${i}`],
+      );
+      await expect(page.locator(`section[data-case="g${i}"] img[src^="blob:"]`)).toBeVisible({
+        timeout: 30_000,
+      });
+    }
+    /* Each frame goes 5 seconds after its last answer. */
+    await expect(page.locator('iframe[data-diagram-frame]')).toHaveCount(0, { timeout: 10_000 });
+
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Performance.enable');
+    for (let k = 0; k < 3; k += 1) {
+      await cdp.send('HeapProfiler.collectGarbage');
+      await page.waitForTimeout(300);
+    }
+    const { metrics } = (await cdp.send('Performance.getMetrics')) as {
+      metrics: Array<{ name: string; value: number }>;
+    };
+    const frames = metrics.find((metric) => metric.name === 'Frames')?.value ?? Infinity;
+    /* Chromium counts the page, each drawn SVG image (a document of its own) and each diagram
+     * frame still in memory. */
+    const images = await page.locator('img[src^="blob:"]').count();
+    expect(images).toBe(count);
+    expect(frames - 1 - images).toBeLessThanOrEqual(4);
   });
 });
