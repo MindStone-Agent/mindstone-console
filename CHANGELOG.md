@@ -6,7 +6,15 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.10-beta] - 2026-12-16
+
+Tested with **MindStone-Agent 0.3.13-beta**.
+
+### What's new for you
+- **The Console's admin proxy applies the same key rules as MindStone-Agent 0.3.13-beta** to every provider registration it passes on. A local provider whose key names another variable, or Ollama Cloud with anything but `OLLAMA_API_KEY` or `MINDSTONE_OLLAMA_CLOUD_API_KEY`, is refused with the rule and the fix. A key you enter works as before.
+
 ### Before you upgrade
+- **Update MindStone-Agent to 0.3.13-beta with this release.** Against 0.3.12-beta, such a key is refused by this Console but still accepted when the gateway's admin API is called directly, and entries saved earlier keep sending their keys.
 - **A script that registers a local model provider through the Console with `env` must use the provider's own variable.** The admin proxy now refuses `POST providers/ollama`, `providers/lmstudio` or `providers/openai-compatible` with any `env` other than `MINDSTONE_LOCAL_OLLAMA_API_KEY`, `MINDSTONE_LOCAL_LMSTUDIO_API_KEY` or `MINDSTONE_LOCAL_LOCAL_OPENAI_API_KEY`, as MindStone-Agent does. The Console's own pages never send one; a stored secret works as before.
 - **Ollama Cloud set up with an environment variable must use `OLLAMA_API_KEY` or `MINDSTONE_OLLAMA_CLOUD_API_KEY`.** The admin proxy now refuses `POST providers/ollama-cloud` with any other `env`, as MindStone-Agent does. A pasted key (stored as a secret) works as before.
 
@@ -251,7 +259,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.9-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.10-beta...HEAD
+[0.2.10-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.9-beta...v0.2.10-beta
 [0.2.9-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.8-beta...v0.2.9-beta
 [0.2.8-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.7-beta...v0.2.8-beta
 [0.2.7-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.6-beta...v0.2.7-beta
