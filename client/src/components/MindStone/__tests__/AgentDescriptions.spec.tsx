@@ -100,6 +100,7 @@ describe('menuAgentName', () => {
     expect(menuAgentName('kept', 'Default MindStone Agent Smith')).toBe(
       'Default MindStone Agent Smith',
     );
+    expect(menuAgentName('mine', 'My Default MindStone Agent')).toBe('My Default MindStone Agent');
     expect(menuAgentName('default', 'mindstone agent identity pending')).toBe('MindStone');
     expect(menuAgentName('default', undefined)).toBe('MindStone');
     expect(menuAgentName('analyst', 'MindStone Agent')).toBe('MindStone (analyst)');

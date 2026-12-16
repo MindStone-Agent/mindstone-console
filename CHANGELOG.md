@@ -8,7 +8,7 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ### Fixed
 - **A fresh install's agent is named MindStone in the model menu, not "Default MindStone Agent".** MindStone-Agent's installer heads a new agent's IDENTITY.md "Default MindStone Agent" (`scripts/init-runtime.sh`), and `GET /admin/status` sends that heading as the agent's name with no placeholder flag. The names route (`api/server/routes/mindstoneModelNames.js`) and the menu's fallback (`menuAgentName` in `client/src/components/MindStone/AgentDescriptions.tsx`) only knew "MindStone Agent" and "MindStone Agent Identity Pending", so the menu showed the installer's heading as the name. Both now take it as a placeholder too, in any case: the default agent reads `MindStone` and any other `MindStone (<id>)`. A name that only contains it, such as "Default MindStone Agent Smith", is kept.
-  - `api/server/routes/__tests__/mindstoneModelNames.spec.js` and `client/src/components/MindStone/__tests__/AgentDescriptions.spec.tsx` check the installer's exact heading, a lower-case copy on another agent, and two names that only contain it. Both fail on the previous pattern.
+  - `api/server/routes/__tests__/mindstoneModelNames.spec.js` and `client/src/components/MindStone/__tests__/AgentDescriptions.spec.tsx` each check the installer's exact heading, a lower-case copy on another agent, and two names that only contain it, one with text after it and one with text before it. Both fail on the previous pattern, and both fail if the pattern loses its `^`.
 
 ## [0.2.10-beta] - 2026-12-16
 
