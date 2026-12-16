@@ -6,6 +6,11 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Changed
+- **The admin proxy applies the stored secret ownership rule (MindStone-Agent: a stored secret is used only by what stored it).** A provider registration (`POST providers/<preset>`), an enterprise endpoint's key or secret header (`POST providers/enterprise/<kind>`), a hosted provider's key (`POST auth/<id>`), an MCP server's token (`POST mcp/servers/<id>`) and the web search key (`PATCH config/tools`) that name a stored secret whose name gives another owner are refused with `400`, the rule and the fix, before the gateway is asked; a name that gives no owner (`<name>.secret`) is left to the gateway, which decides by its records (`packages/api/src/mindstone/storedSecretOwner.ts`). The names, the rule and the provider key texts are checked against a committed copy of the gateway's (`__fixtures__/gateway-stored-secret-owner-texts.json`).
+- **A local provider's and Ollama Cloud's `env` refusals carry the gateway's own rule and fix**, which now say where the key is entered again (`mindstone config`, or the admin API with the provider's own stored secret or variable) and that the Console's setup has no key field for a local provider.
+- Specs: `storedSecretOwner.spec.ts` and `mindstoneStoredSecretOwner.spec.js`; `node scripts/mindstone-stored-secret-owner-mutation.mjs` removes each part in turn (4 mutants, each killed by its named test).
+
 ## [0.2.10-beta] - 2026-12-16
 
 Tested with **MindStone-Agent 0.3.13-beta**.
