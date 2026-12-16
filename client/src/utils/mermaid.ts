@@ -685,28 +685,106 @@ const ADDRESS_ATTRIBUTES = [
   'action',
   'formaction',
 ];
-const CSS_URL = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi;
 /** Text that could load a resource in a way the `url()` rewrite below doesn't read. */
 const CSS_UNREAD = /\\|(?:image-set|image|cross-fade|src)\(/i;
 const CSS_REFERENCE = /url\(|@import|\\|(?:image-set|image|cross-fade|src)\(/i;
 
 const isLocalReference = (value: string) => /^\s*(?:#|data:)/i.test(value);
 
+const isCssSpace = (c: string | undefined) =>
+  c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
+
+/**
+ * Each `url(...)` read once, left to right: one that isn't `#fragment` or `data:` becomes `none`.
+ * `null` when a `url(` never closes, since CSS reads it to the end of the text.
+ */
+function rewriteUrls(css: string): string | null {
+  const lower = css.toLowerCase();
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const at = lower.indexOf('url(', i);
+    if (at === -1) {
+      return out + css.slice(i);
+    }
+    let j = at + 4;
+    while (j < css.length && isCssSpace(css[j])) {
+      j += 1;
+    }
+    let value: string;
+    const quote = css[j];
+    if (quote === '"' || quote === "'") {
+      const close = css.indexOf(quote, j + 1);
+      if (close === -1) {
+        return null;
+      }
+      value = css.slice(j + 1, close);
+      j = close + 1;
+      while (j < css.length && isCssSpace(css[j])) {
+        j += 1;
+      }
+      if (css[j] !== ')') {
+        return null;
+      }
+    } else {
+      const close = css.indexOf(')', j);
+      if (close === -1) {
+        return null;
+      }
+      value = css.slice(j, close).trim();
+      j = close;
+    }
+    out += css.slice(i, at) + (isLocalReference(value) ? css.slice(at, j + 1) : 'none');
+    i = j + 1;
+  }
+}
+
+/** CSS without its `@import` rules, each cut to its `;` or the end, in one pass. */
+function withoutImports(css: string): string {
+  const lower = css.toLowerCase();
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const at = lower.indexOf('@import', i);
+    if (at === -1) {
+      return out + css.slice(i);
+    }
+    const end = css.indexOf(';', at);
+    out += css.slice(i, at);
+    if (end === -1) {
+      return out;
+    }
+    i = end + 1;
+  }
+}
+
 /**
  * CSS with every reference to another document removed: `@import` rules go, and a `url()` that
- * isn't `#fragment` or `data:` becomes `none`. CSS with an escape or a string-taking image function
- * is dropped whole; mermaid's own output has neither.
+ * isn't `#fragment` or `data:` becomes `none`. CSS with an escape, a string-taking image function
+ * or a `url(` that never closes is dropped whole; mermaid's own output has none of these. Time
+ * grows in proportion to the text.
  */
-function stripCssReferences(css: string): string {
+export function stripCssReferences(css: string): string {
   if (CSS_UNREAD.test(css)) {
     return '';
   }
-  return css
-    .replace(/@import[^;]*;?/gi, '')
-    .replace(CSS_URL, (whole: string, double?: string, single?: string, bare?: string) =>
-      isLocalReference(double ?? single ?? bare ?? '') ? whole : 'none',
-    );
+  return rewriteUrls(withoutImports(css)) ?? '';
 }
+
+/** The longest SVG text the Console sanitizes. Past it, the diagram shows as its source text. */
+export const MAX_DIAGRAM_SVG = 5_000_000;
+
+/** Thrown for a diagram whose SVG is longer than `MAX_DIAGRAM_SVG`. */
+export class DiagramTooLargeError extends Error {
+  constructor() {
+    super('This diagram is too large to draw.');
+    this.name = 'DiagramTooLargeError';
+  }
+}
+
+/* Not a type guard: the error adds no members, so narrowing on it would rule out every Error. */
+export const isDiagramTooLargeError = (error: unknown): boolean =>
+  error instanceof Error && error.name === 'DiagramTooLargeError';
 
 /** Removes from each element whatever would make a viewer of the SVG request another address. */
 function stripReferences(node: Element) {
@@ -734,8 +812,12 @@ function stripReferences(node: Element) {
 /**
  * Sanitize mermaid SVG and serialize as XML, preserving foreignObject HTML (cure53/DOMPurify#1002).
  * References to other documents are removed as well, so an exported SVG loads nothing either.
+ * Throws `DiagramTooLargeError` for an SVG past `MAX_DIAGRAM_SVG`, before any of it is read.
  */
 export const sanitizeMermaidSvg = (svg: string): string => {
+  if (svg.length > MAX_DIAGRAM_SVG) {
+    throw new DiagramTooLargeError();
+  }
   const purify = DOMPurify();
   purify.addHook('afterSanitizeAttributes', stripReferences);
   return new XMLSerializer().serializeToString(

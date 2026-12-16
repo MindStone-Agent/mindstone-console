@@ -119,6 +119,17 @@ export const MERMAID_LOCKS = {
 
 const UNREADABLE: RemoteDiagramSource = { kind: 'unreadable', host: null };
 
+/** The most sources, or different addresses, one diagram may have before it counts as unreadable. */
+export const MAX_ADDRESSES = 200;
+
+/** Adds a source found; past `MAX_ADDRESSES` of them the text counts as unreadable. */
+function add(found: RemoteDiagramSource[], source: RemoteDiagramSource): void {
+  if (found.length >= MAX_ADDRESSES) {
+    throw new Error('too many sources');
+  }
+  found.push(source);
+}
+
 /** The host of an absolute or protocol-relative address; a relative path names none. */
 function hostOf(url: string): string | null {
   const trimmed = url.trim();
@@ -132,8 +143,9 @@ function hostOf(url: string): string | null {
   }
 }
 
-const HEX_ESCAPE = /^[0-9A-Fa-f]{1,6}/;
 const REPLACEMENT_CHARACTER = 0xfffd;
+/** The longest address the check reads; a longer one counts as unreadable. */
+const MAX_ADDRESS = 2048;
 
 /** CSS Syntax 3, consume an escaped code point: zero, a surrogate or past U+10FFFF is U+FFFD. */
 function escapedCodePoint(hex: string): number {
@@ -144,28 +156,144 @@ function escapedCodePoint(hex: string): number {
   return value;
 }
 
-/** Resolves CSS escapes (`\75` or `\u`) the way the browser's CSS tokenizer does. */
+const isHexDigit = (c: string | undefined): boolean =>
+  c != null && ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'));
+const isCssSpace = (c: string | undefined): boolean =>
+  c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
+const isNameStartChar = (c: string | undefined): boolean =>
+  c != null && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_');
+const isNameChar = (c: string | undefined): boolean =>
+  isNameStartChar(c) || (c != null && c >= '0' && c <= '9') || c === '-';
+
+/**
+ * The end of the CSS escape that starts at `at` (a backslash), read as the tokenizer reads it: up
+ * to six hex digits and one whitespace after them, or any one other character.
+ */
+function escapeEnd(text: string, at: number): number {
+  let end = at + 1;
+  while (end < at + 7 && isHexDigit(text[end])) {
+    end += 1;
+  }
+  if (end === at + 1) {
+    return at + 2;
+  }
+  return isCssSpace(text[end]) ? end + 1 : end;
+}
+
+/** Whether a valid escape starts at `at`: a backslash not followed by a newline or the end. */
+const startsEscape = (text: string, at: number): boolean =>
+  text[at] === '\\' && at + 1 < text.length && text[at + 1] !== '\n';
+
+/** Resolves CSS escapes (`\75` or `\u`) the way the browser's CSS tokenizer does, in one pass. */
 function unescapeCss(value: string): string {
   let out = '';
-  for (let i = 0; i < value.length; i += 1) {
+  let i = 0;
+  while (i < value.length) {
     if (value[i] !== '\\') {
       out += value[i];
+      i += 1;
       continue;
     }
-    const hex = HEX_ESCAPE.exec(value.slice(i + 1));
-    if (hex) {
-      out += String.fromCodePoint(escapedCodePoint(hex[0]));
-      i += hex[0].length;
-      if (/\s/.test(value[i + 1] ?? '')) {
-        i += 1;
-      }
-      continue;
+    const end = escapeEnd(value, i);
+    let digits = i + 1;
+    while (digits < end && isHexDigit(value[digits])) {
+      digits += 1;
     }
-    i += 1;
-    out += value[i] ?? '';
+    out +=
+      digits > i + 1
+        ? String.fromCodePoint(escapedCodePoint(value.slice(i + 1, digits)))
+        : (value[i + 1] ?? '');
+    i = end;
   }
   return out;
 }
+
+/** The end of the CSS name that starts at `at`, or -1 if none does. */
+function nameEnd(text: string, at: number): number {
+  let i = at;
+  if (text[i] === '-') {
+    i += 1;
+  }
+  if (isNameStartChar(text[i])) {
+    i += 1;
+  } else if (startsEscape(text, i)) {
+    i = escapeEnd(text, i);
+  } else {
+    return -1;
+  }
+  while (i < text.length) {
+    if (isNameChar(text[i])) {
+      i += 1;
+    } else if (startsEscape(text, i)) {
+      i = escapeEnd(text, i);
+    } else {
+      break;
+    }
+  }
+  return i;
+}
+
+interface CssToken {
+  kind: 'function' | 'at-rule';
+  /** The name as written, escapes and all. */
+  name: string;
+  start: number;
+  /** For a function, the index after its `(`; for an at-rule, after its name. */
+  end: number;
+}
+
+/**
+ * Every CSS function name followed by `(`, and every at-rule, in one forward pass. A name starts
+ * only where no name character or backslash comes before it, and is read once to its end.
+ */
+function cssTokens(text: string): CssToken[] {
+  const tokens: CssToken[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '@') {
+      const end = nameEnd(text, i + 1);
+      if (end > i + 1) {
+        tokens.push({ kind: 'at-rule', name: text.slice(i + 1, end), start: i, end });
+        i = end;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    const before = text[i - 1];
+    if (i === 0 || !(isNameChar(before) || before === '\\')) {
+      const end = nameEnd(text, i);
+      if (end > i) {
+        if (text[end] === '(') {
+          tokens.push({ kind: 'function', name: text.slice(i, end), start: i, end: end + 1 });
+        }
+        i = end;
+        continue;
+      }
+    }
+    i += 1;
+  }
+  return tokens;
+}
+
+/**
+ * `indexOf` for a series of searches that only move forward: each character's last result is
+ * kept, so the text is read once however many searches there are.
+ */
+function forwardFinder(text: string) {
+  const last = new Map<string, number>();
+  return (char: string, from: number): number => {
+    const known = last.get(char);
+    if (known !== undefined && (known === -1 || known >= from)) {
+      return known;
+    }
+    const found = text.indexOf(char, from);
+    last.set(char, found);
+    return found;
+  };
+}
+
+type Find = ReturnType<typeof forwardFinder>;
 
 /**
  * `@{ ... }` node metadata, ended as mermaid's lexer ends it: the first `}` outside `"`. A block
@@ -197,13 +325,14 @@ function shapeBlocks(content: string): Array<string | null> {
 const IMG_KEY = /(^|[\s{,?])(["']?)img\2[ \t]*:[ \t]*/g;
 const YAML_INDIRECTION = /(^|[\s{,[:?])[&*!][^\s,]/;
 
-function readYamlValue(block: string, from: number): string {
+/** The value at `from`, to its closing quote or the next `,`; `null` past `MAX_ADDRESS`. */
+function readYamlValue(block: string, from: number, find: Find): string | null {
   const quote = block[from];
-  if (quote === '"' || quote === "'") {
-    const close = block.indexOf(quote, from + 1);
-    return close === -1 ? block.slice(from + 1) : block.slice(from + 1, close);
-  }
-  return block.slice(from).split(/[,}]/, 1)[0].trim();
+  const quoted = quote === '"' || quote === "'";
+  const close = quoted ? find(quote, from + 1) : find(',', from);
+  const start = quoted ? from + 1 : from;
+  const end = close === -1 ? block.length : close;
+  return end - start > MAX_ADDRESS ? null : block.slice(start, end);
 }
 
 /**
@@ -215,22 +344,23 @@ function imageShapeSources(content: string, isLocal: IsLocalSource): RemoteDiagr
   const found: RemoteDiagramSource[] = [];
   for (const block of shapeBlocks(content)) {
     if (block == null) {
-      found.push(UNREADABLE);
+      add(found, UNREADABLE);
       continue;
     }
     if (!block.includes('img')) {
       continue;
     }
     if (block.includes('\n') || block.includes('\\') || YAML_INDIRECTION.test(block)) {
-      found.push(UNREADABLE);
+      add(found, UNREADABLE);
       continue;
     }
+    const find = forwardFinder(block);
     for (const match of block.matchAll(IMG_KEY)) {
-      const value = readYamlValue(block, (match.index ?? 0) + match[0].length).trim();
-      if (!value || /^[#|>[{]/.test(value)) {
-        found.push(UNREADABLE);
+      const value = readYamlValue(block, (match.index ?? 0) + match[0].length, find)?.trim();
+      if (value == null || !value || /^[#|>[{]/.test(value)) {
+        add(found, UNREADABLE);
       } else if (!isLocal(value)) {
-        found.push({ kind: 'image-shape', host: hostOf(value) });
+        add(found, { kind: 'image-shape', host: hostOf(value) });
       }
     }
   }
@@ -258,7 +388,7 @@ function actorIconSources(content: string, isLocal: IsLocalSource): RemoteDiagra
       properties = undefined;
     }
     if (properties == null || typeof properties !== 'object') {
-      found.push(UNREADABLE);
+      add(found, UNREADABLE);
       continue;
     }
     const icon = (properties as { icon?: unknown }).icon;
@@ -266,22 +396,16 @@ function actorIconSources(content: string, isLocal: IsLocalSource): RemoteDiagra
       continue;
     }
     if (typeof icon !== 'string') {
-      found.push(UNREADABLE);
+      add(found, UNREADABLE);
       continue;
     }
     const src = icon.trim();
     if (src && !src.startsWith('@') && !isLocal(src)) {
-      found.push({ kind: 'actor-icon', host: hostOf(src) });
+      add(found, { kind: 'actor-icon', host: hostOf(src) });
     }
   }
   return found;
 }
-
-const CSS_ESCAPE = String.raw`\\(?:[0-9A-Fa-f]{1,6}\s?|[^\n0-9A-Fa-f])`;
-const CSS_NAME = String.raw`(?:-?(?:[A-Za-z_]|${CSS_ESCAPE})(?:[\w-]|${CSS_ESCAPE})*)`;
-/** A name starts at a boundary, so a long word is scanned once rather than from every letter. */
-const CSS_FUNCTION = new RegExp(`(?<![\\w\\\\-])(${CSS_NAME})\\(`, 'g');
-const CSS_AT_RULE = new RegExp(`@(${CSS_NAME})`, 'g');
 
 /** CSS functions that load a resource by URL (CSS Values 4, CSS Images 4). */
 const URL_FUNCTIONS = new Set(['url', 'src']);
@@ -294,36 +418,57 @@ const IMAGE_FUNCTIONS = new Set([
 ]);
 /** At-rules that load a resource. */
 const FETCHING_AT_RULES = new Set(['import', 'font-face']);
+/** How far past an image function or at-rule the check looks for the host it names. */
+const HOST_WINDOW = 500;
 
+const endsAddress = (c: string) => c === '"' || c === "'" || c === ')' || /\s/.test(c);
+
+/** The host of the first `//` address in the text, read in one pass; it names the host only. */
 function firstHost(text: string): string | null {
-  const match = /(?:[a-z][a-z\d+.-]*:)?\/\/[^\s"')]+/i.exec(text);
-  return match ? hostOf(match[0]) : null;
+  let at = text.indexOf('//');
+  while (at !== -1) {
+    let end = at + 2;
+    while (end < text.length && !endsAddress(text[end])) {
+      end += 1;
+    }
+    if (end > at + 2) {
+      return hostOf(text.slice(at, end));
+    }
+    at = text.indexOf('//', end);
+  }
+  return null;
 }
 
 /**
  * The argument of `url(` or `src(` starting at `from`, as the browser reads it: a quoted string to
- * its matching unescaped quote, or unquoted text to `)`. `null` when the quote never closes.
+ * its closing quote, or unquoted text to `)`. `null` when it doesn't close, when a quoted string
+ * holds an escape or a line break, or when it is longer than `MAX_ADDRESS`.
  */
-function readUrlArgument(content: string, from: number): string | null {
+function readUrlArgument(content: string, from: number, find: Find): string | null {
   let i = from;
-  while (/\s/.test(content[i] ?? '')) {
+  while (isCssSpace(content[i])) {
     i += 1;
   }
   const quote = content[i];
   if (quote !== '"' && quote !== "'") {
-    const close = content.indexOf(')', i);
-    return unescapeCss(content.slice(i, close === -1 ? undefined : close)).trim();
-  }
-  for (let j = i + 1; j < content.length; j += 1) {
-    if (content[j] === '\\') {
-      j += 1;
-    } else if (content[j] === quote) {
-      return unescapeCss(content.slice(i + 1, j));
-    } else if (content[j] === '\n') {
+    const close = find(')', i);
+    if (close === -1 || close - i > MAX_ADDRESS) {
       return null;
     }
+    return unescapeCss(content.slice(i, close)).trim();
   }
-  return null;
+  const close = find(quote, i + 1);
+  const lineBreak = find('\n', i + 1);
+  const escape = find('\\', i + 1);
+  if (
+    close === -1 ||
+    close - i > MAX_ADDRESS ||
+    (lineBreak !== -1 && lineBreak < close) ||
+    (escape !== -1 && escape < close)
+  ) {
+    return null;
+  }
+  return content.slice(i + 1, close);
 }
 
 /**
@@ -332,60 +477,86 @@ function readUrlArgument(content: string, from: number): string | null {
  */
 function cssSources(content: string, isLocal: IsLocalSource): RemoteDiagramSource[] {
   const found: RemoteDiagramSource[] = [];
-  for (const match of content.matchAll(CSS_FUNCTION)) {
-    const name = unescapeCss(match[1]).toLowerCase();
-    const argsStart = (match.index ?? 0) + match[0].length;
-    if (IMAGE_FUNCTIONS.has(name)) {
-      const close = content.indexOf(')', argsStart);
-      found.push({
-        kind: 'css',
-        host: firstHost(unescapeCss(content.slice(argsStart, close === -1 ? undefined : close))),
-      });
-    } else if (URL_FUNCTIONS.has(name)) {
-      const target = readUrlArgument(content, argsStart);
-      if (target == null) {
-        found.push(UNREADABLE);
-      } else if (target && !target.startsWith('#') && !isLocal(target)) {
-        found.push({ kind: 'css', host: hostOf(target) });
+  const find = forwardFinder(content);
+  for (const token of cssTokens(content)) {
+    const name = unescapeCss(token.name).toLowerCase();
+    if (token.kind === 'at-rule') {
+      if (FETCHING_AT_RULES.has(name)) {
+        add(found, {
+          kind: 'css',
+          host: firstHost(content.slice(token.start, token.start + HOST_WINDOW)),
+        });
       }
-    }
-  }
-  for (const match of content.matchAll(CSS_AT_RULE)) {
-    if (FETCHING_AT_RULES.has(unescapeCss(match[1]).toLowerCase())) {
-      const from = match.index ?? 0;
-      found.push({ kind: 'css', host: firstHost(content.slice(from, from + 500)) });
+    } else if (IMAGE_FUNCTIONS.has(name)) {
+      const close = find(')', token.end);
+      const end = Math.min(close === -1 ? content.length : close, token.end + HOST_WINDOW);
+      add(found, { kind: 'css', host: firstHost(unescapeCss(content.slice(token.end, end))) });
+    } else if (URL_FUNCTIONS.has(name)) {
+      const target = readUrlArgument(content, token.end, find);
+      if (target == null) {
+        add(found, UNREADABLE);
+      } else if (target && !target.startsWith('#') && !isLocal(target)) {
+        add(found, { kind: 'css', host: hostOf(target) });
+      }
     }
   }
   return found;
 }
 
 /**
- * Mermaid's lexers skip any whitespace, and turn `\r` into `\n`. Only space, tab, `\n` and a `\r`
- * before `\n` are read here; any other whitespace (a lone `\r`, a vertical tab, a form feed, a
- * no-break space, U+2028 and the rest of Unicode's spaces) makes the text unreadable.
+ * Mermaid's lexers and js-yaml read Unicode's space characters (no-break space, U+202F, U+3000,
+ * U+FEFF and the rest) as a plain space, so the check does too. A lone `\r`, a vertical tab, a
+ * form feed, U+2028 and U+2029 may be read as a space or as a line break, so the text is checked
+ * both ways and anything either reading finds is reported.
  */
-const ODD_WHITESPACE = /\r(?!\n)|[^\S \t\n\r]/;
+const UNICODE_SPACE = /[^\S \t\n\r\v\f\u2028\u2029]/g;
+const LINE_LIKE = /\r(?!\n)|[\v\f\u2028\u2029]/g;
 
 /** Mermaid's own default `maxTextSize`: it refuses longer text, and so does this check. */
 export const MAX_DIAGRAM_TEXT = 50_000;
 
+function sourcesIn(content: string, isLocal: IsLocalSource): RemoteDiagramSource[] {
+  return [
+    ...imageShapeSources(content, isLocal),
+    ...actorIconSources(content, isLocal),
+    ...cssSources(content, isLocal),
+  ];
+}
+
 /**
  * Every source in the diagram that would be requested from somewhere `isLocal` rejects, plus an
- * `unreadable` entry for anything the check can't fully read. It never throws.
+ * `unreadable` entry for anything the check can't fully read. It never throws, and its time grows
+ * in proportion to the text.
  */
 export function findRemoteDiagramSources(
   content: string,
   isLocal: IsLocalSource,
 ): RemoteDiagramSource[] {
   try {
-    if (content.length > MAX_DIAGRAM_TEXT || ODD_WHITESPACE.test(content)) {
+    if (content.length > MAX_DIAGRAM_TEXT) {
       return [UNREADABLE];
     }
-    return [
-      ...imageShapeSources(content, isLocal),
-      ...actorIconSources(content, isLocal),
-      ...cssSources(content, isLocal),
-    ];
+    /* The same address written many times is judged once, and past `MAX_ADDRESSES` different
+     * ones the text counts as unreadable (the throw is caught below). */
+    const judged = new Map<string, boolean>();
+    const isLocalOnce: IsLocalSource = (url) => {
+      let local = judged.get(url);
+      if (local === undefined) {
+        if (judged.size >= MAX_ADDRESSES) {
+          throw new Error('too many sources');
+        }
+        local = isLocal(url);
+        judged.set(url, local);
+      }
+      return local;
+    };
+    const spaced = content.replace(UNICODE_SPACE, ' ');
+    const asSpaces = spaced.replace(LINE_LIKE, ' ');
+    const asBreaks = spaced.replace(LINE_LIKE, '\n');
+    if (asSpaces === asBreaks) {
+      return sourcesIn(asSpaces, isLocalOnce);
+    }
+    return [...sourcesIn(asSpaces, isLocalOnce), ...sourcesIn(asBreaks, isLocalOnce)];
   } catch {
     return [UNREADABLE];
   }

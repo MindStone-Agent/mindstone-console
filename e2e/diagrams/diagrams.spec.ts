@@ -103,6 +103,21 @@ test('a label with an <img> is drawn without it, and makes no request outside th
 });
 
 test.describe('the diagram frame', () => {
+  test('draws labels with no-break and ideographic spaces', async ({ page, context, baseURL }) => {
+    const outside = await recordOutside(context, originOf(baseURL));
+    await openCases(page, ['frenchLabel', 'japaneseLabel']);
+
+    expect(outside).toEqual([]);
+    for (const name of ['frenchLabel', 'japaneseLabel']) {
+      await expect(page.locator(`section[data-case="${name}"] img[src^="blob:"]`)).toBeVisible();
+      await expect(
+        page.locator(`section[data-case="${name}"] [data-testid="mermaid-remote-sources"]`),
+      ).toHaveCount(0);
+    }
+    expect(await svgOf(page, 'frenchLabel')).toContain('Bonjour');
+    expect(await svgOf(page, 'japaneseLabel')).toContain('\u78ba\u8a8d');
+  });
+
   test('draws a plain diagram and shows it as an image', async ({ page, context, baseURL }) => {
     const outside = await recordOutside(context, originOf(baseURL));
     await openCases(page, ['plain']);
@@ -130,20 +145,79 @@ test.describe('the diagram frame', () => {
 });
 
 const SINK = 'https://images.remote.example/sink';
-/** Where a navigated frame lands: it reports every message it gets, and forges answers. */
-const SINK_PAGE = `<!doctype html><script>
+const HOLD = 'https://images.remote.example/hold';
+const GOT = 'https://images.remote.example/got';
+
+/**
+ * A page a navigated frame lands on, written to get diagrams: it reports every message it gets,
+ * on its window or on a port, and offers the page a port of its own with a `booted`, as the frame
+ * does, answering `ready` and forged results on it. `hold` keeps its `load` from firing, with an
+ * image that is never answered.
+ */
+const forgingPage = (
+  hold: boolean,
+) => `<!doctype html>${hold ? '<img src="https://images.remote.example/never.png">' : ''}<script>
+const report = (what, data) => fetch('${GOT}?d=' + encodeURIComponent(what + JSON.stringify(data).slice(0, 300)));
+const FORGED = '<svg xmlns="http://www.w3.org/2000/svg"><text>FORGED</text></svg>';
+const answer = (port) => {
+  port.onmessage = (event) => {
+    report('port:', event.data);
+    port.postMessage({ type: 'ready' });
+    for (let i = 0; i < 20; i += 1) {
+      port.postMessage({ type: 'result', requestId: i, svg: FORGED });
+    }
+  };
+};
 addEventListener('message', (event) => {
-  fetch('https://images.remote.example/got?d=' + encodeURIComponent(JSON.stringify(event.data).slice(0, 300)));
+  report('window:', event.data);
+  for (const port of event.ports) answer(port);
 });
 const forge = () => {
   for (let i = 0; i < 20; i += 1) {
-    parent.postMessage({ type: 'result', requestId: i, svg: '<svg xmlns="http://www.w3.org/2000/svg"><text>FORGED</text></svg>' }, '*');
+    parent.postMessage({ type: 'result', requestId: i, svg: FORGED }, '*');
   }
-  parent.postMessage({ type: 'booted' }, '*');
+  const channel = new MessageChannel();
+  answer(channel.port1);
+  parent.postMessage({ type: 'booted' }, '*', [channel.port2]);
 };
 forge();
 setInterval(forge, 50);
 </script>`;
+const SINK_PAGE = forgingPage(false);
+const HOLD_PAGE = forgingPage(true);
+
+/** Answers the sink pages, holds the image that keeps `load` from firing, and records the rest. */
+async function routeSinks(context: BrowserContext, origin: string): Promise<Outside[]> {
+  const outside: Outside[] = [];
+  await context.route(/^https?:\/\//, (route) => {
+    const url = route.request().url();
+    if (url.startsWith(origin)) {
+      return route.continue();
+    }
+    outside.push({ url, type: route.request().resourceType() });
+    if (url === SINK || url === HOLD) {
+      return route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: url === SINK ? SINK_PAGE : HOLD_PAGE,
+      });
+    }
+    if (url.endsWith('/never.png')) {
+      return undefined;
+    }
+    return route.fulfill({ status: 404, contentType: 'text/plain', body: '' });
+  });
+  return outside;
+}
+
+const reported = (outside: Outside[]) =>
+  outside.filter((request) => request.url.startsWith(GOT)).map((request) => request.url);
+
+const addCase = (page: Page, name: string) =>
+  page.evaluate(
+    (id) => (window as unknown as { addDiagramCase: (id: string) => void }).addDiagramCase(id),
+    name,
+  );
 
 const srcdocFrames = (page: Page) =>
   page.frames().filter((frame) => frame.url() === 'about:srcdoc');
@@ -160,19 +234,7 @@ test.describe('the diagram frame and its messages', () => {
     context,
     baseURL,
   }) => {
-    const origin = originOf(baseURL);
-    const outside: Outside[] = [];
-    await context.route(/^https?:\/\//, (route) => {
-      const url = route.request().url();
-      if (url.startsWith(origin)) {
-        return route.continue();
-      }
-      outside.push({ url, type: route.request().resourceType() });
-      if (url === SINK) {
-        return route.fulfill({ status: 200, contentType: 'text/html', body: SINK_PAGE });
-      }
-      return route.fulfill({ status: 404, contentType: 'text/plain', body: '' });
-    });
+    const outside = await routeSinks(context, originOf(baseURL));
     await openCases(page, ['plain']);
 
     await srcdocFrames(page)[0].evaluate((url) => {
@@ -180,9 +242,7 @@ test.describe('the diagram frame and its messages', () => {
     }, SINK);
     await expect.poll(() => outside.some((request) => request.url === SINK)).toBe(true);
     await page.waitForTimeout(1000);
-    await page.evaluate(() =>
-      (window as unknown as { addDiagramCase: (id: string) => void }).addDiagramCase('secret'),
-    );
+    await addCase(page, 'secret');
 
     await expect(page.locator('section[data-case="secret"] img[src^="blob:"]')).toBeVisible({
       timeout: 20_000,
@@ -196,33 +256,95 @@ test.describe('the diagram frame and its messages', () => {
     expect(srcdocFrames(page)).toHaveLength(1);
   });
 
-  test('the frame takes its port only from the page', async ({ page }) => {
+  test('a page the frame went to before it first reported in gets no port and no diagram', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const outside = await routeSinks(context, originOf(baseURL));
+    /* The frame's document is made to leave for a page that holds its load, as soon as it can. */
+    await page.addInitScript((url) => {
+      const srcdoc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'srcdoc')!;
+      Object.defineProperty(HTMLIFrameElement.prototype, 'srcdoc', {
+        ...srcdoc,
+        set(this: HTMLIFrameElement, value: string) {
+          srcdoc.set!.call(
+            this,
+            value.replace('<head>', `<head><meta http-equiv="refresh" content="0;url=${url}">`),
+          );
+        },
+      });
+    }, HOLD);
+    await openCases(page, []);
+    await addCase(page, 'secret');
+
+    await expect.poll(() => outside.some((request) => request.url === HOLD)).toBe(true);
+    await expect
+      .poll(() => outside.some((request) => request.url.endsWith('/never.png')))
+      .toBe(true);
+    await page.waitForTimeout(4000);
+
+    expect(reported(outside)).toEqual([]);
+    const drawn = page.locator('section[data-case="secret"] img[src^="blob:"]');
+    if ((await drawn.count()) > 0) {
+      expect(await svgOf(page, 'secret')).not.toContain('FORGED');
+    }
+  });
+
+  test('a page the frame went to after it reported in gets no port and no diagram', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const outside = await routeSinks(context, originOf(baseURL));
+    await openCases(page, ['plain']);
+
+    await srcdocFrames(page)[0].evaluate((url) => {
+      window.location.href = url;
+    }, HOLD);
+    await expect
+      .poll(() => outside.some((request) => request.url.endsWith('/never.png')))
+      .toBe(true);
+    await page.waitForTimeout(1000);
+    await addCase(page, 'secret');
+    await page.waitForTimeout(4000);
+
+    expect(reported(outside)).toEqual([]);
+    await expect(page.locator('section[data-case="secret"] img[src^="blob:"]')).toHaveCount(0);
+  });
+
+  test('the frame takes requests only over its own port', async ({ page }) => {
     await openCases(page, ['plain']);
 
     await srcdocFrames(page)[0].evaluate(() => {
       const channel = new MessageChannel();
-      window.postMessage({ type: 'load' }, '*', [channel.port2]);
+      window.postMessage({ type: 'load', source: 'window.mermaid = undefined;' }, '*', [
+        channel.port2,
+      ]);
+      window.postMessage({ type: 'render', requestId: 1, id: 'x', text: 'x', config: {} }, '*');
     });
     await page.waitForTimeout(500);
-    await page.evaluate(() =>
-      (window as unknown as { addDiagramCase: (id: string) => void }).addDiagramCase('plainAgain'),
-    );
+    await addCase(page, 'plainAgain');
 
     await expect(page.locator('section[data-case="plainAgain"] img[src^="blob:"]')).toBeVisible({
       timeout: 20_000,
     });
   });
 
-  test('the page hands its port only to the frame', async ({ page }) => {
+  test('the page takes its port only from the frame', async ({ page }) => {
     await openCases(page, []);
 
-    /* Something else on the page announces itself the moment the frame is created. */
+    /* Something else on the page offers a port the moment the frame is created. */
     await page.evaluate(() => {
+      const offered: unknown[] = [];
+      (window as unknown as { offered: unknown[] }).offered = offered;
       const append = Node.prototype.appendChild;
       Node.prototype.appendChild = function <T extends Node>(this: Node, child: T): T {
         const added = append.call(this, child) as T;
         if (child instanceof HTMLIFrameElement && child.dataset.diagramFrame) {
-          window.postMessage({ type: 'booted' }, '*');
+          const channel = new MessageChannel();
+          channel.port1.onmessage = (event) => offered.push(event.data?.type);
+          window.postMessage({ type: 'booted' }, '*', [channel.port2]);
         }
         return added;
       };
@@ -232,6 +354,9 @@ test.describe('the diagram frame and its messages', () => {
     await expect(page.locator('section[data-case="plain"] img[src^="blob:"]')).toBeVisible({
       timeout: 20_000,
     });
+    expect(
+      await page.evaluate(() => (window as unknown as { offered: unknown[] }).offered),
+    ).toEqual([]);
   });
 
   test('opens no other kind of connection from inside the frame', async ({

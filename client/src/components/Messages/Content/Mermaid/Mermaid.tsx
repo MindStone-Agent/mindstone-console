@@ -7,6 +7,7 @@ import type { ProcessedMermaidSvg } from '~/utils/diagram/export';
 import ArtifactRow from '~/components/Chat/Messages/Content/Parts/ArtifactRow';
 import { MERMAID_ARTIFACT_TYPE, type Artifact } from '~/common/artifacts';
 import { isRemoteDiagramSourcesError } from '~/utils/diagram/sources';
+import { isDiagramTooLargeError } from '~/utils/mermaid';
 import { artifactRowKind } from '~/utils/artifacts';
 import useSvgProcessing from './useSvgProcessing';
 import { useMessageContext } from '~/Providers';
@@ -431,6 +432,32 @@ export const MermaidRenderer = memo(function MermaidRenderer({
         >
           {children}
         </pre>
+      </div>
+    );
+  }
+
+  if (error && isDiagramTooLargeError(error)) {
+    return (
+      <div className="w-full overflow-hidden rounded-lg border border-border-light">
+        {showHeader && (
+          <MermaidHeader
+            codeContent={children}
+            showCode={showCode}
+            onToggleCode={handleToggleCode}
+          />
+        )}
+        <p
+          role="status"
+          data-testid="mermaid-too-large"
+          className="whitespace-normal break-words border-t border-border-light bg-surface-secondary p-4 font-sans text-sm text-text-secondary [overflow-wrap:anywhere]"
+        >
+          {localize('com_ui_mermaid_too_large')}
+        </p>
+        <div className="border-t border-border-light bg-surface-primary-alt p-4">
+          <pre className="max-h-[350px] overflow-auto whitespace-pre-wrap text-xs text-text-secondary">
+            {children}
+          </pre>
+        </div>
       </div>
     );
   }

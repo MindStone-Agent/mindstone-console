@@ -16,10 +16,12 @@ import type { MermaidConfig } from 'mermaid';
  *   `Cross-Origin-Resource-Policy: same-origin` refuses.
  * - A `srcdoc` frame inherits the page's CSP as well, so when the Console sends one, the frame's
  *   scripts carry the page's nonce and both policies hold.
- * - The page hands the frame a `MessagePort` once, when the frame first reports in, and diagrams
- *   and results travel only over that port. A frame that loads a second document (it navigated
- *   itself) is dropped along with its port, and the next diagram gets a new frame, so a document
- *   the frame navigates to never receives a diagram or answers for one.
+ * - The frame's own document makes a `MessageChannel` as it starts, keeps one end, and sends the
+ *   other to the page with its first message. The page takes a port once, from the frame's window,
+ *   and sends mermaid, diagrams and requests only over it. The end that answers stays in the
+ *   document that made it: a document the frame navigates to, before or after that first message,
+ *   doesn't hold it, and the page takes no second port. A frame that loads a second document is
+ *   dropped, and the next diagram gets a new frame.
  */
 
 export const FRAME_SANDBOX = 'allow-scripts';
@@ -34,13 +36,13 @@ export const frameContentSecurityPolicy = (nonce: string): string =>
   ].join('; ');
 
 /**
- * Runs in the frame. It takes one thing from the page by `postMessage`, a `load` with mermaid's
- * source and a `MessagePort`; every render request and result then goes over that port, which a
- * document the frame might navigate to never holds.
+ * Runs in the frame, as its document is parsed. It makes the channel, sends the page one end with
+ * `booted`, and takes mermaid's source and every render request over the end it keeps.
  */
 const BOOTSTRAP = `(() => {
   const nonce = document.currentScript.nonce;
-  let port = null;
+  const channel = new MessageChannel();
+  const port = channel.port1;
   let queue = Promise.resolve();
   const clearDiagram = (id) => {
     for (const prefix of ['', 'd', 'i']) {
@@ -63,30 +65,21 @@ const BOOTSTRAP = `(() => {
       clearDiagram(data.id);
     }
   };
-  addEventListener('message', (event) => {
+  port.onmessage = (event) => {
     const data = event.data;
-    if (event.source !== parent || !data || data.type !== 'load' || !event.ports[0]) {
-      return;
-    }
-    if (port) {
-      port.close();
-    }
-    port = event.ports[0];
-    if (!window.mermaid && typeof data.source === 'string') {
-      const script = document.createElement('script');
-      script.nonce = nonce;
-      script.textContent = data.source;
-      document.head.appendChild(script);
-    }
-    port.onmessage = (portEvent) => {
-      const request = portEvent.data;
-      if (request && request.type === 'render') {
-        queue = queue.then(render(request));
+    if (data && data.type === 'load') {
+      if (!window.mermaid && typeof data.source === 'string') {
+        const script = document.createElement('script');
+        script.nonce = nonce;
+        script.textContent = data.source;
+        document.head.appendChild(script);
       }
-    };
-    port.postMessage({ type: window.mermaid ? 'ready' : 'failed' });
-  });
-  parent.postMessage({ type: 'booted' }, '*');
+      port.postMessage({ type: window.mermaid ? 'ready' : 'failed' });
+    } else if (data && data.type === 'render') {
+      queue = queue.then(render(data));
+    }
+  };
+  parent.postMessage({ type: 'booted' }, '*', [channel.port2]);
 })();`;
 
 const escapeAttribute = (value: string) => value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
@@ -187,25 +180,28 @@ function createFrame(): DiagramFrame {
       }
     };
 
-    /* The page answers one `booted`, from the frame's own window, before anything has navigated it. */
+    /* The page takes one port: the first `booted`'s, from the frame's own window, before a second
+     * load. The frame's document makes it as it is parsed, before anything can navigate it. */
     const onWindowMessage = (event: MessageEvent<{ type?: string } | null>) => {
+      const port = event.ports[0];
       if (
         event.source !== iframe.contentWindow ||
         handshaken ||
         frame.loads > 1 ||
-        event.data?.type !== 'booted'
+        event.data?.type !== 'booted' ||
+        port == null
       ) {
         return;
       }
       handshaken = true;
-      const channel = new MessageChannel();
-      frame.port = channel.port1;
-      channel.port1.onmessage = onPortMessage;
-      const frameWindow = event.source as Window;
+      frame.port = port;
+      port.onmessage = onPortMessage;
       import('mermaid/dist/mermaid.min.js?raw')
-        .then(({ default: source }) =>
-          frameWindow.postMessage({ type: 'load', source }, '*', [channel.port2]),
-        )
+        .then(({ default: source }) => {
+          if (frame.port === port) {
+            port.postMessage({ type: 'load', source });
+          }
+        })
         .catch(reject);
     };
     window.addEventListener('message', onWindowMessage);
@@ -227,6 +223,13 @@ function createFrame(): DiagramFrame {
     };
   });
   frame.ready.catch(() => undefined);
+
+  /* A frame that never says it is ready is dropped, so the next diagram gets a new one. */
+  const readyTimer = setTimeout(() => frame.dispose(), RENDER_TIMEOUT_MS);
+  frame.ready.then(
+    () => clearTimeout(readyTimer),
+    () => clearTimeout(readyTimer),
+  );
 
   /* A second load means the frame left its own document: drop it, and with it the port. */
   iframe.addEventListener('load', () => {

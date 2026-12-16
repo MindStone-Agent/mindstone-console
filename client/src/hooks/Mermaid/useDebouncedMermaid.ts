@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { isRemoteDiagramSourcesError } from '~/utils/diagram/sources';
+import { isDiagramTooLargeError } from '~/utils/mermaid';
 import { useMermaid } from './useMermaid';
 
 /**
@@ -193,11 +194,15 @@ export const useDebouncedMermaid = ({
   }, [result.error, result.svg]);
 
   /* Show an error after multiple failures, or on a forced render (retry). A diagram refused for
-   * loading from other hosts is decided from its text, is never retried, and shows at once. */
+   * loading from other hosts, or too large to sanitize, is decided from its text, is never
+   * retried, and shows at once. */
   const shouldShowError =
     shouldRender &&
     result.error &&
-    (errorCount > 2 || forceRender || isRemoteDiagramSourcesError(result.error));
+    (errorCount > 2 ||
+      forceRender ||
+      isRemoteDiagramSourcesError(result.error) ||
+      isDiagramTooLargeError(result.error));
 
   return {
     ...result,

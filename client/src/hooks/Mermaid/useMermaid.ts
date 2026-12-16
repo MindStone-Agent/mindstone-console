@@ -12,9 +12,10 @@ import {
   isRemoteDiagramSourcesError,
 } from '~/utils/diagram/sources';
 import {
-  contrastMermaidVariables,
-  inlineFlowchartConfig,
   sanitizeMermaidSvg,
+  inlineFlowchartConfig,
+  isDiagramTooLargeError,
+  contrastMermaidVariables,
 } from '~/utils/mermaid';
 import { renderDiagramInFrame } from '~/utils/diagram/frame';
 
@@ -145,6 +146,12 @@ export const useMermaid = ({
     } catch (error) {
       console.error('Mermaid rendering error:', error);
 
+      /* A diagram too large to sanitize says so; an earlier drawing of other text isn't shown
+       * in its place. */
+      if (isDiagramTooLargeError(error)) {
+        throw error;
+      }
+
       // Return last valid content if available (graceful degradation)
       if (validContent) {
         return validContent;
@@ -161,8 +168,10 @@ export const useMermaid = ({
     dedupingInterval: 3000,
     errorRetryCount: 2,
     errorRetryInterval: 1000,
-    /* A refusal is decided from the text alone, so asking again changes nothing. */
-    shouldRetryOnError: (retryError) => !isRemoteDiagramSourcesError(retryError),
+    /* A refusal, or a diagram too large to sanitize, is decided from the text alone, so asking
+     * again changes nothing. */
+    shouldRetryOnError: (retryError) =>
+      !isRemoteDiagramSourcesError(retryError) && !isDiagramTooLargeError(retryError),
   });
 
   return {

@@ -4,6 +4,7 @@ import { ThemeContext } from '@librechat/client';
 import { renderHook, waitFor } from '@testing-library/react';
 import { renderDiagramInFrame } from '~/utils/diagram/frame';
 import { useDebouncedMermaid } from '../useDebouncedMermaid';
+import { isDiagramTooLargeError } from '~/utils/mermaid';
 import * as sources from '~/utils/diagram/sources';
 import { recordRequests } from 'test/requests';
 import useMermaid from '../useMermaid';
@@ -200,5 +201,39 @@ describe('useMermaid and diagrams that load from other hosts', () => {
 
     expect(check).toHaveBeenCalledTimes(1);
     expect(frameMock).not.toHaveBeenCalled();
+  }, 10_000);
+
+  const TOO_LARGE_SVG = `<svg id="d">${' '.repeat(5_000_001)}</svg>`;
+
+  it('reports a diagram too large to draw rather than showing the last diagram it drew', async () => {
+    let content = 'flowchart TD\n  A --> B';
+    const { result, rerender } = renderHook(() => useMermaid({ content }), { wrapper });
+    await waitFor(() => expect(result.current.svg).toBeDefined());
+
+    frameMock.mockResolvedValue(TOO_LARGE_SVG);
+    content = 'flowchart TD\n  A --> C';
+    rerender();
+
+    await waitFor(() => expect(isDiagramTooLargeError(result.current.error)).toBe(true));
+    expect(result.current.svg).toBeUndefined();
+  });
+
+  it('shows a diagram too large to draw at once, through the debounced hook, and never asks again', async () => {
+    frameMock.mockResolvedValue(TOO_LARGE_SVG);
+    const { result } = renderHook(
+      () => useDebouncedMermaid({ content: 'flowchart TD\n  A --> B' }),
+      {
+        wrapper,
+      },
+    );
+
+    await waitFor(() => expect(isDiagramTooLargeError(result.current.error)).toBe(true), {
+      timeout: 1500,
+    });
+    expect(result.current.isLoading).toBe(false);
+    /* SWR's first retry would come within 0.5 to 3 seconds of the error. */
+    await new Promise((resolve) => setTimeout(resolve, 3500));
+
+    expect(frameMock).toHaveBeenCalledTimes(1);
   }, 10_000);
 });

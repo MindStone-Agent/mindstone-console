@@ -1,6 +1,8 @@
 import {
+  MAX_DIAGRAM_SVG,
   fixSubgraphTitleContrast,
   sanitizeMermaidSvg,
+  isDiagramTooLargeError,
   artifactFlowchartConfig,
   inlineFlowchartConfig,
   contrastMermaidVariables,
@@ -476,5 +478,66 @@ describe('sanitizeMermaidSvg and references to other documents', () => {
 
     expect(clean).not.toContain('remote.example');
     expect(clean).toContain('<rect');
+  });
+
+  const SVG_OPEN = '<svg xmlns="http://www.w3.org/2000/svg">';
+  const LABEL =
+    '<foreignObject width="200" height="60"><div xmlns="http://www.w3.org/1999/xhtml" class="z">x</div></foreignObject>';
+
+  it.each([
+    [
+      'in a style element',
+      `${SVG_OPEN}${LABEL}<style>.z{background-image:url(https://remote.example/u.png</style></svg>`,
+    ],
+    [
+      'in a style attribute',
+      `${SVG_OPEN}<foreignObject width="200" height="60"><div xmlns="http://www.w3.org/1999/xhtml" class="z" style="background-image:url(https://remote.example/u.png">x</div></foreignObject></svg>`,
+    ],
+    [
+      'quoted',
+      `${SVG_OPEN}${LABEL}<style>.z{background-image:url("https://remote.example/u.png</style></svg>`,
+    ],
+    [
+      'in a font face',
+      `${SVG_OPEN}${LABEL}<style>@font-face{src:url(https://remote.example/f.woff</style></svg>`,
+    ],
+  ])('drops CSS whose url() never closes, %s', (_where, svg) => {
+    const clean = sanitizeMermaidSvg(svg);
+
+    expect(clean).not.toContain('remote.example');
+    expect(clean).toContain('class="z"');
+  });
+
+  it('removes protocol-relative addresses from href and src', () => {
+    const clean = sanitizeMermaidSvg(
+      `${SVG_OPEN}<a href="//remote.example/link"><text>link</text></a><image href="//remote.example/i.png" width="9" height="9"></image><foreignObject width="9" height="9"><div xmlns="http://www.w3.org/1999/xhtml"><img src="//remote.example/k.png" /></div></foreignObject></svg>`,
+    );
+
+    expect(clean).not.toContain('remote.example');
+    expect(clean).toContain('<image');
+    expect(clean).toContain('<img');
+  });
+
+  it('removes srcset from an image in a label', () => {
+    const clean = sanitizeMermaidSvg(
+      `${SVG_OPEN}<foreignObject width="9" height="9"><div xmlns="http://www.w3.org/1999/xhtml"><img srcset="https://remote.example/k.png 1x, https://remote.example/k2.png 2x" /></div></foreignObject></svg>`,
+    );
+
+    expect(clean).not.toContain('remote.example');
+    expect(clean).not.toContain('srcset');
+    expect(clean).toContain('<img');
+  });
+
+  it('refuses an SVG longer than 5,000,000 characters before reading it', () => {
+    expect(MAX_DIAGRAM_SVG).toBe(5_000_000);
+    const svg = `${SVG_OPEN}<text>a</text>${' '.repeat(5_000_000)}</svg>`;
+    let thrown: unknown;
+    try {
+      sanitizeMermaidSvg(svg);
+    } catch (error) {
+      thrown = error;
+    }
+
+    expect(isDiagramTooLargeError(thrown)).toBe(true);
   });
 });

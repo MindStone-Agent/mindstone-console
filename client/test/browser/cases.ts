@@ -26,4 +26,10 @@ export const DIAGRAM_CASES: Record<string, string> = {
   secret: 'flowchart TD\n  Secret[conversation text SECRET-123] --> B',
   /** Drawn: the label sanitizer drops the `<img>`, and the frame would refuse it anyway. */
   labelImage: `flowchart TD\n  A["<img src='${R}/label.png'> hi"] --> B`,
+  /** Drawn: no-break spaces before punctuation, as French writes them, and one starting a line. */
+  frenchLabel:
+    'sequenceDiagram\n  participant A as Client\u00a0: d\u00e9but\n  A->>A: Bonjour\u00a0!\n\u00a0 Note over A: fin\u202f!',
+  /** Drawn: ideographic spaces between words, as Japanese text writes them. */
+  japaneseLabel:
+    'flowchart TD\n  A[\u958b\u59cb\u3000\u51e6\u7406] --> B[\u7d42\u4e86\u3000\u78ba\u8a8d]',
 };

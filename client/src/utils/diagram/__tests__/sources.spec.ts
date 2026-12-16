@@ -215,12 +215,14 @@ describe('CSS strings and escapes', () => {
       'a ) inside double quotes',
       'classDef c background-image:url("https://remote.example/q)x.png")',
     ],
-    [
-      'an escaped quote inside the string',
-      "classDef c fill:url('https://remote.example/a\\'b.svg#g')",
-    ],
   ])('reads a quoted url() with %s to its closing quote', (_label, classDef) => {
     expect(hosts(state(classDef))).toEqual(['remote.example']);
+  });
+
+  it('refuses a quoted url() with an escape inside the string', () => {
+    expect(check(state("classDef c fill:url('https://remote.example/a\\'b.svg#g')"))).toEqual([
+      { kind: 'unreadable', host: null },
+    ]);
   });
 
   it('refuses a quoted url() still open at the end of the diagram', () => {
@@ -253,16 +255,18 @@ describe('CSS strings and escapes', () => {
   });
 });
 
-describe('text the check cannot read', () => {
+describe('spaces and line breaks', () => {
   it.each([
     [
-      'a lone carriage return',
-      'sequenceDiagram\r  participant A\r  properties A: {"icon": "https://remote.example/cr.png"}',
+      'a no-break space in a French label',
+      'flowchart TD\n  A[Étape 1\u00a0: préparer] --> B[Fin\u00a0!]',
     ],
-    ['a line separator', 'flowchart TD\u2028  A --> B'],
-    ['a paragraph separator', 'flowchart TD\u2029  A --> B'],
-  ])('refuses %s as a line break', (_label, content) => {
-    expect(check(content)).toEqual([{ kind: 'unreadable', host: null }]);
+    ['narrow no-break spaces', 'flowchart TD\n  A[Prêt\u202f?] --> B[«\u202fOui\u202f»]'],
+    ['an ideographic space in a Japanese label', 'flowchart TD\n  A[開始\u3000処理] --> B[終了]'],
+    ['a leading byte order mark', '\ufeffflowchart TD\n  A --> B'],
+    ['a narrow no-break space in a sequence message', 'sequenceDiagram\n  A->>B: Bonjour\u202f!'],
+  ])('reads %s as plain text, with nothing to refuse', (_label, content) => {
+    expect(check(content)).toEqual([]);
   });
 
   it.each([
@@ -270,14 +274,68 @@ describe('text the check cannot read', () => {
     ['a form feed', '\u000c'],
     ['a no-break space', '\u00a0'],
     ['an ideographic space', '\u3000'],
-  ])('refuses %s before a statement, which mermaid reads as a space', (_label, space) => {
+  ])('reads a statement after %s, as mermaid does, and names its host', (_label, space) => {
     const content = `sequenceDiagram\n  participant A\n${space}properties A: {"icon": "https://remote.example/x.png"}\n  A->>A: hi`;
+    expect(check(content)).toContainEqual({ kind: 'actor-icon', host: 'remote.example' });
+  });
+
+  it('reads a lone carriage return as the line break mermaid makes of it', () => {
+    const content =
+      'sequenceDiagram\r  participant A\r  properties A: {"icon": "https://remote.example/cr.png"}';
+    expect(check(content)).toContainEqual({ kind: 'actor-icon', host: 'remote.example' });
+  });
+
+  it.each([
+    ['a line separator', 'flowchart TD\u2028  A --> B'],
+    ['a paragraph separator', 'flowchart TD\u2029  A --> B'],
+  ])('reads a diagram broken by %s with nothing to refuse', (_label, content) => {
+    expect(check(content)).toEqual([]);
+  });
+
+  it('reads CRLF line endings as mermaid does', () => {
+    const content =
+      'sequenceDiagram\r\n  participant A\r\n  properties A: {"icon": "https://remote.example/i.png"}\r\n';
+    expect(hosts(content)).toEqual(['remote.example']);
+    expect(check('flowchart TD\r\n  A --> B\r\n')).toEqual([]);
+  });
+});
+
+describe('text the check cannot read', () => {
+  it('refuses text of 50,001 characters, past what mermaid accepts', () => {
+    const head = 'flowchart TD\n  A --> B\n  %% ';
+    const content = head + 'a'.repeat(50_001 - head.length);
+
+    expect(content).toHaveLength(50_001);
     expect(check(content)).toEqual([{ kind: 'unreadable', host: null }]);
   });
 
-  it('refuses text longer than mermaid accepts', () => {
-    const content = `flowchart TD\n  A --> B\n  %% ${'a'.repeat(MAX_DIAGRAM_TEXT)}`;
-    expect(check(content)).toEqual([{ kind: 'unreadable', host: null }]);
+  it('reads text of exactly 50,000 characters', () => {
+    const head = 'flowchart TD\n  A --> B\n  %% ';
+    expect(check(head + 'a'.repeat(50_000 - head.length))).toEqual([]);
+  });
+
+  const addresses = (count: number, address: (i: number) => string) =>
+    'flowchart TD\n  A --> B\n' +
+    Array.from({ length: count }, (_, i) => `  classDef c${i} fill:url(${address(i)})\n`).join('');
+
+  it('names each of 200 hosts', () => {
+    expect(check(addresses(200, (i) => `//h${i}.example/p.svg`))).toHaveLength(200);
+  });
+
+  it('refuses a diagram with 201 remote sources as unreadable', () => {
+    expect(check(addresses(201, () => '//remote.example/p.svg'))).toEqual([
+      { kind: 'unreadable', host: null },
+    ]);
+  });
+
+  it('reads 200 different addresses on the install', () => {
+    expect(check(addresses(200, (i) => `/images/p${i}.svg`))).toEqual([]);
+  });
+
+  it('refuses a diagram naming 201 different addresses as unreadable', () => {
+    expect(check(addresses(201, (i) => `/images/p${i}.svg`))).toEqual([
+      { kind: 'unreadable', host: null },
+    ]);
   });
 
   it('reads a diagram with one very long word quickly', () => {
@@ -286,13 +344,6 @@ describe('text the check cannot read', () => {
 
     expect(check(content)).toEqual([]);
     expect(performance.now() - started).toBeLessThan(1000);
-  });
-
-  it('reads CRLF line endings as mermaid does', () => {
-    const content =
-      'sequenceDiagram\r\n  participant A\r\n  properties A: {"icon": "https://remote.example/i.png"}\r\n';
-    expect(hosts(content)).toEqual(['remote.example']);
-    expect(check('flowchart TD\r\n  A --> B\r\n')).toEqual([]);
   });
 
   it('counts any failure inside the check as unreadable instead of throwing', () => {
