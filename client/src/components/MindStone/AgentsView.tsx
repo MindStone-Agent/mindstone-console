@@ -78,15 +78,23 @@ export function canOpenChat(agent: AgentView): boolean {
 }
 
 /**
- * "provider · model, about N pages", or the model alone when its provider or size isn't known. A model
- * id that already starts with "<provider>/" names its provider, so the provider isn't shown twice.
+ * The model as a reader sees it: "provider · model", or the model alone when the provider isn't known
+ * or the id already names it. The gateway's model id is the full key ("ollama/glm-5.3-flash:cloud"),
+ * and for a model Pi doesn't list it sets the provider to the id itself, so in both cases the provider
+ * would show twice. The Agents list and an agent's detail page both use this.
  */
+export function modelHead(id: string, provider?: string | null): string {
+  const model = visibleText(id);
+  if (!provider) return model;
+  const named = id === provider || id.startsWith(`${provider}/`);
+  return named ? model : `${visibleText(provider)} · ${model}`;
+}
+
+/** "provider · model, about N pages" (see modelHead), or without the size when it isn't known. */
 export function modelChipText(agent: AgentView, localize: Localize): string {
   const { id, provider, pages } = agent.model;
   if (!id) return localize('com_mindstone_agents_model_unset');
-  const model = visibleText(id);
-  const named = provider ? id.startsWith(`${provider}/`) : false;
-  const head = provider && !named ? `${visibleText(provider)} · ${model}` : model;
+  const head = modelHead(id, provider);
   return typeof pages === 'number'
     ? localize('com_mindstone_agents_model_chip', { 0: head, 1: String(pages) })
     : head;

@@ -154,6 +154,7 @@ describe('MindStone > Agents (console #203)', () => {
   });
 
   it('shows the model chip provider · model, about N pages', async () => {
+    serve([withAgent({ model: { ...RESEARCH_BOT.model, id: 'qwen3:14b' } })]);
     renderView();
     expect(await textOf('ms-agent-model-research_bot')).toBe('ollama · qwen3:14b, about 63 pages');
     expect(screen.queryByTestId('ms-agent-model-removed-research_bot')).toBeNull();
@@ -167,11 +168,18 @@ describe('MindStone > Agents (console #203)', () => {
         name: 'Mirror bot',
         model: { ...RESEARCH_BOT.model, id: 'ollama-mirror/qwen3:14b' },
       }),
+      // A model Pi doesn't list: the gateway sets its provider to the id itself.
+      withAgent({
+        id: 'unlisted_bot',
+        name: 'Unlisted bot',
+        model: { ...RESEARCH_BOT.model, id: 'qwen3:14b', provider: 'qwen3:14b' },
+      }),
     ]);
     renderView();
     expect(await textOf('ms-agent-model-research_bot')).toBe(
       'ollama/glm-5.3-flash:cloud, about 63 pages',
     );
+    expect(await textOf('ms-agent-model-unlisted_bot')).toBe('qwen3:14b, about 63 pages');
     expect(await textOf('ms-agent-model-mirror_bot')).toBe(
       'ollama · ollama-mirror/qwen3:14b, about 63 pages',
     );
@@ -183,17 +191,17 @@ describe('MindStone > Agents (console #203)', () => {
     expect(chip.className.split(/\s+/)).toEqual(
       expect.arrayContaining(['truncate', 'max-w-full', 'min-w-0']),
     );
-    expect(chip).toHaveAttribute('title', 'ollama · qwen3:14b, about 63 pages');
+    expect(chip).toHaveAttribute('title', 'ollama/qwen3:14b, about 63 pages');
   });
 
   it('shows the model chip without a provider', async () => {
     serve([withAgent({ model: { ...RESEARCH_BOT.model, provider: null } })]);
     renderView();
-    expect(await textOf('ms-agent-model-research_bot')).toBe('qwen3:14b, about 63 pages');
+    expect(await textOf('ms-agent-model-research_bot')).toBe('ollama/qwen3:14b, about 63 pages');
   });
 
   it('shows the model chip without a size', async () => {
-    serve([withAgent({ model: { ...RESEARCH_BOT.model, pages: null } })]);
+    serve([withAgent({ model: { ...RESEARCH_BOT.model, id: 'qwen3:14b', pages: null } })]);
     renderView();
     expect(await textOf('ms-agent-model-research_bot')).toBe('ollama · qwen3:14b');
   });
@@ -201,7 +209,7 @@ describe('MindStone > Agents (console #203)', () => {
   it('shows the model chip with neither a provider nor a size as the model alone', async () => {
     serve([withAgent({ model: { ...RESEARCH_BOT.model, provider: null, pages: null } })]);
     renderView();
-    expect(await textOf('ms-agent-model-research_bot')).toBe('qwen3:14b');
+    expect(await textOf('ms-agent-model-research_bot')).toBe('ollama/qwen3:14b');
   });
 
   it('says No model set when the model id is null', async () => {

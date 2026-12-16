@@ -9,7 +9,7 @@
       "nameIsPlaceholder": false,
       "purpose": "Answers questions and connector messages.",
       "model": {
-        "id": "qwen3:14b",
+        "id": "ollama/qwen3:14b",
         "provider": "ollama",
         "contextWindowTokens": 40960,
         "pages": 63,
@@ -37,7 +37,7 @@
       "nameIsPlaceholder": false,
       "purpose": "Looks things up and sums them up.",
       "model": {
-        "id": "qwen3:14b",
+        "id": "ollama/qwen3:14b",
         "provider": "ollama",
         "contextWindowTokens": 40960,
         "pages": 63,
@@ -65,7 +65,7 @@
       "nameIsPlaceholder": false,
       "purpose": "Passes questions between the other agents.",
       "model": {
-        "id": "qwen3:14b",
+        "id": "ollama/qwen3:14b",
         "provider": "ollama",
         "contextWindowTokens": 40960,
         "pages": 63,

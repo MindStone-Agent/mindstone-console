@@ -134,7 +134,7 @@ const MUTANTS = [
     id: 'A17',
     name: 'the provider shown again when the model id already names it',
     file: VIEW,
-    find: '  const named = provider ? id.startsWith(`${provider}/`) : false;\n',
+    find: '  const named = id === provider || id.startsWith(`${provider}/`);\n',
     replace: '  const named = false;\n',
     spec: VIEW_SPEC,
     kills: [
@@ -145,8 +145,19 @@ const MUTANTS = [
     id: 'A18',
     name: 'the provider prefix matched without its slash',
     file: VIEW,
-    find: '  const named = provider ? id.startsWith(`${provider}/`) : false;\n',
-    replace: '  const named = provider ? id.startsWith(provider) : false;\n',
+    find: '  const named = id === provider || id.startsWith(`${provider}/`);\n',
+    replace: '  const named = id === provider || id.startsWith(provider);\n',
+    spec: VIEW_SPEC,
+    kills: [
+      'MindStone > Agents (console #203) does not repeat a provider the model id already names',
+    ],
+  },
+  {
+    id: 'A21',
+    name: 'the provider shown again when the gateway set it to the model id',
+    file: VIEW,
+    find: '  const named = id === provider || id.startsWith(`${provider}/`);\n',
+    replace: '  const named = id.startsWith(`${provider}/`);\n',
     spec: VIEW_SPEC,
     kills: [
       'MindStone > Agents (console #203) does not repeat a provider the model id already names',
@@ -318,12 +329,12 @@ const MUTANTS = [
     name: 'the model chip provider and size fallbacks removed',
     file: VIEW,
     find:
-      '  const head = provider && !named ? `${visibleText(provider)} · ${model}` : model;\n' +
+      '  const head = modelHead(id, provider);\n' +
       "  return typeof pages === 'number'\n" +
       "    ? localize('com_mindstone_agents_model_chip', { 0: head, 1: String(pages) })\n" +
       '    : head;',
     replace:
-      "  const head = `${visibleText(provider ?? '')} · ${model}`;\n" +
+      "  const head = `${visibleText(provider ?? '')} · ${visibleText(id)}`;\n" +
       "  return localize('com_mindstone_agents_model_chip', { 0: head, 1: String(pages) });",
     spec: VIEW_SPEC,
     kills: [
