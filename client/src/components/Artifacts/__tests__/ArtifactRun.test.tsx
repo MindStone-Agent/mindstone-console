@@ -156,7 +156,7 @@ describe('the Run card', () => {
     expect(hosts).toContain('cdn.tailwindcss.com');
     expect(hosts).not.toMatch(/chart\.js|key=|abc123|bücher|fonts|session|\//);
     expect(shown).toHaveTextContent(
-      'These hosts are read from the code, so the list may be incomplete.',
+      "Read from the preview's text: it may miss sites or list ones that aren't contacted.",
     );
     expect(codeShown()).toContain('https://cdn.example.org/lib/chart.js?key=abc123');
     expect(preview()).toBeNull();

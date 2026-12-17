@@ -1907,6 +1907,101 @@ const MUTANTS = [
       ],
     ],
   },
+  {
+    id: 'DE1',
+    name: 'an address holding an HTML entity is listed',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      if (DECODED_IN.test(match[0]) || DECODED_AFTER.test(source.slice(end, end + 8))) {',
+    replace: '      if (DECODED_AFTER.test(source.slice(end, end + 8))) {',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names no host when an HTML entity can change the address before the URL parser reads it',
+      ],
+    ],
+  },
+  {
+    id: 'DE2',
+    name: 'an address followed by an escape, a tab or a line break is listed',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      if (DECODED_IN.test(match[0]) || DECODED_AFTER.test(source.slice(end, end + 8))) {',
+    replace: '      if (DECODED_IN.test(match[0])) {',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names no host when a JS hex escape can change the address before the URL parser reads it',
+      ],
+    ],
+  },
+  {
+    id: 'DE3',
+    name: 'whitespace ends the host part again',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: 'const AUTHORITY_END = /[\\\\/?#]/g;',
+    replace: 'const AUTHORITY_END = /[\\s\\\\/?#]/g;',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names no host when a space can change the address before the URL parser reads it',
+      ],
+    ],
+  },
+  {
+    id: 'DE4',
+    name: 'whitespace or an HTML entity between the address and the @ no longer stops the user-name reading',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: 'const ADDRESS_CLOSE = /["\'`)>\\s&]/;',
+    replace: 'const ADDRESS_CLOSE = /["\'`)>]/;',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names no host when a space can change the address before the URL parser reads it',
+      ],
+    ],
+  },
+  {
+    id: 'RD1',
+    name: 'a > between the address and the @ no longer stops the user-name reading',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: 'const ADDRESS_CLOSE = /["\'`)>\\s&]/;',
+    replace: 'const ADDRESS_CLOSE = /["\'`)\\s&]/;',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names no host past a > that could end the address before a user name',
+      ],
+    ],
+  },
+  {
+    id: 'RD2',
+    name: 'the host after the first @ is read, not the last',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      HOST_END.lastIndex = lastAt + 1;\n',
+    replace: "      HOST_END.lastIndex = source.indexOf('@', end) + 1;\n",
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads the host after the last @ of a user name, not the first',
+      ],
+    ],
+  },
+  {
+    id: 'RD4',
+    name: "only a word character before a colon marks a scheme's //",
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`(?<![\w/\\]|[\w+.-]:)`,
+    replace: String.raw`(?<![\w/\\]|\w:)`,
+    kills: [
+      [BUNDLER_SPEC, 'findSourceHosts skips // after any scheme, whatever characters end its name'],
+    ],
+  },
 ];
 
 const args = process.argv.slice(2);

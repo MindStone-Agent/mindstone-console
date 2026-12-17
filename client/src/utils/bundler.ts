@@ -45,12 +45,27 @@ const ADDRESS = /(?:\b(?:https?|wss?):[/\\]*|(?<![\w/\\]|[\w+.-]:)[/\\]{2,})[^\s
 /** Previews are served over https; an address that resolves to this host names no other host. */
 const PREVIEW_BASE = 'https://preview.invalid/';
 const WEB_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:']);
-/** Where the URL parser ends an address's host part, or where the address ends in the text. */
-const AUTHORITY_END = /[\s\\/?#]/g;
+/**
+ * Where the URL parser ends an address's host part. Not whitespace: it keeps a space in a user name
+ * and drops a tab or line break, so `https://a b@host` and `https://a<newline>@host` name `host`.
+ */
+const AUTHORITY_END = /[\\/?#]/g;
 /** Where a host ends in the text: the end of its host part, or of the string, attribute or call. */
 const HOST_END = /[\s"'`<>()\\/?#{}]/g;
-/** What can end an address in the text around it: a quote, a backtick, a `)` or a `>`. */
-const ADDRESS_CLOSE = /["'`)>]/;
+/**
+ * Between an address and a later `@`: something that can end the address in the text around it (a
+ * quote, a backtick, a `)`, a `>`, whitespace), or that a step before the URL parser can change (an
+ * HTML entity). Either way there's no telling which host the browser reads.
+ */
+const ADDRESS_CLOSE = /["'`)>\s&]/;
+/**
+ * Text right after an address, or in it, that a step before the URL parser can change: an HTML
+ * entity (`&num;`, `&#64;`), a JS, CSS or markdown escape (`\x40`, `\u0040`, `\40`, `\@`, `\q`; not
+ * `\/`, `\\`, or a `\x` that isn't one), or a tab or line break, which the URL parser drops (so the
+ * host may run on). Nothing is listed for it.
+ */
+const DECODED_IN = /&/;
+const DECODED_AFTER = /^(?:[\t\n\r\f]|\\(?![/\\]|x(?![0-9a-f]{2})))/i;
 
 /**
  * The hosts an address names: read against the https preview, and on its own, the way a frame
@@ -77,8 +92,10 @@ function hostsOf(address: string): string[] {
  * `//`, and the backslash, one-slash, no-slash and many-slash forms the URL parser reads the same
  * way), in the order they first appear, read with the URL parser: the host only (punycode for a
  * non-ASCII name), never a path or query.
- * It is a reading of the text, not of what the code will do, so an address the code builds at
- * run time is not found.
+ * It is a reading of the text, not of what the code will do, so it may miss sites or list ones that
+ * aren't contacted: an address the code builds at run time is not found; an address that a step
+ * before the URL parser could change (an entity, an escape, whitespace before an `@`) is left out;
+ * and address-shaped text that loads nothing where it is written (`{http:1}`) may still be listed.
  */
 export function findSourceHosts(sources: Iterable<string | undefined>): string[] {
   const hosts = new Set<string>();
@@ -100,8 +117,9 @@ export function findSourceHosts(sources: Iterable<string | undefined>): string[]
     /* A user name can hold a character that ends the host above (`wss://a{b@host`); the URL parser
      * reads the host after the last `@` before the host part ends, so the text before that `@`
      * names no host the browser loads and is never listed. If something between the match and that
-     * `@` could have ended the address (a quote, a `)`, a `>`), there's no telling which reading is
-     * right, so neither is listed. Each stretch is read once and each search starts past the last
+     * `@` could have ended the address (a quote, a `)`, a `>`, whitespace) or could be changed before
+     * the URL parser reads it (an HTML entity), there's no telling which reading is right, so neither
+     * is listed. Each stretch is read once and each search starts past the last
      * one, so the time stays in proportion to the text. */
     let authorityEnd = -1;
     let nextAt = -1;
@@ -109,6 +127,9 @@ export function findSourceHosts(sources: Iterable<string | undefined>): string[]
     for (const match of source.matchAll(ADDRESS)) {
       const start = match.index ?? 0;
       const end = start + match[0].length;
+      if (DECODED_IN.test(match[0]) || DECODED_AFTER.test(source.slice(end, end + 8))) {
+        continue;
+      }
       if (authorityEnd < end) {
         AUTHORITY_END.lastIndex = end;
         authorityEnd = AUTHORITY_END.exec(source)?.index ?? source.length;

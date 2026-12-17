@@ -88,7 +88,8 @@ describe('findSourceHosts', () => {
   });
 
   it('reads a scheme with no slash wherever it is written, as the URL parser would', () => {
-    /* Not an address here, but read as one: over-listing is allowed, a miss is not. */
+    /* Not an address here, but read as one. The card's note says the list may name sites that
+     * aren't contacted; text that loads nothing where it is written can still be listed. */
     expect(findSourceHosts(['const options = {http:1}'])).toEqual(['0.0.0.1']);
   });
 
@@ -186,6 +187,40 @@ describe('findSourceHosts', () => {
     const hosts = findSourceHosts(["go('https://quoted.example')@after.example/z"]);
     expect(hosts).not.toContain('after.example');
     expect(hosts.some((host) => host.includes("'") || host.includes(')'))).toBe(false);
+  });
+
+  it.each([
+    ['a space', "new WebSocket('wss://shown.example @real.example/s')"],
+    ['a tab', '<img src="https://shown.example\t@real.example/p.png">'],
+    ['a line break', '<img src="https://shown.example\n@real.example/p.png">'],
+    ['a line break inside the host', '<img src="https://sho\nwn.example/p.png">'],
+    ['an HTML entity', '<img src="https://real.example&num;@shown.example/p.png">'],
+    ['a numeric HTML entity', '<img src="https://shown.example&#64;real.example/p.png">'],
+    ['a JS hex escape', "new WebSocket('wss://shown.example\\x40real.example/s')"],
+    ['a JS unicode escape', "new WebSocket('wss://shown.example\\u0040real.example/s')"],
+    ['a CSS escape', 'body { background: url("https://shown.example\\40 real.example/p.png") }'],
+    ['a markdown escape', '![x](https://shown.example\\@real.example/p.png)'],
+    ['a JS escape of a letter', "new WebSocket('wss://shown.example\\q@real.example/s')"],
+  ])(
+    'names no host when %s can change the address before the URL parser reads it',
+    (_what, source) => {
+      expect(findSourceHosts([source])).toEqual([]);
+    },
+  );
+
+  it('names no host past a > that could end the address before a user name', () => {
+    const hosts = findSourceHosts(['<img src=https://gt.example>@after-gt.example/z']);
+    expect(hosts).not.toContain('after-gt.example');
+  });
+
+  it('reads the host after the last @ of a user name, not the first', () => {
+    expect(findSourceHosts(["new WebSocket('wss://a{b@c{d@last-at.example/s')"])).toEqual([
+      'last-at.example',
+    ]);
+  });
+
+  it('skips // after any scheme, whatever characters end its name', () => {
+    expect(findSourceHosts(['a-://dash.example b.://dot.example c+://plus.example'])).toEqual([]);
   });
 
   it('reads the host after a user name that holds a character ending a host', () => {
