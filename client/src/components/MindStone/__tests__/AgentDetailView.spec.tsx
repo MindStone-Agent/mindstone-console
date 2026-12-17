@@ -14,9 +14,9 @@ import MindStoneAgentsView, {
   lastPathSegment,
   type AgentView,
 } from '../AgentsView';
+import MindStoneAgentDetailView, { type ModelOptionView } from '../AgentDetailView';
 import english from '~/locales/en/translation.json';
 import agentsFixture from './agents.fixture.json';
-import MindStoneAgentDetailView, { type ModelOptionView } from '../AgentDetailView';
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
