@@ -34,34 +34,49 @@ export function previewBundlerHost(
 
 /**
  * An address the preview may load from another host, up to the end of its host: `http(s):` or
- * `ws(s):` followed by up to two slashes or backslashes (the URL parser reads `https:\\host`,
- * `http:/host` and `http:host` as `http://host` when the scheme differs from the page's); or
- * protocol-relative (`//host` or `\\host`, which an https preview loads over https). Slashes may be
- * escaped as in a JS string (`\/\/host`). Its time grows in proportion to the text.
+ * `ws(s):` followed by any number of slashes or backslashes (the URL parser reads `https:\\host`,
+ * `https:///host`, `http:/host` and `http:host` as `http://host` when the scheme differs from the
+ * page's); or protocol-relative (two or more slashes or backslashes: `//host`, `///host`, `\\host`,
+ * which an https preview loads over https), unless a word character, a slash or a scheme's colon
+ * comes just before (`a//b`, `ftp://`). Slashes may be escaped as in a JS string (`\/\/host`). Its
+ * time grows in proportion to the text.
  */
-const ADDRESS =
-  /(?:\b(?:https?|wss?):(?:\\?[/\\]){0,2}|(?<![\w:/\\])(?:\\?[/\\]){2})[^\s"'`<>()\\/?#{}]+/gi;
+const ADDRESS = /(?:\b(?:https?|wss?):[/\\]*|(?<![\w/\\]|[\w+.-]:)[/\\]{2,})[^\s"'`<>()\\/?#{}]+/gi;
 /** Previews are served over https; an address that resolves to this host names no other host. */
 const PREVIEW_BASE = 'https://preview.invalid/';
 const WEB_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:']);
+/** Where the URL parser ends an address's host part, or where the address ends in the text. */
+const AUTHORITY_END = /[\s\\/?#]/g;
+/** Where a host ends in the text: the end of its host part, or of the string, attribute or call. */
+const HOST_END = /[\s"'`<>()\\/?#{}]/g;
+/** What can end an address in the text around it: a quote, a backtick, a `)` or a `>`. */
+const ADDRESS_CLOSE = /["'`)>]/;
 
-function hostOf(address: string): string | null {
-  try {
-    const url = new URL(address.replace(/\\\//g, '/'), PREVIEW_BASE);
-    if (!WEB_PROTOCOLS.has(url.protocol) || url.hostname === 'preview.invalid') {
-      return null;
+/**
+ * The hosts an address names: read against the https preview, and on its own, the way a frame
+ * with a `data:` address reads it (there `https:host` and `https:/host` name `host`).
+ */
+function hostsOf(address: string): string[] {
+  const text = address.replace(/\\\//g, '/');
+  const found: string[] = [];
+  for (const base of [PREVIEW_BASE, undefined]) {
+    try {
+      const url = new URL(text, base);
+      if (WEB_PROTOCOLS.has(url.protocol) && url.hostname !== 'preview.invalid' && url.host) {
+        found.push(url.host);
+      }
+    } catch {
+      /* not an address against this base */
     }
-    return url.host || null;
-  } catch {
-    return null;
   }
+  return found;
 }
 
 /**
  * The hosts written as web addresses in the given text (`http(s)://`, `ws(s)://`, protocol-relative
- * `//`, and the backslash and one-slash forms the URL parser reads the same way), in the order
- * they first appear, read with the URL parser: the host only (punycode for a non-ASCII name),
- * never a path or query.
+ * `//`, and the backslash, one-slash, no-slash and many-slash forms the URL parser reads the same
+ * way), in the order they first appear, read with the URL parser: the host only (punycode for a
+ * non-ASCII name), never a path or query.
  * It is a reading of the text, not of what the code will do, so an address the code builds at
  * run time is not found.
  */
@@ -69,19 +84,62 @@ export function findSourceHosts(sources: Iterable<string | undefined>): string[]
   const hosts = new Set<string>();
   /* The same address written many times is parsed once. */
   const read = new Set<string>();
+  const readAddress = (address: string) => {
+    if (read.has(address)) {
+      return;
+    }
+    read.add(address);
+    for (const host of hostsOf(address)) {
+      hosts.add(host);
+    }
+  };
   for (const source of sources) {
     if (!source) {
       continue;
     }
+    /* A user name can hold a character that ends the host above (`wss://a{b@host`); the URL parser
+     * reads the host after the last `@` before the host part ends, so the text before that `@`
+     * names no host the browser loads and is never listed. If something between the match and that
+     * `@` could have ended the address (a quote, a `)`, a `>`), there's no telling which reading is
+     * right, so neither is listed. Each stretch is read once and each search starts past the last
+     * one, so the time stays in proportion to the text. */
+    let authorityEnd = -1;
+    let nextAt = -1;
+    let extendedTo = -1;
     for (const match of source.matchAll(ADDRESS)) {
-      if (read.has(match[0])) {
+      const start = match.index ?? 0;
+      const end = start + match[0].length;
+      if (authorityEnd < end) {
+        AUTHORITY_END.lastIndex = end;
+        authorityEnd = AUTHORITY_END.exec(source)?.index ?? source.length;
+      }
+      if (nextAt !== Infinity && nextAt < end) {
+        const at = source.indexOf('@', end);
+        nextAt = at === -1 ? Infinity : at;
+      }
+      if (nextAt >= authorityEnd) {
+        readAddress(match[0]);
         continue;
       }
-      read.add(match[0]);
-      const host = hostOf(match[0]);
-      if (host) {
-        hosts.add(host);
+      if (extendedTo === authorityEnd) {
+        continue;
       }
+      extendedTo = authorityEnd;
+      let lastAt = nextAt;
+      for (;;) {
+        const at = source.indexOf('@', lastAt + 1);
+        if (at === -1 || at >= authorityEnd) {
+          nextAt = at === -1 ? Infinity : at;
+          break;
+        }
+        lastAt = at;
+      }
+      if (ADDRESS_CLOSE.test(source.slice(end, lastAt))) {
+        continue;
+      }
+      HOST_END.lastIndex = lastAt + 1;
+      const hostEnd = HOST_END.exec(source)?.index ?? source.length;
+      readAddress(source.slice(start, hostEnd));
     }
   }
   return [...hosts];

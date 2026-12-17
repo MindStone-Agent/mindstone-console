@@ -1631,8 +1631,8 @@ const MUTANTS = [
     name: 'the card lists source addresses with their path and query',
     workspace: CLIENT,
     file: BUNDLER,
-    find: '    return url.host || null;',
-    replace: '    return url.href || null;',
+    find: '        found.push(url.host);',
+    replace: '        found.push(url.href);',
     kills: [
       [
         RUN_SPEC,
@@ -1660,7 +1660,7 @@ const MUTANTS = [
     name: 'the card skips protocol-relative addresses',
     workspace: CLIENT,
     file: BUNDLER,
-    find: String.raw`|(?<![\w:/\\])(?:\\?[/\\]){2})`,
+    find: String.raw`|(?<![\w/\\]|[\w+.-]:)[/\\]{2,})`,
     replace: ')',
     kills: [
       [
@@ -1687,8 +1687,8 @@ const MUTANTS = [
     name: 'the card reads a scheme only when two forward slashes follow it',
     workspace: CLIENT,
     file: BUNDLER,
-    find: String.raw`(?:\\?[/\\]){0,2}|`,
-    replace: String.raw`(?:\/\/|\\\/\\\/)|`,
+    find: String.raw`:[/\\]*|`,
+    replace: String.raw`:(?:\/\/|\\\/\\\/)|`,
     kills: [
       [
         BUNDLER_SPEC,
@@ -1705,8 +1705,8 @@ const MUTANTS = [
     name: 'the card needs at least one slash after the scheme',
     workspace: CLIENT,
     file: BUNDLER,
-    find: String.raw`(?:\\?[/\\]){0,2}|`,
-    replace: String.raw`(?:\\?[/\\]){1,2}|`,
+    find: String.raw`:[/\\]*|`,
+    replace: String.raw`:[/\\]+|`,
     kills: [
       [
         BUNDLER_SPEC,
@@ -1719,8 +1719,8 @@ const MUTANTS = [
     name: 'the card reads an address without the preview as its base',
     workspace: CLIENT,
     file: BUNDLER,
-    find: String.raw`new URL(address.replace(/\\\//g, '/'), PREVIEW_BASE)`,
-    replace: String.raw`new URL(address.replace(/\\\//g, '/'))`,
+    find: '  for (const base of [PREVIEW_BASE, undefined]) {',
+    replace: '  for (const base of [undefined]) {',
     kills: [
       [
         BUNDLER_SPEC,
@@ -1763,8 +1763,8 @@ const MUTANTS = [
     name: 'the card drops IP hosts',
     workspace: CLIENT,
     file: BUNDLER,
-    find: '    return url.host || null;',
-    replace: '    return /^[\\d[]/.test(url.host) ? null : url.host || null;',
+    find: '        found.push(url.host);',
+    replace: '        found.push(...(/^[\\d[]/.test(url.host) ? [] : [url.host]));',
     kills: [[BUNDLER_SPEC, 'findSourceHosts reads IPv4 and IPv6 hosts']],
   },
   {
@@ -1792,6 +1792,118 @@ const MUTANTS = [
       [
         RUN_SPEC,
         "the Run card shows the editor's text, and the hosts in it, once the user has edited the code",
+      ],
+    ],
+  },
+  {
+    id: 'HP6',
+    name: 'the card reads at most two slashes after a scheme',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`:[/\\]*|`,
+    replace: String.raw`:[/\\]{0,2}|`,
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads https: with three slashes, which a browser loads from that host',
+      ],
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads wss: with three slashes, which a browser loads from that host',
+      ],
+    ],
+  },
+  {
+    id: 'HP7',
+    name: 'the card reads exactly two slashes for a protocol-relative address',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`[/\\]{2,})`,
+    replace: String.raw`[/\\]{2})`,
+    kills: [
+      [BUNDLER_SPEC, 'findSourceHosts reads three slashes, which a browser loads from that host'],
+    ],
+  },
+  {
+    id: 'HP8',
+    name: 'the card skips a protocol-relative address after any colon',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`(?<![\w/\\]|[\w+.-]:)`,
+    replace: String.raw`(?<![\w:/\\])`,
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads a markdown reference definition with no space after its colon, which a browser loads from that host',
+      ],
+    ],
+  },
+  {
+    id: 'HP9',
+    name: 'the card reads addresses only against the https preview',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '  for (const base of [PREVIEW_BASE, undefined]) {',
+    replace: '  for (const base of [PREVIEW_BASE]) {',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads https:host and https:/host as a frame with a data: address does',
+      ],
+    ],
+  },
+  {
+    id: 'HP10',
+    name: 'the card ends a host at a character a user name can hold',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      if (nextAt >= authorityEnd) {',
+    replace: '      if (nextAt >= authorityEnd || start >= 0) {',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads the host after a user name that holds a character ending a host',
+      ],
+    ],
+  },
+  {
+    id: 'DC1',
+    name: 'the card also lists the text before a user name as a host (a decoy)',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      extendedTo = authorityEnd;\n',
+    replace: '      extendedTo = authorityEnd;\n      readAddress(match[0]);\n',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names only the host after a user name holding a brace, never the text before the @',
+      ],
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names only the host after a user name holding a less-than sign, never the text before the @',
+      ],
+    ],
+  },
+  {
+    id: 'DC2',
+    name: 'the card reads past a quote or ) to an @ as if it were a user name',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      if (ADDRESS_CLOSE.test(source.slice(end, lastAt))) {',
+    replace: '      if (ADDRESS_CLOSE.test(source.slice(end, end))) {',
+    kills: [[BUNDLER_SPEC, 'findSourceHosts names no host it cannot tell from a user name']],
+  },
+  {
+    id: 'DC3',
+    name: 'the host after a user name runs on past a quote or )',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      HOST_END.lastIndex = lastAt + 1;\n      const hostEnd = HOST_END.exec(source)?.index ?? source.length;\n',
+    replace: '      const hostEnd = authorityEnd;\n',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names only the host after a user name holding a closing brace, never the text before the @',
       ],
     ],
   },

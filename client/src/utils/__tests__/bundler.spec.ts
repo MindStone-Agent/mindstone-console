@@ -80,9 +80,21 @@ describe('findSourceHosts', () => {
     ).toEqual(['10.1.2.3:8080', '[2001:db8::1]']);
   });
 
+  it('ends a host at a brace', () => {
+    expect(findSourceHosts(['{https://brace.example}', '${//template.example}'])).toEqual([
+      'brace.example',
+      'template.example',
+    ]);
+  });
+
+  it('reads a scheme with no slash wherever it is written, as the URL parser would', () => {
+    /* Not an address here, but read as one: over-listing is allowed, a miss is not. */
+    expect(findSourceHosts(['const options = {http:1}'])).toEqual(['0.0.0.1']);
+  });
+
   it('skips what names no other host', () => {
     const source =
-      'ftp://files.example.com data:text/plain,hi javascript:alert(1) // a comment a//b https:/same/path file:///etc/hosts';
+      'ftp://files.example.com data:text/plain,hi javascript:alert(1) // a comment a//b file:///etc/hosts';
     expect(findSourceHosts([source, undefined, ''])).toEqual([]);
   });
 
@@ -122,8 +134,67 @@ describe('findSourceHosts', () => {
     ['http: with no slash', '<img src="http:noslash.example/f.png">', 'noslash.example'],
     ['a wss: address', "new WebSocket('wss://socket.example/s')", 'socket.example'],
     ['a ws: address', "new WebSocket('ws://plain-socket.example/s')", 'plain-socket.example'],
+    ['three slashes', '<img src="///triple.example/p.png">', 'triple.example'],
+    [
+      'https: with three slashes',
+      '<img src="https:///triple-scheme.example/p.png">',
+      'triple-scheme.example',
+    ],
+    [
+      'wss: with three slashes',
+      "new WebSocket('wss:///triple-socket.example/s')",
+      'triple-socket.example',
+    ],
+    [
+      'a markdown reference definition with no space after its colon',
+      '![x][r]\n\n[r]://reference.example/p.png',
+      'reference.example',
+    ],
   ])('reads %s, which a browser loads from that host', (_form, source, host) => {
     expect(findSourceHosts([source])).toEqual([host]);
+  });
+
+  it('reads https:host and https:/host as a frame with a data: address does', () => {
+    const source =
+      '<iframe src="data:text/html,<img src=https:frame.example/a.png><img src=https:/frame-one.example/b.png>"></iframe>';
+    const hosts = findSourceHosts([source]);
+    expect(hosts).toContain('frame.example');
+    expect(hosts).toContain('frame-one.example');
+  });
+
+  it.each([
+    ['a brace', "new WebSocket('wss://a{b@brace-user.example/s')", 'brace-user.example'],
+    [
+      'a closing brace',
+      "new WebSocket('wss://a}b@close-brace-user.example')",
+      'close-brace-user.example',
+    ],
+    ['a parenthesis', "new WebSocket('wss://a(b@paren-user.example/s')", 'paren-user.example'],
+    [
+      'a less-than sign',
+      '<img src="https://a<b@less-than-user.example/p.png">',
+      'less-than-user.example',
+    ],
+  ])(
+    'names only the host after a user name holding %s, never the text before the @',
+    (_char, source, host) => {
+      expect(findSourceHosts([source])).toEqual([host]);
+    },
+  );
+
+  it('names no host it cannot tell from a user name', () => {
+    const hosts = findSourceHosts(["go('https://quoted.example')@after.example/z"]);
+    expect(hosts).not.toContain('after.example');
+    expect(hosts.some((host) => host.includes("'") || host.includes(')'))).toBe(false);
+  });
+
+  it('reads the host after a user name that holds a character ending a host', () => {
+    const hosts = findSourceHosts([
+      "new WebSocket('wss://a{b@userinfo-socket.example/s')",
+      '<img src="https://a<b@userinfo-img.example/p.png">',
+    ]);
+    expect(hosts).toContain('userinfo-socket.example');
+    expect(hosts).toContain('userinfo-img.example');
   });
 });
 
