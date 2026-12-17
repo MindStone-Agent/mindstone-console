@@ -36,6 +36,7 @@ describe('MindStone sidebar section (#53)', () => {
     expect(hrefs).toEqual(
       expect.arrayContaining([
         '/mindstone/personas',
+        '/mindstone/agents',
         '/mindstone/skills',
         '/mindstone/documents',
         '/mindstone/memory',
@@ -52,17 +53,23 @@ describe('MindStone sidebar section (#53)', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/mindstone/personas');
   });
 
-  it('lists Documents with Personas and Skills, and goes there on a click (#279)', () => {
+  it('lists Agents with Personas, Skills and Documents, and goes there on a click (#279)', () => {
     renderAt('/c/new');
     const links = screen.getAllByRole('link');
-    expect(links.slice(0, 3).map((a) => a.getAttribute('href'))).toEqual([
+    expect(links.slice(0, 4).map((a) => a.getAttribute('href'))).toEqual([
       '/mindstone/personas',
+      '/mindstone/agents',
       '/mindstone/skills',
       '/mindstone/documents',
     ]);
+    const agents = screen.getByTestId('mindstone-nav-agents');
+    expect(agents).toHaveTextContent('com_mindstone_agents_title');
+    fireEvent.click(agents);
+    expect(screen.getByTestId('where')).toHaveTextContent('/mindstone/agents');
+    expect(agents).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByTestId('mindstone-nav-documents'));
     const documents = screen.getByTestId('mindstone-nav-documents');
     expect(documents).toHaveTextContent('com_mindstone_docs_title');
-    fireEvent.click(documents);
     expect(screen.getByTestId('where')).toHaveTextContent('/mindstone/documents');
     expect(documents).toHaveAttribute('aria-current', 'page');
   });
