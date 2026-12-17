@@ -1513,7 +1513,8 @@ const MUTANTS = [
     workspace: CLIENT,
     file: MARKDOWN_BLOCKS,
     find: '            components={components}\n          >',
-    replace: '            components={components}\n            urlTransform={(url: string) => url}\n          >',
+    replace:
+      '            components={components}\n            urlTransform={(url: string) => url}\n          >',
     kills: [
       [
         REQUESTS_SPEC,
@@ -1651,6 +1652,146 @@ const MUTANTS = [
       [
         RUN_SPEC,
         "the Run card waits for the install's settings before it says where the code goes or offers Run",
+      ],
+    ],
+  },
+  {
+    id: 'HP1',
+    name: 'the card skips protocol-relative addresses',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`|(?<![\w:/\\])(?:\\?[/\\]){2})`,
+    replace: ')',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads a protocol-relative address in an attribute, which a browser loads from that host',
+      ],
+      [RUN_SPEC, 'the Run card lists a host the code names without a scheme'],
+    ],
+  },
+  {
+    id: 'HP2',
+    name: 'the card skips ws: and wss: addresses',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '(?:https?|wss?):',
+    replace: '(?:https?):',
+    kills: [
+      [BUNDLER_SPEC, 'findSourceHosts reads a wss: address, which a browser loads from that host'],
+      [BUNDLER_SPEC, 'findSourceHosts reads a ws: address, which a browser loads from that host'],
+    ],
+  },
+  {
+    id: 'HP3',
+    name: 'the card reads a scheme only when two forward slashes follow it',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`(?:\\?[/\\]){0,2}|`,
+    replace: String.raw`(?:\/\/|\\\/\\\/)|`,
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads https: with backslashes, which a browser loads from that host',
+      ],
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads http: with one slash, which a browser loads from that host',
+      ],
+    ],
+  },
+  {
+    id: 'HP4',
+    name: 'the card needs at least one slash after the scheme',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`(?:\\?[/\\]){0,2}|`,
+    replace: String.raw`(?:\\?[/\\]){1,2}|`,
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads http: with no slash, which a browser loads from that host',
+      ],
+    ],
+  },
+  {
+    id: 'HP5',
+    name: 'the card reads an address without the preview as its base',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`new URL(address.replace(/\\\//g, '/'), PREVIEW_BASE)`,
+    replace: String.raw`new URL(address.replace(/\\\//g, '/'))`,
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads a protocol-relative address in an attribute, which a browser loads from that host',
+      ],
+    ],
+  },
+  {
+    id: 'RA2',
+    name: 'content that only adds to the version that ran counts as already run',
+    workspace: CLIENT,
+    file: USE_ARTIFACTS,
+    find: "    ranPreviews.get(currentArtifact.id) === (currentArtifact.content ?? '');",
+    replace:
+      "    (currentArtifact.content ?? '').startsWith(ranPreviews.get(currentArtifact.id) ?? '\\u0000');",
+    kills: [
+      [
+        RUN_SPEC,
+        'Run is needed again when the content grows past the version that ran, or changes at the same length',
+      ],
+    ],
+  },
+  {
+    id: 'RA3',
+    name: 'a change of the same length counts as already run',
+    workspace: CLIENT,
+    file: USE_ARTIFACTS,
+    find: "    ranPreviews.get(currentArtifact.id) === (currentArtifact.content ?? '');",
+    replace:
+      "    ranPreviews.get(currentArtifact.id)?.length === (currentArtifact.content ?? '').length;",
+    kills: [
+      [
+        RUN_SPEC,
+        'Run is needed again when the content grows past the version that ran, or changes at the same length',
+      ],
+    ],
+  },
+  {
+    id: 'RA5c',
+    name: 'the card drops IP hosts',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '    return url.host || null;',
+    replace: '    return /^[\\d[]/.test(url.host) ? null : url.host || null;',
+    kills: [[BUNDLER_SPEC, 'findSourceHosts reads IPv4 and IPv6 hosts']],
+  },
+  {
+    id: 'RA8',
+    name: "the card reads hosts from the artifact's own files, not the edited code",
+    workspace: CLIENT,
+    file: RUN_CARD,
+    find: 'findPreviewHosts(withEditedCode(files, fileKey, currentCode), template, startupConfig)',
+    replace: 'findPreviewHosts(files, template, startupConfig)',
+    kills: [
+      [
+        RUN_SPEC,
+        "the Run card shows the editor's text, and the hosts in it, once the user has edited the code",
+      ],
+    ],
+  },
+  {
+    id: 'RA9',
+    name: "the card shows the artifact's own code, not the edited code",
+    workspace: CLIENT,
+    file: SANDBOX_TABS,
+    find: "code={editedCode ?? artifact.content ?? ''}",
+    replace: "code={artifact.content ?? ''}",
+    kills: [
+      [
+        RUN_SPEC,
+        "the Run card shows the editor's text, and the hosts in it, once the user has edited the code",
       ],
     ],
   },

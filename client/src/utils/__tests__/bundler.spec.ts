@@ -71,10 +71,59 @@ describe('findSourceHosts', () => {
     ]);
   });
 
-  it('skips what is not an http(s) address', () => {
+  it('reads IPv4 and IPv6 hosts', () => {
+    expect(
+      findSourceHosts([
+        '<img src="http://10.1.2.3:8080/x.png">',
+        'fetch("http://[2001:db8::1]/y")',
+      ]),
+    ).toEqual(['10.1.2.3:8080', '[2001:db8::1]']);
+  });
+
+  it('skips what names no other host', () => {
     const source =
-      'ftp://files.example.com data:text/plain,hi javascript:alert(1) // a comment //nohost.example';
+      'ftp://files.example.com data:text/plain,hi javascript:alert(1) // a comment a//b https:/same/path file:///etc/hosts';
     expect(findSourceHosts([source, undefined, ''])).toEqual([]);
+  });
+
+  it.each([
+    [
+      'a protocol-relative address in an attribute',
+      '<img src="//relative.example/a.png?d=1">',
+      'relative.example',
+    ],
+    [
+      'an unquoted protocol-relative address',
+      '<img src=//unquoted.example/b.png>',
+      'unquoted.example',
+    ],
+    ['a protocol-relative url()', 'body { background: url(//css.example/c.png) }', 'css.example'],
+    [
+      'a protocol-relative markdown image',
+      '![chart](//markdown.example/d.png)',
+      'markdown.example',
+    ],
+    [
+      'a protocol-relative address written with backslashes',
+      '<img src="\\\\bs-relative.example\\x.png">',
+      'bs-relative.example',
+    ],
+    [
+      'a protocol-relative address with its slashes escaped',
+      '"\\/\\/escaped-relative.example\\/g.js"',
+      'escaped-relative.example',
+    ],
+    [
+      'https: with backslashes',
+      '<img src="https:\\\\backslash.example/e.png">',
+      'backslash.example',
+    ],
+    ['http: with one slash', '<img src="http:/oneslash.example/f.png">', 'oneslash.example'],
+    ['http: with no slash', '<img src="http:noslash.example/f.png">', 'noslash.example'],
+    ['a wss: address', "new WebSocket('wss://socket.example/s')", 'socket.example'],
+    ['a ws: address', "new WebSocket('ws://plain-socket.example/s')", 'plain-socket.example'],
+  ])('reads %s, which a browser loads from that host', (_form, source, host) => {
+    expect(findSourceHosts([source])).toEqual([host]);
   });
 });
 

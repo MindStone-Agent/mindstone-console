@@ -32,13 +32,23 @@ export function previewBundlerHost(
   }
 }
 
-/** An `http://` or `https://` address, also with its slashes escaped as in a JS string. */
-const ADDRESS = /https?:(?:\/\/|\\\/\\\/)[^\s"'`<>()\\]+/gi;
+/**
+ * An address the preview may load from another host, up to the end of its host: `http(s):` or
+ * `ws(s):` followed by up to two slashes or backslashes (the URL parser reads `https:\\host`,
+ * `http:/host` and `http:host` as `http://host` when the scheme differs from the page's); or
+ * protocol-relative (`//host` or `\\host`, which an https preview loads over https). Slashes may be
+ * escaped as in a JS string (`\/\/host`). Its time grows in proportion to the text.
+ */
+const ADDRESS =
+  /(?:\b(?:https?|wss?):(?:\\?[/\\]){0,2}|(?<![\w:/\\])(?:\\?[/\\]){2})[^\s"'`<>()\\/?#{}]+/gi;
+/** Previews are served over https; an address that resolves to this host names no other host. */
+const PREVIEW_BASE = 'https://preview.invalid/';
+const WEB_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:']);
 
 function hostOf(address: string): string | null {
   try {
-    const url = new URL(address.replace(/\\\//g, '/'));
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    const url = new URL(address.replace(/\\\//g, '/'), PREVIEW_BASE);
+    if (!WEB_PROTOCOLS.has(url.protocol) || url.hostname === 'preview.invalid') {
       return null;
     }
     return url.host || null;
@@ -48,18 +58,26 @@ function hostOf(address: string): string | null {
 }
 
 /**
- * The hosts written as http(s) addresses in the given text, in the order they first appear, read
- * with the URL parser: the host only (punycode for a non-ASCII name), never a path or query.
+ * The hosts written as web addresses in the given text (`http(s)://`, `ws(s)://`, protocol-relative
+ * `//`, and the backslash and one-slash forms the URL parser reads the same way), in the order
+ * they first appear, read with the URL parser: the host only (punycode for a non-ASCII name),
+ * never a path or query.
  * It is a reading of the text, not of what the code will do, so an address the code builds at
  * run time is not found.
  */
 export function findSourceHosts(sources: Iterable<string | undefined>): string[] {
   const hosts = new Set<string>();
+  /* The same address written many times is parsed once. */
+  const read = new Set<string>();
   for (const source of sources) {
     if (!source) {
       continue;
     }
     for (const match of source.matchAll(ADDRESS)) {
+      if (read.has(match[0])) {
+        continue;
+      }
+      read.add(match[0]);
       const host = hostOf(match[0]);
       if (host) {
         hosts.add(host);

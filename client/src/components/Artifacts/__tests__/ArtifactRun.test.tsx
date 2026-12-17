@@ -8,6 +8,7 @@ import type { TStartupConfig } from 'librechat-data-provider';
 import type { ArtifactsContextValue } from '~/Providers';
 import type { Artifact } from '~/common';
 import { ArtifactsProvider, EditorProvider } from '~/Providers';
+import { useCodeState } from '~/Providers/EditorContext';
 import Artifacts from '../Artifacts';
 import store from '~/store';
 
@@ -60,15 +61,18 @@ const react = (id: string, content: string, lastUpdateTime: number): Artifact =>
 type Driver = {
   select: (id: string) => void;
   put: (artifact: Artifact) => void;
+  edit: (code: string) => void;
 };
 
 function StateDriver({ driver }: { driver: Driver }) {
   const setArtifacts = useSetRecoilState(store.artifactsState);
   const setCurrentArtifactId = useSetRecoilState(store.currentArtifactId);
+  const { setCurrentCode } = useCodeState();
   useEffect(() => {
+    driver.edit = (code) => setCurrentCode(code);
     driver.select = (id) => setCurrentArtifactId(id);
     driver.put = (artifact) => setArtifacts((prev) => ({ ...prev, [artifact.id]: artifact }));
-  }, [driver, setArtifacts, setCurrentArtifactId]);
+  }, [driver, setArtifacts, setCurrentArtifactId, setCurrentCode]);
   return null;
 }
 
@@ -92,7 +96,7 @@ function Panel({ context, driver }: { context: ArtifactsContextValue; driver: Dr
 
 function renderPanel(artifacts: Artifact[], currentId: string) {
   const queryClient = new QueryClient();
-  const driver: Driver = { select: () => undefined, put: () => undefined };
+  const driver: Driver = { select: () => undefined, put: () => undefined, edit: () => undefined };
   const tree = (context: ArtifactsContextValue) => (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={['/c/conv-1']}>
@@ -156,6 +160,23 @@ describe('the Run card', () => {
     );
     expect(codeShown()).toContain('https://cdn.example.org/lib/chart.js?key=abc123');
     expect(preview()).toBeNull();
+  });
+
+  it('lists a host the code names without a scheme', async () => {
+    renderPanel([html('page', '<img src="//relative.example/x.png?d=1">', 1)], 'page');
+
+    await card();
+    expect(textOf('artifact-run-hosts')).toContain('relative.example');
+    expect(textOf('artifact-run-hosts')).not.toMatch(/x\.png|d=1/);
+  });
+
+  it("shows the editor's text, and the hosts in it, once the user has edited the code", async () => {
+    const { driver } = renderPanel([html('page', '<p>own</p>', 1)], 'page');
+    await card();
+
+    act(() => driver.edit('<p>edited</p><img src="https://edited.example.net/x.png">'));
+    await waitFor(() => expect(codeShown()).toContain('<p>edited</p>'));
+    expect(textOf('artifact-run-hosts')).toContain('edited.example.net');
   });
 
   it('names the static preview host for an HTML artifact', async () => {
@@ -235,6 +256,24 @@ describe('Run', () => {
 
     await user.click(runButton());
     expect(preview()).toHaveTextContent('<p>v2');
+  });
+
+  it('is needed again when the content grows past the version that ran, or changes at the same length', async () => {
+    const user = userEvent.setup();
+    const { driver } = renderPanel([html('page', '<p>v1</p>', 1)], 'page');
+    await card();
+    await user.click(runButton());
+    expect(preview()).toHaveTextContent('<p>v1</p>');
+
+    act(() => driver.put(html('page', '<p>v1</p><img src="https://more.example.net/x.png">', 2)));
+    await waitFor(() => expect(codeShown()).toContain('more.example.net'));
+    expect(preview()).toBeNull();
+
+    await user.click(runButton());
+    expect(preview()).toHaveTextContent('more.example.net');
+    act(() => driver.put(html('page', '<p>v2</p><img src="https://more.example.net/x.png">', 3)));
+    await waitFor(() => expect(codeShown()).toContain('<p>v2</p>'));
+    expect(preview()).toBeNull();
   });
 
   it('is not carried to an artifact that streams in while the panel is open', async () => {
