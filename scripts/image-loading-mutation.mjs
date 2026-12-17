@@ -1868,7 +1868,7 @@ const MUTANTS = [
   },
   {
     id: 'DC1',
-    name: 'the card also lists the text before a user name as a host (a decoy)',
+    name: 'the host before the last @ is listed',
     workspace: CLIENT,
     file: BUNDLER,
     find: '      extendedTo = authorityEnd;\n',
