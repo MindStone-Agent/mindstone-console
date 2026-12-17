@@ -219,7 +219,10 @@ export function resolveInlineMedia(
  * Where a markdown image would be fetched from.
  *
  * - `install`: the page's own origin (or the API base's), or a `data:` or
- *   same-origin `blob:` URL. The image is displayed as it is.
+ *   same-origin `blob:` URL. The image is displayed as it is. In a reply's
+ *   markdown, though, the pipeline's default `urlTransform` blanks a `data:`
+ *   address before it gets here, so such an image shows the placeholder for an
+ *   address that can't be opened.
  * - `remote`: any other http(s) host. Nothing is fetched until the user
  *   chooses to; `host` is what the placeholder shows (the punycode form for a
  *   non-ASCII name), never the path or query.

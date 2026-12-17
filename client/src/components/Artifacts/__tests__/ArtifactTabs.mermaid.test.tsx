@@ -53,7 +53,12 @@ describe('ArtifactTabs with a diagram', () => {
     render(
       <PanelBoundary>
         <Tabs.Root value="preview">
-          <ArtifactTabs artifact={artifact} previewRef={{ current: null as never }} />
+          <ArtifactTabs
+            artifact={artifact}
+            previewRef={{ current: null as never }}
+            isPreviewRun={false}
+            onRunPreview={() => undefined}
+          />
         </Tabs.Root>
       </PanelBoundary>,
     );
