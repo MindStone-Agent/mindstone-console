@@ -194,6 +194,31 @@ describe('MindStone model names (#53)', () => {
     });
   });
 
+  // The heading MindStone-Agent's installer writes into a fresh agent's IDENTITY.md
+  // (scripts/init-runtime.sh: "# Default MindStone Agent"); /admin/status sends it as the name.
+  it("takes the installer's heading, Default MindStone Agent, as a placeholder", async () => {
+    global.fetch = gateway({
+      system: {
+        agents: [
+          { agentId: 'default', name: 'Default MindStone Agent' },
+          { agentId: 'helper', name: 'default mindstone agent' },
+          { agentId: 'kept', name: 'Default MindStone Agent Smith' },
+          { agentId: 'mine', name: 'My Default MindStone Agent' },
+        ],
+      },
+    });
+    const res = await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
+    expect(res.body).toEqual({
+      names: {
+        'mindstone/default': 'MindStone',
+        'mindstone/helper': 'MindStone (helper)',
+        'mindstone/kept': 'Default MindStone Agent Smith',
+        'mindstone/mine': 'My Default MindStone Agent',
+      },
+      descriptions: {},
+    });
+  });
+
   it('tells two agents with one name apart by their ids, and leaves a unique name alone', async () => {
     global.fetch = gateway({
       system: {
