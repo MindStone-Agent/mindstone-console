@@ -467,3 +467,39 @@ describe('MindStone > Agents (console #203)', () => {
     expect(mockGet).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('MindStone > Agents card links (console #203)', () => {
+  it("links each card's name to the agent's detail page", async () => {
+    serve([
+      DEFAULT_AGENT,
+      RESEARCH_BOT,
+      withAgent({ id: 'bad id', addressable: false }),
+      withAgent({ id: 'a%2Fb', name: 'Percent bot' }),
+      withAgent({ id: '.', name: 'Dot bot', addressable: false }),
+      withAgent({ id: '..', name: 'Dot dot bot', addressable: false }),
+      withAgent({ id: '', name: 'Empty bot', addressable: false }),
+    ]);
+    renderView();
+    await screen.findByTestId('ms-agents-list');
+    expect(screen.getByTestId('ms-agent-open-default')).toHaveAttribute(
+      'href',
+      '/mindstone/agents/default',
+    );
+    expect(screen.getByTestId('ms-agent-open-research_bot')).toHaveAttribute(
+      'href',
+      '/mindstone/agents/research_bot',
+    );
+    const hrefOf = (id: string) => screen.getByTestId(`ms-agent-open-${id}`).getAttribute('href');
+    expect(hrefOf('bad id')).toBe('/mindstone/agents/~006200610064002000690064');
+    expect(hrefOf('a%2Fb')).toBe('/mindstone/agents/~00610025003200460062');
+    expect(hrefOf('.')).toBe('/mindstone/agents/~002e');
+    expect(hrefOf('..')).toBe('/mindstone/agents/~002e002e');
+    expect(hrefOf('')).toBe('/mindstone/agents/~');
+    fireEvent.click(screen.getByTestId('ms-agent-open-.'));
+    expect(screen.getByTestId('where').textContent).toBe('/mindstone/agents/~002e');
+    fireEvent.click(screen.getByTestId('ms-agent-open-..'));
+    expect(screen.getByTestId('where').textContent).toBe('/mindstone/agents/~002e002e');
+    fireEvent.click(screen.getByTestId('ms-agent-open-'));
+    expect(screen.getByTestId('where').textContent).toBe('/mindstone/agents/~');
+  });
+});

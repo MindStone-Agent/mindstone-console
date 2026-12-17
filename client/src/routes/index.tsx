@@ -9,6 +9,7 @@ import {
 } from '~/components/Auth';
 import AppearanceServerSync from '~/components/MindStone/appearance/AppearanceServerSync';
 import MindStoneDiagnosticsView from '~/components/MindStone/DiagnosticsView';
+import MindStoneAgentDetailView from '~/components/MindStone/AgentDetailView';
 import MindStoneOnboardingView from '~/components/MindStone/OnboardingView';
 import MindStoneApprovalsView from '~/components/MindStone/ApprovalsView';
 import MindStoneDocumentsView from '~/components/MindStone/DocumentsView';
@@ -252,6 +253,15 @@ export const router = createBrowserRouter(
               element: (
                 <MindStoneAdminRoute>
                   <MindStoneAgentsView />
+                </MindStoneAdminRoute>
+              ),
+            },
+            {
+              /** MindStone agent detail (console #203): one configured agent, read-only for now. The server routes enforce admin. */
+              path: 'mindstone/agents/:agentId',
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneAgentDetailView />
                 </MindStoneAdminRoute>
               ),
             },

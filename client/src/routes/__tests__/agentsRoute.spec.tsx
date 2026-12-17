@@ -1,6 +1,6 @@
 /**
- * The MindStone agents route (console #203) sits behind the admin gate: an Admin sees the page and a
- * signed-in user who is not an Admin sees the not-allowed page instead.
+ * The MindStone agents routes (console #203) sit behind the admin gate: an Admin sees the list and
+ * the agent's detail page, and a signed-in user who is not an Admin sees the not-allowed page.
  */
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -39,6 +39,10 @@ jest.mock('~/components/MindStone/MobileHeader', () => ({
 jest.mock('~/components/MindStone/AgentsView', () => ({
   __esModule: true,
   default: () => <div data-testid="agents-view" />,
+}));
+jest.mock('~/components/MindStone/AgentDetailView', () => ({
+  __esModule: true,
+  default: () => <div data-testid="agent-detail-view" />,
 }));
 
 jest.mock('../RouteErrorBoundary', () => () => null);
@@ -86,10 +90,22 @@ const agentsRoute = findRoute(
   (router as unknown as { routes: RouteNode[] }).routes,
   'mindstone/agents',
 );
+const agentDetailRoute = findRoute(
+  (router as unknown as { routes: RouteNode[] }).routes,
+  'mindstone/agents/:agentId',
+);
 
 function renderRoute() {
   render(
     <MemoryRouter initialEntries={['/mindstone/agents']}>{agentsRoute?.element}</MemoryRouter>,
+  );
+}
+
+function renderDetailRoute() {
+  render(
+    <MemoryRouter initialEntries={['/mindstone/agents/research_bot']}>
+      {agentDetailRoute?.element}
+    </MemoryRouter>,
   );
 }
 
@@ -114,5 +130,25 @@ describe('agents route (console #203)', () => {
     renderRoute();
     expect(screen.queryByTestId('mindstone-admins-only')).not.toBeNull();
     expect(screen.queryByTestId('agents-view')).toBeNull();
+  });
+});
+
+describe('agent detail route (console #203)', () => {
+  it('registers the MindStone agent detail page', () => {
+    expect(agentDetailRoute?.element).toBeTruthy();
+  });
+
+  it('shows the agent detail page to an Admin', () => {
+    mockUser = { id: 'a1', role: 'ADMIN' };
+    renderDetailRoute();
+    expect(screen.getByTestId('agent-detail-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('mindstone-admins-only')).toBeNull();
+  });
+
+  it('shows a non-Admin the not-allowed page, not the agent detail page', () => {
+    mockUser = { id: 'u1', role: 'USER' };
+    renderDetailRoute();
+    expect(screen.queryByTestId('mindstone-admins-only')).not.toBeNull();
+    expect(screen.queryByTestId('agent-detail-view')).toBeNull();
   });
 });

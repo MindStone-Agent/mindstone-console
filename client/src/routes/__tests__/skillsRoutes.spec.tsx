@@ -71,7 +71,7 @@ describe('skills routes', () => {
     expect(paths).toContain('skills/new');
   });
 
-  it('routes /agents only to a redirect to a new chat and keeps /mindstone/agents', () => {
+  it('routes /agents only to a redirect to a new chat and keeps the MindStone agents routes', () => {
     const routes = flattenRoutes((router as unknown as { routes: RouteNode[] }).routes);
     const legacyRedirect = routes.find((route) => route.path === 'agents/*');
     expect(legacyRedirect?.element?.props?.to).toBe('/c/new');
@@ -80,6 +80,6 @@ describe('skills routes', () => {
         .map((route) => route.path)
         .filter((path): path is string => path != null && path.split('/').includes('agents'))
         .sort(),
-    ).toEqual(['agents/*', 'mindstone/agents']);
+    ).toEqual(['agents/*', 'mindstone/agents', 'mindstone/agents/:agentId']);
   });
 });
