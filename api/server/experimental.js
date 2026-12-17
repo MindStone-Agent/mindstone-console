@@ -27,6 +27,7 @@ const {
   apiNotFound,
   applyCspNonce,
   createCspPolicy,
+  configuredIconUrls,
   shellCacheHeaders,
   escapeHtmlAttribute,
   ErrorController,
@@ -561,7 +562,9 @@ if (cluster.isMaster) {
 
     indexHTML = injectAppTitle(indexHTML, process.env.APP_TITLE);
 
-    const cspPolicy = createCspPolicy();
+    const cspPolicy = createCspPolicy(process.env, {
+      imageUrls: configuredIconUrls(baseAppConfig),
+    });
     const shellCache = shellCacheHeaders(cspPolicy != null);
 
     const sendIndexHtml = (req, res) => {
