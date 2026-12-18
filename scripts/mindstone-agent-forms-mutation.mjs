@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 /**
- * Mutation check for the Agents page's agent form and its choices (console #249, part 1): the
+ * Mutation check for the Agents page's agent form, its choices and its dialogs (console #249): the
  * shared hook client/src/components/MindStone/agents/useAgentsApi.ts, the form AgentForm.tsx, its
  * choices (ModelChoice, ModelLockedNote, PersonaChoice, AccessChoice, TalksWithChoice with
  * AskSelfOption), the advanced-settings prompt it holds (AdvancedRetry.tsx), and the refusal and talk
- * helpers (agentErrors.ts, talksInput.ts). Each mutant
+ * helpers (agentErrors.ts, talksInput.ts); and where the form is mounted (F1, F2, F37 on): the New
+ * agent page and its route, Try it, Change model, the Remove dialog (its words in the English
+ * strings included), and the Agents list and agent page's Edit and Remove. Each mutant
  * breaks one rule in the real code; the test named for that rule must then fail on an assertion. A
  * mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -50,6 +52,22 @@ const LOCKED_SPEC = `${SPECS}/ModelLockedNote.spec.tsx`;
 const PERSONA_SPEC = `${SPECS}/PersonaChoice.spec.tsx`;
 const ACCESS_SPEC = `${SPECS}/AccessChoice.spec.tsx`;
 const API_SPEC = `${SPECS}/useAgentsApi.spec.tsx`;
+const NEW_VIEW = `${DIR}/NewAgentView.tsx`;
+const TRY = `${DIR}/TryIt.tsx`;
+const CHANGE = `${DIR}/ChangeModelDialog.tsx`;
+const REMOVE = `${DIR}/RemoveAgentDialog.tsx`;
+const LIST = 'client/src/components/MindStone/AgentsView.tsx';
+const DETAIL = 'client/src/components/MindStone/AgentDetailView.tsx';
+const ROUTES = 'client/src/routes/index.tsx';
+const LOCALE = 'client/src/locales/en/translation.json';
+const NEW_SPEC = `${SPECS}/NewAgentView.spec.tsx`;
+const TRY_SPEC = `${SPECS}/TryIt.spec.tsx`;
+const CHANGE_SPEC = `${SPECS}/ChangeModelDialog.spec.tsx`;
+const REMOVE_SPEC = `${SPECS}/RemoveAgentDialog.spec.tsx`;
+const LIST_SPEC = 'src/components/MindStone/__tests__/AgentsView.spec.tsx';
+const DETAIL_SPEC = 'src/components/MindStone/__tests__/AgentDetailView.spec.tsx';
+const ROUTE_SPEC = 'src/routes/__tests__/agentsRoute.spec.tsx';
+const NEW_ROUTE_SPEC = 'src/routes/__tests__/agentsNewRoute.spec.tsx';
 
 // AdvancedRetry's reason guard can only be reached on a page that holds Turn on back without a
 // reason of its own; the Models page does, and it has no mutation script, so its mutant lives here.
@@ -977,7 +995,7 @@ const MUTANTS = [
   },
   {
     id: 'G10',
-    name: "a failed read of the agents list leaves the new-agent form loading",
+    name: 'a failed read of the agents list leaves the new-agent form loading',
     file: FORM,
     find: '    api.list.data === undefined && (userEdit || (adminCreate && !api.list.isError));\n',
     replace: '    api.list.data === undefined && (userEdit || adminCreate);\n',
@@ -1045,7 +1063,9 @@ const MUTANTS = [
       "          disabledReason={localize('com_mindstone_agents_access_unlock_saving')}\n",
     replace: "          disabledReason={localize('com_mindstone_agents_access_unlock_saving')}\n",
     spec: ERRORS_SPEC,
-    kills: ['AgentForm refusals the grant and a save never run together while a save runs, Turn on waits and says why; a refused save gives it back'],
+    kills: [
+      'AgentForm refusals the grant and a save never run together while a save runs, Turn on waits and says why; a refused save gives it back',
+    ],
   },
   {
     id: 'G16',
@@ -1121,6 +1141,423 @@ const MUTANTS = [
       'AgentForm (create) the agents list could not be read a pair unchecked by hand is sent, and a refused save keeps the draft',
     ],
   },
+  // --- AC-2b: the form mounted (New agent, Try it, Change model, Remove, Edit) ---
+  {
+    id: 'F1',
+    name: "New agent's link points at the list",
+    file: LIST,
+    find: '          <Link to="/mindstone/agents/new" className={primary} data-testid="ms-agents-new">\n',
+    replace:
+      '          <Link to="/mindstone/agents" className={primary} data-testid="ms-agents-new">\n',
+    spec: LIST_SPEC,
+    kills: [
+      'MindStone > Agents, New agent, Edit and Remove (console #249) New agent opens the New agent page',
+    ],
+  },
+  {
+    id: 'F2',
+    name: 'the New agent route without the admin gate',
+    file: ROUTES,
+    find:
+      '              element: (\n' +
+      '                <MindStoneAdminRoute>\n' +
+      '                  <MindStoneNewAgentView />\n' +
+      '                </MindStoneAdminRoute>\n' +
+      '              ),\n',
+    replace: '              element: <MindStoneNewAgentView />,\n',
+    spec: ROUTE_SPEC,
+    kills: ['New agent route (console #249) the New agent page is behind the admin gate'],
+  },
+  {
+    id: 'F37',
+    name: 'create returns before the names and models are read again',
+    file: API,
+    find: '      const result = await request.post(base, body);\n      await refreshAfterWrite();\n',
+    replace:
+      '      const result = await request.post(base, body);\n      void refreshAfterWrite();\n',
+    spec: NEW_SPEC,
+    kills: ['NewAgentView Try it shows only after the names and models invalidations resolved'],
+  },
+  {
+    id: 'F67',
+    name: 'Chat with built from the name instead of the id',
+    file: TRY,
+    find: '          onClick={() => navigate(chatUrl(agent.id))}\n',
+    replace: '          onClick={() => navigate(chatUrl(agent.name))}\n',
+    spec: TRY_SPEC,
+    kills: ['TryIt Chat with <Name> opens /c/new with endpoint MindStone and model mindstone/<id>'],
+  },
+  {
+    id: 'F38',
+    name: 'Try delegation sends the prompt itself (submit=true)',
+    file: TRY,
+    find: "  const params = new URLSearchParams({ endpoint: 'MindStone', model: `mindstone/${id}`, prompt });\n",
+    replace:
+      "  const params = new URLSearchParams({ endpoint: 'MindStone', model: `mindstone/${id}`, prompt, submit: 'true' });\n",
+    spec: TRY_SPEC,
+    kills: [
+      "TryIt Try delegation opens the default agent's chat with the prompt and no submit=true",
+    ],
+  },
+  {
+    id: 'F39',
+    name: 'Try delegation offered while delegation is unavailable',
+    file: TRY,
+    find: '    if (available?.ok === false) {\n',
+    replace: '    if (false) {\n',
+    spec: TRY_SPEC,
+    kills: ['TryIt hidden with its reason when delegation is unavailable'],
+  },
+  {
+    id: 'F68',
+    name: 'Try delegation offered while the pair with the default agent is off',
+    file: TRY,
+    find: "    if (pair?.state !== 'on') {\n",
+    replace: '    if (pair === undefined) {\n',
+    spec: TRY_SPEC,
+    kills: ["TryIt hidden with its reason when the pair with the default agent isn't on"],
+  },
+  {
+    id: 'F66',
+    name: "Chat with carries a model override holding the agent's model id",
+    file: TRY,
+    find: '          onClick={() => navigate(chatUrl(agent.id))}\n',
+    replace:
+      "          onClick={() => navigate(`${chatUrl(agent.id)}&model=${encodeURIComponent(agent.model.id ?? '')}`)}\n",
+    spec: TRY_SPEC,
+    kills: [
+      'TryIt Chat with and Try delegation put only endpoint, model=mindstone/<id> and prompt in the URL',
+    ],
+  },
+  {
+    id: 'F70',
+    name: "visibleText dropped from Try it's Chat with label",
+    file: TRY,
+    find: "          {localize('com_mindstone_agents_chat_with', { 0: name })}\n",
+    replace: "          {localize('com_mindstone_agents_chat_with', { 0: agent.name })}\n",
+    spec: TRY_SPEC,
+    kills: ['TryIt a name with markup or hidden characters shows as plain text'],
+  },
+  {
+    id: 'F47',
+    name: 'the smaller-window warning on every change',
+    file: CHANGE,
+    find: '  if (next.pages >= now) return null;\n',
+    replace: '',
+    spec: CHANGE_SPEC,
+    kills: [
+      'ChangeModelDialog warns when the new model is smaller, not when it is larger or the same',
+    ],
+  },
+  {
+    id: 'F86',
+    name: 'the smaller-window warning shown when one size is unknown',
+    file: CHANGE,
+    find: "  if (typeof now !== 'number' || typeof next.pages !== 'number') return null;\n",
+    replace: "  if (typeof now !== 'number' && typeof next.pages !== 'number') return null;\n",
+    spec: CHANGE_SPEC,
+    kills: ['ChangeModelDialog no warning when either size is unknown'],
+  },
+  {
+    id: 'F48',
+    name: 'confirmModelChange left out of the change',
+    file: CHANGE,
+    find: '      const result = await api.update(agent, { model: choice.id, confirmModelChange: true });\n',
+    replace: '      const result = await api.update(agent, { model: choice.id });\n',
+    spec: CHANGE_SPEC,
+    kills: ['ChangeModelDialog Confirm sends model and confirmModelChange with ifMatch, once'],
+  },
+  {
+    id: 'F74',
+    name: "Confirm enabled while the agent's own model is chosen",
+    file: CHANGE,
+    find: '  const sameAsNow = chosen === current;\n',
+    replace: '  const sameAsNow = false;\n',
+    spec: CHANGE_SPEC,
+    kills: [
+      'ChangeModelDialog Confirm waits while the agent model is chosen, with its reason',
+      'ChangeModelDialog the current model stays chosen when it left the list, and Confirm waits for another model, with its reason',
+    ],
+  },
+  {
+    id: 'F80',
+    name: "Change model's Confirm loses its reason",
+    file: CHANGE,
+    find: "                [blocked !== null ? blockedId : '', warning !== null ? warningId : '']\n",
+    replace: "                [warning !== null ? warningId : '']\n",
+    spec: CHANGE_SPEC,
+    kills: ['ChangeModelDialog every disabled control has a described-by reason that is shown'],
+  },
+  {
+    id: 'F69',
+    name: "visibleText dropped from the Remove dialog's sentence",
+    file: REMOVE,
+    find: '              { 0: name },\n',
+    replace: '              { 0: agent.name },\n',
+    spec: REMOVE_SPEC,
+    kills: ['RemoveAgentDialog a name with markup or hidden characters shows as plain text'],
+  },
+  {
+    id: 'F51',
+    name: "the running refusal shown in the Console's words, not the gateway's",
+    file: REMOVE,
+    find: '        setErrors(formErrors(error, [], localize));\n',
+    replace:
+      "        setErrors(refusal.code === 'running' ? { fields: {}, general: `${name} is answering right now. Try again when it finishes.` } : formErrors(error, [], localize));\n",
+    spec: REMOVE_SPEC,
+    kills: ["RemoveAgentDialog 409 running shows the gateway's sentence as sent"],
+  },
+  {
+    id: 'F52',
+    name: "a configured agent's dialog shows the User text",
+    file: REMOVE,
+    find: "                : 'com_mindstone_agents_remove_configured',\n",
+    replace: "                : 'com_mindstone_agents_remove_user',\n",
+    spec: REMOVE_SPEC,
+    kills: ['RemoveAgentDialog configured: the dialog says what stays, word for word'],
+  },
+  {
+    id: 'F53',
+    name: 'the typed name compared ignoring case',
+    file: REMOVE,
+    find: '  const nameTyped = typed === name;\n',
+    replace: '  const nameTyped = typed.toLowerCase() === name.toLowerCase();\n',
+    spec: REMOVE_SPEC,
+    kills: [
+      'RemoveAgentDialog Remove is disabled until the name is typed exactly (case and spaces), with the reason',
+    ],
+  },
+  {
+    id: 'F87',
+    name: 'the typed name compared ignoring spaces around it',
+    file: REMOVE,
+    find: '  const nameTyped = typed === name;\n',
+    replace: '  const nameTyped = typed.trim() === name;\n',
+    spec: REMOVE_SPEC,
+    kills: [
+      'RemoveAgentDialog Remove is disabled until the name is typed exactly (case and spaces), with the reason',
+    ],
+  },
+  {
+    id: 'F76',
+    name: 'a second Remove while the first is in flight sends DELETE again',
+    file: REMOVE,
+    find: '    if (inFlight.current) return;\n',
+    replace: '',
+    spec: REMOVE_SPEC,
+    kills: ['RemoveAgentDialog Remove sends DELETE with ifMatch once (a double click included)'],
+  },
+  {
+    id: 'F54',
+    name: "a User agent's dialog shows the configured text (the permanence note gone)",
+    file: REMOVE,
+    find: "                ? 'com_mindstone_agents_remove_user'\n",
+    replace: "                ? 'com_mindstone_agents_remove_configured'\n",
+    spec: REMOVE_SPEC,
+    kills: ['RemoveAgentDialog user: the dialog says removal is permanent, word for word'],
+  },
+  {
+    id: 'F55',
+    name: 'the "permanently" sentence cut from the User text',
+    file: LOCALE,
+    find: '  "com_mindstone_agents_remove_user": "Removing {{0}} deletes its memory, its conversations\' recall and its Documents permanently. Your chat history in the Console stays.",\n',
+    replace: '  "com_mindstone_agents_remove_user": "Your chat history in the Console stays.",\n',
+    spec: REMOVE_SPEC,
+    kills: ['RemoveAgentDialog user: the dialog says removal is permanent, word for word'],
+  },
+  {
+    id: 'F56',
+    name: "a User agent's 202 taken as a finished removal",
+    file: REMOVE,
+    find: '      if (answer?.finished === false) {\n',
+    replace: '      if (false) {\n',
+    spec: REMOVE_SPEC,
+    kills: [
+      "RemoveAgentDialog user 202 shows Finishing removal and the gateway's sentence; Retry sends DELETE again",
+    ],
+  },
+  {
+    id: 'F78',
+    name: 'Retry closes the dialog without sending',
+    file: REMOVE,
+    find: '                onClick={() => void send()}\n',
+    replace: '                onClick={onClose}\n',
+    spec: REMOVE_SPEC,
+    kills: [
+      "RemoveAgentDialog user 202 shows Finishing removal and the gateway's sentence; Retry sends DELETE again",
+    ],
+  },
+  {
+    id: 'F79',
+    name: 'the Remove button loses its reason',
+    file: REMOVE,
+    find: '                disabled={busy || !nameTyped}\n                aria-describedby={describedBy}\n',
+    replace: '                disabled={busy || !nameTyped}\n',
+    spec: REMOVE_SPEC,
+    kills: ['RemoveAgentDialog every disabled control has a described-by reason that is shown'],
+  },
+  {
+    id: 'F64',
+    name: 'Change model hidden when the model is no longer allowed',
+    file: LOCKED,
+    find: "  const canChange = scope === 'admin' && onChangeModel !== undefined;\n",
+    replace:
+      "  const canChange = scope === 'admin' && onChangeModel !== undefined && model.allowed !== false;\n",
+    spec: LOCKED_SPEC,
+    kills: [
+      'ModelLockedNote a model no longer allowed shows the removed-model note, beside Change model',
+    ],
+  },
+  {
+    id: 'F81',
+    name: 'the removed-model note left out of the locked model',
+    file: LOCKED,
+    find: '      {model.allowed === false && (\n',
+    replace: '      {false && (\n',
+    spec: LOCKED_SPEC,
+    kills: [
+      'ModelLockedNote a model no longer allowed shows the removed-model note, beside Change model',
+    ],
+  },
+  {
+    id: 'F50',
+    name: 'Remove offered on the default agent and the agent connectors answer as',
+    file: LIST,
+    find: '  return key ? localize(key) : null;\n',
+    replace: '  return null;\n',
+    spec: LIST_SPEC,
+    kills: [
+      "MindStone > Agents, New agent, Edit and Remove (console #249) Remove is replaced by its reason for default and the connectors' agent",
+    ],
+  },
+  {
+    id: 'F75',
+    name: 'Remove hidden while the agent is running',
+    file: LIST,
+    find: "  connectors: 'com_mindstone_agents_remove_connectors',\n};\n",
+    replace:
+      "  connectors: 'com_mindstone_agents_remove_connectors',\n  running: 'com_mindstone_agents_remove_default',\n};\n",
+    spec: LIST_SPEC,
+    kills: [
+      'MindStone > Agents, New agent, Edit and Remove (console #249) Remove stays offered while the agent is running',
+    ],
+  },
+  {
+    id: 'F72',
+    name: "a card's Edit opens the read view",
+    file: LIST,
+    find: '                          onClick={() => navigate(agentDetailPath(agent.id), { state: EDIT_STATE })}\n',
+    replace: '                          onClick={() => navigate(agentDetailPath(agent.id))}\n',
+    spec: LIST_SPEC,
+    kills: [
+      "MindStone > Agents, New agent, Edit and Remove (console #249) a card's Edit opens that agent's page in edit mode",
+    ],
+  },
+  {
+    id: 'F73',
+    name: 'Edit and Remove on a card the gateway marks not addressable',
+    file: LIST,
+    find: '  return agent.addressable === true && canOpenChat(agent);\n',
+    replace: '  return canOpenChat(agent);\n',
+    spec: LIST_SPEC,
+    kills: [
+      'MindStone > Agents, New agent, Edit and Remove (console #249) a read-only card has no Edit or Remove',
+    ],
+  },
+  {
+    id: 'F82',
+    name: 'an agent whose id is new sent as a plain segment',
+    file: LIST,
+    find: "  return PLAIN_SEGMENT.test(text) && text !== '.' && text !== '..' && !NEW_PAGE_SEGMENT.test(text);\n",
+    replace: "  return PLAIN_SEGMENT.test(text) && text !== '.' && text !== '..';\n",
+    spec: NEW_ROUTE_SPEC,
+    kills: [
+      'the New agent route and agents named new (console #249) an agent whose id is new opens its own detail page from its card, not the New agent page',
+    ],
+  },
+  {
+    id: 'F83',
+    name: 'only a lower-case new encoded',
+    file: LIST,
+    find: 'const NEW_PAGE_SEGMENT = /^new$/i;\n',
+    replace: 'const NEW_PAGE_SEGMENT = /^new$/;\n',
+    spec: NEW_ROUTE_SPEC,
+    kills: [
+      'the New agent route and agents named new (console #249) an agent whose id is NEW opens its own detail page from its card, not the New agent page',
+      'the New agent route and agents named new (console #249) an agent whose id is New opens its own detail page from its card, not the New agent page',
+    ],
+  },
+  {
+    id: 'F85',
+    name: 'the New agent page opened by /New and /NEW too',
+    file: ROUTES,
+    find: '              caseSensitive: true,\n',
+    replace: '',
+    spec: NEW_ROUTE_SPEC,
+    kills: [
+      'the New agent route and agents named new (console #249) /mindstone/agents/NEW names no agent and opens no form',
+      'the New agent route and agents named new (console #249) /mindstone/agents/New names no agent and opens no form',
+    ],
+  },
+  {
+    id: 'F71',
+    name: 'after Reload the form keeps the old agent (its next save sends the old values)',
+    file: DETAIL,
+    find: '              key={agent.etag}\n',
+    replace: '',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail, Edit, Change model and Remove (console #249) after a 412, Reload shows the agent as the gateway has it now, and the next save sends its etag',
+    ],
+  },
+  {
+    id: 'F77',
+    name: 'the agent page stays on the removed agent',
+    file: DETAIL,
+    find: "              navigate('/mindstone/agents', { state });\n",
+    replace: '              void state;\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail, Edit, Change model and Remove (console #249) removing from the agent page returns to the list, where it is gone',
+    ],
+  },
+  {
+    id: 'F84',
+    name: 'a write sent when the edit form opens',
+    file: FORM,
+    find: '  const [moreOpen, setMoreOpen] = useState(false);\n',
+    replace:
+      '  const [moreOpen, setMoreOpen] = useState(() => {\n' +
+      '    if (editing) void api.update(agent, { name: agent.name }).catch(() => undefined);\n' +
+      '    return false;\n' +
+      '  });\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail, Edit, Change model and Remove (console #249) Edit opens the form in edit mode on the same route; Cancel returns to the read view',
+    ],
+  },
+  {
+    id: 'F88',
+    name: 'the gateway note on a removal not shown',
+    file: LIST,
+    find: '            {removed.note !== undefined && (\n',
+    replace: '            {false && (\n',
+    spec: LIST_SPEC,
+    kills: [
+      "MindStone > Agents, New agent, Edit and Remove (console #249) a removal from the list: the card is gone, and the gateway's note shows as sent",
+    ],
+  },
+  {
+    id: 'F89',
+    name: 'the gateway note on a removal dropped by the dialog',
+    file: REMOVE,
+    find: "        ...(typeof answer?.note === 'string' ? { note: visibleText(answer.note) } : {}),\n",
+    replace: '',
+    spec: REMOVE_SPEC,
+    kills: [
+      "RemoveAgentDialog hands the page the gateway's note as sent, and no note when none is sent",
+    ],
+  },
 ];
 
 const args = process.argv.slice(2);
@@ -1186,8 +1623,12 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop(signal
 /** Lets a signal that arrived while a spec ran be handled before the next step. */
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-/** Throws when the file does not parse as TypeScript/TSX. */
+/** Throws when the file does not parse as TypeScript/TSX (or, for the English strings, as JSON). */
 function checkParses(path) {
+  if (path.endsWith('.json')) {
+    JSON.parse(readFileSync(path, 'utf8'));
+    return;
+  }
   const result = ts.transpileModule(readFileSync(path, 'utf8'), {
     fileName: path,
     reportDiagnostics: true,
