@@ -2,7 +2,9 @@
  * MindStone settings (MindStone-Agent #38, P2): the Console's view of the
  * gateway admin API, through the server-side proxy at /api/mindstone/admin.
  * Onboarding checklist, per-section config editing (secrets masked), secret
- * storage, and the advanced-settings permission.
+ * storage, and the advanced-settings permission. The raw agents section is
+ * offered only with advanced settings on (MindStone-Agent #534); the Models
+ * page shows each agent's model and sets the available models.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -53,6 +55,8 @@ const SECTIONS = [
   'workspace',
   'tools',
 ];
+/** The raw sections shown only with advanced settings on. */
+const ADVANCED_SECTIONS = new Set(['agents']);
 
 /** Checklist names; a step the gateway adds later shows its own name. */
 const STEP_LABELS: Partial<Record<string, TranslationKeys>> = {
@@ -128,6 +132,17 @@ export default function MindStoneSettingsView() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const advancedOn = permissions?.advancedSettings === true;
+  const sections = useMemo(
+    () => SECTIONS.filter((name) => advancedOn || !ADVANCED_SECTIONS.has(name)),
+    [advancedOn],
+  );
+  // The last permissions read found advanced settings off (turned off here, say) while the agents
+  // section was open: back to routing. An expiry shows only at the next read (a save or a reload).
+  useEffect(() => {
+    if (!sections.includes(section)) setSection('routing');
+  }, [sections, section]);
 
   useEffect(() => {
     setDraft(JSON.stringify(config?.[section] ?? {}, null, 2));
@@ -496,13 +511,21 @@ export default function MindStoneSettingsView() {
                     onChange={(e) => setSection(e.target.value)}
                     aria-label={localize('com_mindstone_config_section')}
                   >
-                    {SECTIONS.map((name) => (
+                    {sections.map((name) => (
                       <option key={name} value={name}>
                         {name}
                       </option>
                     ))}
                   </select>
                 </label>
+                {!advancedOn && (
+                  <p
+                    className="mb-2 text-sm text-text-secondary"
+                    data-testid="ms-config-agents-locked"
+                  >
+                    {localize('com_mindstone_config_agents_locked')}
+                  </p>
+                )}
                 <p className="mb-2 text-sm text-text-secondary">
                   {localize('com_mindstone_secrets_hint', { 0: '{ "set": true }' })}
                 </p>
