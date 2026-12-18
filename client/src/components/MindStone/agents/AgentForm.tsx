@@ -13,7 +13,7 @@
  * again; a stale etag says so and offers Reload. The form has no page around it, so the Agents page
  * and the chat's New agent dialog can both hold it.
  */
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type {
   AgentOptions,
@@ -74,6 +74,11 @@ type Localize = ReturnType<typeof useLocalize>;
 
 function isAdminAgent(agent: AnyAgentView | undefined): agent is AgentView {
   return agent !== undefined && 'pairView' in agent;
+}
+
+/** A sentence read on after other words: "Made from the name" becomes "made from the name". */
+export function sentenceTail(text: string): string {
+  return /^[A-Z][a-z]/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
 }
 
 /** The starter identity the form proposes, from the name and purpose. */
@@ -165,7 +170,8 @@ function AgentFormBody({
   const id = useId();
   const isAdmin = scope === 'admin';
   const editing = mode === 'edit' && agent !== undefined;
-  const adminAgent = isAdminAgent(agent) ? agent : undefined;
+  // An Admin's fields come only with the Admin scope, whatever shape the agent has.
+  const adminAgent = isAdmin && isAdminAgent(agent) ? agent : undefined;
   const placeholderName = adminAgent?.nameIsPlaceholder === true;
 
   const startName = editing && !placeholderName ? agent.name : '';
@@ -197,10 +203,32 @@ function AgentFormBody({
   const [saved, setSaved] = useState(false);
   /** The body of a save refused for want of advanced settings, sent again once they are on. */
   const refused = useRef<CreateAgentBody | UpdateAgentBody | null>(null);
+  /** The draft that body was made from: once the draft differs, the unlock is withdrawn. */
+  const refusedAt = useRef<string | null>(null);
 
   const purposeCheck = checkAgentDescription(purpose);
   const purposeLength = [...purpose.trim()].length;
   const shownIdentity = identityText ?? starterIdentity(name, purpose, localize);
+  const draftKey = JSON.stringify([
+    name,
+    purpose,
+    model,
+    persona,
+    access,
+    askSelf,
+    talks,
+    identityMode,
+    identityText,
+  ]);
+
+  // The grant may only send the body on screen: a change after the refusal withdraws the unlock.
+  useEffect(() => {
+    if (refusedAt.current !== null && refusedAt.current !== draftKey) {
+      refused.current = null;
+      refusedAt.current = null;
+      setErrors(null);
+    }
+  }, [draftKey]);
 
   const changes = (): UpdateAgentBody => {
     if (!editing) return {};
@@ -221,13 +249,20 @@ function AgentFormBody({
     return body;
   };
   const pending = editing ? changes() : {};
-  const nothingChanged = editing && Object.keys(pending).length === 0;
+  /** A purpose changed into one the gateway refuses: a change, and Save says what's wrong. */
+  const purposeBad = editing && purpose !== startPurpose && !purposeCheck.ok;
+  /** A name the agent had, cleared: a change, refused before sending rather than skipped. */
+  const nameEmptied = editing && startName !== '' && !name.trim();
+  const nothingChanged =
+    editing && Object.keys(pending).length === 0 && !purposeBad && !nameEmptied;
 
   /** Checks the form can make before sending: a sentence per field, or none. */
   const localProblems = (): Record<string, string> => {
     const problems: Record<string, string> = {};
-    if (!editing && !name.trim()) problems.name = localize('com_mindstone_agents_name_needed');
-    if (!purposeCheck.ok) {
+    if ((!editing || nameEmptied) && !name.trim()) {
+      problems.name = localize('com_mindstone_agents_name_needed');
+    }
+    if (!purposeCheck.ok && (!editing || purpose !== startPurpose)) {
       problems.purpose = localize(
         purposeCheck.lineBreak
           ? 'com_mindstone_agents_purpose_one_line'
@@ -292,6 +327,7 @@ function AgentFormBody({
       );
       const shown = formErrors(error, shownFields, localize);
       refused.current = shown.advanced ? body : null;
+      refusedAt.current = shown.advanced ? draftKey : null;
       setErrors(shown);
     } finally {
       setSaving(false);
@@ -373,7 +409,9 @@ function AgentFormBody({
         </p>
         {!editing && isAdmin && options.idRule && (
           <p className="text-xs text-text-secondary" data-testid="ms-agent-id-rule">
-            {localize('com_mindstone_agents_id_rule', { 0: visibleText(options.idRule) })}
+            {localize('com_mindstone_agents_id_rule', {
+              0: sentenceTail(visibleText(options.idRule)),
+            })}
           </p>
         )}
         {editing && isAdmin && (
@@ -436,10 +474,11 @@ function AgentFormBody({
         />
       )}
 
-      {isAdmin && (options.personas !== undefined || adminAgent?.persona) && (
+      {isAdmin && ((options.personas ?? []).length > 0 || adminAgent?.persona) && (
         <PersonaChoice
           scope={scope}
           personas={options.personas ?? []}
+          current={adminAgent?.persona ?? undefined}
           value={persona}
           onChange={setPersona}
           error={fieldError('persona')}

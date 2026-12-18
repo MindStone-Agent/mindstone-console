@@ -3,7 +3,7 @@
  * names, the stale-agent sentence with Reload, the advanced-settings unlock for Everyone, the User
  * cap, and the proxy's generic 502.
  */
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { adminAgent, adminOptions, userOptions } from 'test/agentsFixtures';
 import { formErrors, isAdvancedRefusal } from '../agentErrors';
 import { renderWithQueryClient } from 'test/queryClient';
@@ -30,6 +30,8 @@ const USER = '/api/mindstone/agents';
 const AGENT = adminAgent();
 const PATCH_URL = `${ADMIN}/research_bot?ifMatch=${encodeURIComponent(AGENT.etag)}`;
 const GRANT = '/api/mindstone/admin/permissions/advanced';
+
+const ADVANCED_TEXT = 'Opening an agent to everyone needs advanced settings.';
 
 const type = (testId: string, value: string) =>
   fireEvent.change(screen.getByTestId(testId), { target: { value } });
@@ -277,5 +279,75 @@ describe('AgentForm refusals', () => {
     ]);
     fireEvent.click(screen.getByTestId('ms-agent-form-save'));
     await waitFor(() => expect(underField('name')).toBe('<b>Taken</b>\\u{202E}'));
+  });
+
+  it('after a 403 advanced, a change withdraws the unlock, and the next save sends the form on screen', async () => {
+    await openCreate([
+      {
+        throws: refusal(403, {
+          ok: false,
+          error: ADVANCED_TEXT,
+          code: 'advanced',
+          field: 'access',
+        }),
+      },
+      { ok: true, agent: adminAgent({ id: 'writer', name: 'Writer' }) },
+    ]);
+    fireEvent.click(screen.getByTestId('ms-agent-access-everyone'));
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    await waitFor(() => expect(screen.queryByTestId('ms-agent-access-unlock')).not.toBeNull());
+    fireEvent.click(screen.getByTestId('ms-agent-access-admins'));
+    expect(screen.queryByTestId('ms-agent-access-unlock')).toBeNull();
+    expect(posts(ADMIN)).toHaveLength(1);
+    expect(posts(GRANT)).toHaveLength(0);
+    type('ms-agent-purpose-input', 'Writes things.');
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    await waitFor(() => expect(posts(ADMIN)).toHaveLength(2));
+    expect(posts(ADMIN)[1].body).toMatchObject({ access: 'admins', purpose: 'Writes things.' });
+  });
+
+  it('a second 403 advanced never re-sends by itself', async () => {
+    const advanced = refusal(403, {
+      ok: false,
+      error: ADVANCED_TEXT,
+      code: 'advanced',
+      field: 'access',
+    });
+    await openCreate([{ throws: advanced }, { throws: advanced }]);
+    fireEvent.click(screen.getByTestId('ms-agent-access-everyone'));
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    await waitFor(() => expect(screen.queryByTestId('ms-agent-access-unlock')).not.toBeNull());
+    fireEvent.change(screen.getByLabelText('Confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on and save' }));
+    await waitFor(() => expect(posts(ADMIN).length).toBeGreaterThanOrEqual(2));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(posts(ADMIN)).toHaveLength(2);
+    expect(posts(GRANT)).toHaveLength(1);
+    expect(screen.queryByTestId('ms-agent-access-unlock')).not.toBeNull();
+  });
+
+  it('the User scope never shows the unlock: a 403 advanced shows its sentence', async () => {
+    await openCreate(
+      [
+        {
+          throws: refusal(403, {
+            ok: false,
+            error: ADVANCED_TEXT,
+            code: 'advanced',
+            field: 'access',
+          }),
+        },
+      ],
+      'user',
+    );
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    await waitFor(() =>
+      expect(screen.queryByTestId('ms-agent-form-error')?.textContent).toBe(ADVANCED_TEXT),
+    );
+    expect(screen.queryByTestId('ms-agent-access-unlock')).toBeNull();
   });
 });

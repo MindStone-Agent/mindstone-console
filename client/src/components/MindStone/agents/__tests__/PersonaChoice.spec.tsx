@@ -66,4 +66,19 @@ describe('PersonaChoice', () => {
     const { container } = render(<Choice scope="user" />);
     expect(container.innerHTML).toBe('');
   });
+
+  it('a persona the options no longer offer shows as "<name> (not available)", not None', () => {
+    render(
+      <PersonaChoice
+        scope="admin"
+        personas={PERSONAS}
+        current={{ id: 'ghost', name: 'Ghost' }}
+        value="ghost"
+        onChange={() => undefined}
+      />,
+    );
+    const select = screen.getByTestId('ms-agent-persona-select') as HTMLSelectElement;
+    expect(select.value).toBe('ghost');
+    expect(select.selectedOptions[0]?.textContent).toBe('Ghost (not available)');
+  });
 });

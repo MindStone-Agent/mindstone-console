@@ -60,6 +60,13 @@ const ONE_WAY = adminTalksInput(
   adminOptions(),
 );
 
+const ADMIN_OFF_NOTE =
+  "Turning this off takes this agent out of every other agent's list. Turning it back on doesn't restore your earlier choices. It then talks with every agent whose switch is on.";
+const USER_OFF_NOTE =
+  "While this is off, this agent doesn't ask your other agents and they don't ask it. Turning it back on brings back the pairs you chose before.";
+const OTHERS_OFF_NOTE =
+  "Pairs with agents whose own switch is off stay off until that agent's switch is on.";
+
 const pairBox = (id: string) => screen.getByTestId(`ms-talks-pair-toggle-${id}`);
 const switchBox = () => screen.getByTestId('ms-talks-switch');
 
@@ -79,7 +86,10 @@ function structure(container: HTMLElement): string[] {
       element.getAttribute('role') ?? '',
       element.getAttribute('aria-checked') ?? '',
       (element as HTMLButtonElement).disabled ? 'disabled' : '',
-      element.children.length === 0 ? (element.textContent ?? '') : '',
+      // The off note's words differ on purpose: each says what the switch does in its own scope.
+      element.children.length === 0 && element.getAttribute('data-testid') !== 'ms-talks-off-note'
+        ? (element.textContent ?? '')
+        : '',
     ].join('|'),
   );
 }
@@ -131,6 +141,7 @@ describe('TalksWithChoice', () => {
         { id: 'ua-cccccccccccc', name: 'Writer', state: 'off' },
       ],
       available: { ok: true },
+      remembersPairs: true,
     });
     const off = userAgent({ talks: false, talksWith: [] });
     expect(userTalksInput(off, own).talks).toBe('off');
@@ -311,7 +322,7 @@ describe('TalksWithChoice', () => {
     );
     expect(pairBox('writer')).toBeDisabled();
     expect(describedText(pairBox('writer'))).toContain(
-      "Change it with that agent's Talks to my other agents switch.",
+      "Writer's own switch sets this. Change it with the Talks to my other agents switch on Writer's page.",
     );
     fireEvent.click(pairBox('default'));
     fireEvent.click(pairBox('writer'));
@@ -340,5 +351,113 @@ describe('TalksWithChoice', () => {
     expect(pairBox('x').querySelector('b')).toBeNull();
     expect(pairBox('x').textContent).toContain('<b>Bold</b>');
     expect(pairBox('x').textContent).not.toContain('‮');
+  });
+
+  it("Admin scope: the off note stays while the switch is off and never says the User scope's words", () => {
+    render(<Harness input={adminTalksInput(adminAgent(), adminOptions())} />);
+    expect(describedText(switchBox())).toBe(ADMIN_OFF_NOTE);
+    fireEvent.click(switchBox());
+    expect(switchBox()).toHaveAttribute('aria-checked', 'false');
+    expect(describedText(switchBox())).toBe(ADMIN_OFF_NOTE);
+    expect(document.body.textContent).not.toContain(USER_OFF_NOTE);
+  });
+
+  it('User scope: off only pauses asking, and turning it back on brings back the saved pair choices', () => {
+    const own = userAgents();
+    const paused = userAgent({
+      talks: false,
+      talksWith: [],
+      talksOffWith: ['ua-cccccccccccc'],
+    });
+    const input = userTalksInput(paused, own);
+    const onDraft = jest.fn();
+    render(<Harness input={input} scope="user" onDraft={onDraft} />);
+    expect(describedText(switchBox())).toBe(USER_OFF_NOTE);
+    expect(document.body.textContent).not.toContain(ADMIN_OFF_NOTE);
+    fireEvent.click(switchBox());
+    expect(screen.queryByTestId('ms-talks-on-note')).toBeNull();
+    expect(document.body.textContent).not.toContain("aren't remembered");
+    expect(describedText(switchBox())).toBe(USER_OFF_NOTE);
+    expect(pairBox('ua-bbbbbbbbbbbb')).toHaveAttribute('aria-checked', 'true');
+    expect(pairBox('ua-cccccccccccc')).toHaveAttribute('aria-checked', 'false');
+    const draft = onDraft.mock.calls.at(-1)[0] as TalksDraft;
+    expect(talksChanges(input, draft)).toEqual({ talks: true });
+  });
+
+  it('User scope: turning the switch off and on again sends no pairs', () => {
+    const own = userAgents();
+    const input = userTalksInput(own[0], own);
+    const onDraft = jest.fn();
+    render(<Harness input={input} scope="user" onDraft={onDraft} />);
+    fireEvent.click(switchBox());
+    expect(describedText(switchBox())).toBe(USER_OFF_NOTE);
+    fireEvent.click(switchBox());
+    expect(pairBox('ua-bbbbbbbbbbbb')).toHaveAttribute('aria-checked', 'true');
+    expect(pairBox('ua-cccccccccccc')).toHaveAttribute('aria-checked', 'false');
+    const draft = onDraft.mock.calls.at(-1)[0] as TalksDraft;
+    expect(talksChanges(input, draft)).toEqual({});
+  });
+
+  it('a new agent, or one switched back on, says pairs with agents whose switch is off stay off', () => {
+    const view = render(<Harness input={adminNewTalksInput(adminOptions())} />);
+    expect(screen.queryByTestId('ms-talks-others-off-note')?.textContent).toBe(OTHERS_OFF_NOTE);
+    view.unmount();
+    render(
+      <Harness
+        input={adminTalksInput(
+          adminAgent({
+            talks: { state: 'off' },
+            pairView: [{ id: 'writer', name: 'Writer', state: 'off' }],
+          }),
+          adminOptions(),
+        )}
+      />,
+    );
+    expect(screen.queryByTestId('ms-talks-others-off-note')).toBeNull();
+    fireEvent.click(switchBox());
+    expect(screen.queryByTestId('ms-talks-others-off-note')?.textContent).toBe(OTHERS_OFF_NOTE);
+  });
+
+  it('every aria-describedby in the control names an element that is shown', () => {
+    const own = userAgents();
+    const cases: [TalksInput, AgentsScope, number][] = [
+      [adminTalksInput(adminAgent(), adminOptions()), 'admin', 1],
+      [adminTalksInput(adminAgent({ talks: { state: 'off' } }), adminOptions()), 'admin', 1],
+      [
+        adminTalksInput(
+          adminAgent({ talks: { state: 'config', reason: 'Set in config.' } }),
+          adminOptions(),
+        ),
+        'admin',
+        0,
+      ],
+      [userTalksInput(userAgent({ talks: false, talksWith: [] }), own), 'user', 1],
+      [
+        adminTalksInput(
+          adminAgent(),
+          adminOptions({ delegationAvailable: { ok: false, reason: 'Off.' } }),
+        ),
+        'admin',
+        0,
+      ],
+    ];
+    for (const [input, scope, clicks] of cases) {
+      const view = render(<Harness input={input} scope={scope} />);
+      for (let i = 0; i <= clicks; i += 1) {
+        for (const element of Array.from(document.querySelectorAll('[aria-describedby]'))) {
+          for (const ref of (element.getAttribute('aria-describedby') ?? '')
+            .split(' ')
+            .filter(Boolean)) {
+            expect([
+              element.getAttribute('data-testid'),
+              ref,
+              document.getElementById(ref) !== null,
+            ]).toEqual([element.getAttribute('data-testid'), ref, true]);
+          }
+        }
+        if (i < clicks) fireEvent.click(switchBox());
+      }
+      view.unmount();
+    }
   });
 });

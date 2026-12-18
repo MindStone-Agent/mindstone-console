@@ -260,4 +260,35 @@ describe('AgentForm (edit)', () => {
       ]);
     }
   });
+
+  it("an invalid purpose as the only change says what's wrong, not that nothing changed", async () => {
+    await openEdit(adminAgent());
+    type('ms-agent-purpose-input', 'one two');
+    const saveButton = screen.getByTestId('ms-agent-form-save');
+    expect(saveButton).not.toBeDisabled();
+    expect(screen.queryByText('Nothing has changed yet.')).toBeNull();
+    fireEvent.click(saveButton);
+    expect(patched()).toEqual([]);
+    expect(screen.queryByText('Keep the purpose to one line.')).not.toBeNull();
+  });
+
+  it('a cleared name is refused before sending, alone or beside another change', async () => {
+    await openEdit(adminAgent());
+    type('ms-agent-name-input', '');
+    expect(screen.getByTestId('ms-agent-form-save')).not.toBeDisabled();
+    type('ms-agent-purpose-input', 'Finds sources.');
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    expect(patched()).toEqual([]);
+    expect(screen.queryByText('Give the agent a name.')).not.toBeNull();
+  });
+
+  it("a User-scope form never takes an Admin agent's placeholder name or fields", async () => {
+    await openEdit(
+      adminAgent({ name: 'MindStone (research_bot)', nameIsPlaceholder: true }),
+      'user',
+    );
+    expect((screen.getByTestId('ms-agent-name-input') as HTMLInputElement).value).toBe(
+      'MindStone (research_bot)',
+    );
+  });
 });

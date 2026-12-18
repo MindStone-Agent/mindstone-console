@@ -89,8 +89,9 @@ const MUTANTS = [
     id: 'F6',
     name: 'a line break in the purpose allowed before sending',
     file: FORM,
-    find: '    if (!purposeCheck.ok) {\n',
-    replace: '    if (!purposeCheck.ok && !purposeCheck.lineBreak) {\n',
+    find: '    if (!purposeCheck.ok && (!editing || purpose !== startPurpose)) {\n',
+    replace:
+      '    if (!purposeCheck.ok && !purposeCheck.lineBreak && (!editing || purpose !== startPurpose)) {\n',
     spec: CREATE_SPEC,
     kills: [
       'AgentForm (create) purpose shows its counter and the hint, and a line break or 161st character is refused before sending',
@@ -316,7 +317,7 @@ const MUTANTS = [
     id: 'F27',
     name: 'the not-remembered note removed when the switch goes back on',
     file: TALKS,
-    find: '        {switchedBackOn && (\n',
+    find: '        {forgetNote && (\n',
     replace: '        {false && (\n',
     spec: TALKS_SPEC,
     kills: ['TalksWithChoice turning the switch back on shows the not-remembered note before Save'],
@@ -325,7 +326,7 @@ const MUTANTS = [
     id: 'F27b',
     name: 'the switch no longer says what turning it off does',
     file: TALKS,
-    find: "        {value.talks === 'on' && !switchedBackOn && (\n",
+    find: '        {offNoteShown && (\n',
     replace: '        {false && (\n',
     spec: TALKS_SPEC,
     kills: [
@@ -445,7 +446,7 @@ const MUTANTS = [
     name: "a User's agent offered a persona",
     file: FORM,
     find:
-      '      {isAdmin && (options.personas !== undefined || adminAgent?.persona) && (\n' +
+      '      {isAdmin && ((options.personas ?? []).length > 0 || adminAgent?.persona) && (\n' +
       '        <PersonaChoice\n' +
       '          scope={scope}\n',
     replace:
@@ -553,7 +554,7 @@ const MUTANTS = [
     id: 'F61',
     name: 'the persona step keyed on the scope instead of the options',
     file: FORM,
-    find: '      {isAdmin && (options.personas !== undefined || adminAgent?.persona) && (\n',
+    find: '      {isAdmin && ((options.personas ?? []).length > 0 || adminAgent?.persona) && (\n',
     replace: '      {isAdmin && (\n',
     spec: CREATE_SPEC,
     kills: ['AgentForm (create) options without personas render no persona step'],
@@ -586,6 +587,221 @@ const MUTANTS = [
       '      const result = await request.post(base, body);\n',
     spec: API_SPEC,
     kills: ['useAgentsApi no write posts permissions/advanced unless a 403 advanced came first'],
+  },
+
+  // Review round 1.
+  {
+    id: 'R1',
+    name: 'the unlock kept after the draft changed (the grant could send the refused body)',
+    file: FORM,
+    find: '    if (refusedAt.current !== null && refusedAt.current !== draftKey) {\n',
+    replace: '    if (false) {\n',
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals after a 403 advanced, a change withdraws the unlock, and the next save sends the form on screen',
+    ],
+  },
+  {
+    id: 'R2',
+    name: 'a second 403 advanced re-sends by itself',
+    file: FORM,
+    find: '                  if (refused.current) await send(refused.current);\n',
+    replace:
+      '                  if (refused.current) await send(refused.current);\n' +
+      '                  if (refused.current) await send(refused.current);\n',
+    spec: ERRORS_SPEC,
+    kills: ['AgentForm refusals a second 403 advanced never re-sends by itself'],
+  },
+  {
+    id: 'R3',
+    name: 'a User-scope 403 advanced read as the unlock (silence, no sentence)',
+    file: ERRORS,
+    find: "  if (isAdvancedRefusal(error) && known.includes('access')) {\n",
+    replace: '  if (isAdvancedRefusal(error)) {\n',
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals the User scope never shows the unlock: a 403 advanced shows its sentence',
+    ],
+  },
+  {
+    id: 'R4',
+    name: 'an invalid purpose as the only change reads as nothing changed',
+    file: FORM,
+    find: '    editing && Object.keys(pending).length === 0 && !purposeBad && !nameEmptied;\n',
+    replace: '    editing && Object.keys(pending).length === 0 && !nameEmptied;\n',
+    spec: EDIT_SPEC,
+    kills: [
+      "AgentForm (edit) an invalid purpose as the only change says what's wrong, not that nothing changed",
+    ],
+  },
+  {
+    id: 'R5',
+    name: 'a cleared name skipped silently when editing',
+    file: FORM,
+    find: '    if ((!editing || nameEmptied) && !name.trim()) {\n',
+    replace: '    if (!editing && !name.trim()) {\n',
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) a cleared name is refused before sending, alone or beside another change',
+    ],
+  },
+  {
+    id: 'R6',
+    name: "each scope's off note swapped for the other's",
+    file: TALKS,
+    find:
+      '              input.remembersPairs\n' +
+      "                ? 'com_mindstone_agents_talks_off_note_user'\n" +
+      "                : 'com_mindstone_agents_talks_off_note',\n",
+    replace:
+      '              input.remembersPairs\n' +
+      "                ? 'com_mindstone_agents_talks_off_note'\n" +
+      "                : 'com_mindstone_agents_talks_off_note_user',\n",
+    spec: TALKS_SPEC,
+    kills: [
+      "TalksWithChoice Admin scope: the off note stays while the switch is off and never says the User scope's words",
+      'TalksWithChoice User scope: off only pauses asking, and turning it back on brings back the saved pair choices',
+    ],
+  },
+  {
+    id: 'R7',
+    name: "the Admin's not-remembered note shown in the User scope",
+    file: TALKS,
+    find: '  const forgetNote = switchedBackOn && !input.remembersPairs;\n',
+    replace: '  const forgetNote = switchedBackOn;\n',
+    spec: TALKS_SPEC,
+    kills: [
+      'TalksWithChoice User scope: off only pauses asking, and turning it back on brings back the saved pair choices',
+    ],
+  },
+  {
+    id: 'R8',
+    name: "a User's switch back on checks every pair instead of the saved choices",
+    file: TALKS,
+    find: "              input.talks === 'on' || input.remembersPairs ? pair.state : ('on' as const),\n",
+    replace: "              input.talks === 'on' ? pair.state : ('on' as const),\n",
+    spec: TALKS_SPEC,
+    kills: [
+      'TalksWithChoice User scope: off only pauses asking, and turning it back on brings back the saved pair choices',
+    ],
+  },
+  {
+    id: 'R9',
+    name: "a User's switch back on compared with every pair on (sends pairs nobody changed)",
+    file: TALKS_INPUT,
+    find: "  const switchedOn = draft.talks === 'on' && input.talks !== 'on' && !input.remembersPairs;\n",
+    replace: "  const switchedOn = draft.talks === 'on' && input.talks !== 'on';\n",
+    spec: TALKS_SPEC,
+    kills: [
+      'TalksWithChoice User scope: off only pauses asking, and turning it back on brings back the saved pair choices',
+    ],
+  },
+  {
+    id: 'R10',
+    name: "a paused User agent's pairs read from talksWith instead of the kept choices",
+    file: TALKS_INPUT,
+    find: '(switchOn ? talksWith.has(other.id) : !offWith.has(other.id))',
+    replace: 'talksWith.has(other.id)',
+    spec: TALKS_SPEC,
+    kills: [
+      'TalksWithChoice User scope: off only pauses asking, and turning it back on brings back the saved pair choices',
+    ],
+  },
+  {
+    id: 'R11',
+    name: 'the off note hidden while the switch is off',
+    file: TALKS,
+    find: "  const offNoteShown = value.talks !== 'config' && !forgetNote;\n",
+    replace: "  const offNoteShown = value.talks === 'on' && !forgetNote;\n",
+    spec: TALKS_SPEC,
+    kills: [
+      "TalksWithChoice Admin scope: the off note stays while the switch is off and never says the User scope's words",
+    ],
+  },
+  {
+    id: 'R12',
+    name: 'the switch described by a note that is not shown',
+    file: TALKS,
+    find: '  else if (forgetNote) switchReasonId = onNoteId;\n',
+    replace: '  else if (forgetNote) switchReasonId = offNoteId;\n',
+    spec: TALKS_SPEC,
+    kills: ['TalksWithChoice every aria-describedby in the control names an element that is shown'],
+  },
+  {
+    id: 'R13',
+    name: 'a persona the options no longer offer shown as None',
+    file: PERSONA,
+    find: '        {missing && (\n',
+    replace: '        {false && (\n',
+    spec: PERSONA_SPEC,
+    kills: [
+      'PersonaChoice a persona the options no longer offer shows as "<name> (not available)", not None',
+    ],
+  },
+  {
+    id: 'R14',
+    name: 'the persona step shown for an empty persona list',
+    file: FORM,
+    find: '      {isAdmin && ((options.personas ?? []).length > 0 || adminAgent?.persona) && (\n',
+    replace: '      {isAdmin && (options.personas !== undefined || adminAgent?.persona) && (\n',
+    spec: CREATE_SPEC,
+    kills: ['AgentForm (create) options with an empty persona list render no persona step'],
+  },
+  {
+    id: 'R15',
+    name: "an Admin agent's fields taken in the User scope",
+    file: FORM,
+    find: '  const adminAgent = isAdmin && isAdminAgent(agent) ? agent : undefined;\n',
+    replace: '  const adminAgent = isAdminAgent(agent) ? agent : undefined;\n',
+    spec: EDIT_SPEC,
+    kills: [
+      "AgentForm (edit) a User-scope form never takes an Admin agent's placeholder name or fields",
+    ],
+  },
+  {
+    id: 'R16',
+    name: 'the id rule read on with its capital (two colons in one line)',
+    file: FORM,
+    find: '              0: sentenceTail(visibleText(options.idRule)),\n',
+    replace: '              0: visibleText(options.idRule),\n',
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) before saving, the id rule (options.idRule) shows under Name; after 201 the id is shown read-only and has no input',
+    ],
+  },
+  {
+    id: 'R17',
+    name: "the other agent's switch reason without its name",
+    file: TALKS,
+    find: "      return localize('com_mindstone_agents_talks_pair_askable', { 0: visibleText(pair.name) });\n",
+    replace: "      return localize('com_mindstone_agents_talks_pair_askable');\n",
+    spec: TALKS_SPEC,
+    kills: [
+      "TalksWithChoice a one-way pair set by the install's list or an agent's own switch can't change here, and says where",
+    ],
+  },
+  {
+    id: 'R18',
+    name: 'the ready line names the id instead of the name',
+    file: FORM,
+    find: "          {localize('com_mindstone_agents_created', { 0: visibleText(created.name) })}\n",
+    replace:
+      "          {localize('com_mindstone_agents_created', { 0: visibleText(created.id) })}\n",
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) before saving, the id rule (options.idRule) shows under Name; after 201 the id is shown read-only and has no input',
+    ],
+  },
+  {
+    id: 'R19',
+    name: 'the line about agents whose own switch is off removed',
+    file: TALKS,
+    find: '        {othersOffNote && (\n',
+    replace: '        {false && (\n',
+    spec: TALKS_SPEC,
+    kills: [
+      'TalksWithChoice a new agent, or one switched back on, says pairs with agents whose switch is off stay off',
+    ],
   },
 ];
 

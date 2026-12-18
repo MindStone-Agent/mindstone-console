@@ -11,6 +11,7 @@ import { useLocalize } from '~/hooks';
 export default function PersonaChoice({
   scope,
   personas,
+  current,
   value,
   onChange,
   error,
@@ -18,6 +19,8 @@ export default function PersonaChoice({
 }: {
   scope: AgentsScope;
   personas: PersonaOption[];
+  /** The agent's persona now, shown even when the options no longer offer it. */
+  current?: { id: string; name: string };
   /** The persona's id, or null for none. */
   value: string | null;
   onChange: (persona: string | null) => void;
@@ -28,6 +31,9 @@ export default function PersonaChoice({
   const id = useId();
   if (scope !== 'admin') return null;
   const chosen = personas.find((persona) => persona.id === value);
+  // The agent's persona, gone from the options: named as not available, never shown as None.
+  const missing =
+    current && !personas.some((persona) => persona.id === current.id) ? current : undefined;
   const errorId = `${id}-error`;
   return (
     <div className="flex flex-col gap-1" data-testid="ms-agent-form-persona">
@@ -44,6 +50,13 @@ export default function PersonaChoice({
         data-testid="ms-agent-persona-select"
       >
         <option value="">{localize('com_mindstone_agents_persona_none')}</option>
+        {missing && (
+          <option value={missing.id} data-testid="ms-agent-persona-unavailable">
+            {localize('com_mindstone_agents_persona_unavailable', {
+              0: visibleText(missing.name),
+            })}
+          </option>
+        )}
         {personas.map((persona) => (
           <option key={persona.id} value={persona.id}>
             {visibleText(persona.name)}

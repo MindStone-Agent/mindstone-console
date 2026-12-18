@@ -3,9 +3,14 @@
  * same control for an Admin's configured agents and a User's own agents (MindStone-Agent #534, the
  * one-model condition). Each scope's view is mapped to the one input this takes (talksInput.ts).
  *
- * - The switch is on, off, or set one way in the config. Turning it off takes the agent out of every
- *   other agent's list, and the control says so where it is turned off. Turning it back on doesn't
- *   bring back earlier choices.
+ * - The switch is on, off, or set one way in the config. Its note says what turning it off does in
+ *   this scope, and stays shown while it is off:
+ *   - An Admin's agent: turning it off takes the agent out of every other agent's list, and turning
+ *     it back on doesn't bring back earlier choices (the config keeps none).
+ *   - A User's agent: turning it off only pauses asking; the pair choices are kept, and turning it
+ *     back on brings them back.
+ * - A new agent, or one switched back on, joins every pair, but a pair with an agent whose own
+ *   switch is off stays off until that switch is on, and the control says so.
  * - A pair is on, off, or one-way (set in the config). A one-way pair is never shown as checked or
  *   unchecked. Changing it, or a switch set in config, opens a confirm with two choices, each sent
  *   with `confirmOneWay`; Cancel changes nothing.
@@ -57,17 +62,25 @@ export default function TalksWithChoice({
     : visibleText(input.available.reason ?? localize('com_mindstone_agents_talks_unavailable'));
   const unavailableId = `${id}-unavailable`;
   const offNoteId = `${id}-off-note`;
+  const onNoteId = `${id}-on-note`;
   const pairsOffId = `${id}-pairs-off`;
   const locked = unavailable || disabled;
 
   const switchChecked: boolean | 'mixed' =
     value.talks === 'config' ? 'mixed' : value.talks === 'on';
   const switchedBackOn = value.talks === 'on' && input.talks !== 'on';
+  /** An Admin's switch, back on: earlier choices aren't remembered, said before Save. */
+  const forgetNote = switchedBackOn && !input.remembersPairs;
+  /** What turning the switch off does, in this scope: shown whether it is on or off. */
+  const offNoteShown = value.talks !== 'config' && !forgetNote;
+  const othersOffNote = value.talks === 'on' && (input.isNew === true || switchedBackOn);
 
-  /** What explains the switch: why it can't change, how config sets it, or what turning it off does. */
-  let switchReasonId = offNoteId;
+  /** What explains the switch, if anything is shown: why it can't change, config, or a note. */
+  let switchReasonId: string | undefined;
   if (unavailable) switchReasonId = unavailableId;
   else if (value.talks === 'config') switchReasonId = `${id}-config`;
+  else if (forgetNote) switchReasonId = onNoteId;
+  else if (offNoteShown) switchReasonId = offNoteId;
 
   /** What explains a pair row, if anything: why nothing can change, the switch, or the row's reason. */
   const pairReasonId = (reasonId: string, explained: boolean): string | undefined => {
@@ -77,13 +90,14 @@ export default function TalksWithChoice({
   };
 
   const setSwitch = (talks: TalksDraft['talks'], confirmOneWay = value.confirmOneWay) => {
-    // Back on: as the agent has it now when it was on, else the fresh default (every pair on).
+    // Back on: the kept choices (a User's agent), as it has them now when it was on, else the fresh
+    // default (every pair on).
     const pairs =
       talks === 'on' && value.talks !== 'on'
         ? Object.fromEntries(
             input.pairs.map((pair) => [
               pair.id,
-              input.talks === 'on' ? pair.state : ('on' as const),
+              input.talks === 'on' || input.remembersPairs ? pair.state : ('on' as const),
             ]),
           )
         : value.pairs;
@@ -117,7 +131,7 @@ export default function TalksWithChoice({
       return localize('com_mindstone_agents_talks_pair_install');
     }
     if (pair.reasonCode === 'not_askable') {
-      return localize('com_mindstone_agents_talks_pair_askable');
+      return localize('com_mindstone_agents_talks_pair_askable', { 0: visibleText(pair.name) });
     }
     return null;
   };
@@ -184,19 +198,28 @@ export default function TalksWithChoice({
             {input.talksReason ? ` ${visibleText(input.talksReason)}` : ''}
           </p>
         )}
-        {value.talks === 'on' && !switchedBackOn && (
+        {offNoteShown && (
           <p id={offNoteId} className="text-xs text-text-secondary" data-testid="ms-talks-off-note">
-            {localize('com_mindstone_agents_talks_off_note')}
+            {localize(
+              input.remembersPairs
+                ? 'com_mindstone_agents_talks_off_note_user'
+                : 'com_mindstone_agents_talks_off_note',
+            )}
           </p>
         )}
-        {switchedBackOn && (
+        {forgetNote && (
           <p
-            id={offNoteId}
+            id={onNoteId}
             role="status"
             className="text-xs text-text-warning"
             data-testid="ms-talks-on-note"
           >
             {localize('com_mindstone_agents_talks_on_note')}
+          </p>
+        )}
+        {othersOffNote && (
+          <p className="text-xs text-text-secondary" data-testid="ms-talks-others-off-note">
+            {localize('com_mindstone_agents_talks_others_off')}
           </p>
         )}
       </div>

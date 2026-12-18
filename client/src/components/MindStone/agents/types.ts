@@ -89,6 +89,8 @@ export type UserAgentView = {
   talks?: boolean;
   /** The owner's other agents this one talks with now. */
   talksWith?: string[];
+  /** The owner's other agents this one's pairs are turned off with, kept while its switch is off. */
+  talksOffWith?: string[];
   talksAvailable?: TalksAvailable;
 };
 
@@ -168,6 +170,10 @@ export type TalksInput = {
     /** The Admin manages this User's setting: shown, never changed. */
     managed?: boolean;
   };
+  /** The pair choices outlive the switch (a User's agents): turning it back on brings them back. */
+  remembersPairs?: boolean;
+  /** A new agent: it joins every pair. */
+  isNew?: boolean;
 };
 
 /** The control's chosen state. */

@@ -68,14 +68,12 @@ describe('AgentForm (create)', () => {
   it('before saving, the id rule (options.idRule) shows under Name; after 201 the id is shown read-only and has no input', async () => {
     await openForm();
     expect(screen.getByTestId('ms-agent-id-rule').textContent).toBe(
-      'Its id: Made from the name: lower-case letters, digits and hyphens.',
+      'Its id is made from the name: lower-case letters, digits and hyphens.',
     );
     type('ms-agent-name-input', 'Writer');
     fireEvent.click(screen.getByTestId('ms-agent-form-save'));
     expect((await screen.findByTestId('ms-agent-form-created-id')).textContent).toBe('writer');
-    expect(screen.getByTestId('ms-agent-form-created').textContent).toContain(
-      'Writer was created.',
-    );
+    expect(screen.getByTestId('ms-agent-form-created').textContent).toContain('Writer is ready.');
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
@@ -224,6 +222,12 @@ describe('AgentForm (create)', () => {
     await openForm();
     expect(screen.getByTestId('ms-agent-access-admins')).toBeChecked();
     expect(screen.getByTestId('ms-agent-access-everyone')).not.toBeChecked();
+  });
+
+  it('options with an empty persona list render no persona step', async () => {
+    serve(adminOptions({ personas: [] }));
+    await openForm();
+    expect(screen.queryByTestId('ms-agent-form-persona')).toBeNull();
   });
 
   it('options without personas render no persona step', async () => {

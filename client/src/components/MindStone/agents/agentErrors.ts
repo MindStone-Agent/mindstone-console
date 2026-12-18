@@ -87,7 +87,8 @@ export function formErrors(
   if (refusal.status === 412) {
     return { fields: {}, general: localize('com_mindstone_agents_stale'), stale: true };
   }
-  if (isAdvancedRefusal(error)) {
+  // The unlock lives under Who can use it; a form without it (a User's) shows the sentence instead.
+  if (isAdvancedRefusal(error) && known.includes('access')) {
     return { fields: {}, advanced: true };
   }
   if (refusal.status === undefined || refusal.status >= 500) {

@@ -34,32 +34,41 @@ export function adminNewTalksInput(options?: AgentOptions): TalksInput {
       state: 'on' as const,
     })),
     available: options?.delegationAvailable ?? { ok: true },
+    isNew: true,
   };
 }
 
 /**
- * A User's agent: its switch (absent means on), a pair with each of the owner's other agents (on
- * when the gateway lists it in talksWith), and why the switch can't change, if it can't. When the
- * Admin manages the setting, the control shows it and never changes it.
+ * A User's agent: its switch (absent means on), a pair with each of the owner's other agents, and
+ * why the switch can't change, if it can't. When the Admin manages the setting, the control shows
+ * it and never changes it.
+ *
+ * A User's pair choices are kept apart from the switch (talksOffWith), so the switch only pauses
+ * them: with the switch on, a pair is on when the gateway lists it in talksWith; with the switch
+ * off, a pair shows the choice kept for it (on unless talksOffWith names it), which turning the
+ * switch back on brings back.
  */
 export function userTalksInput(agent: UserAgentView, ownAgents: UserAgentView[]): TalksInput {
   const talksWith = new Set(agent.talksWith ?? []);
+  const offWith = new Set(agent.talksOffWith ?? []);
+  const switchOn = agent.talks !== false;
   const available = agent.talksAvailable ?? { ok: true };
   const managed = available.code === 'policy';
   return {
-    talks: agent.talks === false ? 'off' : 'on',
+    talks: switchOn ? 'on' : 'off',
     pairs: ownAgents
       .filter((other) => other.id !== agent.id)
       .map(
         (other): AgentPairView => ({
           id: other.id,
           name: other.name,
-          state: talksWith.has(other.id) ? 'on' : 'off',
+          state: (switchOn ? talksWith.has(other.id) : !offWith.has(other.id)) ? 'on' : 'off',
         }),
       ),
     available: managed
       ? { ok: false, managed: true, ...(available.reason ? { reason: available.reason } : {}) }
       : { ok: available.ok, ...(available.reason ? { reason: available.reason } : {}) },
+    remembersPairs: true,
   };
 }
 
@@ -73,14 +82,15 @@ export function draftFromInput(input: TalksInput): TalksDraft {
 }
 
 /**
- * The pairs' states a save is compared with. Turning the switch on from off (or from a state set in
- * config) restores the fresh agent's default, every pair on, so the pairs are compared with that.
+ * The pairs' states a save is compared with. For an Admin's agent, turning the switch on from off
+ * (or from a state set in config) restores the fresh agent's default, every pair on, so the pairs
+ * are compared with that. A User's agent keeps its pair choices, so they are compared as they are.
  */
 function baselinePairs(
   input: TalksInput,
   draft: TalksDraft,
 ): Record<string, AgentPairView['state']> {
-  const switchedOn = draft.talks === 'on' && input.talks !== 'on';
+  const switchedOn = draft.talks === 'on' && input.talks !== 'on' && !input.remembersPairs;
   return Object.fromEntries(
     input.pairs.map((pair) => [pair.id, switchedOn ? ('on' as const) : pair.state]),
   );
