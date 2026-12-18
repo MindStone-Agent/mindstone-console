@@ -3,7 +3,8 @@
  * Mutation check for the Agents page's agent form and its choices (console #249, part 1): the
  * shared hook client/src/components/MindStone/agents/useAgentsApi.ts, the form AgentForm.tsx, its
  * choices (ModelChoice, ModelLockedNote, PersonaChoice, AccessChoice, TalksWithChoice with
- * AskSelfOption), and the refusal and talk helpers (agentErrors.ts, talksInput.ts). Each mutant
+ * AskSelfOption), the advanced-settings prompt it holds (AdvancedRetry.tsx), and the refusal and talk
+ * helpers (agentErrors.ts, talksInput.ts). Each mutant
  * breaks one rule in the real code; the test named for that rule must then fail on an assertion. A
  * mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -38,6 +39,7 @@ const LOCKED = `${DIR}/ModelLockedNote.tsx`;
 const PERSONA = `${DIR}/PersonaChoice.tsx`;
 const ACCESS = `${DIR}/AccessChoice.tsx`;
 const API = `${DIR}/useAgentsApi.ts`;
+const ADVANCED_RETRY = 'client/src/components/MindStone/AdvancedRetry.tsx';
 const SPECS = 'src/components/MindStone/agents/__tests__';
 const CREATE_SPEC = `${SPECS}/AgentForm.create.spec.tsx`;
 const EDIT_SPEC = `${SPECS}/AgentForm.edit.spec.tsx`;
@@ -853,7 +855,6 @@ const MUTANTS = [
     spec: ERRORS_SPEC,
     kills: [
       'AgentForm refusals turning advanced settings on sends no save: only the grant route is called until Save',
-      'AgentForm refusals a Save clicked while the grant is in flight is the only save: the grant settling sends nothing',
     ],
   },
   {
@@ -968,6 +969,89 @@ const MUTANTS = [
     spec: CREATE_SPEC,
     kills: [
       "AgentForm (create) a new agent reads the agents list: a pair with an agent whose switch is off starts off and isn't sent",
+    ],
+  },
+  {
+    id: 'G10',
+    name: "a failed read of the agents list leaves the new-agent form loading",
+    file: FORM,
+    find: '    api.list.data === undefined && (userEdit || (adminCreate && !api.list.isError));\n',
+    replace: '    api.list.data === undefined && (userEdit || adminCreate);\n',
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) the agents list could not be read the form still opens, every pair shown on with the others-off note, and no pairs are sent',
+      'AgentForm (create) the agents list could not be read a refused save sends no pairs, shows the refusal, and shows no created screen',
+    ],
+  },
+  {
+    id: 'G11',
+    name: 'a save leaves the grant status shown',
+    file: FORM,
+    find: '    setGranted(false);\n',
+    replace: '',
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) a save in flight a Save that succeeds after the grant shows Saved and drops the grant status',
+    ],
+  },
+  {
+    id: 'G12',
+    name: "a new agent's pair with a config-set switch read as switched off",
+    file: TALKS_INPUT,
+    find:
+      "      if (theirs === 'config') {\n" +
+      "        return { id: agent.id, name: agent.name, state: 'off', otherSwitchConfig: true };\n" +
+      '      }\n',
+    replace: '',
+    spec: CREATE_SPEC,
+    kills: [
+      "AgentForm (create) a pair with an agent whose switch is set in the config is locked, says the form doesn't set it, and isn't sent",
+    ],
+  },
+  {
+    id: 'G13',
+    name: 'Save left enabled while the grant runs',
+    file: FORM,
+    find:
+      '  } else if (granting) {\n' +
+      "    saveBlocked = localize('com_mindstone_agents_waiting_for_advanced');\n",
+    replace: '',
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals the grant and a save never run together while the grant runs, Save waits and says why, and neither a click nor a submit sends',
+    ],
+  },
+  {
+    id: 'G14',
+    name: 'a submit while the grant runs sends a save',
+    file: FORM,
+    find: '    if (granting) return;\n',
+    replace: '',
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals the grant and a save never run together while the grant runs, Save waits and says why, and neither a click nor a submit sends',
+    ],
+  },
+  {
+    id: 'G15',
+    name: 'Turn on left enabled while a save runs',
+    file: ACCESS,
+    find:
+      '          disabled={disabled}\n' +
+      "          disabledReason={localize('com_mindstone_agents_access_unlock_saving')}\n",
+    replace: "          disabledReason={localize('com_mindstone_agents_access_unlock_saving')}\n",
+    spec: ERRORS_SPEC,
+    kills: ['AgentForm refusals the grant and a save never run together while a save runs, Turn on waits and says why; a refused save gives it back'],
+  },
+  {
+    id: 'G16',
+    name: 'a grant that never answers is never given up, so Save waits for ever',
+    file: ADVANCED_RETRY,
+    find: '            timedOut = true;\n            controller.abort();\n',
+    replace: '            timedOut = true;\n',
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals the grant and a save never run together a grant that never answers is given up after GRANT_TIMEOUT_MS: it says so, and Save works and sends once',
     ],
   },
 ];

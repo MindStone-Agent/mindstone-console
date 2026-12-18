@@ -376,6 +376,31 @@ describe('AgentForm (edit)', () => {
       await act(async () => held.release());
     });
 
+    it('a Save that succeeds after the grant shows Saved and drops the grant status', async () => {
+      const answers: unknown[] = [{ throws: ADVANCED }, { ok: true, agent: adminAgent() }];
+      mockStub = stubRequests({
+        [`GET ${ADMIN}/options`]: adminOptions(),
+        [`GET ${ADMIN}`]: { ok: true, agents: [adminAgent()] },
+        [`PATCH ${ADMIN}/research_bot${ifMatch(adminAgent().etag)}`]: () => answers.shift(),
+        [`POST ${GRANT}`]: { ok: true },
+      });
+      renderWithQueryClient(<AgentForm scope="admin" mode="edit" agent={adminAgent()} />);
+      await screen.findByTestId('ms-agent-form');
+      fireEvent.click(screen.getByTestId('ms-agent-access-everyone'));
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-access-unlock')).not.toBeNull());
+      fireEvent.change(screen.getByLabelText('Confirmation'), {
+        target: { value: 'enable advanced settings' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-form-granted')).not.toBeNull());
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-form-saved')).not.toBeNull());
+      expect(patches()).toHaveLength(2);
+      expect(patches()[1].body).toEqual({ access: 'everyone' });
+      expect(screen.queryByTestId('ms-agent-form-granted')).toBeNull();
+    });
+
     it('a second submit while a save is in flight sends nothing', async () => {
       const held = serveHeld({ ok: true, agent: CONFIG_AGENT });
       await openConfigAgent();

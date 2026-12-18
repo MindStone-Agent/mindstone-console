@@ -9,6 +9,7 @@ import { formErrors, isAdvancedRefusal } from '../agentErrors';
 import { renderWithQueryClient } from 'test/queryClient';
 import { refusal, stubRequests } from 'test/agentsSpec';
 import AgentForm, { FORM_FIELDS } from '../AgentForm';
+import { GRANT_TIMEOUT_MS } from '../AccessChoice';
 
 let mockStub: ReturnType<typeof stubRequests>;
 jest.mock('librechat-data-provider', () => ({
@@ -361,32 +362,156 @@ describe('AgentForm refusals', () => {
     expect(posts(GRANT)).toHaveLength(1);
   });
 
-  it('a Save clicked while the grant is in flight is the only save: the grant settling sends nothing', async () => {
-    let releaseGrant: () => void = () => undefined;
-    const queue: unknown[] = [{ throws: ADVANCED_403 }, { ok: true, agent: WRITER }];
-    mockStub = stubRequests({
-      [`GET ${ADMIN}/options`]: adminOptions(),
-      [`GET ${ADMIN}`]: { ok: true, agents: [AGENT] },
-      [`POST ${ADMIN}`]: () => queue.shift(),
-      [`POST ${GRANT}`]: () =>
-        new Promise((resolve) => {
-          releaseGrant = () => resolve({ ok: true });
-        }),
+  describe('the grant and a save never run together', () => {
+    const describedBy = (element: HTMLElement) =>
+      (element.getAttribute('aria-describedby') ?? '')
+        .split(' ')
+        .filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent ?? '')
+        .join(' ');
+    const turnOn = () => screen.getByRole('button', { name: 'Turn on' }) as HTMLButtonElement;
+    const saveButton = () => screen.getByTestId('ms-agent-form-save') as HTMLButtonElement;
+
+    /** A new-agent form whose first POST is refused for advanced settings; the grant and later POSTs as given. */
+    async function refusedForAdvanced(grant: () => unknown, later: (() => unknown)[]) {
+      const queue: (() => unknown)[] = [() => ({ throws: ADVANCED_403 }), ...later];
+      mockStub = stubRequests({
+        [`GET ${ADMIN}/options`]: adminOptions(),
+        [`GET ${ADMIN}`]: { ok: true, agents: [AGENT] },
+        [`POST ${ADMIN}`]: () => queue.shift()?.(),
+        [`POST ${GRANT}`]: grant,
+      });
+      renderWithQueryClient(<AgentForm scope="admin" mode="create" />);
+      await screen.findByTestId('ms-agent-form');
+      type('ms-agent-name-input', 'Writer');
+      fireEvent.click(screen.getByTestId('ms-agent-access-everyone'));
+      fireEvent.click(saveButton());
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-access-unlock')).not.toBeNull());
+      typePhrase();
+    }
+
+    it('while the grant runs, Save waits and says why, and neither a click nor a submit sends', async () => {
+      let releaseGrant: () => void = () => undefined;
+      await refusedForAdvanced(
+        () =>
+          new Promise((resolve) => {
+            releaseGrant = () => resolve({ ok: true });
+          }),
+        [() => ({ ok: true, agent: WRITER })],
+      );
+      fireEvent.click(turnOn());
+      expect(saveButton()).toBeDisabled();
+      expect(describedBy(saveButton())).toBe('Waiting for advanced settings to turn on.');
+      fireEvent.click(saveButton());
+      fireEvent.submit(screen.getByTestId('ms-agent-form'));
+      await settle();
+      expect(posts(ADMIN)).toHaveLength(1);
+      await act(async () => releaseGrant());
+      await waitFor(() =>
+        expect(screen.queryByTestId('ms-agent-form-granted')?.textContent).toBe(
+          'Advanced settings are on. Save again to apply.',
+        ),
+      );
+      expect(saveButton()).not.toBeDisabled();
+      expect(screen.queryByText('Waiting for advanced settings to turn on.')).toBeNull();
+      fireEvent.click(saveButton());
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-form-created')).not.toBeNull());
+      expect(posts(ADMIN)).toHaveLength(2);
+      expect(posts(GRANT)).toHaveLength(1);
     });
-    renderWithQueryClient(<AgentForm scope="admin" mode="create" />);
-    await screen.findByTestId('ms-agent-form');
-    type('ms-agent-name-input', 'Writer');
-    fireEvent.click(screen.getByTestId('ms-agent-access-everyone'));
-    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
-    await waitFor(() => expect(screen.queryByTestId('ms-agent-access-unlock')).not.toBeNull());
-    typePhrase();
-    fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
-    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
-    await waitFor(() => expect(screen.queryByTestId('ms-agent-form-created')).not.toBeNull());
-    await act(async () => releaseGrant());
-    await settle();
-    expect(posts(ADMIN)).toHaveLength(2);
-    expect(posts(GRANT)).toHaveLength(1);
+
+    it('a grant that never answers is given up after GRANT_TIMEOUT_MS: it says so, and Save works and sends once', async () => {
+      await refusedForAdvanced(
+        () => new Promise(() => undefined),
+        [() => ({ ok: true, agent: WRITER })],
+      );
+      jest.useFakeTimers();
+      try {
+        fireEvent.click(turnOn());
+        await act(async () => {
+          jest.advanceTimersByTime(GRANT_TIMEOUT_MS - 1);
+        });
+        expect(saveButton()).toBeDisabled();
+        await act(async () => {
+          jest.advanceTimersByTime(1);
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+      await waitFor(() =>
+        expect(
+          screen.queryByText('Turning advanced settings on took too long. Try again.'),
+        ).not.toBeNull(),
+      );
+      expect(saveButton()).not.toBeDisabled();
+      expect(screen.queryByTestId('ms-agent-form-granted')).toBeNull();
+      fireEvent.click(saveButton());
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-form-created')).not.toBeNull());
+      await settle();
+      expect(posts(ADMIN)).toHaveLength(2);
+    });
+
+    it('a grant that fails (500) says why and gives Save back', async () => {
+      await refusedForAdvanced(
+        () => ({
+          throws: refusal(500, { ok: false, error: 'The settings could not be changed.' }),
+        }),
+        [],
+      );
+      fireEvent.click(turnOn());
+      await waitFor(() =>
+        expect(screen.queryByText('The settings could not be changed.')).not.toBeNull(),
+      );
+      expect(saveButton()).not.toBeDisabled();
+      expect(screen.queryByTestId('ms-agent-form-granted')).toBeNull();
+    });
+
+    it('a grant given up because Admins only was chosen gives Save back and is never reported', async () => {
+      let releaseGrant: () => void = () => undefined;
+      await refusedForAdvanced(
+        () =>
+          new Promise((resolve) => {
+            releaseGrant = () => resolve({ ok: true });
+          }),
+        [() => ({ ok: true, agent: WRITER })],
+      );
+      fireEvent.click(turnOn());
+      expect(saveButton()).toBeDisabled();
+      fireEvent.click(screen.getByTestId('ms-agent-access-admins'));
+      expect(screen.queryByTestId('ms-agent-access-unlock')).toBeNull();
+      await waitFor(() => expect(saveButton()).not.toBeDisabled());
+      await act(async () => releaseGrant());
+      await settle();
+      expect(screen.queryByTestId('ms-agent-form-granted')).toBeNull();
+      fireEvent.click(saveButton());
+      await waitFor(() => expect(posts(ADMIN)).toHaveLength(2));
+      expect(posts(ADMIN)[1].body).toMatchObject({ access: 'admins' });
+    });
+
+    it('while a save runs, Turn on waits and says why; a refused save gives it back', async () => {
+      let releaseSave: () => void = () => undefined;
+      await refusedForAdvanced(
+        () => ({ ok: true }),
+        [
+          () =>
+            new Promise((resolve) => {
+              releaseSave = () => resolve({ throws: ADVANCED_403 });
+            }),
+        ],
+      );
+      expect(turnOn()).not.toBeDisabled();
+      fireEvent.click(saveButton());
+      expect(posts(ADMIN)).toHaveLength(2);
+      expect(turnOn()).toBeDisabled();
+      expect(describedBy(turnOn())).toBe('Saving\u2026');
+      fireEvent.click(turnOn());
+      await settle();
+      expect(posts(GRANT)).toHaveLength(0);
+      await act(async () => releaseSave());
+      await waitFor(() => expect(turnOn()).not.toBeDisabled());
+      expect(screen.queryByText('Saving\u2026')).toBeNull();
+      expect(turnOn().getAttribute('aria-describedby')).toBeNull();
+    });
   });
 
   it('the User scope never shows the unlock: a 403 advanced shows its sentence', async () => {

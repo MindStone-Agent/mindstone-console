@@ -10,8 +10,9 @@
  *
  * A change sends only the fields that changed. A refusal puts the gateway's sentence under the field
  * it names; Everyone refused for want of advanced settings offers the unlock, which only turns them
- * on (the Admin then saves again); a stale etag says so and offers Reload. The form has no page around it, so the Agents page
- * and the chat's New agent dialog can both hold it.
+ * on (the Admin then saves again); the grant and a save never run together, each control saying
+ * why it waits. A stale etag says so and offers Reload. The form has no page around it, so the
+ * Agents page and the chat's New agent dialog can both hold it.
  */
 import { useId, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -214,7 +215,9 @@ function AgentFormBody({
   const [saved, setSaved] = useState(false);
   /** Advanced settings were turned on after a refusal: the Admin saves again, nothing saves for them. */
   const [granted, setGranted] = useState(false);
-  /** A save is in flight: a second submit (or a grant's) does nothing until it settles. */
+  /** The grant is running: Save waits for it, so the grant can't settle over a save's result. */
+  const [granting, setGranting] = useState(false);
+  /** A save is in flight: a second submit does nothing until it settles. */
   const inFlight = useRef(false);
 
   const purposeCheck = checkAgentDescription(purpose);
@@ -291,18 +294,22 @@ function AgentFormBody({
   };
 
   const send = async (body: CreateAgentBody | UpdateAgentBody) => {
+    if (granting) return;
     inFlight.current = true;
     setSaving(true);
-    setErrors(null);
+    // The unlock stays while the save runs, its Turn on waiting with a reason, so the two never overlap.
+    setErrors((shown) => (shown?.advanced ? shown : null));
     setSaved(false);
     setGranted(false);
     try {
       if (editing) {
         const result = await api.update(agent, body as UpdateAgentBody);
+        setErrors(null);
         setSaved(true);
         onSaved?.(result);
       } else {
         const result = await api.create(body as CreateAgentBody);
+        setErrors(null);
         if (result) {
           setCreated(result);
           onCreated?.(result);
@@ -370,6 +377,8 @@ function AgentFormBody({
   let saveBlocked: string | null = null;
   if (!canCreate) {
     saveBlocked = visibleText(options.reason ?? localize('com_mindstone_agents_cannot_create'));
+  } else if (granting) {
+    saveBlocked = localize('com_mindstone_agents_waiting_for_advanced');
   } else if (nothingChanged) {
     saveBlocked = localize('com_mindstone_agents_nothing_changed');
   }
@@ -496,6 +505,7 @@ function AgentFormBody({
                   setErrors(null);
                   setGranted(true);
                 },
+                onGranting: setGranting,
                 onCancel: () => setErrors(null),
               }
             : undefined

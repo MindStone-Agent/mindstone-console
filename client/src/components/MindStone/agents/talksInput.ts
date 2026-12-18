@@ -26,8 +26,10 @@ export function adminTalksInput(agent: AgentView, options?: AgentOptions): Talks
 
 /**
  * A new configured agent: the switch on and a pair with every other agent, on. A pair with an
- * agent whose own switch isn't on (as the agents list reads it) starts off and can't be turned on
- * here: the new agent joins only the lists of agents whose switch is on.
+ * agent whose own switch is off (as the agents list reads it) starts off and can't be turned on
+ * here: the new agent joins only the lists of agents whose switch is on. A pair with an agent whose
+ * switch is set in the config is left to the config: locked, unchecked and never sent (sending it
+ * would be a one-way change the gateway asks to confirm).
  */
 export function adminNewTalksInput(options?: AgentOptions, listed: AgentView[] = []): TalksInput {
   const switches = new Map(listed.map((agent) => [agent.id, agent.talks.state]));
@@ -35,6 +37,9 @@ export function adminNewTalksInput(options?: AgentOptions, listed: AgentView[] =
     talks: 'on',
     pairs: (options?.agents ?? []).map((agent): AgentPairView => {
       const theirs = switches.get(agent.id);
+      if (theirs === 'config') {
+        return { id: agent.id, name: agent.name, state: 'off', otherSwitchConfig: true };
+      }
       return theirs === undefined || theirs === 'on'
         ? { id: agent.id, name: agent.name, state: 'on' }
         : { id: agent.id, name: agent.name, state: 'off', otherSwitchOff: true };
@@ -143,14 +148,19 @@ export function talksChanges(
 
 /**
  * What a new agent sends: the switch, and the pairs turned off, if any. A pair that starts off
- * because the other agent's own switch is off isn't a choice, so it isn't sent.
+ * because the other agent's own switch is off, or is set in the config, isn't a choice, so it isn't
+ * sent.
  */
 export function talksForCreate(
   input: TalksInput,
   draft: TalksDraft,
 ): { talks: boolean; pairs?: { off: string[] } } {
   const talks = draft.talks !== 'off';
-  const fixed = new Set(input.pairs.filter((pair) => pair.otherSwitchOff).map((pair) => pair.id));
+  const fixed = new Set(
+    input.pairs
+      .filter((pair) => pair.otherSwitchOff || pair.otherSwitchConfig)
+      .map((pair) => pair.id),
+  );
   const off = Object.entries(draft.pairs)
     .filter(([id, state]) => state === 'off' && !fixed.has(id))
     .map(([id]) => id);

@@ -10,7 +10,8 @@
  *   - A User's agent: turning it off only pauses asking; the pair choices are kept, and turning it
  *     back on brings them back.
  * - A new agent, or one switched back on, joins every pair, but a pair with an agent whose own
- *   switch is off stays off until that switch is on, and the control says so.
+ *   switch is off stays off until that switch is on, and the control says so. A new agent's pair
+ *   with an agent whose switch is set in the config is left to the config and isn't sent.
  * - A pair is on, off, or one-way (set in the config). A one-way pair is never shown as checked or
  *   unchecked. Changing it, or a switch set in config, opens a confirm with two choices, each sent
  *   with `confirmOneWay`; Cancel changes nothing.
@@ -127,6 +128,11 @@ export default function TalksWithChoice({
     if (value.talks !== 'on') return localize('com_mindstone_agents_talks_pairs_need_switch');
     if (pair.otherSwitchOff) {
       return localize('com_mindstone_agents_talks_pair_other_off', { 0: visibleText(pair.name) });
+    }
+    if (pair.otherSwitchConfig) {
+      return localize('com_mindstone_agents_talks_pair_other_config', {
+        0: visibleText(pair.name),
+      });
     }
     const state = value.pairs[pair.id] ?? pair.state;
     if (state !== 'one-way') return null;
@@ -246,8 +252,13 @@ export default function TalksWithChoice({
         )}
         <ul className="flex flex-col gap-1" data-testid="ms-talks-pairs">
           {input.pairs.map((pair) => {
-            // With the switch off every pair is off; set in config, the pairs show as the config has them.
-            const state = value.talks === 'off' ? 'off' : (value.pairs[pair.id] ?? pair.state);
+            // With the switch off every pair is off; set in config, the pairs show as the config has
+            // them. A pair locked by the other agent's switch is never shown checked, even from a
+            // draft made before the agents list said so.
+            const state =
+              value.talks === 'off' || pair.otherSwitchOff || pair.otherSwitchConfig
+                ? 'off'
+                : (value.pairs[pair.id] ?? pair.state);
             const checked: boolean | 'mixed' = state === 'one-way' ? 'mixed' : state === 'on';
             const lock = pairLock(pair);
             const reasonId = `${id}-pair-${pair.id}-reason`;

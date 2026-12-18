@@ -4,7 +4,9 @@
  * isn't available yet and says so. The default agent is open to everyone always, shown read-only.
  * When the gateway refuses Everyone for want of advanced settings, the unlock is offered right here,
  * while Everyone is still chosen. It only turns advanced settings on; the form saves when the Admin
- * presses Save again. A User's agent has no such choice.
+ * presses Save again. The grant and a save never run together: Turn on waits while a save runs (and
+ * says so), and the form's Save waits while the grant runs, which is given up after
+ * GRANT_TIMEOUT_MS. A User's agent has no such choice.
  */
 import { useId } from 'react';
 import type { AgentsScope } from './types';
@@ -13,6 +15,9 @@ import AdvancedRetry from '../AdvancedRetry';
 import { useLocalize } from '~/hooks';
 
 export type AccessValue = 'admins' | 'everyone' | 'always';
+
+/** How long Turn on waits for the grant before giving up, so the form's Save never waits forever. */
+export const GRANT_TIMEOUT_MS = 30_000;
 
 export default function AccessChoice({
   scope,
@@ -26,7 +31,12 @@ export default function AccessChoice({
   value: AccessValue;
   onChange: (access: 'admins' | 'everyone') => void;
   /** Set after a save was refused for want of advanced settings: the unlock, which only turns them on. */
-  needsAdvanced?: { onGranted: () => void | Promise<void>; onCancel: () => void };
+  needsAdvanced?: {
+    onGranted: () => void | Promise<void>;
+    onCancel: () => void;
+    /** Told while the grant runs, so the form can hold Save until it ends. */
+    onGranting: (granting: boolean) => void;
+  };
   error?: string;
   disabled?: boolean;
 }) {
@@ -116,7 +126,10 @@ export default function AccessChoice({
           text={localize('com_mindstone_agents_access_unlock', { 0: CONFIRMATION })}
           buttonLabel={localize('com_mindstone_agents_access_unlock_button')}
           disabled={disabled}
+          disabledReason={localize('com_mindstone_agents_access_unlock_saving')}
           onGranted={needsAdvanced.onGranted}
+          onGranting={needsAdvanced.onGranting}
+          timeoutMs={GRANT_TIMEOUT_MS}
           onCancel={needsAdvanced.onCancel}
           focusOnOpen
         />

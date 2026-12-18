@@ -5,8 +5,8 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { adminAgent, adminOptions, userAgent, userOptions } from 'test/agentsFixtures';
 import { renderWithQueryClient } from 'test/queryClient';
+import { refusal, stubRequests } from 'test/agentsSpec';
 import AgentForm, { sentenceTail } from '../AgentForm';
-import { stubRequests } from 'test/agentsSpec';
 
 let mockStub: ReturnType<typeof stubRequests>;
 jest.mock('librechat-data-provider', () => ({
@@ -309,5 +309,93 @@ describe('AgentForm (create)', () => {
     await waitFor(() => expect(posted()).toHaveLength(1));
     expect(posted()[0].body).toMatchObject({ talks: true });
     expect(posted()[0].body).not.toHaveProperty('pairs');
+  });
+
+  it("a pair with an agent whose switch is set in the config is locked, says the form doesn't set it, and isn't sent", async () => {
+    mockStub = stubRequests({
+      [`GET ${ADMIN}/options`]: adminOptions(),
+      [`POST ${ADMIN}`]: { ok: true, agent: CREATED },
+      [`GET ${ADMIN}`]: {
+        ok: true,
+        agents: [
+          adminAgent({ id: 'research_bot', name: 'Research bot', talks: { state: 'config' } }),
+        ],
+      },
+    });
+    await openForm();
+    const row = screen.getByTestId('ms-talks-pair-toggle-research_bot');
+    expect(row).toHaveAttribute('aria-checked', 'false');
+    expect(row).toBeDisabled();
+    const reason = (row.getAttribute('aria-describedby') ?? '')
+      .split(' ')
+      .map((id) => document.getElementById(id)?.textContent ?? '')
+      .join(' ');
+    expect(reason).toContain(
+      "Research bot's switch is set in the config, so this form doesn't set this pair. After you create the agent, the Agents page shows how the pair stands.",
+    );
+    const talks = screen.getByTestId('ms-talks-with').textContent ?? '';
+    expect(talks).not.toContain('stays off');
+    expect(talks).not.toContain('can ask');
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-checked', 'false');
+    type('ms-agent-name-input', 'Writer');
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    await waitFor(() => expect(posted()).toHaveLength(1));
+    expect(posted()[0].body).toMatchObject({ talks: true });
+    expect(posted()[0].body).not.toHaveProperty('pairs');
+  });
+
+  describe('the agents list could not be read', () => {
+    const LIST_502 = {
+      throws: refusal(502, {
+        ok: false,
+        error: "the MindStone gateway couldn't handle the request",
+      }),
+    };
+
+    it('the form still opens, every pair shown on with the others-off note, and no pairs are sent', async () => {
+      mockStub = stubRequests({
+        [`GET ${ADMIN}/options`]: adminOptions(),
+        [`POST ${ADMIN}`]: { ok: true, agent: CREATED },
+        [`GET ${ADMIN}`]: LIST_502,
+      });
+      renderWithQueryClient(<AgentForm scope="admin" mode="create" />);
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-form')).not.toBeNull());
+      const rows = screen.getAllByTestId(/^ms-talks-pair-toggle-/);
+      expect(rows.map((row) => row.getAttribute('aria-checked'))).toEqual(rows.map(() => 'true'));
+      expect(rows.length).toBeGreaterThan(0);
+      expect(screen.queryByTestId('ms-talks-others-off-note')).not.toBeNull();
+      type('ms-agent-name-input', 'Writer');
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+      await waitFor(() => expect(posted()).toHaveLength(1));
+      expect(posted()[0].body).toMatchObject({ talks: true });
+      expect(posted()[0].body).not.toHaveProperty('pairs');
+    });
+
+    it('a refused save sends no pairs, shows the refusal, and shows no created screen', async () => {
+      const text = 'Turn on both agents first.';
+      mockStub = stubRequests({
+        [`GET ${ADMIN}/options`]: adminOptions(),
+        [`POST ${ADMIN}`]: {
+          throws: refusal(409, {
+            ok: false,
+            error: text,
+            code: 'pair_needs_switch',
+            field: 'pairs',
+          }),
+        },
+        [`GET ${ADMIN}`]: LIST_502,
+      });
+      renderWithQueryClient(<AgentForm scope="admin" mode="create" />);
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-form')).not.toBeNull());
+      type('ms-agent-name-input', 'Writer');
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+      await waitFor(() =>
+        expect(screen.queryByTestId('ms-agent-talks-error')?.textContent).toBe(text),
+      );
+      expect(posted()).toHaveLength(1);
+      expect(posted()[0].body).not.toHaveProperty('pairs');
+      expect(screen.queryByTestId('ms-agent-form-created')).toBeNull();
+    });
   });
 });

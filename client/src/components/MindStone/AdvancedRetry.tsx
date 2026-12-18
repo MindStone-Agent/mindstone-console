@@ -6,12 +6,19 @@
  * runs `onGranted`: most pages run the refused save again; the Agents form only
  * notes that the Admin can save again. A grant that fails says why and keeps the prompt.
  *
+ * A page that must know while the grant runs (the Agents form, whose Save waits for it) passes
+ * `onGranting` and `timeoutMs`: the wait is given up after `timeoutMs`, which says so, or when the
+ * prompt goes away mid-grant (the page closed, or the choice that needed it changed), which runs
+ * nothing more. Either way `onGranting(false)` follows every `onGranting(true)`. Giving up stops the
+ * wait, not the request: `request.post` takes no abort signal, so a grant the gateway finishes
+ * afterwards still turns the settings on, and the next save finds them on.
+ *
  * The prompt is shown only for a 403 that names a setting it can unlock
  * (`unlocksWithAdvanced`): the gateway's config refusal is
  * `{ error, errors: [{ path, error }] }`. Any other 403, such as the Console's
  * own `{ message: 'Forbidden' }`, is shown as it came (`refusalReason`).
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { request } from 'librechat-data-provider';
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
 import { visibleText } from './visibleText';
@@ -21,6 +28,13 @@ const BASE = '/api/mindstone/admin';
 const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50';
 const secondary =
   'rounded border border-accent-primary text-accent-primary hover:bg-surface-hover px-3 py-1 disabled:opacity-50';
+
+/** Rejects once `signal` aborts: the wait for a grant, given up. */
+function abandoned(signal: AbortSignal): Promise<never> {
+  return new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(new Error('abandoned')), { once: true });
+  });
+}
 
 type RefusalBody = { error?: unknown; message?: unknown; errors?: unknown };
 
@@ -59,7 +73,10 @@ export default function AdvancedRetry({
   text,
   buttonLabel,
   disabled = false,
+  disabledReason,
   onGranted,
+  onGranting,
+  timeoutMs,
   onCancel,
   focusOnOpen = false,
 }: {
@@ -70,8 +87,14 @@ export default function AdvancedRetry({
   buttonLabel: string;
   /** While the page has a request running. */
   disabled?: boolean;
+  /** Shown beside the button while `disabled`, and linked to it: why it can't be pressed now. */
+  disabledReason?: string;
   /** Runs once advanced settings are on: the refused action again, or what the page does next. */
   onGranted: () => void | Promise<void>;
+  /** Told when the grant starts (true) and when it ends, fails, times out or is given up (false). */
+  onGranting?: (granting: boolean) => void;
+  /** How long the grant is waited for before it is given up and the prompt says so. */
+  timeoutMs?: number;
   onCancel?: () => void;
   /** Focuses the phrase field when the prompt opens, for a prompt opened on purpose (#178). */
   focusOnOpen?: boolean;
@@ -81,33 +104,65 @@ export default function AdvancedRetry({
   const [granting, setGranting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const phraseField = useRef<HTMLInputElement>(null);
+  const reasonId = useId();
   useEffect(() => {
     if (focusOnOpen) phraseField.current?.focus();
   }, [focusOnOpen]);
+  /** The grant being waited for, when the page tracks it: given up if the prompt goes away. */
+  const waiting = useRef<AbortController | null>(null);
+  useEffect(() => () => waiting.current?.abort(), []);
 
   const grant = async () => {
+    const tracked = onGranting !== undefined;
+    const controller = new AbortController();
+    if (tracked) waiting.current = controller;
+    let timedOut = false;
+    const timer =
+      timeoutMs === undefined
+        ? undefined
+        : setTimeout(() => {
+            timedOut = true;
+            controller.abort();
+          }, timeoutMs);
     setGranting(true);
+    onGranting?.(true);
     setError(null);
     try {
-      await request.post(`${BASE}/permissions/advanced`, {
-        enabled: true,
-        confirm: normalizeConfirmation(phrase),
-      });
+      await Promise.race([
+        request.post(`${BASE}/permissions/advanced`, {
+          enabled: true,
+          confirm: normalizeConfirmation(phrase),
+        }),
+        abandoned(controller.signal),
+      ]);
     } catch (failure) {
+      clearTimeout(timer);
+      waiting.current = null;
+      onGranting?.(false);
+      // Given up because the prompt went away: nothing is left to show it on.
+      if (controller.signal.aborted && !timedOut) return;
       setGranting(false);
-      setError(visibleText(errorText(failure) ?? localize('com_mindstone_not_changed')));
+      setError(
+        timedOut
+          ? localize('com_mindstone_advanced_timeout')
+          : visibleText(errorText(failure) ?? localize('com_mindstone_not_changed')),
+      );
       return;
     }
+    clearTimeout(timer);
+    waiting.current = null;
     setPhrase('');
     // Still busy while onGranted runs, so the button can't be pressed twice meanwhile.
     try {
       await onGranted();
     } finally {
       setGranting(false);
+      onGranting?.(false);
     }
   };
 
   const busy = granting || disabled;
+  const reasonShown = disabled && !granting && disabledReason !== undefined;
   return (
     <div
       className="flex flex-col gap-2 rounded border border-border-medium p-3"
@@ -130,14 +185,26 @@ export default function AdvancedRetry({
           type="button"
           className={primary}
           disabled={busy || !confirmationMatches(phrase)}
+          aria-describedby={reasonShown ? reasonId : undefined}
           onClick={() => void grant()}
         >
           {buttonLabel}
         </button>
         {onCancel && (
-          <button type="button" className={secondary} disabled={busy} onClick={onCancel}>
+          <button
+            type="button"
+            className={secondary}
+            disabled={busy}
+            aria-describedby={reasonShown ? reasonId : undefined}
+            onClick={onCancel}
+          >
             {localize('com_mindstone_cancel')}
           </button>
+        )}
+        {reasonShown && (
+          <p id={reasonId} className="text-sm text-text-secondary">
+            {disabledReason}
+          </p>
         )}
       </div>
       {error && (

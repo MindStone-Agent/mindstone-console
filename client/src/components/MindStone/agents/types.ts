@@ -36,6 +36,11 @@ export type AgentPairView = {
   reasonCode?: PairReasonCode;
   /** A new agent's pair with an agent whose own switch isn't on: off until that switch is on. */
   otherSwitchOff?: boolean;
+  /**
+   * A new agent's pair with an agent whose switch is set in the config: that agent may still ask
+   * others, so the form neither shows the pair as chosen nor sends it.
+   */
+  otherSwitchConfig?: boolean;
 };
 
 /** One configured agent, as GET /admin/agents returns it. */
