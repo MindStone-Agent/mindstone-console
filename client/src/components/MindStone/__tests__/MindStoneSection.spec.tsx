@@ -36,6 +36,7 @@ describe('MindStone sidebar section (#53)', () => {
     expect(hrefs).toEqual(
       expect.arrayContaining([
         '/mindstone/personas',
+        '/mindstone/agents',
         '/mindstone/skills',
         '/mindstone/documents',
         '/mindstone/memory',
@@ -52,17 +53,23 @@ describe('MindStone sidebar section (#53)', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/mindstone/personas');
   });
 
-  it('lists Documents with Personas and Skills, and goes there on a click (#279)', () => {
+  it('lists Agents with Personas, Skills and Documents, and goes there on a click (#279)', () => {
     renderAt('/c/new');
     const links = screen.getAllByRole('link');
-    expect(links.slice(0, 3).map((a) => a.getAttribute('href'))).toEqual([
+    expect(links.slice(0, 4).map((a) => a.getAttribute('href'))).toEqual([
       '/mindstone/personas',
+      '/mindstone/agents',
       '/mindstone/skills',
       '/mindstone/documents',
     ]);
+    const agents = screen.getByTestId('mindstone-nav-agents');
+    expect(agents).toHaveTextContent('com_mindstone_agents_title');
+    fireEvent.click(agents);
+    expect(screen.getByTestId('where')).toHaveTextContent('/mindstone/agents');
+    expect(agents).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(screen.getByTestId('mindstone-nav-documents'));
     const documents = screen.getByTestId('mindstone-nav-documents');
     expect(documents).toHaveTextContent('com_mindstone_docs_title');
-    fireEvent.click(documents);
     expect(screen.getByTestId('where')).toHaveTextContent('/mindstone/documents');
     expect(documents).toHaveAttribute('aria-current', 'page');
   });
@@ -71,6 +78,21 @@ describe('MindStone sidebar section (#53)', () => {
     renderAt('/mindstone/memory');
     expect(screen.getByTestId('mindstone-nav-memory')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('mindstone-nav-skills')).not.toHaveAttribute('aria-current');
+  });
+
+  it('keeps the Agents link highlighted on an agent detail page, and not Settings (#203)', () => {
+    renderAt('/mindstone/agents/research_bot');
+    const agents = screen.getByTestId('mindstone-nav-agents');
+    expect(agents).toHaveAttribute('aria-current', 'page');
+    expect(agents.className).toContain('bg-surface-active-alt');
+    expect(screen.getByTestId('mindstone-nav-mindstone')).not.toHaveAttribute('aria-current');
+    expect(screen.getByTestId('mindstone-nav-users')).not.toHaveAttribute('aria-current');
+  });
+
+  it('highlights Settings only on its own path, not on a MindStone page', () => {
+    renderAt('/mindstone');
+    expect(screen.getByTestId('mindstone-nav-mindstone')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('mindstone-nav-agents')).not.toHaveAttribute('aria-current');
   });
 
   it('closes the sidebar first on a phone, then goes', () => {

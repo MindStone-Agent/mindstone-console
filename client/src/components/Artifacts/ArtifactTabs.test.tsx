@@ -72,11 +72,12 @@ jest.mock('~/hooks/Artifacts/useArtifactProps', () => ({
 
 const preview: SandpackPreviewRef = Object.create(null);
 const previewRef: React.MutableRefObject<SandpackPreviewRef> = { current: preview };
+const notRun = { isPreviewRun: false, onRunPreview: () => undefined };
 
 function renderArtifact(artifact: Artifact, activeTab: 'code' | 'preview' = 'code') {
   return render(
     <Tabs.Root value={activeTab}>
-      <ArtifactTabs artifact={artifact} previewRef={previewRef} />
+      <ArtifactTabs artifact={artifact} previewRef={previewRef} {...notRun} />
     </Tabs.Root>,
   );
 }
@@ -135,7 +136,7 @@ describe('ArtifactTabs Mermaid editing', () => {
 
     const { rerender } = render(
       <Tabs.Root value="preview">
-        <ArtifactTabs artifact={artifact} previewRef={previewRef} />
+        <ArtifactTabs artifact={artifact} previewRef={previewRef} {...notRun} />
       </Tabs.Root>,
     );
 
@@ -144,7 +145,7 @@ describe('ArtifactTabs Mermaid editing', () => {
     mockCurrentCode = 'graph TD\nA-->C';
     rerender(
       <Tabs.Root value="preview">
-        <ArtifactTabs artifact={artifact} previewRef={previewRef} />
+        <ArtifactTabs artifact={artifact} previewRef={previewRef} {...notRun} />
       </Tabs.Root>,
     );
 
@@ -195,14 +196,14 @@ describe('ArtifactTabs Mermaid editing', () => {
 
     const { rerender, getByTestId } = render(
       <Tabs.Root value="preview">
-        <ArtifactTabs artifact={first} previewRef={previewRef} />
+        <ArtifactTabs artifact={first} previewRef={previewRef} {...notRun} />
       </Tabs.Root>,
     );
     const initialInstance = getByTestId('mermaid-renderer').getAttribute('data-instance');
 
     rerender(
       <Tabs.Root value="preview">
-        <ArtifactTabs artifact={second} previewRef={previewRef} />
+        <ArtifactTabs artifact={second} previewRef={previewRef} {...notRun} />
       </Tabs.Root>,
     );
 
@@ -233,13 +234,13 @@ describe('ArtifactTabs Mermaid editing', () => {
     mockCurrentCode = 'graph TD\nEDITED-->A';
     const { rerender } = render(
       <Tabs.Root value="preview">
-        <ArtifactTabs artifact={first} previewRef={previewRef} />
+        <ArtifactTabs artifact={first} previewRef={previewRef} {...notRun} />
       </Tabs.Root>,
     );
 
     rerender(
       <Tabs.Root value="preview">
-        <ArtifactTabs artifact={second} previewRef={previewRef} />
+        <ArtifactTabs artifact={second} previewRef={previewRef} {...notRun} />
       </Tabs.Root>,
     );
 
@@ -284,7 +285,7 @@ describe('ArtifactTabs Mermaid editing', () => {
 
     const { rerender, getByTestId } = render(
       <Tabs.Root value="preview">
-        <ArtifactTabs artifact={artifact} previewRef={previewRef} />
+        <ArtifactTabs artifact={artifact} previewRef={previewRef} {...notRun} />
       </Tabs.Root>,
     );
     const initialInstance = getByTestId('mermaid-renderer').getAttribute('data-instance');
@@ -292,7 +293,11 @@ describe('ArtifactTabs Mermaid editing', () => {
     mockCurrentCode = 'graph TD\nA-->C';
     rerender(
       <Tabs.Root value="preview">
-        <ArtifactTabs artifact={{ ...artifact, lastUpdateTime: 2 }} previewRef={previewRef} />
+        <ArtifactTabs
+          artifact={{ ...artifact, lastUpdateTime: 2 }}
+          previewRef={previewRef}
+          {...notRun}
+        />
       </Tabs.Root>,
     );
 

@@ -214,3 +214,67 @@ export function resolveInlineMedia(
   const key = mediaKeyFromSource(src);
   return key ? byName.get(key) : undefined;
 }
+
+/**
+ * Where a markdown image would be fetched from.
+ *
+ * - `install`: the page's own origin (or the API base's), or a `data:` or
+ *   same-origin `blob:` URL. The image is displayed as it is. In a reply's
+ *   markdown, though, the pipeline's default `urlTransform` blanks a `data:`
+ *   address before it gets here, so such an image shows the placeholder for an
+ *   address that can't be opened.
+ * - `remote`: any other http(s) host. Nothing is fetched until the user
+ *   chooses to; `host` is what the placeholder shows (the punycode form for a
+ *   non-ASCII name), never the path or query.
+ * - `unavailable`: empty, unparseable, or a scheme an image is never loaded
+ *   from. There is nothing to show and nothing to open.
+ */
+export type ImageSource =
+  | { kind: 'install' }
+  | { kind: 'remote'; href: string; host: string }
+  | { kind: 'unavailable' };
+
+const INSTALL_SOURCE: ImageSource = { kind: 'install' };
+const UNAVAILABLE_SOURCE: ImageSource = { kind: 'unavailable' };
+
+function originOf(value: string, base: string): string | undefined {
+  try {
+    return new URL(value, base).origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Classifies an image source, already resolved against the turn's attachments
+ * and the API base, by the origin the browser would request it from.
+ */
+export function classifyImageSource(
+  src: string | undefined,
+  baseUrl: string,
+  pageUrl: string = window.location.href,
+): ImageSource {
+  if (!src) {
+    return UNAVAILABLE_SOURCE;
+  }
+  let url: URL;
+  try {
+    url = new URL(src, pageUrl);
+  } catch {
+    return UNAVAILABLE_SOURCE;
+  }
+  const pageOrigin = originOf(pageUrl, pageUrl);
+  if (url.protocol === 'data:') {
+    return INSTALL_SOURCE;
+  }
+  if (url.protocol === 'blob:') {
+    return url.origin === pageOrigin ? INSTALL_SOURCE : UNAVAILABLE_SOURCE;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return UNAVAILABLE_SOURCE;
+  }
+  if (url.origin === pageOrigin || url.origin === originOf(`${baseUrl}/`, pageUrl)) {
+    return INSTALL_SOURCE;
+  }
+  return { kind: 'remote', href: url.href, host: url.host };
+}

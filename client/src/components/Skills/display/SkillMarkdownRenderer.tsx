@@ -9,7 +9,7 @@ import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import type { AnchorHTMLAttributes } from 'react';
 import type { PluggableList } from 'unified';
 import type { Element } from 'hast';
-import { codeNoExecution } from '~/components/Chat/Messages/Content/MarkdownComponents';
+import { codeNoExecution, img } from '~/components/Chat/Messages/Content/MarkdownComponents';
 import { langSubset } from '~/utils';
 
 const REMARK_PLUGINS: PluggableList = [
@@ -30,7 +30,8 @@ const REHYPE_PLUGINS: PluggableList = [
   ],
 ];
 
-const MARKDOWN_COMPONENTS = { code: codeNoExecution };
+/** Images from other hosts show as a placeholder until clicked, as in chat replies. */
+const MARKDOWN_COMPONENTS = { code: codeNoExecution, img };
 const URI_SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z\d+.-]*:/;
 const TEL_PROTOCOL_PATTERN = /^tel:/i;
 

@@ -4,6 +4,7 @@ import * as Tabs from '@radix-ui/react-tabs';
 import type { SandpackPreviewRef } from '@codesandbox/sandpack-react/unstyled';
 import type { editor } from 'monaco-editor';
 import type { ProcessedMermaidSvg } from '~/utils/diagram/export';
+import MermaidErrorBoundary from '~/components/Messages/Content/Mermaid/MermaidErrorBoundary';
 import { MermaidRenderer } from '~/components/Messages/Content/Mermaid/Mermaid';
 import { MERMAID_ARTIFACT_TYPE, type Artifact } from '~/common/artifacts';
 import { ArtifactCodeEditor } from './ArtifactCodeEditor';
@@ -16,6 +17,9 @@ interface ArtifactTabsProps {
   artifact: Artifact;
   previewRef: React.MutableRefObject<SandpackPreviewRef>;
   isSharedConvo?: boolean;
+  /** Whether the user clicked Run on this artifact, at this version; a Sandpack preview waits for it. */
+  isPreviewRun: boolean;
+  onRunPreview: (artifact: Artifact) => void;
   onMermaidExportReady?: (data: ProcessedMermaidSvg | null) => void;
 }
 
@@ -37,7 +41,7 @@ function MermaidArtifactTabs({
   artifact,
   isSharedConvo,
   onMermaidExportReady,
-}: Omit<ArtifactTabsProps, 'previewRef'>) {
+}: Omit<ArtifactTabsProps, 'previewRef' | 'isPreviewRun' | 'onRunPreview'>) {
   const localize = useLocalize();
   const { currentCode, setCurrentCode } = useCodeState();
   const monacoRef = useRef<editor.IStandaloneCodeEditor | null>(null);
@@ -78,16 +82,18 @@ function MermaidArtifactTabs({
         {/* Keyed by artifact so switching between two diagrams cannot carry the
             previous render, its dimensions, or its export payload across the
             boundary while the new source debounces. */}
-        <MermaidRenderer
-          key={artifact.id}
-          exportFilename={artifact.title ?? localize('com_ui_mermaid_diagram')}
-          fillContainer
-          onExportReady={onMermaidExportReady}
-          showExpandButton={false}
-          showHeader={false}
-        >
-          {content}
-        </MermaidRenderer>
+        <MermaidErrorBoundary key={artifact.id} code={content}>
+          <MermaidRenderer
+            key={artifact.id}
+            exportFilename={artifact.title ?? localize('com_ui_mermaid_diagram')}
+            fillContainer
+            onExportReady={onMermaidExportReady}
+            showExpandButton={false}
+            showHeader={false}
+          >
+            {content}
+          </MermaidRenderer>
+        </MermaidErrorBoundary>
       </Tabs.Content>
     </div>
   );

@@ -1,12 +1,15 @@
 import React, { memo, useMemo, useRef, useEffect } from 'react';
+import { ImageOff } from 'lucide-react';
 import { useRecoilValue } from 'recoil';
 import { useToastContext } from '@librechat/client';
 import { PermissionTypes, Permissions, apiBaseUrl, request } from 'librechat-data-provider';
+import type { ImageSource } from '~/utils';
 import {
   handleDoubleClick,
   triggerDownload,
   resolveInlineMedia,
   toAbsoluteFilePath,
+  classifyImageSource,
 } from '~/utils';
 import Mermaid, { MermaidErrorBoundary } from '~/components/Messages/Content/Mermaid';
 import { useCodeBlockContext, useMediaContext } from '~/Providers';
@@ -311,6 +314,48 @@ type TImageProps = {
   style?: React.CSSProperties;
 };
 
+/**
+ * Stands in for an image the reply points at but this install doesn't serve. It shows the alt
+ * text and only the destination host; the link opens the image in a new tab, without a referrer
+ * or an opener, so nothing is requested from that host until the user clicks.
+ */
+function ImagePlaceholder({
+  alt,
+  source,
+}: {
+  alt?: string;
+  source: Exclude<ImageSource, { kind: 'install' }>;
+}) {
+  const localize = useLocalize();
+  return (
+    <span
+      role="group"
+      aria-label={localize('com_ui_image_not_loaded')}
+      data-testid="markdown-image-placeholder"
+      className="my-1 inline-flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border-light bg-surface-secondary px-3 py-2 align-middle text-sm text-text-secondary"
+    >
+      <ImageOff className="size-4 shrink-0" aria-hidden="true" />
+      {alt ? <span className="break-words text-text-primary">{alt}</span> : null}
+      {source.kind === 'remote' ? (
+        <a
+          href={source.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          referrerPolicy="no-referrer"
+          data-testid="markdown-image-open"
+          className="rounded-sm underline underline-offset-2 hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-heavy"
+        >
+          {localize('com_ui_image_open_remote', { 0: source.host })}
+        </a>
+      ) : (
+        <span>{localize('com_ui_image_unavailable')}</span>
+      )}
+    </span>
+  );
+}
+
+const INSTALL_SOURCE: ImageSource = { kind: 'install' };
+
 export const img: React.ElementType = memo(function MarkdownImage({
   src,
   alt,
@@ -318,7 +363,6 @@ export const img: React.ElementType = memo(function MarkdownImage({
   className,
   style,
 }: TImageProps) {
-  // Get the base URL from the API endpoints
   const baseURL = apiBaseUrl();
   /** A model writing `![DTI](5_dti.png)` is naming a file its run produced,
    *  not a path the browser can fetch. Resolving the reference against the
@@ -326,12 +370,19 @@ export const img: React.ElementType = memo(function MarkdownImage({
    *  broken-image glyph; an unmatched source keeps its original behavior. */
   const { attachmentsByName } = useMediaContext();
 
-  const fixedSrc = useMemo(() => {
-    if (!src) return src;
-    const resolved = resolveInlineMedia(src, attachmentsByName)?.filepath ?? src;
-    return toAbsoluteFilePath(resolved, baseURL);
+  const { fixedSrc, source } = useMemo(() => {
+    const attachment = resolveInlineMedia(src, attachmentsByName);
+    const resolved = toAbsoluteFilePath(attachment?.filepath ?? src ?? '', baseURL);
+    return {
+      fixedSrc: resolved,
+      source:
+        attachment != null && resolved ? INSTALL_SOURCE : classifyImageSource(resolved, baseURL),
+    };
   }, [src, baseURL, attachmentsByName]);
 
+  if (source.kind !== 'install') {
+    return <ImagePlaceholder alt={alt} source={source} />;
+  }
   return <img src={fixedSrc} alt={alt} title={title} className={className} style={style} />;
 });
 img.displayName = 'MarkdownImage';
