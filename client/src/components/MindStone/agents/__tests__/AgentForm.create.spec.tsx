@@ -2,7 +2,7 @@
  * The agent form making a new agent (MindStone-Agent #534 §3.3): what it shows for each scope, what
  * it checks before sending, and the exact body it sends to the agents write route.
  */
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { adminAgent, adminOptions, userAgent, userOptions } from 'test/agentsFixtures';
 import { renderWithQueryClient } from 'test/queryClient';
 import { refusal, stubRequests } from 'test/agentsSpec';
@@ -338,6 +338,38 @@ describe('AgentForm (create)', () => {
     expect(talks).not.toContain('can ask');
     fireEvent.click(row);
     expect(row).toHaveAttribute('aria-checked', 'false');
+    type('ms-agent-name-input', 'Writer');
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    await waitFor(() => expect(posted()).toHaveLength(1));
+    expect(posted()[0].body).toMatchObject({ talks: true });
+    expect(posted()[0].body).not.toHaveProperty('pairs');
+  });
+
+  it('a pair a later read of the list locks is shown unchecked, even from the draft made before, and is not sent', async () => {
+    const states: ('on' | 'config')[] = ['on', 'config'];
+    mockStub = stubRequests({
+      [`GET ${ADMIN}/options`]: adminOptions(),
+      [`POST ${ADMIN}`]: { ok: true, agent: CREATED },
+      [`GET ${ADMIN}`]: () => ({
+        ok: true,
+        agents: [
+          adminAgent({
+            id: 'research_bot',
+            name: 'Research bot',
+            talks: { state: (states.length > 1 ? states.shift() : states[0]) ?? 'config' },
+          }),
+        ],
+      }),
+    });
+    const { client } = await openForm();
+    const row = () => screen.getByTestId('ms-talks-pair-toggle-research_bot');
+    expect(row()).toHaveAttribute('aria-checked', 'true');
+    expect(row()).not.toBeDisabled();
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() => expect(row()).toBeDisabled());
+    expect(row()).toHaveAttribute('aria-checked', 'false');
     type('ms-agent-name-input', 'Writer');
     fireEvent.click(screen.getByTestId('ms-agent-form-save'));
     await waitFor(() => expect(posted()).toHaveLength(1));

@@ -3,7 +3,7 @@
  * names, the stale-agent sentence with Reload, the advanced-settings unlock for Everyone, the User
  * cap, and the proxy's generic 502.
  */
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { adminAgent, adminOptions, userOptions } from 'test/agentsFixtures';
 import { formErrors, isAdvancedRefusal } from '../agentErrors';
 import { renderWithQueryClient } from 'test/queryClient';
@@ -499,18 +499,27 @@ describe('AgentForm refusals', () => {
             }),
         ],
       );
+      const cancel = () =>
+        within(screen.getByTestId('ms-agent-access-unlock')).getByRole('button', {
+          name: 'Cancel',
+        }) as HTMLButtonElement;
       expect(turnOn()).not.toBeDisabled();
+      expect(cancel()).not.toBeDisabled();
       fireEvent.click(saveButton());
       expect(posts(ADMIN)).toHaveLength(2);
       expect(turnOn()).toBeDisabled();
       expect(describedBy(turnOn())).toBe('Saving\u2026');
+      expect(cancel()).toBeDisabled();
+      expect(describedBy(cancel())).toBe('Saving\u2026');
       fireEvent.click(turnOn());
       await settle();
       expect(posts(GRANT)).toHaveLength(0);
       await act(async () => releaseSave());
       await waitFor(() => expect(turnOn()).not.toBeDisabled());
+      expect(cancel()).not.toBeDisabled();
       expect(screen.queryByText('Saving\u2026')).toBeNull();
       expect(turnOn().getAttribute('aria-describedby')).toBeNull();
+      expect(cancel().getAttribute('aria-describedby')).toBeNull();
     });
   });
 

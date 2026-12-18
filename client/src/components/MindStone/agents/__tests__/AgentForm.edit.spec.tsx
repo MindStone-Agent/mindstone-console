@@ -401,6 +401,29 @@ describe('AgentForm (edit)', () => {
       expect(screen.queryByTestId('ms-agent-form-granted')).toBeNull();
     });
 
+    it('a Save that succeeds after the refusal, with no grant, shows Saved and clears the unlock and the refusal', async () => {
+      const answers: unknown[] = [{ throws: ADVANCED }, { ok: true, agent: adminAgent() }];
+      mockStub = stubRequests({
+        [`GET ${ADMIN}/options`]: adminOptions(),
+        [`GET ${ADMIN}`]: { ok: true, agents: [adminAgent()] },
+        [`PATCH ${ADMIN}/research_bot${ifMatch(adminAgent().etag)}`]: () => answers.shift(),
+      });
+      renderWithQueryClient(<AgentForm scope="admin" mode="edit" agent={adminAgent()} />);
+      await screen.findByTestId('ms-agent-form');
+      fireEvent.click(screen.getByTestId('ms-agent-access-everyone'));
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-access-unlock')).not.toBeNull());
+      expect(
+        screen.queryByText(/Opening an agent to everyone needs advanced settings/),
+      ).not.toBeNull();
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-form-saved')).not.toBeNull());
+      expect(patches()).toHaveLength(2);
+      expect(screen.queryByTestId('ms-agent-access-unlock')).toBeNull();
+      expect(screen.queryByText(/Opening an agent to everyone needs advanced settings/)).toBeNull();
+      expect(mockStub.calls.some((call) => call.url.includes('permissions'))).toBe(false);
+    });
+
     it('a second submit while a save is in flight sends nothing', async () => {
       const held = serveHeld({ ok: true, agent: CONFIG_AGENT });
       await openConfigAgent();

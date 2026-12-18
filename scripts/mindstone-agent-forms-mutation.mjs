@@ -51,6 +51,10 @@ const PERSONA_SPEC = `${SPECS}/PersonaChoice.spec.tsx`;
 const ACCESS_SPEC = `${SPECS}/AccessChoice.spec.tsx`;
 const API_SPEC = `${SPECS}/useAgentsApi.spec.tsx`;
 
+// AdvancedRetry's reason guard can only be reached on a page that holds Turn on back without a
+// reason of its own; the Models page does, and it has no mutation script, so its mutant lives here.
+const MODELS_SPEC = 'src/components/MindStone/__tests__/ModelsView.spec.tsx';
+
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
 
@@ -1052,6 +1056,56 @@ const MUTANTS = [
     spec: ERRORS_SPEC,
     kills: [
       'AgentForm refusals the grant and a save never run together a grant that never answers is given up after GRANT_TIMEOUT_MS: it says so, and Save works and sends once',
+    ],
+  },
+  // Closing review of round 5.
+  {
+    id: 'G17',
+    name: 'a pair a later list read locks shown from the stale draft',
+    file: TALKS,
+    find: "              value.talks === 'off' || pair.otherSwitchOff || pair.otherSwitchConfig\n",
+    replace: "              value.talks === 'off'\n",
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) a pair a later read of the list locks is shown unchecked, even from the draft made before, and is not sent',
+    ],
+  },
+  {
+    id: 'G18',
+    name: 'a saved change leaves the advanced refusal and its unlock shown',
+    file: FORM,
+    find:
+      '        const result = await api.update(agent, body as UpdateAgentBody);\n' +
+      '        setErrors(null);\n',
+    replace: '        const result = await api.update(agent, body as UpdateAgentBody);\n',
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) a save in flight a Save that succeeds after the refusal, with no grant, shows Saved and clears the unlock and the refusal',
+    ],
+  },
+  {
+    id: 'G19',
+    name: "the unlock's Cancel no longer says why it waits",
+    file: ADVANCED_RETRY,
+    find:
+      '            disabled={busy}\n' +
+      '            aria-describedby={reasonShown ? reasonId : undefined}\n' +
+      '            onClick={onCancel}\n',
+    replace: '            disabled={busy}\n            onClick={onCancel}\n',
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals the grant and a save never run together while a save runs, Turn on waits and says why; a refused save gives it back',
+    ],
+  },
+  {
+    id: 'G20',
+    name: 'a Turn on held back with no reason given links to an empty reason',
+    file: ADVANCED_RETRY,
+    find: '  const reasonShown = disabled && !granting && disabledReason !== undefined;\n',
+    replace: '  const reasonShown = disabled && !granting;\n',
+    spec: MODELS_SPEC,
+    kills: [
+      'Models page: the background models (MindStone-Agent #317) a Turn on the page holds back without a reason of its own links to no reason',
     ],
   },
 ];

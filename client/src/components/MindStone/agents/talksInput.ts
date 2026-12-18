@@ -28,8 +28,8 @@ export function adminTalksInput(agent: AgentView, options?: AgentOptions): Talks
  * A new configured agent: the switch on and a pair with every other agent, on. A pair with an
  * agent whose own switch is off (as the agents list reads it) starts off and can't be turned on
  * here: the new agent joins only the lists of agents whose switch is on. A pair with an agent whose
- * switch is set in the config is left to the config: locked, unchecked and never sent (sending it
- * would be a one-way change the gateway asks to confirm).
+ * switch is set in the config is left to the config: locked, unchecked and never sent (the form
+ * doesn't show that agent's own list, so it leaves the pair to that agent's config).
  */
 export function adminNewTalksInput(options?: AgentOptions, listed: AgentView[] = []): TalksInput {
   const switches = new Map(listed.map((agent) => [agent.id, agent.talks.state]));
