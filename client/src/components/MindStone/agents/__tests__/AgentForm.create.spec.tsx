@@ -286,4 +286,28 @@ describe('AgentForm (create)', () => {
     );
     expect(sentenceTail('ID made from the name.')).toBe('ID made from the name.');
   });
+
+  it("a new agent reads the agents list: a pair with an agent whose switch is off starts off and isn't sent", async () => {
+    mockStub = stubRequests({
+      [`GET ${ADMIN}/options`]: adminOptions(),
+      [`POST ${ADMIN}`]: { ok: true, agent: CREATED },
+      [`GET ${ADMIN}`]: {
+        ok: true,
+        agents: [adminAgent({ id: 'research_bot', name: 'Research bot', talks: { state: 'off' } })],
+      },
+    });
+    await openForm();
+    const row = screen.getByTestId('ms-talks-pair-toggle-research_bot');
+    expect(row).toHaveAttribute('aria-checked', 'false');
+    expect(row).toBeDisabled();
+    expect(screen.getByTestId('ms-talks-pair-toggle-default')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    type('ms-agent-name-input', 'Writer');
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    await waitFor(() => expect(posted()).toHaveLength(1));
+    expect(posted()[0].body).toMatchObject({ talks: true });
+    expect(posted()[0].body).not.toHaveProperty('pairs');
+  });
 });

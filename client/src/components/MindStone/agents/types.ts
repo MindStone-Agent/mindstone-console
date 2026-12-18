@@ -34,6 +34,8 @@ export type AgentPairView = {
   state: 'on' | 'off' | 'one-way';
   reason?: string;
   reasonCode?: PairReasonCode;
+  /** A new agent's pair with an agent whose own switch isn't on: off until that switch is on. */
+  otherSwitchOff?: boolean;
 };
 
 /** One configured agent, as GET /admin/agents returns it. */

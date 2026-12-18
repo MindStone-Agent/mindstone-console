@@ -11,6 +11,7 @@ import {
   adminTalksInput,
   draftFromInput,
   talksChanges,
+  talksForCreate,
   userTalksInput,
 } from '../talksInput';
 import { adminAgent, adminOptions, userAgent, userAgents } from 'test/agentsFixtures';
@@ -478,5 +479,23 @@ describe('TalksWithChoice', () => {
     render(<Harness input={adminNewTalksInput(adminOptions({ agents: [] }))} />);
     expect(screen.queryByTestId('ms-talks-no-others')).not.toBeNull();
     expect(screen.queryByTestId('ms-talks-others-off-note')).toBeNull();
+  });
+
+  it("a new agent's pair with an agent whose own switch is off starts off, can't be turned on, and says why", () => {
+    const input = adminNewTalksInput(adminOptions(), [
+      adminAgent({ id: 'research_bot', name: 'Research bot', talks: { state: 'off' } }),
+      adminAgent({ id: 'default', name: 'MindStone', talks: { state: 'on' } }),
+    ]);
+    const onDraft = jest.fn();
+    render(<Harness input={input} onDraft={onDraft} />);
+    expect(pairBox('default')).toHaveAttribute('aria-checked', 'true');
+    expect(pairBox('research_bot')).toHaveAttribute('aria-checked', 'false');
+    expect(pairBox('research_bot')).toBeDisabled();
+    expect(describedText(pairBox('research_bot'))).toContain(
+      "Research bot's own switch is off, so this pair stays off until that switch is on.",
+    );
+    fireEvent.click(pairBox('research_bot'));
+    expect(onDraft).not.toHaveBeenCalled();
+    expect(talksForCreate(input, draftFromInput(input))).toEqual({ talks: true });
   });
 });

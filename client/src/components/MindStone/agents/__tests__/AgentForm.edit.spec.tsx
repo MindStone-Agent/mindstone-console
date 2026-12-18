@@ -330,7 +330,7 @@ describe('AgentForm (edit)', () => {
       expect(screen.queryByTestId('ms-talks-confirm')).not.toBeNull();
     }
 
-    it('a refusal that arrives after the form changed: the grant saves the form on screen, once', async () => {
+    it('the race: a refusal that arrives after the form changed sends exactly the saves clicked', async () => {
       const held = serveHeld({ throws: ADVANCED });
       await openConfigAgent();
       fireEvent.click(screen.getByTestId('ms-agent-form-save'));
@@ -345,7 +345,13 @@ describe('AgentForm (edit)', () => {
       fireEvent.change(screen.getByLabelText('Confirmation'), {
         target: { value: 'enable advanced settings' },
       });
-      fireEvent.click(screen.getByRole('button', { name: 'Turn on and save' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-form-granted')).not.toBeNull());
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(patches()).toHaveLength(1);
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
       await waitFor(() => expect(patches()).toHaveLength(2));
       expect(patches()[1].body).toEqual({ access: 'everyone', talks: false, confirmOneWay: true });
       await act(async () => {
@@ -353,7 +359,6 @@ describe('AgentForm (edit)', () => {
       });
       expect(patches()).toHaveLength(2);
     });
-
     it('the one-way confirm buttons are disabled while a save is in flight', async () => {
       const held = serveHeld({ ok: true, agent: CONFIG_AGENT });
       await openConfigAgent();

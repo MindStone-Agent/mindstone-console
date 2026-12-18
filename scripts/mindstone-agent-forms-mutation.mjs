@@ -221,17 +221,6 @@ const MUTANTS = [
     ],
   },
   {
-    id: 'F20',
-    name: 'the save after the unlock sends a different body',
-    file: FORM,
-    find: '                onGranted: () => submitLatest.current(),\n',
-    replace: "                onGranted: () => send({ ...createBody(), access: 'admins' }),\n",
-    spec: ERRORS_SPEC,
-    kills: [
-      'AgentForm refusals a 403 advanced shows the unlock under Who can use it; granting re-sends the same body once',
-    ],
-  },
-  {
     id: 'F21',
     name: "the User mapper drops one of the owner's other agents",
     file: TALKS_INPUT,
@@ -781,63 +770,6 @@ const MUTANTS = [
     ],
   },
   {
-    id: 'R2',
-    name: 'a second 403 advanced re-sends by itself',
-    file: FORM,
-    find: '      setErrors(shown);\n',
-    replace:
-      '      setErrors(shown);\n' +
-      '      if (shown.advanced) void Promise.resolve().then(() => submitLatest.current());\n',
-    spec: ERRORS_SPEC,
-    kills: ['AgentForm refusals a second 403 advanced never re-sends by itself'],
-  },
-  {
-    id: 'R20',
-    name: 'the grant re-sends a remembered body (a stale submit from the first render)',
-    file: FORM,
-    find: '  submitLatest.current = submitNow;\n',
-    replace: '',
-    spec: EDIT_SPEC,
-    kills: [
-      'AgentForm (edit) a save in flight a refusal that arrives after the form changed: the grant saves the form on screen, once',
-    ],
-  },
-  {
-    id: 'R20b',
-    name: 'the grant re-sends a remembered body (a stale submit, create path)',
-    file: FORM,
-    find: '  submitLatest.current = submitNow;\n',
-    replace: '',
-    spec: ERRORS_SPEC,
-    kills: [
-      'AgentForm refusals after a 403 advanced, switching back to Admins only and granting saves the form on screen',
-    ],
-  },
-  {
-    id: 'R21',
-    name: 'the grant sends only the access field it was refused for',
-    file: FORM,
-    find: '                onGranted: () => submitLatest.current(),\n',
-    replace:
-      "                onGranted: () => send({ access: access === 'everyone' ? 'everyone' : 'admins' }),\n",
-    spec: EDIT_SPEC,
-    kills: [
-      'AgentForm (edit) a save in flight a refusal that arrives after the form changed: the grant saves the form on screen, once',
-    ],
-  },
-  {
-    id: 'R21b',
-    name: 'the grant sends only the access field it was refused for (create path)',
-    file: FORM,
-    find: '                onGranted: () => submitLatest.current(),\n',
-    replace:
-      "                onGranted: () => send({ access: access === 'everyone' ? 'everyone' : 'admins' }),\n",
-    spec: ERRORS_SPEC,
-    kills: [
-      'AgentForm refusals after a 403 advanced, switching back to Admins only and granting saves the form on screen',
-    ],
-  },
-  {
     id: 'R22',
     name: 'a second submit while a save is in flight sends again',
     file: FORM,
@@ -868,7 +800,7 @@ const MUTANTS = [
     spec: EDIT_SPEC,
     kills: [
       'AgentForm (edit) a save in flight the one-way confirm buttons are disabled while a save is in flight',
-      'AgentForm (edit) a save in flight a refusal that arrives after the form changed: the grant saves the form on screen, once',
+      'AgentForm (edit) a save in flight the race: a refusal that arrives after the form changed sends exactly the saves clicked',
     ],
   },
   {
@@ -909,6 +841,133 @@ const MUTANTS = [
     spec: CREATE_SPEC,
     kills: [
       'AgentForm (create) the id rule reads on after "Its id is" with only a common first word lowered',
+    ],
+  },
+  // Review round 4: the grant never saves.
+  {
+    id: 'G1',
+    name: 'the grant also saves (create)',
+    file: FORM,
+    find: '                  setGranted(true);\n',
+    replace: '                  setGranted(true);\n                  submitNow();\n',
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals turning advanced settings on sends no save: only the grant route is called until Save',
+      'AgentForm refusals a Save clicked while the grant is in flight is the only save: the grant settling sends nothing',
+    ],
+  },
+  {
+    id: 'G1b',
+    name: 'the grant also saves (edit, after the form changed)',
+    file: FORM,
+    find: '                  setGranted(true);\n',
+    replace: '                  setGranted(true);\n                  submitNow();\n',
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) a save in flight the race: a refusal that arrives after the form changed sends exactly the saves clicked',
+    ],
+  },
+  {
+    id: 'G2',
+    name: 'the unlock left up after the grant',
+    file: FORM,
+    find: '                onGranted: () => {\n                  setErrors(null);\n',
+    replace: '                onGranted: () => {\n',
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals turning advanced settings on sends no save: only the grant route is called until Save',
+    ],
+  },
+  {
+    id: 'G3',
+    name: 'no "Save again to apply" line after the grant',
+    file: FORM,
+    find: '      {granted && (\n',
+    replace: '      {false && (\n',
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals turning advanced settings on sends no save: only the grant route is called until Save',
+      'AgentForm refusals after the grant, Save sends the form on screen, once',
+    ],
+  },
+  {
+    id: 'G4',
+    name: 'the unlock offered after the form went back to Admins only',
+    file: FORM,
+    find: "          errors?.advanced && access === 'everyone'\n",
+    replace: '          errors?.advanced\n',
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals switching to Admins only after the refusal withdraws the unlock, and Save sends with no grant',
+    ],
+  },
+  {
+    id: 'R2',
+    name: 'a second 403 advanced re-sends by itself',
+    file: FORM,
+    find: '      setErrors(shown);\n',
+    replace:
+      '      setErrors(shown);\n' +
+      '      if (shown.advanced) void Promise.resolve().then(() => submitNow());\n',
+    spec: ERRORS_SPEC,
+    kills: ['AgentForm refusals a second 403 advanced never re-sends by itself'],
+  },
+  {
+    id: 'G5',
+    name: "a multi-field 422 item named by path isn't placed under its field",
+    file: ERRORS,
+    find: "          const field = [item.field, item.path].find((value) => typeof value === 'string');\n",
+    replace: "          const field = [item.field].find((value) => typeof value === 'string');\n",
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals a multi-field 422 that names each item by path is placed the same way',
+    ],
+  },
+  {
+    id: 'G6',
+    name: "a new agent's pair with a switch-off agent shown as on",
+    file: TALKS_INPUT,
+    find: "      return theirs === undefined || theirs === 'on'\n",
+    replace: '      return true\n',
+    spec: TALKS_SPEC,
+    kills: [
+      "TalksWithChoice a new agent's pair with an agent whose own switch is off starts off, can't be turned on, and says why",
+    ],
+  },
+  {
+    id: 'G7',
+    name: "a new agent's pair with a switch-off agent left changeable without its reason",
+    file: TALKS,
+    find:
+      '    if (pair.otherSwitchOff) {\n' +
+      "      return localize('com_mindstone_agents_talks_pair_other_off', { 0: visibleText(pair.name) });\n" +
+      '    }\n',
+    replace: '',
+    spec: TALKS_SPEC,
+    kills: [
+      "TalksWithChoice a new agent's pair with an agent whose own switch is off starts off, can't be turned on, and says why",
+    ],
+  },
+  {
+    id: 'G8',
+    name: "a pair that is off only because the other agent's switch is off sent as a choice",
+    file: TALKS_INPUT,
+    find: "    .filter(([id, state]) => state === 'off' && !fixed.has(id))\n",
+    replace: "    .filter(([, state]) => state === 'off')\n",
+    spec: TALKS_SPEC,
+    kills: [
+      "TalksWithChoice a new agent's pair with an agent whose own switch is off starts off, can't be turned on, and says why",
+    ],
+  },
+  {
+    id: 'G9',
+    name: "the new-agent form doesn't read the other agents' switches",
+    file: FORM,
+    find: '        : adminNewTalksInput(options, adminAgents);\n',
+    replace: '        : adminNewTalksInput(options);\n',
+    spec: CREATE_SPEC,
+    kills: [
+      "AgentForm (create) a new agent reads the agents list: a pair with an agent whose switch is off starts off and isn't sent",
     ],
   },
 ];

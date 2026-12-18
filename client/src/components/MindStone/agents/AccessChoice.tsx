@@ -3,7 +3,8 @@
  * Everyone (plain chat, no memory or tools), which needs advanced settings, or Chosen Users, which
  * isn't available yet and says so. The default agent is open to everyone always, shown read-only.
  * When the gateway refuses Everyone for want of advanced settings, the unlock is offered right here,
- * and the same save is sent again once it is on. A User's agent has no such choice.
+ * while Everyone is still chosen. It only turns advanced settings on; the form saves when the Admin
+ * presses Save again. A User's agent has no such choice.
  */
 import { useId } from 'react';
 import type { AgentsScope } from './types';
@@ -24,7 +25,7 @@ export default function AccessChoice({
   scope: AgentsScope;
   value: AccessValue;
   onChange: (access: 'admins' | 'everyone') => void;
-  /** Set after a save was refused for want of advanced settings: the unlock, and the save again. */
+  /** Set after a save was refused for want of advanced settings: the unlock, which only turns them on. */
   needsAdvanced?: { onGranted: () => void | Promise<void>; onCancel: () => void };
   error?: string;
   disabled?: boolean;

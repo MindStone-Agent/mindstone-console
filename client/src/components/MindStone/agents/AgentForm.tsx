@@ -9,8 +9,8 @@
  *   More options ("Can ask itself for a fresh start").
  *
  * A change sends only the fields that changed. A refusal puts the gateway's sentence under the field
- * it names; Everyone refused for want of advanced settings offers the unlock, which saves the form as
- * it is on screen once they are on; a stale etag says so and offers Reload. The form has no page around it, so the Agents page
+ * it names; Everyone refused for want of advanced settings offers the unlock, which only turns them
+ * on (the Admin then saves again); a stale etag says so and offers Reload. The form has no page around it, so the Agents page
  * and the chat's New agent dialog can both hold it.
  */
 import { useId, useMemo, useRef, useState } from 'react';
@@ -112,7 +112,10 @@ export type AgentFormProps = {
 export default function AgentForm(props: AgentFormProps) {
   const localize = useLocalize();
   const { scope, mode } = props;
-  const api = useAgentsApi(scope, { list: scope === 'user' && mode === 'edit', options: true });
+  const userEdit = scope === 'user' && mode === 'edit';
+  // A new Admin agent reads the list too: each other agent's own switch decides its pair's start.
+  const adminCreate = scope === 'admin' && mode === 'create';
+  const api = useAgentsApi(scope, { list: userEdit || adminCreate, options: true });
 
   if (api.options.isError) {
     return (
@@ -133,7 +136,9 @@ export default function AgentForm(props: AgentFormProps) {
       </div>
     );
   }
-  if (!api.options.data || (scope === 'user' && mode === 'edit' && !api.list.data)) {
+  const listPending =
+    api.list.data === undefined && (userEdit || (adminCreate && !api.list.isError));
+  if (!api.options.data || listPending) {
     return (
       <p className="text-sm text-text-secondary" data-testid="ms-agent-form-loading">
         {localize('com_mindstone_agents_loading')}
@@ -145,7 +150,8 @@ export default function AgentForm(props: AgentFormProps) {
       {...props}
       api={api}
       options={api.options.data}
-      ownAgents={(api.list.data ?? []) as UserAgentView[]}
+      ownAgents={(userEdit ? (api.list.data ?? []) : []) as UserAgentView[]}
+      adminAgents={(adminCreate ? (api.list.data ?? []) : []) as AgentView[]}
     />
   );
 }
@@ -162,10 +168,12 @@ function AgentFormBody({
   api,
   options,
   ownAgents,
+  adminAgents,
 }: AgentFormProps & {
   api: ReturnType<typeof useAgentsApi>;
   options: AgentOptions;
   ownAgents: UserAgentView[];
+  adminAgents: AgentView[];
 }) {
   const localize = useLocalize();
   const id = useId();
@@ -190,10 +198,12 @@ function AgentFormBody({
   /** The talk control: shown for an Admin's agents, and for a User's once the agent exists. */
   const talksInput: TalksInput | null = useMemo(() => {
     if (isAdmin)
-      return adminAgent ? adminTalksInput(adminAgent, options) : adminNewTalksInput(options);
+      return adminAgent
+        ? adminTalksInput(adminAgent, options)
+        : adminNewTalksInput(options, adminAgents);
     if (editing) return userTalksInput(agent as UserAgentView, ownAgents);
     return null;
-  }, [isAdmin, adminAgent, options, editing, agent, ownAgents]);
+  }, [isAdmin, adminAgent, options, adminAgents, editing, agent, ownAgents]);
   const [talks, setTalks] = useState<TalksDraft | null>(() =>
     talksInput ? draftFromInput(talksInput) : null,
   );
@@ -202,6 +212,8 @@ function AgentFormBody({
   const [errors, setErrors] = useState<FormErrors | null>(null);
   const [created, setCreated] = useState<AnyAgentView | null>(null);
   const [saved, setSaved] = useState(false);
+  /** Advanced settings were turned on after a refusal: the Admin saves again, nothing saves for them. */
+  const [granted, setGranted] = useState(false);
   /** A save is in flight: a second submit (or a grant's) does nothing until it settles. */
   const inFlight = useRef(false);
 
@@ -271,7 +283,7 @@ function AgentFormBody({
     if (!isAdmin) return body;
     body.persona = persona;
     body.access = access === 'everyone' ? 'everyone' : 'admins';
-    if (talks) Object.assign(body, talksForCreate(talks));
+    if (talks && talksInput) Object.assign(body, talksForCreate(talksInput, talks));
     if (askSelf) body.askSelf = true;
     body.identity =
       identityMode === 'starter' ? { mode: 'starter', text: shownIdentity } : { mode: 'formation' };
@@ -283,6 +295,7 @@ function AgentFormBody({
     setSaving(true);
     setErrors(null);
     setSaved(false);
+    setGranted(false);
     try {
       if (editing) {
         const result = await api.update(agent, body as UpdateAgentBody);
@@ -311,10 +324,7 @@ function AgentFormBody({
     }
   };
 
-  /**
-   * Saves what is on screen now: the local checks, then the body built from the form. The save
-   * button and "Turn on and save" both come here, so a grant never sends a remembered body.
-   */
+  /** Saves what is on screen now: the local checks, then the body built from the form. */
   const submitNow = () => {
     if (inFlight.current) return;
     const problems = localProblems();
@@ -325,10 +335,6 @@ function AgentFormBody({
     if (editing && nothingChanged) return;
     void send(editing ? pending : createBody());
   };
-  /** The latest render's submitNow: a grant that settles after a change saves the change. */
-  const submitLatest = useRef(submitNow);
-  submitLatest.current = submitNow;
-
   const submit = (event: FormEvent) => {
     event.preventDefault();
     submitNow();
@@ -482,9 +488,14 @@ function AgentFormBody({
         error={fieldError('access')}
         disabled={saving}
         needsAdvanced={
-          errors?.advanced
+          // Only while the refusal stands and the form still asks for Everyone: turning advanced
+          // settings on saves nothing; the Admin presses Save, which sends the form as it is.
+          errors?.advanced && access === 'everyone'
             ? {
-                onGranted: () => submitLatest.current(),
+                onGranted: () => {
+                  setErrors(null);
+                  setGranted(true);
+                },
                 onCancel: () => setErrors(null),
               }
             : undefined
@@ -603,6 +614,11 @@ function AgentFormBody({
       {saved && (
         <p role="status" className="text-sm" data-testid="ms-agent-form-saved">
           {localize('com_mindstone_agents_saved')}
+        </p>
+      )}
+      {granted && (
+        <p role="status" className="text-sm" data-testid="ms-agent-form-granted">
+          {localize('com_mindstone_agents_advanced_on')}
         </p>
       )}
 

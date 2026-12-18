@@ -3,7 +3,8 @@
  * the same one the Approvals page shows before approving again: type the
  * phrase, and the Console sends the same grant the settings page sends
  * (`POST permissions/advanced` with the phrase, through the admin proxy), then
- * runs the refused save again. A grant that fails says why and keeps the prompt.
+ * runs `onGranted`: most pages run the refused save again; the Agents form only
+ * notes that the Admin can save again. A grant that fails says why and keeps the prompt.
  *
  * The prompt is shown only for a 403 that names a setting it can unlock
  * (`unlocksWithAdvanced`): the gateway's config refusal is
@@ -65,11 +66,11 @@ export default function AdvancedRetry({
   testId: string;
   /** Why this needs advanced settings; it should quote the phrase. */
   text: string;
-  /** "Turn on and save", or what the retried action is. */
+  /** "Turn on and save", "Turn on", or what the button does. */
   buttonLabel: string;
   /** While the page has a request running. */
   disabled?: boolean;
-  /** Runs the refused action again, once advanced settings are on. */
+  /** Runs once advanced settings are on: the refused action again, or what the page does next. */
   onGranted: () => void | Promise<void>;
   onCancel?: () => void;
   /** Focuses the phrase field when the prompt opens, for a prompt opened on purpose (#178). */
@@ -98,7 +99,7 @@ export default function AdvancedRetry({
       return;
     }
     setPhrase('');
-    // Still busy while the action that follows runs, so the button can't be pressed twice meanwhile.
+    // Still busy while onGranted runs, so the button can't be pressed twice meanwhile.
     try {
       await onGranted();
     } finally {

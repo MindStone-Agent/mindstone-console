@@ -37,10 +37,14 @@ export function readRefusal(error: unknown): AgentRefusal {
     ? (data.errors as unknown[])
         .map(asRecord)
         .filter((item): item is Record<string, unknown> => typeof item?.error === 'string')
-        .map((item) => ({
-          ...(typeof item.field === 'string' ? { field: item.field } : {}),
-          error: item.error as string,
-        }))
+        .map((item) => {
+          // The contract names `field`; a write route that still says `path` is read the same way.
+          const field = [item.field, item.path].find((value) => typeof value === 'string');
+          return {
+            ...(field !== undefined ? { field: field as string } : {}),
+            error: item.error as string,
+          };
+        })
     : undefined;
   return {
     status,

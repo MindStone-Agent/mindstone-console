@@ -125,6 +125,9 @@ export default function TalksWithChoice({
   /** A pair that can't change here, and why: off while the switch is, or set by another setting. */
   const pairLock = (pair: AgentPairView): string | null => {
     if (value.talks !== 'on') return localize('com_mindstone_agents_talks_pairs_need_switch');
+    if (pair.otherSwitchOff) {
+      return localize('com_mindstone_agents_talks_pair_other_off', { 0: visibleText(pair.name) });
+    }
     const state = value.pairs[pair.id] ?? pair.state;
     if (state !== 'one-way') return null;
     // Keyed on the gateway's reason code, never on its sentence.

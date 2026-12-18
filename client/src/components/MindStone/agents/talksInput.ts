@@ -24,15 +24,21 @@ export function adminTalksInput(agent: AgentView, options?: AgentOptions): Talks
   };
 }
 
-/** A new configured agent: the switch on and a pair with every other agent, all on. */
-export function adminNewTalksInput(options?: AgentOptions): TalksInput {
+/**
+ * A new configured agent: the switch on and a pair with every other agent, on. A pair with an
+ * agent whose own switch isn't on (as the agents list reads it) starts off and can't be turned on
+ * here: the new agent joins only the lists of agents whose switch is on.
+ */
+export function adminNewTalksInput(options?: AgentOptions, listed: AgentView[] = []): TalksInput {
+  const switches = new Map(listed.map((agent) => [agent.id, agent.talks.state]));
   return {
     talks: 'on',
-    pairs: (options?.agents ?? []).map((agent) => ({
-      id: agent.id,
-      name: agent.name,
-      state: 'on' as const,
-    })),
+    pairs: (options?.agents ?? []).map((agent): AgentPairView => {
+      const theirs = switches.get(agent.id);
+      return theirs === undefined || theirs === 'on'
+        ? { id: agent.id, name: agent.name, state: 'on' }
+        : { id: agent.id, name: agent.name, state: 'off', otherSwitchOff: true };
+    }),
     available: options?.delegationAvailable ?? { ok: true },
     isNew: true,
   };
@@ -135,11 +141,18 @@ export function talksChanges(
   return body;
 }
 
-/** What a new agent sends: the switch, and the pairs turned off, if any. */
-export function talksForCreate(draft: TalksDraft): { talks: boolean; pairs?: { off: string[] } } {
+/**
+ * What a new agent sends: the switch, and the pairs turned off, if any. A pair that starts off
+ * because the other agent's own switch is off isn't a choice, so it isn't sent.
+ */
+export function talksForCreate(
+  input: TalksInput,
+  draft: TalksDraft,
+): { talks: boolean; pairs?: { off: string[] } } {
   const talks = draft.talks !== 'off';
+  const fixed = new Set(input.pairs.filter((pair) => pair.otherSwitchOff).map((pair) => pair.id));
   const off = Object.entries(draft.pairs)
-    .filter(([, state]) => state === 'off')
+    .filter(([id, state]) => state === 'off' && !fixed.has(id))
     .map(([id]) => id);
   return talks && off.length > 0 ? { talks, pairs: { off } } : { talks };
 }
