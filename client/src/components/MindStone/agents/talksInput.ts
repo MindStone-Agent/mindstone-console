@@ -62,7 +62,14 @@ export function userTalksInput(agent: UserAgentView, ownAgents: UserAgentView[])
         (other): AgentPairView => ({
           id: other.id,
           name: other.name,
-          state: (switchOn ? talksWith.has(other.id) : !offWith.has(other.id)) ? 'on' : 'off',
+          // Read as the gateway reads a pair: off when either side has it off.
+          state: (
+            switchOn
+              ? talksWith.has(other.id)
+              : !(offWith.has(other.id) || (other.talksOffWith ?? []).includes(agent.id))
+          )
+            ? 'on'
+            : 'off',
         }),
       ),
     available: managed

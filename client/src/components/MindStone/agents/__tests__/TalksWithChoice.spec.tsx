@@ -460,4 +460,23 @@ describe('TalksWithChoice', () => {
       view.unmount();
     }
   });
+
+  it("a paused User agent's pair reads off when either side turned it off", () => {
+    const [planner, researcher, writer] = userAgents();
+    const own = [
+      { ...planner, talks: false, talksWith: [], talksOffWith: [] },
+      researcher,
+      { ...writer, talksOffWith: ['ua-aaaaaaaaaaaa'] },
+    ];
+    expect(userTalksInput(own[0], own).pairs.map((pair) => [pair.id, pair.state])).toEqual([
+      ['ua-bbbbbbbbbbbb', 'on'],
+      ['ua-cccccccccccc', 'off'],
+    ]);
+  });
+
+  it('a new agent with no other agents says nothing about their switches', () => {
+    render(<Harness input={adminNewTalksInput(adminOptions({ agents: [] }))} />);
+    expect(screen.queryByTestId('ms-talks-no-others')).not.toBeNull();
+    expect(screen.queryByTestId('ms-talks-others-off-note')).toBeNull();
+  });
 });

@@ -224,9 +224,8 @@ const MUTANTS = [
     id: 'F20',
     name: 'the save after the unlock sends a different body',
     file: FORM,
-    find: '                  if (refused.current) await send(refused.current);\n',
-    replace:
-      "                  if (refused.current) await send({ ...refused.current, access: 'admins' });\n",
+    find: '                onGranted: () => submitLatest.current(),\n',
+    replace: "                onGranted: () => send({ ...createBody(), access: 'admins' }),\n",
     spec: ERRORS_SPEC,
     kills: [
       'AgentForm refusals a 403 advanced shows the unlock under Who can use it; granting re-sends the same body once',
@@ -591,28 +590,6 @@ const MUTANTS = [
 
   // Review round 1.
   {
-    id: 'R1',
-    name: 'the unlock kept after the draft changed (the grant could send the refused body)',
-    file: FORM,
-    find: '    if (refusedAt.current !== null && refusedAt.current !== draftKey) {\n',
-    replace: '    if (false) {\n',
-    spec: ERRORS_SPEC,
-    kills: [
-      'AgentForm refusals after a 403 advanced, a change withdraws the unlock, and the next save sends the form on screen',
-    ],
-  },
-  {
-    id: 'R2',
-    name: 'a second 403 advanced re-sends by itself',
-    file: FORM,
-    find: '                  if (refused.current) await send(refused.current);\n',
-    replace:
-      '                  if (refused.current) await send(refused.current);\n' +
-      '                  if (refused.current) await send(refused.current);\n',
-    spec: ERRORS_SPEC,
-    kills: ['AgentForm refusals a second 403 advanced never re-sends by itself'],
-  },
-  {
     id: 'R3',
     name: 'a User-scope 403 advanced read as the unlock (silence, no sentence)',
     file: ERRORS,
@@ -700,8 +677,8 @@ const MUTANTS = [
     id: 'R10',
     name: "a paused User agent's pairs read from talksWith instead of the kept choices",
     file: TALKS_INPUT,
-    find: '(switchOn ? talksWith.has(other.id) : !offWith.has(other.id))',
-    replace: 'talksWith.has(other.id)',
+    find: '            switchOn\n              ? talksWith.has(other.id)\n',
+    replace: '            true\n              ? talksWith.has(other.id)\n',
     spec: TALKS_SPEC,
     kills: [
       'TalksWithChoice User scope: off only pauses asking, and turning it back on brings back the saved pair choices',
@@ -801,6 +778,137 @@ const MUTANTS = [
     spec: TALKS_SPEC,
     kills: [
       'TalksWithChoice a new agent, or one switched back on, says pairs with agents whose switch is off stay off',
+    ],
+  },
+  {
+    id: 'R2',
+    name: 'a second 403 advanced re-sends by itself',
+    file: FORM,
+    find: '      setErrors(shown);\n',
+    replace:
+      '      setErrors(shown);\n' +
+      '      if (shown.advanced) void Promise.resolve().then(() => submitLatest.current());\n',
+    spec: ERRORS_SPEC,
+    kills: ['AgentForm refusals a second 403 advanced never re-sends by itself'],
+  },
+  {
+    id: 'R20',
+    name: 'the grant re-sends a remembered body (a stale submit from the first render)',
+    file: FORM,
+    find: '  submitLatest.current = submitNow;\n',
+    replace: '',
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) a save in flight a refusal that arrives after the form changed: the grant saves the form on screen, once',
+    ],
+  },
+  {
+    id: 'R20b',
+    name: 'the grant re-sends a remembered body (a stale submit, create path)',
+    file: FORM,
+    find: '  submitLatest.current = submitNow;\n',
+    replace: '',
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals after a 403 advanced, switching back to Admins only and granting saves the form on screen',
+    ],
+  },
+  {
+    id: 'R21',
+    name: 'the grant sends only the access field it was refused for',
+    file: FORM,
+    find: '                onGranted: () => submitLatest.current(),\n',
+    replace:
+      "                onGranted: () => send({ access: access === 'everyone' ? 'everyone' : 'admins' }),\n",
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) a save in flight a refusal that arrives after the form changed: the grant saves the form on screen, once',
+    ],
+  },
+  {
+    id: 'R21b',
+    name: 'the grant sends only the access field it was refused for (create path)',
+    file: FORM,
+    find: '                onGranted: () => submitLatest.current(),\n',
+    replace:
+      "                onGranted: () => send({ access: access === 'everyone' ? 'everyone' : 'admins' }),\n",
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals after a 403 advanced, switching back to Admins only and granting saves the form on screen',
+    ],
+  },
+  {
+    id: 'R22',
+    name: 'a second submit while a save is in flight sends again',
+    file: FORM,
+    find: '    if (inFlight.current) return;\n',
+    replace: '',
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) a save in flight a second submit while a save is in flight sends nothing',
+    ],
+  },
+  {
+    id: 'R23',
+    name: '"Make it two-way" enabled while a save is in flight',
+    file: TALKS,
+    find: "              onClick={() => choose('on')}\n              disabled={disabled}\n",
+    replace: "              onClick={() => choose('on')}\n",
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) a save in flight the one-way confirm buttons are disabled while a save is in flight',
+    ],
+  },
+  {
+    id: 'R24',
+    name: '"Turn it off both ways" enabled while a save is in flight',
+    file: TALKS,
+    find: "              onClick={() => choose('off')}\n              disabled={disabled}\n",
+    replace: "              onClick={() => choose('off')}\n",
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) a save in flight the one-way confirm buttons are disabled while a save is in flight',
+      'AgentForm (edit) a save in flight a refusal that arrives after the form changed: the grant saves the form on screen, once',
+    ],
+  },
+  {
+    id: 'R25',
+    name: "the confirm's Cancel enabled while a save is in flight",
+    file: TALKS,
+    find: '              onClick={() => setConfirm(null)}\n              disabled={disabled}\n',
+    replace: '              onClick={() => setConfirm(null)}\n',
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) a save in flight the one-way confirm buttons are disabled while a save is in flight',
+    ],
+  },
+  {
+    id: 'R26',
+    name: "a paused User agent's pair read from its own side only",
+    file: TALKS_INPUT,
+    find: '              : !(offWith.has(other.id) || (other.talksOffWith ?? []).includes(agent.id))\n',
+    replace: '              : !offWith.has(other.id)\n',
+    spec: TALKS_SPEC,
+    kills: ["TalksWithChoice a paused User agent's pair reads off when either side turned it off"],
+  },
+  {
+    id: 'R27',
+    name: 'the note about other agents shown with no other agents',
+    file: TALKS,
+    find: "    value.talks === 'on' && input.pairs.length > 0 && (input.isNew === true || switchedBackOn);\n",
+    replace: "    value.talks === 'on' && (input.isNew === true || switchedBackOn);\n",
+    spec: TALKS_SPEC,
+    kills: ['TalksWithChoice a new agent with no other agents says nothing about their switches'],
+  },
+  {
+    id: 'R28',
+    name: 'a proper noun at the start of the id rule lowered',
+    file: FORM,
+    find: '  return /^[A-Z][a-z]*\\b/.test(text)',
+    replace: '  return /^[A-Z][a-z]/.test(text)',
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) the id rule reads on after "Its id is" with only a common first word lowered',
     ],
   },
 ];

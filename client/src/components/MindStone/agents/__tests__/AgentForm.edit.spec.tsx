@@ -2,11 +2,11 @@
  * The agent form changing an agent (MindStone-Agent #534 §3.4): what can change for each kind, only
  * the changed fields sent, with the agent's own etag, and the talk control's changes as pairs.
  */
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { AnyAgentView } from '../types';
 import { adminAgent, adminOptions, userAgent, userAgents, userOptions } from 'test/agentsFixtures';
 import { renderWithQueryClient } from 'test/queryClient';
-import { stubRequests } from 'test/agentsSpec';
+import { refusal, stubRequests } from 'test/agentsSpec';
 import AgentForm from '../AgentForm';
 
 let mockStub: ReturnType<typeof stubRequests>;
@@ -290,5 +290,94 @@ describe('AgentForm (edit)', () => {
     expect((screen.getByTestId('ms-agent-name-input') as HTMLInputElement).value).toBe(
       'MindStone (research_bot)',
     );
+  });
+
+  describe('a save in flight', () => {
+    const GRANT = '/api/mindstone/admin/permissions/advanced';
+    const patches = () => mockStub.calls.filter((call) => call.method === 'PATCH');
+    const CONFIG_AGENT = adminAgent({ talks: { state: 'config', reason: 'Set in config.' } });
+    const ADVANCED = refusal(403, {
+      ok: false,
+      error: 'Opening an agent to everyone needs advanced settings.',
+      code: 'advanced',
+      field: 'access',
+    });
+
+    /** Serves the agent; its PATCHes answer in turn, the first held until `release` is called. */
+    function serveHeld(first: unknown) {
+      let release: () => void = () => undefined;
+      const answers: (() => unknown)[] = [
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve(first);
+          }),
+        () => ({ ok: true, agent: CONFIG_AGENT }),
+      ];
+      mockStub = stubRequests({
+        [`GET ${ADMIN}/options`]: adminOptions(),
+        [`GET ${ADMIN}`]: { ok: true, agents: [CONFIG_AGENT] },
+        [`PATCH ${ADMIN}/research_bot${ifMatch(CONFIG_AGENT.etag)}`]: () => answers.shift()?.(),
+        [`POST ${GRANT}`]: { ok: true },
+      });
+      return { release: () => release() };
+    }
+
+    async function openConfigAgent() {
+      renderWithQueryClient(<AgentForm scope="admin" mode="edit" agent={CONFIG_AGENT} />);
+      await screen.findByTestId('ms-agent-form');
+      fireEvent.click(screen.getByTestId('ms-agent-access-everyone'));
+      fireEvent.click(screen.getByTestId('ms-talks-switch'));
+      expect(screen.queryByTestId('ms-talks-confirm')).not.toBeNull();
+    }
+
+    it('a refusal that arrives after the form changed: the grant saves the form on screen, once', async () => {
+      const held = serveHeld({ throws: ADVANCED });
+      await openConfigAgent();
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+      expect(patches()).toHaveLength(1);
+      expect(patches()[0].body).toEqual({ access: 'everyone' });
+      // While the save is in flight the confirm can't change the form.
+      expect(screen.getByTestId('ms-talks-confirm-off')).toBeDisabled();
+      fireEvent.click(screen.getByTestId('ms-talks-confirm-off'));
+      await act(async () => held.release());
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-access-unlock')).not.toBeNull());
+      fireEvent.click(screen.getByTestId('ms-talks-confirm-off'));
+      fireEvent.change(screen.getByLabelText('Confirmation'), {
+        target: { value: 'enable advanced settings' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Turn on and save' }));
+      await waitFor(() => expect(patches()).toHaveLength(2));
+      expect(patches()[1].body).toEqual({ access: 'everyone', talks: false, confirmOneWay: true });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(patches()).toHaveLength(2);
+    });
+
+    it('the one-way confirm buttons are disabled while a save is in flight', async () => {
+      const held = serveHeld({ ok: true, agent: CONFIG_AGENT });
+      await openConfigAgent();
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+      expect(
+        ['ms-talks-confirm-on', 'ms-talks-confirm-off', 'ms-talks-confirm-cancel'].map((id) => [
+          id,
+          (screen.getByTestId(id) as HTMLButtonElement).disabled,
+        ]),
+      ).toEqual([
+        ['ms-talks-confirm-on', true],
+        ['ms-talks-confirm-off', true],
+        ['ms-talks-confirm-cancel', true],
+      ]);
+      await act(async () => held.release());
+    });
+
+    it('a second submit while a save is in flight sends nothing', async () => {
+      const held = serveHeld({ ok: true, agent: CONFIG_AGENT });
+      await openConfigAgent();
+      fireEvent.submit(screen.getByTestId('ms-agent-form'));
+      fireEvent.submit(screen.getByTestId('ms-agent-form'));
+      expect(patches()).toHaveLength(1);
+      await act(async () => held.release());
+    });
   });
 });

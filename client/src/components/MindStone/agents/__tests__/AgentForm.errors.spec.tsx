@@ -281,7 +281,7 @@ describe('AgentForm refusals', () => {
     await waitFor(() => expect(underField('name')).toBe('<b>Taken</b>\\u{202E}'));
   });
 
-  it('after a 403 advanced, a change withdraws the unlock, and the next save sends the form on screen', async () => {
+  it('after a 403 advanced, switching back to Admins only and granting saves the form on screen', async () => {
     await openCreate([
       {
         throws: refusal(403, {
@@ -297,13 +297,19 @@ describe('AgentForm refusals', () => {
     fireEvent.click(screen.getByTestId('ms-agent-form-save'));
     await waitFor(() => expect(screen.queryByTestId('ms-agent-access-unlock')).not.toBeNull());
     fireEvent.click(screen.getByTestId('ms-agent-access-admins'));
-    expect(screen.queryByTestId('ms-agent-access-unlock')).toBeNull();
-    expect(posts(ADMIN)).toHaveLength(1);
-    expect(posts(GRANT)).toHaveLength(0);
     type('ms-agent-purpose-input', 'Writes things.');
-    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    expect(posts(ADMIN)).toHaveLength(1);
+    fireEvent.change(screen.getByLabelText('Confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on and save' }));
     await waitFor(() => expect(posts(ADMIN)).toHaveLength(2));
-    expect(posts(ADMIN)[1].body).toMatchObject({ access: 'admins', purpose: 'Writes things.' });
+    expect(posts(GRANT)).toHaveLength(1);
+    expect(posts(ADMIN)[1].body).toMatchObject({
+      name: 'Writer',
+      purpose: 'Writes things.',
+      access: 'admins',
+    });
   });
 
   it('a second 403 advanced never re-sends by itself', async () => {

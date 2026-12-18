@@ -5,8 +5,8 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { adminAgent, adminOptions, userAgent, userOptions } from 'test/agentsFixtures';
 import { renderWithQueryClient } from 'test/queryClient';
+import AgentForm, { sentenceTail } from '../AgentForm';
 import { stubRequests } from 'test/agentsSpec';
-import AgentForm from '../AgentForm';
 
 let mockStub: ReturnType<typeof stubRequests>;
 jest.mock('librechat-data-provider', () => ({
@@ -276,5 +276,14 @@ describe('AgentForm (create)', () => {
     await waitFor(() => expect(posted()).toHaveLength(1));
     expect(posted()[0].body).toMatchObject({ talks: false, persona: null });
     expect(posted()[0].body).not.toHaveProperty('pairs');
+  });
+
+  it('the id rule reads on after "Its id is" with only a common first word lowered', () => {
+    expect(sentenceTail('Made from the name.')).toBe('made from the name.');
+    expect(sentenceTail('A slug of the name.')).toBe('a slug of the name.');
+    expect(sentenceTail('MindStone makes it from the name.')).toBe(
+      'MindStone makes it from the name.',
+    );
+    expect(sentenceTail('ID made from the name.')).toBe('ID made from the name.');
   });
 });

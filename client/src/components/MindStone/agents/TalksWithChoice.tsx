@@ -73,7 +73,8 @@ export default function TalksWithChoice({
   const forgetNote = switchedBackOn && !input.remembersPairs;
   /** What turning the switch off does, in this scope: shown whether it is on or off. */
   const offNoteShown = value.talks !== 'config' && !forgetNote;
-  const othersOffNote = value.talks === 'on' && (input.isNew === true || switchedBackOn);
+  const othersOffNote =
+    value.talks === 'on' && input.pairs.length > 0 && (input.isNew === true || switchedBackOn);
 
   /** What explains the switch, if anything is shown: why it can't change, config, or a note. */
   let switchReasonId: string | undefined;
@@ -306,6 +307,7 @@ export default function TalksWithChoice({
               type="button"
               className={secondary}
               onClick={() => choose('on')}
+              disabled={disabled}
               data-testid="ms-talks-confirm-on"
             >
               {localize(
@@ -318,6 +320,7 @@ export default function TalksWithChoice({
               type="button"
               className={secondary}
               onClick={() => choose('off')}
+              disabled={disabled}
               data-testid="ms-talks-confirm-off"
             >
               {localize('com_mindstone_agents_talks_turn_off_both')}
@@ -326,6 +329,7 @@ export default function TalksWithChoice({
               type="button"
               className={secondary}
               onClick={() => setConfirm(null)}
+              disabled={disabled}
               data-testid="ms-talks-confirm-cancel"
             >
               {localize('com_mindstone_cancel')}

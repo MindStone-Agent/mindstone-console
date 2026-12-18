@@ -9,11 +9,11 @@
  *   More options ("Can ask itself for a fresh start").
  *
  * A change sends only the fields that changed. A refusal puts the gateway's sentence under the field
- * it names; Everyone refused for want of advanced settings offers the unlock and sends the same save
- * again; a stale etag says so and offers Reload. The form has no page around it, so the Agents page
+ * it names; Everyone refused for want of advanced settings offers the unlock, which saves the form as
+ * it is on screen once they are on; a stale etag says so and offers Reload. The form has no page around it, so the Agents page
  * and the chat's New agent dialog can both hold it.
  */
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type {
   AgentOptions,
@@ -78,7 +78,8 @@ function isAdminAgent(agent: AnyAgentView | undefined): agent is AgentView {
 
 /** A sentence read on after other words: "Made from the name" becomes "made from the name". */
 export function sentenceTail(text: string): string {
-  return /^[A-Z][a-z]/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
+  // Only a leading capitalized common word: "MindStone" keeps its capital.
+  return /^[A-Z][a-z]*\b/.test(text) ? text.charAt(0).toLowerCase() + text.slice(1) : text;
 }
 
 /** The starter identity the form proposes, from the name and purpose. */
@@ -201,34 +202,12 @@ function AgentFormBody({
   const [errors, setErrors] = useState<FormErrors | null>(null);
   const [created, setCreated] = useState<AnyAgentView | null>(null);
   const [saved, setSaved] = useState(false);
-  /** The body of a save refused for want of advanced settings, sent again once they are on. */
-  const refused = useRef<CreateAgentBody | UpdateAgentBody | null>(null);
-  /** The draft that body was made from: once the draft differs, the unlock is withdrawn. */
-  const refusedAt = useRef<string | null>(null);
+  /** A save is in flight: a second submit (or a grant's) does nothing until it settles. */
+  const inFlight = useRef(false);
 
   const purposeCheck = checkAgentDescription(purpose);
   const purposeLength = [...purpose.trim()].length;
   const shownIdentity = identityText ?? starterIdentity(name, purpose, localize);
-  const draftKey = JSON.stringify([
-    name,
-    purpose,
-    model,
-    persona,
-    access,
-    askSelf,
-    talks,
-    identityMode,
-    identityText,
-  ]);
-
-  // The grant may only send the body on screen: a change after the refusal withdraws the unlock.
-  useEffect(() => {
-    if (refusedAt.current !== null && refusedAt.current !== draftKey) {
-      refused.current = null;
-      refusedAt.current = null;
-      setErrors(null);
-    }
-  }, [draftKey]);
 
   const changes = (): UpdateAgentBody => {
     if (!editing) return {};
@@ -300,18 +279,17 @@ function AgentFormBody({
   };
 
   const send = async (body: CreateAgentBody | UpdateAgentBody) => {
+    inFlight.current = true;
     setSaving(true);
     setErrors(null);
     setSaved(false);
     try {
       if (editing) {
         const result = await api.update(agent, body as UpdateAgentBody);
-        refused.current = null;
         setSaved(true);
         onSaved?.(result);
       } else {
         const result = await api.create(body as CreateAgentBody);
-        refused.current = null;
         if (result) {
           setCreated(result);
           onCreated?.(result);
@@ -326,16 +304,19 @@ function AgentFormBody({
           (talksInput !== null || !['talks', 'pairs'].includes(key)),
       );
       const shown = formErrors(error, shownFields, localize);
-      refused.current = shown.advanced ? body : null;
-      refusedAt.current = shown.advanced ? draftKey : null;
       setErrors(shown);
     } finally {
+      inFlight.current = false;
       setSaving(false);
     }
   };
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
+  /**
+   * Saves what is on screen now: the local checks, then the body built from the form. The save
+   * button and "Turn on and save" both come here, so a grant never sends a remembered body.
+   */
+  const submitNow = () => {
+    if (inFlight.current) return;
     const problems = localProblems();
     if (Object.keys(problems).length > 0) {
       setErrors({ fields: problems });
@@ -343,6 +324,14 @@ function AgentFormBody({
     }
     if (editing && nothingChanged) return;
     void send(editing ? pending : createBody());
+  };
+  /** The latest render's submitNow: a grant that settles after a change saves the change. */
+  const submitLatest = useRef(submitNow);
+  submitLatest.current = submitNow;
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    submitNow();
   };
 
   const reload = () => {
@@ -495,9 +484,7 @@ function AgentFormBody({
         needsAdvanced={
           errors?.advanced
             ? {
-                onGranted: async () => {
-                  if (refused.current) await send(refused.current);
-                },
+                onGranted: () => submitLatest.current(),
                 onCancel: () => setErrors(null),
               }
             : undefined
