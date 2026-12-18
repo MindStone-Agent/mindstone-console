@@ -1108,6 +1108,19 @@ const MUTANTS = [
       'Models page: the background models (MindStone-Agent #317) a Turn on the page holds back without a reason of its own links to no reason',
     ],
   },
+  {
+    id: 'G21',
+    name: 'a refused save resets the talk choices to where they started',
+    file: FORM,
+    find: '      setErrors(shown);\n',
+    replace:
+      '      setErrors(shown);\n' +
+      '      setTalks(talksInput ? draftFromInput(talksInput) : null);\n',
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) the agents list could not be read a pair unchecked by hand is sent, and a refused save keeps the draft',
+    ],
+  },
 ];
 
 const args = process.argv.slice(2);

@@ -429,5 +429,37 @@ describe('AgentForm (create)', () => {
       expect(posted()[0].body).not.toHaveProperty('pairs');
       expect(screen.queryByTestId('ms-agent-form-created')).toBeNull();
     });
+
+    it('a pair unchecked by hand is sent, and a refused save keeps the draft', async () => {
+      const text = 'Turn on both agents first.';
+      mockStub = stubRequests({
+        [`GET ${ADMIN}/options`]: adminOptions(),
+        [`POST ${ADMIN}`]: {
+          throws: refusal(409, {
+            ok: false,
+            error: text,
+            code: 'pair_needs_switch',
+            field: 'pairs',
+          }),
+        },
+        [`GET ${ADMIN}`]: LIST_502,
+      });
+      renderWithQueryClient(<AgentForm scope="admin" mode="create" />);
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-form')).not.toBeNull());
+      type('ms-agent-name-input', 'Writer');
+      const row = () => screen.getByTestId('ms-talks-pair-toggle-research_bot');
+      expect(row()).toHaveAttribute('aria-checked', 'true');
+      fireEvent.click(row());
+      expect(row()).toHaveAttribute('aria-checked', 'false');
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+      await waitFor(() =>
+        expect(screen.queryByTestId('ms-agent-talks-error')?.textContent).toBe(text),
+      );
+      expect(posted()).toHaveLength(1);
+      expect(posted()[0].body).toMatchObject({ pairs: { off: ['research_bot'] } });
+      expect(screen.queryByTestId('ms-agent-form-created')).toBeNull();
+      expect((screen.getByTestId('ms-agent-name-input') as HTMLInputElement).value).toBe('Writer');
+      expect(row()).toHaveAttribute('aria-checked', 'false');
+    });
   });
 });
