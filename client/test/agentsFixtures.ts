@@ -158,7 +158,7 @@ export function userAgents(): UserAgentView[] {
 /*
  * The write answers the Agents page's dialogs read, pinned to MindStone-Agent #683's
  * docs/gateway/API_REFERENCE.md at 28a4ffbe ("Agents: the Agents page's write routes") and, for a
- * User's agent, to #558's user-api.ts at e31648b7. Each cites the line it follows.
+ * User's agent, to #558's user-api.ts at 47cb0f03. Each cites the line it follows.
  */
 
 /** DELETE /admin/agents/<id> 200 (API_REFERENCE:846): `{ ok, removed, kept }`, the folder moved. */
@@ -200,12 +200,12 @@ export function refusalBody(code: string, error: string, field?: string) {
   return { ok: false, error, code, ...(field ? { field } : {}) };
 }
 
-/** DELETE /user/agents/<id> 200 (user-api.ts:287 at e31648b7): `{ ok, removed }`. */
+/** DELETE /user/agents/<id> 200 (user-api.ts:287 at 47cb0f03): `{ ok, removed }`. */
 export function userRemoved(id = 'ua-aaaaaaaaaaaa') {
   return { ok: true, removed: id };
 }
 
-/** DELETE /user/agents/<id> 202 (user-api.ts:263, :284, the sentence :552 at e31648b7). */
+/** DELETE /user/agents/<id> 202 (user-api.ts:263, :284, the sentence :543 at 47cb0f03). */
 export function userRemoveUnfinished(id = 'ua-aaaaaaaaaaaa') {
   return {
     ok: true,

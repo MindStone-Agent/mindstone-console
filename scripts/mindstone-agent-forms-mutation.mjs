@@ -1558,6 +1558,123 @@ const MUTANTS = [
       "RemoveAgentDialog hands the page the gateway's note as sent, and no note when none is sent",
     ],
   },
+  {
+    id: 'F90',
+    name: 'the list Remove dialog keeps the agent as clicked (a Reload sends the old etag again)',
+    file: LIST,
+    find: '  const removingNow = removing\n    ? (agents?.find((agent) => agent.id === removing.id) ?? removing)\n    : null;\n',
+    replace: '  const removingNow = removing;\n',
+    spec: LIST_SPEC,
+    kills: [
+      "MindStone > Agents, after a stale Remove and router state (console #249) Reload after a stale Remove sends the agent's new etag",
+    ],
+  },
+  {
+    id: 'F91',
+    name: "the agent page's Remove dialog keeps the agent as clicked (a Reload sends the old etag again)",
+    file: DETAIL,
+    find: '            agent={agent ?? removing}\n',
+    replace: '            agent={removing}\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      "MindStone > Agent detail, Edit, Change model and Remove (console #249) Reload after a stale Remove sends the agent's new etag",
+    ],
+  },
+  {
+    id: 'F92',
+    name: 'a card Chat opens but the Console cannot change says nothing about Edit and Remove',
+    file: LIST,
+    find: '                      {!changeable && chatEnabled && (\n',
+    replace: '                      {false && (\n',
+    spec: LIST_SPEC,
+    kills: [
+      'MindStone > Agents, New agent, Edit and Remove (console #249) a read-only card has no Edit or Remove',
+    ],
+  },
+  {
+    id: 'F93',
+    name: 'an agent page Chat opens but the Console cannot change says nothing about Edit and Remove',
+    file: DETAIL,
+    find: '              {!changeable && chatEnabled && (\n',
+    replace: '              {false && (\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      "MindStone > Agent detail, Edit, Change model and Remove (console #249) a read-only agent's page has no Edit or Remove, even when opened in edit mode",
+    ],
+  },
+  {
+    id: 'F94',
+    name: 'Change model offered while the form has unsaved changes (a model change drops them)',
+    file: FORM,
+    find: '          disabled={saving || unsaved}\n',
+    replace: '          disabled={saving}\n',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail, Edit, Change model and Remove (console #249) Change model waits, with its reason, while the form has unsaved changes',
+    ],
+  },
+  {
+    id: 'F95',
+    name: 'focus left on the page body after a model change',
+    file: DETAIL,
+    find: '    editHeading.current?.focus();\n',
+    replace: '',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail, Edit, Change model and Remove (console #249) after a model change, focus moves to the Edit agent heading',
+    ],
+  },
+  {
+    id: 'F96',
+    name: 'Cancel disabled during a save with no reason',
+    file: FORM,
+    find: '            aria-describedby={waitId}\n            onClick={onCancel}\n',
+    replace: '            onClick={onCancel}\n',
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) a save in flight every disabled control has a described-by reason that is shown while a save is in flight',
+    ],
+  },
+  {
+    id: 'F97',
+    name: 'the removal banner comes back on Back or reload (router state kept)',
+    file: LIST,
+    find: '      navigate(location.pathname, { replace: true, state: null });\n',
+    replace: '',
+    spec: LIST_SPEC,
+    kills: [
+      'MindStone > Agents, after a stale Remove and router state (console #249) the removal banner is read once: Back to the list does not bring it back',
+    ],
+  },
+  {
+    id: 'F98',
+    name: 'edit mode comes back on Back or reload (router state kept)',
+    file: DETAIL,
+    find: '      navigate(location.pathname, { replace: true, state: null });\n',
+    replace: '',
+    spec: DETAIL_SPEC,
+    kills: [
+      'MindStone > Agent detail, Edit, Change model and Remove (console #249) edit mode from a card is read once: Back to the page opens the read view',
+    ],
+  },
+  {
+    id: 'F99',
+    name: 'Escape closes the Remove dialog while the DELETE is in flight',
+    file: REMOVE,
+    find: '        if (!open && !inFlight.current) onClose();\n',
+    replace: '        if (!open) onClose();\n',
+    spec: REMOVE_SPEC,
+    kills: ['RemoveAgentDialog Escape while the DELETE is in flight leaves the dialog open'],
+  },
+  {
+    id: 'F100',
+    name: "Try delegation says there is no default agent when the default agent's id can't be opened",
+    file: TRY,
+    find: "      return { blocked: localize('com_mindstone_agents_try_default_unopenable') };\n",
+    replace: "      return { blocked: localize('com_mindstone_agents_try_no_default') };\n",
+    spec: TRY_SPEC,
+    kills: ["TryIt hidden with its own reason when the default agent's id is one Chat can't open"],
+  },
 ];
 
 const args = process.argv.slice(2);

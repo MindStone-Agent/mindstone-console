@@ -3,8 +3,10 @@
  * stays fixed. An Admin's configured agent also gets Change model (Q21), when the page offers it; a
  * User's agent never does, and its text is the gateway's own sentence for a User's agent. A model
  * the install no longer offers (`allowed: false`) shows the list's removed-model note beside it, so
- * the note and Change model, the way to replace it, sit together.
+ * the note and Change model, the way to replace it, sit together. Change model, when disabled, says
+ * why: its own reason (unsaved changes in the form), or the form's sentence it points at (a save).
  */
+import { useId } from 'react';
 import type { AgentModelView, AgentsScope } from './types';
 import { modelHead } from '../AgentsView';
 import { useLocalize } from '~/hooks';
@@ -17,14 +19,21 @@ export default function ModelLockedNote({
   model,
   onChangeModel,
   disabled = false,
+  disabledReason,
+  waitReasonId,
 }: {
   scope: AgentsScope;
   model: Pick<AgentModelView, 'id' | 'provider' | 'pages'> & { allowed?: boolean };
   /** Opens Change model; offered to an Admin only. */
   onChangeModel?: () => void;
   disabled?: boolean;
+  /** Why Change model is disabled, shown under it. */
+  disabledReason?: string;
+  /** The id of the form's sentence that says why Change model waits (a save in flight). */
+  waitReasonId?: string;
 }) {
   const localize = useLocalize();
+  const reasonId = `${useId()}-reason`;
   let text = localize('com_mindstone_agents_model_unset');
   if (model.id && typeof model.pages === 'number') {
     text = localize('com_mindstone_agents_model_chip', {
@@ -35,6 +44,9 @@ export default function ModelLockedNote({
     text = modelHead(model.id, model.provider);
   }
   const canChange = scope === 'admin' && onChangeModel !== undefined;
+  const describedBy = disabled
+    ? [disabledReason ? reasonId : '', waitReasonId ?? ''].filter(Boolean).join(' ') || undefined
+    : undefined;
   return (
     <div className="flex flex-col gap-1" data-testid="ms-agent-model-locked">
       <p className="text-sm font-medium">{localize('com_mindstone_agents_field_model')}</p>
@@ -61,11 +73,21 @@ export default function ModelLockedNote({
           type="button"
           className={`self-start ${secondary}`}
           disabled={disabled}
+          aria-describedby={describedBy}
           onClick={onChangeModel}
           data-testid="ms-agent-change-model"
         >
           {localize('com_mindstone_agents_change_model')}
         </button>
+      )}
+      {canChange && disabled && disabledReason && (
+        <p
+          id={reasonId}
+          className="text-xs text-text-secondary"
+          data-testid="ms-agent-change-model-reason"
+        >
+          {disabledReason}
+        </p>
       )}
     </div>
   );

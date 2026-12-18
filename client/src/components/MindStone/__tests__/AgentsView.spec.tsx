@@ -4,10 +4,11 @@
  * and each card's Edit and Remove. Write answers follow MindStone-Agent #683's API reference at
  * 28a4ffbe (test/agentsFixtures).
  */
-import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import type { RemovedAgent } from '../agents/RemoveAgentDialog';
 import type { AgentView } from '../AgentsView';
-import { adminRemoved, adminRemovedLeft, adminOptions } from 'test/agentsFixtures';
+import { adminRemoved, adminRemovedLeft, adminOptions, refusalBody } from 'test/agentsFixtures';
 import MindStoneAgentDetailView from '../AgentDetailView';
 import { renderWithQueryClient } from 'test/queryClient';
 import english from '~/locales/en/translation.json';
@@ -47,6 +48,8 @@ const RESEARCH_BOT = AGENTS[1];
 const NETWORK_BOT = AGENTS[2];
 
 const AGENTS_URL = '/api/mindstone/admin/agents';
+const WRITE_BLOCKED =
+  "This agent's id is reserved or too long for the Console, so you can't edit or remove it here. Change its id in the config file to manage it here.";
 
 function withAgent(over: Partial<AgentView> = {}): AgentView {
   return { ...RESEARCH_BOT, ...over };
@@ -77,6 +80,18 @@ function serveRemovable(agents: AgentView[], answer: (id: string) => unknown = a
 function Where() {
   const location = useLocation();
   return <p data-testid="where">{`${location.pathname}${location.search}`}</p>;
+}
+
+/** The history entry's router state, and a Back button. */
+function StateProbe() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <p data-testid="state">{JSON.stringify(location.state ?? null)}</p>
+      <button type="button" data-testid="back" onClick={() => navigate(-1)} />
+    </>
+  );
 }
 
 function renderView() {
@@ -551,6 +566,16 @@ describe('MindStone > Agents, New agent, Edit and Remove (console #249)', () => 
       expect([id, screen.queryByTestId(`ms-agent-remove-${id}`)]).toEqual([id, null]);
       expect([id, screen.queryByTestId(`ms-agent-remove-blocked-${id}`)]).toEqual([id, null]);
     }
+    // Chat opens these two, so the card says why Edit and Remove aren't offered.
+    for (const id of ['options', 'notes_bot']) {
+      expect([id, screen.queryByTestId(`ms-agent-write-blocked-${id}`)?.textContent]).toEqual([
+        id,
+        WRITE_BLOCKED,
+      ]);
+    }
+    // An id Chat can't open has Read-only with its own note instead; a changeable card has neither.
+    expect(screen.queryByTestId('ms-agent-write-blocked-bad id')).toBeNull();
+    expect(screen.queryByTestId('ms-agent-write-blocked-research_bot')).toBeNull();
   });
 
   it("Remove is replaced by its reason for default and the connectors' agent", async () => {
@@ -621,6 +646,73 @@ describe('MindStone > Agents, New agent, Edit and Remove (console #249)', () => 
     );
     expect(screen.queryByTestId('ms-agents-removed-note')).toBeNull();
     expect(screen.queryByTestId('ms-agent-research_bot')).toBeNull();
+  });
+});
+
+describe('MindStone > Agents, after a stale Remove and router state (console #249)', () => {
+  const FRESH = '"agent-research-2"';
+  const deleteUrl = (etag: string) =>
+    `${AGENTS_URL}/research_bot?ifMatch=${encodeURIComponent(etag)}`;
+
+  it("Reload after a stale Remove sends the agent's new etag", async () => {
+    let listed = [DEFAULT_AGENT, RESEARCH_BOT];
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === AGENTS_URL) return { ok: true, agents: listed };
+      throw new Error(`unexpected GET ${url}`);
+    });
+    mockDelete.mockImplementation(async (url: string) => {
+      if (url === deleteUrl(FRESH)) {
+        listed = [DEFAULT_AGENT];
+        return adminRemoved();
+      }
+      throw { response: { status: 412, data: refusalBody('stale', 'stale') } };
+    });
+    renderView();
+    fireEvent.click(await screen.findByTestId('ms-agent-remove-research_bot'));
+    fireEvent.change(await screen.findByTestId('ms-agent-remove-name'), {
+      target: { value: 'Research bot' },
+    });
+    fireEvent.click(screen.getByTestId('ms-agent-remove-confirm'));
+    // Someone changed the agent meanwhile: the list now has its new etag.
+    listed = [DEFAULT_AGENT, { ...RESEARCH_BOT, etag: FRESH }];
+    fireEvent.click(await screen.findByTestId('ms-agent-remove-reload'));
+    await waitFor(() =>
+      expect(mockGet.mock.calls.filter(([url]) => url === AGENTS_URL)).toHaveLength(2),
+    );
+    await act(async () => undefined);
+    fireEvent.click(screen.getByTestId('ms-agent-remove-confirm'));
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(2));
+    expect(mockDelete.mock.calls.map(([url]) => url)).toEqual([
+      deleteUrl(RESEARCH_BOT.etag),
+      deleteUrl(FRESH),
+    ]);
+    expect((await screen.findByTestId('ms-agents-removed-text')).textContent).toBe(
+      'Research bot was removed.',
+    );
+  });
+
+  it('the removal banner is read once: Back to the list does not bring it back', async () => {
+    serve([DEFAULT_AGENT]);
+    const removed: RemovedAgent = { id: 'research_bot', name: 'Research bot' };
+    renderWithQueryClient(
+      <MemoryRouter initialEntries={[{ pathname: '/mindstone/agents', state: { removed } }]}>
+        <StateProbe />
+        <Routes>
+          <Route path="mindstone/agents" element={<MindStoneAgentsView />} />
+          <Route path="*" element={<Where />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect((await screen.findByTestId('ms-agents-removed-text')).textContent).toBe(
+      'Research bot was removed.',
+    );
+    // The state is cleared from the history entry, so a reload of this entry has no banner.
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('null'));
+    fireEvent.click(screen.getByTestId('ms-agents-new'));
+    expect(screen.getByTestId('where').textContent).toBe('/mindstone/agents/new');
+    fireEvent.click(screen.getByTestId('back'));
+    await screen.findByTestId('ms-agents-list');
+    expect(screen.queryByTestId('ms-agents-removed')).toBeNull();
   });
 });
 

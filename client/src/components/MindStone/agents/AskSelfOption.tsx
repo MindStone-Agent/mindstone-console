@@ -10,10 +10,13 @@ export default function AskSelfOption({
   value,
   onChange,
   disabled = false,
+  waitReasonId,
 }: {
   value: boolean;
   onChange: (askSelf: boolean) => void;
   disabled?: boolean;
+  /** The id of the form's sentence that says why the controls wait (a save in flight). */
+  waitReasonId?: string;
 }) {
   const localize = useLocalize();
   const id = useId();
@@ -24,7 +27,9 @@ export default function AskSelfOption({
           type="checkbox"
           checked={value}
           disabled={disabled}
-          aria-describedby={`${id}-hint`}
+          aria-describedby={[`${id}-hint`, disabled && waitReasonId ? waitReasonId : '']
+            .filter(Boolean)
+            .join(' ')}
           onChange={(event) => onChange(event.target.checked)}
           data-testid="ms-agent-ask-self-toggle"
         />

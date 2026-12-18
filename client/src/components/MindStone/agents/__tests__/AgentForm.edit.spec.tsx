@@ -69,6 +69,24 @@ function describedText(element: Element): string {
     .trim();
 }
 
+/**
+ * The text of the described-by elements a reader sees: each must be in the page, with text, and
+ * not visually hidden (sr-only) or hidden.
+ */
+function shownReason(element: Element): string {
+  return (element.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .filter(Boolean)
+    .map((id) => document.getElementById(id))
+    .filter(
+      (note): note is HTMLElement =>
+        note !== null && !note.closest('.sr-only, [hidden], [aria-hidden="true"]'),
+    )
+    .map((note) => note.textContent ?? '')
+    .join(' ')
+    .trim();
+}
+
 describe('AgentForm (edit)', () => {
   it('the id is never an input', async () => {
     await openEdit(adminAgent());
@@ -422,6 +440,73 @@ describe('AgentForm (edit)', () => {
       expect(screen.queryByTestId('ms-agent-access-unlock')).toBeNull();
       expect(screen.queryByText(/Opening an agent to everyone needs advanced settings/)).toBeNull();
       expect(mockStub.calls.some((call) => call.url.includes('permissions'))).toBe(false);
+    });
+
+    it('every disabled control has a described-by reason that is shown while a save is in flight', async () => {
+      let release: () => void = () => undefined;
+      const agent = adminAgent();
+      mockStub = stubRequests({
+        [`GET ${ADMIN}/options`]: adminOptions(),
+        [`GET ${ADMIN}`]: { ok: true, agents: [agent] },
+        [`PATCH ${ADMIN}/research_bot${ifMatch(agent.etag)}`]: () =>
+          new Promise((resolve) => {
+            release = () => resolve({ ok: true, agent });
+          }),
+      });
+      renderWithQueryClient(
+        <AgentForm
+          scope="admin"
+          mode="edit"
+          agent={agent}
+          onChangeModel={jest.fn()}
+          onCancel={jest.fn()}
+        />,
+      );
+      await screen.findByTestId('ms-agent-form');
+      fireEvent.click(screen.getByTestId('ms-agent-more-options'));
+      type('ms-agent-purpose-input', 'Finds sources.');
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+      expect(patches()).toHaveLength(1);
+      expect(screen.getByTestId('ms-agent-form-saving').textContent).toBe('Saving…');
+      const held = [
+        'ms-agent-name-input',
+        'ms-agent-purpose-input',
+        'ms-agent-change-model',
+        'ms-agent-persona-select',
+        'ms-agent-access-admins',
+        'ms-agent-access-everyone',
+        'ms-talks-switch',
+        'ms-talks-pair-toggle-default',
+        'ms-agent-ask-self-toggle',
+        'ms-agent-form-save',
+        'ms-agent-form-cancel',
+      ];
+      for (const testId of held) {
+        expect([testId, screen.getByTestId(testId)]).toEqual([
+          testId,
+          expect.objectContaining({ disabled: true }),
+        ]);
+      }
+      const disabled = Array.from(
+        document.querySelectorAll(
+          'button:disabled, input:disabled, select:disabled, textarea:disabled',
+        ),
+      );
+      expect(disabled.length).toBeGreaterThanOrEqual(held.length);
+      for (const control of disabled) {
+        expect([control.getAttribute('data-testid'), shownReason(control)]).toEqual([
+          control.getAttribute('data-testid'),
+          expect.stringMatching(/\S/),
+        ]);
+      }
+      for (const testId of held) {
+        expect([testId, shownReason(screen.getByTestId(testId))]).toEqual([
+          testId,
+          expect.stringContaining('Saving…'),
+        ]);
+      }
+      await act(async () => release());
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-form-saving')).toBeNull());
     });
 
     it('a second submit while a save is in flight sends nothing', async () => {

@@ -121,7 +121,7 @@ describe('ChangeModelDialog', () => {
     await open();
     pick(SMALL.id);
     expect(warning()?.textContent).toBe(
-      'Tiny 1B holds about 12 pages, fewer than the 63 pages Research bot has now, so long conversations with it lose their earlier parts sooner.',
+      "Tiny 1B holds about 12 pages of conversation, fewer than the 63 pages Research bot's current model holds, so in long conversations Research bot loses track of the earliest parts sooner.",
     );
     expect(describedText(screen.getByTestId('ms-agent-change-model-confirm'))).toBe(
       warning()?.textContent,
@@ -245,7 +245,9 @@ describe('ChangeModelDialog', () => {
     await open(adminAgent({ name: '<i>Odd</i>‮' }));
     expect(screen.getByRole('dialog')).toHaveAccessibleName('Change model for <i>Odd</i>\\u{202E}');
     pick(SMALL.id);
-    expect(warning()?.textContent).toContain('the 63 pages <i>Odd</i>\\u{202E} has now');
+    expect(warning()?.textContent).toContain(
+      "the 63 pages <i>Odd</i>\\u{202E}'s current model holds",
+    );
     expect(document.querySelector('[role="dialog"] i')).toBeNull();
   });
 

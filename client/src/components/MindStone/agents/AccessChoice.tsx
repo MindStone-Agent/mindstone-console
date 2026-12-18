@@ -26,6 +26,7 @@ export default function AccessChoice({
   needsAdvanced,
   error,
   disabled = false,
+  waitReasonId,
 }: {
   scope: AgentsScope;
   value: AccessValue;
@@ -39,6 +40,8 @@ export default function AccessChoice({
   };
   error?: string;
   disabled?: boolean;
+  /** The id of the form's sentence that says why the controls wait (a save in flight). */
+  waitReasonId?: string;
 }) {
   const localize = useLocalize();
   const id = useId();
@@ -62,6 +65,7 @@ export default function AccessChoice({
   const chosenWhyId = `${id}-chosen-why`;
   const everyoneWhyId = `${id}-everyone-why`;
   const errorId = `${id}-error`;
+  const waitId = disabled && waitReasonId ? waitReasonId : '';
   return (
     <fieldset className="flex flex-col gap-1" data-testid="ms-agent-form-access">
       <legend className="text-sm font-medium">
@@ -74,7 +78,7 @@ export default function AccessChoice({
           value="admins"
           checked={value === 'admins'}
           disabled={disabled}
-          aria-describedby={error ? errorId : undefined}
+          aria-describedby={[error ? errorId : '', waitId].filter(Boolean).join(' ') || undefined}
           onChange={() => onChange('admins')}
           data-testid="ms-agent-access-admins"
         />
@@ -87,7 +91,7 @@ export default function AccessChoice({
           value="everyone"
           checked={value === 'everyone'}
           disabled={disabled}
-          aria-describedby={[everyoneWhyId, error ? errorId : ''].filter(Boolean).join(' ')}
+          aria-describedby={[everyoneWhyId, error ? errorId : '', waitId].filter(Boolean).join(' ')}
           onChange={() => onChange('everyone')}
           data-testid="ms-agent-access-everyone"
         />

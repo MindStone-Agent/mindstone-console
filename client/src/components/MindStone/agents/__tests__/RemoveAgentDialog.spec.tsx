@@ -279,6 +279,21 @@ describe('RemoveAgentDialog', () => {
     expect(deletes()).toHaveLength(2);
   });
 
+  it('Escape while the DELETE is in flight leaves the dialog open', async () => {
+    const answer = deferred<unknown>();
+    serve({ [ADMIN_DELETE]: () => answer.promise });
+    const { onClose, onRemoved } = open();
+    typeName('Research bot');
+    fireEvent.click(screen.getByTestId('ms-agent-remove-confirm'));
+    expect(deletes()).toHaveLength(1);
+    fireEvent.keyDown(screen.getByTestId('ms-agent-remove-dialog'), { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId('ms-agent-remove-dialog')).toBeInTheDocument();
+    await act(async () => answer.resolve(adminRemoved()));
+    await waitFor(() => expect(onRemoved).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it('Cancel sends nothing', () => {
     const { onClose } = open();
     typeName('Research bot');

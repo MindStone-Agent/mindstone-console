@@ -7,8 +7,9 @@
  * - **Try delegation** (Admins) opens the default agent's chat (`default` when the install lists it,
  *   else the agent marked default) with a prompt that asks the new agent for two things at once. The
  *   prompt is only put in the box: nothing is sent until the Admin sends it. It gives way to its
- *   reason when agents can't ask each other on this install, when there is no default agent, or when
- *   the pair between the new agent and the default agent isn't on. A User's Try delegation waits for
+ *   reason when agents can't ask each other on this install, when there is no default agent, when
+ *   the default agent's id is one Chat can't open, or when the pair between the new agent and the
+ *   default agent isn't on. A User's Try delegation waits for
  *   Users' agents talking to each other, so a User sees Chat with only.
  *
  * Neither address carries anything but the endpoint, the agent's own model id and the prompt: no
@@ -60,8 +61,11 @@ export default function TryIt({ scope, agent }: { scope: AgentsScope; agent: Any
         ),
       };
     }
-    if (!host || !OPENABLE_AGENT_ID.test(host.id)) {
+    if (!host) {
       return { blocked: localize('com_mindstone_agents_try_no_default') };
+    }
+    if (!OPENABLE_AGENT_ID.test(host.id)) {
+      return { blocked: localize('com_mindstone_agents_try_default_unopenable') };
     }
     if (pair?.state !== 'on') {
       return {

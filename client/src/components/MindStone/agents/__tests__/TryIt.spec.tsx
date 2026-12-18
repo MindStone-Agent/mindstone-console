@@ -188,6 +188,20 @@ describe('TryIt', () => {
     );
   });
 
+  it("hidden with its own reason when the default agent's id is one Chat can't open", async () => {
+    const lead = adminAgent({ id: 'lead bot', name: 'Lead', isDefault: true, pairView: [] });
+    const writer = {
+      ...WRITER,
+      pairView: [{ id: 'lead bot', name: 'Lead', state: 'on' as const }],
+    };
+    serve([lead, writer]);
+    render(writer);
+    expect((await screen.findByTestId('ms-agent-try-delegation-blocked')).textContent).toBe(
+      "Try delegation needs a default agent the Console can open; this install's default agent has an id it can't use.",
+    );
+    expect(screen.queryByTestId('ms-agent-try-delegation')).toBeNull();
+  });
+
   it('user scope: hidden', async () => {
     mockStub = stubRequests({});
     render(userAgent({ id: 'ua-aaaaaaaaaaaa', name: 'Planner' }), 'user');

@@ -13,7 +13,7 @@
  * a Reload after a stale save, or a model change, starts it again from the agent as it is now. The
  * page writes only through Save, Confirm and Remove.
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { TranslationKeys } from '~/hooks';
 import {
@@ -180,6 +180,24 @@ export default function MindStoneAgentDetailView() {
   /** The agent whose Remove dialog is open, as it was when Remove was clicked. */
   const [removing, setRemoving] = useState<AgentView | null>(null);
   const showForm = editing && changeable && agent !== null;
+  /** The form's heading, where focus goes once a model change is saved (the form starts again). */
+  const editHeading = useRef<HTMLHeadingElement>(null);
+  const [modelChanged, setModelChanged] = useState(false);
+
+  // Edit mode from a card is read once: a reload or Back opens the read view.
+  useEffect(() => {
+    if ((location.state as AgentPageState | null)?.edit !== undefined) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+    // Only the state the page opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!modelChanged) return;
+    setModelChanged(false);
+    editHeading.current?.focus();
+  }, [modelChanged]);
 
   const chip = 'rounded-full border border-border-medium px-2 py-0.5 text-xs';
   const primary = 'rounded bg-surface-submit px-3 py-1 text-sm text-white disabled:opacity-50';
@@ -273,7 +291,12 @@ export default function MindStoneAgentDetailView() {
             className="rounded-xl border border-border-medium bg-surface-primary p-4"
             data-testid="ms-agent-detail-edit-form"
           >
-            <h2 className="mb-3 text-lg font-medium">
+            <h2
+              ref={editHeading}
+              tabIndex={-1}
+              className="mb-3 text-lg font-medium"
+              data-testid="ms-agent-detail-edit-heading"
+            >
               {localize('com_mindstone_agents_detail_edit')}
             </h2>
             <AgentForm
@@ -471,12 +494,23 @@ export default function MindStoneAgentDetailView() {
                   {removeBlocked}
                 </p>
               )}
+              {!changeable && chatEnabled && (
+                <p
+                  className="text-xs text-text-secondary"
+                  data-testid="ms-agent-detail-write-blocked"
+                >
+                  {localize('com_mindstone_agents_readonly_write_note')}
+                </p>
+              )}
             </div>
             {changingModel && showForm && (
               <ChangeModelDialog
                 agent={agent}
                 onClose={() => setChangingModel(false)}
-                onChanged={() => setChangingModel(false)}
+                onChanged={() => {
+                  setChangingModel(false);
+                  setModelChanged(true);
+                }}
                 onReload={() => void load()}
               />
             )}

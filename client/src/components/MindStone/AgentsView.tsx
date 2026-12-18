@@ -7,7 +7,7 @@
  * which opens the Remove dialog; Remove gives way to its reason on the default agent and the agent
  * connectors answer as, which the gateway never removes. The page writes only through those dialogs.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import type { RemovedAgent } from './agents/RemoveAgentDialog';
 import type { AgentView } from './agents/types';
@@ -250,6 +250,14 @@ export default function MindStoneAgentsView() {
   const [removed, setRemoved] = useState<RemovedAgent | null>(
     () => (location.state as AgentPageState | null)?.removed ?? null,
   );
+  // The removal is read once: a reload or Back doesn't bring its banner back.
+  useEffect(() => {
+    if ((location.state as AgentPageState | null)?.removed !== undefined) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+    // Only the state the page opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // The dialog follows the list, so a Reload after a stale refusal sends the agent's new etag.
   const removingNow = removing
     ? (agents?.find((agent) => agent.id === removing.id) ?? removing)
@@ -486,6 +494,14 @@ export default function MindStoneAgentsView() {
                           data-testid={`ms-agent-remove-blocked-${agent.id}`}
                         >
                           {removeBlocked}
+                        </p>
+                      )}
+                      {!changeable && chatEnabled && (
+                        <p
+                          className="self-center text-xs text-text-secondary"
+                          data-testid={`ms-agent-write-blocked-${agent.id}`}
+                        >
+                          {localize('com_mindstone_agents_readonly_write_note')}
                         </p>
                       )}
                     </div>

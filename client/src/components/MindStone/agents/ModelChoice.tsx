@@ -36,6 +36,7 @@ export default function ModelChoice({
   onChange,
   error,
   disabled = false,
+  waitReasonId,
 }: {
   options: AgentOptions;
   value: string;
@@ -43,13 +44,21 @@ export default function ModelChoice({
   /** The gateway's sentence for the model, if it refused it. */
   error?: string;
   disabled?: boolean;
+  /** The id of the form's sentence that says why the controls wait (a save in flight). */
+  waitReasonId?: string;
 }) {
   const localize = useLocalize();
   const id = useId();
   const noteId = `${id}-note`;
   const errorId = `${id}-error`;
   const describedBy =
-    [options.modelNote ? noteId : '', error ? errorId : ''].filter(Boolean).join(' ') || undefined;
+    [
+      options.modelNote ? noteId : '',
+      error ? errorId : '',
+      disabled && waitReasonId ? waitReasonId : '',
+    ]
+      .filter(Boolean)
+      .join(' ') || undefined;
 
   return (
     <fieldset className="flex flex-col gap-2" data-testid="ms-agent-form-model">
