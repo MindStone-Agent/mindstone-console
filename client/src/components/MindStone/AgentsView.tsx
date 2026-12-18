@@ -1,12 +1,18 @@
 /**
- * The Agents page (console #203): the agents this install defines, one card per agent. The list is
- * the gateway's admin read route through the Console's admin proxy (GET /api/mindstone/admin/agents),
+ * The Agents page (console #203, #249): the agents this install defines, one card per agent. The list
+ * is the gateway's admin read route through the Console's admin proxy (GET /api/mindstone/admin/agents),
  * read with the Agents page's shared hook (useAgentsApi), so a change saved anywhere on the page reads
- * it again. A card's name opens the agent's detail page. The cards have no Edit or Remove yet.
+ * it again. A card's name opens the agent's detail page; **New agent** opens the New agent page. A
+ * card the Console can change has **Edit**, which opens the agent's page in edit mode, and **Remove**,
+ * which opens the Remove dialog; Remove gives way to its reason on the default agent and the agent
+ * connectors answer as, which the gateway never removes. The page writes only through those dialogs.
  */
-import { Link, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import type { RemovedAgent } from './agents/RemoveAgentDialog';
 import type { AgentView } from './agents/types';
 import type { TranslationKeys } from '~/hooks';
+import RemoveAgentDialog from './agents/RemoveAgentDialog';
 import useAgentsApi from './agents/useAgentsApi';
 import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
@@ -32,6 +38,39 @@ export const OPENABLE_AGENT_ID = /^[A-Za-z0-9_.-]+$/;
 export function canOpenChat(agent: AgentView): boolean {
   return OPENABLE_AGENT_ID.test(agent.id);
 }
+
+/**
+ * Whether the Console can change or remove this agent: the gateway names it in a write path only
+ * when it is addressable (any other id is its `404 not_found`), and the Console only when Chat can
+ * open it. A card that fails either is read-only: no Edit and no Remove.
+ */
+export function canChangeAgent(agent: AgentView): boolean {
+  return agent.addressable === true && canOpenChat(agent);
+}
+
+const REMOVE_BLOCKED_KEYS: Record<string, TranslationKeys> = {
+  default: 'com_mindstone_agents_remove_default',
+  connectors: 'com_mindstone_agents_remove_connectors',
+};
+
+/**
+ * Why Remove isn't offered: the default agent and the agent connectors answer as are never removed.
+ * A running agent keeps Remove, so the gateway's own refusal can say why (it may have finished by
+ * the time anyone clicks).
+ */
+export function removeBlockedText(agent: AgentView, localize: Localize): string | null {
+  const reason = agent.removable?.ok === false ? agent.removable.reason : undefined;
+  const key = reason ? REMOVE_BLOCKED_KEYS[reason] : undefined;
+  return key ? localize(key) : null;
+}
+
+/**
+ * Router state between the Agents pages: a card's Edit opens the agent's page in edit mode, with no
+ * URL of its own; a removal on the agent's page brings the list what was removed.
+ */
+export type AgentPageState = { edit?: boolean; removed?: RemovedAgent };
+
+const EDIT_STATE: AgentPageState = { edit: true };
 
 /**
  * The model as a reader sees it: "provider · model", or the model alone when the provider isn't known
@@ -137,14 +176,20 @@ const ENCODED_MARK = '~';
 
 const ENCODED_HEX = /^(?:[0-9a-f]{4})*$/;
 
+/**
+ * The New agent page's own segment. React Router matches a static segment in any case, so "new",
+ * "New" and "NEW" would all open the New agent page: an agent with such an id is encoded instead.
+ */
+const NEW_PAGE_SEGMENT = /^new$/i;
+
 function isPlainSegment(text: string): boolean {
-  return PLAIN_SEGMENT.test(text) && text !== '.' && text !== '..';
+  return PLAIN_SEGMENT.test(text) && text !== '.' && text !== '..' && !NEW_PAGE_SEGMENT.test(text);
 }
 
 /**
  * The detail page's path segment for an agent id. An id of letters, digits, underscore, dash and dot
- * (other than "." and "..", which a browser and React Router resolve as relative segments) is used
- * as it is. Any other id, the empty one included, is "~" followed by each of its UTF-16 code units
+ * (other than "." and "..", which a browser and React Router resolve as relative segments, and "new"
+ * in any case, the New agent page's segment) is used as it is. Any other id, the empty one included, is "~" followed by each of its UTF-16 code units
  * as four lowercase hex digits ("a b" is "~006100200062", "." is "~002e"). The result only ever
  * holds characters a URL keeps as they are, so nothing on the way decodes or resolves it, and the
  * encoding never throws, even for a lone surrogate.
@@ -192,12 +237,23 @@ export function agentDetailPath(id: string): string {
 export default function MindStoneAgentsView() {
   const localize = useLocalize();
   const navigate = useNavigate();
+  const location = useLocation();
   const { list } = useAgentsApi('admin', { list: true, options: false });
   const loadError = list.isError
     ? (errorText(list.error) ?? localize('com_mindstone_gateway_unreachable'))
     : null;
   const agents = loadError === null ? ((list.data as AgentView[] | undefined) ?? null) : null;
   const load = () => list.refetch();
+  /** The agent whose Remove dialog is open, as it was when Remove was clicked. */
+  const [removing, setRemoving] = useState<AgentView | null>(null);
+  /** The last removal, from this page's dialog or from the agent's own page. */
+  const [removed, setRemoved] = useState<RemovedAgent | null>(
+    () => (location.state as AgentPageState | null)?.removed ?? null,
+  );
+  // The dialog follows the list, so a Reload after a stale refusal sends the agent's new etag.
+  const removingNow = removing
+    ? (agents?.find((agent) => agent.id === removing.id) ?? removing)
+    : null;
 
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
   const chip = 'rounded-full border border-border-medium px-2 py-0.5 text-xs';
@@ -210,8 +266,30 @@ export default function MindStoneAgentsView() {
       <div className="mx-auto flex max-w-3xl flex-col gap-4">
         <div className="flex items-center justify-between rounded-xl bg-surface-primary-alt px-5 py-4">
           <h1 className="text-2xl font-semibold">{localize('com_mindstone_agents_title')}</h1>
+          <Link to="/mindstone/agents/new" className={primary} data-testid="ms-agents-new">
+            {localize('com_mindstone_agents_new')}
+          </Link>
         </div>
         <p className="text-sm text-text-secondary">{localize('com_mindstone_agents_intro')}</p>
+        {removed !== null && (
+          <div
+            role="status"
+            className="flex flex-col gap-1 rounded-xl border border-border-medium bg-surface-secondary p-3 text-sm"
+            data-testid="ms-agents-removed"
+          >
+            <p data-testid="ms-agents-removed-text">
+              {localize('com_mindstone_agents_removed', { 0: removed.name })}
+            </p>
+            {removed.note !== undefined && (
+              <p
+                className="text-text-secondary [overflow-wrap:anywhere]"
+                data-testid="ms-agents-removed-note"
+              >
+                {removed.note}
+              </p>
+            )}
+          </div>
+        )}
         {loadError !== null && (
           <div
             role="alert"
@@ -258,6 +336,8 @@ export default function MindStoneAgentsView() {
                 const domId = `ms-agent-${index}`;
                 const readonlyNoteId = `${domId}-readonly-note`;
                 const modelText = modelChipText(agent, localize);
+                const changeable = canChangeAgent(agent);
+                const removeBlocked = removeBlockedText(agent, localize);
                 return (
                   <li key={agent.id} className={card} data-testid={`ms-agent-${agent.id}`}>
                     <div className="flex flex-wrap items-start justify-between gap-2">
@@ -375,12 +455,57 @@ export default function MindStoneAgentsView() {
                       >
                         {localize('com_mindstone_agents_chat')}
                       </button>
+                      {changeable && (
+                        <button
+                          type="button"
+                          className={secondary}
+                          aria-label={localize('com_mindstone_agents_edit_named', { 0: name })}
+                          onClick={() => navigate(agentDetailPath(agent.id), { state: EDIT_STATE })}
+                          data-testid={`ms-agent-edit-${agent.id}`}
+                        >
+                          {localize('com_mindstone_agents_edit')}
+                        </button>
+                      )}
+                      {changeable && removeBlocked === null && (
+                        <button
+                          type="button"
+                          className={secondary}
+                          aria-label={localize('com_mindstone_agents_remove_named', { 0: name })}
+                          onClick={() => {
+                            setRemoved(null);
+                            setRemoving(agent);
+                          }}
+                          data-testid={`ms-agent-remove-${agent.id}`}
+                        >
+                          {localize('com_mindstone_agents_remove')}
+                        </button>
+                      )}
+                      {changeable && removeBlocked !== null && (
+                        <p
+                          className="self-center text-xs text-text-secondary"
+                          data-testid={`ms-agent-remove-blocked-${agent.id}`}
+                        >
+                          {removeBlocked}
+                        </p>
+                      )}
                     </div>
                   </li>
                 );
               })}
             </ul>
           </>
+        )}
+        {removingNow !== null && (
+          <RemoveAgentDialog
+            scope="admin"
+            agent={removingNow}
+            onClose={() => setRemoving(null)}
+            onReload={() => void load()}
+            onRemoved={(result) => {
+              setRemoving(null);
+              setRemoved(result);
+            }}
+          />
         )}
       </div>
     </div>
