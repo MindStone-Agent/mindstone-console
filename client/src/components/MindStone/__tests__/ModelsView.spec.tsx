@@ -1097,21 +1097,24 @@ describe('Models page: available models and the default for new agents (MindSton
   });
 
   it('shows no link to the Agents page while the MindStone section has no such page', async () => {
-    renderPage();
-    await screen.findByTestId('ms-models-each-agent');
-    expect(screen.queryByTestId('ms-models-agents-link')).toBeNull();
-  });
-
-  it('links to the Agents page once the MindStone section lists it', async () => {
+    // The section lists the Agents page since console #233; take it out for this test, as a Console without it.
     const pages = MINDSTONE_PAGES as Array<(typeof MINDSTONE_PAGES)[number]>;
-    pages.unshift({ ...pages[0], to: '/mindstone/agents' });
+    const at = pages.findIndex((page) => page.to === '/mindstone/agents');
+    const removed = at >= 0 ? pages.splice(at, 1) : [];
     try {
       renderPage();
-      const link = await screen.findByTestId('ms-models-agents-link');
-      expect(link).toHaveAttribute('href', '/mindstone/agents');
-      expect(link).toHaveTextContent('com_mindstone_models_agents_link');
+      await screen.findByTestId('ms-models-each-agent');
+      expect(screen.queryByTestId('ms-models-agents-link')).toBeNull();
     } finally {
-      pages.shift();
+      pages.splice(at, 0, ...removed);
     }
+  });
+
+  it('links to the Agents page, which the MindStone section lists', async () => {
+    expect(MINDSTONE_PAGES.some((page) => page.to === '/mindstone/agents')).toBe(true);
+    renderPage();
+    const link = await screen.findByTestId('ms-models-agents-link');
+    expect(link).toHaveAttribute('href', '/mindstone/agents');
+    expect(link).toHaveTextContent('com_mindstone_models_agents_link');
   });
 });
