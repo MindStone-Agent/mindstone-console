@@ -5,7 +5,7 @@
  * strings a reader sees.
  */
 import { Component, type ReactNode } from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import MindStoneAgentsView, {
   agentDetailPath,
@@ -15,6 +15,7 @@ import MindStoneAgentsView, {
   type AgentView,
 } from '../AgentsView';
 import MindStoneAgentDetailView, { type ModelOptionView } from '../AgentDetailView';
+import { renderWithQueryClient } from 'test/queryClient';
 import english from '~/locales/en/translation.json';
 import agentsFixture from './agents.fixture.json';
 
@@ -102,7 +103,7 @@ function PathProbe() {
 
 /** The list and the detail page under one router, starting on the list. */
 function renderApp() {
-  return render(
+  return renderWithQueryClient(
     <MemoryRouter initialEntries={['/mindstone/agents']}>
       <PathProbe />
       <Routes>
@@ -149,7 +150,7 @@ const ROUND_TRIP: { label: string; id: string; segment: string; shown: string }[
 ];
 
 function renderDetail(id: string) {
-  return render(
+  return renderWithQueryClient(
     <MemoryRouter initialEntries={[agentDetailPath(id)]}>
       <Routes>
         <Route path="mindstone/agents/:agentId" element={<MindStoneAgentDetailView />} />
@@ -308,7 +309,7 @@ describe('MindStone > Agent detail (console #203)', () => {
       '/mindstone/agents/~abc',
       '/mindstone/agents/~0061002F0062',
     ]) {
-      const view = render(
+      const view = renderWithQueryClient(
         <MemoryRouter initialEntries={[path]}>
           <Routes>
             <Route path="mindstone/agents/:agentId" element={<MindStoneAgentDetailView />} />
@@ -773,7 +774,7 @@ describe('MindStone > Agent detail path (console #203)', () => {
 
   it('shows the list when an agent id holds a lone surrogate', async () => {
     serve([DEFAULT_AGENT, withAgent({ id: '\ud800', name: 'Surrogate bot', addressable: false })]);
-    render(
+    renderWithQueryClient(
       <Crashes>
         <MemoryRouter initialEntries={['/mindstone/agents']}>
           <MindStoneAgentsView />

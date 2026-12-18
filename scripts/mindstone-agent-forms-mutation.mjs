@@ -1,0 +1,797 @@
+#!/usr/bin/env node
+/**
+ * Mutation check for the Agents page's agent form and its choices (console #249, part 1): the
+ * shared hook client/src/components/MindStone/agents/useAgentsApi.ts, the form AgentForm.tsx, its
+ * choices (ModelChoice, ModelLockedNote, PersonaChoice, AccessChoice, TalksWithChoice with
+ * AskSelfOption), and the refusal and talk helpers (agentErrors.ts, talksInput.ts). Each mutant
+ * breaks one rule in the real code; the test named for that rule must then fail on an assertion. A
+ * mutant counts as killed only when all of this holds:
+ * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
+ * - it parses (`typescript.transpileModule` reports no syntax error);
+ * - one of its named tests fails with an assertion (jest's matcher result), in a suite that ran; a
+ *   suite that failed to run, or a test that died on an error, is NOT a kill;
+ * - the same named tests pass on the unmutated code (the control run, done first).
+ * Every file is restored after its mutant, and also when the run stops early: on SIGINT (Ctrl-C) or
+ * SIGTERM, on a thrown error, or on any other exit. The client's dependencies are already installed
+ * (node_modules is shared and read-only); jest runs from client/.
+ *
+ *   node scripts/mindstone-agent-forms-mutation.mjs               # every mutant
+ *   node scripts/mindstone-agent-forms-mutation.mjs --only F3,F4  # mutants with these ids (or names containing them)
+ * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
+ */
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const CLIENT = join(ROOT, 'client');
+const DIR = 'client/src/components/MindStone/agents';
+const FORM = `${DIR}/AgentForm.tsx`;
+const ERRORS = `${DIR}/agentErrors.ts`;
+const TALKS_INPUT = `${DIR}/talksInput.ts`;
+const TALKS = `${DIR}/TalksWithChoice.tsx`;
+const MODEL = `${DIR}/ModelChoice.tsx`;
+const LOCKED = `${DIR}/ModelLockedNote.tsx`;
+const PERSONA = `${DIR}/PersonaChoice.tsx`;
+const ACCESS = `${DIR}/AccessChoice.tsx`;
+const API = `${DIR}/useAgentsApi.ts`;
+const SPECS = 'src/components/MindStone/agents/__tests__';
+const CREATE_SPEC = `${SPECS}/AgentForm.create.spec.tsx`;
+const EDIT_SPEC = `${SPECS}/AgentForm.edit.spec.tsx`;
+const ERRORS_SPEC = `${SPECS}/AgentForm.errors.spec.tsx`;
+const TALKS_SPEC = `${SPECS}/TalksWithChoice.spec.tsx`;
+const MODEL_SPEC = `${SPECS}/ModelChoice.spec.tsx`;
+const LOCKED_SPEC = `${SPECS}/ModelLockedNote.spec.tsx`;
+const PERSONA_SPEC = `${SPECS}/PersonaChoice.spec.tsx`;
+const ACCESS_SPEC = `${SPECS}/AccessChoice.spec.tsx`;
+const API_SPEC = `${SPECS}/useAgentsApi.spec.tsx`;
+
+const require = createRequire(import.meta.url);
+const ts = require('typescript');
+
+/** Each mutant: one exact replacement, the spec it runs, and the tests (full names) any of which must kill it. */
+const MUTANTS = [
+  {
+    id: 'F3',
+    name: 'onCreated not called after a 201',
+    file: FORM,
+    find: '          onCreated?.(result);\n',
+    replace: '',
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) AgentForm renders inside any container and hands the created agent to onCreated',
+    ],
+  },
+  {
+    id: 'F4',
+    name: 'the id rendered as an input in edit mode',
+    file: FORM,
+    find: '            <span className="break-all font-mono">{visibleText(agent.id)}</span>\n',
+    replace: '            <input className="break-all font-mono" readOnly value={agent.id} />\n',
+    spec: EDIT_SPEC,
+    kills: ['AgentForm (edit) the id is never an input'],
+  },
+  {
+    id: 'F5',
+    name: 'the purpose counter counts to 200',
+    file: FORM,
+    find: '              1: String(DESCRIPTION_MAX),\n',
+    replace: '              1: String(200),\n',
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) purpose shows its counter and the hint, and a line break or 161st character is refused before sending',
+    ],
+  },
+  {
+    id: 'F6',
+    name: 'a line break in the purpose allowed before sending',
+    file: FORM,
+    find: '    if (!purposeCheck.ok) {\n',
+    replace: '    if (!purposeCheck.ok && !purposeCheck.lineBreak) {\n',
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) purpose shows its counter and the hint, and a line break or 161st character is refused before sending',
+    ],
+  },
+  {
+    id: 'F7',
+    name: 'the models no longer grouped by provider',
+    file: MODEL,
+    find: '      {modelsByProvider(options.models).map(([provider, models]) => (\n',
+    replace:
+      "      {[['all', options.models] as [string, AgentModelOption[]]].map(([provider, models]) => (\n",
+    spec: MODEL_SPEC,
+    kills: ['ModelChoice groups by provider'],
+  },
+  {
+    id: 'F8',
+    name: 'reads images ignored',
+    file: MODEL,
+    find: '              ...(model.readsImages === true\n',
+    replace: '              ...(false\n',
+    spec: MODEL_SPEC,
+    kills: ['ModelChoice shows pages, reads images and size unknown'],
+  },
+  {
+    id: 'F9',
+    name: 'the first model selected instead of defaultModelForNew',
+    file: MODEL,
+    find: '  if (options.defaultModelForNew && offered.includes(options.defaultModelForNew)) {\n',
+    replace: '  if (false) {\n',
+    spec: MODEL_SPEC,
+    kills: ['ModelChoice selects defaultModelForNew'],
+  },
+  {
+    id: 'F10',
+    name: 'a model without a size shows nothing instead of size unknown',
+    file: MODEL,
+    find: "                : localize('com_mindstone_agents_model_size_unknown'),\n",
+    replace: "                : '',\n",
+    spec: MODEL_SPEC,
+    kills: ['ModelChoice shows pages, reads images and size unknown'],
+  },
+  {
+    id: 'F11',
+    name: 'the model note not rendered in the User scope',
+    file: MODEL,
+    find: '      {options.modelNote && (\n',
+    replace: '      {options.modelNote && options.idRule !== undefined && (\n',
+    spec: MODEL_SPEC,
+    kills: ["ModelChoice the permanence note shows in both scopes, with each scope's text"],
+  },
+  {
+    id: 'F12',
+    name: "the Admin's model note shown in the User scope",
+    file: MODEL,
+    find: '          {visibleText(options.modelNote)}\n',
+    replace: "          {localize('com_mindstone_agents_model_fixed_admin')}\n",
+    spec: MODEL_SPEC,
+    kills: ["ModelChoice the permanence note shows in both scopes, with each scope's text"],
+  },
+  {
+    id: 'F13',
+    name: "the reason a new agent can't be created removed from under Save",
+    file: FORM,
+    find: '        {saveBlocked !== null && (\n',
+    replace: '        {false && (\n',
+    spec: CREATE_SPEC,
+    kills: [
+      "AgentForm (create) with canCreate false, Save is disabled and the options' reason is shown and linked with aria-describedby",
+    ],
+  },
+  {
+    id: 'F14',
+    name: "the persona's skills line removed",
+    file: PERSONA,
+    find: '      {chosen && (\n',
+    replace: '      {false && (\n',
+    spec: PERSONA_SPEC,
+    kills: ['PersonaChoice a persona shows Comes with: its skills'],
+  },
+  {
+    id: 'F15',
+    name: 'the persona choice rendered in the User scope',
+    file: PERSONA,
+    find: "  if (scope !== 'admin') return null;\n",
+    replace: '',
+    spec: PERSONA_SPEC,
+    kills: ['PersonaChoice renders nothing in user scope'],
+  },
+  {
+    id: 'F16',
+    name: "a new agent's access starts at Everyone",
+    file: FORM,
+    find: "  const [access, setAccess] = useState<AccessValue>(adminAgent?.access ?? 'admins');\n",
+    replace:
+      "  const [access, setAccess] = useState<AccessValue>(adminAgent?.access ?? 'everyone');\n",
+    spec: CREATE_SPEC,
+    kills: ['AgentForm (create) Who can use it starts at Admins only for a new agent'],
+  },
+  {
+    id: 'F17',
+    name: 'Chosen Users enabled',
+    file: ACCESS,
+    find: '          checked={false}\n          disabled\n',
+    replace: '          checked={false}\n',
+    spec: ACCESS_SPEC,
+    kills: ['AccessChoice Chosen Users is disabled with its reason'],
+  },
+  {
+    id: 'F18',
+    name: "Chosen Users' reason removed",
+    file: ACCESS,
+    find: "            {localize('com_mindstone_agents_access_chosen_why')}\n",
+    replace: '',
+    spec: ACCESS_SPEC,
+    kills: ['AccessChoice Chosen Users is disabled with its reason'],
+  },
+  {
+    id: 'F19',
+    name: 'any 403 read as the advanced-settings refusal',
+    file: ERRORS,
+    find: "  return refusal.status === 403 && refusal.code === 'advanced';\n",
+    replace: '  return refusal.status === 403;\n',
+    spec: ERRORS_SPEC,
+    kills: [
+      "AgentForm refusals a 403 that isn't advanced (the proxy's Forbidden) shows its words and no unlock",
+    ],
+  },
+  {
+    id: 'F20',
+    name: 'the save after the unlock sends a different body',
+    file: FORM,
+    find: '                  if (refused.current) await send(refused.current);\n',
+    replace:
+      "                  if (refused.current) await send({ ...refused.current, access: 'admins' });\n",
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals a 403 advanced shows the unlock under Who can use it; granting re-sends the same body once',
+    ],
+  },
+  {
+    id: 'F21',
+    name: "the User mapper drops one of the owner's other agents",
+    file: TALKS_INPUT,
+    find: '      .filter((other) => other.id !== agent.id)\n',
+    replace:
+      '      .filter((other, index) => other.id !== agent.id && index < ownAgents.length - 1)\n',
+    spec: TALKS_SPEC,
+    kills: [
+      'TalksWithChoice userTalksInput maps talks/talksWith/talksAvailable (§3.8.5) to the same input',
+      'TalksWithChoice the same structure for an admin input and a user input, differing only in data-scope',
+    ],
+  },
+  {
+    id: 'F22',
+    name: "the talk control's data-scope hard-coded",
+    file: TALKS,
+    find: '      data-scope={scope}\n',
+    replace: '      data-scope="admin"\n',
+    spec: TALKS_SPEC,
+    kills: [
+      'TalksWithChoice the same structure for an admin input and a user input, differing only in data-scope',
+    ],
+  },
+  {
+    id: 'F23',
+    name: 'a one-way pair shown as checked',
+    file: TALKS,
+    find: "            const checked: boolean | 'mixed' = state === 'one-way' ? 'mixed' : state === 'on';\n",
+    replace:
+      "            const checked: boolean | 'mixed' = state === 'one-way' ? true : state === 'on';\n",
+    spec: TALKS_SPEC,
+    kills: [
+      'TalksWithChoice a one-way row is neither checked nor unchecked (aria-checked mixed) and shows its reason',
+    ],
+  },
+  {
+    id: 'F23b',
+    name: "a pair the install's list sets left changeable (reasonCode ignored)",
+    file: TALKS,
+    find:
+      "    if (pair.reasonCode === 'install_list') {\n" +
+      "      return localize('com_mindstone_agents_talks_pair_install');\n" +
+      '    }\n',
+    replace: '',
+    spec: TALKS_SPEC,
+    kills: [
+      "TalksWithChoice a one-way pair set by the install's list or an agent's own switch can't change here, and says where",
+    ],
+  },
+  {
+    id: 'F24',
+    name: 'a one-way pair changed without the confirm',
+    file: TALKS,
+    find: "      setConfirm({ kind: 'pair', pair });\n",
+    replace: "      setPair(pair.id, 'on', true);\n",
+    spec: TALKS_SPEC,
+    kills: [
+      'TalksWithChoice changing a one-way row opens the confirm, and cancelling sends nothing',
+    ],
+  },
+  {
+    id: 'F25',
+    name: 'confirmOneWay left out of the save',
+    file: TALKS_INPUT,
+    find: '    body.confirmOneWay = true;\n',
+    replace: '',
+    spec: EDIT_SPEC,
+    kills: ['AgentForm (edit) confirming sends pairs.on [id] with confirmOneWay true'],
+  },
+  {
+    id: 'F26',
+    name: 'the talk controls left enabled while agents cannot talk on this install',
+    file: TALKS,
+    find: '  const locked = unavailable || disabled;\n',
+    replace: '  const locked = disabled;\n',
+    spec: TALKS_SPEC,
+    kills: [
+      "TalksWithChoice with delegation unavailable the controls are read-only and the gateway's reason shows",
+    ],
+  },
+  {
+    id: 'F27',
+    name: 'the not-remembered note removed when the switch goes back on',
+    file: TALKS,
+    find: '        {switchedBackOn && (\n',
+    replace: '        {false && (\n',
+    spec: TALKS_SPEC,
+    kills: ['TalksWithChoice turning the switch back on shows the not-remembered note before Save'],
+  },
+  {
+    id: 'F27b',
+    name: 'the switch no longer says what turning it off does',
+    file: TALKS,
+    find: "        {value.talks === 'on' && !switchedBackOn && (\n",
+    replace: '        {false && (\n',
+    spec: TALKS_SPEC,
+    kills: [
+      'TalksWithChoice says where it is turned off that the agent leaves the other lists and turning back on restores nothing',
+    ],
+  },
+  {
+    id: 'F28',
+    name: 'turning the switch off also turns askSelf off',
+    file: FORM,
+    find: '            onChange={setTalks}\n',
+    replace:
+      '            onChange={(draft) => {\n' +
+      '              setTalks(draft);\n' +
+      "              if (draft.talks === 'off') setAskSelf(false);\n" +
+      '            }}\n',
+    spec: EDIT_SPEC,
+    kills: ['AgentForm (edit) turning the switch off sends no askSelf'],
+  },
+  {
+    id: 'F29',
+    name: 'More options open by default',
+    file: FORM,
+    find: '  const [moreOpen, setMoreOpen] = useState(false);\n',
+    replace: '  const [moreOpen, setMoreOpen] = useState(true);\n',
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) More options is collapsed; askSelf is off and sent only when changed',
+    ],
+  },
+  {
+    id: 'F30',
+    name: 'formation sends the starter text too',
+    file: FORM,
+    find: "      identityMode === 'starter' ? { mode: 'starter', text: shownIdentity } : { mode: 'formation' };\n",
+    replace:
+      "      identityMode === 'starter' ? { mode: 'starter', text: shownIdentity } : ({ mode: 'formation', text: shownIdentity } as StarterIdentity);\n",
+    spec: CREATE_SPEC,
+    kills: ['AgentForm (create) formation sends { mode: formation } and no text'],
+  },
+  {
+    id: 'F31',
+    name: 'the starter identity limit raised to 40,000 characters',
+    file: FORM,
+    find: 'export const IDENTITY_MAX = 4000;\n',
+    replace: 'export const IDENTITY_MAX = 40000;\n',
+    spec: CREATE_SPEC,
+    kills: ['AgentForm (create) text over 4,000 characters is refused before sending'],
+  },
+  {
+    id: 'F32',
+    name: 'the identity step rendered in the User scope',
+    file: FORM,
+    find: '      {isAdmin && !editing && (\n',
+    replace: '      {!editing && (\n',
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) user scope shows name, purpose and model only, and its body has no access, persona, identity or talks',
+    ],
+  },
+  {
+    id: 'F33',
+    name: "a refusal's field ignored (every sentence above Save)",
+    file: ERRORS,
+    find: '    if (field !== undefined && known.includes(field)) {\n',
+    replace: '    if (false) {\n',
+    spec: ERRORS_SPEC,
+    kills: [
+      "AgentForm refusals each code's sentence shows under its field: name_taken",
+      "AgentForm refusals each code's sentence shows under its field: purpose_invalid",
+      "AgentForm refusals each code's sentence shows under its field: delegate_unknown",
+    ],
+  },
+  {
+    id: 'F34',
+    name: "a 412 shows the gateway's text instead of the reload sentence",
+    file: ERRORS,
+    find: "    return { fields: {}, general: localize('com_mindstone_agents_stale'), stale: true };\n",
+    replace: "    return { fields: {}, general: refusal.error ?? '', stale: true };\n",
+    spec: ERRORS_SPEC,
+    kills: [
+      'AgentForm refusals 412 shows the reload sentence with a Reload button that reads the agent again',
+    ],
+  },
+  {
+    id: 'F35',
+    name: "the User cap's sentence replaced by a generic one",
+    file: ERRORS,
+    find: '    place(refusal.field, refusal.error);\n',
+    replace:
+      "    place(refusal.field, refusal.code === 'limit_reached' ? localize('com_mindstone_agents_save_failed') : refusal.error);\n",
+    spec: ERRORS_SPEC,
+    kills: ["AgentForm refusals user scope: limit_reached shows the gateway's sentence"],
+  },
+  {
+    id: 'F36',
+    name: 'the form reset after a refused save',
+    file: FORM,
+    find: '      setErrors(shown);\n',
+    replace: "      setErrors(shown);\n      setName('');\n      setPurpose('');\n",
+    spec: ERRORS_SPEC,
+    kills: ["AgentForm refusals a 502 shows the save-failed sentence and keeps the form's values"],
+  },
+  {
+    id: 'F40',
+    name: "a pair row's name shown without visibleText",
+    file: TALKS,
+    find: '{visibleText(pair.name)}</span>',
+    replace: '{pair.name}</span>',
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) an agent or persona name with markup or hidden characters shows as plain text',
+    ],
+  },
+  {
+    id: 'F41',
+    name: "a User's agent offered a persona",
+    file: FORM,
+    find:
+      '      {isAdmin && (options.personas !== undefined || adminAgent?.persona) && (\n' +
+      '        <PersonaChoice\n' +
+      '          scope={scope}\n',
+    replace:
+      '      {(options.personas !== undefined || adminAgent?.persona || true) && (\n' +
+      '        <PersonaChoice\n' +
+      '          scope="admin"\n',
+    spec: EDIT_SPEC,
+    kills: ['AgentForm (edit) user agent: name, purpose and talks only'],
+  },
+  {
+    id: 'F42',
+    name: 'an unchanged name sent with every change',
+    file: FORM,
+    find: '    if (trimmed && trimmed !== agent.name) body.name = trimmed;\n',
+    replace: '    if (trimmed) body.name = trimmed;\n',
+    spec: EDIT_SPEC,
+    kills: ['AgentForm (edit) changing only the purpose sends { purpose } and ifMatch=<etag>'],
+  },
+  {
+    id: 'F43',
+    name: 'a change sent without the etag',
+    file: API,
+    find: 'request.patch(agentPath(scope, agent.id, agent.etag), body)',
+    replace: 'request.patch(agentPath(scope, agent.id), body)',
+    spec: API_SPEC,
+    kills: ['useAgentsApi update and remove put the etag in ifMatch, encoded; create sends none'],
+  },
+  {
+    id: 'F44',
+    name: 'every pair sent, changed or not',
+    file: TALKS_INPUT,
+    find: "      if (chosen === undefined || chosen === baseline[pair.id] || chosen === 'one-way') continue;\n",
+    replace: "      if (chosen === undefined || chosen === 'one-way') continue;\n",
+    spec: EDIT_SPEC,
+    kills: ['AgentForm (edit) unchecking B sends pairs.off [B] and names no other pair'],
+  },
+  {
+    id: 'F45',
+    name: "the locked model's explanation shown only with Change model",
+    file: LOCKED,
+    find: "        {localize(\n          scope === 'admin'\n",
+    replace: "        {onChangeModel !== undefined && localize(\n          scope === 'admin'\n",
+    spec: LOCKED_SPEC,
+    kills: ['ModelLockedNote always shows the explanation'],
+  },
+  {
+    id: 'F46',
+    name: 'Change model shown in the User scope',
+    file: LOCKED,
+    find: "  const canChange = scope === 'admin' && onChangeModel !== undefined;\n",
+    replace: '  const canChange = onChangeModel !== undefined;\n',
+    spec: LOCKED_SPEC,
+    kills: ['ModelLockedNote Admin: Change model button; user: none'],
+  },
+  {
+    id: 'F49',
+    name: 'the rename note removed from under Name',
+    file: FORM,
+    find: "          {editing && isAdmin ? ` ${localize('com_mindstone_agents_rename_note')}` : ''}\n",
+    replace: "          {''}\n",
+    spec: EDIT_SPEC,
+    kills: ['AgentForm (edit) the rename note shows under Name in edit mode'],
+  },
+  {
+    id: 'F57',
+    name: "the chat's agent names not read again after a write",
+    file: API,
+    find: '      queryClient.invalidateQueries(NAMES_KEY),\n',
+    replace: '',
+    spec: API_SPEC,
+    kills: [
+      "useAgentsApi create, update and remove each invalidate the scope's list, ['mindstoneModelNames'] and [QueryKeys.models]",
+    ],
+  },
+  {
+    id: 'F58',
+    name: "the User scope reads the Admin's path",
+    file: API,
+    find: "  user: '/api/mindstone/agents',\n",
+    replace: "  user: '/api/mindstone/admin/agents',\n",
+    spec: API_SPEC,
+    kills: [
+      'useAgentsApi admin reads /api/mindstone/admin/agents and /options; user reads /api/mindstone/agents and /options',
+    ],
+  },
+  {
+    id: 'F59',
+    name: 'one list query key shared by both scopes',
+    file: API,
+    find: "  return ['mindstoneAgents', scope] as const;\n",
+    replace: "  return ['mindstoneAgents'] as const;\n",
+    spec: API_SPEC,
+    kills: ["useAgentsApi the two scopes' caches never mix"],
+  },
+  {
+    id: 'F60',
+    name: 'the etag not URI-encoded (its quotes reach the proxy raw)',
+    file: API,
+    find: '?ifMatch=${encodeURIComponent(etag)}',
+    replace: '?ifMatch=${etag}',
+    spec: API_SPEC,
+    kills: ['useAgentsApi update and remove put the etag in ifMatch, encoded; create sends none'],
+  },
+  {
+    id: 'F61',
+    name: 'the persona step keyed on the scope instead of the options',
+    file: FORM,
+    find: '      {isAdmin && (options.personas !== undefined || adminAgent?.persona) && (\n',
+    replace: '      {isAdmin && (\n',
+    spec: CREATE_SPEC,
+    kills: ['AgentForm (create) options without personas render no persona step'],
+  },
+  {
+    id: 'F62',
+    name: 'askSelf dropped from the create body',
+    file: FORM,
+    find: '    if (askSelf) body.askSelf = true;\n',
+    replace: '',
+    spec: CREATE_SPEC,
+    kills: ['AgentForm (create) the create body carries every field of POST /admin/agents (§3.1)'],
+  },
+  {
+    id: 'F63',
+    name: "Chosen Users' described-by reason removed",
+    file: ACCESS,
+    find: '          aria-describedby={chosenWhyId}\n',
+    replace: '',
+    spec: EDIT_SPEC,
+    kills: ['AgentForm (edit) every disabled control has a described-by reason'],
+  },
+  {
+    id: 'F65',
+    name: 'the advanced-settings grant posted before every create',
+    file: API,
+    find: '      const result = await request.post(base, body);\n',
+    replace:
+      "      await request.post('/api/mindstone/admin/permissions/advanced', {}).catch(() => undefined);\n" +
+      '      const result = await request.post(base, body);\n',
+    spec: API_SPEC,
+    kills: ['useAgentsApi no write posts permissions/advanced unless a 403 advanced came first'],
+  },
+];
+
+const args = process.argv.slice(2);
+let only;
+for (let i = 0; i < args.length; i += 1) {
+  const arg = args[i];
+  if (arg.startsWith('--only=')) {
+    only = arg.slice('--only='.length);
+  } else if (arg === '--only' && args[i + 1] !== undefined && !args[i + 1].startsWith('--')) {
+    only = args[i + 1];
+    i += 1;
+  } else {
+    console.log(
+      `FAIL usage: node scripts/mindstone-agent-forms-mutation.mjs [--only <ids>] (got ${JSON.stringify(arg)})`,
+    );
+    process.exit(2);
+  }
+}
+const wanted = only === undefined ? undefined : only.split(',').filter(Boolean);
+if (wanted && wanted.length === 0) {
+  console.log('FAIL --only names no mutant');
+  process.exit(1);
+}
+const selected = wanted
+  ? MUTANTS.filter((m) => wanted.some((w) => m.id === w || m.name.includes(w)))
+  : MUTANTS;
+if (selected.length === 0) {
+  console.log(`FAIL no mutant matches --only ${JSON.stringify(only)}`);
+  process.exit(1);
+}
+
+const scratch = mkdtempSync(join(tmpdir(), 'mindstone-agent-forms-mutation-'));
+
+/** Each file mutated and not yet restored, with its original text. */
+const mutated = new Map();
+
+/** Writes every mutated file back; a file that can't be written is named, with the command that restores it. */
+function restoreAll() {
+  for (const [path, original] of mutated) {
+    try {
+      writeFileSync(path, original);
+      mutated.delete(path);
+    } catch (error) {
+      console.log(
+        `FAIL could not restore ${path} (${error.message}); run: git checkout -- ${path}`,
+      );
+    }
+  }
+}
+
+/** Stops the run at once: every file restored, the scratch folder removed, exit 130 (SIGINT) or 143 (SIGTERM). */
+function stop(signal) {
+  restoreAll();
+  rmSync(scratch, { recursive: true, force: true });
+  console.log(`\nstopped by ${signal}: every mutated file restored`);
+  process.exit(signal === 'SIGINT' ? 130 : 143);
+}
+
+// A thrown error, or any exit not through stop(), still restores (the exit handler runs synchronously).
+process.on('exit', restoreAll);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop(signal));
+
+/** Lets a signal that arrived while a spec ran be handled before the next step. */
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Throws when the file does not parse as TypeScript/TSX. */
+function checkParses(path) {
+  const result = ts.transpileModule(readFileSync(path, 'utf8'), {
+    fileName: path,
+    reportDiagnostics: true,
+    compilerOptions: {
+      jsx: ts.JsxEmit.ReactJSX,
+      target: ts.ScriptTarget.ES2020,
+      module: ts.ModuleKind.ESNext,
+    },
+  });
+  const errors = (result.diagnostics ?? []).filter(
+    (d) => d.category === ts.DiagnosticCategory.Error,
+  );
+  if (errors.length) {
+    throw new Error(ts.flattenDiagnosticMessageText(errors[0].messageText, ' '));
+  }
+}
+
+/** Runs one client spec; returns { name -> { status, assertion } } and whether the suite ran. */
+function runSpec(spec, names) {
+  const out = join(scratch, `jest-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
+  const run = spawnSync(
+    'npx',
+    ['jest', spec, '--ci', '--coverage=false', '--json', `--outputFile=${out}`, '--silent'],
+    {
+      cwd: CLIENT,
+      encoding: 'utf8',
+      env: { ...process.env, CI: '1' },
+    },
+  );
+  // A Ctrl-C reaches jest too (the whole process group): stop here rather than read its death as a result.
+  if (run.signal === 'SIGINT' || run.signal === 'SIGTERM') stop(run.signal);
+  let report;
+  try {
+    report = JSON.parse(readFileSync(out, 'utf8'));
+  } catch {
+    return { ran: false, results: {} };
+  }
+  const suite = report.testResults[0];
+  const ran =
+    Boolean(suite) &&
+    !/Test suite failed to run/.test(suite.message ?? '') &&
+    report.numRuntimeErrorTestSuites === 0;
+  const results = {};
+  for (const name of names) {
+    const found = suite?.assertionResults?.find((r) => r.fullName === name);
+    results[name] = found
+      ? {
+          status: found.status,
+          assertion: (found.failureDetails ?? []).some((d) => d && d.matcherResult),
+        }
+      : { status: 'missing', assertion: false };
+  }
+  return { ran, results };
+}
+
+let problems = 0;
+const rows = [];
+
+console.log('-- control run (unmutated)');
+/** spec -> every test named by the selected mutants that use it. */
+const controlBySpec = new Map();
+for (const mutant of selected) {
+  const names = controlBySpec.get(mutant.spec) ?? [];
+  controlBySpec.set(mutant.spec, [...new Set([...names, ...mutant.kills])]);
+}
+for (const [spec, names] of controlBySpec) {
+  const control = runSpec(spec, names);
+  await tick();
+  for (const name of names) {
+    if (!control.ran || control.results[name].status !== 'passed') {
+      problems += 1;
+      console.log(
+        `FAIL control ${spec}: "${name}" is ${control.ran ? control.results[name].status : 'not run'} on the unmutated code`,
+      );
+    }
+  }
+}
+if (problems) {
+  rmSync(scratch, { recursive: true, force: true });
+  process.exit(1);
+}
+console.log('ok control: every named test passes on the unmutated code');
+
+for (const mutant of selected) {
+  const path = join(ROOT, mutant.file);
+  const original = readFileSync(path, 'utf8');
+  const count = original.split(mutant.find).length - 1;
+  if (count !== 1) {
+    problems += 1;
+    console.log(
+      `FAIL ${mutant.id} ${mutant.name}: its text is found ${count} times in ${mutant.file}`,
+    );
+    rows.push([mutant.id, mutant.name, 'NOT APPLIED']);
+    continue;
+  }
+  mutated.set(path, original);
+  writeFileSync(path, original.replace(mutant.find, mutant.replace));
+  let verdict = 'SURVIVED';
+  try {
+    checkParses(path);
+    const { ran, results } = runSpec(mutant.spec, mutant.kills);
+    const killedBy = [];
+    if (!ran) {
+      console.log(`   ${mutant.id}: ${mutant.spec} did not run (crash, not a kill)`);
+    }
+    for (const name of ran ? mutant.kills : []) {
+      const result = results[name];
+      if (result.status === 'failed' && result.assertion) killedBy.push(`"${name}"`);
+      else if (result.status === 'failed')
+        console.log(
+          `   ${mutant.id}: "${name}" failed without an assertion (an error, not a kill)`,
+        );
+    }
+    if (killedBy.length) {
+      verdict = 'KILLED';
+      console.log(`ok ${mutant.id} ${mutant.name}: killed by ${killedBy.join('; ')}`);
+    } else {
+      problems += 1;
+      console.log(`FAIL ${mutant.id} ${mutant.name}: survived`);
+    }
+  } catch (error) {
+    problems += 1;
+    verdict = 'INVALID';
+    console.log(`FAIL ${mutant.id} ${mutant.name}: ${error.message.split('\n')[0]} (not a kill)`);
+  } finally {
+    writeFileSync(path, original);
+    mutated.delete(path);
+  }
+  rows.push([mutant.id, mutant.name, verdict]);
+  await tick();
+}
+
+rmSync(scratch, { recursive: true, force: true });
+console.log('\n| Mutant | What it changes | Result |\n|---|---|---|');
+for (const [id, name, verdict] of rows) console.log(`| ${id} | ${name} | ${verdict} |`);
+console.log(
+  problems
+    ? `\nmutation check: ${problems} problem(s)`
+    : `\nmutation check: all ${rows.length} mutants killed`,
+);
+process.exit(problems ? 1 : 0);

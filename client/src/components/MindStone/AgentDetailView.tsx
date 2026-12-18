@@ -2,12 +2,11 @@
  * One configured agent's details (console #203), read-only for now. The gateway has no single-agent
  * route, so this reads the same admin list as the Agents page (GET /api/mindstone/admin/agents) and
  * picks the agent whose id is in the path. Whether its model reads images comes from the agents
- * options read (GET /api/mindstone/admin/agents/options), since the list doesn't say. Edit and
- * Remove arrive with the agent editor, so the page has neither yet and sends no write at all. The
- * path names the agent through agentPathSegment, the same helper the card's link uses.
+ * options read (GET /api/mindstone/admin/agents/options), since the list doesn't say. Both are read
+ * with the Agents page's shared hook (useAgentsApi), so a change saved on the page reads them again.
+ * Edit and Remove arrive with the agent editor, so the page has neither yet. The path names the agent
+ * through agentPathSegment, the same helper the card's link uses.
  */
-import { useCallback, useEffect, useState } from 'react';
-import { request } from 'librechat-data-provider';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { TranslationKeys } from '~/hooks';
 import {
@@ -21,10 +20,9 @@ import {
   type AgentPairView,
   type AgentView,
 } from './AgentsView';
+import useAgentsApi from './agents/useAgentsApi';
 import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
-
-const BASE = '/api/mindstone/admin';
 
 type Localize = ReturnType<typeof useLocalize>;
 
@@ -144,30 +142,14 @@ export default function MindStoneAgentDetailView() {
   // a segment no card writes, that one included, names no agent.
   const segment = param === undefined ? undefined : lastPathSegment(location.pathname);
   const agentId = segment === undefined ? null : agentIdFromPathSegment(segment);
-  const [agents, setAgents] = useState<AgentView[] | null>(null);
-  const [models, setModels] = useState<ModelOptionView[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const [result, options] = await Promise.all([
-        request.get<{ ok?: boolean; agents?: AgentView[] }>(`${BASE}/agents`),
-        request
-          .get<{ ok?: boolean; models?: ModelOptionView[] }>(`${BASE}/agents/options`)
-          .catch(() => null),
-      ]);
-      setAgents(Array.isArray(result?.agents) ? result.agents : []);
-      setModels(Array.isArray(options?.models) ? options.models : []);
-      setLoadError(null);
-    } catch (error) {
-      setAgents(null);
-      setLoadError(errorText(error) ?? localize('com_mindstone_gateway_unreachable'));
-    }
-  }, [localize]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { list, options } = useAgentsApi('admin');
+  const loadError = list.isError
+    ? (errorText(list.error) ?? localize('com_mindstone_gateway_unreachable'))
+    : null;
+  const agents = loadError === null ? ((list.data as AgentView[] | undefined) ?? null) : null;
+  // An options read that failed only leaves out whether the model reads images.
+  const models = (options.data?.models ?? []) as ModelOptionView[];
+  const load = () => Promise.all([list.refetch(), options.refetch()]);
 
   const agent = agentId === null ? null : (agents?.find((item) => item.id === agentId) ?? null);
   const name = agent ? visibleText(agent.name) : '';

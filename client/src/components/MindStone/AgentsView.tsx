@@ -1,62 +1,17 @@
 /**
- * The Agents page (console #203): the agents this install defines, one card per agent, read-only for
- * now. The list is the gateway's admin read route through the Console's admin proxy
- * (GET /api/mindstone/admin/agents). A card's name opens the agent's detail page. The New agent
- * page, the editor and removing an agent come in a later change, so the cards have no Edit or Remove
- * yet and this page sends no write at all.
+ * The Agents page (console #203): the agents this install defines, one card per agent. The list is
+ * the gateway's admin read route through the Console's admin proxy (GET /api/mindstone/admin/agents),
+ * read with the Agents page's shared hook (useAgentsApi), so a change saved anywhere on the page reads
+ * it again. A card's name opens the agent's detail page. The cards have no Edit or Remove yet.
  */
-import { useCallback, useEffect, useState } from 'react';
-import { request } from 'librechat-data-provider';
 import { Link, useNavigate } from 'react-router-dom';
+import type { AgentView } from './agents/types';
 import type { TranslationKeys } from '~/hooks';
+import useAgentsApi from './agents/useAgentsApi';
 import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
 
-const BASE = '/api/mindstone/admin';
-
-/** One agent's model, as the gateway resolves it for a turn. */
-export type AgentModelView = {
-  id: string | null;
-  provider?: string | null;
-  contextWindowTokens?: number | null;
-  /** The context window in pages of about 650 tokens, rounded down. */
-  pages?: number | null;
-  follows?: 'own' | 'install-default';
-  /** Whether routing.availableModels still offers it. */
-  allowed?: boolean;
-  /** Whether Pi lists the model and its provider is configured. */
-  available: boolean;
-};
-
-/** Another agent as this one sees it: what it may ask, and why not when it's limited by the config. */
-export type AgentPairView = {
-  id: string;
-  name: string;
-  state: 'on' | 'off' | 'one-way';
-  reason?: string;
-};
-
-/** One configured agent, as GET /admin/agents returns it. */
-export type AgentView = {
-  id: string;
-  kind?: string;
-  owner?: null;
-  name: string;
-  nameIsPlaceholder: boolean;
-  purpose: string;
-  model: AgentModelView;
-  persona: { id: string; name: string } | null;
-  access: 'admins' | 'everyone' | 'always';
-  talks: { state: 'on' | 'off' | 'config'; reason?: string };
-  pairView: AgentPairView[];
-  askSelf: boolean;
-  identity?: 'formed' | 'pending' | 'missing';
-  isDefault: boolean;
-  answersConnectors: boolean;
-  addressable: boolean;
-  etag: string;
-  removable?: { ok: boolean; reason?: 'default' | 'connectors' | 'running' };
-};
+export type { AgentModelView, AgentPairView, AgentView } from './agents/types';
 
 type Localize = ReturnType<typeof useLocalize>;
 
@@ -237,23 +192,12 @@ export function agentDetailPath(id: string): string {
 export default function MindStoneAgentsView() {
   const localize = useLocalize();
   const navigate = useNavigate();
-  const [agents, setAgents] = useState<AgentView[] | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const result = await request.get<{ ok?: boolean; agents?: AgentView[] }>(`${BASE}/agents`);
-      setAgents(Array.isArray(result?.agents) ? result.agents : []);
-      setLoadError(null);
-    } catch (error) {
-      setAgents(null);
-      setLoadError(errorText(error) ?? localize('com_mindstone_gateway_unreachable'));
-    }
-  }, [localize]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { list } = useAgentsApi('admin', { list: true, options: false });
+  const loadError = list.isError
+    ? (errorText(list.error) ?? localize('com_mindstone_gateway_unreachable'))
+    : null;
+  const agents = loadError === null ? ((list.data as AgentView[] | undefined) ?? null) : null;
+  const load = () => list.refetch();
 
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
   const chip = 'rounded-full border border-border-medium px-2 py-0.5 text-xs';

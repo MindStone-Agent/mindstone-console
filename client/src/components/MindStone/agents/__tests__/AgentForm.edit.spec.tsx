@@ -1,0 +1,263 @@
+/**
+ * The agent form changing an agent (MindStone-Agent #534 §3.4): what can change for each kind, only
+ * the changed fields sent, with the agent's own etag, and the talk control's changes as pairs.
+ */
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import type { AnyAgentView } from '../types';
+import { adminAgent, adminOptions, userAgent, userAgents, userOptions } from 'test/agentsFixtures';
+import { renderWithQueryClient } from 'test/queryClient';
+import { stubRequests } from 'test/agentsSpec';
+import AgentForm from '../AgentForm';
+
+let mockStub: ReturnType<typeof stubRequests>;
+jest.mock('librechat-data-provider', () => ({
+  ...jest.requireActual('librechat-data-provider'),
+  request: {
+    get: (url: string) => mockStub.request.get(url),
+    post: (url: string, body?: unknown) => mockStub.request.post(url, body),
+    put: (url: string, body?: unknown) => mockStub.request.put(url, body),
+    patch: (url: string, body?: unknown) => mockStub.request.patch(url, body),
+    delete: (url: string) => mockStub.request.delete(url),
+  },
+}));
+jest.mock('~/hooks', () => ({
+  useLocalize: () => jest.requireActual('test/agentsSpec').localizeEnglish,
+}));
+
+const ADMIN = '/api/mindstone/admin/agents';
+const USER = '/api/mindstone/agents';
+const ifMatch = (etag: string) => `?ifMatch=${encodeURIComponent(etag)}`;
+
+function serve(agent: AnyAgentView) {
+  mockStub = stubRequests({
+    [`GET ${ADMIN}/options`]: adminOptions(),
+    [`GET ${ADMIN}`]: { ok: true, agents: [agent] },
+    [`PATCH ${ADMIN}/${agent.id}${ifMatch(agent.etag)}`]: { ok: true, agent },
+    [`GET ${USER}/options`]: userOptions(),
+    [`GET ${USER}`]: { ok: true, agents: userAgents(), removing: [] },
+    [`PATCH ${USER}/${agent.id}${ifMatch(agent.etag)}`]: { ok: true, agent },
+  });
+}
+
+const type = (testId: string, value: string) =>
+  fireEvent.change(screen.getByTestId(testId), { target: { value } });
+const patched = () => mockStub.writes();
+
+async function openEdit(
+  agent: AnyAgentView,
+  scope: 'admin' | 'user' = 'admin',
+  onSaved = jest.fn(),
+) {
+  serve(agent);
+  renderWithQueryClient(<AgentForm scope={scope} mode="edit" agent={agent} onSaved={onSaved} />);
+  await screen.findByTestId('ms-agent-form');
+  return { onSaved };
+}
+
+async function save() {
+  fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+  await waitFor(() => expect(patched()).toHaveLength(1));
+  return patched()[0];
+}
+
+function describedText(element: Element): string {
+  return (element.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .filter(Boolean)
+    .map((id) => document.getElementById(id)?.textContent ?? '')
+    .join(' ')
+    .trim();
+}
+
+describe('AgentForm (edit)', () => {
+  it('the id is never an input', async () => {
+    await openEdit(adminAgent());
+    expect(screen.getByTestId('ms-agent-form-id').textContent).toBe('Id: research_bot');
+    for (const input of screen.getAllByRole('textbox')) {
+      expect((input as HTMLInputElement).value).not.toBe('research_bot');
+    }
+  });
+
+  it('configured agent: the editable fields', async () => {
+    await openEdit(adminAgent());
+    expect((screen.getByTestId('ms-agent-name-input') as HTMLInputElement).value).toBe(
+      'Research bot',
+    );
+    expect((screen.getByTestId('ms-agent-purpose-input') as HTMLInputElement).value).toBe(
+      'Looks things up and sums them up.',
+    );
+    expect(screen.getByTestId('ms-agent-model-locked')).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /Qwen3/ })).toBeNull();
+    expect((screen.getByTestId('ms-agent-persona-select') as HTMLSelectElement).value).toBe(
+      'analyst',
+    );
+    expect(screen.getByTestId('ms-agent-access-admins')).toBeChecked();
+    expect(screen.getByTestId('ms-talks-with')).toHaveAttribute('data-scope', 'admin');
+    expect(screen.getByTestId('ms-agent-more-options')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-agent-form-identity')).toBeNull();
+  });
+
+  it('user agent: name, purpose and talks only', async () => {
+    await openEdit(userAgent(), 'user');
+    expect(screen.getByTestId('ms-agent-name-input')).toBeInTheDocument();
+    expect(screen.getByTestId('ms-agent-purpose-input')).toBeInTheDocument();
+    expect(screen.getByTestId('ms-talks-with')).toHaveAttribute('data-scope', 'user');
+    expect(screen.queryByTestId('ms-agent-form-persona')).toBeNull();
+    expect(screen.queryByTestId('ms-agent-form-access')).toBeNull();
+    expect(screen.queryByTestId('ms-agent-more-options')).toBeNull();
+    expect(screen.queryByTestId('ms-agent-form-id')).toBeNull();
+    expect(screen.queryByTestId('ms-agent-change-model')).toBeNull();
+    expect(screen.getByTestId('ms-agent-model-locked-why').textContent).toContain(
+      'To use a different model, create a new agent.',
+    );
+  });
+
+  it('changing only the purpose sends { purpose } and ifMatch=<etag>', async () => {
+    const { onSaved } = await openEdit(adminAgent());
+    type('ms-agent-purpose-input', 'Finds sources.');
+    const call = await save();
+    expect(call).toEqual({
+      method: 'PATCH',
+      url: `${ADMIN}/research_bot?ifMatch=%220123456789abcdef0123456789abcdef%22`,
+      body: { purpose: 'Finds sources.' },
+    });
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(adminAgent()));
+  });
+
+  it('an unchanged form sends nothing', async () => {
+    await openEdit(adminAgent());
+    const saveButton = screen.getByTestId('ms-agent-form-save');
+    expect(saveButton).toBeDisabled();
+    expect(describedText(saveButton)).toBe('Nothing has changed yet.');
+    type('ms-agent-name-input', 'Research bot');
+    expect(saveButton).toBeDisabled();
+    fireEvent.submit(screen.getByTestId('ms-agent-form'));
+    expect(patched()).toEqual([]);
+  });
+
+  it("the default agent's access is never sent", async () => {
+    await openEdit(adminAgent({ id: 'default', access: 'always', isDefault: true }));
+    type('ms-agent-purpose-input', 'Answers.');
+    const call = await save();
+    expect(call.body).toEqual({ purpose: 'Answers.' });
+  });
+
+  it('unchecking B sends pairs.off [B] and names no other pair', async () => {
+    await openEdit(adminAgent());
+    fireEvent.click(screen.getByTestId('ms-talks-pair-toggle-writer'));
+    const call = await save();
+    expect(call.body).toEqual({ pairs: { off: ['writer'] } });
+  });
+
+  it('user agent: unchecking a pair sends pairs.off through the User route', async () => {
+    await openEdit(userAgent(), 'user');
+    expect(screen.getByTestId('ms-talks-pair-toggle-ua-bbbbbbbbbbbb')).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(screen.getByTestId('ms-talks-pair-toggle-ua-cccccccccccc')).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+    fireEvent.click(screen.getByTestId('ms-talks-pair-toggle-ua-bbbbbbbbbbbb'));
+    const call = await save();
+    expect(call).toEqual({
+      method: 'PATCH',
+      url: `${USER}/ua-aaaaaaaaaaaa${ifMatch(userAgent().etag)}`,
+      body: { pairs: { off: ['ua-bbbbbbbbbbbb'] } },
+    });
+  });
+
+  it('confirming sends pairs.on [id] with confirmOneWay true', async () => {
+    await openEdit(
+      adminAgent({
+        pairView: [
+          { id: 'default', name: 'MindStone', state: 'on' },
+          {
+            id: 'writer',
+            name: 'Writer',
+            state: 'one-way',
+            reason: 'mayAsk',
+            reasonCode: 'may_ask',
+          },
+        ],
+      }),
+    );
+    fireEvent.click(screen.getByTestId('ms-talks-pair-toggle-writer'));
+    fireEvent.click(screen.getByTestId('ms-talks-confirm-on'));
+    const call = await save();
+    expect(call.body).toEqual({ pairs: { on: ['writer'] }, confirmOneWay: true });
+  });
+
+  it('turning the switch off sends no askSelf', async () => {
+    await openEdit(adminAgent({ askSelf: true }));
+    fireEvent.click(screen.getByTestId('ms-talks-switch'));
+    const call = await save();
+    expect(call.body).toEqual({ talks: false });
+  });
+
+  it('an askSelf change shows no unlock', async () => {
+    await openEdit(adminAgent());
+    fireEvent.click(screen.getByTestId('ms-agent-more-options'));
+    fireEvent.click(screen.getByTestId('ms-agent-ask-self-toggle'));
+    const call = await save();
+    expect(call.body).toEqual({ askSelf: true });
+    expect(screen.queryByTestId('ms-agent-access-unlock')).toBeNull();
+    expect(mockStub.calls.some((c) => c.url.includes('permissions'))).toBe(false);
+  });
+
+  it('a persona change sends the new id, and None sends null', async () => {
+    await openEdit(adminAgent());
+    fireEvent.change(screen.getByTestId('ms-agent-persona-select'), { target: { value: '' } });
+    const call = await save();
+    expect(call.body).toEqual({ persona: null });
+  });
+
+  it('the rename note shows under Name in edit mode', async () => {
+    await openEdit(adminAgent());
+    expect(describedText(screen.getByTestId('ms-agent-name-input'))).toContain(
+      "Renaming changes the agent's name; what it has written about itself stays as it is.",
+    );
+  });
+
+  it('an agent or persona name with markup or hidden characters shows as plain text', async () => {
+    await openEdit(
+      adminAgent({
+        id: 'odd',
+        name: 'Odd',
+        pairView: [{ id: 'x', name: '<img src=x>​bot', state: 'on' }],
+      }),
+    );
+    expect(document.querySelector('img')).toBeNull();
+    expect(screen.getByTestId('ms-talks-pair-toggle-x').textContent).toContain(
+      '<img src=x>\\u{200B}bot',
+    );
+    type('ms-agent-name-input', 'Odd two');
+    await save();
+  });
+
+  it('a placeholder name is left empty and is not sent unless typed', async () => {
+    await openEdit(adminAgent({ name: 'MindStone (research_bot)', nameIsPlaceholder: true }));
+    const name = screen.getByTestId('ms-agent-name-input') as HTMLInputElement;
+    expect(name.value).toBe('');
+    expect(name.placeholder).toBe('MindStone (research_bot)');
+    type('ms-agent-purpose-input', 'Finds sources.');
+    const call = await save();
+    expect(call.body).toEqual({ purpose: 'Finds sources.' });
+  });
+
+  it('every disabled control has a described-by reason', async () => {
+    await openEdit(adminAgent());
+    fireEvent.click(screen.getByTestId('ms-talks-switch'));
+    const disabled = Array.from(
+      document.querySelectorAll('button:disabled, input:disabled, select:disabled'),
+    );
+    expect(disabled.length).toBeGreaterThan(0);
+    for (const control of disabled) {
+      expect([control.getAttribute('data-testid'), describedText(control)]).toEqual([
+        control.getAttribute('data-testid'),
+        expect.stringMatching(/\S/),
+      ]);
+    }
+  });
+});
