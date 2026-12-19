@@ -28,6 +28,9 @@ jest.mock('~/hooks', () => {
 
 const BASE = '/api/mindstone/admin';
 const KEY = 'sk-ant-TYPED-KEY-1';
+/** The gateway's 409 when another stored secret's name folds to the same file name as this one. */
+const NAME_FOLDED =
+  "another stored secret's name differs from mcp-docs.token only in case or in letters the gateway host's filesystem treats as the same; remove or rename it on the gateway host (mindstone doctor names it), then store this one";
 
 type Row = { providerId: string; name: string; env: string; auth: string | null };
 let providers: Row[];
@@ -399,6 +402,67 @@ describe('the hosted-provider section', () => {
     );
     expect(await screen.findByRole('status')).toHaveTextContent('openai is signed in with OAuth');
     expect(calls).toEqual([`DELETE ${BASE}/auth/openai`]);
+  });
+
+  it("shows the gateway's sentence when it refuses to store the key (409)", async () => {
+    mockPost.mockImplementation(async (url: string) => {
+      calls.push(`POST ${url}`);
+      throw refusal(409, NAME_FOLDED);
+    });
+    renderSection();
+    const { row } = await typeKey('anthropic', 'Anthropic', 'com_mindstone_hp_set');
+    fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_hp_save' }));
+    const message = await screen.findByTestId('ms-hp-message');
+    expect(message).toHaveTextContent(NAME_FOLDED);
+    expect(message).not.toHaveTextContent('com_mindstone_not_saved');
+    expect(calls).toEqual([`POST ${BASE}/secrets/provider-anthropic.key`]);
+  });
+
+  it("shows the gateway's sentence when it refuses to delete a key whose link was refused (409)", async () => {
+    mockPost.mockImplementation(async (url: string) => {
+      calls.push(`POST ${url}`);
+      if (url === `${BASE}/auth/anthropic`)
+        throw refusal(422, 'that does not look like an Anthropic key');
+      return { ok: true };
+    });
+    mockDelete.mockImplementation(async (url: string) => {
+      calls.push(`DELETE ${url}`);
+      throw refusal(409, NAME_FOLDED);
+    });
+    renderSection();
+    const { row } = await typeKey('anthropic', 'Anthropic', 'com_mindstone_hp_set');
+    fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_hp_save' }));
+    const message = await screen.findByTestId('ms-hp-message');
+    expect(message).toHaveTextContent(
+      `that does not look like an Anthropic key. com_mindstone_hp_secret_left provider-anthropic.key ${NAME_FOLDED}`,
+    );
+    expect(calls).toEqual([
+      `POST ${BASE}/secrets/provider-anthropic.key`,
+      `POST ${BASE}/auth/anthropic`,
+      `DELETE ${BASE}/secrets/provider-anthropic.key`,
+    ]);
+  });
+
+  it("shows the gateway's sentence when it refuses to delete a removed key's secret (409)", async () => {
+    mockDelete.mockImplementation(async (url: string) => {
+      calls.push(`DELETE ${url}`);
+      if (url.startsWith(`${BASE}/secrets/`)) throw refusal(409, NAME_FOLDED);
+      return { ok: true };
+    });
+    renderSection();
+    const openai = await screen.findByTestId('ms-hp-openai');
+    fireEvent.click(within(openai).getByRole('button', { name: 'com_mindstone_hp_remove' }));
+    fireEvent.click(
+      within(openai).getByRole('button', { name: 'com_mindstone_hp_confirm_remove' }),
+    );
+    const message = await screen.findByTestId('ms-hp-message');
+    expect(message).toHaveTextContent(
+      `com_mindstone_hp_removed_secret_left OpenAI provider-openai.key ${NAME_FOLDED}`,
+    );
+    expect(calls).toEqual([
+      `DELETE ${BASE}/auth/openai`,
+      `DELETE ${BASE}/secrets/provider-openai.key`,
+    ]);
   });
 
   it('names the secret after the provider', () => {

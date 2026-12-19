@@ -242,6 +242,42 @@ describe('a stored secret named through the proxy', () => {
     },
   );
 
+  /**
+   * The gateway's 409 on storing or deleting a secret whose name it can't confirm is its own: another stored secret's
+   * name differs only in case or in letters the host's filesystem treats as the same (name_folded), or the secrets
+   * folder can't be listed (folder_unlisted). The second sentence is a stand-in for the gateway's.
+   */
+  const NAME_REFUSALS = [
+    [
+      'name_folded',
+      "another stored secret's name differs from mcp-docs.token only in case or in letters the gateway host's filesystem treats as the same; remove or rename it on the gateway host (mindstone doctor names it), then store this one",
+    ],
+    [
+      'folder_unlisted',
+      "the gateway host's secrets folder can't be listed, so mcp-docs.token can't be checked against the other stored secrets' names; fix the folder on the gateway host (mindstone doctor checks it), then try again",
+    ],
+  ];
+  it.each(
+    NAME_REFUSALS.flatMap(([reason, error]) => [
+      ['POST', reason, error],
+      ['DELETE', reason, error],
+    ]),
+  )(
+    "the gateway's 409 on a stored secret's name reaches the page as it was sent: %s secrets/<name> (%s)",
+    async (method, _reason, error) => {
+      reply = { status: 409, body: { error } };
+      const res = await send(
+        method,
+        'secrets/mcp-docs.token',
+        method === 'POST' ? { value: 'FAKE-value' } : undefined,
+      );
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error });
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatchObject({ method, url: '/admin/secrets/mcp-docs.token' });
+    },
+  );
+
   it('a caller without the manage capability is refused first, as before', async () => {
     const res = await request(consoleServer)
       .post('/api/mindstone/admin/providers/ollama')

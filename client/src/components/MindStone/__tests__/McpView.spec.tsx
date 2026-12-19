@@ -51,6 +51,9 @@ let servers: Server[];
 let advanced: boolean;
 
 const DOCS: Server = { id: 'docs', url: 'https://mcp.example/mcp', tools: [] };
+/** The gateway's 409 when another stored secret's name folds to the same file name as this one. */
+const NAME_FOLDED =
+  "another stored secret's name differs from mcp-docs.token only in case or in letters the gateway host's filesystem treats as the same; remove or rename it on the gateway host (mindstone doctor names it), then store this one";
 
 function arrange() {
   mockGet.mockImplementation(async (url: string) => {
@@ -251,11 +254,58 @@ describe('the MCP servers page', () => {
       token: 'TOKEN-123',
     });
     fireEvent.click(add);
+    // The delete's own refusal follows the note.
     expect(
       await screen.findByText(
-        'needs the advanced-settings permission com_mindstone_mcp_token_kept mcp-docs.token',
+        'needs the advanced-settings permission com_mindstone_mcp_token_kept mcp-docs.token no',
       ),
     ).toBeInTheDocument();
+  });
+
+  it("shows the gateway's sentence when it refuses to store the token (409)", async () => {
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/secrets/mcp-docs.token`) {
+        throw { response: { status: 409, data: { ok: false, error: NAME_FOLDED } } };
+      }
+      return { ok: true };
+    });
+    renderPage();
+    const { add } = await fillForm({
+      name: 'docs',
+      address: 'https://mcp.example/mcp',
+      token: 'TOKEN-123',
+    });
+    fireEvent.click(add);
+    await waitFor(() => expect(screen.getByTestId('ms-mcp-alert')).toHaveTextContent(NAME_FOLDED));
+    expect(screen.getByTestId('ms-mcp-alert')).not.toHaveTextContent('com_mindstone_not_changed');
+    // Nothing was stored, so the server is not saved and nothing is taken back.
+    expect(postedTo()).toEqual([`${BASE}/secrets/mcp-docs.token`]);
+    expect(mockDelete).not.toHaveBeenCalled();
+  });
+
+  it("shows the gateway's sentence when it refuses to take the token back (409)", async () => {
+    mockPost.mockImplementation(async (url: string) => {
+      if (url === `${BASE}/mcp/servers/docs`) {
+        throw { response: { status: 400, data: { error: 'url must use https' } } };
+      }
+      return { ok: true };
+    });
+    mockDelete.mockRejectedValue({
+      response: { status: 409, data: { ok: false, error: NAME_FOLDED } },
+    });
+    renderPage();
+    const { add } = await fillForm({
+      name: 'docs',
+      address: 'http://mcp.example/mcp',
+      token: 'TOKEN-123',
+    });
+    fireEvent.click(add);
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-mcp-alert')).toHaveTextContent(
+        `url must use https com_mindstone_mcp_token_kept mcp-docs.token ${NAME_FOLDED}`,
+      ),
+    );
   });
 
   it('does not store a token under a secret another server already sends', async () => {

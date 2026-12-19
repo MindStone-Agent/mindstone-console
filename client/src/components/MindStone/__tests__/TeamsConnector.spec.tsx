@@ -33,6 +33,11 @@ let advanced: boolean;
 let testAnswer: { status: number; body: Json };
 /** A refusal the stand-in gives the next settings save (after the permission check), or none. */
 let patchRefusal: { status: number; data: Json } | null;
+/** A refusal the stand-in gives the next secret store, or none. */
+let secretRefusal: { status: number; data: Json } | null;
+/** The gateway's 409 when another stored secret's name folds to the same file name as this one. */
+const NAME_FOLDED =
+  "another stored secret's name differs from mcp-docs.token only in case or in letters the gateway host's filesystem treats as the same; remove or rename it on the gateway host (mindstone doctor names it), then store this one";
 const secrets: Record<string, string> = {};
 const patches: Array<{ url: string; body: Json }> = [];
 
@@ -48,6 +53,7 @@ const mockPost = jest.fn(async (url: string, body: Json) => {
     return { ok: true };
   }
   if (url === `${BASE}/secrets/teams-app.secret`) {
+    if (secretRefusal) throw { response: secretRefusal };
     // The gateway's rule: replacing a stored secret needs the advanced-settings permission.
     if (secrets['teams-app.secret'] !== undefined && !advanced) {
       throw {
@@ -147,6 +153,7 @@ beforeEach(() => {
   };
   patches.length = 0;
   patchRefusal = null;
+  secretRefusal = null;
   delete secrets['teams-app.secret'];
   jest.clearAllMocks();
 });
@@ -407,6 +414,20 @@ describe('saved settings', () => {
     );
     expect(screen.getByRole('alert').textContent).toContain('com_mindstone_not_saved');
     expect(secrets['teams-app.secret']).toBe(SECRET);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("shows the gateway's sentence when it refuses to store the secret (409), and saves no settings", async () => {
+    secretRefusal = { status: 409, data: { ok: false, error: NAME_FOLDED } };
+    const { onSaved } = renderCard(savedConfig());
+    type('ms-teams-secret', SECRET);
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    // The result region is always there: wait on the refusal's text, not on the region.
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('com_mindstone_teams_secret_again'),
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(NAME_FOLDED);
+    expect(patches).toHaveLength(0);
     expect(onSaved).not.toHaveBeenCalled();
   });
 
