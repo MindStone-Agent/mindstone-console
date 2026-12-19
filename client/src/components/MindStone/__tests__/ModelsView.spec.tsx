@@ -6,6 +6,7 @@
  */
 import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
 import MindStoneModelsView from '../ModelsView';
 
 /** A new function on every render, which the real hook isn't: the page must not reload because of it. */
@@ -529,6 +530,28 @@ describe('Models page: the background models (MindStone-Agent #317)', () => {
     expect(turnOn).toBeDisabled();
     fireEvent.change(decision(), { target: { value: '' } });
     expect(turnOn).toBeDisabled();
+  });
+
+  it('while the grant runs, Turn on and Cancel say why they wait', async () => {
+    renderPage();
+    await screen.findByTestId('ms-models-backgroundDecisionModel');
+    fireEvent.change(decision(), { target: { value: 'ollama/gemma' } });
+    fireEvent.click(saveButton());
+    const panel = await screen.findByTestId('ms-models-background-advanced');
+    fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    const held = holdNextGrant(mockPost);
+    const turnOn = within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' });
+    expect(turnOn).toBeEnabled();
+    fireEvent.click(turnOn);
+    expectGrantWaits(
+      panel,
+      'com_mindstone_turn_on_and_save',
+      'com_mindstone_cancel',
+      'com_mindstone_advanced_turning_on',
+    );
+    await held.release();
   });
 
   it('a Turn on the page holds back without a reason of its own links to no reason', async () => {

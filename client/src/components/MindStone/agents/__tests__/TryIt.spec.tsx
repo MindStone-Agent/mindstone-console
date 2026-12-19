@@ -197,7 +197,7 @@ describe('TryIt', () => {
     serve([lead, writer]);
     render(writer);
     expect((await screen.findByTestId('ms-agent-try-delegation-blocked')).textContent).toBe(
-      "Try delegation needs a default agent the Console can open; this install's default agent has an id it can't use.",
+      "Try delegation needs a default agent the Console can open, and this install's default agent has an id the Console can't use.",
     );
     expect(screen.queryByTestId('ms-agent-try-delegation')).toBeNull();
   });

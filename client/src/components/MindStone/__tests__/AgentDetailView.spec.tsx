@@ -64,7 +64,7 @@ const AGENTS_URL = '/api/mindstone/admin/agents';
 const OPTIONS_URL = '/api/mindstone/admin/agents/options';
 const READONLY_NOTE = "This agent's id can't be opened from the Console; rename it in the config.";
 const WRITE_BLOCKED =
-  "This agent's id is reserved or too long for the Console, so you can't edit or remove it here. Change its id in the config file to manage it here.";
+  "This agent's id is reserved, too long, or starts with a dot, so you can't edit or remove it here. Change its id in the config file to manage it here.";
 const UNSAVED_REASON = 'Save or cancel your other changes before changing the model.';
 
 // What GET /api/mindstone/admin/agents/options lists: the models the agents may use.
@@ -989,15 +989,16 @@ describe('MindStone > Agent detail, Edit, Change model and Remove (console #249)
       withAgent({ id: 'bad id', addressable: false }),
       withAgent({ id: 'notes_bot', addressable: false }),
       withAgent({ id: 'options', addressable: false }),
+      withAgent({ id: '.notes', addressable: false }),
     ]);
-    for (const id of ['bad id', 'notes_bot', 'options']) {
+    for (const id of ['bad id', 'notes_bot', 'options', '.notes']) {
       const view = renderAt(agentDetailPath(id), { edit: true });
       await screen.findByTestId('ms-agent-detail-chat');
       expect([id, screen.queryByTestId('ms-agent-detail-edit')]).toEqual([id, null]);
       expect([id, screen.queryByTestId('ms-agent-detail-remove')]).toEqual([id, null]);
       expect([id, screen.queryByTestId('ms-agent-form')]).toEqual([id, null]);
       expect(screen.getByTestId('ms-agent-detail-id').textContent).toBe(id);
-      // Chat opens notes_bot and options, so the page says why Edit and Remove aren't offered;
+      // Chat opens notes_bot, options and .notes, so the page says why Edit and Remove aren't offered;
       // bad id has Read-only with its own note instead.
       expect([id, screen.queryByTestId('ms-agent-detail-write-blocked')?.textContent]).toEqual([
         id,

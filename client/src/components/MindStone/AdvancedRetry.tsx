@@ -162,7 +162,10 @@ export default function AdvancedRetry({
   };
 
   const busy = granting || disabled;
-  const reasonShown = disabled && !granting && disabledReason !== undefined;
+  /** Why Turn on and Cancel wait: the grant running, or the page's own reason. */
+  const pageReason = disabled ? disabledReason : undefined;
+  const reason = granting ? localize('com_mindstone_advanced_turning_on') : pageReason;
+  const reasonShown = reason !== undefined;
   return (
     <div
       className="flex flex-col gap-2 rounded border border-border-medium p-3"
@@ -203,7 +206,7 @@ export default function AdvancedRetry({
         )}
         {reasonShown && (
           <p id={reasonId} className="text-sm text-text-secondary">
-            {disabledReason}
+            {reason}
           </p>
         )}
       </div>

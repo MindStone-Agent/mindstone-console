@@ -1121,7 +1121,7 @@ const MUTANTS = [
     id: 'G20',
     name: 'a Turn on held back with no reason given links to an empty reason',
     file: ADVANCED_RETRY,
-    find: '  const reasonShown = disabled && !granting && disabledReason !== undefined;\n',
+    find: '  const reasonShown = reason !== undefined;\n',
     replace: '  const reasonShown = disabled && !granting;\n',
     spec: MODELS_SPEC,
     kills: [
@@ -1674,6 +1674,98 @@ const MUTANTS = [
     replace: "      return { blocked: localize('com_mindstone_agents_try_no_default') };\n",
     spec: TRY_SPEC,
     kills: ["TryIt hidden with its own reason when the default agent's id is one Chat can't open"],
+  },
+  {
+    id: 'F101',
+    name: 'TALKS: confirm-on loses withWait',
+    file: TALKS,
+    find:
+      "              onClick={() => choose('on')}\n" +
+      '              disabled={disabled}\n' +
+      '              aria-describedby={withWait(undefined)}\n' +
+      "              data-testid=\"ms-talks-confirm-on\"\n",
+    replace:
+      "              onClick={() => choose('on')}\n" +
+      '              disabled={disabled}\n' +
+      '              aria-describedby={undefined}\n' +
+      "              data-testid=\"ms-talks-confirm-on\"\n",
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) a save in flight the one-way confirm buttons are disabled while a save is in flight',
+    ],
+  },
+  {
+    id: 'F102',
+    name: 'FORM: starter radio loses waitId',
+    file: FORM,
+    find:
+      '              checked={identityMode === \'starter\'}\n' +
+      '              disabled={saving}\n' +
+      '              aria-describedby={waitId}\n' +
+      "              onChange={() => setIdentityMode('starter')}\n",
+    replace:
+      '              checked={identityMode === \'starter\'}\n' +
+      '              disabled={saving}\n' +
+      '              aria-describedby={undefined}\n' +
+      "              onChange={() => setIdentityMode('starter')}\n",
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) while a create is in flight, every control it holds back says Saving…',
+    ],
+  },
+  {
+    id: 'F103',
+    name: 'MODEL: wait id dropped',
+    file: MODEL,
+    find: "      disabled && waitReasonId ? waitReasonId : '',\n",
+    replace: "      '',\n",
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) while a create is in flight, every control it holds back says Saving…',
+    ],
+  },
+  {
+    id: 'F104',
+    name: 'FORM: identity text loses waitId',
+    file: FORM,
+    find: "              aria-describedby={describe(fieldError('identity') && `${id}-identity-error`, waitId)}\n",
+    replace: "              aria-describedby={describe(fieldError('identity') && `${id}-identity-error`)}\n",
+    spec: CREATE_SPEC,
+    kills: [
+      'AgentForm (create) while a create is in flight, every control it holds back says Saving…',
+    ],
+  },
+  {
+    id: 'F105',
+    name: 'unsaved treated as any pending field rather than a real change',
+    file: FORM,
+    find: '  const unsaved = editing && !nothingChanged;\n',
+    replace: '  const unsaved = editing && Object.keys(pending).length > 0;\n',
+    spec: EDIT_SPEC,
+    kills: [
+      'AgentForm (edit) Change model waits while the purpose holds a refused edit or the name is emptied',
+    ],
+  },
+  {
+    id: 'F106',
+    name: 'AdvancedRetry: granting no longer drives the shown reason',
+    file: ADVANCED_RETRY,
+    find: '  const reason = granting ? ',
+    replace: '  const reason = false ? ',
+    spec: EDIT_SPEC,
+    kills: ['AgentForm (edit) a save in flight while the grant runs, Turn on and Cancel say why they wait'],
+  },
+  {
+    id: 'F107',
+    name: 'the New agent page hides who the created agent was paired with',
+    file: NEW_VIEW,
+    find: '        {created !== null &&\n          (() => {\n            const names = pairedNames(created);\n',
+    replace: '        {false &&\n          (() => {\n            const names = pairedNames(created);\n',
+    spec: NEW_SPEC,
+    kills: [
+      "NewAgentView after 201, who it was paired with shows from the answer's own pairView",
+      'NewAgentView after 201 with no pair turned on, it says so',
+    ],
   },
 ];
 

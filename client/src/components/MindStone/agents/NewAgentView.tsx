@@ -1,14 +1,23 @@
 /**
  * The New agent page (MindStone-Agent #534 §3.3, console #249): MindStone > Agents > New agent, on
  * `mindstone/agents/new` behind the admin gate. It holds the agent form in the Admin scope; once the
- * gateway makes the agent, the form says "<Name> is ready." with its id, and Try it follows.
+ * gateway makes the agent, the form says "<Name> is ready." with its id, who it was paired with on
+ * creation (the 201 answer's own `agent.pairView`, the entries the gateway turned on), and Try it
+ * follows.
  */
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { AnyAgentView } from './types';
+import { visibleText } from '../visibleText';
 import { useLocalize } from '~/hooks';
 import AgentForm from './AgentForm';
 import TryIt from './TryIt';
+
+/** The agent's own pair names, as `agent.pairView` names them, for a config whose switch is on. */
+function pairedNames(agent: AnyAgentView): string[] {
+  if (!('pairView' in agent)) return [];
+  return agent.pairView.filter((pair) => pair.state === 'on').map((pair) => visibleText(pair.name));
+}
 
 export default function MindStoneNewAgentView() {
   const localize = useLocalize();
@@ -33,6 +42,17 @@ export default function MindStoneNewAgentView() {
         >
           <AgentForm scope="admin" mode="create" onCreated={setCreated} />
         </section>
+        {created !== null &&
+          (() => {
+            const names = pairedNames(created);
+            return (
+              <p className="text-sm text-text-secondary" data-testid="ms-agent-new-talks">
+                {names.length > 0
+                  ? `${localize('com_mindstone_agents_talk_with', { 0: names.join(', ') })}.`
+                  : localize('com_mindstone_agents_created_talks_none')}
+              </p>
+            );
+          })()}
         {created !== null && <TryIt scope="admin" agent={created} />}
       </div>
     </div>

@@ -49,7 +49,7 @@ const NETWORK_BOT = AGENTS[2];
 
 const AGENTS_URL = '/api/mindstone/admin/agents';
 const WRITE_BLOCKED =
-  "This agent's id is reserved or too long for the Console, so you can't edit or remove it here. Change its id in the config file to manage it here.";
+  "This agent's id is reserved, too long, or starts with a dot, so you can't edit or remove it here. Change its id in the config file to manage it here.";
 
 function withAgent(over: Partial<AgentView> = {}): AgentView {
   return { ...RESEARCH_BOT, ...over };
@@ -556,18 +556,19 @@ describe('MindStone > Agents, New agent, Edit and Remove (console #249)', () => 
       withAgent({ id: 'bad id', name: 'Bad bot', addressable: false }),
       withAgent({ id: 'options', name: 'Options bot', addressable: false }),
       withAgent({ id: 'notes_bot', name: 'Notes bot', addressable: false }),
+      withAgent({ id: '.notes', name: 'Dot notes bot', addressable: false }),
     ]);
     renderView();
     await screen.findByTestId('ms-agents-list');
     expect(screen.queryByTestId('ms-agent-edit-research_bot')).not.toBeNull();
     expect(screen.queryByTestId('ms-agent-remove-research_bot')).not.toBeNull();
-    for (const id of ['bad id', 'options', 'notes_bot']) {
+    for (const id of ['bad id', 'options', 'notes_bot', '.notes']) {
       expect([id, screen.queryByTestId(`ms-agent-edit-${id}`)]).toEqual([id, null]);
       expect([id, screen.queryByTestId(`ms-agent-remove-${id}`)]).toEqual([id, null]);
       expect([id, screen.queryByTestId(`ms-agent-remove-blocked-${id}`)]).toEqual([id, null]);
     }
-    // Chat opens these two, so the card says why Edit and Remove aren't offered.
-    for (const id of ['options', 'notes_bot']) {
+    // Chat opens these three, so the card says why Edit and Remove aren't offered.
+    for (const id of ['options', 'notes_bot', '.notes']) {
       expect([id, screen.queryByTestId(`ms-agent-write-blocked-${id}`)?.textContent]).toEqual([
         id,
         WRITE_BLOCKED,
@@ -576,6 +577,8 @@ describe('MindStone > Agents, New agent, Edit and Remove (console #249)', () => 
     // An id Chat can't open has Read-only with its own note instead; a changeable card has neither.
     expect(screen.queryByTestId('ms-agent-write-blocked-bad id')).toBeNull();
     expect(screen.queryByTestId('ms-agent-write-blocked-research_bot')).toBeNull();
+    // An id starting with a dot: Chat opens it, and the card says why it can't be changed.
+    await expectChatOpenable('.notes', 'Dot notes bot');
   });
 
   it("Remove is replaced by its reason for default and the connectors' agent", async () => {

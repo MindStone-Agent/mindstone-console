@@ -143,6 +143,30 @@ describe('NewAgentView', () => {
     expect(mockStub.writes()).toHaveLength(1);
   });
 
+  it("after 201, who it was paired with shows from the answer's own pairView", async () => {
+    render();
+    await create();
+    await screen.findByTestId('ms-agent-try-it');
+    expect(screen.queryByTestId('ms-agent-new-talks')?.textContent).toBe('Talks with: MindStone.');
+  });
+
+  it('after 201 with no pair turned on, it says so', async () => {
+    mockStub = stubRequests({
+      [`GET ${ADMIN}/options`]: adminOptions(),
+      [`GET ${ADMIN}`]: { ok: true, agents: [DEFAULT] },
+      [`POST ${ADMIN}`]: {
+        ok: true,
+        agent: { ...WRITER, pairView: [{ id: 'default', name: 'MindStone', state: 'off' }] },
+      },
+    });
+    render();
+    await create();
+    await screen.findByTestId('ms-agent-try-it');
+    expect(screen.queryByTestId('ms-agent-new-talks')?.textContent).toBe(
+      'Talks with no other agents yet.',
+    );
+  });
+
   it('Try it shows only after the names and models invalidations resolved', async () => {
     render(true);
     await waitFor(() => expect([names.calls, models.calls]).toEqual([1, 1]));
