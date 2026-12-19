@@ -1090,10 +1090,12 @@ describe('MindStone > Agent detail, Edit, Change model and Remove (console #249)
     renderAt('/mindstone/agents/research_bot');
     await removeThroughDialog('Research bot');
     // Someone changed the agent meanwhile: the list now has its new etag.
-    gw.agents = [DEFAULT_AGENT, { ...RESEARCH_BOT, etag: ETAG_2 }];
+    gw.agents = [DEFAULT_AGENT, { ...RESEARCH_BOT, etag: ETAG_2, purpose: 'Changed meanwhile.' }];
     fireEvent.click(await screen.findByTestId('ms-agent-remove-reload'));
-    await waitFor(() => expect(listCalls()).toBe(2));
-    await act(async () => undefined);
+    // The refreshed agent has reached the page (the dialog reads the same list), not just been asked for.
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-agent-detail-purpose').textContent).toBe('Changed meanwhile.'),
+    );
     fireEvent.click(screen.getByTestId('ms-agent-remove-confirm'));
     await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(2));
     expect(mockDelete.mock.calls.map(([url]) => url)).toEqual([

@@ -4,7 +4,7 @@
  * and each card's Edit and Remove. Write answers follow MindStone-Agent #683's API reference at
  * 28a4ffbe (test/agentsFixtures).
  */
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { RemovedAgent } from '../agents/RemoveAgentDialog';
 import type { AgentView } from '../AgentsView';
@@ -677,12 +677,14 @@ describe('MindStone > Agents, after a stale Remove and router state (console #24
     });
     fireEvent.click(screen.getByTestId('ms-agent-remove-confirm'));
     // Someone changed the agent meanwhile: the list now has its new etag.
-    listed = [DEFAULT_AGENT, { ...RESEARCH_BOT, etag: FRESH }];
+    listed = [DEFAULT_AGENT, { ...RESEARCH_BOT, etag: FRESH, purpose: 'Changed meanwhile.' }];
     fireEvent.click(await screen.findByTestId('ms-agent-remove-reload'));
+    // The refreshed agent has reached the page (the dialog reads the same list), not just been asked for.
     await waitFor(() =>
-      expect(mockGet.mock.calls.filter(([url]) => url === AGENTS_URL)).toHaveLength(2),
+      expect(screen.getByTestId('ms-agent-purpose-research_bot').textContent).toBe(
+        'Changed meanwhile.',
+      ),
     );
-    await act(async () => undefined);
     fireEvent.click(screen.getByTestId('ms-agent-remove-confirm'));
     await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(2));
     expect(mockDelete.mock.calls.map(([url]) => url)).toEqual([
