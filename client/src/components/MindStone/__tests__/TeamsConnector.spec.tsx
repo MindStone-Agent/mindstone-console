@@ -14,6 +14,7 @@ import TeamsConnector, {
   parseIds,
   type TeamsStatusRow,
 } from '../TeamsConnector';
+import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
 import english from '~/locales/en/translation.json';
 
 jest.mock('~/hooks', () => ({
@@ -586,6 +587,27 @@ describe('on and off', () => {
     expect(screen.getByTestId('ms-teams-result').textContent).toContain(
       'com_mindstone_teams_turned_off',
     );
+  });
+
+  it('while the grant runs, Turn on and Cancel say why they wait', async () => {
+    advanced = false;
+    renderCard(savedConfig({ enabled: false }));
+    fireEvent.click(screen.getByTestId('ms-teams-switch'));
+    const retry = await screen.findByTestId('ms-teams-retry');
+    fireEvent.change(within(retry).getByRole('textbox'), {
+      target: { value: 'enable advanced settings' },
+    });
+    const held = holdNextGrant(mockPost);
+    const turnOn = within(retry).getByText('com_mindstone_turn_on_and_save');
+    expect(turnOn).toBeEnabled();
+    fireEvent.click(turnOn);
+    expectGrantWaits(
+      retry,
+      'com_mindstone_turn_on_and_save',
+      'com_mindstone_cancel',
+      'com_mindstone_advanced_turning_on',
+    );
+    await held.release();
   });
 
   it('asks for advanced settings to turn it on, then turns it on', async () => {
