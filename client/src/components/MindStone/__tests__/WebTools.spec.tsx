@@ -9,9 +9,9 @@
 import { join } from 'path';
 import { readFileSync } from 'fs';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
 import WebTools, { BRAVE_TOKEN_FILE } from '../WebTools';
 import english from '~/locales/en/translation.json';
-import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
 
 jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string, values?: Record<string, string>) =>
@@ -227,7 +227,9 @@ it('while the grant runs, Turn on and Cancel say why they wait', async () => {
   fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
     target: { value: 'enable advanced settings' },
   });
-  fireEvent.click(within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' }));
+  const turnOn = within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' });
+  expect(turnOn).toBeEnabled();
+  fireEvent.click(turnOn);
   expectGrantWaits(
     panel,
     'com_mindstone_turn_on_and_save',

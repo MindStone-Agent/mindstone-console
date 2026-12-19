@@ -45,11 +45,15 @@ export default function MindStoneNewAgentView() {
         {created !== null &&
           (() => {
             const names = pairedNames(created);
+            const off = 'pairView' in created && created.talks.state === 'off';
+            let line = localize('com_mindstone_agents_created_talks_none');
+            if (names.length > 0) {
+              line = `${localize('com_mindstone_agents_talk_with', { 0: names.join(', ') })}.`;
+            }
+            if (off) line = localize('com_mindstone_agents_talk_off');
             return (
               <p className="text-sm text-text-secondary" data-testid="ms-agent-new-talks">
-                {names.length > 0
-                  ? `${localize('com_mindstone_agents_talk_with', { 0: names.join(', ') })}.`
-                  : localize('com_mindstone_agents_created_talks_none')}
+                {line}
               </p>
             );
           })()}

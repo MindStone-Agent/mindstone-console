@@ -14,8 +14,8 @@ import TeamsConnector, {
   parseIds,
   type TeamsStatusRow,
 } from '../TeamsConnector';
-import english from '~/locales/en/translation.json';
 import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
+import english from '~/locales/en/translation.json';
 
 jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string, values?: Record<string, string>) =>
@@ -598,7 +598,9 @@ describe('on and off', () => {
       target: { value: 'enable advanced settings' },
     });
     const held = holdNextGrant(mockPost);
-    fireEvent.click(within(retry).getByText('com_mindstone_turn_on_and_save'));
+    const turnOn = within(retry).getByText('com_mindstone_turn_on_and_save');
+    expect(turnOn).toBeEnabled();
+    fireEvent.click(turnOn);
     expectGrantWaits(
       retry,
       'com_mindstone_turn_on_and_save',

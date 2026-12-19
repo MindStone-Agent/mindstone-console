@@ -167,6 +167,23 @@ describe('NewAgentView', () => {
     );
   });
 
+  it('after 201 with its talks switch off, it says talks are off, not "yet"', async () => {
+    mockStub = stubRequests({
+      [`GET ${ADMIN}/options`]: adminOptions(),
+      [`GET ${ADMIN}`]: { ok: true, agents: [DEFAULT] },
+      [`POST ${ADMIN}`]: {
+        ok: true,
+        agent: { ...WRITER, talks: { state: 'off' }, pairView: [] },
+      },
+    });
+    render();
+    await create();
+    await screen.findByTestId('ms-agent-try-it');
+    expect(screen.queryByTestId('ms-agent-new-talks')?.textContent).toBe(
+      'Talks to other agents: off',
+    );
+  });
+
   it('Try it shows only after the names and models invalidations resolved', async () => {
     render(true);
     await waitFor(() => expect([names.calls, models.calls]).toEqual([1, 1]));

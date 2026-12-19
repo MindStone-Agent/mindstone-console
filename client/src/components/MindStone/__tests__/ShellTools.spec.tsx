@@ -8,9 +8,9 @@ import { useState } from 'react';
 import { join } from 'path';
 import { readFileSync } from 'fs';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
 import ShellTools, { shellToolsStateOf } from '../ShellTools';
 import english from '~/locales/en/translation.json';
-import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
 
 /** Stable, as the real useLocalize is (a useCallback): a new function each render would re-run every load. */
 const mockLocalize = (key: string, values?: Record<string, string>) =>

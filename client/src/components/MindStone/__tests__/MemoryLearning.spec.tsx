@@ -9,9 +9,9 @@
 import { MemoryRouter } from 'react-router-dom';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { LearnedMemory } from '../MemoryLearning';
+import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
 import english from '~/locales/en/translation.json';
 import MemoryLearning from '../MemoryLearning';
-import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
 
 jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string, values?: Record<string, string>) =>
@@ -407,7 +407,9 @@ describe('the learning switch (MindStone-Agent #317)', () => {
       target: { value: 'enable advanced settings' },
     });
     const held = holdNextGrant(mockPost);
-    fireEvent.click(within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' }));
+    const turnOn = within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' });
+    expect(turnOn).toBeEnabled();
+    fireEvent.click(turnOn);
     expectGrantWaits(
       panel,
       'com_mindstone_turn_on_and_save',

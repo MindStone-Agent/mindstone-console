@@ -1767,6 +1767,15 @@ const MUTANTS = [
       'NewAgentView after 201 with no pair turned on, it says so',
     ],
   },
+  {
+    id: 'F108',
+    name: 'the New agent page says "yet" for an agent whose talks switch is off',
+    file: NEW_VIEW,
+    find: "const off = 'pairView' in created && created.talks.state === 'off';\n",
+    replace: 'const off = false;\n',
+    spec: NEW_SPEC,
+    kills: ['NewAgentView after 201 with its talks switch off, it says talks are off, not "yet"'],
+  },
 ];
 
 const args = process.argv.slice(2);

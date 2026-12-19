@@ -3,8 +3,8 @@
  * disabled and say so; a page's own reason shows only while the page holds the prompt back.
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import AdvancedRetry from '../AdvancedRetry';
 import { describedBy, expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
+import AdvancedRetry from '../AdvancedRetry';
 
 jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string) => key,
