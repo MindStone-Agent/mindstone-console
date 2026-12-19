@@ -30,9 +30,9 @@ const BASE = '/api/mindstone/admin';
 const DONE = { done: true, detail: 'done' };
 const NOT_DONE = { done: false, detail: 'not done' };
 const CHECK_OK = { ok: true, providerId: 'ollama', model: 'nomic-embed-text', dimensions: 768 };
-/** The gateway's 409 when another stored secret's name folds to the same file name as this one. */
-const NAME_FOLDED =
-  "another stored secret's name differs from mcp-docs.token only in case or in letters the gateway host's filesystem treats as the same; remove or rename it on the gateway host (mindstone doctor names it), then store this one";
+/** The gateway's 409 (name_folded) when storing a secret whose name another stored secret's name folds onto. */
+const nameFolded = (name: string) =>
+  `another stored secret's name differs from ${name} only in case or in letters the gateway host's filesystem treats as the same; remove or rename that one on the gateway host, then store this one`;
 
 let steps: Record<string, { done: boolean; detail: string; skipped?: boolean }>;
 let advancedSettings: boolean;
@@ -564,13 +564,13 @@ describe('connectors step', () => {
 
   it("shows the gateway's sentence when it refuses to store the token (409), and saves nothing more", async () => {
     mockPost.mockRejectedValue({
-      response: { status: 409, data: { ok: false, error: NAME_FOLDED } },
+      response: { status: 409, data: { ok: false, error: nameFolded('telegram-bot.token') } },
     });
     await openTelegram();
     fireEvent.click(button('com_mindstone_onb_save_next'));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
     const status = await screen.findByRole('status');
-    expect(status).toHaveTextContent(NAME_FOLDED);
+    expect(status).toHaveTextContent(nameFolded('telegram-bot.token'));
     expect(status).not.toHaveTextContent('com_mindstone_not_saved');
     expect(mockPost.mock.calls[0][0]).toBe(`${BASE}/secrets/telegram-bot.token`);
     expect(mockPatch).not.toHaveBeenCalled();
@@ -1006,7 +1006,7 @@ describe('provider step', () => {
   it("shows the gateway's sentence when it refuses to store the key (409), and connects nothing", async () => {
     withHostedPreset();
     mockPost.mockRejectedValue({
-      response: { status: 409, data: { ok: false, error: NAME_FOLDED } },
+      response: { status: 409, data: { ok: false, error: nameFolded('hosted.key') } },
     });
     renderAt();
     fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_onb_next' }));
@@ -1017,7 +1017,7 @@ describe('provider step', () => {
     fireEvent.click(button('com_mindstone_onb_connect'));
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
     const status = await screen.findByRole('status');
-    expect(status).toHaveTextContent(NAME_FOLDED);
+    expect(status).toHaveTextContent(nameFolded('hosted.key'));
     expect(status).not.toHaveTextContent('com_mindstone_not_saved');
     expect(mockPost.mock.calls[0]).toEqual([
       `${BASE}/secrets/hosted.key`,

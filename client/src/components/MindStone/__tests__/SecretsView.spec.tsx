@@ -26,9 +26,9 @@ jest.mock('../UnlockBanner', () => ({
 }));
 
 const BASE = '/api/mindstone/admin';
-/** The gateway's 409 when another stored secret's name folds to the same file name as this one. */
-const NAME_FOLDED =
-  "another stored secret's name differs from mcp-docs.token only in case or in letters the gateway host's filesystem treats as the same; remove or rename it on the gateway host (mindstone doctor names it), then store this one";
+/** The gateway's 409 (name_folded) when deleting a name no stored secret has exactly, but another one's folds onto. */
+const nameFoldedDelete = (name: string) =>
+  `no stored secret is named exactly ${name}; another one's name differs from it only in case or in letters the gateway host's filesystem treats as the same, and it is left as it is`;
 
 beforeEach(() => {
   mockGet.mockReset();
@@ -61,11 +61,11 @@ async function deleteDocsToken() {
 describe('the stored secrets page', () => {
   it("shows the gateway's sentence when it refuses to delete a secret (409)", async () => {
     mockDelete.mockRejectedValue({
-      response: { status: 409, data: { ok: false, error: NAME_FOLDED } },
+      response: { status: 409, data: { ok: false, error: nameFoldedDelete('mcp-docs.token') } },
     });
     await deleteDocsToken();
     const message = await screen.findByRole('status');
-    expect(message).toHaveTextContent(NAME_FOLDED);
+    expect(message).toHaveTextContent(nameFoldedDelete('mcp-docs.token'));
     expect(message).not.toHaveTextContent('com_mindstone_not_changed');
   });
 });

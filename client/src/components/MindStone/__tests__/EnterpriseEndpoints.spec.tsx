@@ -32,9 +32,9 @@ jest.mock('~/hooks', () => {
 });
 
 const BASE = '/api/mindstone/admin';
-/** The gateway's 409 when another stored secret's name folds to the same file name as this one. */
-const NAME_FOLDED =
-  "another stored secret's name differs from mcp-docs.token only in case or in letters the gateway host's filesystem treats as the same; remove or rename it on the gateway host (mindstone doctor names it), then store this one";
+/** The gateway's 409 (name_folded) when storing a secret whose name another stored secret's name folds onto. */
+const nameFolded = (name: string) =>
+  `another stored secret's name differs from ${name} only in case or in letters the gateway host's filesystem treats as the same; remove or rename that one on the gateway host, then store this one`;
 const AZURE: EnterpriseKind = {
   kind: 'azure-openai',
   providerId: 'enterprise-azure',
@@ -273,7 +273,12 @@ function registerAzure() {
 function refuseKeyStore() {
   mockPost.mockImplementation(async (url: string) => {
     if (url === `${BASE}/secrets/enterprise-azure.secret`) {
-      throw { response: { status: 409, data: { ok: false, error: NAME_FOLDED } } };
+      throw {
+        response: {
+          status: 409,
+          data: { ok: false, error: nameFolded('enterprise-azure.secret') },
+        },
+      };
     }
     throw new Error(`unexpected POST ${url}`);
   });
@@ -350,7 +355,7 @@ describe('the Providers page', () => {
     fireEvent.click(await screen.findByRole('radio', { name: 'Azure OpenAI / AI Foundry' }));
     registerAzure();
     const status = await screen.findByRole('status');
-    expect(status).toHaveTextContent(NAME_FOLDED);
+    expect(status).toHaveTextContent(nameFolded('enterprise-azure.secret'));
     expect(status).not.toHaveTextContent('com_mindstone_not_saved');
     expect(mockPost.mock.calls.map(([url]) => url)).toEqual([
       `${BASE}/secrets/enterprise-azure.secret`,
@@ -519,7 +524,7 @@ describe('guided setup, a key the gateway refuses to store', () => {
     fireEvent.click(await screen.findByRole('radio', { name: 'Azure OpenAI / AI Foundry' }));
     registerAzure();
     const status = await screen.findByRole('status');
-    expect(status).toHaveTextContent(NAME_FOLDED);
+    expect(status).toHaveTextContent(nameFolded('enterprise-azure.secret'));
     expect(status).not.toHaveTextContent('com_mindstone_not_saved');
     expect(screen.queryByTestId('ms-onb-enterprise-done')).toBeNull();
     expect(mockPost.mock.calls.map(([url]) => url)).toEqual([

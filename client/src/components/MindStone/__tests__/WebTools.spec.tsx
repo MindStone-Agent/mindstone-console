@@ -26,9 +26,9 @@ let gatewayEtag: string;
 let secretFails: boolean;
 /** A refusal the stand-in gives the next secret store, or none. */
 let secretRefusal: { status: number; data: Json } | null;
-/** The gateway's 409 when another stored secret's name folds to the same file name as this one. */
-const NAME_FOLDED =
-  "another stored secret's name differs from mcp-docs.token only in case or in letters the gateway host's filesystem treats as the same; remove or rename it on the gateway host (mindstone doctor names it), then store this one";
+/** The gateway's 409 (name_folded) when storing a secret whose name another stored secret's name folds onto. */
+const nameFolded = (name: string) =>
+  `another stored secret's name differs from ${name} only in case or in letters the gateway host's filesystem treats as the same; remove or rename that one on the gateway host, then store this one`;
 let patchTimesOut: boolean;
 const secrets: Record<string, string> = {};
 
@@ -433,13 +433,15 @@ it('a key the secrets endpoint refuses is not referred to by the config', async 
 });
 
 it("shows the gateway's sentence when it refuses to store the Brave key (409), and changes no settings", async () => {
-  secretRefusal = { status: 409, data: { ok: false, error: NAME_FOLDED } };
+  secretRefusal = { status: 409, data: { ok: false, error: nameFolded('web-search-brave') } };
   renderCard(true);
   fireEvent.change(screen.getByTestId('ms-web-provider-select'), { target: { value: 'brave' } });
   fireEvent.change(screen.getByTestId('ms-web-brave-key'), { target: { value: 'KEY' } });
   fireEvent.click(screen.getByTestId('ms-web-provider-save'));
   await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
-  await waitFor(() => expect(screen.getByTestId('ms-web-result')).toHaveTextContent(NAME_FOLDED));
+  await waitFor(() =>
+    expect(screen.getByTestId('ms-web-result')).toHaveTextContent(nameFolded('web-search-brave')),
+  );
   expect(screen.getByTestId('ms-web-result')).not.toHaveTextContent(
     'com_mindstone_web_key_stored_only',
   );

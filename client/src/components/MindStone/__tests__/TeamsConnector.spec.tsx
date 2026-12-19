@@ -35,9 +35,9 @@ let testAnswer: { status: number; body: Json };
 let patchRefusal: { status: number; data: Json } | null;
 /** A refusal the stand-in gives the next secret store, or none. */
 let secretRefusal: { status: number; data: Json } | null;
-/** The gateway's 409 when another stored secret's name folds to the same file name as this one. */
-const NAME_FOLDED =
-  "another stored secret's name differs from mcp-docs.token only in case or in letters the gateway host's filesystem treats as the same; remove or rename it on the gateway host (mindstone doctor names it), then store this one";
+/** The gateway's 409 (name_folded) when storing a secret whose name another stored secret's name folds onto. */
+const nameFolded = (name: string) =>
+  `another stored secret's name differs from ${name} only in case or in letters the gateway host's filesystem treats as the same; remove or rename that one on the gateway host, then store this one`;
 const secrets: Record<string, string> = {};
 const patches: Array<{ url: string; body: Json }> = [];
 
@@ -418,7 +418,7 @@ describe('saved settings', () => {
   });
 
   it("shows the gateway's sentence when it refuses to store the secret (409), and saves no settings", async () => {
-    secretRefusal = { status: 409, data: { ok: false, error: NAME_FOLDED } };
+    secretRefusal = { status: 409, data: { ok: false, error: nameFolded('teams-app.secret') } };
     const { onSaved } = renderCard(savedConfig());
     type('ms-teams-secret', SECRET);
     fireEvent.click(screen.getByTestId('ms-teams-save'));
@@ -426,7 +426,7 @@ describe('saved settings', () => {
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent('com_mindstone_teams_secret_again'),
     );
-    expect(screen.getByRole('alert')).toHaveTextContent(NAME_FOLDED);
+    expect(screen.getByRole('alert')).toHaveTextContent(nameFolded('teams-app.secret'));
     expect(patches).toHaveLength(0);
     expect(onSaved).not.toHaveBeenCalled();
   });

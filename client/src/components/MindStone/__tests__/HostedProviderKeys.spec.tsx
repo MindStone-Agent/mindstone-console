@@ -28,9 +28,12 @@ jest.mock('~/hooks', () => {
 
 const BASE = '/api/mindstone/admin';
 const KEY = 'sk-ant-TYPED-KEY-1';
-/** The gateway's 409 when another stored secret's name folds to the same file name as this one. */
-const NAME_FOLDED =
-  "another stored secret's name differs from mcp-docs.token only in case or in letters the gateway host's filesystem treats as the same; remove or rename it on the gateway host (mindstone doctor names it), then store this one";
+/** The gateway's 409 (name_folded) when storing a secret whose name another stored secret's name folds onto. */
+const nameFolded = (name: string) =>
+  `another stored secret's name differs from ${name} only in case or in letters the gateway host's filesystem treats as the same; remove or rename that one on the gateway host, then store this one`;
+/** The gateway's 409 (name_folded) when deleting a name no stored secret has exactly, but another one's folds onto. */
+const nameFoldedDelete = (name: string) =>
+  `no stored secret is named exactly ${name}; another one's name differs from it only in case or in letters the gateway host's filesystem treats as the same, and it is left as it is`;
 
 type Row = { providerId: string; name: string; env: string; auth: string | null };
 let providers: Row[];
@@ -407,13 +410,13 @@ describe('the hosted-provider section', () => {
   it("shows the gateway's sentence when it refuses to store the key (409)", async () => {
     mockPost.mockImplementation(async (url: string) => {
       calls.push(`POST ${url}`);
-      throw refusal(409, NAME_FOLDED);
+      throw refusal(409, nameFolded('provider-anthropic.key'));
     });
     renderSection();
     const { row } = await typeKey('anthropic', 'Anthropic', 'com_mindstone_hp_set');
     fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_hp_save' }));
     const message = await screen.findByTestId('ms-hp-message');
-    expect(message).toHaveTextContent(NAME_FOLDED);
+    expect(message).toHaveTextContent(nameFolded('provider-anthropic.key'));
     expect(message).not.toHaveTextContent('com_mindstone_not_saved');
     expect(calls).toEqual([`POST ${BASE}/secrets/provider-anthropic.key`]);
   });
@@ -427,14 +430,14 @@ describe('the hosted-provider section', () => {
     });
     mockDelete.mockImplementation(async (url: string) => {
       calls.push(`DELETE ${url}`);
-      throw refusal(409, NAME_FOLDED);
+      throw refusal(409, nameFoldedDelete('provider-anthropic.key'));
     });
     renderSection();
     const { row } = await typeKey('anthropic', 'Anthropic', 'com_mindstone_hp_set');
     fireEvent.click(within(row).getByRole('button', { name: 'com_mindstone_hp_save' }));
     const message = await screen.findByTestId('ms-hp-message');
     expect(message).toHaveTextContent(
-      `that does not look like an Anthropic key. com_mindstone_hp_secret_left provider-anthropic.key ${NAME_FOLDED}`,
+      `that does not look like an Anthropic key. com_mindstone_hp_secret_left provider-anthropic.key ${nameFoldedDelete('provider-anthropic.key')}`,
     );
     expect(calls).toEqual([
       `POST ${BASE}/secrets/provider-anthropic.key`,
@@ -446,7 +449,8 @@ describe('the hosted-provider section', () => {
   it("shows the gateway's sentence when it refuses to delete a removed key's secret (409)", async () => {
     mockDelete.mockImplementation(async (url: string) => {
       calls.push(`DELETE ${url}`);
-      if (url.startsWith(`${BASE}/secrets/`)) throw refusal(409, NAME_FOLDED);
+      if (url.startsWith(`${BASE}/secrets/`))
+        throw refusal(409, nameFoldedDelete('provider-openai.key'));
       return { ok: true };
     });
     renderSection();
@@ -457,7 +461,7 @@ describe('the hosted-provider section', () => {
     );
     const message = await screen.findByTestId('ms-hp-message');
     expect(message).toHaveTextContent(
-      `com_mindstone_hp_removed_secret_left OpenAI provider-openai.key ${NAME_FOLDED}`,
+      `com_mindstone_hp_removed_secret_left OpenAI provider-openai.key ${nameFoldedDelete('provider-openai.key')}`,
     );
     expect(calls).toEqual([
       `DELETE ${BASE}/auth/openai`,

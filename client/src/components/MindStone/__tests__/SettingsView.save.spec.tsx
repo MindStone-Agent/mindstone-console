@@ -24,9 +24,9 @@ jest.mock('librechat-data-provider', () => ({
 }));
 
 const BASE = '/api/mindstone/admin';
-/** The gateway's 409 when another stored secret's name folds to the same file name as this one. */
-const NAME_FOLDED =
-  "another stored secret's name differs from mcp-docs.token only in case or in letters the gateway host's filesystem treats as the same; remove or rename it on the gateway host (mindstone doctor names it), then store this one";
+/** The gateway's 409 (name_folded) when storing a secret whose name another stored secret's name folds onto. */
+const nameFolded = (name: string) =>
+  `another stored secret's name differs from ${name} only in case or in letters the gateway host's filesystem treats as the same; remove or rename that one on the gateway host, then store this one`;
 
 /**
  * The channels section as GET admin/config shows it on an install whose host set a connector's settings: Synapse's
@@ -170,7 +170,7 @@ describe('MindStone settings: storing a secret', () => {
 
   it("shows the gateway's sentence when it refuses to store a secret (409)", async () => {
     mockPost.mockRejectedValue({
-      response: { status: 409, data: { ok: false, error: NAME_FOLDED } },
+      response: { status: 409, data: { ok: false, error: nameFolded('mcp-docs.token') } },
     });
     render(
       <MemoryRouter>
@@ -191,7 +191,7 @@ describe('MindStone settings: storing a secret', () => {
     const card = screen
       .getByRole('heading', { name: 'com_mindstone_store_secret' })
       .closest('section');
-    await waitFor(() => expect(card).toHaveTextContent(NAME_FOLDED));
+    await waitFor(() => expect(card).toHaveTextContent(nameFolded('mcp-docs.token')));
     expect(card).not.toHaveTextContent('com_mindstone_secret_not_stored');
   });
 });
