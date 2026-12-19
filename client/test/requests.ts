@@ -10,6 +10,7 @@ const FETCHING_ATTRIBUTES: Record<string, string[]> = {
   video: ['src', 'poster'],
   audio: ['src'],
   iframe: ['src'],
+  script: ['src'],
   embed: ['src'],
   object: ['data'],
   input: ['src'],

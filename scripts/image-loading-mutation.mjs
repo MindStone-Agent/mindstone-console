@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Mutation check for how chat replies and skills load images, how diagrams that load from other
- * hosts are refused, and for the default CSP's img-src. Each mutant breaks one rule in the real
+ * hosts are refused, the default CSP's img-src, and how artifact previews wait for Run (the A
+ * mutants). Each mutant breaks one rule in the real
  * code; a test named for that rule must then fail on an assertion. A mutant counts as killed only
  * when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -64,6 +65,16 @@ const SKILL_SPEC = 'src/components/Skills/display/__tests__/SkillMarkdownRendere
 const HOOK = 'useMermaid and diagrams that load from other hosts';
 const FRAME_ALONE = 'the frame alone, with the text check off';
 const MESSAGES = 'the diagram frame and its messages';
+
+const SHARE_ARTIFACTS = 'client/src/components/Share/ShareArtifacts.tsx';
+const USE_ARTIFACTS = 'client/src/hooks/Artifacts/useArtifacts.ts';
+const SANDBOX_TABS = 'client/src/components/Artifacts/SandboxArtifactTabs.tsx';
+const RUN_CARD = 'client/src/components/Artifacts/ArtifactRunCard.tsx';
+const BUNDLER = 'client/src/utils/bundler.ts';
+const RUN_SPEC = 'src/components/Artifacts/__tests__/ArtifactRun.test.tsx';
+const PREVIEW_REQUESTS_SPEC = 'src/components/Artifacts/__tests__/ArtifactPreviewRequests.test.tsx';
+const BUNDLER_SPEC = 'src/utils/__tests__/bundler.spec.ts';
+const PREVIEW_REQUESTS = 'requests an artifact preview makes';
 
 const REMOTE = 'markdown img from another host';
 const INSTALL = 'markdown img from the install';
@@ -1502,12 +1513,493 @@ const MUTANTS = [
     workspace: CLIENT,
     file: MARKDOWN_BLOCKS,
     find: '            components={components}\n          >',
-    replace: '            components={components}\n            urlTransform={(url: string) => url}\n          >',
+    replace:
+      '            components={components}\n            urlTransform={(url: string) => url}\n          >',
     kills: [
       [
         REQUESTS_SPEC,
         `${REQUESTS} shows the placeholder for a data: image, with no img and no frame`,
       ],
+    ],
+  },
+  {
+    id: 'A1',
+    name: 'the share view opens the artifact panel by itself',
+    workspace: CLIENT,
+    file: SHARE_ARTIFACTS,
+    find: '    artifactsVisibility === true && artifactsContextValue != null && hasSelectedArtifact;',
+    replace:
+      '    artifactsVisibility === true &&\n    artifactsContextValue != null &&\n    (hasSelectedArtifact || Object.values(artifacts ?? {}).some((artifact) => artifact != null));',
+    kills: [
+      [
+        PREVIEW_REQUESTS_SPEC,
+        `${PREVIEW_REQUESTS} (b) opens no panel and makes no remote request on a shared link until a row is clicked and Run`,
+      ],
+    ],
+  },
+  {
+    id: 'A2',
+    name: 'the streaming auto-select runs the preview it selects',
+    workspace: CLIENT,
+    file: USE_ARTIFACTS,
+    find: '    setCurrentArtifactId(latestArtifactId);\n',
+    replace:
+      "    setCurrentArtifactId(latestArtifactId);\n    setRanPreviews((prev) => new Map(prev).set(latestArtifactId, latestArtifact?.content ?? ''));\n",
+    kills: [
+      [RUN_SPEC, 'Run is not carried to an artifact that streams in while the panel is open'],
+      [
+        PREVIEW_REQUESTS_SPEC,
+        `${PREVIEW_REQUESTS} (a) makes no request to the bundler or the artifact hosts when a new artifact streams in after the panel was opened once`,
+      ],
+      [
+        PREVIEW_REQUESTS_SPEC,
+        `${PREVIEW_REQUESTS} (a) does not carry a Run to an artifact that streams in after it`,
+      ],
+    ],
+  },
+  {
+    id: 'A3',
+    name: 'the preview mounts without Run (the card is bypassed)',
+    workspace: CLIENT,
+    file: SANDBOX_TABS,
+    find: '        {isPreviewRun ? (',
+    replace: '        {isPreviewRun || artifact.id !== "" ? (',
+    kills: [
+      [
+        RUN_SPEC,
+        'the Run card shows the bundler host, the line saying the code is sent there, and the source hosts',
+      ],
+      [
+        PREVIEW_REQUESTS_SPEC,
+        `${PREVIEW_REQUESTS} (c) makes no remote request when the panel is first opened, and only the bundler request after Run`,
+      ],
+    ],
+  },
+  {
+    id: 'A4',
+    name: 'the card hides the bundler host',
+    workspace: CLIENT,
+    file: RUN_CARD,
+    find: "localize('com_ui_artifact_run_sent_to', { 0: bundlerHost })",
+    replace: "localize('com_ui_artifact_run_sent_to', { 0: '' })",
+    kills: [
+      [
+        RUN_SPEC,
+        'the Run card shows the bundler host, the line saying the code is sent there, and the source hosts',
+      ],
+      [
+        PREVIEW_REQUESTS_SPEC,
+        `${PREVIEW_REQUESTS} (c) makes no remote request when the panel is first opened, and only the bundler request after Run`,
+      ],
+    ],
+  },
+  {
+    id: 'A5',
+    name: "the card names Sandpack's host when the install hosts its own bundler",
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '  const configured = buildSandpackOptions(template, startupConfig)?.bundlerURL;',
+    replace: "  const configured = '' as string | undefined;",
+    kills: [
+      [RUN_SPEC, 'the Run card shows a self-hosted bundler URL as its own host'],
+      [
+        BUNDLER_SPEC,
+        "previewBundlerHost names the install's own bundler host when SANDPACK_BUNDLER_URL is set",
+      ],
+    ],
+  },
+  {
+    id: 'A6',
+    name: 'the Run state is carried to a different artifact',
+    workspace: CLIENT,
+    file: USE_ARTIFACTS,
+    find: "    ranPreviews.get(currentArtifact.id) === (currentArtifact.content ?? '');",
+    replace: '    ranPreviews.size > 0;',
+    kills: [[RUN_SPEC, 'Run mounts the preview for that artifact only']],
+  },
+  {
+    id: 'A7',
+    name: 'the Run state is carried to a new version of the same artifact',
+    workspace: CLIENT,
+    file: USE_ARTIFACTS,
+    find: "    ranPreviews.get(currentArtifact.id) === (currentArtifact.content ?? '');",
+    replace: '    ranPreviews.has(currentArtifact.id);',
+    kills: [[RUN_SPEC, 'Run is needed again for a new version of the same artifact']],
+  },
+  {
+    id: 'A8',
+    name: 'the card lists source addresses with their path and query',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '        found.push(url.host);',
+    replace: '        found.push(url.href);',
+    kills: [
+      [
+        RUN_SPEC,
+        'the Run card shows the bundler host, the line saying the code is sent there, and the source hosts',
+      ],
+      [BUNDLER_SPEC, 'findSourceHosts reads hosts only, never a path, query or credentials'],
+    ],
+  },
+  {
+    id: 'A9',
+    name: "Run is offered before the install's settings have loaded",
+    workspace: CLIENT,
+    file: RUN_CARD,
+    find: 'disabled={bundlerHost == null}',
+    replace: 'disabled={false}',
+    kills: [
+      [
+        RUN_SPEC,
+        "the Run card waits for the install's settings before it says where the code goes or offers Run",
+      ],
+    ],
+  },
+  {
+    id: 'HP1',
+    name: 'the card skips protocol-relative addresses',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`|(?<![\w/\\]|[\w+.-]:)[/\\]{2,})`,
+    replace: ')',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads a protocol-relative address in an attribute, which a browser loads from that host',
+      ],
+      [RUN_SPEC, 'the Run card lists a host the code names without a scheme'],
+    ],
+  },
+  {
+    id: 'HP2',
+    name: 'the card skips ws: and wss: addresses',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '(?:https?|wss?):',
+    replace: '(?:https?):',
+    kills: [
+      [BUNDLER_SPEC, 'findSourceHosts reads a wss: address, which a browser loads from that host'],
+      [BUNDLER_SPEC, 'findSourceHosts reads a ws: address, which a browser loads from that host'],
+    ],
+  },
+  {
+    id: 'HP3',
+    name: 'the card reads a scheme only when two forward slashes follow it',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`:[/\\]*|`,
+    replace: String.raw`:(?:\/\/|\\\/\\\/)|`,
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads https: with backslashes, which a browser loads from that host',
+      ],
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads http: with one slash, which a browser loads from that host',
+      ],
+    ],
+  },
+  {
+    id: 'HP4',
+    name: 'the card needs at least one slash after the scheme',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`:[/\\]*|`,
+    replace: String.raw`:[/\\]+|`,
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads http: with no slash, which a browser loads from that host',
+      ],
+    ],
+  },
+  {
+    id: 'HP5',
+    name: 'the card reads an address without the preview as its base',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '  for (const base of [PREVIEW_BASE, undefined]) {',
+    replace: '  for (const base of [undefined]) {',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads a protocol-relative address in an attribute, which a browser loads from that host',
+      ],
+    ],
+  },
+  {
+    id: 'RA2',
+    name: 'content that only adds to the version that ran counts as already run',
+    workspace: CLIENT,
+    file: USE_ARTIFACTS,
+    find: "    ranPreviews.get(currentArtifact.id) === (currentArtifact.content ?? '');",
+    replace:
+      "    (currentArtifact.content ?? '').startsWith(ranPreviews.get(currentArtifact.id) ?? '\\u0000');",
+    kills: [
+      [
+        RUN_SPEC,
+        'Run is needed again when the content grows past the version that ran, or changes at the same length',
+      ],
+    ],
+  },
+  {
+    id: 'RA3',
+    name: 'a change of the same length counts as already run',
+    workspace: CLIENT,
+    file: USE_ARTIFACTS,
+    find: "    ranPreviews.get(currentArtifact.id) === (currentArtifact.content ?? '');",
+    replace:
+      "    ranPreviews.get(currentArtifact.id)?.length === (currentArtifact.content ?? '').length;",
+    kills: [
+      [
+        RUN_SPEC,
+        'Run is needed again when the content grows past the version that ran, or changes at the same length',
+      ],
+    ],
+  },
+  {
+    id: 'RA5c',
+    name: 'the card drops IP hosts',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '        found.push(url.host);',
+    replace: '        found.push(...(/^[\\d[]/.test(url.host) ? [] : [url.host]));',
+    kills: [[BUNDLER_SPEC, 'findSourceHosts reads IPv4 and IPv6 hosts']],
+  },
+  {
+    id: 'RA8',
+    name: "the card reads hosts from the artifact's own files, not the edited code",
+    workspace: CLIENT,
+    file: RUN_CARD,
+    find: 'findPreviewHosts(withEditedCode(files, fileKey, currentCode), template, startupConfig)',
+    replace: 'findPreviewHosts(files, template, startupConfig)',
+    kills: [
+      [
+        RUN_SPEC,
+        "the Run card shows the editor's text, and the hosts in it, once the user has edited the code",
+      ],
+    ],
+  },
+  {
+    id: 'RA9',
+    name: "the card shows the artifact's own code, not the edited code",
+    workspace: CLIENT,
+    file: SANDBOX_TABS,
+    find: "code={editedCode ?? artifact.content ?? ''}",
+    replace: "code={artifact.content ?? ''}",
+    kills: [
+      [
+        RUN_SPEC,
+        "the Run card shows the editor's text, and the hosts in it, once the user has edited the code",
+      ],
+    ],
+  },
+  {
+    id: 'HP6',
+    name: 'the card reads at most two slashes after a scheme',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`:[/\\]*|`,
+    replace: String.raw`:[/\\]{0,2}|`,
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads https: with three slashes, which a browser loads from that host',
+      ],
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads wss: with three slashes, which a browser loads from that host',
+      ],
+    ],
+  },
+  {
+    id: 'HP7',
+    name: 'the card reads exactly two slashes for a protocol-relative address',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`[/\\]{2,})`,
+    replace: String.raw`[/\\]{2})`,
+    kills: [
+      [BUNDLER_SPEC, 'findSourceHosts reads three slashes, which a browser loads from that host'],
+    ],
+  },
+  {
+    id: 'HP8',
+    name: 'the card skips a protocol-relative address after any colon',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`(?<![\w/\\]|[\w+.-]:)`,
+    replace: String.raw`(?<![\w:/\\])`,
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads a markdown reference definition with no space after its colon, which a browser loads from that host',
+      ],
+    ],
+  },
+  {
+    id: 'HP9',
+    name: 'the card reads addresses only against the https preview',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '  for (const base of [PREVIEW_BASE, undefined]) {',
+    replace: '  for (const base of [PREVIEW_BASE]) {',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads https:host and https:/host as a frame with a data: address does',
+      ],
+    ],
+  },
+  {
+    id: 'HP10',
+    name: 'the card ends a host at a character a user name can hold',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      if (nextAt >= authorityEnd) {',
+    replace: '      if (nextAt >= authorityEnd || start >= 0) {',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads the host after a user name that holds a character ending a host',
+      ],
+    ],
+  },
+  {
+    id: 'DC1',
+    name: 'the host before the last @ is listed',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      extendedTo = authorityEnd;\n',
+    replace: '      extendedTo = authorityEnd;\n      readAddress(match[0]);\n',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names only the host after a user name holding a brace, never the text before the @',
+      ],
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names only the host after a user name holding a less-than sign, never the text before the @',
+      ],
+    ],
+  },
+  {
+    id: 'DC2',
+    name: 'the card reads past a quote or ) to an @ as if it were a user name',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      if (ADDRESS_CLOSE.test(source.slice(end, lastAt))) {',
+    replace: '      if (ADDRESS_CLOSE.test(source.slice(end, end))) {',
+    kills: [[BUNDLER_SPEC, 'findSourceHosts names no host it cannot tell from a user name']],
+  },
+  {
+    id: 'DC3',
+    name: 'the host after a user name runs on past a quote or )',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      HOST_END.lastIndex = lastAt + 1;\n      const hostEnd = HOST_END.exec(source)?.index ?? source.length;\n',
+    replace: '      const hostEnd = authorityEnd;\n',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names only the host after a user name holding a closing brace, never the text before the @',
+      ],
+    ],
+  },
+  {
+    id: 'DE1',
+    name: 'an address holding an HTML entity is listed',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      if (DECODED_IN.test(match[0]) || DECODED_AFTER.test(source.slice(end, end + 8))) {',
+    replace: '      if (DECODED_AFTER.test(source.slice(end, end + 8))) {',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names no host when an HTML entity can change the address before the URL parser reads it',
+      ],
+    ],
+  },
+  {
+    id: 'DE2',
+    name: 'an address followed by an escape, a tab or a line break is listed',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      if (DECODED_IN.test(match[0]) || DECODED_AFTER.test(source.slice(end, end + 8))) {',
+    replace: '      if (DECODED_IN.test(match[0])) {',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names no host when a JS hex escape can change the address before the URL parser reads it',
+      ],
+    ],
+  },
+  {
+    id: 'DE3',
+    name: 'whitespace ends the host part again',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: 'const AUTHORITY_END = /[\\\\/?#]/g;',
+    replace: 'const AUTHORITY_END = /[\\s\\\\/?#]/g;',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names no host when a space can change the address before the URL parser reads it',
+      ],
+    ],
+  },
+  {
+    id: 'DE4',
+    name: 'whitespace or an HTML entity between the address and the @ no longer stops the user-name reading',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: 'const ADDRESS_CLOSE = /["\'`)>\\s&]/;',
+    replace: 'const ADDRESS_CLOSE = /["\'`)>]/;',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names no host when a space can change the address before the URL parser reads it',
+      ],
+    ],
+  },
+  {
+    id: 'RD1',
+    name: 'a > between the address and the @ no longer stops the user-name reading',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: 'const ADDRESS_CLOSE = /["\'`)>\\s&]/;',
+    replace: 'const ADDRESS_CLOSE = /["\'`)\\s&]/;',
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts names no host past a > that could end the address before a user name',
+      ],
+    ],
+  },
+  {
+    id: 'RD2',
+    name: 'the host after the first @ is read, not the last',
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: '      HOST_END.lastIndex = lastAt + 1;\n',
+    replace: "      HOST_END.lastIndex = source.indexOf('@', end) + 1;\n",
+    kills: [
+      [
+        BUNDLER_SPEC,
+        'findSourceHosts reads the host after the last @ of a user name, not the first',
+      ],
+    ],
+  },
+  {
+    id: 'RD4',
+    name: "only a word character before a colon marks a scheme's //",
+    workspace: CLIENT,
+    file: BUNDLER,
+    find: String.raw`(?<![\w/\\]|[\w+.-]:)`,
+    replace: String.raw`(?<![\w/\\]|\w:)`,
+    kills: [
+      [BUNDLER_SPEC, 'findSourceHosts skips // after any scheme, whatever characters end its name'],
     ],
   },
 ];
