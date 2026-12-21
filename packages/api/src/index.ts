@@ -20,6 +20,7 @@ export * from './mindstone/accountState';
 export * from './mindstone/replyStatus';
 export * from './mindstone/answeredBy';
 export * from './mindstone/localProviderKey';
+export * from './mindstone/storedSecretOwner';
 /* MCP */
 export * from './mcp/mcpConfig';
 export * from './mcp/authority';
