@@ -32,6 +32,9 @@ jest.mock('~/hooks', () => {
 });
 
 const BASE = '/api/mindstone/admin';
+/** The gateway's 409 (name_folded) when storing a secret whose name another stored secret's name folds onto. */
+const nameFolded = (name: string) =>
+  `another stored secret's name differs from ${name} only in case or in letters the gateway host's filesystem treats as the same; remove or rename that one on the gateway host, then store this one`;
 const AZURE: EnterpriseKind = {
   kind: 'azure-openai',
   providerId: 'enterprise-azure',
@@ -253,6 +256,34 @@ describe('registrationPlan', () => {
   });
 });
 
+/** Fills the Azure form with an endpoint, a deployment and a key, and sends it. */
+function registerAzure() {
+  const form = screen.getByTestId('ms-ent-form-azure-openai');
+  fireEvent.change(within(form).getByLabelText('Endpoint'), {
+    target: { value: 'https://res.openai.azure.com' },
+  });
+  fireEvent.change(within(form).getByLabelText('Deployment names'), {
+    target: { value: 'gpt-4o' },
+  });
+  fireEvent.change(within(form).getByLabelText('API key'), { target: { value: 'AZ-KEY-1' } });
+  fireEvent.click(within(form).getByRole('button', { name: 'com_mindstone_ent_register' }));
+}
+
+/** The secrets endpoint refuses the key with the gateway's 409; nothing else is expected. */
+function refuseKeyStore() {
+  mockPost.mockImplementation(async (url: string) => {
+    if (url === `${BASE}/secrets/enterprise-azure.secret`) {
+      throw {
+        response: {
+          status: 409,
+          data: { ok: false, error: nameFolded('enterprise-azure.secret') },
+        },
+      };
+    }
+    throw new Error(`unexpected POST ${url}`);
+  });
+}
+
 describe('the Providers page', () => {
   it('registers an endpoint: secrets first, then the provider by secret name; the typed key is cleared', async () => {
     mockPost.mockImplementation(async (url: string) => {
@@ -316,6 +347,19 @@ describe('the Providers page', () => {
     fireEvent.change(within(form).getByLabelText('API key'), { target: { value: 'K' } });
     fireEvent.click(within(form).getByRole('button', { name: 'com_mindstone_ent_register' }));
     expect(await screen.findByRole('status')).toHaveTextContent('endpoint must be a public host');
+  });
+
+  it("shows the gateway's sentence when it refuses to store the key (409), and registers nothing", async () => {
+    refuseKeyStore();
+    renderProviders();
+    fireEvent.click(await screen.findByRole('radio', { name: 'Azure OpenAI / AI Foundry' }));
+    registerAzure();
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent(nameFolded('enterprise-azure.secret'));
+    expect(status).not.toHaveTextContent('com_mindstone_not_saved');
+    expect(mockPost.mock.calls.map(([url]) => url)).toEqual([
+      `${BASE}/secrets/enterprise-azure.secret`,
+    ]);
   });
 
   it('switches Vertex between an API key and a service account; Bedrock has no choice to make', async () => {
@@ -463,6 +507,29 @@ describe('guided setup', () => {
     expect(
       await screen.findByRole('heading', { name: 'com_mindstone_onb_model_title' }),
     ).toBeInTheDocument();
+  });
+});
+
+describe('guided setup, a key the gateway refuses to store', () => {
+  it("shows the gateway's sentence (409) and stays on the provider step", async () => {
+    refuseKeyStore();
+    render(
+      <MemoryRouter initialEntries={['/mindstone/onboarding']}>
+        <Routes>
+          <Route path="/mindstone/onboarding" element={<MindStoneOnboardingView />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_onb_next' }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Azure OpenAI / AI Foundry' }));
+    registerAzure();
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent(nameFolded('enterprise-azure.secret'));
+    expect(status).not.toHaveTextContent('com_mindstone_not_saved');
+    expect(screen.queryByTestId('ms-onb-enterprise-done')).toBeNull();
+    expect(mockPost.mock.calls.map(([url]) => url)).toEqual([
+      `${BASE}/secrets/enterprise-azure.secret`,
+    ]);
   });
 });
 
