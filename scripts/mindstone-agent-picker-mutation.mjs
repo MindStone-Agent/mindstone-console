@@ -2,7 +2,8 @@
 /**
  * Mutation check for the header agent picker for Admins and who answered (console #250): the picker's
  * "Your agents" heading and New agent row (EndpointItem.tsx), the New agent dialog and its host
- * (NewAgentDialog.tsx, ModelSelector.tsx, ModelSelectorContext.tsx), the model list the menu shows
+ * (NewAgentDialog.tsx, the form's save report in AgentForm.tsx, ModelSelector.tsx,
+ * ModelSelectorContext.tsx), the model list the menu shows
  * (useMindStoneModelNames.ts), the new agent's chat (ModelSelectorContext.tsx,
  * ModelSelectorChatContext.tsx, and the create's wait for the models list in useAgentsApi.ts), the
  * names route's
@@ -53,6 +54,7 @@ const SELECTOR = `${ENDPOINTS}/ModelSelector.tsx`;
 const SELECTOR_CONTEXT = `${ENDPOINTS}/ModelSelectorContext.tsx`;
 const CHAT_CONTEXT = `${ENDPOINTS}/ModelSelectorChatContext.tsx`;
 const AGENTS_API = 'client/src/components/MindStone/agents/useAgentsApi.ts';
+const FORM = 'client/src/components/MindStone/agents/AgentForm.tsx';
 const DIALOG = 'client/src/components/MindStone/agents/NewAgentDialog.tsx';
 const NAMES_HOOK = 'client/src/hooks/Endpoint/useMindStoneModelNames.ts';
 const MESSAGE_ACTIONS = 'client/src/hooks/Messages/useMessageActions.tsx';
@@ -67,6 +69,7 @@ const PICKER_SPEC =
   'src/components/Chat/Menus/Endpoints/components/__tests__/EndpointItem.agentPicker.spec.tsx';
 const ITEM_SPEC = 'src/components/Chat/Menus/Endpoints/components/__tests__/EndpointItem.test.tsx';
 const DIALOG_SPEC = 'src/components/MindStone/agents/__tests__/NewAgentDialog.spec.tsx';
+const API_SPEC = 'src/components/MindStone/agents/__tests__/useAgentsApi.spec.tsx';
 const HOOK_SPEC = 'src/hooks/Endpoint/__tests__/useMindStoneAgentName.spec.tsx';
 const MESSAGE_SPEC = 'src/components/Chat/Messages/ui/__tests__/MessageRender.agentName.spec.tsx';
 const CONVO_SPEC = 'src/components/Conversations/__tests__/Convo.agentName.spec.tsx';
@@ -254,8 +257,8 @@ const MUTANTS = [
     edits: [
       {
         file: DIALOG,
-        find: '<AgentForm scope="admin" mode="create"',
-        replace: '<AgentForm scope="user" mode="create"',
+        find: '            scope="admin"\n            mode="create"\n',
+        replace: '            scope="user"\n            mode="create"\n',
       },
     ],
     kills: [
@@ -387,7 +390,7 @@ const MUTANTS = [
     edits: [
       {
         file: DIALOG,
-        find: '      onOpenChange={(open) => {\n        if (!open) onClose();\n      }}\n',
+        find: '      onOpenChange={(open) => {\n        if (!open && !saving.current) onClose();\n      }}\n',
         replace: '      onOpenChange={() => undefined}\n',
       },
     ],
@@ -430,19 +433,46 @@ const MUTANTS = [
       newChat(
         'a names read that cuts the models read short: the chat still opens on the new agent once the list names it',
       ),
+      [
+        CLIENT,
+        API_SPEC,
+        'useAgentsApi create waits for a models read already in flight, and answers only after it settles',
+      ],
+      [
+        CLIENT,
+        API_SPEC,
+        'useAgentsApi update waits for a models read already in flight, and answers only after it settles',
+      ],
+      [
+        CLIENT,
+        API_SPEC,
+        'useAgentsApi remove waits for a models read already in flight, and answers only after it settles',
+      ],
     ],
+    /** The one wait serves create, update and remove: each path's own test must fail. */
+    killsAll: true,
   },
   {
     id: 'D11',
-    name: 'a save that answers after the dialog closed still opens a chat',
+    name: 'the dialog closes on Escape while saving',
     edits: [
       {
-        file: SELECTOR_CONTEXT,
-        find: '      if (!stillOpen || !listed) {\n',
-        replace: '      if (!listed) {\n',
+        file: DIALOG,
+        find: '        if (!open && !saving.current) onClose();\n',
+        replace: '        if (!open) onClose();\n',
       },
     ],
-    kills: [picker('Escape while saving: no chat, the saved message shows')],
+    kills: [
+      picker(
+        'Escape and outside click while saving do nothing; when the save answers, the chat opens on the new agent',
+      ),
+    ],
+  },
+  {
+    id: 'D12',
+    name: 'saving not cleared after a refusal',
+    edits: [{ file: FORM, find: '      onSavingChange?.(false);\n', replace: '' }],
+    kills: [dialog('a refused save ends the save: Escape closes the dialog again')],
   },
   {
     id: 'D3c',

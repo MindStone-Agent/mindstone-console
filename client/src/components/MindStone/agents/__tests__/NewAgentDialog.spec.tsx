@@ -112,6 +112,21 @@ describe('NewAgentDialog', () => {
     expect(onCreated).not.toHaveBeenCalled();
   });
 
+  it('a refused save ends the save: Escape closes the dialog again', async () => {
+    const text = 'Another agent is already called Writer.';
+    serve({
+      [`POST ${ADMIN}`]: {
+        throws: refusal(409, { ok: false, error: text, code: 'name_taken', field: 'name' }),
+      },
+    });
+    render();
+    await fillAndSave();
+    await waitFor(() => expect(screen.queryByText(text)).not.toBeNull());
+    fireEvent.keyDown(screen.getByTestId('ms-new-agent-dialog'), { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
   it("with canCreate false, the dialog shows the gateway's reason beside Save", async () => {
     const reason = 'There is no model to choose for a new agent.';
     serve({

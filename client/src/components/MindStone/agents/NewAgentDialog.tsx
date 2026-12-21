@@ -5,12 +5,16 @@
  * - Only a 201 closes it: `onCreated` gets the agent as the gateway answered, once the names and
  *   models have been read again. A refusal keeps it open with the sentence under its field.
  * - Cancel and Escape close it and send nothing.
+ * - While a save runs it can't be dismissed: Cancel waits (the form's own rule), and Escape and a
+ *   click outside do nothing. A save then never answers for a dialog that was closed or opened
+ *   again.
  * - When the install can't make an agent (`canCreate: false`), the form shows the gateway's reason
  *   beside Save.
  *
  * The picker's menu closes when New agent is chosen, so its host keeps this dialog outside the menu,
  * and says where focus goes when it closes (`onCloseAutoFocus`): the row that opened it is gone.
  */
+import { useRef } from 'react';
 import { OGDialog, OGDialogContent, OGDialogTitle } from '@librechat/client';
 import type { AnyAgentView } from './types';
 import { useLocalize } from '~/hooks';
@@ -29,11 +33,13 @@ export default function NewAgentDialog({
   onCloseAutoFocus,
 }: NewAgentDialogProps) {
   const localize = useLocalize();
+  /** Whether a save is running: the dialog stays until it answers. */
+  const saving = useRef(false);
   return (
     <OGDialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !saving.current) onClose();
       }}
     >
       <OGDialogContent
@@ -47,7 +53,15 @@ export default function NewAgentDialog({
           <OGDialogTitle className="text-lg font-medium">
             {localize('com_mindstone_agents_new')}
           </OGDialogTitle>
-          <AgentForm scope="admin" mode="create" onCreated={onCreated} onCancel={onClose} />
+          <AgentForm
+            scope="admin"
+            mode="create"
+            onCreated={onCreated}
+            onCancel={onClose}
+            onSavingChange={(now) => {
+              saving.current = now;
+            }}
+          />
         </div>
       </OGDialogContent>
     </OGDialog>

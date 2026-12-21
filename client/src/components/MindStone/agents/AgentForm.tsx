@@ -110,6 +110,8 @@ export type AgentFormProps = {
   onChangeModel?: () => void;
   /** Reads the agent again after a stale save; the list is read again when not given. */
   onReload?: () => void;
+  /** A save started (true) or ended (false), whatever its answer: a refusal or error ends it too. */
+  onSavingChange?: (saving: boolean) => void;
 };
 
 export default function AgentForm(props: AgentFormProps) {
@@ -168,6 +170,7 @@ function AgentFormBody({
   onCancel,
   onChangeModel,
   onReload,
+  onSavingChange,
   api,
   options,
   ownAgents,
@@ -301,6 +304,7 @@ function AgentFormBody({
     if (granting) return;
     inFlight.current = true;
     setSaving(true);
+    onSavingChange?.(true);
     // The unlock stays while the save runs, its Turn on waiting with a reason, so the two never overlap.
     setErrors((shown) => (shown?.advanced ? shown : null));
     setSaved(false);
@@ -332,6 +336,7 @@ function AgentFormBody({
     } finally {
       inFlight.current = false;
       setSaving(false);
+      onSavingChange?.(false);
     }
   };
 

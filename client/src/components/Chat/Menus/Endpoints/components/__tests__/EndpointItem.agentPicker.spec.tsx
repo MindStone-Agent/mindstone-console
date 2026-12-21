@@ -344,7 +344,7 @@ describe('the header agent picker for Admins', () => {
     }
   });
 
-  it('Escape while saving: no chat, the saved message shows', async () => {
+  it('Escape and outside click while saving do nothing; when the save answers, the chat opens on the new agent', async () => {
     let answer: () => void = () => undefined;
     const answered = new Promise<void>((resolve) => {
       answer = resolve;
@@ -370,20 +370,22 @@ describe('the header agent picker for Admins', () => {
     await act(async () => {
       fireEvent.keyDown(screen.getByTestId('ms-new-agent-dialog'), { key: 'Escape' });
     });
-    expect(screen.queryByTestId('ms-new-agent-dialog')).toBeNull();
+    expect(screen.queryByTestId('ms-new-agent-dialog')).not.toBeNull();
+    await act(async () => {
+      fireEvent.pointerDown(document.body);
+    });
+    expect(screen.queryByTestId('ms-new-agent-dialog')).not.toBeNull();
+    expect(screen.getByTestId('ms-agent-form-cancel')).toBeDisabled();
     await act(async () => {
       answer();
     });
-    await waitFor(() => expect(mockShowToast).toHaveBeenCalledTimes(1));
-    expect(mockShowToast).toHaveBeenCalledWith(
-      expect.objectContaining({
-        message: 'Writer was saved. You can open it from the model menu.',
-        duration: 8000,
-      }),
-    );
+    await waitFor(() => expect(mockNewConversationAfterRender).toHaveBeenCalledTimes(1));
+    expect(mockNewConversationAfterRender).toHaveBeenCalledWith({
+      preset: { endpoint: 'MindStone', model: 'mindstone/writer' },
+    });
+    expect(screen.queryByTestId('ms-new-agent-dialog')).toBeNull();
     expect(mockStub.writes()).toHaveLength(1);
-    expect(mockNewConversationAfterRender).not.toHaveBeenCalled();
-    expect(mockNewConversation).not.toHaveBeenCalled();
+    expect(mockShowToast).not.toHaveBeenCalled();
   });
 
   it('focus moves into the dialog when it opens, and back to the model button when it closes', async () => {
