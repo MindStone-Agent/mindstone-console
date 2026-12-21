@@ -5,7 +5,8 @@
  * (NewAgentDialog.tsx, the form's save report in AgentForm.tsx, ModelSelector.tsx,
  * ModelSelectorContext.tsx), the model list the menu shows
  * (useMindStoneModelNames.ts), the new agent's chat (ModelSelectorContext.tsx,
- * ModelSelectorChatContext.tsx, and the create's wait for the models list in useAgentsApi.ts), the
+ * ModelSelectorChatContext.tsx, and the create's wait for the models list in useAgentsApi.ts) and
+ * the name its header shows from the start (ModelSelectorContext.tsx, useMindStoneModelNames.ts), the
  * names route's
  * `answeredBy` (api/server/routes/mindstoneModelNames.js and the rule it calls,
  * packages/api/src/mindstone/answeredBy.ts), the label rule and the four places that label a reply, and the MindStone endpoint's real
@@ -81,6 +82,8 @@ const WIRE_SPEC = 'src/agents/__tests__/mindstoneNoModelOverride.spec.ts';
 const ANSWERED_BY_SPEC = 'src/mindstone/answeredBy.spec.ts';
 const NEW_CHAT_SPEC =
   'src/components/Chat/Menus/Endpoints/__tests__/ModelSelectorContext.newAgentChat.spec.tsx';
+const HEADER_SPEC =
+  'src/components/Chat/Menus/Endpoints/__tests__/ModelSelector.newAgentHeader.spec.tsx';
 
 const ADMINS = 'the header agent picker for Admins';
 const USERS = 'the header picker for Users';
@@ -94,6 +97,7 @@ const NAMES_204 = 'MindStone model names (#53) who gets which names (#204)';
 const route = (name) => [API, ROUTE_SPEC, `${NAMES_204} who answered (#250) ${name}`];
 const rule = (name) => [PKG, ANSWERED_BY_SPEC, `answeredByFor ${name}`];
 const newChat = (name) => [CLIENT, NEW_CHAT_SPEC, `the new agent's chat ${name}`];
+const newHeader = (name) => [CLIENT, HEADER_SPEC, `the new agent's chat header (#250) ${name}`];
 const wire = (name) => [PKG, WIRE_SPEC, `no model override on the wire (#250) ${name}`];
 
 const SITE_KILLS = [
@@ -487,6 +491,52 @@ const MUTANTS = [
     kills: [
       newChat(
         'opens as a new conversation on mindstone/<id>, after the list the create read is rendered',
+      ),
+    ],
+  },
+  {
+    id: 'D13',
+    name: "the new chat's header is shown before the new agent's name is known",
+    edits: [
+      {
+        file: SELECTOR_CONTEXT,
+        find: '      seedMindStoneAgentName(queryClient, model, agent.name);\n',
+        replace: '',
+      },
+    ],
+    kills: [
+      newHeader(
+        "while the names route's kept answer lacks the new agent, the header names it from its chat's first render, never by its id",
+      ),
+    ],
+  },
+  {
+    id: 'D14',
+    name: "the new chat's header reads the previous agent until the selection effects catch up",
+    edits: [
+      {
+        file: SELECTOR_CONTEXT,
+        find: "      setSelectedValues({ endpoint: MINDSTONE_ENDPOINT, model, modelSpec: '' });\n",
+        replace: '',
+      },
+    ],
+    kills: [
+      newHeader('from the moment the new chat renders, the header never reads the previous agent'),
+    ],
+  },
+  {
+    id: 'D15',
+    name: "the create's name replaces the one the names route gives",
+    edits: [
+      {
+        file: NAMES_HOOK,
+        find: '  if (!info || !shown || info.names?.[model] !== undefined) return;\n',
+        replace: '  if (!info || !shown) return;\n',
+      },
+    ],
+    kills: [
+      newHeader(
+        "a name the names route already gives the new agent is the one shown, not the create's",
       ),
     ],
   },

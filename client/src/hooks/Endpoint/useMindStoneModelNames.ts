@@ -333,6 +333,28 @@ export function refreshModelsWhenAgentsChange(
 }
 
 /**
+ * Gives a new agent's model its name in the names already read, from the create's own answer
+ * (#250). The names route keeps its answer for ten seconds and a write doesn't clear it, so the
+ * names read a create waits for can still lack the new agent. Setting the name starts the names'
+ * stale time and poll again, so the next read comes ten seconds later at the soonest (unless
+ * another write asks for one), by when the route's answer that lacked the agent has run out. A
+ * name the names already give is kept, and nothing is added before any names were read.
+ */
+export function seedMindStoneAgentName(
+  queryClient: QueryClient,
+  model: string,
+  name: string | undefined,
+): void {
+  const info = queryClient.getQueryData<MindStoneModelInfo>(['mindstoneModelNames']);
+  const shown = agentDisplayName(name)?.full;
+  if (!info || !shown || info.names?.[model] !== undefined) return;
+  queryClient.setQueryData<MindStoneModelInfo>(['mindstoneModelNames'], {
+    ...info,
+    names: { ...info.names, [model]: shown },
+  });
+}
+
+/**
  * The shown name of the agent behind a reply, a conversation or the selected
  * model (MindStone-Agent #417), or nothing when it isn't a MindStone agent
  * with a known name.
