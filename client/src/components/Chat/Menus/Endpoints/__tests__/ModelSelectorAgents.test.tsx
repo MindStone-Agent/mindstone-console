@@ -3,8 +3,8 @@
  * framed it as "my agents" (editable only) for anyone with marketplace access, which
  * admins have by default; without the marketplace that framing only hid shared agents.
  */
-import { render } from '@testing-library/react';
 import { ModelSelectorProvider } from '../ModelSelectorContext';
+import { renderWithQueryClient } from 'test/queryClient';
 
 const mockUseEndpoints = jest.fn((_args: unknown) => ({
   mappedEndpoints: [],
@@ -56,7 +56,7 @@ jest.mock('~/hooks/Input/useSelectMention', () => () => ({
 
 describe('model selector agents', () => {
   it('offers agents shared with the person, not only the ones they can edit', () => {
-    render(
+    renderWithQueryClient(
       <ModelSelectorProvider startupConfig={undefined}>
         <div />
       </ModelSelectorProvider>,

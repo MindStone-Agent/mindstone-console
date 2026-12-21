@@ -61,9 +61,23 @@ function renderSearchReply(names: Record<string, string> | undefined, message = 
 
 const label = () => screen.getByTestId('message-sender-label');
 
+/** A User's names answer that carries the rule for who answered (#250). */
+const USER_NAMES = { 'mindstone/default': 'Juniper', 'mindstone/analyst': 'Threat Analyst' };
+const USER_RULE = {
+  otherwise: 'mindstone/default',
+  listed: ['mindstone/default', 'mindstone/analyst'],
+};
+
 beforeEach(() => mockGet.mockReset());
 
 describe('a MindStone reply in search results', () => {
+  it("a reply from an agent outside the User's list is headed with default's name", async () => {
+    mockGet.mockResolvedValueOnce({ names: USER_NAMES, answeredBy: USER_RULE });
+    renderSearchReply(USER_NAMES, { ...reply, model: 'mindstone/ops' } as TMessage);
+    await waitFor(() => expect(label().textContent).toBe('Juniper'));
+    expect(screen.queryByText(/ops/)).toBeNull();
+  });
+
   it("is headed by the agent's own name, with no model revealed on hover", async () => {
     renderSearchReply({ 'mindstone/default': 'Juniper' });
     await waitFor(() => expect(label().textContent).toBe('Juniper'));

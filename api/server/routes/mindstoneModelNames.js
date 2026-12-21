@@ -25,8 +25,13 @@
  * That list is read on each request and never kept, so one user's list can't
  * reach another. A list that can't be read gives no names, never an error.
  * Both reads are signed by the Console (MindStone-Agent #394), with the identity each names.
+ *
+ * Who answered (#250): anyone else's answer also carries `answeredBy`, the rule for which agent
+ * answers their replies, made by `answeredByFor` (packages/api) from the list read for this
+ * request. An Admin gets none, and neither does a User whose list couldn't be read.
  */
 const express = require('express');
+const { answeredByFor } = require('@librechat/api');
 const { logger } = require('@librechat/data-schemas');
 const { requireJwtAuth } = require('~/server/middleware');
 const { isMindStoneAdmin } = require('~/server/services/MindStone/admin');
@@ -50,6 +55,8 @@ const NOTHING = { names: {}, descriptions: {} };
 let cached = { at: 0, value: null, ttl: CACHE_MS };
 /** One gateway read at a time, shared by the requests that arrive while it runs. */
 let pending = null;
+/** Moves on each clear, so a read started before a clear never fills the cache after it. */
+let generation = 0;
 
 /**
  * What a description may not hold, as on the gateway and in the Settings card: control,
@@ -164,9 +171,12 @@ async function readNames() {
 function currentNames() {
   if (cached.value && Date.now() - cached.at < cached.ttl) return Promise.resolve(cached.value);
   if (!pending) {
-    pending = readNames()
+    const started = generation;
+    const read = readNames()
       .then((value) => {
-        cached = { at: Date.now(), value, ttl: CACHE_MS };
+        if (started === generation) {
+          cached = { at: Date.now(), value, ttl: CACHE_MS };
+        }
         return value;
       })
       .catch((error) => {
@@ -174,14 +184,30 @@ function currentNames() {
           '[mindstone] could not read agent names for the model menu:',
           error?.message ?? error,
         );
-        cached = { at: Date.now(), value: NOTHING, ttl: FAILURE_CACHE_MS };
+        if (started === generation) {
+          cached = { at: Date.now(), value: NOTHING, ttl: FAILURE_CACHE_MS };
+        }
         return NOTHING;
       })
       .finally(() => {
-        pending = null;
+        if (pending === read) {
+          pending = null;
+        }
       });
+    pending = read;
   }
   return pending;
+}
+
+/**
+ * Drops the kept names, and any read still in flight, so the next request reads the gateway
+ * again. The admin proxy calls it when a configured agent was created, changed or removed
+ * (console #250): a names read right after the write then lists the agent as it now is.
+ */
+function clearNamesCache() {
+  generation += 1;
+  cached = { at: 0, value: null, ttl: CACHE_MS };
+  pending = null;
 }
 
 /**
@@ -215,7 +241,7 @@ function only(map, ids) {
   return Object.fromEntries(Object.entries(map).filter(([model]) => ids.has(model)));
 }
 
-/** The names and descriptions this user may see; never throws. */
+/** The names and descriptions this user may see, and who answers their replies; never throws. */
 async function namesFor(user) {
   const all = await currentNames();
   if (isMindStoneAdmin(user)) return all;
@@ -231,21 +257,21 @@ async function namesFor(user) {
     );
     return NOTHING;
   }
-  return { names: only(all.names, ids), descriptions: only(all.descriptions, ids) };
+  const answeredBy = answeredByFor({ isAdmin: isMindStoneAdmin(user), ids });
+  return { names: only(all.names, ids), descriptions: only(all.descriptions, ids), answeredBy };
 }
 
 // Each signed-in user: at most 10 requests a second across usage, plan and model names (MindStone-Agent #394).
 router.get('/', requireJwtAuth, mindStoneUserLimiter, async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
-  const { names, descriptions } = await namesFor(req.user);
-  return res.json({ names, descriptions });
+  const { names, descriptions, answeredBy } = await namesFor(req.user);
+  return res.json(answeredBy ? { names, descriptions, answeredBy } : { names, descriptions });
 });
 
 router.namesFromStatus = namesFromStatus;
 router.descriptionsFromStatus = descriptionsFromStatus;
-router.resetCache = () => {
-  cached = { at: 0, value: null, ttl: CACHE_MS };
-  pending = null;
-};
+router.clearNamesCache = clearNamesCache;
+/** The specs' name for the same clear. */
+router.resetCache = clearNamesCache;
 
 module.exports = router;
