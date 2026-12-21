@@ -2,9 +2,10 @@
  * MindStone > Agents (console #203), read-only: the gateway's GET /admin/agents through the admin
  * proxy, against a stub of the response shape, with the English strings a reader sees.
  */
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import type { AgentView } from '../AgentsView';
+import { renderWithQueryClient } from 'test/queryClient';
 import english from '~/locales/en/translation.json';
 import agentsFixture from './agents.fixture.json';
 import MindStoneAgentsView from '../AgentsView';
@@ -59,7 +60,7 @@ function Where() {
 }
 
 function renderView() {
-  return render(
+  return renderWithQueryClient(
     <MemoryRouter initialEntries={['/mindstone/agents']}>
       <MindStoneAgentsView />
       <Routes>

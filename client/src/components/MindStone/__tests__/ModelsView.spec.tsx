@@ -531,6 +531,26 @@ describe('Models page: the background models (MindStone-Agent #317)', () => {
     expect(turnOn).toBeDisabled();
   });
 
+  it('a Turn on the page holds back without a reason of its own links to no reason', async () => {
+    renderPage();
+    await screen.findByTestId('ms-models-backgroundDecisionModel');
+    fireEvent.change(decision(), { target: { value: 'ollama/gemma' } });
+    fireEvent.click(saveButton());
+    const panel = await screen.findByTestId('ms-models-background-advanced');
+    fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    fireEvent.change(decision(), { target: { value: 'no slash' } });
+    const turnOn = within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' });
+    expect(turnOn).toBeDisabled();
+    expect(turnOn.getAttribute('aria-describedby')).toBeNull();
+    expect(
+      within(panel)
+        .getByRole('button', { name: 'com_mindstone_cancel' })
+        .getAttribute('aria-describedby'),
+    ).toBeNull();
+  });
+
   it("a 403 that names no background model (the Console's own) says Not changed, with no prompt", async () => {
     renderPage();
     await screen.findByTestId('ms-models-backgroundDecisionModel');
