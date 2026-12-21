@@ -281,8 +281,8 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
    * the selection is set here, as a row click sets it, not left to the selection effects, which
    * follow the chat only after a wait. Its name is in the names the create read again: the admin
    * proxy clears the names route's kept answer when an agent is written. That holds when the
-   * names can be read; while they can't, the header shows the agent's id, as it does for every
-   * agent then.
+   * names can be read; while they can't, the header shows the model id, mindstone/<id>, as it
+   * does for every agent then.
    */
   const handleNewAgentCreated = useCallback(
     (agent: { id: string; name?: string }) => {
