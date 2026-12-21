@@ -189,7 +189,7 @@ describe('AgentDescriptions', () => {
     expect(mockPatch).not.toHaveBeenCalled();
   });
 
-  it('saves a change against the etag Settings read, says how long the menu takes, and reloads', async () => {
+  it('saves a change against the etag Settings read, says it saved, and reloads', async () => {
     const onSaved = renderCard();
     fireEvent.change(field(), { target: { value: '  Knows the plant.  ' } });
     expect(save()).toBeEnabled();
