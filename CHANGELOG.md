@@ -6,6 +6,10 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Added
+- **Approvals: a card for an agent's name change** (MindStone-Agent #543). When an agent proposes a new name for itself in its owner's chat, the Approvals page shows a "Name change" card with the agent's id, its current name ("<name> (no name of its own yet)" while it still has setup's stand-in name) and the new name, all as plain text. Approving asks for confirmation first ("Approving changes this agent's name on replies, the header and the conversation list. What it has written about itself stays as it is.") and then shows "Name changed to <name>." When the agent was renamed or removed after the card was made (`name_changed`, `agent_gone`), the page reads its cards again. It needs a MindStone-Agent release with #543.
+  - `client/src/components/MindStone/__tests__/ApprovalsView.rename.spec.tsx`.
+
 ## [0.2.11-beta] - 2026-12-21
 
 Tested with **MindStone-Agent 0.3.14-beta**.
