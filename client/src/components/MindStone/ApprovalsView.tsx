@@ -12,7 +12,10 @@
  * making it active is a separate switch on the Personas page. A persona can
  * bring new components (MindStone-Agent #125): each is its own card (a skill,
  * a workflow, a private knowledge base), marked as part of the persona,
- * approved after it, and shown as plain text.
+ * approved after it, and shown as plain text. A name change the agent
+ * proposed in chat (MindStone-Agent #543) is shown as the agent, its current
+ * name and the new one, as plain text; approving it changes only the agent's
+ * name.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -63,6 +66,8 @@ type Detail = Summary & {
   persona?: Persona;
   /** A domain the sandbox may reach once approved (MindStone-Agent #220). */
   egress?: { domain: string; reason: string };
+  /** The agent's own name change, proposed in its owner's chat (MindStone-Agent #543). */
+  rename?: { agentId: string; from: string; fromIsPlaceholder?: boolean; to: string };
   /** A proposed persona's existing components (#125). */
   components?: { skills: string[]; workflows: string[]; knowledgebases: string[] };
   /** The steps of each workflow a proposed persona lists; null when it doesn't exist (#125). */
@@ -101,6 +106,7 @@ const CONFIRM_APPROVE: Partial<Record<Summary['kind'], TranslationKeys>> = {
   skill_install: 'com_mindstone_appr_confirm_skill',
   workflow_create: 'com_mindstone_appr_confirm_workflow',
   persona_kb_create: 'com_mindstone_appr_confirm_kb',
+  agent_rename: 'com_mindstone_appr_confirm_rename',
 };
 
 function errorBody(error: unknown): { error?: string; code?: string; heard: boolean } {
@@ -280,18 +286,35 @@ function SkillFields({ skill }: { skill: NonNullable<Detail['skill']> }) {
   );
 }
 
+/**
+ * One labelled value of a card, rendered as text with non-printing characters shown: the persona's
+ * fields and a name change's share it.
+ */
+function PlainFieldRow({
+  label,
+  value,
+  testId,
+}: {
+  label: string;
+  value: string | undefined;
+  testId?: string;
+}) {
+  return value ? (
+    <div>
+      <dt className="text-xs font-medium text-text-secondary">{label}</dt>
+      <dd className="overflow-hidden whitespace-pre-wrap break-words text-sm" data-testid={testId}>
+        {visibleText(value)}
+      </dd>
+    </div>
+  ) : null;
+}
+
 /** The proposed persona, field by field. React renders every value as text. */
 function PersonaFields({ persona }: { persona: Persona }) {
   const localize = useLocalize();
-  const row = (label: string, value: string | undefined) =>
-    value ? (
-      <div>
-        <dt className="text-xs font-medium text-text-secondary">{label}</dt>
-        <dd className="overflow-hidden whitespace-pre-wrap break-words text-sm">
-          {visibleText(value)}
-        </dd>
-      </div>
-    ) : null;
+  const row = (label: string, value: string | undefined) => (
+    <PlainFieldRow label={label} value={value} />
+  );
   return (
     <dl
       className="flex flex-col gap-2 rounded bg-surface-secondary p-2"
@@ -316,6 +339,35 @@ function PersonaFields({ persona }: { persona: Persona }) {
           </dd>
         </div>
       ) : null}
+    </dl>
+  );
+}
+
+/**
+ * A name change the agent proposed (MindStone-Agent #543): the agent, the name it has now and the
+ * new one, each as text with non-printing characters shown (the new name is the agent's text).
+ */
+function NameChangeFields({ rename }: { rename: NonNullable<Detail['rename']> }) {
+  const localize = useLocalize();
+  const from = rename.fromIsPlaceholder
+    ? localize('com_mindstone_appr_rename_from_placeholder', { 0: rename.from })
+    : rename.from;
+  return (
+    <dl
+      className="flex flex-col gap-2 rounded bg-surface-secondary p-2"
+      data-testid="ms-appr-rename"
+    >
+      <PlainFieldRow label={localize('com_mindstone_appr_rename_agent')} value={rename.agentId} />
+      <PlainFieldRow
+        label={localize('com_mindstone_appr_rename_from')}
+        value={from}
+        testId="ms-appr-rename-from"
+      />
+      <PlainFieldRow
+        label={localize('com_mindstone_appr_rename_to')}
+        value={rename.to}
+        testId="ms-appr-rename-to"
+      />
     </dl>
   );
 }
@@ -375,6 +427,8 @@ function ComponentFields({ detail }: { detail: Detail }) {
 /** What the gateway answers for an approved component card (#125). */
 type ApproveResult = {
   kind?: string;
+  /** A name change (#543): the agent's new name. */
+  name?: string;
   listed?: boolean;
   note?: string;
   persona?: { id: string; listed: boolean; note: string };
@@ -613,8 +667,14 @@ export default function MindStoneApprovalsView() {
       const persona = decision === 'approve' ? decided.persona : undefined;
       const outcome = decision === 'approve' ? componentOutcome(answer?.result) : undefined;
       let text: string;
+      const renamed =
+        decision === 'approve' && answer?.result?.kind === 'agent_rename'
+          ? (answer.result.name ?? decided.rename?.to)
+          : undefined;
       if (persona) {
         text = localize('com_mindstone_appr_persona_saved', { 0: visibleText(persona.name) });
+      } else if (renamed !== undefined) {
+        text = localize('com_mindstone_appr_rename_done', { 0: visibleText(renamed) });
       } else if (outcome) {
         text = outcome.text(localize);
       } else {
@@ -663,6 +723,9 @@ export default function MindStoneApprovalsView() {
         code === 'already_decided' ||
         code === 'queue_busy' ||
         code === 'changed' ||
+        // A name change whose agent was renamed or removed meanwhile (#543): the card is read again.
+        code === 'name_changed' ||
+        code === 'agent_gone' ||
         code === undefined
       ) {
         void load();
@@ -848,6 +911,7 @@ export default function MindStoneApprovalsView() {
             ) : null}
             {detail.skill && <SkillFields skill={detail.skill} />}
             {detail.egress && <EgressFields egress={detail.egress} />}
+            {detail.rename && <NameChangeFields rename={detail.rename} />}
             {detail.skill && detail.parentApprovalId && detail.status === 'pending' && (
               <p className="mt-1 text-sm" data-testid="ms-appr-skill-everyone">
                 {localize('com_mindstone_appr_skill_everyone')}
@@ -858,7 +922,8 @@ export default function MindStoneApprovalsView() {
               !detail.skill &&
               !detail.workflow &&
               !detail.knowledgebase &&
-              !detail.egress && (
+              !detail.egress &&
+              !detail.rename && (
                 <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded bg-surface-secondary p-2 text-sm">
                   {visibleText(payloadText(detail))}
                 </pre>
