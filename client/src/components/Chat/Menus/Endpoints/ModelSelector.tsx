@@ -10,6 +10,7 @@ import {
 } from './components';
 import { ModelSelectorProvider, useModelSelectorContext } from './ModelSelectorContext';
 import { useShortcutAriaKey, useShortcutHint } from '~/hooks/useKeyboardShortcuts';
+import NewAgentDialog from '~/components/MindStone/agents/NewAgentDialog';
 import { ModelSelectorChatProvider } from './ModelSelectorChatContext';
 import { SelectedModelLabel } from './components/SelectedModelLabel';
 import { getSelectedIcon, getDisplayValue } from './utils';
@@ -41,6 +42,9 @@ function ModelSelectorContent() {
     keyDialogOpen,
     onOpenChange,
     keyDialogEndpoint,
+    newAgentOpen,
+    closeNewAgent,
+    handleNewAgentCreated,
   } = useModelSelectorContext();
 
   const selectedIcon = useMemo(
@@ -131,6 +135,8 @@ function ModelSelectorContent() {
         endpointsConfig={endpointsConfig || {}}
         keyDialogEndpoint={keyDialogEndpoint || undefined}
       />
+      {/* Outside the menu: choosing New agent closes the menu, which unmounts what it holds. */}
+      {newAgentOpen && <NewAgentDialog onClose={closeNewAgent} onCreated={handleNewAgentCreated} />}
     </div>
   );
 }

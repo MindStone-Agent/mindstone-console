@@ -10,6 +10,7 @@ import type * as t from 'librechat-data-provider';
 import type { Endpoint, SelectedValues } from '~/common';
 import { useAgentsMapContext, useAssistantsMapContext, useLiveAnnouncer } from '~/Providers';
 import { useSelectorEffects, useKeyDialog, useEndpoints, useLocalize } from '~/hooks';
+import { MINDSTONE_ENDPOINT } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { useGetEndpointsQuery, useListAgentsQuery } from '~/data-provider';
 import { useModelSelectorChatContext } from './ModelSelectorChatContext';
 import useSelectMention from '~/hooks/Input/useSelectMention';
@@ -36,6 +37,11 @@ type ModelSelectorContextType = {
   handleSelectSpec: (spec: t.TModelSpec) => void;
   handleSelectEndpoint: (endpoint: Endpoint) => void;
   handleSelectModel: (endpoint: Endpoint, model: string) => void;
+  /** The New agent dialog of the MindStone agent picker (#250), kept outside the menu. */
+  newAgentOpen: boolean;
+  openNewAgent: () => void;
+  closeNewAgent: () => void;
+  handleNewAgentCreated: (agent: { id: string }) => void;
 } & ReturnType<typeof useKeyDialog>;
 
 const ModelSelectorContext = createContext<ModelSelectorContextType | undefined>(undefined);
@@ -244,6 +250,18 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
     [agentsMap, announcePolite, assistantsMap, getModelDisplayName, localize, onSelectEndpoint],
   );
 
+  const [newAgentOpen, setNewAgentOpen] = useState(false);
+  const openNewAgent = useCallback(() => setNewAgentOpen(true), []);
+  const closeNewAgent = useCallback(() => setNewAgentOpen(false), []);
+  /** A new agent opens a new chat on its own model, as Try it's Chat with does. */
+  const handleNewAgentCreated = useCallback(
+    (agent: { id: string }) => {
+      setNewAgentOpen(false);
+      newConversation({ preset: { endpoint: MINDSTONE_ENDPOINT, model: `mindstone/${agent.id}` } });
+    },
+    [newConversation],
+  );
+
   const value = useMemo(
     () => ({
       searchValue,
@@ -262,6 +280,10 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
       setEndpointSearchValue,
       endpointRequiresUserKey,
       setSearchValue: setDebouncedSearchValue,
+      newAgentOpen,
+      openNewAgent,
+      closeNewAgent,
+      handleNewAgentCreated,
       ...keyProps,
     }),
     [
@@ -281,6 +303,10 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
       setEndpointSearchValue,
       endpointRequiresUserKey,
       setDebouncedSearchValue,
+      newAgentOpen,
+      openNewAgent,
+      closeNewAgent,
+      handleNewAgentCreated,
       keyProps,
     ],
   );

@@ -222,6 +222,56 @@ describe('mindStoneAgentName: which name a model shows as', () => {
   });
 });
 
+describe('who answered (#250): a model the User cannot address reads as the agent that answered it', () => {
+  /** A User's names answer: their own agents' names, and the rule for any other model. */
+  const RULE = {
+    otherwise: 'mindstone/default',
+    listed: ['mindstone/default', 'mindstone/analyst'],
+  };
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it("an agent outside the User's list reads default's name", async () => {
+    mockGet.mockResolvedValue({ names: NAMES, answeredBy: RULE });
+    const { result } = renderHook(() => useMindStoneAgentName('MindStone', 'mindstone/ops'), {
+      wrapper: wrapper(),
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current?.text).toBe('Juniper');
+  });
+
+  it('an agent in the names keeps its own name', () => {
+    const onlyDefault = { otherwise: 'mindstone/default', listed: ['mindstone/default'] };
+    expect(mindStoneAgentName('MindStone', 'mindstone/analyst', NAMES, onlyDefault)?.text).toBe(
+      'Threat Analyst',
+    );
+    expect(mindStoneAgentName('MindStone', 'mindstone/analyst', NAMES, RULE)?.text).toBe(
+      'Threat Analyst',
+    );
+  });
+
+  it('a ua- id is never relabelled', () => {
+    expect(
+      mindStoneAgentName('MindStone', 'mindstone/ua-a1b2c3d4e5f6', NAMES, RULE),
+    ).toBeUndefined();
+  });
+
+  it('no answeredBy (Admin, failed read): a model in neither list keeps the sender', () => {
+    expect(mindStoneAgentName('MindStone', 'mindstone/ops', NAMES, undefined)).toBeUndefined();
+    expect(mindStoneAgentName('MindStone', 'mindstone/ops', NAMES)).toBeUndefined();
+  });
+
+  it("default's name unknown: the sender, never the model id", () => {
+    const noDefault = { 'mindstone/analyst': 'Threat Analyst' };
+    expect(mindStoneAgentName('MindStone', 'mindstone/ops', noDefault, RULE)).toBeUndefined();
+    // Another endpoint's model is never relabelled either.
+    expect(mindStoneAgentName('openAI', 'mindstone/ops', NAMES, RULE)).toBeUndefined();
+  });
+});
+
 describe('useMindStoneAgentName and useMindStoneNamesRefresh', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => {

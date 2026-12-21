@@ -1,0 +1,47 @@
+/**
+ * New agent, from the chat's agent picker (console #250): the agent form in the Admin scope, create
+ * mode, in a dialog. It is the same form as the New agent page, not a second one.
+ *
+ * - Only a 201 closes it: `onCreated` gets the agent as the gateway answered, once the names and
+ *   models have been read again. A refusal keeps it open with the sentence under its field.
+ * - Cancel and Escape close it and send nothing.
+ * - When the install can't make an agent (`canCreate: false`), the form shows the gateway's reason
+ *   beside Save.
+ *
+ * The picker's menu closes when New agent is chosen, so its host keeps this dialog outside the menu.
+ */
+import { OGDialog, OGDialogContent, OGDialogTitle } from '@librechat/client';
+import type { AnyAgentView } from './types';
+import { useLocalize } from '~/hooks';
+import AgentForm from './AgentForm';
+
+export type NewAgentDialogProps = {
+  onClose: () => void;
+  onCreated: (agent: AnyAgentView) => void;
+};
+
+export default function NewAgentDialog({ onClose, onCreated }: NewAgentDialogProps) {
+  const localize = useLocalize();
+  return (
+    <OGDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <OGDialogContent
+        showCloseButton={false}
+        className="max-h-[90vh] w-11/12 max-w-2xl overflow-y-auto p-5"
+        aria-describedby={undefined}
+        data-testid="ms-new-agent-dialog"
+      >
+        <div className="flex flex-col gap-3" data-testid="ms-new-agent-dialog-body">
+          <OGDialogTitle className="text-lg font-medium">
+            {localize('com_mindstone_agents_new')}
+          </OGDialogTitle>
+          <AgentForm scope="admin" mode="create" onCreated={onCreated} onCancel={onClose} />
+        </div>
+      </OGDialogContent>
+    </OGDialog>
+  );
+}

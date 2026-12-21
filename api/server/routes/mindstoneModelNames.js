@@ -25,6 +25,13 @@
  * That list is read on each request and never kept, so one user's list can't
  * reach another. A list that can't be read gives no names, never an error.
  * Both reads are signed by the Console (MindStone-Agent #394), with the identity each names.
+ *
+ * Who answered (#250): a model a User can't address is answered by the gateway's `default` agent,
+ * so a reply labelled with that model's own name would name the wrong agent. Anyone else's answer
+ * says so as a rule over their own list, `answeredBy: { otherwise, listed }`: a `mindstone/` model
+ * in `listed` answers as itself, any other as `otherwise`. `listed` holds only the ids in that
+ * request's own list, so no other agent is named. An Admin gets none (every agent answers as
+ * itself), and neither does a User whose list couldn't be read: no rule means no relabelling.
  */
 const express = require('express');
 const { logger } = require('@librechat/data-schemas');
@@ -210,12 +217,21 @@ async function readUserModelIds(user) {
   return new Set(body.data.map((model) => model?.id).filter((id) => typeof id === 'string'));
 }
 
+/** The agent a model this user can't address runs as: the gateway's literal `default`. */
+const ANSWERED_OTHERWISE = 'mindstone/default';
+const AGENT_MODEL = /^mindstone\/[A-Za-z0-9_.-]+$/;
+
+/** The rule for who answers this user's replies, from this request's own list; never cached. */
+function answeredByFor(ids) {
+  return { otherwise: ANSWERED_OTHERWISE, listed: [...ids].filter((id) => AGENT_MODEL.test(id)) };
+}
+
 /** Only the entries whose model id is in `ids`. */
 function only(map, ids) {
   return Object.fromEntries(Object.entries(map).filter(([model]) => ids.has(model)));
 }
 
-/** The names and descriptions this user may see; never throws. */
+/** The names and descriptions this user may see, and who answers their replies; never throws. */
 async function namesFor(user) {
   const all = await currentNames();
   if (isMindStoneAdmin(user)) return all;
@@ -231,14 +247,15 @@ async function namesFor(user) {
     );
     return NOTHING;
   }
-  return { names: only(all.names, ids), descriptions: only(all.descriptions, ids) };
+  const answeredBy = answeredByFor(ids);
+  return { names: only(all.names, ids), descriptions: only(all.descriptions, ids), answeredBy };
 }
 
 // Each signed-in user: at most 10 requests a second across usage, plan and model names (MindStone-Agent #394).
 router.get('/', requireJwtAuth, mindStoneUserLimiter, async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
-  const { names, descriptions } = await namesFor(req.user);
-  return res.json({ names, descriptions });
+  const { names, descriptions, answeredBy } = await namesFor(req.user);
+  return res.json(answeredBy ? { names, descriptions, answeredBy } : { names, descriptions });
 });
 
 router.namesFromStatus = namesFromStatus;
