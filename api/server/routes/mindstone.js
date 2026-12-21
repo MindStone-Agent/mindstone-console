@@ -27,7 +27,7 @@ const {
   gatewayRequest,
   identityRefusal,
 } = require('~/server/services/MindStone/gateway');
-const { localProviderKeySourceProblem } = require('@librechat/api');
+const { localProviderKeySourceProblem, storedSecretOwnerProblem } = require('@librechat/api');
 const { HOST_ONLY_KEYS } = require('./hostOnlyKeys');
 
 const router = express.Router();
@@ -692,6 +692,12 @@ router.all('/admin/*path', requireForMethod, readKbDocument, readSkillDraft, asy
   const keySourceProblem = localProviderKeySourceProblem(req.method, path, req.body);
   if (keySourceProblem) {
     return res.status(400).json({ ok: false, error: keySourceProblem });
+  }
+  // A stored secret is used only by what stored it (the stored secret ownership rule): a key, token or secret
+  // header named by a secret whose name gives another owner is refused before the gateway is asked.
+  const secretOwnerProblem = storedSecretOwnerProblem(req.method, path, req.body);
+  if (secretOwnerProblem) {
+    return res.status(400).json({ ok: false, error: secretOwnerProblem });
   }
   const base = gatewayBase();
   const token = process.env.MINDSTONE_GATEWAY_TOKEN;
