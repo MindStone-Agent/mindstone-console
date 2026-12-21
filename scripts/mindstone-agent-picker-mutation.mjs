@@ -3,8 +3,9 @@
  * Mutation check for the header agent picker for Admins and who answered (console #250): the picker's
  * "Your agents" heading and New agent row (EndpointItem.tsx), the New agent dialog and its host
  * (NewAgentDialog.tsx, ModelSelector.tsx, ModelSelectorContext.tsx), the model list the menu shows
- * (useMindStoneModelNames.ts), the names route's `answeredBy` (api/server/routes/mindstoneModelNames.js),
- * the label rule and the four places that label a reply, and the MindStone endpoint's real
+ * (useMindStoneModelNames.ts), the new agent's chat (ModelSelectorContext.tsx), the names route's
+ * `answeredBy` (api/server/routes/mindstoneModelNames.js and the rule it calls,
+ * packages/api/src/mindstone/answeredBy.ts), the label rule and the four places that label a reply, and the MindStone endpoint's real
  * configuration (mindstone/librechat.yaml) for what a chat, a title and a summary send.
  *
  * Each mutant breaks one rule in the real code or configuration; a test named for that rule must
@@ -20,7 +21,9 @@
  *   a model override when one is sent.
  * Every file is restored after its mutant, and also when the run stops early: on SIGINT (Ctrl-C) or
  * SIGTERM, on a thrown error, or on any other exit. The specs run from their own workspaces (client,
- * api, packages/api); no packages are rebuilt (no mutant touches packages/api's source).
+ * api, packages/api), and nothing is rebuilt: a mutant in packages/api's source is killed only by
+ * packages/api's own specs, which load the source. The api workspace's specs load packages/api's
+ * built dist/, so run `npm run build:api` on the unmutated tree first.
  *
  *   node scripts/mindstone-agent-picker-mutation.mjs               # every mutant
  *   node scripts/mindstone-agent-picker-mutation.mjs --only P3,D2  # mutants with these ids (or names containing them)
@@ -53,6 +56,7 @@ const CONVO = 'client/src/components/Conversations/Convo.tsx';
 const SEARCH_MESSAGE = 'client/src/components/Chat/Messages/SearchMessage.tsx';
 const CONVO_ICON = 'client/src/components/Conversations/ConversationEndpointIcon.tsx';
 const ROUTE = 'api/server/routes/mindstoneModelNames.js';
+const ANSWERED_BY = 'packages/api/src/mindstone/answeredBy.ts';
 const YAML = 'mindstone/librechat.yaml';
 
 const PICKER_SPEC =
@@ -67,6 +71,9 @@ const ICON_SPEC =
   'src/components/Conversations/__tests__/ConversationEndpointIcon.agentName.spec.tsx';
 const ROUTE_SPEC = 'server/routes/__tests__/mindstoneModelNames.spec.js';
 const WIRE_SPEC = 'src/agents/__tests__/mindstoneNoModelOverride.spec.ts';
+const ANSWERED_BY_SPEC = 'src/mindstone/answeredBy.spec.ts';
+const NEW_CHAT_SPEC =
+  'src/components/Chat/Menus/Endpoints/__tests__/ModelSelectorContext.newAgentChat.spec.tsx';
 
 const ADMINS = 'the header agent picker for Admins';
 const USERS = 'the header picker for Users';
@@ -78,6 +85,8 @@ const HOOK_DESCRIBE =
 const hook = (name) => [CLIENT, HOOK_SPEC, `${HOOK_DESCRIBE} ${name}`];
 const NAMES_204 = 'MindStone model names (#53) who gets which names (#204)';
 const route = (name) => [API, ROUTE_SPEC, `${NAMES_204} who answered (#250) ${name}`];
+const rule = (name) => [PKG, ANSWERED_BY_SPEC, `answeredByFor ${name}`];
+const newChat = (name) => [CLIENT, NEW_CHAT_SPEC, `the new agent's chat ${name}`];
 const wire = (name) => [PKG, WIRE_SPEC, `no model override on the wire (#250) ${name}`];
 
 const SITE_KILLS = [
@@ -107,8 +116,9 @@ const SITE_KILLS = [
 const CONTROLS = [wire('the capture sees an override when one is sent')];
 
 const NEW_ROW = '      {agentPicker && <MindStoneNewAgentRow />}\n';
-const CHAT_PRESET =
-  '      newConversation({ preset: { endpoint: MINDSTONE_ENDPOINT, model: `mindstone/${agent.id}` } });\n';
+const CHAT_AFTER_RENDER =
+  '      newConversationAfterRender({ preset: { endpoint: MINDSTONE_ENDPOINT, model } });\n';
+const ROUTE_CALL = 'answeredByFor({ isAdmin: isMindStoneAdmin(user), ids })';
 
 /**
  * Each mutant: its edits (one exact replacement each), and the tests (workspace, spec, full name)
@@ -256,7 +266,14 @@ const MUTANTS = [
     edits: [
       {
         file: SELECTOR,
-        find: '      {newAgentOpen && <NewAgentDialog onClose={closeNewAgent} onCreated={handleNewAgentCreated} />}\n',
+        find:
+          '      {newAgentOpen && (\n' +
+          '        <NewAgentDialog\n' +
+          '          onClose={closeNewAgent}\n' +
+          '          onCreated={handleNewAgentCreated}\n' +
+          '          onCloseAutoFocus={focusTrigger}\n' +
+          '        />\n' +
+          '      )}\n',
         replace: '',
       },
       {
@@ -293,17 +310,33 @@ const MUTANTS = [
     edits: [
       {
         file: SELECTOR_CONTEXT,
-        find: CHAT_PRESET,
+        find: CHAT_AFTER_RENDER,
         replace:
           '      handleSelectModel(\n' +
           '        mappedEndpoints.find((item) => item.value === MINDSTONE_ENDPOINT) as Endpoint,\n' +
-          '        `mindstone/${agent.id}`,\n' +
+          '        model,\n' +
           '      );\n',
       },
     ],
     kills: [
       picker(
         'Save: one POST to /api/mindstone/admin/agents, then the dialog closes and a new chat opens on mindstone/<id>',
+      ),
+    ],
+  },
+  {
+    id: 'D3b',
+    name: 'new chat opened before the fresh model list is read',
+    edits: [
+      {
+        file: SELECTOR_CONTEXT,
+        find: CHAT_AFTER_RENDER,
+        replace: '      newConversation({ preset: { endpoint: MINDSTONE_ENDPOINT, model } });\n',
+      },
+    ],
+    kills: [
+      newChat(
+        'opens as a new conversation on mindstone/<id>, after the list the create read is rendered',
       ),
     ],
   },
@@ -345,6 +378,45 @@ const MUTANTS = [
     ],
   },
   {
+    id: 'D7',
+    name: "Escape doesn't close the dialog",
+    edits: [
+      {
+        file: DIALOG,
+        find: '      onOpenChange={(open) => {\n        if (!open) onClose();\n      }}\n',
+        replace: '      onOpenChange={() => undefined}\n',
+      },
+    ],
+    kills: [dialog('Cancel and Escape send no request and close the dialog')],
+  },
+  {
+    id: 'D8',
+    name: 'focus not returned to the model button when the dialog closes',
+    edits: [{ file: SELECTOR, find: '    triggerRef.current?.focus();\n', replace: '' }],
+    kills: [
+      picker(
+        'focus moves into the dialog when it opens, and back to the model button when it closes',
+      ),
+    ],
+  },
+  {
+    id: 'D9',
+    name: "falls back to a chat on another agent when the new one isn't listed",
+    edits: [
+      {
+        file: SELECTOR_CONTEXT,
+        find: '      if (models?.[MINDSTONE_ENDPOINT]?.includes(model) !== true) {\n',
+        replace: '      if (false) {\n',
+      },
+    ],
+    kills: [
+      newChat(
+        "a new agent the list doesn't name opens no chat on another agent: the conversation stays and a line says it was saved",
+      ),
+      newChat('a failed read of the list opens no chat either, and says the agent was saved'),
+    ],
+  },
+  {
     id: 'A1',
     name: "answeredBy left out of a User's answer",
     edits: [
@@ -365,14 +437,9 @@ const MUTANTS = [
     id: 'A2',
     name: 'Admins given answeredBy',
     edits: [
-      {
-        file: ROUTE,
-        find: '  if (isMindStoneAdmin(user)) return all;\n',
-        replace:
-          '  if (isMindStoneAdmin(user)) return { ...all, answeredBy: answeredByFor(Object.keys(all.names)) };\n',
-      },
+      { file: ANSWERED_BY, find: '  if (isAdmin) {\n    return undefined;\n  }\n', replace: '' },
     ],
-    kills: [route("an Admin's answer has no answeredBy")],
+    kills: [rule('the Admin short-cut gives no rule')],
   },
   {
     id: 'A3',
@@ -380,8 +447,9 @@ const MUTANTS = [
     edits: [
       {
         file: ROUTE,
-        find: '  const answeredBy = answeredByFor(ids);\n',
-        replace: '  const answeredBy = answeredByFor(Object.keys(all.names));\n',
+        find: ROUTE_CALL,
+        replace:
+          'answeredByFor({ isAdmin: isMindStoneAdmin(user), ids: new Set(Object.keys(all.names)) })',
       },
     ],
     kills: [
@@ -400,34 +468,47 @@ const MUTANTS = [
     name: 'answeredBy kept in the shared cache',
     edits: [
       {
-        file: ROUTE,
-        find: '  const answeredBy = answeredByFor(ids);\n',
-        replace: '  const answeredBy = (all.answeredBy ??= answeredByFor(ids));\n',
+        file: ANSWERED_BY,
+        find: 'export function answeredByFor({\n',
+        replace: 'let kept: MindStoneAnsweredBy | undefined;\nexport function answeredByFor({\n',
+      },
+      {
+        file: ANSWERED_BY,
+        find: '  return {\n    otherwise: MINDSTONE_ANSWERED_OTHERWISE,\n',
+        replace: '  return (kept ??= {\n    otherwise: MINDSTONE_ANSWERED_OTHERWISE,\n',
+      },
+      {
+        file: ANSWERED_BY,
+        find: '    listed: Array.from(ids).filter((id) => AGENT_MODEL.test(id)),\n  };\n}\n',
+        replace: '    listed: Array.from(ids).filter((id) => AGENT_MODEL.test(id)),\n  });\n}\n',
       },
     ],
-    kills: [
-      route(
-        "each User's rule is their own, worked out on each request and never kept for the next caller",
-      ),
-      [
-        API,
-        ROUTE_SPEC,
-        `${NAMES_204} never gives one user's list to another, in either order, one after another or together`,
-      ],
-    ],
+    kills: [rule('nothing is kept from one call to the next: each rule is made from its own ids')],
   },
   {
     id: 'A5',
     name: 'answeredBy sent with an empty list when the read fails',
     edits: [
       {
-        file: ROUTE,
-        find: '    return NOTHING;\n  }\n  const answeredBy = answeredByFor(ids);\n',
+        file: ANSWERED_BY,
+        find: '  if (ids === undefined) {\n    return undefined;\n  }\n',
         replace:
-          '    return { ...NOTHING, answeredBy: answeredByFor([]) };\n  }\n  const answeredBy = answeredByFor(ids);\n',
+          '  if (ids === undefined) {\n    return { otherwise: MINDSTONE_ANSWERED_OTHERWISE, listed: [] };\n  }\n',
       },
     ],
-    kills: [route("no answeredBy when the User's list can't be read")],
+    kills: [rule("a list that couldn't be read gives no rule, never an empty one")],
+  },
+  {
+    id: 'A6',
+    name: 'listed takes ids the names rule refuses',
+    edits: [
+      {
+        file: ANSWERED_BY,
+        find: '    listed: Array.from(ids).filter((id) => AGENT_MODEL.test(id)),\n',
+        replace: "    listed: Array.from(ids).filter((id) => id.startsWith('mindstone/')),\n",
+      },
+    ],
+    kills: [rule('only ids by the names rule are listed: a malformed id is not repeated back')],
   },
   {
     id: 'H1',
@@ -459,7 +540,7 @@ const MUTANTS = [
     edits: [
       {
         file: NAMES_HOOK,
-        find: "  if (rule === null || !model.startsWith('mindstone/') || model.startsWith('mindstone/ua-')) {\n",
+        find: "  if (rule === null || !model.startsWith('mindstone/') || spellsUserAgent(model)) {\n",
         replace: "  if (rule === null || !model.startsWith('mindstone/')) {\n",
       },
     ],
@@ -488,6 +569,40 @@ const MUTANTS = [
       },
     ],
     kills: [hook("default's name unknown: the sender, never the model id")],
+  },
+  {
+    id: 'H6',
+    name: 'an agent in listed with no name reads as the default agent',
+    edits: [
+      {
+        file: NAMES_HOOK,
+        find: '  return rule.listed.includes(model) ? model : rule.otherwise;\n',
+        replace: '  return rule.otherwise;\n',
+      },
+    ],
+    kills: [
+      hook("an agent in listed with no name yet keeps the sender (never the default agent's name)"),
+    ],
+  },
+  {
+    id: 'H7',
+    name: 'a ua- id in another case or spelling relabelled',
+    edits: [
+      {
+        file: NAMES_HOOK,
+        find:
+          '  const folded = model\n' +
+          "    .normalize('NFKC')\n" +
+          "    .replace(/[\\s\\p{Cc}\\p{Cf}]/gu, '')\n" +
+          '    .toLowerCase();\n',
+        replace: '  const folded = model;\n',
+      },
+    ],
+    kills: [
+      hook(
+        'a ua- id in another spelling is never relabelled: the gateway never answers one as default',
+      ),
+    ],
   },
   {
     id: 'S1',

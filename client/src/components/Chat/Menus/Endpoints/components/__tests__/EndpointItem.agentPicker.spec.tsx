@@ -28,10 +28,19 @@ jest.mock('librechat-data-provider', () => ({
 
 /** The model list the Console reads for each endpoint (/api/models). */
 let mockModels: Record<string, string[]> = {};
-jest.mock('librechat-data-provider/react-query', () => ({
-  ...jest.requireActual('librechat-data-provider/react-query'),
-  useGetModelsQuery: () => ({ data: mockModels }),
-}));
+jest.mock('librechat-data-provider/react-query', () => {
+  const { useQuery } = jest.requireActual('@tanstack/react-query');
+  return {
+    ...jest.requireActual('librechat-data-provider/react-query'),
+    // As the real hook: one query for the page, read again when a write invalidates it.
+    useGetModelsQuery: () =>
+      useQuery(['models'], async () => ({ ...mockModels }), {
+        staleTime: Infinity,
+        refetchOnMount: false,
+        refetchOnWindowFocus: false,
+      }),
+  };
+});
 
 let mockRole = 'ADMIN';
 jest.mock('~/hooks', () => ({
@@ -74,6 +83,7 @@ jest.mock('~/components/Input/SetKeyDialog', () => ({ SetKeyDialog: () => null }
 
 /** The chat the selector belongs to: an open conversation on the default agent. */
 const mockNewConversation = jest.fn();
+const mockNewConversationAfterRender = jest.fn();
 jest.mock('../../ModelSelectorChatContext', () => ({
   ModelSelectorChatProvider: ({ children }: { children: React.ReactNode }) => children,
   useModelSelectorChatContext: () => ({
@@ -84,6 +94,7 @@ jest.mock('../../ModelSelectorChatContext', () => ({
     assistant_id: null,
     getConversation: () => ({ conversationId: 'c1' }) as TConversation,
     newConversation: mockNewConversation,
+    newConversationAfterRender: mockNewConversationAfterRender,
   }),
 }));
 /** What a row click does to the open conversation. */
@@ -111,7 +122,14 @@ function serve(over: Record<string, unknown> = {}) {
     [`GET ${NAMES}`]: TWO_AGENTS,
     [`GET ${ADMIN}/options`]: adminOptions(),
     [`GET ${ADMIN}`]: { ok: true, agents: [DEFAULT] },
-    [`POST ${ADMIN}`]: { ok: true, agent: WRITER },
+    [`POST ${ADMIN}`]: () => {
+      // The gateway lists the new agent from now on.
+      mockModels = {
+        ...mockModels,
+        MindStone: [...(mockModels.MindStone ?? []), 'mindstone/writer'],
+      };
+      return { ok: true, agent: WRITER };
+    },
     ...over,
   });
 }
@@ -265,10 +283,11 @@ describe('the header agent picker for Admins', () => {
     await waitFor(() => expect(screen.queryByTestId('ms-new-agent-dialog')).toBeNull());
     expect(mockStub.writes()).toEqual([expect.objectContaining({ method: 'POST', url: ADMIN })]);
     // A new chat, as Try it's Chat with opens: never the open conversation switched in place.
-    expect(mockNewConversation).toHaveBeenCalledTimes(1);
-    expect(mockNewConversation).toHaveBeenCalledWith({
+    await waitFor(() => expect(mockNewConversationAfterRender).toHaveBeenCalledTimes(1));
+    expect(mockNewConversationAfterRender).toHaveBeenCalledWith({
       preset: { endpoint: 'MindStone', model: 'mindstone/writer' },
     });
+    expect(mockNewConversation).not.toHaveBeenCalled();
     expect(mockOnSelectEndpoint).not.toHaveBeenCalled();
   });
 
@@ -292,6 +311,7 @@ describe('the header agent picker for Admins', () => {
     await waitFor(() => expect(within(nameField).getByRole('alert')).toHaveTextContent(text));
     expect(screen.getByTestId('ms-new-agent-dialog')).toBeInTheDocument();
     expect(mockNewConversation).not.toHaveBeenCalled();
+    expect(mockNewConversationAfterRender).not.toHaveBeenCalled();
   });
 
   it('Cancel and Escape send no request and leave the selected model as it was', async () => {
@@ -311,10 +331,26 @@ describe('the header agent picker for Admins', () => {
       await waitFor(() => expect(screen.queryByTestId('ms-new-agent-dialog')).toBeNull());
       expect([close, mockStub.writes()]).toEqual([close, []]);
       expect(mockNewConversation).not.toHaveBeenCalled();
+      expect(mockNewConversationAfterRender).not.toHaveBeenCalled();
       expect(mockOnSelectEndpoint).not.toHaveBeenCalled();
       expect(screen.getByTestId('model-selector-button')).toHaveTextContent('Juniper');
       view.unmount();
     }
+  });
+
+  it('focus moves into the dialog when it opens, and back to the model button when it closes', async () => {
+    renderSelector();
+    const menu = await openMindStoneMenu();
+    await userEvent.click(within(menu).getByTestId('mindstone-new-agent'));
+    const dialog = await screen.findByTestId('ms-new-agent-dialog');
+    await within(dialog).findByTestId('ms-agent-form');
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByTestId('ms-agent-form-cancel'));
+    });
+    await waitFor(() => expect(screen.queryByTestId('ms-new-agent-dialog')).toBeNull());
+    // The row that opened it went with the menu.
+    expect(document.activeElement).toBe(screen.getByTestId('model-selector-button'));
   });
 
   it("with canCreate false, New agent still opens the dialog, which shows the gateway's reason", async () => {

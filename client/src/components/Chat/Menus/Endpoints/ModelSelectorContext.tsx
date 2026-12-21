@@ -1,6 +1,9 @@
 import React, { createContext, useContext, useState, useMemo, useCallback } from 'react';
 import debounce from 'lodash/debounce';
+import { useToastContext } from '@librechat/client';
+import { useQueryClient } from '@tanstack/react-query';
 import {
+  QueryKeys,
   EModelEndpoint,
   PermissionBits,
   isAgentsEndpoint,
@@ -13,6 +16,7 @@ import { useSelectorEffects, useKeyDialog, useEndpoints, useLocalize } from '~/h
 import { MINDSTONE_ENDPOINT } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { useGetEndpointsQuery, useListAgentsQuery } from '~/data-provider';
 import { useModelSelectorChatContext } from './ModelSelectorChatContext';
+import { visibleText } from '~/components/MindStone/visibleText';
 import useSelectMention from '~/hooks/Input/useSelectMention';
 import { filterItems } from './utils';
 
@@ -41,7 +45,7 @@ type ModelSelectorContextType = {
   newAgentOpen: boolean;
   openNewAgent: () => void;
   closeNewAgent: () => void;
-  handleNewAgentCreated: (agent: { id: string }) => void;
+  handleNewAgentCreated: (agent: { id: string; name?: string }) => void;
 } & ReturnType<typeof useKeyDialog>;
 
 const ModelSelectorContext = createContext<ModelSelectorContextType | undefined>(undefined);
@@ -63,8 +67,16 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
   const agentsMap = useAgentsMapContext();
   const assistantsMap = useAssistantsMapContext();
   const { data: endpointsConfig } = useGetEndpointsQuery();
-  const { endpoint, model, spec, agent_id, assistant_id, getConversation, newConversation } =
-    useModelSelectorChatContext();
+  const {
+    endpoint,
+    model,
+    spec,
+    agent_id,
+    assistant_id,
+    getConversation,
+    newConversation,
+    newConversationAfterRender,
+  } = useModelSelectorChatContext();
   const localize = useLocalize();
   const { announcePolite } = useLiveAnnouncer();
   const modelSpecs = useMemo(() => {
@@ -253,13 +265,33 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
   const [newAgentOpen, setNewAgentOpen] = useState(false);
   const openNewAgent = useCallback(() => setNewAgentOpen(true), []);
   const closeNewAgent = useCallback(() => setNewAgentOpen(false), []);
-  /** A new agent opens a new chat on its own model, as Try it's Chat with does. */
+  const queryClient = useQueryClient();
+  const { showToast } = useToastContext();
+  /**
+   * A new agent opens a new chat on its own model, as Try it's Chat with does. The create has
+   * already read the models list again, or failed to, so the query's data says now whether the
+   * list names the agent. When it does, the chat starts after the chat provider renders that
+   * read: started from the list as last rendered, it would run on another model. When it
+   * doesn't, no chat opens on any other agent: the User stays where they are and is told the
+   * agent was saved.
+   */
   const handleNewAgentCreated = useCallback(
-    (agent: { id: string }) => {
+    (agent: { id: string; name?: string }) => {
       setNewAgentOpen(false);
-      newConversation({ preset: { endpoint: MINDSTONE_ENDPOINT, model: `mindstone/${agent.id}` } });
+      const model = `mindstone/${agent.id}`;
+      const models = queryClient.getQueryData<t.TModelsConfig>([QueryKeys.models]);
+      if (models?.[MINDSTONE_ENDPOINT]?.includes(model) !== true) {
+        showToast({
+          message: localize('com_mindstone_agents_saved_not_listed', {
+            0: visibleText(agent.name ?? agent.id),
+          }),
+          status: 'info',
+        });
+        return;
+      }
+      newConversationAfterRender({ preset: { endpoint: MINDSTONE_ENDPOINT, model } });
     },
-    [newConversation],
+    [queryClient, showToast, localize, newConversationAfterRender],
   );
 
   const value = useMemo(

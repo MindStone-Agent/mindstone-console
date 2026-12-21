@@ -8,7 +8,8 @@
  * - When the install can't make an agent (`canCreate: false`), the form shows the gateway's reason
  *   beside Save.
  *
- * The picker's menu closes when New agent is chosen, so its host keeps this dialog outside the menu.
+ * The picker's menu closes when New agent is chosen, so its host keeps this dialog outside the menu,
+ * and says where focus goes when it closes (`onCloseAutoFocus`): the row that opened it is gone.
  */
 import { OGDialog, OGDialogContent, OGDialogTitle } from '@librechat/client';
 import type { AnyAgentView } from './types';
@@ -18,9 +19,15 @@ import AgentForm from './AgentForm';
 export type NewAgentDialogProps = {
   onClose: () => void;
   onCreated: (agent: AnyAgentView) => void;
+  /** Where focus goes when the dialog closes; call `preventDefault` to place it yourself. */
+  onCloseAutoFocus?: (event: Event) => void;
 };
 
-export default function NewAgentDialog({ onClose, onCreated }: NewAgentDialogProps) {
+export default function NewAgentDialog({
+  onClose,
+  onCreated,
+  onCloseAutoFocus,
+}: NewAgentDialogProps) {
   const localize = useLocalize();
   return (
     <OGDialog
@@ -33,6 +40,7 @@ export default function NewAgentDialog({ onClose, onCreated }: NewAgentDialogPro
         showCloseButton={false}
         className="max-h-[90vh] w-11/12 max-w-2xl overflow-y-auto p-5"
         aria-describedby={undefined}
+        onCloseAutoFocus={onCloseAutoFocus}
         data-testid="ms-new-agent-dialog"
       >
         <div className="flex flex-col gap-3" data-testid="ms-new-agent-dialog-body">

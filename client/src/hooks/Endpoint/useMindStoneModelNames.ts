@@ -88,12 +88,25 @@ export function agentDisplayName(name: string | null | undefined): AgentDisplayN
 export type MindStoneAnsweredBy = { otherwise: string; listed: string[] };
 
 /**
+ * Whether a model spells a User agent's id (`ua-`, with or without `mindstone/`), folded as the
+ * gateway folds it: whatever its case, full-width forms, spaces, or zero-width and control
+ * characters. The gateway never answers such a model as the default agent.
+ */
+function spellsUserAgent(model: string): boolean {
+  const folded = model
+    .normalize('NFKC')
+    .replace(/[\s\p{Cc}\p{Cf}]/gu, '')
+    .toLowerCase();
+  return /^(mindstone\/+)?ua-/.test(folded);
+}
+
+/**
  * The model whose agent answered a reply on `model`. With no rule, or for a
- * User's own agent (`mindstone/ua-...`), it is the model itself.
+ * User's own agent (`mindstone/ua-...` in any spelling), it is the model itself.
  */
 export function answeringModel(model: string, answeredBy: MindStoneAnsweredBy | undefined): string {
   const rule = answeredBy ?? null;
-  if (rule === null || !model.startsWith('mindstone/') || model.startsWith('mindstone/ua-')) {
+  if (rule === null || !model.startsWith('mindstone/') || spellsUserAgent(model)) {
     return model;
   }
   return rule.listed.includes(model) ? model : rule.otherwise;

@@ -26,14 +26,12 @@
  * reach another. A list that can't be read gives no names, never an error.
  * Both reads are signed by the Console (MindStone-Agent #394), with the identity each names.
  *
- * Who answered (#250): a model a User can't address is answered by the gateway's `default` agent,
- * so a reply labelled with that model's own name would name the wrong agent. Anyone else's answer
- * says so as a rule over their own list, `answeredBy: { otherwise, listed }`: a `mindstone/` model
- * in `listed` answers as itself, any other as `otherwise`. `listed` holds only the ids in that
- * request's own list, so no other agent is named. An Admin gets none (every agent answers as
- * itself), and neither does a User whose list couldn't be read: no rule means no relabelling.
+ * Who answered (#250): anyone else's answer also carries `answeredBy`, the rule for which agent
+ * answers their replies, made by `answeredByFor` (packages/api) from the list read for this
+ * request. An Admin gets none, and neither does a User whose list couldn't be read.
  */
 const express = require('express');
+const { answeredByFor } = require('@librechat/api');
 const { logger } = require('@librechat/data-schemas');
 const { requireJwtAuth } = require('~/server/middleware');
 const { isMindStoneAdmin } = require('~/server/services/MindStone/admin');
@@ -217,15 +215,6 @@ async function readUserModelIds(user) {
   return new Set(body.data.map((model) => model?.id).filter((id) => typeof id === 'string'));
 }
 
-/** The agent a model this user can't address runs as: the gateway's literal `default`. */
-const ANSWERED_OTHERWISE = 'mindstone/default';
-const AGENT_MODEL = /^mindstone\/[A-Za-z0-9_.-]+$/;
-
-/** The rule for who answers this user's replies, from this request's own list; never cached. */
-function answeredByFor(ids) {
-  return { otherwise: ANSWERED_OTHERWISE, listed: [...ids].filter((id) => AGENT_MODEL.test(id)) };
-}
-
 /** Only the entries whose model id is in `ids`. */
 function only(map, ids) {
   return Object.fromEntries(Object.entries(map).filter(([model]) => ids.has(model)));
@@ -247,7 +236,7 @@ async function namesFor(user) {
     );
     return NOTHING;
   }
-  const answeredBy = answeredByFor(ids);
+  const answeredBy = answeredByFor({ isAdmin: isMindStoneAdmin(user), ids });
   return { names: only(all.names, ids), descriptions: only(all.descriptions, ids), answeredBy };
 }
 

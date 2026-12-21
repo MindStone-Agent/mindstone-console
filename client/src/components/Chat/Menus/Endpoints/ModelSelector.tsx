@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo, useRef } from 'react';
 import { TooltipAnchor } from '@librechat/client';
 import { getConfigDefaults } from 'librechat-data-provider';
 import type { ModelSelectorProps } from '~/common';
@@ -70,6 +70,12 @@ function ModelSelectorContent() {
     [localize, agentsMap, modelSpecs, selectedValues, mappedEndpoints],
   );
   const endpoints = useMemo(() => mappedEndpoints ?? [], [mappedEndpoints]);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  /** The New agent row unmounted with the menu, so focus goes back to the menu's button. */
+  const focusTrigger = useCallback((event: Event) => {
+    event.preventDefault();
+    triggerRef.current?.focus();
+  }, []);
 
   const trigger = (
     <TooltipAnchor
@@ -77,6 +83,7 @@ function ModelSelectorContent() {
       description={modelSelectorHint}
       render={
         <button
+          ref={triggerRef}
           data-testid="model-selector-button"
           aria-keyshortcuts={modelSelectorAriaKey}
           className="my-1 flex h-9 max-w-full items-center gap-2 rounded-xl border border-border-light bg-presentation px-3 py-2 text-sm text-text-primary hover:bg-surface-active-alt"
@@ -136,7 +143,13 @@ function ModelSelectorContent() {
         keyDialogEndpoint={keyDialogEndpoint || undefined}
       />
       {/* Outside the menu: choosing New agent closes the menu, which unmounts what it holds. */}
-      {newAgentOpen && <NewAgentDialog onClose={closeNewAgent} onCreated={handleNewAgentCreated} />}
+      {newAgentOpen && (
+        <NewAgentDialog
+          onClose={closeNewAgent}
+          onCreated={handleNewAgentCreated}
+          onCloseAutoFocus={focusTrigger}
+        />
+      )}
     </div>
   );
 }

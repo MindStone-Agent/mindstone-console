@@ -3153,6 +3153,7 @@
   "com_mindstone_agents_save": "Save",
   "com_mindstone_agents_create": "Create agent",
   "com_mindstone_agents_created": "{{0}} is ready.",
+  "com_mindstone_agents_saved_not_listed": "{{0}} was saved. You can open it from the model menu.",
   "com_mindstone_agents_created_talks_none": "Talks with no other agents yet.",
   "com_mindstone_agents_new": "New agent",
   "com_mindstone_agents_edit": "Edit",

@@ -259,6 +259,34 @@ describe('who answered (#250): a model the User cannot address reads as the agen
     ).toBeUndefined();
   });
 
+  it('a ua- id in another spelling is never relabelled: the gateway never answers one as default', () => {
+    for (const model of [
+      'mindstone/UA-a1b2c3d4e5f6',
+      'mindstone/Ua-a1b2c3d4e5f6',
+      'mindstone/\uFF55\uFF41-a1b2c3d4e5f6',
+      'mindstone/\u200Bua-a1b2c3d4e5f6',
+      'mindstone/ ua-a1b2c3d4e5f6',
+      'mindstone//ua-a1b2c3d4e5f6',
+    ]) {
+      expect([model, mindStoneAgentName('MindStone', model, NAMES, RULE)]).toEqual([
+        model,
+        undefined,
+      ]);
+    }
+    // An id that only holds the letters is not one.
+    expect(mindStoneAgentName('MindStone', 'mindstone/qua-x', NAMES, RULE)?.text).toBe('Juniper');
+  });
+
+  it("an agent in listed with no name yet keeps the sender (never the default agent's name)", () => {
+    const listedNoName = {
+      otherwise: 'mindstone/default',
+      listed: ['mindstone/default', 'mindstone/analyst', 'mindstone/writer'],
+    };
+    expect(
+      mindStoneAgentName('MindStone', 'mindstone/writer', NAMES, listedNoName),
+    ).toBeUndefined();
+  });
+
   it('no answeredBy (Admin, failed read): a model in neither list keeps the sender', () => {
     expect(mindStoneAgentName('MindStone', 'mindstone/ops', NAMES, undefined)).toBeUndefined();
     expect(mindStoneAgentName('MindStone', 'mindstone/ops', NAMES)).toBeUndefined();

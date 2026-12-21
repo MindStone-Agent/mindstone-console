@@ -1,7 +1,15 @@
-import React, { createContext, useCallback, useContext, useMemo, useRef } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useRecoilValue } from 'recoil';
 import type { EModelEndpoint, TConversation } from 'librechat-data-provider';
-import type { ConvoGenerator } from '~/common';
+import type { ConvoGenerator, NewConversationParams } from '~/common';
 import { useGetConversation, useNewConvo } from '~/hooks';
 import store from '~/store';
 
@@ -13,6 +21,11 @@ interface ModelSelectorChatContextValue {
   assistant_id?: string | null;
   getConversation: () => TConversation | null;
   newConversation: ConvoGenerator;
+  /**
+   * Starts a new chat once this provider has rendered again, so the new-chat path reads the
+   * models list as it is now: a read that finished since the last render shows only then.
+   */
+  newConversationAfterRender: (params: NewConversationParams) => void;
 }
 
 const ModelSelectorChatContext = createContext<ModelSelectorChatContextValue | undefined>(
@@ -36,6 +49,19 @@ export function ModelSelectorChatProvider({ children }: { children: React.ReactN
     [],
   );
 
+  const [queuedNewChat, setQueuedNewChat] = useState<NewConversationParams | null>(null);
+  useEffect(() => {
+    if (queuedNewChat === null) {
+      return;
+    }
+    setQueuedNewChat(null);
+    newConversationRef.current(queuedNewChat);
+  }, [queuedNewChat]);
+  const newConversationAfterRender = useCallback(
+    (params: NewConversationParams) => setQueuedNewChat(params),
+    [],
+  );
+
   /** Context value only created when relevant conversation properties change */
   const contextValue = useMemo<ModelSelectorChatContextValue>(
     () => ({
@@ -46,8 +72,18 @@ export function ModelSelectorChatProvider({ children }: { children: React.ReactN
       assistant_id,
       getConversation,
       newConversation,
+      newConversationAfterRender,
     }),
-    [endpoint, model, spec, agent_id, assistant_id, getConversation, newConversation],
+    [
+      endpoint,
+      model,
+      spec,
+      agent_id,
+      assistant_id,
+      getConversation,
+      newConversation,
+      newConversationAfterRender,
+    ],
   );
 
   return (
