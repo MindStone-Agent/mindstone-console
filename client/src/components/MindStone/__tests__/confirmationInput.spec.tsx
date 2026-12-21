@@ -4,7 +4,8 @@
  * button is disabled, and sends the normalized phrase.
  */
 import { MemoryRouter } from 'react-router-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient } from 'test/queryClient';
 import MindStoneOnboardingView from '../OnboardingView';
 import MindStoneSettingsView from '../SettingsView';
 
@@ -46,7 +47,7 @@ describe.each(VIEWS)('%s view: advanced-settings confirmation', (_name, View) =>
   });
 
   async function setup() {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <View />
       </MemoryRouter>,

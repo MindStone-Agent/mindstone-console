@@ -6,13 +6,16 @@
  * first: a value that fails it is flagged and never sent, and a refusal that
  * still comes back is not shown as a permission problem.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import type { QueryClient } from '@tanstack/react-query';
 import AgentDescriptions, {
   DESCRIPTION_MAX,
   menuAgentName,
   describedAgents,
   checkAgentDescription,
 } from '../AgentDescriptions';
+import { renderWithQueryClient, testQueryClient } from 'test/queryClient';
+import { NAMES_KEY } from '../agents/useAgentsApi';
 
 const mockPatch = jest.fn();
 const mockGet = jest.fn();
@@ -39,9 +42,12 @@ const field = (id = 'default') => screen.getByTestId(`ms-agent-description-text-
 const save = (id = 'default') => screen.getByTestId(`ms-agent-description-save-${id}`);
 const status = (id = 'default') => screen.findByTestId(`ms-agent-description-status-${id}`);
 
-function renderCard(props: Partial<React.ComponentProps<typeof AgentDescriptions>> = {}) {
+function renderCard(
+  props: Partial<React.ComponentProps<typeof AgentDescriptions>> = {},
+  client?: QueryClient,
+) {
   const onSaved = jest.fn();
-  render(
+  renderWithQueryClient(
     <AgentDescriptions
       config={CONFIG}
       etag={'"e1"'}
@@ -49,6 +55,7 @@ function renderCard(props: Partial<React.ComponentProps<typeof AgentDescriptions
       onSaved={onSaved}
       {...props}
     />,
+    { client },
   );
   return onSaved;
 }
@@ -413,7 +420,7 @@ describe('AgentDescriptions', () => {
   });
 
   it('shows the saved value again when Settings reloads the config', () => {
-    const { rerender } = render(
+    const { rerender } = renderWithQueryClient(
       <AgentDescriptions config={CONFIG} etag={'"e1"'} agents={AGENTS} onSaved={jest.fn()} />,
     );
     rerender(
@@ -425,5 +432,47 @@ describe('AgentDescriptions', () => {
       />,
     );
     expect(field()).toHaveValue('Changed elsewhere.');
+  });
+
+  describe("the chat's agent names after a save", () => {
+    /**
+     * A query client whose invalidations are recorded: for each one of the chat's names, whether the
+     * field already said it saved when it was asked.
+     */
+    function watchedClient() {
+      const client = testQueryClient();
+      const original = client.invalidateQueries.bind(client);
+      const namesReads: Array<{ savedShown: boolean }> = [];
+      jest.spyOn(client, 'invalidateQueries').mockImplementation(((
+        key: unknown,
+        ...rest: unknown[]
+      ) => {
+        if (JSON.stringify(key) === JSON.stringify(NAMES_KEY)) {
+          namesReads.push({ savedShown: screen.queryByText('com_mindstone_ad_saved') !== null });
+        }
+        return (original as (...args: unknown[]) => Promise<void>)(key, ...rest);
+      }) as QueryClient['invalidateQueries']);
+      return { client, namesReads };
+    }
+
+    it('a saved description reads the chat names again before the field says it saved', async () => {
+      const { client, namesReads } = watchedClient();
+      renderCard({}, client);
+      fireEvent.change(field(), { target: { value: 'Knows the plant.' } });
+      fireEvent.click(save());
+      expect(await status()).toHaveTextContent('com_mindstone_ad_saved');
+      expect(namesReads).toEqual([{ savedShown: false }]);
+    });
+
+    it('a refused save leaves the chat names as they were', async () => {
+      mockPatch.mockRejectedValue({ response: { status: 412, data: { ok: false } } });
+      const { client, namesReads } = watchedClient();
+      renderCard({}, client);
+      fireEvent.change(field(), { target: { value: 'Knows the plant.' } });
+      fireEvent.click(save());
+      expect(await status()).toHaveTextContent('com_mindstone_stale_save');
+      expect(mockPatch).toHaveBeenCalledTimes(1);
+      expect(namesReads).toEqual([]);
+    });
   });
 });

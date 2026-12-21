@@ -1,5 +1,6 @@
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
+import { renderWithQueryClient } from 'test/queryClient';
 import ApprovalsView from '../ApprovalsView';
 
 jest.mock('~/hooks', () => ({
@@ -45,7 +46,7 @@ describe('MindStone approvals: a domain the agent asks its sandbox to reach (Min
   afterEach(() => mockGet.mockReset());
 
   async function openIt() {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <ApprovalsView />
       </MemoryRouter>,

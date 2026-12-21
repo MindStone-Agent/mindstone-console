@@ -1,5 +1,6 @@
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient } from 'test/queryClient';
 import { changedOnly } from '../configPatch';
 import SettingsView from '../SettingsView';
 
@@ -76,7 +77,7 @@ describe('MindStone settings: the section editor saves only what changed', () =>
   });
 
   async function openChannels() {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <SettingsView />
       </MemoryRouter>,
@@ -172,7 +173,7 @@ describe('MindStone settings: storing a secret', () => {
     mockPost.mockRejectedValue({
       response: { status: 409, data: { ok: false, error: nameFolded('mcp-docs.token') } },
     });
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <SettingsView />
       </MemoryRouter>,

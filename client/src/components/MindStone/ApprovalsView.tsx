@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { request } from 'librechat-data-provider';
+import { useQueryClient } from '@tanstack/react-query';
 import type { ApprovalKind, ApprovalStatus } from './approvalLabels';
 import type { TranslationKeys } from '~/hooks';
 import {
@@ -32,6 +33,7 @@ import {
 } from './approvalLabels';
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
 import { reportPendingApprovals } from './pendingApprovals';
+import { NAMES_KEY } from './agents/useAgentsApi';
 import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
@@ -545,6 +547,7 @@ function PersonaComponents({
 
 export default function MindStoneApprovalsView() {
   const localize = useLocalize();
+  const queryClient = useQueryClient();
   const [actions, setActions] = useState<Summary[]>([]);
   const [counts, setCounts] = useState<Counts | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -660,6 +663,12 @@ export default function MindStoneApprovalsView() {
         `${BASE}/approvals/${encodeURIComponent(decided.id)}/${decision}`,
         body,
       )) as { result?: ApproveResult } | undefined;
+      // An approved name change: the chat's agent names are read again before the page says so,
+      // so the model menu and the chat header show the new name at once (the Agents page does the
+      // same after its writes).
+      if (decision === 'approve' && answer?.result?.kind === 'agent_rename') {
+        await queryClient.invalidateQueries(NAMES_KEY);
+      }
       if (!stillOpen()) {
         await load();
         return;

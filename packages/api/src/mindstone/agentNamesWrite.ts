@@ -20,7 +20,7 @@ function isAgentRename(body: unknown): boolean {
  *   (`POST agents`, `PATCH agents/<id>`, `DELETE agents/<id>`; console #250);
  * - an approved agent name change (`POST approvals/<id>/approve` whose answer's `result.kind` is
  *   `agent_rename`; MindStone-Agent #543);
- * - an agent description saved in Settings (`PATCH config/agents`).
+ * - an agents config change (`PATCH config/agents`, such as a description saved in Settings).
  * A read, a refused or failed write, a rejected decision, an approval of any other kind, an answer
  * that isn't a JSON object, and every other admin path leave it as it was.
  *

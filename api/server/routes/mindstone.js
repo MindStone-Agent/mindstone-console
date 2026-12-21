@@ -889,8 +889,9 @@ router.all('/admin/*path', requireForMethod, readKbDocument, readSkillDraft, asy
       return fail(502, { ok: false, error: "the MindStone gateway couldn't handle the request" });
     }
     // An agent created, changed or removed (console #250), an approved agent name change
-    // (MindStone-Agent #543) or an agent description saved in Settings: the model names' kept answer
-    // is dropped before the page hears back, so the names it reads next are the gateway's own.
+    // (MindStone-Agent #543) or an agents config change (such as a description saved in Settings): the
+    // model names' kept answer is dropped before the page hears back, so the names it reads next are
+    // the gateway's own.
     let answer;
     try {
       answer = JSON.parse(text);

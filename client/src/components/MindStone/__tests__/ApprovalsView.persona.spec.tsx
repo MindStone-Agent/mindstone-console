@@ -1,5 +1,6 @@
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
+import { renderWithQueryClient } from 'test/queryClient';
 import ApprovalsView from '../ApprovalsView';
 
 /**
@@ -69,7 +70,7 @@ function serve(detail: Record<string, unknown>) {
 /** `shown` is the summary as the page shows it, when that differs from what the gateway sent. */
 async function openDetail(detail: Record<string, unknown>, shown = detail.summary as string) {
   serve(detail);
-  render(
+  renderWithQueryClient(
     <MemoryRouter>
       <ApprovalsView />
     </MemoryRouter>,

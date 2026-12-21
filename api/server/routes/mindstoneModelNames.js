@@ -204,8 +204,8 @@ function currentNames() {
  * again. The admin proxy calls it after a write that can change the agents' names or descriptions,
  * when the gateway accepted it (the rule is `agentWriteChangesNames` in packages/api): a configured
  * agent created, changed or removed (console #250), an approved agent name change (MindStone-Agent
- * #543), and an agent description saved in Settings. A names read right after the write then lists
- * the agent as it now is.
+ * #543), and an agents config change (such as a description saved in Settings). A names read right
+ * after the write then lists the agent as it now is.
  */
 function clearNamesCache() {
   generation += 1;
