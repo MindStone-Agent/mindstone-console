@@ -46,7 +46,10 @@ let agents;
 let writeStatus;
 /** What the gateway received, in order. */
 let seen;
-/** While set, a status read waits here, with the answer it had on arrival, until the test releases it. */
+/**
+ * While set, a status read waits here, with the answer it had on arrival, until the test releases it
+ * (with 200, or with a failing status).
+ */
 let holdStatus;
 let heldStatus;
 
@@ -78,7 +81,7 @@ beforeAll(async () => {
         // The answer is the gateway's state when the read arrived.
         const body = statusBody();
         if (holdStatus) {
-          heldStatus.push(() => reply(200, body));
+          heldStatus.push((status = 200) => reply(status, status === 200 ? body : '{}'));
           return;
         }
         return reply(200, body);
@@ -220,23 +223,58 @@ describe('the model names after an agent write (#250)', () => {
     expect(statusReads()).toBe(1);
   });
 
-  it("a names read in flight when a write lands doesn't fill the kept names after it", async () => {
-    holdStatus = true;
-    const early = request(consoleServer)
-      .get('/api/mindstone-model-names')
-      .then((res) => res);
-    await new Promise((resolve) => {
-      const wait = () => (heldStatus.length > 0 ? resolve() : setTimeout(wait, 5));
-      wait();
-    });
+  it("a names read in flight when a write lands doesn't fill the kept names after it, and a read after the write doesn't wait for it", async () => {
+    const early = holdOneNamesRead();
+    await held();
     holdStatus = false;
     writeStatus = 201;
     expect((await write('post', 'agents', { id: 'writer', name: 'Writer' })).status).toBe(201);
+    // A names read after the write, while the one from before it is still held: its own gateway read.
+    const late = names();
+    // Until its own gateway read arrives, or long enough for it to have joined the held one.
+    await new Promise((resolve) => {
+      const until = Date.now() + 300;
+      const wait = () =>
+        statusReads() >= 2 || Date.now() > until ? resolve() : setTimeout(wait, 5);
+      wait();
+    });
     // The read that started before the write answers now, with the names from before it.
     heldStatus.splice(0).forEach((release) => release());
     expect((await early).body.names).toEqual(BEFORE);
+    expect(await late).toEqual({ ...BEFORE, 'mindstone/writer': 'Writer' });
+    expect(statusReads()).toBe(2);
+
+    expect(await names()).toEqual({ ...BEFORE, 'mindstone/writer': 'Writer' });
+    expect(statusReads()).toBe(2);
+  });
+
+  it('a names read in flight when a write lands and then failing leaves no failure kept: the next names read goes to the gateway', async () => {
+    const early = holdOneNamesRead();
+    await held();
+    holdStatus = false;
+    writeStatus = 201;
+    expect((await write('post', 'agents', { id: 'writer', name: 'Writer' })).status).toBe(201);
+    // The read that started before the write fails now.
+    heldStatus.splice(0).forEach((release) => release(502));
+    expect((await early).body.names).toEqual({});
 
     expect(await names()).toEqual({ ...BEFORE, 'mindstone/writer': 'Writer' });
     expect(statusReads()).toBe(2);
   });
 });
+
+/** Starts a names read whose gateway status read is held; resolves with the route's answer. */
+function holdOneNamesRead() {
+  holdStatus = true;
+  return request(consoleServer)
+    .get('/api/mindstone-model-names')
+    .then((res) => res);
+}
+
+/** Resolves once a status read is held at the gateway. */
+function held() {
+  return new Promise((resolve) => {
+    const wait = () => (heldStatus.length > 0 ? resolve() : setTimeout(wait, 5));
+    wait();
+  });
+}

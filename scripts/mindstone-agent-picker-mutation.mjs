@@ -8,7 +8,9 @@
  * ModelSelectorChatContext.tsx, and the create's wait for the models list in useAgentsApi.ts) and
  * the selection its header shows from the start (ModelSelectorContext.tsx), the names cache the admin
  * proxy clears after an agent write (api/server/routes/mindstone.js, the rule in
- * packages/api/src/mindstone/agentNamesWrite.ts, and the clear in mindstoneModelNames.js), the
+ * packages/api/src/mindstone/agentNamesWrite.ts, and the clear in mindstoneModelNames.js; its
+ * `if (pending === read)` guard is not mutated: without it a read from before a clear can end the
+ * shared read a later request started, which costs one more gateway read and never a wrong answer), the
  * names route's
  * `answeredBy` (api/server/routes/mindstoneModelNames.js and the rule it calls,
  * packages/api/src/mindstone/answeredBy.ts), the label rule and the four places that label a reply, and the MindStone endpoint's real
@@ -565,7 +567,41 @@ const MUTANTS = [
       },
     ],
     kills: [
-      afterWrite("a names read in flight when a write lands doesn't fill the kept names after it"),
+      afterWrite(
+        "a names read in flight when a write lands doesn't fill the kept names after it, and a read after the write doesn't wait for it",
+      ),
+    ],
+  },
+  {
+    id: 'D20',
+    name: 'a names read after a write joins the read in flight from before it',
+    edits: [
+      {
+        file: ROUTE,
+        find: '  generation += 1;\n  cached = { at: 0, value: null, ttl: CACHE_MS };\n  pending = null;\n',
+        replace: '  generation += 1;\n  cached = { at: 0, value: null, ttl: CACHE_MS };\n',
+      },
+    ],
+    kills: [
+      afterWrite(
+        "a names read in flight when a write lands doesn't fill the kept names after it, and a read after the write doesn't wait for it",
+      ),
+    ],
+  },
+  {
+    id: 'D21',
+    name: 'a names read in flight when a write lands keeps its failure after it',
+    edits: [
+      {
+        file: ROUTE,
+        find: '        if (started === generation) {\n          cached = { at: Date.now(), value: NOTHING, ttl: FAILURE_CACHE_MS };\n        }\n',
+        replace: '        cached = { at: Date.now(), value: NOTHING, ttl: FAILURE_CACHE_MS };\n',
+      },
+    ],
+    kills: [
+      afterWrite(
+        'a names read in flight when a write lands and then failing leaves no failure kept: the next names read goes to the gateway',
+      ),
     ],
   },
   {
