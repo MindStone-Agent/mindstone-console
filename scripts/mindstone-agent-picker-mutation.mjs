@@ -7,7 +7,8 @@
  * (useMindStoneModelNames.ts), the new agent's chat (ModelSelectorContext.tsx,
  * ModelSelectorChatContext.tsx, and the create's wait for the models list in useAgentsApi.ts) and
  * the selection its header shows from the start (ModelSelectorContext.tsx), the names cache the admin
- * proxy clears after an agent write (api/server/routes/mindstone.js, the rule in
+ * proxy clears after an agent write, an approved name change or a saved agent description
+ * (api/server/routes/mindstone.js, the rule in
  * packages/api/src/mindstone/agentNamesWrite.ts, and the clear in mindstoneModelNames.js; its
  * `if (pending === read)` guard is not mutated: without it a read from before a clear can end the
  * shared read a later request started, which costs one more gateway read and never a wrong answer), the
@@ -603,6 +604,42 @@ const MUTANTS = [
         'a names read in flight when a write lands and then failing leaves no failure kept: the next names read goes to the gateway',
       ),
     ],
+  },
+  {
+    id: 'D22',
+    name: 'an approved name change leaves the names cache as it was',
+    edits: [
+      {
+        file: AGENT_WRITE,
+        find: '    return APPROVE_PATH.test(path) && isAgentRename(body);\n',
+        replace: '    return false;\n',
+      },
+    ],
+    kills: [agentWrite('an approved agent name change changes the names')],
+  },
+  {
+    id: 'D23',
+    name: 'an approval of another kind clears the names cache',
+    edits: [
+      {
+        file: AGENT_WRITE,
+        find: '    return APPROVE_PATH.test(path) && isAgentRename(body);\n',
+        replace: '    return APPROVE_PATH.test(path);\n',
+      },
+    ],
+    kills: [agentWrite('an approval of another kind changes nothing')],
+  },
+  {
+    id: 'D24',
+    name: 'a description edit leaves the names cache as it was',
+    edits: [
+      {
+        file: AGENT_WRITE,
+        find: "  if (method === 'PATCH' && path === 'config/agents') {\n    return true;\n  }\n",
+        replace: '',
+      },
+    ],
+    kills: [agentWrite('a saved agent description changes the descriptions')],
   },
   {
     id: 'A1',
