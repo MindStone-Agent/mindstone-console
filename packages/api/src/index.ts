@@ -19,6 +19,7 @@ export * from './apiKeys';
 export * from './mindstone/accountState';
 export * from './mindstone/replyStatus';
 export * from './mindstone/answeredBy';
+export * from './mindstone/agentNamesWrite';
 export * from './mindstone/localProviderKey';
 export * from './mindstone/storedSecretOwner';
 /* MCP */

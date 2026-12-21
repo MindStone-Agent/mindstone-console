@@ -27,7 +27,12 @@ const {
   gatewayRequest,
   identityRefusal,
 } = require('~/server/services/MindStone/gateway');
-const { localProviderKeySourceProblem, storedSecretOwnerProblem } = require('@librechat/api');
+const {
+  agentWriteChangesNames,
+  localProviderKeySourceProblem,
+  storedSecretOwnerProblem,
+} = require('@librechat/api');
+const { clearNamesCache } = require('./mindstoneModelNames');
 const { HOST_ONLY_KEYS } = require('./hostOnlyKeys');
 
 const router = express.Router();
@@ -882,6 +887,11 @@ router.all('/admin/*path', requireForMethod, readKbDocument, readSkillDraft, asy
         `[mindstone] the gateway answered ${response.status}${isJson ? '' : ' with a body that is not JSON'}`,
       );
       return fail(502, { ok: false, error: "the MindStone gateway couldn't handle the request" });
+    }
+    // An agent created, changed or removed: the model names' kept answer is dropped before the page
+    // hears back, so the names it reads next are the gateway's own (console #250).
+    if (agentWriteChangesNames({ method: req.method, path, status: response.status })) {
+      clearNamesCache();
     }
     if (res.headersSent) {
       return res.end(text);

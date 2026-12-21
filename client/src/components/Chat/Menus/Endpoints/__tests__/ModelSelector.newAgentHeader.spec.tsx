@@ -2,10 +2,11 @@
  * The header of the chat a new agent opens (console #250): the real model selector, its real chat
  * provider, its real selection effects and model list, and the real new-chat path, with the
  * gateway's answers stubbed. An Admin is in a chat on another agent, opens New agent from the model
- * menu and saves. The names route keeps its answer for ten seconds, so the names read the create
- * starts still lacks the new agent. From the moment the new chat renders, the selected-model button
- * names the new agent: never the previous agent, never the raw `mindstone/<id>`. Every commit's
- * header text is recorded beside the conversation it belongs to.
+ * menu and saves. The names route answers as the real one does after an agent write: the admin
+ * proxy has cleared its kept answer, so the names read the create waits for lists the new agent.
+ * From the moment the new chat renders, the selected-model button names the new agent: never the
+ * previous agent, never the raw `mindstone/<id>`. Every commit's header text is recorded beside
+ * the conversation it belongs to.
  */
 import React, { Profiler } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -155,8 +156,11 @@ function serve() {
     [`GET ${ADMIN}/options`]: adminOptions(),
     [`GET ${ADMIN}`]: { ok: true, agents: [] },
     [`POST ${ADMIN}`]: () => {
-      // The gateway lists the new agent from now on; the names route's cached answer doesn't yet.
+      // The gateway lists the new agent from now on. The proxy cleared the names route's kept
+      // answer, so the next names read is the gateway's own, with the new agent: never the one
+      // kept from before the create.
       mockModels = { MindStone: [...(mockModels.MindStone ?? []), NEW_MODEL] };
+      namesAnswer = { ...BEFORE, [NEW_MODEL]: NEW_NAME };
       return { ok: true, agent: adminAgent({ id: NEW_ID, name: NEW_NAME, pairView: [] }) };
     },
   });
@@ -254,11 +258,10 @@ describe("the new agent's chat header (#250)", () => {
     renderPage();
     await waitFor(() => expect(header()).toBe(HELD_NAME));
     await openNewAgentForm();
-    // The names route already names the new agent: only the selection is in question here.
-    namesAnswer = { ...BEFORE, [NEW_MODEL]: NEW_NAME };
     const fromSave = shots.length;
     await saveAndOpenChat();
     expect(header()).toBe(NEW_NAME);
+    // Past the selection effects' own wait: the header still names the new agent.
     await pause(300);
     expect(header()).toBe(NEW_NAME);
     const headers = headersOnceNewChat(fromSave);
@@ -266,12 +269,12 @@ describe("the new agent's chat header (#250)", () => {
     expect(headers).toEqual(headers.map(() => NEW_NAME));
   });
 
-  it("while the names route's kept answer lacks the new agent, the header names it from its chat's first render, never by its id", async () => {
-    const { client } = renderPage();
+  it('the chat waits for the names read the create starts, and from its first render the header names the new agent, never the previous one or its id', async () => {
+    renderPage();
     await waitFor(() => expect(header()).toBe(HELD_NAME));
     await openNewAgentForm();
 
-    // The names read the create starts is held; the route's kept answer still lacks the agent.
+    // The names read the create starts is held.
     holdNames = true;
     await act(async () => {
       fireEvent.click(screen.getByTestId('ms-agent-form-save'));
@@ -287,38 +290,12 @@ describe("the new agent's chat header (#250)", () => {
     await waitFor(() => expect(conversation?.model).toBe(NEW_MODEL));
     expect(conversation?.conversationId).toBe('new');
     expect(header()).toBe(NEW_NAME);
-    // Past the selection effects' own wait: the header still names the new agent.
     await pause(300);
     expect(header()).toBe(NEW_NAME);
 
-    // The next names read, held, then answering with the agent named.
-    namesAnswer = { ...BEFORE, [NEW_MODEL]: NEW_NAME };
-    const next = client.invalidateQueries(['mindstoneModelNames']);
-    await waitFor(() => expect(heldNames.length).toBeGreaterThan(0));
-    expect(header()).toBe(NEW_NAME);
-    await releaseNames();
-    await act(async () => {
-      await next;
-    });
-    expect(header()).toBe(NEW_NAME);
-
     const headers = headersOnceNewChat(fromSave);
+    expect(headers).not.toContain(HELD_NAME);
     expect(headers).toEqual(headers.map(() => NEW_NAME));
     expect(shots.map((shot) => shot.header)).not.toContain(NEW_MODEL);
-  });
-
-  it("a name the names route already gives the new agent is the one shown, not the create's", async () => {
-    renderPage();
-    await waitFor(() => expect(header()).toBe(HELD_NAME));
-    await openNewAgentForm();
-    // The route tells two agents of one name apart by adding the id: that is the name to show.
-    const routeName = `${NEW_NAME} (${NEW_ID})`;
-    namesAnswer = { ...BEFORE, [NEW_MODEL]: routeName };
-    const fromSave = shots.length;
-    await saveAndOpenChat();
-    await pause(300);
-    expect(header()).toBe(routeName);
-    const headers = headersOnceNewChat(fromSave);
-    expect(headers).toEqual(headers.map(() => routeName));
   });
 });

@@ -6,7 +6,9 @@
  * ModelSelectorContext.tsx), the model list the menu shows
  * (useMindStoneModelNames.ts), the new agent's chat (ModelSelectorContext.tsx,
  * ModelSelectorChatContext.tsx, and the create's wait for the models list in useAgentsApi.ts) and
- * the name its header shows from the start (ModelSelectorContext.tsx, useMindStoneModelNames.ts), the
+ * the selection its header shows from the start (ModelSelectorContext.tsx), the names cache the admin
+ * proxy clears after an agent write (api/server/routes/mindstone.js, the rule in
+ * packages/api/src/mindstone/agentNamesWrite.ts, and the clear in mindstoneModelNames.js), the
  * names route's
  * `answeredBy` (api/server/routes/mindstoneModelNames.js and the rule it calls,
  * packages/api/src/mindstone/answeredBy.ts), the label rule and the four places that label a reply, and the MindStone endpoint's real
@@ -63,6 +65,8 @@ const CONVO = 'client/src/components/Conversations/Convo.tsx';
 const SEARCH_MESSAGE = 'client/src/components/Chat/Messages/SearchMessage.tsx';
 const CONVO_ICON = 'client/src/components/Conversations/ConversationEndpointIcon.tsx';
 const ROUTE = 'api/server/routes/mindstoneModelNames.js';
+const PROXY = 'api/server/routes/mindstone.js';
+const AGENT_WRITE = 'packages/api/src/mindstone/agentNamesWrite.ts';
 const ANSWERED_BY = 'packages/api/src/mindstone/answeredBy.ts';
 const YAML = 'mindstone/librechat.yaml';
 
@@ -80,6 +84,8 @@ const ICON_SPEC =
 const ROUTE_SPEC = 'server/routes/__tests__/mindstoneModelNames.spec.js';
 const WIRE_SPEC = 'src/agents/__tests__/mindstoneNoModelOverride.spec.ts';
 const ANSWERED_BY_SPEC = 'src/mindstone/answeredBy.spec.ts';
+const AGENT_WRITE_SPEC = 'src/mindstone/agentNamesWrite.spec.ts';
+const NAMES_AFTER_WRITE_SPEC = 'server/routes/__tests__/mindstoneNamesAfterAgentWrite.spec.js';
 const NEW_CHAT_SPEC =
   'src/components/Chat/Menus/Endpoints/__tests__/ModelSelectorContext.newAgentChat.spec.tsx';
 const HEADER_SPEC =
@@ -98,6 +104,12 @@ const route = (name) => [API, ROUTE_SPEC, `${NAMES_204} who answered (#250) ${na
 const rule = (name) => [PKG, ANSWERED_BY_SPEC, `answeredByFor ${name}`];
 const newChat = (name) => [CLIENT, NEW_CHAT_SPEC, `the new agent's chat ${name}`];
 const newHeader = (name) => [CLIENT, HEADER_SPEC, `the new agent's chat header (#250) ${name}`];
+const afterWrite = (name) => [
+  API,
+  NAMES_AFTER_WRITE_SPEC,
+  `the model names after an agent write (#250) ${name}`,
+];
+const agentWrite = (name) => [PKG, AGENT_WRITE_SPEC, `agentWriteChangesNames ${name}`];
 const wire = (name) => [PKG, WIRE_SPEC, `no model override on the wire (#250) ${name}`];
 
 const SITE_KILLS = [
@@ -495,22 +507,6 @@ const MUTANTS = [
     ],
   },
   {
-    id: 'D13',
-    name: "the new chat's header is shown before the new agent's name is known",
-    edits: [
-      {
-        file: SELECTOR_CONTEXT,
-        find: '      seedMindStoneAgentName(queryClient, model, agent.name);\n',
-        replace: '',
-      },
-    ],
-    kills: [
-      newHeader(
-        "while the names route's kept answer lacks the new agent, the header names it from its chat's first render, never by its id",
-      ),
-    ],
-  },
-  {
     id: 'D14',
     name: "the new chat's header reads the previous agent until the selection effects catch up",
     edits: [
@@ -525,19 +521,51 @@ const MUTANTS = [
     ],
   },
   {
-    id: 'D15',
-    name: "the create's name replaces the one the names route gives",
+    id: 'D16',
+    name: 'an agent write leaves the names cache as it was',
+    edits: [{ file: PROXY, find: '      clearNamesCache();\n', replace: '' }],
+    kills: [
+      afterWrite(
+        'a successful POST agents clears the kept names: the next names read goes to the gateway and lists the agents as they now are',
+      ),
+    ],
+  },
+  {
+    id: 'D17',
+    name: 'a refused write clears the names cache',
     edits: [
       {
-        file: NAMES_HOOK,
-        find: '  if (!info || !shown || info.names?.[model] !== undefined) return;\n',
-        replace: '  if (!info || !shown) return;\n',
+        file: AGENT_WRITE,
+        find: '  if (status < 200 || status > 299) {\n    return false;\n  }\n',
+        replace: '',
+      },
+    ],
+    kills: [agentWrite('a refused or failed write changes nothing')],
+  },
+  {
+    id: 'D18',
+    name: 'a read clears the names cache',
+    edits: [
+      {
+        file: AGENT_WRITE,
+        find: "  if (method === 'PATCH' || method === 'DELETE') {\n",
+        replace: "  if (method === 'PATCH' || method === 'DELETE' || method === 'GET') {\n",
+      },
+    ],
+    kills: [agentWrite('a read changes nothing')],
+  },
+  {
+    id: 'D19',
+    name: 'a names read in flight when a write lands fills the names cache after it',
+    edits: [
+      {
+        file: ROUTE,
+        find: '        if (started === generation) {\n          cached = { at: Date.now(), value, ttl: CACHE_MS };\n        }\n',
+        replace: '        cached = { at: Date.now(), value, ttl: CACHE_MS };\n',
       },
     ],
     kills: [
-      newHeader(
-        "a name the names route already gives the new agent is the one shown, not the create's",
-      ),
+      afterWrite("a names read in flight when a write lands doesn't fill the kept names after it"),
     ],
   },
   {

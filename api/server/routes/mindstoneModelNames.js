@@ -55,6 +55,8 @@ const NOTHING = { names: {}, descriptions: {} };
 let cached = { at: 0, value: null, ttl: CACHE_MS };
 /** One gateway read at a time, shared by the requests that arrive while it runs. */
 let pending = null;
+/** Moves on each clear, so a read started before a clear never fills the cache after it. */
+let generation = 0;
 
 /**
  * What a description may not hold, as on the gateway and in the Settings card: control,
@@ -169,9 +171,12 @@ async function readNames() {
 function currentNames() {
   if (cached.value && Date.now() - cached.at < cached.ttl) return Promise.resolve(cached.value);
   if (!pending) {
-    pending = readNames()
+    const started = generation;
+    const read = readNames()
       .then((value) => {
-        cached = { at: Date.now(), value, ttl: CACHE_MS };
+        if (started === generation) {
+          cached = { at: Date.now(), value, ttl: CACHE_MS };
+        }
         return value;
       })
       .catch((error) => {
@@ -179,14 +184,30 @@ function currentNames() {
           '[mindstone] could not read agent names for the model menu:',
           error?.message ?? error,
         );
-        cached = { at: Date.now(), value: NOTHING, ttl: FAILURE_CACHE_MS };
+        if (started === generation) {
+          cached = { at: Date.now(), value: NOTHING, ttl: FAILURE_CACHE_MS };
+        }
         return NOTHING;
       })
       .finally(() => {
-        pending = null;
+        if (pending === read) {
+          pending = null;
+        }
       });
+    pending = read;
   }
   return pending;
+}
+
+/**
+ * Drops the kept names, and any read still in flight, so the next request reads the gateway
+ * again. The admin proxy calls it when a configured agent was created, changed or removed
+ * (console #250): a names read right after the write then lists the agent as it now is.
+ */
+function clearNamesCache() {
+  generation += 1;
+  cached = { at: 0, value: null, ttl: CACHE_MS };
+  pending = null;
 }
 
 /**
@@ -249,9 +270,8 @@ router.get('/', requireJwtAuth, mindStoneUserLimiter, async (req, res) => {
 
 router.namesFromStatus = namesFromStatus;
 router.descriptionsFromStatus = descriptionsFromStatus;
-router.resetCache = () => {
-  cached = { at: 0, value: null, ttl: CACHE_MS };
-  pending = null;
-};
+router.clearNamesCache = clearNamesCache;
+/** The specs' name for the same clear. */
+router.resetCache = clearNamesCache;
 
 module.exports = router;

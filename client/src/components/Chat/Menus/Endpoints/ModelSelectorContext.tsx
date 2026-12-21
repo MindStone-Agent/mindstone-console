@@ -13,10 +13,7 @@ import type * as t from 'librechat-data-provider';
 import type { Endpoint, SelectedValues } from '~/common';
 import { useAgentsMapContext, useAssistantsMapContext, useLiveAnnouncer } from '~/Providers';
 import { useSelectorEffects, useKeyDialog, useEndpoints, useLocalize } from '~/hooks';
-import {
-  MINDSTONE_ENDPOINT,
-  seedMindStoneAgentName,
-} from '~/hooks/Endpoint/useMindStoneModelNames';
+import { MINDSTONE_ENDPOINT } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { useGetEndpointsQuery, useListAgentsQuery } from '~/data-provider';
 import { useModelSelectorChatContext } from './ModelSelectorChatContext';
 import { visibleText } from '~/components/MindStone/visibleText';
@@ -282,8 +279,8 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
    * agent was saved. The dialog can't be dismissed while a save runs, so this always answers
    * the dialog that is open. The header names the new agent from the moment its chat renders:
    * the selection is set here, as a row click sets it, not left to the selection effects, which
-   * follow the chat only after a wait; and the agent's name, from the create's answer, goes into
-   * the names already read when the names route's kept answer still lacks it.
+   * follow the chat only after a wait. Its name is in the names the create read again: the admin
+   * proxy clears the names route's kept answer when an agent is written.
    */
   const handleNewAgentCreated = useCallback(
     (agent: { id: string; name?: string }) => {
@@ -301,7 +298,6 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
         });
         return;
       }
-      seedMindStoneAgentName(queryClient, model, agent.name);
       setSelectedValues({ endpoint: MINDSTONE_ENDPOINT, model, modelSpec: '' });
       newConversationAfterRender({ preset: { endpoint: MINDSTONE_ENDPOINT, model } });
     },

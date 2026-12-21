@@ -1,0 +1,242 @@
+/**
+ * The model names after an agent write (console #250): the names route (routes/mindstoneModelNames.js) keeps
+ * the gateway's answer for ten seconds, and the admin proxy (routes/mindstone.js) clears it when a configured
+ * agent is created, changed or removed and the gateway accepted it. Both routes run here against one stub
+ * gateway that records each request as it arrives:
+ * - after a successful POST, PATCH or DELETE of an agent, the next names read goes to the gateway and lists
+ *   the agents as they now are, never the answer kept from before;
+ * - a refused write (4xx) and a read leave the kept answer as it was;
+ * - a names read already in flight when the write lands doesn't fill the cache after it.
+ * scripts/mindstone-agent-picker-mutation.mjs breaks each rule and checks the test named for it fails.
+ */
+const http = require('http');
+const express = require('express');
+const request = require('supertest');
+const {
+  testIdentityKey,
+} = require('../../../../packages/api/src/utils/__tests__/helpers/identity');
+
+jest.mock('@librechat/data-schemas', () => ({
+  ...jest.requireActual('@librechat/data-schemas'),
+  logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() },
+}));
+jest.mock('~/server/middleware', () => ({
+  requireJwtAuth: (req, res, next) =>
+    req.user ? next() : res.status(401).json({ message: 'Unauthorized' }),
+}));
+jest.mock('~/server/middleware/limiters/mindstoneUserLimiter', () => ({
+  mindStoneUserLimiter: (req, res, next) => next(),
+}));
+jest.mock('~/server/middleware/roles/capabilities', () => ({
+  requireCapability: () => (req, res, next) => next(),
+}));
+
+const KEY = testIdentityKey();
+const ADMIN = { id: '6650f1c2a9b3e4d5f6a7b801', role: 'ADMIN' };
+const ETAG = '"0123456789abcdef0123456789abcdef"';
+const IF_MATCH = `ifMatch=${encodeURIComponent(ETAG)}`;
+
+let gateway;
+let consoleServer;
+let savedEnv;
+let savedAgent;
+/** The configured agents the gateway has now, by id. */
+let agents;
+/** The gateway's status for the next agent write (2xx writes it). */
+let writeStatus;
+/** What the gateway received, in order. */
+let seen;
+/** While set, a status read waits here, with the answer it had on arrival, until the test releases it. */
+let holdStatus;
+let heldStatus;
+
+function statusBody() {
+  return JSON.stringify({
+    system: { agents: Object.entries(agents).map(([agentId, name]) => ({ agentId, name })) },
+  });
+}
+
+beforeAll(async () => {
+  savedEnv = Object.fromEntries(
+    [
+      'MINDSTONE_GATEWAY_URL',
+      'MINDSTONE_GATEWAY_TOKEN',
+      'MINDSTONE_ADMIN_TOKEN',
+      'MINDSTONE_IDENTITY_SIGNING_KEY',
+    ].map((name) => [name, process.env[name]]),
+  );
+  gateway = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      seen.push(`${req.method} ${req.url}`);
+      const reply = (status, body) => {
+        res.writeHead(status, { 'content-type': 'application/json', etag: ETAG });
+        res.end(body);
+      };
+      if (req.method === 'GET' && req.url === '/admin/status') {
+        // The answer is the gateway's state when the read arrived.
+        const body = statusBody();
+        if (holdStatus) {
+          heldStatus.push(() => reply(200, body));
+          return;
+        }
+        return reply(200, body);
+      }
+      const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+      const id = req.url.match(/^\/admin\/agents\/([^/?]+)/)?.[1];
+      const accepted = writeStatus >= 200 && writeStatus < 300;
+      if (req.method === 'POST' && req.url === '/admin/agents') {
+        if (accepted) agents[body.id] = body.name;
+        return reply(writeStatus, JSON.stringify({ ok: accepted }));
+      }
+      if (req.method === 'PATCH' && id) {
+        if (accepted) agents[id] = body.name;
+        return reply(writeStatus, JSON.stringify({ ok: accepted }));
+      }
+      if (req.method === 'DELETE' && id) {
+        if (accepted) delete agents[id];
+        return reply(writeStatus, JSON.stringify({ ok: accepted }));
+      }
+      if (req.method === 'GET' && /^\/admin\/agents(\/options)?$/.test(req.url)) {
+        return reply(200, JSON.stringify({ ok: true, agents: [] }));
+      }
+      return reply(404, '{"ok":false}');
+    });
+  });
+  await new Promise((resolve) => gateway.listen(0, '127.0.0.1', resolve));
+  process.env.MINDSTONE_GATEWAY_URL = `http://127.0.0.1:${gateway.address().port}/v1`;
+  process.env.MINDSTONE_GATEWAY_TOKEN = 'service-token-synthetic';
+  process.env.MINDSTONE_ADMIN_TOKEN = 'admin-token-synthetic';
+  process.env.MINDSTONE_IDENTITY_SIGNING_KEY = KEY.privateKey;
+
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { ...ADMIN };
+    next();
+  });
+  app.use('/api/mindstone', require('../mindstone'));
+  app.use('/api/mindstone-model-names', require('../mindstoneModelNames'));
+  savedAgent = http.globalAgent;
+  http.globalAgent = new http.Agent({ keepAlive: false });
+  await new Promise((resolve) => {
+    consoleServer = app.listen(0, '127.0.0.1', resolve);
+  });
+});
+
+afterAll(async () => {
+  http.globalAgent = savedAgent;
+  await new Promise((resolve) => consoleServer.close(resolve));
+  await new Promise((resolve) => gateway.close(resolve));
+  for (const [name, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+});
+
+beforeEach(() => {
+  require('../mindstoneModelNames').clearNamesCache();
+  agents = { default: 'Juniper', analyst: 'Threat Analyst' };
+  writeStatus = 200;
+  seen = [];
+  holdStatus = false;
+  heldStatus = [];
+});
+
+const statusReads = () => seen.filter((line) => line === 'GET /admin/status').length;
+
+async function names() {
+  const res = await request(consoleServer).get('/api/mindstone-model-names');
+  expect(res.status).toBe(200);
+  return res.body.names;
+}
+
+/** One agent write through the proxy, as the Agents page sends it. */
+function write(method, path, body = {}) {
+  return request(consoleServer)[method](`/api/mindstone/admin/${path}`).send(body);
+}
+
+const BEFORE = { 'mindstone/default': 'Juniper', 'mindstone/analyst': 'Threat Analyst' };
+
+/** The three agent writes, each with what the names read after it lists. */
+const WRITES = [
+  {
+    label: 'POST agents',
+    send: () => write('post', 'agents', { id: 'writer', name: 'Writer' }),
+    after: { ...BEFORE, 'mindstone/writer': 'Writer' },
+  },
+  {
+    label: 'PATCH agents/<id>',
+    send: () => write('patch', `agents/analyst?${IF_MATCH}`, { name: 'Alert Reader' }),
+    after: { ...BEFORE, 'mindstone/analyst': 'Alert Reader' },
+  },
+  {
+    label: 'DELETE agents/<id>',
+    send: () => write('delete', `agents/analyst?${IF_MATCH}`),
+    after: { 'mindstone/default': 'Juniper' },
+  },
+];
+
+describe('the model names after an agent write (#250)', () => {
+  it.each(WRITES.map((entry) => [entry.label, entry]))(
+    'a successful %s clears the kept names: the next names read goes to the gateway and lists the agents as they now are',
+    async (_label, entry) => {
+      expect(await names()).toEqual(BEFORE);
+      // Kept: a second read doesn't ask the gateway.
+      expect(await names()).toEqual(BEFORE);
+      expect(statusReads()).toBe(1);
+
+      writeStatus = entry.label === 'POST agents' ? 201 : 200;
+      const res = await entry.send();
+      expect(res.status).toBe(writeStatus);
+
+      expect(await names()).toEqual(entry.after);
+      expect(statusReads()).toBe(2);
+    },
+  );
+
+  it.each(WRITES.map((entry) => [entry.label, entry]))(
+    'a refused %s leaves the kept names as they were',
+    async (_label, entry) => {
+      expect(await names()).toEqual(BEFORE);
+      for (const status of [400, 409, 412, 422]) {
+        writeStatus = status;
+        const res = await entry.send();
+        expect([status, res.status]).toEqual([status, status]);
+        expect([status, await names()]).toEqual([status, BEFORE]);
+      }
+      expect(statusReads()).toBe(1);
+    },
+  );
+
+  it('a read of the agents leaves the kept names as they were', async () => {
+    expect(await names()).toEqual(BEFORE);
+    for (const path of ['agents', 'agents/options']) {
+      const res = await request(consoleServer).get(`/api/mindstone/admin/${path}`);
+      expect([path, res.status]).toEqual([path, 200]);
+    }
+    expect(await names()).toEqual(BEFORE);
+    expect(statusReads()).toBe(1);
+  });
+
+  it("a names read in flight when a write lands doesn't fill the kept names after it", async () => {
+    holdStatus = true;
+    const early = request(consoleServer)
+      .get('/api/mindstone-model-names')
+      .then((res) => res);
+    await new Promise((resolve) => {
+      const wait = () => (heldStatus.length > 0 ? resolve() : setTimeout(wait, 5));
+      wait();
+    });
+    holdStatus = false;
+    writeStatus = 201;
+    expect((await write('post', 'agents', { id: 'writer', name: 'Writer' })).status).toBe(201);
+    // The read that started before the write answers now, with the names from before it.
+    heldStatus.splice(0).forEach((release) => release());
+    expect((await early).body.names).toEqual(BEFORE);
+
+    expect(await names()).toEqual({ ...BEFORE, 'mindstone/writer': 'Writer' });
+    expect(statusReads()).toBe(2);
+  });
+});
