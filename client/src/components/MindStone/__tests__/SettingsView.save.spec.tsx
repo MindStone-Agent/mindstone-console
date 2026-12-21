@@ -1,7 +1,7 @@
 import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import SettingsView from '../SettingsView';
 import { changedOnly } from '../configPatch';
+import SettingsView from '../SettingsView';
 
 // One localize function for every render, as the real hook gives: a new one each render would reload the page's
 // config on every render and reset the draft under the test.
@@ -12,15 +12,21 @@ jest.mock('~/hooks', () => ({
 }));
 
 const mockGet = jest.fn();
+const mockPost = jest.fn();
 const mockPatch = jest.fn();
 jest.mock('librechat-data-provider', () => ({
   ...jest.requireActual('librechat-data-provider'),
   request: {
     get: (...args: unknown[]) => mockGet(...args),
-    post: jest.fn(),
+    post: (...args: unknown[]) => mockPost(...args),
     patch: (...args: unknown[]) => mockPatch(...args),
   },
 }));
+
+const BASE = '/api/mindstone/admin';
+/** The gateway's 409 (name_folded) when storing a secret whose name another stored secret's name folds onto. */
+const nameFolded = (name: string) =>
+  `another stored secret's name differs from ${name} only in case or in letters the gateway host's filesystem treats as the same; remove or rename that one on the gateway host, then store this one`;
 
 /**
  * The channels section as GET admin/config shows it on an install whose host set a connector's settings: Synapse's
@@ -140,6 +146,53 @@ describe('MindStone settings: the section editor saves only what changed', () =>
     fireEvent.click(screen.getByText('com_mindstone_save_section'));
     await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(1));
     expect(mockPatch.mock.calls[0][1]).toEqual({});
+  });
+});
+
+describe('MindStone settings: storing a secret', () => {
+  beforeEach(() => {
+    mockGet.mockImplementation((url: string) => {
+      if (url.endsWith('/status')) {
+        return Promise.resolve({
+          onboarded: true,
+          steps: {},
+          system: { ok: true, connectors: [] },
+        });
+      }
+      if (url.endsWith('/config')) return Promise.resolve({ config: {}, etag: 'e1' });
+      return Promise.resolve({ permissions: { advancedSettings: true } });
+    });
+  });
+  afterEach(() => {
+    mockGet.mockReset();
+    mockPost.mockReset();
+  });
+
+  it("shows the gateway's sentence when it refuses to store a secret (409)", async () => {
+    mockPost.mockRejectedValue({
+      response: { status: 409, data: { ok: false, error: nameFolded('mcp-docs.token') } },
+    });
+    render(
+      <MemoryRouter>
+        <SettingsView />
+      </MemoryRouter>,
+    );
+    fireEvent.change(await screen.findByLabelText('com_mindstone_secret_name'), {
+      target: { value: 'mcp-docs.token' },
+    });
+    fireEvent.change(screen.getByLabelText('com_mindstone_secret_value'), {
+      target: { value: 'FAKE-value' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_store' }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    expect(mockPost).toHaveBeenCalledWith(`${BASE}/secrets/mcp-docs.token`, {
+      value: 'FAKE-value',
+    });
+    const card = screen
+      .getByRole('heading', { name: 'com_mindstone_store_secret' })
+      .closest('section');
+    await waitFor(() => expect(card).toHaveTextContent(nameFolded('mcp-docs.token')));
+    expect(card).not.toHaveTextContent('com_mindstone_secret_not_stored');
   });
 });
 

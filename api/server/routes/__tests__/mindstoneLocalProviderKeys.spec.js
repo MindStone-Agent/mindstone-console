@@ -61,7 +61,14 @@ const LOCAL = [
 ];
 /** Ollama Cloud's two variables (MindStone-Agent's names). */
 const CLOUD = ['OLLAMA_API_KEY', 'MINDSTONE_OLLAMA_CLOUD_API_KEY'];
-const CLOUD_FIX = 'rename the variable to OLLAMA_API_KEY or MINDSTONE_OLLAMA_CLOUD_API_KEY';
+const { providerKeyFix } = require('@librechat/api');
+/** The fixes, in the gateway's words (PROVIDER_KEY_TEXTS). */
+const CLOUD_FIX = providerKeyFix('ollama-cloud');
+const LOCAL_FIX = {
+  ollama: providerKeyFix('ollama'),
+  lmstudio: providerKeyFix('lmstudio'),
+  'openai-compatible': providerKeyFix('local-openai'),
+};
 /** Every other source: other variables, a template, a command, another provider's own variable, not a name. */
 const refusedFor = (own) => [
   'ANTHROPIC_API_KEY',
@@ -150,7 +157,7 @@ describe('a local provider registration through the proxy', () => {
       const res = await register('manage', preset, { env, baseUrl: 'http://127.0.0.1:9/v1' });
       expect([env, res.status]).toEqual([env, 400]);
       expect([env, res.body.ok]).toEqual([env, false]);
-      expect([env, res.body.error.includes(`rename the variable to ${own}`)]).toEqual([env, true]);
+      expect([env, res.body.error.includes(LOCAL_FIX[preset])]).toEqual([env, true]);
       expect([env, seen.length]).toEqual([env, 0]);
     }
   });
@@ -189,7 +196,7 @@ describe('a local provider registration through the proxy', () => {
     for (const [preset, body] of [
       ['ollama', { secret: 'ollama.key' }],
       ['lmstudio', { baseUrl: 'http://127.0.0.1:1234/v1' }],
-      ['ollama-cloud', { secret: 'cloud.key' }],
+      ['ollama-cloud', { secret: 'ollama-cloud.key' }],
     ]) {
       seen = [];
       const res = await register('manage', preset, body);
