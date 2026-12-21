@@ -5,9 +5,9 @@
  * - Only a 201 closes it: `onCreated` gets the agent as the gateway answered, once the names and
  *   models have been read again. A refusal keeps it open with the sentence under its field.
  * - Cancel and Escape close it and send nothing.
- * - While a save runs it can't be dismissed: Cancel waits (the form's own rule), and Escape and a
- *   click outside do nothing. A save then never answers for a dialog that was closed or opened
- *   again.
+ * - While a save runs, and until the reads it starts again have answered, it can't be dismissed:
+ *   Cancel waits (the form's own rule), and Escape and a click outside do nothing. A save then
+ *   never answers for a dialog that was closed or opened again.
  * - When the install can't make an agent (`canCreate: false`), the form shows the gateway's reason
  *   beside Save.
  *
