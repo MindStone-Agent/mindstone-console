@@ -9,6 +9,7 @@
 import { join } from 'path';
 import { readFileSync } from 'fs';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
 import WebTools, { BRAVE_TOKEN_FILE } from '../WebTools';
 import english from '~/locales/en/translation.json';
 
@@ -222,6 +223,27 @@ it('turning them back on asks for advanced settings inline, then saves', async (
   expect(mockPatch).toHaveBeenLastCalledWith(`${BASE}/config/tools?ifMatch=%22e1%22`, {
     web: { enabled: true },
   });
+});
+
+it('while the grant runs, Turn on and Cancel say why they wait', async () => {
+  config = { tools: { web: { enabled: false } } };
+  const held = holdNextGrant(mockPost);
+  renderCard();
+  fireEvent.click(screen.getByTestId('ms-web-switch'));
+  const panel = await screen.findByTestId('ms-web-advanced');
+  fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
+    target: { value: 'enable advanced settings' },
+  });
+  const turnOn = within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' });
+  expect(turnOn).toBeEnabled();
+  fireEvent.click(turnOn);
+  expectGrantWaits(
+    panel,
+    'com_mindstone_turn_on_and_save',
+    'com_mindstone_cancel',
+    'com_mindstone_advanced_turning_on',
+  );
+  await held.release();
 });
 
 it('a Brave key goes to the secrets endpoint and the config refers to it by tokenFile, never by value', async () => {
