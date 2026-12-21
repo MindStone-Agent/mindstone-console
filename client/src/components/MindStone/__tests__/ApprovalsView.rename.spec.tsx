@@ -121,7 +121,7 @@ describe('MindStone approvals: the agent renamed from chat (MindStone-Agent #543
       const sentence = `The gateway says no: ${code}.`;
       mockPost.mockRejectedValue({
         response: {
-          status: code.startsWith('name_') || code === 'agent_gone' ? 409 : 422,
+          status: code === 'name_invalid' || code === 'identity_host_set' ? 422 : 409,
           data: { ok: false, error: sentence, code },
         },
       });
