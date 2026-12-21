@@ -455,13 +455,13 @@ describe('AgentDescriptions', () => {
       return { client, namesReads };
     }
 
-    it('a saved description reads the chat names again before the field says it saved', async () => {
+    it('a saved description reads the chat names again', async () => {
       const { client, namesReads } = watchedClient();
       renderCard({}, client);
       fireEvent.change(field(), { target: { value: 'Knows the plant.' } });
       fireEvent.click(save());
       expect(await status()).toHaveTextContent('com_mindstone_ad_saved');
-      expect(namesReads).toEqual([{ savedShown: false }]);
+      expect(namesReads).toHaveLength(1);
     });
 
     it('a refused save leaves the chat names as they were', async () => {

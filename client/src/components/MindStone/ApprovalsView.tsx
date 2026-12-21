@@ -663,8 +663,7 @@ export default function MindStoneApprovalsView() {
         `${BASE}/approvals/${encodeURIComponent(decided.id)}/${decision}`,
         body,
       )) as { result?: ApproveResult } | undefined;
-      // An approved name change: the chat's agent names are read again before the page says so,
-      // so the model menu and the chat header show the new name at once (the Agents page does the
+      // An approved name change: the chat's agent names are read again (the Agents page does the
       // same after its writes).
       if (decision === 'approve' && answer?.result?.kind === 'agent_rename') {
         await queryClient.invalidateQueries(NAMES_KEY);

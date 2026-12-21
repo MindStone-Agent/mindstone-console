@@ -689,7 +689,7 @@ const MUTANTS = [
     ],
     kills: [
       renameNames(
-        'an approved name change reads the chat names again before the page says the name changed',
+        'an approved name change reads the chat names again',
       ),
     ],
   },
@@ -705,7 +705,7 @@ const MUTANTS = [
     ],
     kills: [
       descriptionNames(
-        'a saved description reads the chat names again before the field says it saved',
+        'a saved description reads the chat names again',
       ),
     ],
   },

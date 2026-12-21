@@ -165,8 +165,7 @@ function DescriptionField({
       await request.patch(`${BASE}/config/agents${query}`, {
         [agent.id]: { description: check.value },
       });
-      // The chat's agent names (and descriptions) are read again before the field says it saved, so
-      // the model menu shows the new description at once.
+      // The chat's agent names (and descriptions) are read again after a save.
       await queryClient.invalidateQueries(NAMES_KEY);
       setMessage({
         ok: true,
