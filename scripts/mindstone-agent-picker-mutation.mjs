@@ -3,7 +3,9 @@
  * Mutation check for the header agent picker for Admins and who answered (console #250): the picker's
  * "Your agents" heading and New agent row (EndpointItem.tsx), the New agent dialog and its host
  * (NewAgentDialog.tsx, ModelSelector.tsx, ModelSelectorContext.tsx), the model list the menu shows
- * (useMindStoneModelNames.ts), the new agent's chat (ModelSelectorContext.tsx), the names route's
+ * (useMindStoneModelNames.ts), the new agent's chat (ModelSelectorContext.tsx,
+ * ModelSelectorChatContext.tsx, and the create's wait for the models list in useAgentsApi.ts), the
+ * names route's
  * `answeredBy` (api/server/routes/mindstoneModelNames.js and the rule it calls,
  * packages/api/src/mindstone/answeredBy.ts), the label rule and the four places that label a reply, and the MindStone endpoint's real
  * configuration (mindstone/librechat.yaml) for what a chat, a title and a summary send.
@@ -49,6 +51,8 @@ const ENDPOINTS = 'client/src/components/Chat/Menus/Endpoints';
 const ITEM = `${ENDPOINTS}/components/EndpointItem.tsx`;
 const SELECTOR = `${ENDPOINTS}/ModelSelector.tsx`;
 const SELECTOR_CONTEXT = `${ENDPOINTS}/ModelSelectorContext.tsx`;
+const CHAT_CONTEXT = `${ENDPOINTS}/ModelSelectorChatContext.tsx`;
+const AGENTS_API = 'client/src/components/MindStone/agents/useAgentsApi.ts';
 const DIALOG = 'client/src/components/MindStone/agents/NewAgentDialog.tsx';
 const NAMES_HOOK = 'client/src/hooks/Endpoint/useMindStoneModelNames.ts';
 const MESSAGE_ACTIONS = 'client/src/hooks/Messages/useMessageActions.tsx';
@@ -405,8 +409,8 @@ const MUTANTS = [
     edits: [
       {
         file: SELECTOR_CONTEXT,
-        find: '      if (models?.[MINDSTONE_ENDPOINT]?.includes(model) !== true) {\n',
-        replace: '      if (false) {\n',
+        find: '      const listed = models?.[MINDSTONE_ENDPOINT]?.includes(model) === true;\n',
+        replace: '      const listed = true;\n',
       },
     ],
     kills: [
@@ -414,6 +418,46 @@ const MUTANTS = [
         "a new agent the list doesn't name opens no chat on another agent: the conversation stays and a line says it was saved",
       ),
       newChat('a failed read of the list opens no chat either, and says the agent was saved'),
+    ],
+  },
+  {
+    id: 'D10',
+    name: "the create's models read cut short by a names re-read",
+    edits: [
+      { file: AGENTS_API, find: '    await modelsReadsSettled(queryClient);\n', replace: '' },
+    ],
+    kills: [
+      newChat(
+        'a names read that cuts the models read short: the chat still opens on the new agent once the list names it',
+      ),
+    ],
+  },
+  {
+    id: 'D11',
+    name: 'a save that answers after the dialog closed still opens a chat',
+    edits: [
+      {
+        file: SELECTOR_CONTEXT,
+        find: '      if (!stillOpen || !listed) {\n',
+        replace: '      if (!listed) {\n',
+      },
+    ],
+    kills: [picker('Escape while saving: no chat, the saved message shows')],
+  },
+  {
+    id: 'D3c',
+    name: 'the after-render queue bypassed',
+    edits: [
+      {
+        file: CHAT_CONTEXT,
+        find: '    (params: NewConversationParams) => setQueuedNewChat(params),\n',
+        replace: '    (params: NewConversationParams) => newConversationRef.current(params),\n',
+      },
+    ],
+    kills: [
+      newChat(
+        'opens as a new conversation on mindstone/<id>, after the list the create read is rendered',
+      ),
     ],
   },
   {
@@ -599,9 +643,7 @@ const MUTANTS = [
       },
     ],
     kills: [
-      hook(
-        'a ua- id in another spelling is never relabelled: the gateway never answers one as default',
-      ),
+      hook("a ua- id in another spelling is never relabelled, whether or not Users' agents are on"),
     ],
   },
   {

@@ -259,7 +259,7 @@ describe('who answered (#250): a model the User cannot address reads as the agen
     ).toBeUndefined();
   });
 
-  it('a ua- id in another spelling is never relabelled: the gateway never answers one as default', () => {
+  it("a ua- id in another spelling is never relabelled, whether or not Users' agents are on", () => {
     for (const model of [
       'mindstone/UA-a1b2c3d4e5f6',
       'mindstone/Ua-a1b2c3d4e5f6',

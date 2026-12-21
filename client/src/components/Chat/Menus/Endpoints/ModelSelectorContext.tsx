@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useState, useMemo, useCallback, useRef } from 'react';
 import debounce from 'lodash/debounce';
 import { useToastContext } from '@librechat/client';
 import { useQueryClient } from '@tanstack/react-query';
@@ -19,6 +19,9 @@ import { useModelSelectorChatContext } from './ModelSelectorChatContext';
 import { visibleText } from '~/components/MindStone/visibleText';
 import useSelectMention from '~/hooks/Input/useSelectMention';
 import { filterItems } from './utils';
+
+/** How long the saved message stays up: the User acts on it, opening the agent from the menu. */
+const SAVED_MESSAGE_MS = 8000;
 
 type ModelSelectorContextType = {
   // State
@@ -263,35 +266,47 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
   );
 
   const [newAgentOpen, setNewAgentOpen] = useState(false);
-  const openNewAgent = useCallback(() => setNewAgentOpen(true), []);
-  const closeNewAgent = useCallback(() => setNewAgentOpen(false), []);
+  /** Whether the dialog is open now: a save that answers after it closed opens no chat. */
+  const newAgentOpenRef = useRef(false);
+  const openNewAgent = useCallback(() => {
+    newAgentOpenRef.current = true;
+    setNewAgentOpen(true);
+  }, []);
+  const closeNewAgent = useCallback(() => {
+    newAgentOpenRef.current = false;
+    setNewAgentOpen(false);
+  }, []);
   const queryClient = useQueryClient();
   const { showToast } = useToastContext();
   /**
    * A new agent opens a new chat on its own model, as Try it's Chat with does. The create has
    * already read the models list again, or failed to, so the query's data says now whether the
    * list names the agent. When it does, the chat starts after the chat provider renders that
-   * read: started from the list as last rendered, it would run on another model. When it
-   * doesn't, no chat opens on any other agent: the User stays where they are and is told the
+   * read: started from the list as last rendered, it would run on another model. No chat opens
+   * on any agent when the list doesn't name the new one, or when the dialog was closed (Escape,
+   * a click outside) before the save answered: the User stays where they are and is told the
    * agent was saved.
    */
   const handleNewAgentCreated = useCallback(
     (agent: { id: string; name?: string }) => {
-      setNewAgentOpen(false);
+      const stillOpen = newAgentOpenRef.current;
+      closeNewAgent();
       const model = `mindstone/${agent.id}`;
       const models = queryClient.getQueryData<t.TModelsConfig>([QueryKeys.models]);
-      if (models?.[MINDSTONE_ENDPOINT]?.includes(model) !== true) {
+      const listed = models?.[MINDSTONE_ENDPOINT]?.includes(model) === true;
+      if (!stillOpen || !listed) {
         showToast({
           message: localize('com_mindstone_agents_saved_not_listed', {
             0: visibleText(agent.name ?? agent.id),
           }),
           status: 'info',
+          duration: SAVED_MESSAGE_MS,
         });
         return;
       }
       newConversationAfterRender({ preset: { endpoint: MINDSTONE_ENDPOINT, model } });
     },
-    [queryClient, showToast, localize, newConversationAfterRender],
+    [queryClient, showToast, localize, newConversationAfterRender, closeNewAgent],
   );
 
   const value = useMemo(

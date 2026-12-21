@@ -90,7 +90,8 @@ export type MindStoneAnsweredBy = { otherwise: string; listed: string[] };
 /**
  * Whether a model spells a User agent's id (`ua-`, with or without `mindstone/`), folded as the
  * gateway folds it: whatever its case, full-width forms, spaces, or zero-width and control
- * characters. The gateway never answers such a model as the default agent.
+ * characters. With Users' agents on, the gateway never answers such a model as the default
+ * agent; with them off it does, and the label is still left as the sender.
  */
 function spellsUserAgent(model: string): boolean {
   const folded = model

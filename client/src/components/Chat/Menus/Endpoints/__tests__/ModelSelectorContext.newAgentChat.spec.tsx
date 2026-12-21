@@ -5,7 +5,8 @@
  * at once, before the page has rendered that read: the chat must still open on the new agent, as a
  * new conversation. When the list the create read doesn't name the agent (it isn't listed yet, or
  * the read failed), no chat opens on any other agent: the conversation stays as it was and a line
- * says the agent was saved.
+ * says the agent was saved. A names read the create starts can start its own models read, which
+ * cancels the create's: the chat still waits for the list that names the agent.
  */
 import React, { useEffect } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -14,11 +15,36 @@ import { act, render, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import type { TConversation } from 'librechat-data-provider';
 import { ModelSelectorProvider, useModelSelectorContext } from '../ModelSelectorContext';
+import { useMindStoneNamesRefresh } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { ModelSelectorChatProvider } from '../ModelSelectorChatContext';
+import useAgentsApi from '~/components/MindStone/agents/useAgentsApi';
 import store from '~/store';
 
 /** What the gateway's model list answers; `null` makes the read fail. */
 let mockServerModels: Record<string, string[]> | null = {};
+/** How long a models read takes, in ms (0: at once). */
+let mockModelsDelay = 0;
+/** The agent ids the names route lists. */
+let mockNamed = ['default', 'analyst'];
+const mockWait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+jest.mock('librechat-data-provider', () => ({
+  ...jest.requireActual('librechat-data-provider'),
+  request: {
+    get: async (url: string) => {
+      if (url !== '/api/mindstone-model-names') throw new Error(`unexpected GET ${url}`);
+      const ids = mockNamed.map((id) => `mindstone/${id}`);
+      return { names: Object.fromEntries(ids.map((id) => [id, id])), descriptions: {} };
+    },
+    post: async (url: string) => {
+      if (url !== '/api/mindstone/admin/agents') throw new Error(`unexpected POST ${url}`);
+      mockNamed = [...mockNamed, 'writer'];
+      mockServerModels = {
+        MindStone: ['mindstone/default', 'mindstone/analyst', 'mindstone/writer'],
+      };
+      return { ok: true, agent: { id: 'writer', name: 'Writer' } };
+    },
+  },
+}));
 jest.mock('librechat-data-provider/react-query', () => {
   const actual = jest.requireActual('librechat-data-provider/react-query');
   const { useQuery } = jest.requireActual('@tanstack/react-query');
@@ -29,10 +55,14 @@ jest.mock('librechat-data-provider/react-query', () => {
       useQuery(
         ['models'],
         async () => {
-          if (mockServerModels === null) {
+          const answer = mockServerModels;
+          if (mockModelsDelay > 0) {
+            await mockWait(mockModelsDelay);
+          }
+          if (answer === null) {
             throw new Error('models read failed');
           }
-          return { ...mockServerModels };
+          return { ...answer };
         },
         { staleTime: Infinity, refetchOnMount: false, refetchOnWindowFocus: false },
       ),
@@ -82,15 +112,20 @@ const OPEN = {
   updatedAt: '2026-12-20T00:00:00.000Z',
 } as TConversation;
 
-let api: { created: (agent: { id: string; name?: string }) => void; reread: () => Promise<void> };
+let api: {
+  open: () => void;
+  created: (agent: { id: string; name?: string }) => void;
+  reread: () => Promise<void>;
+};
 let shown: TConversation | null = null;
 
 function Harness() {
-  const { handleNewAgentCreated } = useModelSelectorContext();
+  const { handleNewAgentCreated, openNewAgent } = useModelSelectorContext();
   const queryClient = useQueryClient();
   shown = useRecoilValue(store.conversationByIndex(0));
   useEffect(() => {
     api = {
+      open: openNewAgent,
       created: handleNewAgentCreated,
       reread: () => queryClient.invalidateQueries(['models']),
     };
@@ -98,8 +133,27 @@ function Harness() {
   return null;
 }
 
-async function renderOpenChat() {
+let save: () => Promise<void> = async () => undefined;
+
+/** The page as it is in the app: the real create, and the page's own names read. */
+function Saving() {
+  const { handleNewAgentCreated } = useModelSelectorContext();
+  const agents = useAgentsApi('admin', { list: false, options: false });
+  useMindStoneNamesRefresh(true);
+  useEffect(() => {
+    // As AgentForm does: the create, then onCreated at once.
+    save = async () => {
+      const agent = await agents.create({ name: 'Writer' } as never);
+      if (agent) handleNewAgentCreated(agent as { id: string; name?: string });
+    };
+  });
+  return null;
+}
+
+async function renderOpenChat(withSaving = false) {
   mockServerModels = { MindStone: ['mindstone/default', 'mindstone/analyst'] };
+  mockModelsDelay = 0;
+  mockNamed = ['default', 'analyst'];
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
     logger: { log: () => undefined, warn: () => undefined, error: () => undefined },
@@ -111,6 +165,7 @@ async function renderOpenChat() {
           <ModelSelectorChatProvider>
             <ModelSelectorProvider startupConfig={undefined}>
               <Harness />
+              {withSaving && <Saving />}
             </ModelSelectorProvider>
           </ModelSelectorChatProvider>
         </MemoryRouter>
@@ -118,6 +173,12 @@ async function renderOpenChat() {
     </QueryClientProvider>,
   );
   await waitFor(() => expect(client.getQueryData(['models'])).toBeDefined());
+  if (withSaving) {
+    await waitFor(() => expect(client.getQueryData(['mindstoneModelNames'])).toBeDefined());
+  }
+  await act(async () => {
+    api.open();
+  });
 }
 
 /** As useAgentsApi.create and AgentForm do it: the models read again, then the agent handed on at once. */
@@ -143,6 +204,18 @@ describe("the new agent's chat", () => {
     await createWriter();
     await waitFor(() => expect(shown?.conversationId).toBe('new'));
     expect(shown?.endpoint).toBe('MindStone');
+    expect(shown?.model).toBe('mindstone/writer');
+    expect(mockShowToast).not.toHaveBeenCalled();
+  });
+
+  it('a names read that cuts the models read short: the chat still opens on the new agent once the list names it', async () => {
+    await renderOpenChat(true);
+    // The names answer at once and now list the agent; each models read takes a while.
+    mockModelsDelay = 40;
+    await act(async () => {
+      await save();
+    });
+    await waitFor(() => expect(shown?.conversationId).toBe('new'));
     expect(shown?.model).toBe('mindstone/writer');
     expect(mockShowToast).not.toHaveBeenCalled();
   });

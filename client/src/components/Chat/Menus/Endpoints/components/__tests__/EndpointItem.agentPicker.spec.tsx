@@ -97,6 +97,12 @@ jest.mock('../../ModelSelectorChatContext', () => ({
     newConversationAfterRender: mockNewConversationAfterRender,
   }),
 }));
+const mockShowToast = jest.fn();
+jest.mock('@librechat/client', () => ({
+  ...jest.requireActual('@librechat/client'),
+  useToastContext: () => ({ showToast: mockShowToast }),
+}));
+
 /** What a row click does to the open conversation. */
 const mockOnSelectEndpoint = jest.fn();
 jest.mock('~/hooks/Input/useSelectMention', () => () => ({
@@ -336,6 +342,48 @@ describe('the header agent picker for Admins', () => {
       expect(screen.getByTestId('model-selector-button')).toHaveTextContent('Juniper');
       view.unmount();
     }
+  });
+
+  it('Escape while saving: no chat, the saved message shows', async () => {
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    serve({
+      [`POST ${ADMIN}`]: async () => {
+        await answered;
+        mockModels = {
+          ...mockModels,
+          MindStone: [...(mockModels.MindStone ?? []), 'mindstone/writer'],
+        };
+        return { ok: true, agent: WRITER };
+      },
+    });
+    renderSelector();
+    const menu = await openMindStoneMenu();
+    await userEvent.click(within(menu).getByTestId('mindstone-new-agent'));
+    await screen.findByTestId('ms-agent-form');
+    fireEvent.change(screen.getByTestId('ms-agent-name-input'), { target: { value: 'Writer' } });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    });
+    await act(async () => {
+      fireEvent.keyDown(screen.getByTestId('ms-new-agent-dialog'), { key: 'Escape' });
+    });
+    expect(screen.queryByTestId('ms-new-agent-dialog')).toBeNull();
+    await act(async () => {
+      answer();
+    });
+    await waitFor(() => expect(mockShowToast).toHaveBeenCalledTimes(1));
+    expect(mockShowToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: 'Writer was saved. You can open it from the model menu.',
+        duration: 8000,
+      }),
+    );
+    expect(mockStub.writes()).toHaveLength(1);
+    expect(mockNewConversationAfterRender).not.toHaveBeenCalled();
+    expect(mockNewConversation).not.toHaveBeenCalled();
   });
 
   it('focus moves into the dialog when it opens, and back to the model button when it closes', async () => {
