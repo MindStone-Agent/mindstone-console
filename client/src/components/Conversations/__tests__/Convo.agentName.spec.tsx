@@ -115,12 +115,27 @@ function renderRow(names: Record<string, string> | undefined, convo = conversati
 
 const row = () => screen.getByRole('button', { name: 'com_ui_conversation_label' });
 
+/** A User's names answer that carries the rule for who answered (#250). */
+const USER_NAMES = { 'mindstone/default': 'Juniper', 'mindstone/analyst': 'Threat Analyst' };
+const USER_RULE = {
+  otherwise: 'mindstone/default',
+  listed: ['mindstone/default', 'mindstone/analyst'],
+};
+
 beforeEach(() => {
   mockGet.mockReset();
   pinCalls.length = 0;
 });
 
 describe("a MindStone conversation's row names its agent for screen readers", () => {
+  it("a conversation with an agent outside the User's list is described with default's name", async () => {
+    mockGet.mockResolvedValueOnce({ names: USER_NAMES, answeredBy: USER_RULE });
+    renderRow(USER_NAMES, { ...conversation, model: 'mindstone/ops' });
+    await waitFor(() =>
+      expect(row()).toHaveAccessibleDescription('com_ui_conversation_agent:Juniper'),
+    );
+  });
+
   it("describes the row with the agent's name, its accessible name unchanged", async () => {
     renderRow({ 'mindstone/default': 'Juniper' });
     await waitFor(() =>

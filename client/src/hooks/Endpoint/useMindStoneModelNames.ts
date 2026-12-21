@@ -81,20 +81,57 @@ export function agentDisplayName(name: string | null | undefined): AgentDisplayN
 }
 
 /**
+ * Who answers a User's replies (#250), from the names route: a `mindstone/` model in `listed` (the
+ * User's own list) answers as itself, any other as `otherwise` (the gateway's `default` agent).
+ * Absent for an Admin, and when the User's list couldn't be read.
+ */
+export type MindStoneAnsweredBy = { otherwise: string; listed: string[] };
+
+/**
+ * Whether a model spells a User agent's id (`ua-`, with or without `mindstone/`), folded as the
+ * gateway folds it: whatever its case, full-width forms, spaces, or zero-width and control
+ * characters. With Users' agents on, the gateway never answers such a model as the default
+ * agent; with them off it does, and the label is still left as the sender.
+ */
+function spellsUserAgent(model: string): boolean {
+  const folded = model
+    .normalize('NFKC')
+    .replace(/[\s\p{Cc}\p{Cf}]/gu, '')
+    .toLowerCase();
+  return /^(mindstone\/+)?ua-/.test(folded);
+}
+
+/**
+ * The model whose agent answered a reply on `model`. With no rule, or for a
+ * User's own agent (`mindstone/ua-...` in any spelling), it is the model itself.
+ */
+export function answeringModel(model: string, answeredBy: MindStoneAnsweredBy | undefined): string {
+  const rule = answeredBy ?? null;
+  if (rule === null || !model.startsWith('mindstone/') || spellsUserAgent(model)) {
+    return model;
+  }
+  return rule.listed.includes(model) ? model : rule.otherwise;
+}
+
+/**
  * The name a MindStone agent's model (mindstone/<agentId>) shows as, from the
  * names route. Nothing for another endpoint, or while the name isn't known:
  * the caller then shows what it showed before (the sender, "MindStone"). The
  * route already gives "MindStone" for an agent still on setup's placeholder.
+ * A model with no name of its own that the User can't address reads as the
+ * agent that answered it (`answeredBy`), never as the agent it names.
  */
 export function mindStoneAgentName(
   endpoint: string | null | undefined,
   model: string | null | undefined,
   names: Record<string, string> | undefined,
+  answeredBy?: MindStoneAnsweredBy,
 ): AgentDisplayName | undefined {
   if (endpoint !== MINDSTONE_ENDPOINT || !model) return undefined;
-  const name = names?.[model];
+  const answering = names?.[model] === undefined ? answeringModel(model, answeredBy) : model;
+  const name = names?.[answering];
   // The gateway falls back to the agent's id when IDENTITY.md has no "# " title: that is no name.
-  if (name === model.slice(`${MINDSTONE_ENDPOINT.toLowerCase()}/`.length)) return undefined;
+  if (name === answering.slice(`${MINDSTONE_ENDPOINT.toLowerCase()}/`.length)) return undefined;
   return agentDisplayName(name);
 }
 
@@ -207,6 +244,8 @@ type MindStoneModelInfo = {
   names: Record<string, string>;
   /** Absent from a server that does not send descriptions yet. */
   descriptions?: Record<string, string>;
+  /** A User's rule for who answered (#250); absent for an Admin or a list that couldn't be read. */
+  answeredBy?: MindStoneAnsweredBy;
 };
 
 /** The agents the names last gave, when they gave any: one memory per page (per query client). */
@@ -307,8 +346,13 @@ export function useMindStoneAgentName(
   model: string | null | undefined,
 ): AgentDisplayName | undefined {
   const isMindStone = endpoint === MINDSTONE_ENDPOINT && !!model;
-  const names = useMindStoneModelInfo(isMindStone, false)?.names;
-  return useMemo(() => mindStoneAgentName(endpoint, model, names), [endpoint, model, names]);
+  const info = useMindStoneModelInfo(isMindStone, false);
+  const names = info?.names;
+  const answeredBy = info?.answeredBy;
+  return useMemo(
+    () => mindStoneAgentName(endpoint, model, names, answeredBy),
+    [endpoint, model, names, answeredBy],
+  );
 }
 
 /**

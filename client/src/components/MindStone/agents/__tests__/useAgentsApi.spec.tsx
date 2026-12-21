@@ -4,7 +4,7 @@
  */
 import { QueryKeys } from 'librechat-data-provider';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import useAgentsApi, { agentsListKey, agentsOptionsKey, NAMES_KEY } from '../useAgentsApi';
 import { adminAgent, adminOptions, userAgent, userOptions } from 'test/agentsFixtures';
@@ -122,6 +122,63 @@ describe('useAgentsApi', () => {
       expect(NAMES_KEY).toEqual(['mindstoneModelNames']);
       hook.unmount();
     }
+  });
+
+  /**
+   * A models read already in flight when the write reads everything again (one a names read
+   * started, say): the write answers only once that read has settled (console #250).
+   */
+  async function writeDuringModelsRead(write: 'create' | 'update' | 'remove') {
+    const { client, hook } = setup('admin');
+    await waitFor(() => expect(hook.result.current.list.data).toHaveLength(1));
+    let finish: (models: Record<string, string[]>) => void = () => undefined;
+    const inFlight = client.fetchQuery(
+      [QueryKeys.models],
+      () =>
+        new Promise<Record<string, string[]>>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    let answered = false;
+    const writes = {
+      create: () =>
+        hook.result.current.create({ name: 'Writer', purpose: '', model: 'ollama/qwen3:14b' }),
+      update: () => hook.result.current.update(adminAgent(), { purpose: 'New.' }),
+      remove: () => hook.result.current.remove(adminAgent()),
+    };
+    const done = writes[write]().then(() => {
+      answered = true;
+    });
+    await waitFor(() => expect(mockStub.writes()).toHaveLength(1));
+    // The scope's list read again: everything the write started but the models read has answered.
+    await waitFor(() =>
+      expect(
+        mockStub.calls.filter((call) => call.url === ADMIN && call.method === 'GET'),
+      ).toHaveLength(2),
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(answered).toBe(false);
+    await act(async () => {
+      finish({ MindStone: ['mindstone/default'] });
+      await inFlight;
+      await done;
+    });
+    hook.unmount();
+    return answered;
+  }
+
+  it('create waits for a models read already in flight, and answers only after it settles', async () => {
+    expect(await writeDuringModelsRead('create')).toBe(true);
+  });
+
+  it('update waits for a models read already in flight, and answers only after it settles', async () => {
+    expect(await writeDuringModelsRead('update')).toBe(true);
+  });
+
+  it('remove waits for a models read already in flight, and answers only after it settles', async () => {
+    expect(await writeDuringModelsRead('remove')).toBe(true);
   });
 
   it('a refused write reads nothing again', async () => {

@@ -18,6 +18,8 @@ export * from './apiKeys';
 /* MindStone Console #160 */
 export * from './mindstone/accountState';
 export * from './mindstone/replyStatus';
+export * from './mindstone/answeredBy';
+export * from './mindstone/agentNamesWrite';
 export * from './mindstone/localProviderKey';
 export * from './mindstone/storedSecretOwner';
 /* MCP */

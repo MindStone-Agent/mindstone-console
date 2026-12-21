@@ -12,6 +12,7 @@
 import { useCallback, useMemo } from 'react';
 import { QueryKeys, request } from 'librechat-data-provider';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
 import type {
   AgentOptions,
   AgentsScope,
@@ -19,6 +20,27 @@ import type {
   CreateAgentBody,
   UpdateAgentBody,
 } from './types';
+
+/**
+ * Resolves once no read of the models list is in flight. The names read this hook starts can
+ * start a models read of its own (refreshModelsWhenAgentsChange), which cancels the one started
+ * here; that cancelled read resolves at once, before the list that names a new agent is in. The
+ * query cache says when every models read has settled, so nothing waits on a timer.
+ */
+export function modelsReadsSettled(queryClient: QueryClient): Promise<void> {
+  const settled = () => queryClient.isFetching([QueryKeys.models]) === 0;
+  if (settled()) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const unsubscribe = queryClient.getQueryCache().subscribe(() => {
+      if (settled()) {
+        unsubscribe();
+        resolve();
+      }
+    });
+  });
+}
 
 export const AGENTS_BASE: Record<AgentsScope, string> = {
   admin: '/api/mindstone/admin/agents',
@@ -90,6 +112,7 @@ export default function useAgentsApi(
       queryClient.invalidateQueries(NAMES_KEY),
       queryClient.invalidateQueries([QueryKeys.models]),
     ]);
+    await modelsReadsSettled(queryClient);
   }, [queryClient, scope]);
 
   const create = useCallback(

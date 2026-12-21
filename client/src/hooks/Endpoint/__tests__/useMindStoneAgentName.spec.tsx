@@ -222,6 +222,84 @@ describe('mindStoneAgentName: which name a model shows as', () => {
   });
 });
 
+describe('who answered (#250): a model the User cannot address reads as the agent that answered it', () => {
+  /** A User's names answer: their own agents' names, and the rule for any other model. */
+  const RULE = {
+    otherwise: 'mindstone/default',
+    listed: ['mindstone/default', 'mindstone/analyst'],
+  };
+
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it("an agent outside the User's list reads default's name", async () => {
+    mockGet.mockResolvedValue({ names: NAMES, answeredBy: RULE });
+    const { result } = renderHook(() => useMindStoneAgentName('MindStone', 'mindstone/ops'), {
+      wrapper: wrapper(),
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current?.text).toBe('Juniper');
+  });
+
+  it('an agent in the names keeps its own name', () => {
+    const onlyDefault = { otherwise: 'mindstone/default', listed: ['mindstone/default'] };
+    expect(mindStoneAgentName('MindStone', 'mindstone/analyst', NAMES, onlyDefault)?.text).toBe(
+      'Threat Analyst',
+    );
+    expect(mindStoneAgentName('MindStone', 'mindstone/analyst', NAMES, RULE)?.text).toBe(
+      'Threat Analyst',
+    );
+  });
+
+  it('a ua- id is never relabelled', () => {
+    expect(
+      mindStoneAgentName('MindStone', 'mindstone/ua-a1b2c3d4e5f6', NAMES, RULE),
+    ).toBeUndefined();
+  });
+
+  it("a ua- id in another spelling is never relabelled, whether or not Users' agents are on", () => {
+    for (const model of [
+      'mindstone/UA-a1b2c3d4e5f6',
+      'mindstone/Ua-a1b2c3d4e5f6',
+      'mindstone/\uFF55\uFF41-a1b2c3d4e5f6',
+      'mindstone/\u200Bua-a1b2c3d4e5f6',
+      'mindstone/ ua-a1b2c3d4e5f6',
+      'mindstone//ua-a1b2c3d4e5f6',
+    ]) {
+      expect([model, mindStoneAgentName('MindStone', model, NAMES, RULE)]).toEqual([
+        model,
+        undefined,
+      ]);
+    }
+    // An id that only holds the letters is not one.
+    expect(mindStoneAgentName('MindStone', 'mindstone/qua-x', NAMES, RULE)?.text).toBe('Juniper');
+  });
+
+  it("an agent in listed with no name yet keeps the sender (never the default agent's name)", () => {
+    const listedNoName = {
+      otherwise: 'mindstone/default',
+      listed: ['mindstone/default', 'mindstone/analyst', 'mindstone/writer'],
+    };
+    expect(
+      mindStoneAgentName('MindStone', 'mindstone/writer', NAMES, listedNoName),
+    ).toBeUndefined();
+  });
+
+  it('no answeredBy (Admin, failed read): a model in neither list keeps the sender', () => {
+    expect(mindStoneAgentName('MindStone', 'mindstone/ops', NAMES, undefined)).toBeUndefined();
+    expect(mindStoneAgentName('MindStone', 'mindstone/ops', NAMES)).toBeUndefined();
+  });
+
+  it("default's name unknown: the sender, never the model id", () => {
+    const noDefault = { 'mindstone/analyst': 'Threat Analyst' };
+    expect(mindStoneAgentName('MindStone', 'mindstone/ops', noDefault, RULE)).toBeUndefined();
+    // Another endpoint's model is never relabelled either.
+    expect(mindStoneAgentName('openAI', 'mindstone/ops', NAMES, RULE)).toBeUndefined();
+  });
+});
+
 describe('useMindStoneAgentName and useMindStoneNamesRefresh', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => {

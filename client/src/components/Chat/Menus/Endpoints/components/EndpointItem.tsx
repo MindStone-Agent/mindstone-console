@@ -1,18 +1,23 @@
 import { useCallback, useMemo } from 'react';
 import { Pin, PinOff } from 'lucide';
-import { VisuallyHidden } from '@ariakit/react';
 import { MorphIcon, Spinner, TooltipAnchor } from '@librechat/client';
-import { CheckCircle2, MousePointerClick, SettingsIcon } from 'lucide-react';
-import { EModelEndpoint, isAgentsEndpoint, isAssistantsEndpoint } from 'librechat-data-provider';
+import { ComboboxGroup, ComboboxGroupLabel, VisuallyHidden } from '@ariakit/react';
+import { CheckCircle2, MousePointerClick, Plus, SettingsIcon } from 'lucide-react';
+import {
+  SystemRoles,
+  EModelEndpoint,
+  isAgentsEndpoint,
+  isAssistantsEndpoint,
+} from 'librechat-data-provider';
 import type { TModelSpec } from 'librechat-data-provider';
 import type { Endpoint } from '~/common';
+import { MINDSTONE_ENDPOINT, mindStoneOnlyModel } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { renderEndpointModels, VIRTUALIZE_THRESHOLD } from './EndpointModelItem';
 import { CustomMenu as Menu, CustomMenuItem as MenuItem } from '../CustomMenu';
-import { mindStoneOnlyModel } from '~/hooks/Endpoint/useMindStoneModelNames';
+import { useAuthContext, useFavorites, useLocalize } from '~/hooks';
 import { filterModels, shouldRenderEndpointOption } from '../utils';
 import { useModelSelectorContext } from '../ModelSelectorContext';
 import VirtualizedModelList from './VirtualizedModelList';
-import { useFavorites, useLocalize } from '~/hooks';
 import { ModelSpecItem } from './ModelSpecItem';
 import useActiveItem from '../useActiveItem';
 import { cn } from '~/utils';
@@ -149,6 +154,27 @@ const OnlyModelPin = ({
 };
 
 /**
+ * New agent, the last row of an Admin's MindStone agent picker (#250). It opens the New agent
+ * dialog, which its host keeps outside the menu: choosing the row closes the menu. It is never
+ * disabled; when the install can't make an agent, the dialog says why.
+ */
+const MindStoneNewAgentRow = () => {
+  const localize = useLocalize();
+  const { openNewAgent } = useModelSelectorContext();
+  return (
+    <MenuItem
+      id="endpoint-MindStone-new-agent"
+      onClick={openNewAgent}
+      className="flex w-full cursor-pointer items-center gap-2 py-2 text-sm"
+      data-testid="mindstone-new-agent"
+    >
+      <Plus className="size-4 shrink-0" aria-hidden="true" />
+      <span className="truncate text-left">{localize('com_mindstone_agents_new')}</span>
+    </MenuItem>
+  );
+};
+
+/**
  * Lazily-rendered content for an endpoint submenu. By extracting this into a
  * separate component, the expensive model-list rendering (and per-item hooks
  * such as MutationObservers in EndpointModelItem) only runs when the submenu
@@ -157,9 +183,12 @@ const OnlyModelPin = ({
 function EndpointMenuContent({
   endpoint,
   endpointIndex,
+  isAdmin,
 }: {
   endpoint: Endpoint;
   endpointIndex: number;
+  /** An Admin's MindStone menu is the agent picker: its agents under "Your agents", then New agent. */
+  isAdmin: boolean;
 }) {
   const localize = useLocalize();
   const { agentsMap, assistantsMap, modelSpecs, selectedValues, endpointSearchValues } =
@@ -206,6 +235,17 @@ function EndpointMenuContent({
   const precedingOptionCount = endpointSpecs.length;
   const isVirtualized = renderedModels.length > VIRTUALIZE_THRESHOLD;
   const listboxSetSize = isVirtualized ? precedingOptionCount + renderedModels.length : undefined;
+  const agentPicker = isAdmin && endpoint.value === MINDSTONE_ENDPOINT;
+
+  const models = (
+    <EndpointModels
+      endpoint={endpoint}
+      renderedModels={renderedModels}
+      endpointIndex={endpointIndex}
+      searchValue={searchValue}
+      precedingOptionCount={precedingOptionCount}
+    />
+  );
 
   return (
     <>
@@ -218,13 +258,18 @@ function EndpointMenuContent({
           setSize={listboxSetSize}
         />
       ))}
-      <EndpointModels
-        endpoint={endpoint}
-        renderedModels={renderedModels}
-        endpointIndex={endpointIndex}
-        searchValue={searchValue}
-        precedingOptionCount={precedingOptionCount}
-      />
+      {agentPicker ? (
+        <ComboboxGroup data-testid="mindstone-your-agents">
+          <ComboboxGroupLabel className="cursor-default px-2 pb-1 pt-2 text-xs font-medium text-text-secondary">
+            {localize('com_mindstone_picker_your_agents')}
+          </ComboboxGroupLabel>
+          {models}
+        </ComboboxGroup>
+      ) : (
+        models
+      )}
+      {/* Last, whatever the search: it is not an agent, so the search never hides it. */}
+      {agentPicker && <MindStoneNewAgentRow />}
     </>
   );
 }
@@ -319,6 +364,9 @@ export function EndpointItem({ endpoint, endpointIndex }: EndpointItemProps) {
     endpointRequiresUserKey,
   } = useModelSelectorContext();
   const { endpoint: selectedEndpoint, modelSpec: selectedSpec } = selectedValues;
+  const { user } = useAuthContext();
+  /** Shown or not only: making an agent is refused to anyone else by the Console's admin proxy. */
+  const isAdmin = user?.role === SystemRoles.ADMIN;
 
   const searchValue = endpointSearchValues[endpoint.value] || '';
   const isUserProvided = useMemo(
@@ -332,8 +380,9 @@ export function EndpointItem({ endpoint, endpointIndex }: EndpointItemProps) {
 
   // MindStone with one agent: the row selects it, with no menu of one inside (#56).
   // Specs grouped under the endpoint are listed in that menu, so it stays when there are any.
+  // An Admin keeps the menu too: New agent is in it (#250).
   const hasGroupedSpecs = (modelSpecs ?? []).some((spec) => spec.group === endpoint.value);
-  const onlyModel = hasGroupedSpecs ? undefined : mindStoneOnlyModel(endpoint);
+  const onlyModel = hasGroupedSpecs || isAdmin ? undefined : mindStoneOnlyModel(endpoint);
   // That row is the agent's: its name, as on the selected-model button, and its description.
   const onlyName = onlyModel ? (endpoint.modelNames?.[onlyModel] ?? endpoint.label) : undefined;
   /** Plain text, shown as text: never parsed as markup. */
@@ -404,7 +453,7 @@ export function EndpointItem({ endpoint, endpointIndex }: EndpointItemProps) {
           </div>
         }
       >
-        <EndpointMenuContent endpoint={endpoint} endpointIndex={endpointIndex} />
+        <EndpointMenuContent endpoint={endpoint} endpointIndex={endpointIndex} isAdmin={isAdmin} />
       </Menu>
     );
   } else {

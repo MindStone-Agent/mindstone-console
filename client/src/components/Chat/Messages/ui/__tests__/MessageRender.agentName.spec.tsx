@@ -121,9 +121,23 @@ function renderReply(
 
 const label = () => screen.getByTestId('message-sender-label');
 
+/** A User's names answer that carries the rule for who answered (#250). */
+const USER_NAMES = { 'mindstone/default': 'Juniper', 'mindstone/analyst': 'Threat Analyst' };
+const USER_RULE = {
+  otherwise: 'mindstone/default',
+  listed: ['mindstone/default', 'mindstone/analyst'],
+};
+
 beforeEach(() => mockGet.mockReset());
 
 describe('the reply sender label for a MindStone agent', () => {
+  it("a reply from an agent outside the User's list is headed with default's name", async () => {
+    mockGet.mockResolvedValueOnce({ names: USER_NAMES, answeredBy: USER_RULE });
+    renderReply(USER_NAMES, { ...reply, model: 'mindstone/ops' } as TMessage);
+    await waitFor(() => expect(label()).toHaveTextContent(/^Juniper$/));
+    expect(label()).not.toHaveTextContent(/ops/);
+  });
+
   it("shows the agent's own name, not MindStone", async () => {
     renderReply({ 'mindstone/default': 'Juniper' });
     await waitFor(() => expect(label()).toHaveTextContent('Juniper'));
