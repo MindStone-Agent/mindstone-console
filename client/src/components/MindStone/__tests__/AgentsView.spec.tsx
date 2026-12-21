@@ -1,10 +1,15 @@
 /**
- * MindStone > Agents (console #203), read-only: the gateway's GET /admin/agents through the admin
- * proxy, against a stub of the response shape, with the English strings a reader sees.
+ * MindStone > Agents (console #203, #249): the gateway's GET /admin/agents through the admin proxy,
+ * against a stub of the response shape, with the English strings a reader sees; the New agent link,
+ * and each card's Edit and Remove. Write answers follow MindStone-Agent #683's API reference at
+ * 28a4ffbe (test/agentsFixtures).
  */
-import { fireEvent, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import type { RemovedAgent } from '../agents/RemoveAgentDialog';
 import type { AgentView } from '../AgentsView';
+import { adminRemoved, adminRemovedLeft, adminOptions, refusalBody } from 'test/agentsFixtures';
+import MindStoneAgentDetailView from '../AgentDetailView';
 import { renderWithQueryClient } from 'test/queryClient';
 import english from '~/locales/en/translation.json';
 import agentsFixture from './agents.fixture.json';
@@ -16,6 +21,7 @@ const mockPut = jest.fn();
 const mockPatch = jest.fn();
 const mockDelete = jest.fn();
 jest.mock('librechat-data-provider', () => ({
+  ...jest.requireActual('librechat-data-provider'),
   request: {
     get: (...args: unknown[]) => mockGet(...args),
     post: (...args: unknown[]) => mockPost(...args),
@@ -42,6 +48,8 @@ const RESEARCH_BOT = AGENTS[1];
 const NETWORK_BOT = AGENTS[2];
 
 const AGENTS_URL = '/api/mindstone/admin/agents';
+const WRITE_BLOCKED =
+  "This agent's id is reserved, too long, or starts with a dot, so you can't edit or remove it here. Change its id in the config file to manage it here.";
 
 function withAgent(over: Partial<AgentView> = {}): AgentView {
   return { ...RESEARCH_BOT, ...over };
@@ -54,9 +62,36 @@ function serve(agents: AgentView[]) {
   });
 }
 
+/** The list as the gateway has it, changed by a removal: DELETE answers `answer` and drops the agent. */
+function serveRemovable(agents: AgentView[], answer: (id: string) => unknown = adminRemoved) {
+  let listed = [...agents];
+  mockGet.mockImplementation(async (url: string) => {
+    if (url === AGENTS_URL) return { ok: true, agents: listed };
+    if (url === `${AGENTS_URL}/options`) return adminOptions();
+    throw new Error(`unexpected GET ${url}`);
+  });
+  mockDelete.mockImplementation(async (url: string) => {
+    const id = decodeURIComponent(url.slice(AGENTS_URL.length + 1).split('?')[0]);
+    listed = listed.filter((agent) => agent.id !== id);
+    return answer(id);
+  });
+}
+
 function Where() {
   const location = useLocation();
   return <p data-testid="where">{`${location.pathname}${location.search}`}</p>;
+}
+
+/** The history entry's router state, and a Back button. */
+function StateProbe() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <p data-testid="state">{JSON.stringify(location.state ?? null)}</p>
+      <button type="button" data-testid="back" onClick={() => navigate(-1)} />
+    </>
+  );
 }
 
 function renderView() {
@@ -449,23 +484,240 @@ describe('MindStone > Agents (console #203)', () => {
     );
   });
 
-  it('shows no Edit or Remove until the agent editor arrives, and sends no request', async () => {
-    serve([...AGENTS, withAgent({ id: 'bad id' })]);
+  it('the list sends no write until Remove is confirmed', async () => {
+    serveRemovable([...AGENTS, withAgent({ id: 'bad id' })]);
     renderView();
     const list = await screen.findByTestId('ms-agents-list');
-    const cards = list.querySelectorAll('li');
+    const cards = Array.from(list.querySelectorAll('li'));
     expect(cards).toHaveLength(AGENTS.length + 1);
-    for (const card of Array.from(cards)) {
-      const labels = Array.from(card.querySelectorAll('button')).map((b) => b.textContent);
-      expect(labels).toEqual(['Chat']);
+    expect(
+      cards.map((card) => Array.from(card.querySelectorAll('button')).map((b) => b.textContent)),
+    ).toEqual([['Chat', 'Edit'], ['Chat', 'Edit', 'Remove'], ['Chat', 'Edit', 'Remove'], ['Chat']]);
+    // Every control on the list, and every control of the Remove dialog before the name is typed.
+    for (const card of cards) {
+      for (const button of Array.from(card.querySelectorAll('button'))) fireEvent.click(button);
     }
-    expect(screen.queryByRole('button', { name: /edit|remove/i })).toBeNull();
-    for (const button of screen.getAllByRole('button')) fireEvent.click(button);
+    const dialog = await screen.findByTestId('ms-agent-remove-dialog');
+    for (const button of Array.from(dialog.querySelectorAll('button'))) fireEvent.click(button);
     expect(mockPost).not.toHaveBeenCalled();
     expect(mockPut).not.toHaveBeenCalled();
     expect(mockPatch).not.toHaveBeenCalled();
     expect(mockDelete).not.toHaveBeenCalled();
-    expect(mockGet).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId('ms-agent-remove-network_bot'));
+    fireEvent.change(await screen.findByTestId('ms-agent-remove-name'), {
+      target: { value: 'Network bot' },
+    });
+    fireEvent.click(screen.getByTestId('ms-agent-remove-confirm'));
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(1));
+    expect(mockDelete).toHaveBeenCalledWith(
+      `${AGENTS_URL}/network_bot?ifMatch=${encodeURIComponent('"agent-network-1"')}`,
+    );
+    expect(mockPost).not.toHaveBeenCalled();
+    expect(mockPatch).not.toHaveBeenCalled();
+  });
+});
+
+describe('MindStone > Agents, New agent, Edit and Remove (console #249)', () => {
+  it('New agent opens the New agent page', async () => {
+    renderView();
+    const link = await screen.findByTestId('ms-agents-new');
+    expect(link.textContent).toBe('New agent');
+    expect(link).toHaveAttribute('href', '/mindstone/agents/new');
+    fireEvent.click(link);
+    expect(screen.getByTestId('where').textContent).toBe('/mindstone/agents/new');
+  });
+
+  it("a card's Edit opens that agent's page in edit mode", async () => {
+    serveRemovable([DEFAULT_AGENT, RESEARCH_BOT]);
+    renderWithQueryClient(
+      <MemoryRouter initialEntries={['/mindstone/agents']}>
+        <Routes>
+          <Route path="mindstone/agents" element={<MindStoneAgentsView />} />
+          <Route path="mindstone/agents/:agentId" element={<MindStoneAgentDetailView />} />
+          <Route path="*" element={<Where />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const edit = await screen.findByTestId('ms-agent-edit-research_bot');
+    expect(edit).toHaveAccessibleName('Edit Research bot');
+    fireEvent.click(edit);
+    await waitFor(() => expect(screen.queryByTestId('ms-agent-form')).not.toBeNull());
+    expect(screen.getByTestId('ms-agent-form')).toHaveAttribute('data-mode', 'edit');
+    expect((screen.getByTestId('ms-agent-name-input') as HTMLInputElement).value).toBe(
+      'Research bot',
+    );
+    expect(screen.getByTestId('ms-agent-detail-name').textContent).toBe('Research bot');
+    expect(mockPatch).not.toHaveBeenCalled();
+  });
+
+  it('a read-only card has no Edit or Remove', async () => {
+    serve([
+      RESEARCH_BOT,
+      withAgent({ id: 'bad id', name: 'Bad bot', addressable: false }),
+      withAgent({ id: 'options', name: 'Options bot', addressable: false }),
+      withAgent({ id: 'notes_bot', name: 'Notes bot', addressable: false }),
+      withAgent({ id: '.notes', name: 'Dot notes bot', addressable: false }),
+    ]);
+    renderView();
+    await screen.findByTestId('ms-agents-list');
+    expect(screen.queryByTestId('ms-agent-edit-research_bot')).not.toBeNull();
+    expect(screen.queryByTestId('ms-agent-remove-research_bot')).not.toBeNull();
+    for (const id of ['bad id', 'options', 'notes_bot', '.notes']) {
+      expect([id, screen.queryByTestId(`ms-agent-edit-${id}`)]).toEqual([id, null]);
+      expect([id, screen.queryByTestId(`ms-agent-remove-${id}`)]).toEqual([id, null]);
+      expect([id, screen.queryByTestId(`ms-agent-remove-blocked-${id}`)]).toEqual([id, null]);
+    }
+    // Chat opens these three, so the card says why Edit and Remove aren't offered.
+    for (const id of ['options', 'notes_bot', '.notes']) {
+      expect([id, screen.queryByTestId(`ms-agent-write-blocked-${id}`)?.textContent]).toEqual([
+        id,
+        WRITE_BLOCKED,
+      ]);
+    }
+    // An id Chat can't open has Read-only with its own note instead; a changeable card has neither.
+    expect(screen.queryByTestId('ms-agent-write-blocked-bad id')).toBeNull();
+    expect(screen.queryByTestId('ms-agent-write-blocked-research_bot')).toBeNull();
+    // An id starting with a dot: Chat opens it, and the card says why it can't be changed.
+    await expectChatOpenable('.notes', 'Dot notes bot');
+  });
+
+  it("Remove is replaced by its reason for default and the connectors' agent", async () => {
+    serve([
+      DEFAULT_AGENT,
+      withAgent({
+        id: 'lead',
+        name: 'Lead',
+        isDefault: true,
+        answersConnectors: true,
+        removable: { ok: false, reason: 'connectors' },
+      }),
+      RESEARCH_BOT,
+    ]);
+    renderView();
+    await screen.findByTestId('ms-agents-list');
+    expect(screen.queryByTestId('ms-agent-remove-default')).toBeNull();
+    expect(screen.getByTestId('ms-agent-remove-blocked-default').textContent).toBe(
+      "The default agent can't be removed.",
+    );
+    expect(screen.queryByTestId('ms-agent-remove-lead')).toBeNull();
+    expect(screen.getByTestId('ms-agent-remove-blocked-lead').textContent).toBe(
+      "Connectors answer as this agent, so it can't be removed. Make another agent the default first.",
+    );
+    expect(screen.queryByTestId('ms-agent-remove-blocked-research_bot')).toBeNull();
+    expect(screen.getByTestId('ms-agent-edit-default')).toBeInTheDocument();
+  });
+
+  it('Remove stays offered while the agent is running', async () => {
+    serve([withAgent({ removable: { ok: false, reason: 'running' } })]);
+    renderView();
+    await screen.findByTestId('ms-agents-list');
+    expect(screen.queryByTestId('ms-agent-remove-research_bot')).not.toBeNull();
+    const remove = screen.getByTestId('ms-agent-remove-research_bot');
+    expect(remove).not.toBeDisabled();
+    expect(remove).toHaveAccessibleName('Remove Research bot');
+    expect(screen.queryByTestId('ms-agent-remove-blocked-research_bot')).toBeNull();
+  });
+
+  it("a removal from the list: the card is gone, and the gateway's note shows as sent", async () => {
+    serveRemovable([DEFAULT_AGENT, RESEARCH_BOT], adminRemovedLeft);
+    renderView();
+    fireEvent.click(await screen.findByTestId('ms-agent-remove-research_bot'));
+    fireEvent.change(await screen.findByTestId('ms-agent-remove-name'), {
+      target: { value: 'Research bot' },
+    });
+    fireEvent.click(screen.getByTestId('ms-agent-remove-confirm'));
+    expect((await screen.findByTestId('ms-agents-removed-text')).textContent).toBe(
+      'Research bot was removed.',
+    );
+    expect(screen.queryByTestId('ms-agents-removed-note')?.textContent).toBe(
+      "agents/research_bot/ was left in place: it is a link, isn't a folder directly in agents/, or holds another agent's file.",
+    );
+    expect(screen.queryByTestId('ms-agent-research_bot')).toBeNull();
+    expect(screen.queryByTestId('ms-agent-remove-dialog')).toBeNull();
+  });
+
+  it('a removal with no note from the gateway shows none', async () => {
+    serveRemovable([DEFAULT_AGENT, RESEARCH_BOT]);
+    renderView();
+    fireEvent.click(await screen.findByTestId('ms-agent-remove-research_bot'));
+    fireEvent.change(await screen.findByTestId('ms-agent-remove-name'), {
+      target: { value: 'Research bot' },
+    });
+    fireEvent.click(screen.getByTestId('ms-agent-remove-confirm'));
+    expect((await screen.findByTestId('ms-agents-removed-text')).textContent).toBe(
+      'Research bot was removed.',
+    );
+    expect(screen.queryByTestId('ms-agents-removed-note')).toBeNull();
+    expect(screen.queryByTestId('ms-agent-research_bot')).toBeNull();
+  });
+});
+
+describe('MindStone > Agents, after a stale Remove and router state (console #249)', () => {
+  const FRESH = '"agent-research-2"';
+  const deleteUrl = (etag: string) =>
+    `${AGENTS_URL}/research_bot?ifMatch=${encodeURIComponent(etag)}`;
+
+  it("Reload after a stale Remove sends the agent's new etag", async () => {
+    let listed = [DEFAULT_AGENT, RESEARCH_BOT];
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === AGENTS_URL) return { ok: true, agents: listed };
+      throw new Error(`unexpected GET ${url}`);
+    });
+    mockDelete.mockImplementation(async (url: string) => {
+      if (url === deleteUrl(FRESH)) {
+        listed = [DEFAULT_AGENT];
+        return adminRemoved();
+      }
+      throw { response: { status: 412, data: refusalBody('stale', 'stale') } };
+    });
+    renderView();
+    fireEvent.click(await screen.findByTestId('ms-agent-remove-research_bot'));
+    fireEvent.change(await screen.findByTestId('ms-agent-remove-name'), {
+      target: { value: 'Research bot' },
+    });
+    fireEvent.click(screen.getByTestId('ms-agent-remove-confirm'));
+    // Someone changed the agent meanwhile: the list now has its new etag.
+    listed = [DEFAULT_AGENT, { ...RESEARCH_BOT, etag: FRESH, purpose: 'Changed meanwhile.' }];
+    fireEvent.click(await screen.findByTestId('ms-agent-remove-reload'));
+    // The refreshed agent has reached the page (the dialog reads the same list), not just been asked for.
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-agent-purpose-research_bot').textContent).toBe(
+        'Changed meanwhile.',
+      ),
+    );
+    fireEvent.click(screen.getByTestId('ms-agent-remove-confirm'));
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(2));
+    expect(mockDelete.mock.calls.map(([url]) => url)).toEqual([
+      deleteUrl(RESEARCH_BOT.etag),
+      deleteUrl(FRESH),
+    ]);
+    expect((await screen.findByTestId('ms-agents-removed-text')).textContent).toBe(
+      'Research bot was removed.',
+    );
+  });
+
+  it('the removal banner is read once: Back to the list does not bring it back', async () => {
+    serve([DEFAULT_AGENT]);
+    const removed: RemovedAgent = { id: 'research_bot', name: 'Research bot' };
+    renderWithQueryClient(
+      <MemoryRouter initialEntries={[{ pathname: '/mindstone/agents', state: { removed } }]}>
+        <StateProbe />
+        <Routes>
+          <Route path="mindstone/agents" element={<MindStoneAgentsView />} />
+          <Route path="*" element={<Where />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect((await screen.findByTestId('ms-agents-removed-text')).textContent).toBe(
+      'Research bot was removed.',
+    );
+    // The state is cleared from the history entry, so a reload of this entry has no banner.
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('null'));
+    fireEvent.click(screen.getByTestId('ms-agents-new'));
+    expect(screen.getByTestId('where').textContent).toBe('/mindstone/agents/new');
+    fireEvent.click(screen.getByTestId('back'));
+    await screen.findByTestId('ms-agents-list');
+    expect(screen.queryByTestId('ms-agents-removed')).toBeNull();
   });
 });
 

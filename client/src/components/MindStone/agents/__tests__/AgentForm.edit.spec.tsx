@@ -2,7 +2,7 @@
  * The agent form changing an agent (MindStone-Agent #534 §3.4): what can change for each kind, only
  * the changed fields sent, with the agent's own etag, and the talk control's changes as pairs.
  */
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { AnyAgentView } from '../types';
 import { adminAgent, adminOptions, userAgent, userAgents, userOptions } from 'test/agentsFixtures';
 import { renderWithQueryClient } from 'test/queryClient';
@@ -69,7 +69,50 @@ function describedText(element: Element): string {
     .trim();
 }
 
+/**
+ * The text of the described-by elements a reader sees: each must be in the page, with text, and
+ * not visually hidden (sr-only) or hidden.
+ */
+function shownReason(element: Element): string {
+  return (element.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .filter(Boolean)
+    .map((id) => document.getElementById(id))
+    .filter(
+      (note): note is HTMLElement =>
+        note !== null && !note.closest('.sr-only, [hidden], [aria-hidden="true"]'),
+    )
+    .map((note) => note.textContent ?? '')
+    .join(' ')
+    .trim();
+}
+
 describe('AgentForm (edit)', () => {
+  it('Change model waits while the purpose holds a refused edit or the name is emptied', async () => {
+    const agent = adminAgent();
+    serve(agent);
+    renderWithQueryClient(
+      <AgentForm
+        scope="admin"
+        mode="edit"
+        agent={agent}
+        onChangeModel={jest.fn()}
+        onCancel={jest.fn()}
+      />,
+    );
+    await screen.findByTestId('ms-agent-form');
+    const change = () => screen.getByTestId('ms-agent-change-model');
+    type('ms-agent-purpose-input', 'One line\nand another');
+    expect(change()).toBeDisabled();
+    expect(describedText(change())).toBe(
+      'Save or cancel your other changes before changing the model.',
+    );
+    type('ms-agent-purpose-input', agent.purpose);
+    expect(change()).not.toBeDisabled();
+    type('ms-agent-name-input', '');
+    expect(change()).toBeDisabled();
+  });
+
   it('the id is never an input', async () => {
     await openEdit(adminAgent());
     expect(screen.getByTestId('ms-agent-form-id').textContent).toBe('Id: research_bot');
@@ -359,6 +402,38 @@ describe('AgentForm (edit)', () => {
       });
       expect(patches()).toHaveLength(2);
     });
+    it('while the grant runs, Turn on and Cancel say why they wait', async () => {
+      let releaseGrant: () => void = () => undefined;
+      mockStub = stubRequests({
+        [`GET ${ADMIN}/options`]: adminOptions(),
+        [`GET ${ADMIN}`]: { ok: true, agents: [adminAgent()] },
+        [`PATCH ${ADMIN}/research_bot${ifMatch(adminAgent().etag)}`]: { throws: ADVANCED },
+        [`POST ${GRANT}`]: () =>
+          new Promise((resolve) => {
+            releaseGrant = () => resolve({ ok: true });
+          }),
+      });
+      renderWithQueryClient(<AgentForm scope="admin" mode="edit" agent={adminAgent()} />);
+      await screen.findByTestId('ms-agent-form');
+      fireEvent.click(screen.getByTestId('ms-agent-access-everyone'));
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-access-unlock')).not.toBeNull());
+      fireEvent.change(screen.getByLabelText('Confirmation'), {
+        target: { value: 'enable advanced settings' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: 'Turn on' }));
+      const unlock = screen.getByTestId('ms-agent-access-unlock');
+      for (const name of ['Turn on', 'Cancel']) {
+        const button = within(unlock).getByRole('button', { name });
+        expect([name, (button as HTMLButtonElement).disabled, shownReason(button)]).toEqual([
+          name,
+          true,
+          'Turning on advanced settings…',
+        ]);
+      }
+      await act(async () => releaseGrant());
+    });
+
     it('the one-way confirm buttons are disabled while a save is in flight', async () => {
       const held = serveHeld({ ok: true, agent: CONFIG_AGENT });
       await openConfigAgent();
@@ -373,6 +448,16 @@ describe('AgentForm (edit)', () => {
         ['ms-talks-confirm-off', true],
         ['ms-talks-confirm-cancel', true],
       ]);
+      for (const testId of [
+        'ms-talks-confirm-on',
+        'ms-talks-confirm-off',
+        'ms-talks-confirm-cancel',
+      ]) {
+        expect([testId, shownReason(screen.getByTestId(testId))]).toEqual([
+          testId,
+          expect.stringContaining('Saving…'),
+        ]);
+      }
       await act(async () => held.release());
     });
 
@@ -422,6 +507,73 @@ describe('AgentForm (edit)', () => {
       expect(screen.queryByTestId('ms-agent-access-unlock')).toBeNull();
       expect(screen.queryByText(/Opening an agent to everyone needs advanced settings/)).toBeNull();
       expect(mockStub.calls.some((call) => call.url.includes('permissions'))).toBe(false);
+    });
+
+    it('every disabled control has a described-by reason that is shown while a save is in flight', async () => {
+      let release: () => void = () => undefined;
+      const agent = adminAgent();
+      mockStub = stubRequests({
+        [`GET ${ADMIN}/options`]: adminOptions(),
+        [`GET ${ADMIN}`]: { ok: true, agents: [agent] },
+        [`PATCH ${ADMIN}/research_bot${ifMatch(agent.etag)}`]: () =>
+          new Promise((resolve) => {
+            release = () => resolve({ ok: true, agent });
+          }),
+      });
+      renderWithQueryClient(
+        <AgentForm
+          scope="admin"
+          mode="edit"
+          agent={agent}
+          onChangeModel={jest.fn()}
+          onCancel={jest.fn()}
+        />,
+      );
+      await screen.findByTestId('ms-agent-form');
+      fireEvent.click(screen.getByTestId('ms-agent-more-options'));
+      type('ms-agent-purpose-input', 'Finds sources.');
+      fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+      expect(patches()).toHaveLength(1);
+      expect(screen.getByTestId('ms-agent-form-saving').textContent).toBe('Saving…');
+      const held = [
+        'ms-agent-name-input',
+        'ms-agent-purpose-input',
+        'ms-agent-change-model',
+        'ms-agent-persona-select',
+        'ms-agent-access-admins',
+        'ms-agent-access-everyone',
+        'ms-talks-switch',
+        'ms-talks-pair-toggle-default',
+        'ms-agent-ask-self-toggle',
+        'ms-agent-form-save',
+        'ms-agent-form-cancel',
+      ];
+      for (const testId of held) {
+        expect([testId, screen.getByTestId(testId)]).toEqual([
+          testId,
+          expect.objectContaining({ disabled: true }),
+        ]);
+      }
+      const disabled = Array.from(
+        document.querySelectorAll(
+          'button:disabled, input:disabled, select:disabled, textarea:disabled',
+        ),
+      );
+      expect(disabled.length).toBeGreaterThanOrEqual(held.length);
+      for (const control of disabled) {
+        expect([control.getAttribute('data-testid'), shownReason(control)]).toEqual([
+          control.getAttribute('data-testid'),
+          expect.stringMatching(/\S/),
+        ]);
+      }
+      for (const testId of held) {
+        expect([testId, shownReason(screen.getByTestId(testId))]).toEqual([
+          testId,
+          expect.stringContaining('Saving…'),
+        ]);
+      }
+      await act(async () => release());
+      await waitFor(() => expect(screen.queryByTestId('ms-agent-form-saving')).toBeNull());
     });
 
     it('a second submit while a save is in flight sends nothing', async () => {

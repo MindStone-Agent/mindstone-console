@@ -43,6 +43,7 @@ export default function TalksWithChoice({
   value,
   onChange,
   disabled = false,
+  waitReasonId,
 }: {
   scope: AgentsScope;
   /** What the agent's view shows now. */
@@ -52,6 +53,8 @@ export default function TalksWithChoice({
   onChange: (draft: TalksDraft) => void;
   /** While a save runs. */
   disabled?: boolean;
+  /** The id of the form's sentence that says why the controls wait (a save in flight). */
+  waitReasonId?: string;
 }) {
   const localize = useLocalize();
   const id = useId();
@@ -66,6 +69,10 @@ export default function TalksWithChoice({
   const onNoteId = `${id}-on-note`;
   const pairsOffId = `${id}-pairs-off`;
   const locked = unavailable || disabled;
+  /** Why a control waits while a save runs, added to whatever else explains it. */
+  const waitId = disabled && waitReasonId ? waitReasonId : '';
+  const withWait = (reason: string | undefined) =>
+    [reason ?? '', waitId].filter(Boolean).join(' ') || undefined;
 
   const switchChecked: boolean | 'mixed' =
     value.talks === 'config' ? 'mixed' : value.talks === 'on';
@@ -187,7 +194,7 @@ export default function TalksWithChoice({
           type="button"
           role="checkbox"
           aria-checked={switchChecked}
-          aria-describedby={switchReasonId}
+          aria-describedby={withWait(switchReasonId)}
           disabled={locked}
           className="flex items-center gap-2 self-start text-sm disabled:opacity-60"
           onClick={clickSwitch}
@@ -274,7 +281,7 @@ export default function TalksWithChoice({
                   type="button"
                   role="checkbox"
                   aria-checked={checked}
-                  aria-describedby={describedBy}
+                  aria-describedby={withWait(describedBy)}
                   disabled={locked || lock !== null}
                   className="flex items-center gap-2 self-start text-sm disabled:opacity-60"
                   onClick={() => clickPair(pair)}
@@ -322,6 +329,7 @@ export default function TalksWithChoice({
               className={secondary}
               onClick={() => choose('on')}
               disabled={disabled}
+              aria-describedby={withWait(undefined)}
               data-testid="ms-talks-confirm-on"
             >
               {localize(
@@ -335,6 +343,7 @@ export default function TalksWithChoice({
               className={secondary}
               onClick={() => choose('off')}
               disabled={disabled}
+              aria-describedby={withWait(undefined)}
               data-testid="ms-talks-confirm-off"
             >
               {localize('com_mindstone_agents_talks_turn_off_both')}
@@ -344,6 +353,7 @@ export default function TalksWithChoice({
               className={secondary}
               onClick={() => setConfirm(null)}
               disabled={disabled}
+              aria-describedby={withWait(undefined)}
               data-testid="ms-talks-confirm-cancel"
             >
               {localize('com_mindstone_cancel')}

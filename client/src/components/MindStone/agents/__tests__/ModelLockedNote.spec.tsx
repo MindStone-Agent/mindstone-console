@@ -56,4 +56,29 @@ describe('ModelLockedNote', () => {
     expect(screen.getByTestId('ms-agent-model-locked-why').textContent).toBe(USER_MODEL_FIXED_TEXT);
     expect(screen.getByTestId('ms-agent-model-locked-model').textContent).toBe('No model set');
   });
+
+  it('a model no longer allowed shows the removed-model note, beside Change model', () => {
+    const onChangeModel = jest.fn();
+    const removed = render(
+      <ModelLockedNote
+        scope="admin"
+        model={{ ...adminAgent().model, allowed: false }}
+        onChangeModel={onChangeModel}
+      />,
+    );
+    expect(screen.queryByTestId('ms-agent-model-locked-removed')?.textContent).toBe(
+      'This model was removed from the available list. The agent keeps working until the model is unavailable; choose a replacement.',
+    );
+    expect(screen.getByRole('status').textContent).toBe(
+      screen.getByTestId('ms-agent-model-locked-removed').textContent,
+    );
+    expect(screen.queryByRole('button', { name: 'Change model' })).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Change model' }));
+    expect(onChangeModel).toHaveBeenCalledTimes(1);
+    removed.unmount();
+    render(
+      <ModelLockedNote scope="admin" model={adminAgent().model} onChangeModel={onChangeModel} />,
+    );
+    expect(screen.queryByTestId('ms-agent-model-locked-removed')).toBeNull();
+  });
 });

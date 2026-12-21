@@ -56,6 +56,42 @@ async function openForm(scope: 'admin' | 'user' = 'admin', onCreated = jest.fn()
 const posted = () => mockStub.writes().filter((call) => call.method === 'POST');
 
 describe('AgentForm (create)', () => {
+  it('while a create is in flight, every control it holds back says Saving…', async () => {
+    let release: () => void = () => undefined;
+    mockStub = stubRequests({
+      [`GET ${ADMIN}/options`]: adminOptions(),
+      [`GET ${ADMIN}`]: { ok: true, agents: [CREATED] },
+      [`POST ${ADMIN}`]: () =>
+        new Promise((resolve) => {
+          release = () => resolve({ ok: true, agent: CREATED });
+        }),
+    });
+    await openForm();
+    type('ms-agent-name-input', 'Writer');
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    expect(screen.getByTestId('ms-agent-form-saving').textContent).toBe('Saving…');
+    const said = (element: Element) =>
+      (element.getAttribute('aria-describedby') ?? '')
+        .split(' ')
+        .filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent ?? '')
+        .join(' ');
+    const held = [
+      ...screen.getByTestId('ms-agent-form-model').querySelectorAll('input[type="radio"]'),
+      screen.getByTestId('ms-agent-identity-starter'),
+      screen.getByTestId('ms-agent-identity-text'),
+      screen.getByTestId('ms-agent-identity-formation'),
+    ];
+    for (const control of held) {
+      expect([
+        control.outerHTML.slice(0, 60),
+        (control as HTMLInputElement).disabled,
+        said(control),
+      ]).toEqual([control.outerHTML.slice(0, 60), true, expect.stringContaining('Saving…')]);
+    }
+    await act(async () => release());
+  });
+
   it('AgentForm renders inside any container and hands the created agent to onCreated', async () => {
     const { onCreated } = await openForm();
     expect(screen.getByTestId('host').querySelector('form')).not.toBeNull();

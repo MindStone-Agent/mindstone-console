@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /**
- * Mutation check for the Agents page (console #203): the read-only list of agents in
+ * Mutation check for the Agents page (console #203): the list of agents in
  * client/src/components/MindStone/AgentsView.tsx, one agent's detail page in
  * client/src/components/MindStone/AgentDetailView.tsx, their admin routes, and the sidebar section
- * that links to them (client/src/components/MindStone/MindStoneSection.tsx). Each mutant breaks one rule in
+ * that links to them (client/src/components/MindStone/MindStoneSection.tsx). The write controls the
+ * agent form brought to these pages (New agent, Edit, Change model, Remove; console #249) have their
+ * mutants in scripts/mindstone-agent-forms-mutation.mjs. Each mutant breaks one rule in
  * the real code; the test named for that rule must then fail on an assertion. A mutant counts as
  * killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -89,51 +91,6 @@ const MUTANTS = [
     spec: ROUTE_SPEC,
     kills: [
       'agents route (console #203) shows a non-Admin the not-allowed page, not the Agents page',
-    ],
-  },
-  {
-    id: 'A5',
-    name: 'an Edit button wired to a request before the editor exists',
-    file: VIEW,
-    find:
-      "                        {localize('com_mindstone_agents_chat')}\n" +
-      '                      </button>\n' +
-      '                    </div>\n',
-    replace:
-      "                        {localize('com_mindstone_agents_chat')}\n" +
-      '                      </button>\n' +
-      '                      <button\n' +
-      '                        type="button"\n' +
-      '                        onClick={() =>\n' +
-      '                          void request.patch(`${BASE}/agents/${agent.id}`, { name: agent.name })\n' +
-      '                        }\n' +
-      '                      >\n' +
-      '                        Edit\n' +
-      '                      </button>\n' +
-      '                    </div>\n',
-    spec: VIEW_SPEC,
-    kills: [
-      'MindStone > Agents (console #203) shows no Edit or Remove until the agent editor arrives, and sends no request',
-    ],
-  },
-  {
-    id: 'A16',
-    name: 'a disabled Remove button shown before the editor exists',
-    file: VIEW,
-    find:
-      "                        {localize('com_mindstone_agents_chat')}\n" +
-      '                      </button>\n' +
-      '                    </div>\n',
-    replace:
-      "                        {localize('com_mindstone_agents_chat')}\n" +
-      '                      </button>\n' +
-      '                      <button type="button" disabled>\n' +
-      '                        Remove\n' +
-      '                      </button>\n' +
-      '                    </div>\n',
-    spec: VIEW_SPEC,
-    kills: [
-      'MindStone > Agents (console #203) shows no Edit or Remove until the agent editor arrives, and sends no request',
     ],
   },
   {
@@ -426,51 +383,6 @@ const MUTANTS = [
     ],
   },
   {
-    id: 'D6',
-    name: 'an Edit button wired to a request on the agent detail page before the editor exists',
-    file: DETAIL,
-    find:
-      "                {localize('com_mindstone_agents_chat')}\n" +
-      '              </button>\n' +
-      '            </div>\n',
-    replace:
-      "                {localize('com_mindstone_agents_chat')}\n" +
-      '              </button>\n' +
-      '              <button\n' +
-      '                type="button"\n' +
-      '                onClick={() =>\n' +
-      '                  void request.patch(`${BASE}/agents/${agent.id}`, { name: agent.name })\n' +
-      '                }\n' +
-      '              >\n' +
-      '                Edit\n' +
-      '              </button>\n' +
-      '            </div>\n',
-    spec: DETAIL_SPEC,
-    kills: [
-      'MindStone > Agent detail (console #203) shows no Edit or Remove until the agent editor arrives, and sends no request',
-    ],
-  },
-  {
-    id: 'D32',
-    name: 'a disabled Remove button shown on the agent detail page before the editor exists',
-    file: DETAIL,
-    find:
-      "                {localize('com_mindstone_agents_chat')}\n" +
-      '              </button>\n' +
-      '            </div>\n',
-    replace:
-      "                {localize('com_mindstone_agents_chat')}\n" +
-      '              </button>\n' +
-      '              <button type="button" disabled>\n' +
-      '                Remove\n' +
-      '              </button>\n' +
-      '            </div>\n',
-    spec: DETAIL_SPEC,
-    kills: [
-      'MindStone > Agent detail (console #203) shows no Edit or Remove until the agent editor arrives, and sends no request',
-    ],
-  },
-  {
     id: 'D33',
     name: "the agent detail page shows the provider by its own rule, not the list's modelHead",
     file: DETAIL,
@@ -538,8 +450,8 @@ const MUTANTS = [
     id: 'D11',
     name: 'a dot-segment agent id sent as a plain path segment',
     file: VIEW,
-    find: "  return PLAIN_SEGMENT.test(text) && text !== '.' && text !== '..';\n",
-    replace: '  return PLAIN_SEGMENT.test(text);\n',
+    find: "  return PLAIN_SEGMENT.test(text) && text !== '.' && text !== '..' && !NEW_PAGE_SEGMENT.test(text);\n",
+    replace: '  return PLAIN_SEGMENT.test(text) && !NEW_PAGE_SEGMENT.test(text);\n',
     spec: DETAIL_SPEC,
     kills: [
       'MindStone > Agent detail (console #203) opens the detail page from the card for a dot',

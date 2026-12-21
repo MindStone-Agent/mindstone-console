@@ -16,6 +16,7 @@ export default function PersonaChoice({
   onChange,
   error,
   disabled = false,
+  waitReasonId,
 }: {
   scope: AgentsScope;
   personas: PersonaOption[];
@@ -26,6 +27,8 @@ export default function PersonaChoice({
   onChange: (persona: string | null) => void;
   error?: string;
   disabled?: boolean;
+  /** The id of the form's sentence that says why the controls wait (a save in flight). */
+  waitReasonId?: string;
 }) {
   const localize = useLocalize();
   const id = useId();
@@ -45,7 +48,11 @@ export default function PersonaChoice({
         className="self-start rounded border border-border-medium bg-surface-secondary p-1 text-sm"
         value={value ?? ''}
         disabled={disabled}
-        aria-describedby={error ? errorId : undefined}
+        aria-describedby={
+          [error ? errorId : '', disabled && waitReasonId ? waitReasonId : '']
+            .filter(Boolean)
+            .join(' ') || undefined
+        }
         onChange={(event) => onChange(event.target.value === '' ? null : event.target.value)}
         data-testid="ms-agent-persona-select"
       >

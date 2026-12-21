@@ -1,12 +1,14 @@
 /**
- * MindStone > Agents > agent detail (console #203), read-only: the gateway's GET /admin/agents
- * through the admin proxy, picking one agent by the id in the path, with GET /admin/agents/options
- * saying whether the model reads images, against stubs of the response shapes, and the English
- * strings a reader sees.
+ * MindStone > Agents > agent detail (console #203, #249): the gateway's GET /admin/agents through
+ * the admin proxy, picking one agent by the id in the path, with GET /admin/agents/options saying
+ * whether the model reads images, against stubs of the response shapes, and the English strings a
+ * reader sees; then Edit, Change model and Remove, whose write answers follow MindStone-Agent #683's
+ * API reference at 28a4ffbe (test/agentsFixtures). The page writes only through Save, Confirm and
+ * Remove: a test that uses none of them sends no write.
  */
 import { Component, type ReactNode } from 'react';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import MindStoneAgentsView, {
   agentDetailPath,
   agentIdFromPathSegment,
@@ -14,6 +16,13 @@ import MindStoneAgentsView, {
   lastPathSegment,
   type AgentView,
 } from '../AgentsView';
+import {
+  adminOptions,
+  adminRemoved,
+  adminRemovedLeft,
+  refusalBody,
+  RUNNING_TEXT,
+} from 'test/agentsFixtures';
 import MindStoneAgentDetailView, { type ModelOptionView } from '../AgentDetailView';
 import { renderWithQueryClient } from 'test/queryClient';
 import english from '~/locales/en/translation.json';
@@ -25,6 +34,7 @@ const mockPut = jest.fn();
 const mockPatch = jest.fn();
 const mockDelete = jest.fn();
 jest.mock('librechat-data-provider', () => ({
+  ...jest.requireActual('librechat-data-provider'),
   request: {
     get: (...args: unknown[]) => mockGet(...args),
     post: (...args: unknown[]) => mockPost(...args),
@@ -53,6 +63,9 @@ const NETWORK_BOT = AGENTS[2];
 const AGENTS_URL = '/api/mindstone/admin/agents';
 const OPTIONS_URL = '/api/mindstone/admin/agents/options';
 const READONLY_NOTE = "This agent's id can't be opened from the Console; rename it in the config.";
+const WRITE_BLOCKED =
+  "This agent's id is reserved, too long, or starts with a dot, so you can't edit or remove it here. Change its id in the config file to manage it here.";
+const UNSAVED_REASON = 'Save or cancel your other changes before changing the model.';
 
 // What GET /api/mindstone/admin/agents/options lists: the models the agents may use.
 const MODELS: ModelOptionView[] = [
@@ -95,6 +108,28 @@ const listCalls = () => mockGet.mock.calls.filter(([url]) => url === AGENTS_URL)
 function Where() {
   const location = useLocation();
   return <p data-testid="where">{`${location.pathname}${location.search}`}</p>;
+}
+
+/** The history entry's router state, and a Back button. */
+function StateProbe() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return (
+    <>
+      <p data-testid="state">{JSON.stringify(location.state ?? null)}</p>
+      <button type="button" data-testid="back" onClick={() => navigate(-1)} />
+    </>
+  );
+}
+
+/** The text of every element aria-describedby names. */
+function describedText(element: Element): string {
+  return (element.getAttribute('aria-describedby') ?? '')
+    .split(' ')
+    .filter(Boolean)
+    .map((id) => document.getElementById(id)?.textContent ?? '')
+    .join(' ')
+    .trim();
 }
 
 function PathProbe() {
@@ -147,6 +182,10 @@ const ROUND_TRIP: { label: string; id: string; segment: string; shown: string }[
   },
   { label: 'a question mark and a hash', id: '?x#y', segment: '~003f007800230079', shown: '?x#y' },
   { label: 'a backslash', id: 'a\\b', segment: '~0061005c0062', shown: 'a\\b' },
+  // The New agent page's own segment, in any case, never names an agent.
+  { label: 'new', id: 'new', segment: '~006e00650077', shown: 'new' },
+  { label: 'New', id: 'New', segment: '~004e00650077', shown: 'New' },
+  { label: 'NEW', id: 'NEW', segment: '~004e00450057', shown: 'NEW' },
 ];
 
 function renderDetail(id: string) {
@@ -168,15 +207,21 @@ beforeEach(() => {
   serve([DEFAULT_AGENT, RESEARCH_BOT]);
 });
 
-describe('MindStone > Agent detail (console #203)', () => {
-  afterEach(() => {
-    for (const mock of [mockPost, mockPut, mockPatch, mockDelete]) {
-      // A check every test here must pass: the detail page sends no write at all.
-      // eslint-disable-next-line jest/no-standalone-expect -- a check every test here must pass
-      expect(mock).not.toHaveBeenCalled();
-    }
-  });
+/** Set by a test that uses Save, Confirm or Remove; any other test must send no write. */
+let wroteOnPurpose = false;
+beforeEach(() => {
+  wroteOnPurpose = false;
+});
+afterEach(() => {
+  if (wroteOnPurpose) return;
+  for (const mock of [mockPost, mockPut, mockPatch, mockDelete]) {
+    // A check every test here must pass: no write unless the test used Save, Confirm or Remove.
+    // eslint-disable-next-line jest/no-standalone-expect -- a check every test here must pass
+    expect(mock).not.toHaveBeenCalled();
+  }
+});
 
+describe('MindStone > Agent detail (console #203)', () => {
   it('shows a loading line while the list is on its way', async () => {
     mockGet.mockImplementation(() => new Promise(() => {}));
     renderDetail('research_bot');
@@ -672,20 +717,415 @@ describe('MindStone > Agent detail (console #203)', () => {
     );
   });
 
-  it('shows no Edit or Remove until the agent editor arrives, and sends no request', async () => {
+  it('the page sends no write until Save, Confirm or Remove', async () => {
     renderDetail('research_bot');
     await screen.findByTestId('ms-agent-detail-chat');
-    expect(screen.queryByTestId('ms-agent-detail-edit')).toBeNull();
-    expect(screen.queryByTestId('ms-agent-detail-remove')).toBeNull();
-    expect(screen.queryByTestId('ms-agent-detail-editor-note')).toBeNull();
-    expect(screen.queryByRole('button', { name: /edit|remove/i })).toBeNull();
-    for (const button of screen.getAllByRole('button')) fireEvent.click(button);
+    expect(screen.getByTestId('ms-agent-detail-edit')).toHaveAccessibleName('Edit Research bot');
+    expect(screen.getByTestId('ms-agent-detail-remove')).toHaveAccessibleName(
+      'Remove Research bot',
+    );
+    // Edit opens the form and Cancel closes it; Remove opens the dialog and Cancel closes it.
+    fireEvent.click(screen.getByTestId('ms-agent-detail-edit'));
+    fireEvent.click(await screen.findByTestId('ms-agent-form-cancel'));
+    fireEvent.click(screen.getByTestId('ms-agent-detail-remove'));
+    const dialog = await screen.findByTestId('ms-agent-remove-dialog');
+    for (const button of Array.from(dialog.querySelectorAll('button'))) fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByTestId('ms-agent-remove-dialog')).toBeNull());
     expect(mockPost).not.toHaveBeenCalled();
     expect(mockPut).not.toHaveBeenCalled();
     expect(mockPatch).not.toHaveBeenCalled();
     expect(mockDelete).not.toHaveBeenCalled();
-    expect(mockGet).toHaveBeenCalledTimes(2);
-    expect(mockGet.mock.calls.map(([url]) => url)).toEqual([AGENTS_URL, OPTIONS_URL]);
+    expect([...new Set(mockGet.mock.calls.map(([url]) => url))]).toEqual([AGENTS_URL, OPTIONS_URL]);
+  });
+});
+
+/** The list page and the agent's page under one router, starting at `path` with router `state`. */
+function renderAt(path: string, state?: unknown) {
+  return renderWithQueryClient(
+    <MemoryRouter initialEntries={[{ pathname: path, state }]}>
+      <PathProbe />
+      <Routes>
+        <Route path="mindstone/agents" element={<MindStoneAgentsView />} />
+        <Route path="mindstone/agents/:agentId" element={<MindStoneAgentDetailView />} />
+        <Route path="*" element={<Where />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+/** The gateway's list as the page reads it; a test changes `agents` to stand for a write. */
+function gateway(start: AgentView[]) {
+  const state = { agents: [...start] };
+  mockGet.mockImplementation(async (url: string) => {
+    if (url === AGENTS_URL) return { ok: true, agents: state.agents };
+    if (url === OPTIONS_URL) return adminOptions();
+    throw new Error(`unexpected GET ${url}`);
+  });
+  return state;
+}
+
+const ETAG_2 = '"22222222222222222222222222222222"';
+const ETAG_3 = '"33333333333333333333333333333333"';
+const patchUrl = (etag: string) => `${AGENTS_URL}/research_bot?ifMatch=${encodeURIComponent(etag)}`;
+const typeInto = (testId: string, value: string) =>
+  fireEvent.change(screen.getByTestId(testId), { target: { value } });
+
+async function removeThroughDialog(name: string) {
+  fireEvent.click(await screen.findByTestId('ms-agent-detail-remove'));
+  fireEvent.change(await screen.findByTestId('ms-agent-remove-name'), { target: { value: name } });
+  fireEvent.click(screen.getByTestId('ms-agent-remove-confirm'));
+}
+
+describe('MindStone > Agent detail, Edit, Change model and Remove (console #249)', () => {
+  it('Edit opens the form in edit mode on the same route; Cancel returns to the read view', async () => {
+    gateway([DEFAULT_AGENT, RESEARCH_BOT]);
+    renderAt('/mindstone/agents/research_bot');
+    fireEvent.click(await screen.findByTestId('ms-agent-detail-edit'));
+    const form = await screen.findByTestId('ms-agent-form');
+    expect(form).toHaveAttribute('data-mode', 'edit');
+    expect(form).toHaveAttribute('data-scope', 'admin');
+    // Opening the form sends nothing.
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(screen.getByTestId('path').textContent).toBe('/mindstone/agents/research_bot');
+    expect(screen.queryByTestId('ms-agent-detail-purpose')).toBeNull();
+    expect(screen.queryByTestId('ms-agent-detail-edit')).toBeNull();
+    expect((screen.getByTestId('ms-agent-purpose-input') as HTMLInputElement).value).toBe(
+      'Looks things up and sums them up.',
+    );
+    fireEvent.click(screen.getByTestId('ms-agent-form-cancel'));
+    expect(screen.queryByTestId('ms-agent-form')).toBeNull();
+    expect(screen.getByTestId('ms-agent-detail-purpose').textContent).toBe(
+      'Looks things up and sums them up.',
+    );
+    expect(screen.getByTestId('path').textContent).toBe('/mindstone/agents/research_bot');
+  });
+
+  it('a saved change shows on the page, and a second change sends the new etag', async () => {
+    wroteOnPurpose = true;
+    const gw = gateway([DEFAULT_AGENT, RESEARCH_BOT]);
+    mockPatch.mockImplementation(async (url: string, body: { purpose: string }) => {
+      const etag = url === patchUrl(RESEARCH_BOT.etag) ? ETAG_2 : ETAG_3;
+      const agent = { ...RESEARCH_BOT, purpose: body.purpose, etag };
+      gw.agents = [DEFAULT_AGENT, agent];
+      return { ok: true, agent };
+    });
+    renderAt('/mindstone/agents/research_bot');
+    fireEvent.click(await screen.findByTestId('ms-agent-detail-edit'));
+    await screen.findByTestId('ms-agent-form');
+    typeInto('ms-agent-purpose-input', 'Finds sources.');
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    expect((await screen.findByTestId('ms-agent-detail-purpose')).textContent).toBe(
+      'Finds sources.',
+    );
+    expect(screen.getByTestId('ms-agent-detail-saved').textContent).toBe('Saved.');
+    fireEvent.click(screen.getByTestId('ms-agent-detail-edit'));
+    await screen.findByTestId('ms-agent-form');
+    expect((screen.getByTestId('ms-agent-purpose-input') as HTMLInputElement).value).toBe(
+      'Finds sources.',
+    );
+    typeInto('ms-agent-purpose-input', 'Finds and checks sources.');
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(2));
+    expect(mockPatch.mock.calls).toEqual([
+      [patchUrl(RESEARCH_BOT.etag), { purpose: 'Finds sources.' }],
+      [patchUrl(ETAG_2), { purpose: 'Finds and checks sources.' }],
+    ]);
+    expect((await screen.findByTestId('ms-agent-detail-purpose')).textContent).toBe(
+      'Finds and checks sources.',
+    );
+  });
+
+  it('after a 412, Reload shows the agent as the gateway has it now, and the next save sends its etag', async () => {
+    wroteOnPurpose = true;
+    const gw = gateway([DEFAULT_AGENT, RESEARCH_BOT]);
+    const renamed = { ...RESEARCH_BOT, name: 'Renamed bot', etag: ETAG_2 };
+    mockPatch.mockImplementation(async (url: string, body: { purpose: string }) => {
+      if (url === patchUrl(RESEARCH_BOT.etag)) {
+        throw { response: { status: 412, data: refusalBody('stale', 'stale') } };
+      }
+      const agent = { ...renamed, purpose: body.purpose, etag: ETAG_3 };
+      gw.agents = [DEFAULT_AGENT, agent];
+      return { ok: true, agent };
+    });
+    renderAt('/mindstone/agents/research_bot');
+    fireEvent.click(await screen.findByTestId('ms-agent-detail-edit'));
+    await screen.findByTestId('ms-agent-form');
+    typeInto('ms-agent-purpose-input', 'Finds sources.');
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    expect((await screen.findByTestId('ms-agent-form-error')).textContent).toContain(
+      'Someone changed this agent since you opened it.',
+    );
+    // Someone else renamed the agent meanwhile.
+    gw.agents = [DEFAULT_AGENT, renamed];
+    fireEvent.click(screen.getByTestId('ms-agent-form-reload'));
+    await waitFor(() =>
+      expect((screen.getByTestId('ms-agent-name-input') as HTMLInputElement).value).toBe(
+        'Renamed bot',
+      ),
+    );
+    expect((screen.getByTestId('ms-agent-purpose-input') as HTMLInputElement).value).toBe(
+      'Looks things up and sums them up.',
+    );
+    expect(screen.queryByTestId('ms-agent-form-error')).toBeNull();
+    typeInto('ms-agent-purpose-input', 'Finds sources.');
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(2));
+    expect(mockPatch.mock.calls[1]).toEqual([patchUrl(ETAG_2), { purpose: 'Finds sources.' }]);
+  });
+
+  it('an agent whose model is not allowed shows the note and Change model in edit mode', async () => {
+    wroteOnPurpose = true;
+    const gone = { ...RESEARCH_BOT, model: { ...RESEARCH_BOT.model, allowed: false } };
+    const gw = gateway([DEFAULT_AGENT, gone]);
+    mockPatch.mockImplementation(async () => {
+      const agent = {
+        ...gone,
+        etag: ETAG_2,
+        model: {
+          ...gone.model,
+          id: 'openai/gpt-5-mini',
+          provider: 'openai',
+          pages: 615,
+          allowed: true,
+        },
+      };
+      gw.agents = [DEFAULT_AGENT, agent];
+      return { ok: true, agent };
+    });
+    renderAt('/mindstone/agents/research_bot');
+    fireEvent.click(await screen.findByTestId('ms-agent-detail-edit'));
+    expect((await screen.findByTestId('ms-agent-model-locked-removed')).textContent).toBe(
+      'This model was removed from the available list. The agent keeps working until the model is unavailable; choose a replacement.',
+    );
+    fireEvent.click(screen.getByTestId('ms-agent-change-model'));
+    const option = await screen.findByTestId('ms-agent-change-model-option-openai/gpt-5-mini');
+    fireEvent.click(option.querySelector('input') as HTMLElement);
+    fireEvent.click(screen.getByTestId('ms-agent-change-model-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('ms-agent-change-model-dialog')).toBeNull());
+    expect(mockPatch.mock.calls).toEqual([
+      [patchUrl(RESEARCH_BOT.etag), { model: 'openai/gpt-5-mini', confirmModelChange: true }],
+    ]);
+    expect((await screen.findByTestId('ms-agent-model-locked-model')).textContent).toBe(
+      'openai/gpt-5-mini, about 615 pages',
+    );
+    expect(screen.queryByTestId('ms-agent-model-locked-removed')).toBeNull();
+  });
+
+  it("Remove is replaced by its reason for default and the connectors' agent", async () => {
+    gateway([
+      DEFAULT_AGENT,
+      withAgent({
+        id: 'lead',
+        name: 'Lead',
+        answersConnectors: true,
+        removable: { ok: false, reason: 'connectors' },
+      }),
+    ]);
+    const first = renderDetail('default');
+    expect((await screen.findByTestId('ms-agent-detail-remove-blocked')).textContent).toBe(
+      "The default agent can't be removed.",
+    );
+    expect(screen.queryByTestId('ms-agent-detail-remove')).toBeNull();
+    expect(screen.getByTestId('ms-agent-detail-edit')).toBeInTheDocument();
+    first.unmount();
+    renderDetail('lead');
+    expect((await screen.findByTestId('ms-agent-detail-remove-blocked')).textContent).toBe(
+      "Connectors answer as this agent, so it can't be removed. Make another agent the default first.",
+    );
+    expect(screen.queryByTestId('ms-agent-detail-remove')).toBeNull();
+  });
+
+  it("Remove stays offered while the agent is running, and the dialog shows the gateway's sentence", async () => {
+    wroteOnPurpose = true;
+    gateway([DEFAULT_AGENT, withAgent({ removable: { ok: false, reason: 'running' } })]);
+    mockDelete.mockRejectedValue({
+      response: { status: 409, data: refusalBody('running', RUNNING_TEXT) },
+    });
+    renderAt('/mindstone/agents/research_bot');
+    await removeThroughDialog('Research bot');
+    expect((await screen.findByTestId('ms-agent-remove-error')).textContent).toBe(RUNNING_TEXT);
+    expect(screen.getByTestId('path').textContent).toBe('/mindstone/agents/research_bot');
+  });
+
+  it('removing from the agent page returns to the list, where it is gone', async () => {
+    wroteOnPurpose = true;
+    const gw = gateway([DEFAULT_AGENT, RESEARCH_BOT]);
+    mockDelete.mockImplementation(async () => {
+      gw.agents = [DEFAULT_AGENT];
+      return adminRemovedLeft();
+    });
+    renderAt('/mindstone/agents/research_bot');
+    await removeThroughDialog('Research bot');
+    await waitFor(() => expect(screen.getByTestId('path').textContent).toBe('/mindstone/agents'));
+    expect(mockDelete).toHaveBeenCalledTimes(1);
+    expect(mockDelete).toHaveBeenCalledWith(patchUrl(RESEARCH_BOT.etag));
+    expect((await screen.findByTestId('ms-agents-removed-text')).textContent).toBe(
+      'Research bot was removed.',
+    );
+    expect(screen.queryByTestId('ms-agents-removed-note')?.textContent).toBe(
+      adminRemovedLeft().note,
+    );
+    expect(screen.queryByTestId('ms-agent-research_bot')).toBeNull();
+    expect(screen.getByTestId('ms-agent-default')).toBeInTheDocument();
+  });
+
+  it('removing with no note from the gateway shows none on the list', async () => {
+    wroteOnPurpose = true;
+    const gw = gateway([DEFAULT_AGENT, RESEARCH_BOT]);
+    mockDelete.mockImplementation(async () => {
+      gw.agents = [DEFAULT_AGENT];
+      return adminRemoved();
+    });
+    renderAt('/mindstone/agents/research_bot');
+    await removeThroughDialog('Research bot');
+    expect((await screen.findByTestId('ms-agents-removed-text')).textContent).toBe(
+      'Research bot was removed.',
+    );
+    expect(screen.queryByTestId('ms-agents-removed-note')).toBeNull();
+  });
+
+  it("a read-only agent's page has no Edit or Remove, even when opened in edit mode", async () => {
+    gateway([
+      withAgent({ id: 'bad id', addressable: false }),
+      withAgent({ id: 'notes_bot', addressable: false }),
+      withAgent({ id: 'options', addressable: false }),
+      withAgent({ id: '.notes', addressable: false }),
+    ]);
+    for (const id of ['bad id', 'notes_bot', 'options', '.notes']) {
+      const view = renderAt(agentDetailPath(id), { edit: true });
+      await screen.findByTestId('ms-agent-detail-chat');
+      expect([id, screen.queryByTestId('ms-agent-detail-edit')]).toEqual([id, null]);
+      expect([id, screen.queryByTestId('ms-agent-detail-remove')]).toEqual([id, null]);
+      expect([id, screen.queryByTestId('ms-agent-form')]).toEqual([id, null]);
+      expect(screen.getByTestId('ms-agent-detail-id').textContent).toBe(id);
+      // Chat opens notes_bot, options and .notes, so the page says why Edit and Remove aren't offered;
+      // bad id has Read-only with its own note instead.
+      expect([id, screen.queryByTestId('ms-agent-detail-write-blocked')?.textContent]).toEqual([
+        id,
+        id === 'bad id' ? undefined : WRITE_BLOCKED,
+      ]);
+      view.unmount();
+    }
+  });
+
+  it('Change model waits, with its reason, while the form has unsaved changes', async () => {
+    wroteOnPurpose = true;
+    const gw = gateway([DEFAULT_AGENT, RESEARCH_BOT]);
+    mockPatch.mockImplementation(async (_url: string, body: { purpose: string }) => {
+      const agent = { ...RESEARCH_BOT, purpose: body.purpose, etag: ETAG_2 };
+      gw.agents = [DEFAULT_AGENT, agent];
+      return { ok: true, agent };
+    });
+    renderAt('/mindstone/agents/research_bot');
+    fireEvent.click(await screen.findByTestId('ms-agent-detail-edit'));
+    await screen.findByTestId('ms-agent-form');
+    expect(screen.getByTestId('ms-agent-change-model')).not.toBeDisabled();
+    typeInto('ms-agent-purpose-input', 'Finds sources.');
+    const change = screen.getByTestId('ms-agent-change-model');
+    expect(change).toBeDisabled();
+    expect(describedText(change)).toBe(UNSAVED_REASON);
+    expect(screen.getByTestId('ms-agent-change-model-reason').textContent).toBe(UNSAVED_REASON);
+    fireEvent.click(change);
+    expect(screen.queryByTestId('ms-agent-change-model-dialog')).toBeNull();
+    // Back as it was: nothing unsaved, so Change model is offered again.
+    typeInto('ms-agent-purpose-input', 'Looks things up and sums them up.');
+    expect(screen.getByTestId('ms-agent-change-model')).not.toBeDisabled();
+    typeInto('ms-agent-purpose-input', 'Finds sources.');
+    fireEvent.click(screen.getByTestId('ms-agent-form-save'));
+    expect((await screen.findByTestId('ms-agent-detail-purpose')).textContent).toBe(
+      'Finds sources.',
+    );
+    fireEvent.click(screen.getByTestId('ms-agent-detail-edit'));
+    await screen.findByTestId('ms-agent-form');
+    expect(screen.getByTestId('ms-agent-change-model')).not.toBeDisabled();
+    expect(screen.queryByTestId('ms-agent-change-model-reason')).toBeNull();
+  });
+
+  it('after a model change, focus moves to the Edit agent heading', async () => {
+    wroteOnPurpose = true;
+    const gw = gateway([DEFAULT_AGENT, RESEARCH_BOT]);
+    mockPatch.mockImplementation(async () => {
+      const agent = {
+        ...RESEARCH_BOT,
+        etag: ETAG_2,
+        model: { ...RESEARCH_BOT.model, id: 'openai/gpt-5-mini', provider: 'openai', pages: 615 },
+      };
+      gw.agents = [DEFAULT_AGENT, agent];
+      return { ok: true, agent };
+    });
+    renderAt('/mindstone/agents/research_bot');
+    fireEvent.click(await screen.findByTestId('ms-agent-detail-edit'));
+    await screen.findByTestId('ms-agent-form');
+    const change = screen.getByTestId('ms-agent-change-model');
+    change.focus();
+    fireEvent.click(change);
+    const option = await screen.findByTestId('ms-agent-change-model-option-openai/gpt-5-mini');
+    fireEvent.click(option.querySelector('input') as HTMLElement);
+    fireEvent.click(screen.getByTestId('ms-agent-change-model-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('ms-agent-change-model-dialog')).toBeNull());
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-agent-model-locked-model').textContent).toBe(
+        'openai/gpt-5-mini, about 615 pages',
+      ),
+    );
+    // Past any focus a closing dialog hands back.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const heading = screen.getByTestId('ms-agent-detail-edit-heading');
+    expect(heading.textContent).toBe('Edit agent');
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it("Reload after a stale Remove sends the agent's new etag", async () => {
+    wroteOnPurpose = true;
+    const gw = gateway([DEFAULT_AGENT, RESEARCH_BOT]);
+    mockDelete.mockImplementation(async (url: string) => {
+      if (url === patchUrl(ETAG_2)) {
+        gw.agents = [DEFAULT_AGENT];
+        return adminRemoved();
+      }
+      throw { response: { status: 412, data: refusalBody('stale', 'stale') } };
+    });
+    renderAt('/mindstone/agents/research_bot');
+    await removeThroughDialog('Research bot');
+    // Someone changed the agent meanwhile: the list now has its new etag.
+    gw.agents = [DEFAULT_AGENT, { ...RESEARCH_BOT, etag: ETAG_2, purpose: 'Changed meanwhile.' }];
+    fireEvent.click(await screen.findByTestId('ms-agent-remove-reload'));
+    // The refreshed agent has reached the page (the dialog reads the same list), not just been asked for.
+    await waitFor(() =>
+      expect(screen.getByTestId('ms-agent-detail-purpose').textContent).toBe('Changed meanwhile.'),
+    );
+    fireEvent.click(screen.getByTestId('ms-agent-remove-confirm'));
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(2));
+    expect(mockDelete.mock.calls.map(([url]) => url)).toEqual([
+      patchUrl(RESEARCH_BOT.etag),
+      patchUrl(ETAG_2),
+    ]);
+    await waitFor(() => expect(screen.getByTestId('path').textContent).toBe('/mindstone/agents'));
+  });
+
+  it('edit mode from a card is read once: Back to the page opens the read view', async () => {
+    gateway([DEFAULT_AGENT, RESEARCH_BOT]);
+    renderWithQueryClient(
+      <MemoryRouter
+        initialEntries={[{ pathname: '/mindstone/agents/research_bot', state: { edit: true } }]}
+      >
+        <StateProbe />
+        <Routes>
+          <Route path="mindstone/agents/:agentId" element={<MindStoneAgentDetailView />} />
+          <Route path="*" element={<Where />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByTestId('ms-agent-form')).toHaveAttribute('data-mode', 'edit');
+    // The state is cleared from the history entry, so a reload of this entry opens the read view.
+    await waitFor(() => expect(screen.getByTestId('state').textContent).toBe('null'));
+    fireEvent.click(screen.getByTestId('ms-agent-detail-back'));
+    expect(screen.getByTestId('where').textContent).toBe('/mindstone/agents');
+    fireEvent.click(screen.getByTestId('back'));
+    expect(await screen.findByTestId('ms-agent-detail-purpose')).toBeInTheDocument();
+    expect(screen.queryByTestId('ms-agent-form')).toBeNull();
   });
 });
 
@@ -751,6 +1191,20 @@ describe('MindStone > Agent detail path (console #203)', () => {
     expect(agentPathSegment('..')).toBe('~002e002e');
     expect(agentPathSegment('')).toBe('~');
     expect(agentPathSegment('\ud800')).toBe('~d800');
+    // Only the whole word new, in any case, is the New agent page's.
+    expect(['news', 'renew', 'new-bot', 'new_', 'nEw'].map(agentPathSegment)).toEqual([
+      'news',
+      'renew',
+      'new-bot',
+      'new_',
+      '~006e00450077',
+    ]);
+    expect(['new', 'New', 'NEW', 'nEw'].map(agentIdFromPathSegment)).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
   });
 
   it('reads a segment no card writes as no agent', () => {

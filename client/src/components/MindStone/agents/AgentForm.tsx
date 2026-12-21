@@ -11,7 +11,9 @@
  * A change sends only the fields that changed. A refusal puts the gateway's sentence under the field
  * it names; Everyone refused for want of advanced settings offers the unlock, which only turns them
  * on (the Admin then saves again); the grant and a save never run together, each control saying
- * why it waits. A stale etag says so and offers Reload. The form has no page around it, so the
+ * why it waits. While a save runs, "Saving…" shows beside Save and every control it holds back points at
+ * it. Change model waits while the form has unsaved changes, and says so. A stale etag says so and
+ * offers Reload. The form has no page around it, so the
  * Agents page and the chat's New agent dialog can both hold it.
  */
 import { useId, useMemo, useRef, useState } from 'react';
@@ -249,6 +251,8 @@ function AgentFormBody({
   const nameEmptied = editing && startName !== '' && !name.trim();
   const nothingChanged =
     editing && Object.keys(pending).length === 0 && !purposeBad && !nameEmptied;
+  /** The form holds changes not yet saved: Change model waits, so a model change can't drop them. */
+  const unsaved = editing && !nothingChanged;
 
   /** Checks the form can make before sending: a sentence per field, or none. */
   const localProblems = (): Record<string, string> => {
@@ -372,6 +376,11 @@ function AgentFormBody({
   }
 
   const fieldError = (key: string) => errors?.fields[key];
+  /** "Saving…" beside Save; every control a save holds back points at it. */
+  const savingId = `${id}-saving`;
+  const waitId = saving ? savingId : undefined;
+  const describe = (...ids: (string | false | undefined)[]) =>
+    ids.filter(Boolean).join(' ') || undefined;
   const canCreate = editing || options.canCreate;
   const saveBlockedId = `${id}-save-blocked`;
   let saveBlocked: string | null = null;
@@ -403,7 +412,11 @@ function AgentFormBody({
           placeholder={placeholderName && agent ? visibleText(agent.name) : undefined}
           disabled={saving}
           aria-invalid={fieldError('name') ? true : undefined}
-          aria-describedby={`${id}-name-hint${fieldError('name') ? ` ${id}-name-error` : ''}`}
+          aria-describedby={describe(
+            `${id}-name-hint`,
+            fieldError('name') && `${id}-name-error`,
+            waitId,
+          )}
           onChange={(event) => setName(event.target.value)}
           data-testid="ms-agent-name-input"
         />
@@ -441,7 +454,12 @@ function AgentFormBody({
           value={purpose}
           disabled={saving}
           aria-invalid={fieldError('purpose') ? true : undefined}
-          aria-describedby={`${id}-purpose-hint ${id}-purpose-count${fieldError('purpose') ? ` ${id}-purpose-error` : ''}`}
+          aria-describedby={describe(
+            `${id}-purpose-hint`,
+            `${id}-purpose-count`,
+            fieldError('purpose') && `${id}-purpose-error`,
+            waitId,
+          )}
           onChange={(event) => setPurpose(event.target.value)}
           data-testid="ms-agent-purpose-input"
         />
@@ -466,7 +484,11 @@ function AgentFormBody({
           scope={scope}
           model={agent.model}
           onChangeModel={onChangeModel}
-          disabled={saving}
+          disabled={saving || unsaved}
+          disabledReason={
+            !saving && unsaved ? localize('com_mindstone_agents_change_model_unsaved') : undefined
+          }
+          waitReasonId={waitId}
         />
       ) : (
         <ModelChoice
@@ -475,6 +497,7 @@ function AgentFormBody({
           onChange={setModel}
           error={fieldError('model')}
           disabled={saving}
+          waitReasonId={waitId}
         />
       )}
 
@@ -487,6 +510,7 @@ function AgentFormBody({
           onChange={setPersona}
           error={fieldError('persona')}
           disabled={saving}
+          waitReasonId={waitId}
         />
       )}
 
@@ -496,6 +520,7 @@ function AgentFormBody({
         onChange={setAccess}
         error={fieldError('access')}
         disabled={saving}
+        waitReasonId={waitId}
         needsAdvanced={
           // Only while the refusal stands and the form still asks for Everyone: turning advanced
           // settings on saves nothing; the Admin presses Save, which sends the form as it is.
@@ -520,6 +545,7 @@ function AgentFormBody({
             value={talks}
             onChange={setTalks}
             disabled={saving}
+            waitReasonId={waitId}
           />
           {(fieldError('talks') || fieldError('pairs')) && (
             <p
@@ -544,6 +570,7 @@ function AgentFormBody({
               name={`${id}-identity`}
               checked={identityMode === 'starter'}
               disabled={saving}
+              aria-describedby={waitId}
               onChange={() => setIdentityMode('starter')}
               data-testid="ms-agent-identity-starter"
             />
@@ -555,7 +582,7 @@ function AgentFormBody({
               value={shownIdentity}
               disabled={saving}
               aria-label={localize('com_mindstone_agents_identity_starter')}
-              aria-describedby={fieldError('identity') ? `${id}-identity-error` : undefined}
+              aria-describedby={describe(fieldError('identity') && `${id}-identity-error`, waitId)}
               onChange={(event) => setIdentityText(event.target.value)}
               data-testid="ms-agent-identity-text"
             />
@@ -566,6 +593,7 @@ function AgentFormBody({
               name={`${id}-identity`}
               checked={identityMode === 'formation'}
               disabled={saving}
+              aria-describedby={waitId}
               onChange={() => setIdentityMode('formation')}
               data-testid="ms-agent-identity-formation"
             />
@@ -596,7 +624,12 @@ function AgentFormBody({
           </button>
           {moreOpen && (
             <div id={`${id}-more`} className="ml-2">
-              <AskSelfOption value={askSelf} onChange={setAskSelf} disabled={saving} />
+              <AskSelfOption
+                value={askSelf}
+                onChange={setAskSelf}
+                disabled={saving}
+                waitReasonId={waitId}
+              />
             </div>
           )}
         </div>
@@ -637,7 +670,7 @@ function AgentFormBody({
           type="submit"
           className={primary}
           disabled={saving || saveBlocked !== null}
-          aria-describedby={saveBlocked !== null ? saveBlockedId : undefined}
+          aria-describedby={describe(saveBlocked !== null && saveBlockedId, waitId)}
           data-testid="ms-agent-form-save"
         >
           {localize(editing ? 'com_mindstone_agents_save' : 'com_mindstone_agents_create')}
@@ -647,11 +680,22 @@ function AgentFormBody({
             type="button"
             className={secondary}
             disabled={saving}
+            aria-describedby={waitId}
             onClick={onCancel}
             data-testid="ms-agent-form-cancel"
           >
             {localize('com_mindstone_cancel')}
           </button>
+        )}
+        {saving && (
+          <p
+            id={savingId}
+            role="status"
+            className="text-sm text-text-secondary"
+            data-testid="ms-agent-form-saving"
+          >
+            {localize('com_mindstone_agents_access_unlock_saving')}
+          </p>
         )}
         {saveBlocked !== null && (
           <p

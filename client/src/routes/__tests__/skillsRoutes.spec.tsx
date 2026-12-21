@@ -80,6 +80,11 @@ describe('skills routes', () => {
         .map((route) => route.path)
         .filter((path): path is string => path != null && path.split('/').includes('agents'))
         .sort(),
-    ).toEqual(['agents/*', 'mindstone/agents', 'mindstone/agents/:agentId']);
+    ).toEqual([
+      'agents/*',
+      'mindstone/agents',
+      'mindstone/agents/:agentId',
+      'mindstone/agents/new',
+    ]);
   });
 });
