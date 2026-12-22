@@ -10,6 +10,7 @@ import {
   ErrorTypes,
   MAX_SUBAGENT_GRAPH_NODES,
   MAX_GRAPH_SUBAGENT_MEMBERS,
+  isMindStoneAgentModel,
 } from 'librechat-data-provider';
 import type {
   Agent,
@@ -978,6 +979,12 @@ export async function validateAgentModel(
   const validModel = !!availableModels.find((availableModel) => availableModel === model);
 
   if (validModel) {
+    return { isValid: true };
+  }
+
+  /** A MindStone chat that names an agent no longer in the list (console #263): the gateway
+   *  decides who may address which agent and answers this id itself, so it is sent, not refused. */
+  if (isMindStoneAgentModel(endpoint, model)) {
     return { isValid: true };
   }
 

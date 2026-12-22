@@ -104,8 +104,7 @@ const USERS = 'the header picker for Users';
 const picker = (name) => [CLIENT, PICKER_SPEC, `${ADMINS} ${name}`];
 const userPicker = (name) => [CLIENT, PICKER_SPEC, `${USERS} ${name}`];
 const dialog = (name) => [CLIENT, DIALOG_SPEC, `NewAgentDialog ${name}`];
-const HOOK_DESCRIBE =
-  'who answered (#250): a model the User cannot address reads as the agent that answered it';
+const HOOK_DESCRIBE = 'a model the names do not hold reads as the sender (console #263)';
 const hook = (name) => [CLIENT, HOOK_SPEC, `${HOOK_DESCRIBE} ${name}`];
 const NAMES_204 = 'MindStone model names (#53) who gets which names (#204)';
 const route = (name) => [API, ROUTE_SPEC, `${NAMES_204} who answered (#250) ${name}`];
@@ -139,22 +138,22 @@ const SITE_KILLS = [
   [
     CLIENT,
     MESSAGE_SPEC,
-    "the reply sender label for a MindStone agent a reply from an agent outside the User's list is headed with default's name",
+    "the reply sender label for a MindStone agent shows the agent's own name, not MindStone",
   ],
   [
     CLIENT,
     CONVO_SPEC,
-    "a MindStone conversation's row names its agent for screen readers a conversation with an agent outside the User's list is described with default's name",
+    "a MindStone conversation's row names its agent for screen readers describes the row with the agent's name, its accessible name unchanged",
   ],
   [
     CLIENT,
     SEARCH_SPEC,
-    "a MindStone reply in search results a reply from an agent outside the User's list is headed with default's name",
+    "a MindStone reply in search results is headed by the agent's own name, with no model revealed on hover",
   ],
   [
     CLIENT,
     ICON_SPEC,
-    "the conversation list icon for a MindStone conversation names default in the tooltip for an agent outside the User's list",
+    'the conversation list icon for a MindStone conversation names the agent in its tooltip, not MindStone',
   ],
 ];
 
@@ -687,11 +686,7 @@ const MUTANTS = [
         replace: '',
       },
     ],
-    kills: [
-      renameNames(
-        'an approved name change reads the chat names again',
-      ),
-    ],
+    kills: [renameNames('an approved name change reads the chat names again')],
   },
   {
     id: 'D27',
@@ -703,11 +698,7 @@ const MUTANTS = [
         replace: '',
       },
     ],
-    kills: [
-      descriptionNames(
-        'a saved description reads the chat names again',
-      ),
-    ],
+    kills: [descriptionNames('a saved description reads the chat names again')],
   },
   {
     id: 'A1',
@@ -804,56 +795,8 @@ const MUTANTS = [
     kills: [rule('only ids by the names rule are listed: a malformed id is not repeated back')],
   },
   {
-    id: 'H1',
-    name: 'answeredBy ignored by the hook',
-    edits: [
-      {
-        file: NAMES_HOOK,
-        find: '    () => mindStoneAgentName(endpoint, model, names, answeredBy),\n',
-        replace: '    () => mindStoneAgentName(endpoint, model, names),\n',
-      },
-    ],
-    kills: [hook("an agent outside the User's list reads default's name"), ...SITE_KILLS],
-  },
-  {
-    id: 'H2',
-    name: "answeredBy applied before the agent's own name",
-    edits: [
-      {
-        file: NAMES_HOOK,
-        find: '  const answering = names?.[model] === undefined ? answeringModel(model, answeredBy) : model;\n',
-        replace: '  const answering = answeringModel(model, answeredBy);\n',
-      },
-    ],
-    kills: [hook('an agent in the names keeps its own name')],
-  },
-  {
-    id: 'H3',
-    name: 'ua- ids relabelled',
-    edits: [
-      {
-        file: NAMES_HOOK,
-        find: "  if (rule === null || !model.startsWith('mindstone/') || spellsUserAgent(model)) {\n",
-        replace: "  if (rule === null || !model.startsWith('mindstone/')) {\n",
-      },
-    ],
-    kills: [hook('a ua- id is never relabelled')],
-  },
-  {
-    id: 'H4',
-    name: 'relabelled when there is no answeredBy',
-    edits: [
-      {
-        file: NAMES_HOOK,
-        find: '  const rule = answeredBy ?? null;\n',
-        replace: "  const rule = answeredBy ?? { otherwise: 'mindstone/default', listed: [] };\n",
-      },
-    ],
-    kills: [hook('no answeredBy (Admin, failed read): a model in neither list keeps the sender')],
-  },
-  {
     id: 'H5',
-    name: "the model id shown when default's name is unknown",
+    name: "the model id shown when the names don't hold it",
     edits: [
       {
         file: NAMES_HOOK,
@@ -861,38 +804,11 @@ const MUTANTS = [
         replace: '  return agentDisplayName(name ?? model);\n',
       },
     ],
-    kills: [hook("default's name unknown: the sender, never the model id")],
-  },
-  {
-    id: 'H6',
-    name: 'an agent in listed with no name reads as the default agent',
-    edits: [
-      {
-        file: NAMES_HOOK,
-        find: '  return rule.listed.includes(model) ? model : rule.otherwise;\n',
-        replace: '  return rule.otherwise;\n',
-      },
-    ],
     kills: [
-      hook("an agent in listed with no name yet keeps the sender (never the default agent's name)"),
-    ],
-  },
-  {
-    id: 'H7',
-    name: 'a ua- id in another case or spelling relabelled',
-    edits: [
-      {
-        file: NAMES_HOOK,
-        find:
-          '  const folded = model\n' +
-          "    .normalize('NFKC')\n" +
-          "    .replace(/[\\s\\p{Cc}\\p{Cf}]/gu, '')\n" +
-          '    .toLowerCase();\n',
-        replace: '  const folded = model;\n',
-      },
-    ],
-    kills: [
-      hook("a ua- id in another spelling is never relabelled, whether or not Users' agents are on"),
+      hook("a User agent's ua- id the names don't hold reads as the sender"),
+      hook(
+        "a removed agent's replies, its earlier ones and the refusal, read as the sender for a User",
+      ),
     ],
   },
   {

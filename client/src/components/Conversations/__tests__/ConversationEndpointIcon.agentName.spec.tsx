@@ -53,18 +53,20 @@ const icon = () => screen.getByTestId('convo-icon');
 
 /** A User's names answer that carries the rule for who answered (#250). */
 const USER_NAMES = { 'mindstone/default': 'Juniper', 'mindstone/analyst': 'Threat Analyst' };
-const USER_RULE = {
-  otherwise: 'mindstone/default',
-  listed: ['mindstone/default', 'mindstone/analyst'],
+/** Lets the names answer land, so a label that would change on it has changed. */
+const namesSettled = async () => {
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve, 50));
 };
 
 beforeEach(() => mockGet.mockReset());
 
 describe('the conversation list icon for a MindStone conversation', () => {
-  it("names default in the tooltip for an agent outside the User's list", async () => {
-    mockGet.mockResolvedValueOnce({ names: USER_NAMES, answeredBy: USER_RULE });
+  it("never names default in the tooltip for an agent the names don't hold (console #263)", async () => {
+    mockGet.mockResolvedValueOnce({ names: USER_NAMES });
     renderIcon(USER_NAMES, { ...conversation, model: 'mindstone/ops' });
-    await waitFor(() => expect(icon()).toHaveAttribute('title', 'Juniper'));
+    await namesSettled();
+    expect(icon()).not.toHaveAttribute('title', 'Juniper');
   });
 
   it('names the agent in its tooltip, not MindStone', async () => {
