@@ -59,7 +59,6 @@ const ENDPOINTS = 'client/src/components/Chat/Menus/Endpoints';
 const ITEM = `${ENDPOINTS}/components/EndpointItem.tsx`;
 const SELECTOR = `${ENDPOINTS}/ModelSelector.tsx`;
 const SELECTOR_CONTEXT = `${ENDPOINTS}/ModelSelectorContext.tsx`;
-const CHAT_CONTEXT = `${ENDPOINTS}/ModelSelectorChatContext.tsx`;
 const AGENTS_API = 'client/src/components/MindStone/agents/useAgentsApi.ts';
 const FORM = 'client/src/components/MindStone/agents/AgentForm.tsx';
 const DIALOG = 'client/src/components/MindStone/agents/NewAgentDialog.tsx';
@@ -369,22 +368,25 @@ const MUTANTS = [
       ),
     ],
   },
-  {
-    id: 'D3b',
-    name: 'new chat opened before the fresh model list is read',
-    edits: [
-      {
-        file: SELECTOR_CONTEXT,
-        find: CHAT_AFTER_RENDER,
-        replace: '      newConversation({ preset: { endpoint: MINDSTONE_ENDPOINT, model } });\n',
-      },
-    ],
-    kills: [
-      newChat(
-        'opens as a new conversation on mindstone/<id>, after the list the create read is rendered',
-      ),
-    ],
-  },
+  /*
+   * Retired (console #263): D3b ("new chat opened before the fresh model list is read") and D3c ("the
+   * after-render queue bypassed"). Both started the new agent's chat with the chat provider's stale models list.
+   * That list reaches only one place, useNewConvo's buildDefaultConvo call (useNewConvo.ts: `modelsConfig`, read
+   * for `models` and nothing else), and before #263 a preset naming a model that list lacked took its first
+   * model: the chat opened on another agent. Since #263 buildDefaultConvo keeps a MindStone chat's own
+   * `mindstone/<id>` whatever the list says (`keepsOwnModel`), so with the queue gone the chat still opens on the
+   * new agent, and the two mutants change nothing a user sees. The outcome stays covered:
+   * - the New agent dialog, the only caller of newConversationAfterRender: ModelSelectorContext.newAgentChat.spec
+   *   "opens as a new conversation on mindstone/<id>, after the list the create read is rendered" asserts the chat
+   *   is new and on mindstone/writer, and passes with either mutant applied; that the dialog opens a chat only for an
+   *   agent the fresh list names is D9's (handleNewAgentCreated's own check, not the queue);
+   * - the keep rule itself: scripts/mindstone-removed-agent-mutation.mjs J1 (buildDefaultConvo.removedAgent.spec)
+   *   and B1 (the browser spec: a link, and a chat opened by its URL, on an unlisted mindstone/<id>);
+   * - a link and a chat opened from the conversation list never pass through the queue (useQueryParams, ChatRoute
+   *   and useNavigateToConvo start their own chats); the browser spec's T2 (link), T1 (by URL) and T3 (from the list);
+   * - a plain New chat calls newConversation() with no preset, so the queue isn't on its path either; a model
+   *   remembered only in localStorage is not kept (J2), as before #263.
+   */
   {
     id: 'D4',
     name: 'dialog closes on any answer, refusals included',
@@ -511,22 +513,6 @@ const MUTANTS = [
     name: 'saving not cleared after a refusal',
     edits: [{ file: FORM, find: '      onSavingChange?.(false);\n', replace: '' }],
     kills: [dialog('a refused save ends the save: Escape closes the dialog again')],
-  },
-  {
-    id: 'D3c',
-    name: 'the after-render queue bypassed',
-    edits: [
-      {
-        file: CHAT_CONTEXT,
-        find: '    (params: NewConversationParams) => setQueuedNewChat(params),\n',
-        replace: '    (params: NewConversationParams) => newConversationRef.current(params),\n',
-      },
-    ],
-    kills: [
-      newChat(
-        'opens as a new conversation on mindstone/<id>, after the list the create read is rendered',
-      ),
-    ],
   },
   {
     id: 'D14',
@@ -793,6 +779,18 @@ const MUTANTS = [
       },
     ],
     kills: [rule('only ids by the names rule are listed: a malformed id is not repeated back')],
+  },
+  {
+    id: 'H2',
+    name: "every reply labeled with the default agent's name, its own agent's ignored",
+    edits: [
+      {
+        file: NAMES_HOOK,
+        find: '  const name = names?.[model];\n',
+        replace: "  const name = names?.['mindstone/default'];\n",
+      },
+    ],
+    kills: [hook('an agent in the names keeps its own name')],
   },
   {
     id: 'H5',
