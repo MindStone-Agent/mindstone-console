@@ -5,10 +5,12 @@
  *
  * MindStone-Agent fcb0bdf9f7d3e253ded6acbee8c8f6d59f6a9be7 (main, with removed agents, #675 / MindStone-Agent #709,
  * and User agents, #558). The removed-agent code below is the same at 867b844c, the release #263 was built against.
- * - packages/mindstone-gateway/src/index.ts:1897-1901, 1905  the model list, one `mindstone/<agentId>` per agent a
- *   caller may address (`mayAddressAgent`, core config/removed-agents.ts:113-118). Left out: index.ts:1902-1903 also
- *   list each agent's `defaultModel` and the install's `routing.defaultModel`, provider model ids this install
- *   doesn't set, and :1904's `mindstone/default` for an install with no agents
+ * - packages/mindstone-gateway/src/index.ts:1897-1902 (the first push on :1902), 1905  the model list, one
+ *   `mindstone/<agentId>` per agent a caller may address (`mayAddressAgent`, core config/removed-agents.ts:113-118).
+ *   Left out: :1902's second push (each agent's `defaultModel`) and :1903 (the install's `routing.defaultModel`),
+ *   provider model ids this install doesn't set, and :1904's `mindstone/default` for an install with no agents.
+ *   Each entry's `context_length` and `pricing` are added as the gateway's `/v1/models` adds them
+ *   (`openAiModelsWithContext`, index.ts:1948-1955, answered at :11357)
  * - index.ts:1906-1910, 1924-1928  the model list also holds the caller's own User agents, with their names
  * - index.ts:2137-2148  `agentIdFromModel`: an id the caller can't address, or no configured agent, runs as
  *   `default`; a `ua-` id names that User agent
@@ -29,7 +31,8 @@
  *
  * What it does not copy: the model's own answer, which is the fixed line "<Name> (<agentId>) answered.", the identity
  * signature check (#394), and storage. "Nothing is stored for a refused turn" is the gateway's guarantee, covered by
- * its own smoke (scripts/smoke-agent-removed.sh T1, T1b, T1f, T1g at fcb0bdf9); here a refused turn is recorded as
+ * its own smoke (scripts/smoke-agent-removed.sh T1, T1b, T1g at fcb0bdf9, whose checks are in
+ * scripts/smoke-agent-removed-checks.mjs); here a refused turn is recorded as
  * refused and never as answered.
  *
  * Test controls (never on a real gateway): GET /__log, POST /__remove (removes Scout and Vault, with whether Users
