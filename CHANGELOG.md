@@ -6,6 +6,19 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.12-beta] - 2026-12-22
+
+Tested with **MindStone-Agent 0.3.15-beta**.
+
+### What's new for you
+- **New agent, Edit, Change model and Remove on the Agents page** (MindStone > Agents, Admins). One form makes an agent and edits one: its name, what it is for, its persona, who can use it and which agents it talks to. The model is chosen when the agent is made; Change model moves it to another. After New agent makes an agent, Try it opens a chat with it, or opens the default agent's chat with a delegation request ready to send.
+- **For an Admin, MindStone's row in the chat's model menu opens an agent picker, with New agent as its last row.** It lists the agents by name with their descriptions. New agent opens the agent form in a dialog, and after a save starts a chat with the new agent.
+- **For a User, a reply from an agent they can't use is labeled with the default agent's name,** the agent that answers that model now, instead of a name the User doesn't have. That includes replies the agent wrote before an Admin made it Admins-only.
+- **The Approvals page shows an agent's name change as its own card,** with the agent, its current name and the new one. Approving it changes the name on replies, the header and the conversation list; what the agent has written about itself stays as it is.
+
+### Before you upgrade
+- **Update MindStone-Agent to 0.3.15-beta with this release.** The Agents page's New agent, Edit, Change model and Remove, and the agent picker's New agent use routes that release adds. Name change cards appear only with that release.
+
 ### Added
 - **The Agents page's agent form** (console #249, MindStone-Agent #534). It is reachable from the Agents page: **New agent** opens it to make an agent, and an agent's **Edit** opens it to change one (see the next entry). One form makes a new agent and changes one, for an Admin's configured agents and for a User's own: the name; "What is this agent for?" (one line, at most 160 characters, with a counter); the model, chosen when the agent is made and then shown read-only with how to change it; and, for an Admin's agent, the persona, who can use it (Admins only, Everyone for plain chat with no memory or tools, or Chosen Users, shown as not available yet), how its identity starts (a short starter text made from the name and purpose, at most 4,000 characters, or formed in its first chat) and, under More options, "Can ask itself for a fresh start". "Talks to my other agents" has one switch and a row per other agent: a one-way pair set in the config is shown as neither on nor off and changes only through a confirm, and a new agent's pair with an agent whose switch is off, or set in the config, is locked with its reason and never sent. A change sends only the fields that changed, against the agent's etag. A refusal puts the gateway's sentence under the field it names, and a change made elsewhere since says so with **Reload**. When Everyone is refused for want of advanced settings, the form offers to turn them on in place with the confirmation phrase; that never saves by itself, the Admin presses Save again. Save waits while the settings turn on (given up after 30 seconds, which the form says) and **Turn on** waits while a save runs, each with its reason shown next to it. The advanced-settings prompt on other pages works as before.
   - `client/src/components/MindStone/agents/__tests__/` (`AgentForm.create`, `AgentForm.edit`, `AgentForm.errors`, `TalksWithChoice`, `AccessChoice`, `ModelChoice`, `ModelLockedNote`, `PersonaChoice` and `useAgentsApi` specs, 132 tests) checks each field, the exact body each save sends, each refusal's place, the talk rows and their locks, and the grant and a save never running together, including a grant that never answers. `ModelsView.spec.tsx` checks that a prompt held back without a reason links to none. `scripts/mindstone-agent-forms-mutation.mjs` breaks each rule in the code (98 mutants) and checks the test named for it fails, on its assertion.
@@ -320,7 +333,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.11-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.12-beta...HEAD
+[0.2.12-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.11-beta...v0.2.12-beta
 [0.2.11-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.10-beta...v0.2.11-beta
 [0.2.10-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.9-beta...v0.2.10-beta
 [0.2.9-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.8-beta...v0.2.9-beta
