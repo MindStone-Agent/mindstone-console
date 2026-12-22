@@ -7,11 +7,13 @@
  * (useMindStoneModelNames.ts), the new agent's chat (ModelSelectorContext.tsx,
  * ModelSelectorChatContext.tsx, and the create's wait for the models list in useAgentsApi.ts) and
  * the selection its header shows from the start (ModelSelectorContext.tsx), the names cache the admin
- * proxy clears after an agent write (api/server/routes/mindstone.js, the rule in
+ * proxy clears after an agent write, an approved name change or a saved agent description
+ * (api/server/routes/mindstone.js, the rule in
  * packages/api/src/mindstone/agentNamesWrite.ts, and the clear in mindstoneModelNames.js; its
  * `if (pending === read)` guard is not mutated: without it a read from before a clear can end the
  * shared read a later request started, which costs one more gateway read and never a wrong answer), the
- * names route's
+ * chat's names the Approvals page and the descriptions card in Settings read again after an approved
+ * name change or a saved description (ApprovalsView.tsx, AgentDescriptions.tsx), the names route's
  * `answeredBy` (api/server/routes/mindstoneModelNames.js and the rule it calls,
  * packages/api/src/mindstone/answeredBy.ts), the label rule and the four places that label a reply, and the MindStone endpoint's real
  * configuration (mindstone/librechat.yaml) for what a chat, a title and a summary send.
@@ -71,6 +73,8 @@ const PROXY = 'api/server/routes/mindstone.js';
 const AGENT_WRITE = 'packages/api/src/mindstone/agentNamesWrite.ts';
 const ANSWERED_BY = 'packages/api/src/mindstone/answeredBy.ts';
 const YAML = 'mindstone/librechat.yaml';
+const APPROVALS = 'client/src/components/MindStone/ApprovalsView.tsx';
+const DESCRIPTIONS = 'client/src/components/MindStone/AgentDescriptions.tsx';
 
 const PICKER_SPEC =
   'src/components/Chat/Menus/Endpoints/components/__tests__/EndpointItem.agentPicker.spec.tsx';
@@ -88,6 +92,8 @@ const WIRE_SPEC = 'src/agents/__tests__/mindstoneNoModelOverride.spec.ts';
 const ANSWERED_BY_SPEC = 'src/mindstone/answeredBy.spec.ts';
 const AGENT_WRITE_SPEC = 'src/mindstone/agentNamesWrite.spec.ts';
 const NAMES_AFTER_WRITE_SPEC = 'server/routes/__tests__/mindstoneNamesAfterAgentWrite.spec.js';
+const RENAME_SPEC = 'src/components/MindStone/__tests__/ApprovalsView.rename.spec.tsx';
+const DESCRIPTIONS_SPEC = 'src/components/MindStone/__tests__/AgentDescriptions.spec.tsx';
 const NEW_CHAT_SPEC =
   'src/components/Chat/Menus/Endpoints/__tests__/ModelSelectorContext.newAgentChat.spec.tsx';
 const HEADER_SPEC =
@@ -111,7 +117,22 @@ const afterWrite = (name) => [
   NAMES_AFTER_WRITE_SPEC,
   `the model names after an agent write (#250) ${name}`,
 ];
+const afterApproval = (name) => [
+  API,
+  NAMES_AFTER_WRITE_SPEC,
+  `the model names after an approved name change and a saved description (MindStone-Agent #543) ${name}`,
+];
 const agentWrite = (name) => [PKG, AGENT_WRITE_SPEC, `agentWriteChangesNames ${name}`];
+const renameNames = (name) => [
+  CLIENT,
+  RENAME_SPEC,
+  `MindStone approvals: the agent renamed from chat (MindStone-Agent #543) C6: the chat's agent names after a decision ${name}`,
+];
+const descriptionNames = (name) => [
+  CLIENT,
+  DESCRIPTIONS_SPEC,
+  `AgentDescriptions the chat's agent names after a save ${name}`,
+];
 const wire = (name) => [PKG, WIRE_SPEC, `no model override on the wire (#250) ${name}`];
 
 const SITE_KILLS = [
@@ -601,6 +622,90 @@ const MUTANTS = [
     kills: [
       afterWrite(
         'a names read in flight when a write lands and then failing leaves no failure kept: the next names read goes to the gateway',
+      ),
+    ],
+  },
+  {
+    id: 'D22',
+    name: 'an approved name change leaves the names cache as it was',
+    edits: [
+      {
+        file: AGENT_WRITE,
+        find: '    return APPROVE_PATH.test(path) && isAgentRename(body);\n',
+        replace: '    return false;\n',
+      },
+    ],
+    kills: [agentWrite('an approved agent name change changes the names')],
+  },
+  {
+    id: 'D23',
+    name: 'an approval of another kind clears the names cache',
+    edits: [
+      {
+        file: AGENT_WRITE,
+        find: '    return APPROVE_PATH.test(path) && isAgentRename(body);\n',
+        replace: '    return APPROVE_PATH.test(path);\n',
+      },
+    ],
+    kills: [agentWrite('an approval of another kind changes nothing')],
+  },
+  {
+    id: 'D24',
+    name: 'a description edit leaves the names cache as it was',
+    edits: [
+      {
+        file: AGENT_WRITE,
+        find: "  if (method === 'PATCH' && path === 'config/agents') {\n    return true;\n  }\n",
+        replace: '',
+      },
+    ],
+    kills: [agentWrite('a saved agent description changes the descriptions')],
+  },
+  {
+    id: 'D25',
+    name: "the proxy doesn't pass the gateway's answer to the names rule",
+    edits: [
+      {
+        file: PROXY,
+        find: 'status: response.status, body: answer })',
+        replace: 'status: response.status })',
+      },
+    ],
+    kills: [
+      afterApproval(
+        'an approved agent_rename clears the kept names: the next names read goes to the gateway and shows the new name',
+      ),
+    ],
+  },
+  {
+    id: 'D26',
+    name: "an approved name change leaves the chat's names as they were",
+    edits: [
+      {
+        file: APPROVALS,
+        find: '        await queryClient.invalidateQueries(NAMES_KEY);\n',
+        replace: '',
+      },
+    ],
+    kills: [
+      renameNames(
+        'an approved name change reads the chat names again',
+      ),
+    ],
+  },
+  {
+    id: 'D27',
+    name: "a saved description leaves the chat's names as they were",
+    edits: [
+      {
+        file: DESCRIPTIONS,
+        find: '      await queryClient.invalidateQueries(NAMES_KEY);\n',
+        replace: '',
+      },
+    ],
+    kills: [
+      descriptionNames(
+        'a saved description reads the chat names again',
       ),
     ],
   },

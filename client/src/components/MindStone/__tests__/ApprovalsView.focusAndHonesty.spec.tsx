@@ -1,5 +1,6 @@
 import { MemoryRouter } from 'react-router-dom';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
+import { renderWithQueryClient } from 'test/queryClient';
 import ApprovalsView from '../ApprovalsView';
 
 const mockLocalize = (key: string, values?: Record<string, string>) =>
@@ -59,7 +60,7 @@ const kbCard = {
 };
 
 function renderPage() {
-  render(
+  renderWithQueryClient(
     <MemoryRouter>
       <ApprovalsView />
     </MemoryRouter>,
@@ -290,7 +291,7 @@ describe('MindStone approvals: focus, late re-reads and honest outcomes (MindSto
     );
     const post = deferred();
     mockPost.mockReturnValue(post.promise);
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <input aria-label="app search" />
         <ApprovalsView />

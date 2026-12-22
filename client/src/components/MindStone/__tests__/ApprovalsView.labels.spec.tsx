@@ -1,6 +1,7 @@
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { plainSummary, sourceLabel } from '../approvalLabels';
+import { renderWithQueryClient } from 'test/queryClient';
 import ApprovalsView from '../ApprovalsView';
 
 const mockLocalize = (key: string, values?: Record<string, string>) =>
@@ -56,7 +57,7 @@ describe('MindStone approvals: plain row labels (punch list #5)', () => {
 
   it('names the kind and source in words, shows a status pill and no hash in the row', async () => {
     serve();
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <ApprovalsView />
       </MemoryRouter>,
@@ -86,7 +87,7 @@ describe('MindStone approvals: plain row labels (punch list #5)', () => {
       summary: 'invite for Friday',
     };
     mockGet.mockResolvedValue({ actions: [future], status: { pending: 0 } });
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <ApprovalsView />
       </MemoryRouter>,
@@ -102,7 +103,7 @@ describe('MindStone approvals: plain row labels (punch list #5)', () => {
 
   it('keeps the full card id in the detail', async () => {
     serve();
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <ApprovalsView />
       </MemoryRouter>,

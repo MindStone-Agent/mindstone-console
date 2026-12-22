@@ -1,10 +1,15 @@
 /**
  * The model names after an agent write (console #250): the names route (routes/mindstoneModelNames.js) keeps
  * the gateway's answer for ten seconds, and the admin proxy (routes/mindstone.js) clears it when a configured
- * agent is created, changed or removed and the gateway accepted it. Both routes run here against one stub
+ * agent is created, changed or removed, an agent name change is approved (MindStone-Agent #543) or an agent
+ * description is saved in Settings, and the gateway accepted it. Both routes run here against one stub
  * gateway that records each request as it arrives:
  * - after a successful POST, PATCH or DELETE of an agent, the next names read goes to the gateway and lists
  *   the agents as they now are, never the answer kept from before;
+ * - after an approved name change, the next names read lists the new name; an approval of another kind
+ *   leaves the kept answer as it was;
+ * - after a saved description (PATCH config/agents), the next names read shows it; a refused one leaves the
+ *   kept answer as it was;
  * - a refused write (4xx) and a read leave the kept answer as it was;
  * - a names read already in flight when the write lands doesn't fill the cache after it.
  * scripts/mindstone-agent-picker-mutation.mjs breaks each rule and checks the test named for it fails.
@@ -42,6 +47,10 @@ let savedEnv;
 let savedAgent;
 /** The configured agents the gateway has now, by id. */
 let agents;
+/** The agents' descriptions the gateway has now, by id. */
+let descriptions;
+/** What the next approve is: an agent's name change ({ agentId, name }) or another kind (a string). */
+let approval;
 /** The gateway's status for the next agent write (2xx writes it). */
 let writeStatus;
 /** What the gateway received, in order. */
@@ -55,7 +64,13 @@ let heldStatus;
 
 function statusBody() {
   return JSON.stringify({
-    system: { agents: Object.entries(agents).map(([agentId, name]) => ({ agentId, name })) },
+    system: {
+      agents: Object.entries(agents).map(([agentId, name]) =>
+        descriptions[agentId] === undefined
+          ? { agentId, name }
+          : { agentId, name, description: descriptions[agentId] },
+      ),
+    },
   });
 }
 
@@ -101,6 +116,31 @@ beforeAll(async () => {
         if (accepted) delete agents[id];
         return reply(writeStatus, JSON.stringify({ ok: accepted }));
       }
+      if (req.method === 'POST' && /^\/admin\/approvals\/[0-9a-f-]+\/approve$/.test(req.url)) {
+        if (!accepted) return reply(writeStatus, JSON.stringify({ ok: false }));
+        if (typeof approval === 'string') {
+          return reply(
+            200,
+            JSON.stringify({ ok: true, result: { outcome: 'approved', kind: approval } }),
+          );
+        }
+        agents[approval.agentId] = approval.name;
+        return reply(
+          200,
+          JSON.stringify({
+            ok: true,
+            result: { outcome: 'approved', kind: 'agent_rename', ...approval },
+          }),
+        );
+      }
+      if (req.method === 'PATCH' && /^\/admin\/config\/agents(\?|$)/.test(req.url)) {
+        if (accepted) {
+          for (const [agentId, change] of Object.entries(body)) {
+            descriptions[agentId] = change.description;
+          }
+        }
+        return reply(writeStatus, JSON.stringify({ ok: accepted }));
+      }
       if (req.method === 'GET' && /^\/admin\/agents(\/options)?$/.test(req.url)) {
         return reply(200, JSON.stringify({ ok: true, agents: [] }));
       }
@@ -141,6 +181,8 @@ afterAll(async () => {
 beforeEach(() => {
   require('../mindstoneModelNames').clearNamesCache();
   agents = { default: 'Juniper', analyst: 'Threat Analyst' };
+  descriptions = {};
+  approval = { agentId: 'analyst', name: 'Wren' };
   writeStatus = 200;
   seen = [];
   holdStatus = false;
@@ -150,9 +192,14 @@ beforeEach(() => {
 const statusReads = () => seen.filter((line) => line === 'GET /admin/status').length;
 
 async function names() {
+  return (await namesAnswer()).names;
+}
+
+/** The names route's whole answer (names and descriptions). */
+async function namesAnswer() {
   const res = await request(consoleServer).get('/api/mindstone-model-names');
   expect(res.status).toBe(200);
-  return res.body.names;
+  return res.body;
 }
 
 /** One agent write through the proxy, as the Agents page sends it. */
@@ -260,6 +307,63 @@ describe('the model names after an agent write (#250)', () => {
 
     expect(await names()).toEqual({ ...BEFORE, 'mindstone/writer': 'Writer' });
     expect(statusReads()).toBe(2);
+  });
+});
+
+const APPROVAL_ID = '0b6f4c1e-2d3a-4f5b-8c7d-9e0f1a2b3c4d';
+
+describe('the model names after an approved name change and a saved description (MindStone-Agent #543)', () => {
+  it('an approved agent_rename clears the kept names: the next names read goes to the gateway and shows the new name', async () => {
+    expect(await names()).toEqual(BEFORE);
+    expect(await names()).toEqual(BEFORE);
+    expect(statusReads()).toBe(1);
+
+    approval = { agentId: 'analyst', name: 'Wren' };
+    const res = await write('post', `approvals/${APPROVAL_ID}/approve`);
+    expect(res.status).toBe(200);
+    expect(res.body.result.kind).toBe('agent_rename');
+
+    expect(await names()).toEqual({ ...BEFORE, 'mindstone/analyst': 'Wren' });
+    expect(statusReads()).toBe(2);
+  });
+
+  it('an approval of another kind leaves the kept names as they were', async () => {
+    expect(await names()).toEqual(BEFORE);
+    for (const kind of ['workflow_create', 'skill_install']) {
+      approval = kind;
+      const res = await write('post', `approvals/${APPROVAL_ID}/approve`);
+      expect([kind, res.status, res.body.result.kind]).toEqual([kind, 200, kind]);
+      expect([kind, await names()]).toEqual([kind, BEFORE]);
+    }
+    expect(statusReads()).toBe(1);
+  });
+
+  it('an accepted PATCH config/agents clears the kept names: the next names read goes to the gateway and shows the new description', async () => {
+    expect((await namesAnswer()).descriptions).toEqual({});
+    expect(statusReads()).toBe(1);
+
+    const res = await write('patch', `config/agents?${IF_MATCH}`, {
+      analyst: { description: 'Reads the alert queue.' },
+    });
+    expect(res.status).toBe(200);
+
+    const after = await namesAnswer();
+    expect(after.names).toEqual(BEFORE);
+    expect(after.descriptions).toEqual({ 'mindstone/analyst': 'Reads the alert queue.' });
+    expect(statusReads()).toBe(2);
+  });
+
+  it('a refused PATCH config/agents leaves the kept names as they were', async () => {
+    expect((await namesAnswer()).descriptions).toEqual({});
+    for (const status of [400, 409, 412, 422]) {
+      writeStatus = status;
+      const res = await write('patch', `config/agents?${IF_MATCH}`, {
+        analyst: { description: 'Reads the alert queue.' },
+      });
+      expect([status, res.status]).toEqual([status, status]);
+      expect([status, (await namesAnswer()).descriptions]).toEqual([status, {}]);
+    }
+    expect(statusReads()).toBe(1);
   });
 });
 

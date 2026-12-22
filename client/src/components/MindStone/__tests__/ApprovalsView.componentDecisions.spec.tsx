@@ -1,5 +1,6 @@
 import { MemoryRouter } from 'react-router-dom';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { renderWithQueryClient } from 'test/queryClient';
 import ApprovalsView from '../ApprovalsView';
 
 const mockLocalize = (key: string, values?: Record<string, string>) =>
@@ -73,7 +74,7 @@ const wfCard = {
 };
 
 function renderPage() {
-  render(
+  renderWithQueryClient(
     <MemoryRouter>
       <ApprovalsView />
     </MemoryRouter>,
