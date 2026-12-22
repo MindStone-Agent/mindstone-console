@@ -333,7 +333,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.11-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.12-beta...HEAD
+[0.2.12-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.11-beta...v0.2.12-beta
 [0.2.11-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.10-beta...v0.2.11-beta
 [0.2.10-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.9-beta...v0.2.10-beta
 [0.2.9-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.8-beta...v0.2.9-beta
