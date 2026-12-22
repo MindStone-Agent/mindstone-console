@@ -1,6 +1,6 @@
 /**
  * The MindStone endpoint's fetch turns the gateway's `agent_unavailable` refusal into the reply (console #263), built
- * from the endpoint's real configuration (mindstone/librechat.yaml) and the real builder (`initializeCustom`), with
+ * from the endpoint's real configuration (mindstone/librechat.yaml) and the real `initializeCustom`, with
  * the chat model class a run uses, against a local stub that refuses every chat as the gateway refuses a User agent
  * the caller doesn't own.
  */
@@ -51,7 +51,10 @@ beforeAll(async () => {
       res.end(JSON.stringify({ object: 'list', data: [] }));
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  // Inside an assigned range when MINDSTONE_SMOKE_PORT_BASE gives one (the base plus 40); else any free port.
+  const portBase = Number(process.env.MINDSTONE_SMOKE_PORT_BASE);
+  const port = Number.isInteger(portBase) && portBase > 0 ? portBase + 40 : 0;
+  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve));
   baseURL = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
 });
 afterAll(async () => {

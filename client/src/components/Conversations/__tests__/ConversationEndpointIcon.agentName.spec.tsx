@@ -53,6 +53,14 @@ const icon = () => screen.getByTestId('convo-icon');
 
 /** A User's names answer that carries the rule for who answered (#250). */
 const USER_NAMES = { 'mindstone/default': 'Juniper', 'mindstone/analyst': 'Threat Analyst' };
+/**
+ * What the names route sends a User (console #250): their own agents' names, and `answeredBy` over their own list,
+ * which the chat no longer reads (console #263).
+ */
+const USER_ANSWERED_BY = {
+  otherwise: 'mindstone/default',
+  listed: ['mindstone/default', 'mindstone/analyst'],
+};
 /** Lets the names answer land, so a label that would change on it has changed. */
 const namesSettled = async () => {
   await waitFor(() => expect(mockGet).toHaveBeenCalled());
@@ -63,7 +71,7 @@ beforeEach(() => mockGet.mockReset());
 
 describe('the conversation list icon for a MindStone conversation', () => {
   it("never names default in the tooltip for an agent the names don't hold (console #263)", async () => {
-    mockGet.mockResolvedValueOnce({ names: USER_NAMES });
+    mockGet.mockResolvedValueOnce({ names: USER_NAMES, answeredBy: USER_ANSWERED_BY });
     renderIcon(USER_NAMES, { ...conversation, model: 'mindstone/ops' });
     await namesSettled();
     expect(icon()).not.toHaveAttribute('title', 'Juniper');

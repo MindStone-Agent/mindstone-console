@@ -227,7 +227,14 @@ describe('a model the names do not hold reads as the sender (console #263)', () 
   afterEach(() => jest.useRealTimers());
 
   it("a removed agent's replies, its earlier ones and the refusal, read as the sender for a User", async () => {
-    mockGet.mockResolvedValue({ names: NAMES });
+    // As the names route answers a User: their own names, and answeredBy over their own list (console #250).
+    mockGet.mockResolvedValue({
+      names: NAMES,
+      answeredBy: {
+        otherwise: 'mindstone/default',
+        listed: ['mindstone/default', 'mindstone/analyst'],
+      },
+    });
     const { result } = renderHook(() => useMindStoneAgentName('MindStone', 'mindstone/scout'), {
       wrapper: wrapper(),
     });

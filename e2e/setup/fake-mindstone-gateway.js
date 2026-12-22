@@ -4,8 +4,10 @@
  * answers copy these ranges, so a change on the gateway side shows as drift here:
  *
  * MindStone-Agent 867b844c46e3f19c2e5e36b109c9fdb74e162b62 (removed agents, #675 / MindStone-Agent #709):
- * - packages/mindstone-gateway/src/index.ts:1861-1876  the model list, one `mindstone/<agentId>` per agent a caller
- *   may address (`mayAddressAgent`, core config/removed-agents.ts:113-118)
+ * - packages/mindstone-gateway/src/index.ts:1861-1865, 1869  the model list, one `mindstone/<agentId>` per agent a
+ *   caller may address (`mayAddressAgent`, core config/removed-agents.ts:113-118). Left out: index.ts:1866-1867 also
+ *   list each agent's `defaultModel` and the install's `routing.defaultModel`, provider model ids this install
+ *   doesn't set, and :1868's `mindstone/default` for an install with no agents
  * - index.ts:2101-2112  `agentIdFromModel`: an id the caller can't address, or no configured agent, runs as `default`
  * - index.ts:2808-2815  who is told: an Admin always, a User only for an agent Users could use when it was removed
  * - index.ts:11520-11541  the Console's request (it forwards a role) gets the refusal as a 200 assistant reply,

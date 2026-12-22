@@ -85,6 +85,8 @@ async function session(page: Page): Promise<{ token: string; id: string; role: s
   return { token, id: String(user.id ?? user._id), role: user.role };
 }
 
+/** The error box a failed reply is drawn in (MessageContent's ErrorBox: role "alert"), inside the conversation. */
+const errorBoxes = (page: Page) => page.locator('main').getByRole('alert');
 const header = (page: Page) => page.getByTestId('model-selector-name').first();
 const labels = (page: Page) => page.getByTestId('message-sender-label').allInnerTexts();
 
@@ -238,6 +240,7 @@ test("T3: an Admin's chat with a removed agent, opened from the conversation lis
   const turn = await send(admin, 'Opened from the list', SCOUT_REMOVED);
   expect(turn).toMatchObject({ model: 'mindstone/scout', kind: 'refused', code: 'agent_removed' });
   await expect(admin.getByText(/is not available for MindStone/)).toHaveCount(0);
+  await expect(errorBoxes(admin)).toHaveCount(0);
   expect((await labels(admin)).at(-1)).toBe('MindStone');
 });
 
@@ -295,6 +298,7 @@ test("T8: an Admin's stale link to an id that never existed shows the gateway's 
   });
   await expect(admin.getByText(DEFAULT_ANSWER)).toHaveCount(0);
   await expect(admin.getByText(/model_not_found/)).toHaveCount(0);
+  await expect(errorBoxes(admin)).toHaveCount(0);
   expect(await labels(admin)).toEqual(['MindStone']);
 });
 
@@ -309,6 +313,7 @@ test("T9: a User's deleted User agent's chat shows one plain sentence, never a d
   });
   await expect(user.getByText(DEFAULT_ANSWER)).toHaveCount(0);
   await expect(user.getByText(/there is no agent with that id/)).toHaveCount(0);
+  await expect(errorBoxes(user)).toHaveCount(0);
   expect((await labels(user)).at(-1)).toBe('MindStone');
   expect(await storedModel(user, chats.userNotes)).toBe(`mindstone/${NOTES}`);
 });
@@ -321,6 +326,7 @@ test("T10: a User's stale link to another user's User agent reads as one to a ua
     kind: 'refused',
     code: 'agent_unavailable',
   });
+  await expect(errorBoxes(user)).toHaveCount(0);
   const otherPage = await shown(user, 'ua-other000001');
   expect(otherPage).not.toMatch(/Ledger/);
 

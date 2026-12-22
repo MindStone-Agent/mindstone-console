@@ -61,6 +61,10 @@ const UNAVAILABLE_SPEC = 'src/mindstone/unavailable.spec.ts';
 const WIRING_SPEC = 'src/mindstone/unavailableWiring.spec.ts';
 const HOOK_SPEC = 'src/hooks/Endpoint/__tests__/useMindStoneAgentName.spec.tsx';
 const SEARCH_SPEC = 'src/components/Chat/Messages/__tests__/SearchMessage.agentName.spec.tsx';
+const MESSAGE_SPEC = 'src/components/Chat/Messages/ui/__tests__/MessageRender.agentName.spec.tsx';
+const ROW_SPEC = 'src/components/Conversations/__tests__/Convo.agentName.spec.tsx';
+const ICON_SPEC =
+  'src/components/Conversations/__tests__/ConversationEndpointIcon.agentName.spec.tsx';
 const BROWSER_SPEC = 'e2e/specs/mindstone/removed-agent.spec.ts';
 
 const rule = (name) => [PROVIDER, RULE_SPEC, `isMindStoneAgentModel (console #263) ${name}`];
@@ -90,6 +94,8 @@ const hook = (name) => [
   `a model the names do not hold reads as the sender (console #263) ${name}`,
 ];
 const search = (name) => [CLIENT, SEARCH_SPEC, `a MindStone reply in search results ${name}`];
+/** A test in one of the four places that label a reply, by its full name. */
+const site = (file, name) => [CLIENT, file, name];
 /** A browser test, by the start of its title. */
 const browser = (prefix) => ['browser', BROWSER_SPEC, prefix];
 
@@ -330,6 +336,63 @@ const MUTANTS = [
     ],
   },
   {
+    id: 'J18',
+    name: 'the label relabels through answeredBy again',
+    edits: [
+      {
+        file: NAMES_HOOK,
+        find:
+          '  names: Record<string, string> | undefined,\n' +
+          '): AgentDisplayName | undefined {\n' +
+          '  if (endpoint !== MINDSTONE_ENDPOINT || !model) return undefined;\n' +
+          '  const name = names?.[model];\n',
+        replace:
+          '  names: Record<string, string> | undefined,\n' +
+          '  answeredBy?: { otherwise: string; listed: string[] },\n' +
+          '): AgentDisplayName | undefined {\n' +
+          '  if (endpoint !== MINDSTONE_ENDPOINT || !model) return undefined;\n' +
+          '  const answering =\n' +
+          '    names?.[model] === undefined && answeredBy && !answeredBy.listed.includes(model)\n' +
+          '      ? answeredBy.otherwise\n' +
+          '      : model;\n' +
+          '  const name = names?.[answering];\n',
+      },
+      {
+        file: NAMES_HOOK,
+        find: '  return useMemo(() => mindStoneAgentName(endpoint, model, names), [endpoint, model, names]);\n',
+        replace:
+          '  const answeredBy = (info as { answeredBy?: { otherwise: string; listed: string[] } } | undefined)\n' +
+          '    ?.answeredBy;\n' +
+          '  return useMemo(\n' +
+          '    () => mindStoneAgentName(endpoint, model, names, answeredBy),\n' +
+          '    [endpoint, model, names, answeredBy],\n' +
+          '  );\n',
+      },
+    ],
+    kills: [
+      hook(
+        "a removed agent's replies, its earlier ones and the refusal, read as the sender for a User",
+      ),
+      site(
+        MESSAGE_SPEC,
+        "the reply sender label for a MindStone agent a reply on an agent the names don't hold reads as the sender, never default's name (console #263)",
+      ),
+      site(
+        ROW_SPEC,
+        "a MindStone conversation's row names its agent for screen readers a conversation on an agent the names don't hold is never described with default's name (console #263)",
+      ),
+      site(
+        SEARCH_SPEC,
+        "a MindStone reply in search results a reply on an agent the names don't hold reads as the sender, never default's name (console #263)",
+      ),
+      site(
+        ICON_SPEC,
+        "the conversation list icon for a MindStone conversation never names default in the tooltip for an agent the names don't hold (console #263)",
+      ),
+    ],
+    killsAll: true,
+  },
+  {
     id: 'B1',
     name: "browser: a chat's own removed agent model is not kept (the silent switch)",
     build: 'build:client',
@@ -424,7 +487,8 @@ const mutated = new Map();
 /** A package built from a mutant and not yet rebuilt from the restored source. */
 let dirtyBuild;
 
-function restoreAll() {
+/** Writes every mutated file back; a file that can't be written is named, with the command that restores it. */
+function restoreFiles() {
   for (const [path, original] of mutated) {
     try {
       writeFileSync(path, original);
@@ -435,6 +499,10 @@ function restoreAll() {
       );
     }
   }
+}
+/** Restores the files when the run ends; names a package still built from a mutant, since no rebuild follows. */
+function restoreAll() {
+  restoreFiles();
   if (dirtyBuild) {
     console.log(`NOTE ${dirtyBuild} was built from a mutant: run npm run ${dirtyBuild}`);
   }
@@ -691,7 +759,8 @@ for (const mutant of selected) {
     build(mutant.build);
   }
   const rows = runKills(mutant.kills);
-  restoreAll();
+  // The rebuild below follows at once, so nothing is noted here.
+  restoreFiles();
   if (mutant.build) {
     build(mutant.build);
     dirtyBuild = undefined;

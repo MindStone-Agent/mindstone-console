@@ -11,7 +11,10 @@ import type { FetchLike } from './replyStatus';
  */
 export const MINDSTONE_AGENT_UNAVAILABLE_CODE = 'agent_unavailable';
 
-/** An agent id as the chat names it: by the gateway's id rule, at most 64 characters. */
+/**
+ * An agent id as the chat names it, by the gateway's id rule. The 64-character cap is the Console's own limit on
+ * what it repeats back, not the gateway's: a longer id is answered without naming it.
+ */
 const AGENT_ID = /^mindstone\/([A-Za-z0-9_.-]{1,64})$/;
 
 /** The reply the chat shows for that refusal. */

@@ -6,7 +6,11 @@ export const MINDSTONE_ENDPOINT_NAME = 'MindStone';
 /** A MindStone agent's model id: `mindstone/<agentId>`, by the gateway's id rule. */
 const AGENT_MODEL = /^mindstone\/[A-Za-z0-9_.-]+$/;
 
-/** The gateway's own models (MindStone-Agent #205, #275): a title and a summary, never a chat's agent. */
+/**
+ * The gateway's own models (MindStone-Agent #205, #275): a title and a summary, never a chat's agent. A removed agent
+ * whose id is `title` or `summary` still takes the old path (it switches to the first model, or logs the violation
+ * from the list); MindStone-Agent #731 reserves those ids.
+ */
 const GATEWAY_OWN_MODELS: ReadonlySet<string> = new Set(['mindstone/title', 'mindstone/summary']);
 
 /**
