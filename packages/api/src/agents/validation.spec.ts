@@ -441,4 +441,47 @@ describe('validateAgentModel', () => {
     expect(result.error?.message).toContain('illegal_model_request');
     expect(logViolation).toHaveBeenCalledTimes(1);
   });
+
+  describe('a MindStone agent no longer in the list (console #263)', () => {
+    const listed = { MindStone: ['mindstone/default', 'mindstone/aria'], OpenRouter: ['x/one'] };
+    const check = (model: string, provider = 'MindStone') =>
+      validateAgentModel({
+        req: request,
+        res: response,
+        agent: { provider, model } as Agent,
+        modelsConfig: listed,
+        logViolation,
+      });
+
+    it("a removed agent's mindstone/<id> is sent to the gateway, with no violation logged", async () => {
+      expect(await check('mindstone/scout')).toEqual({ isValid: true });
+      expect(logViolation).not.toHaveBeenCalled();
+    });
+
+    it("a User agent's mindstone/ua-<id> is sent the same way", async () => {
+      expect(await check('mindstone/ua-abc123def456')).toEqual({ isValid: true });
+      expect(logViolation).not.toHaveBeenCalled();
+    });
+
+    it("the gateway's title and summary models stay refused when unlisted", async () => {
+      for (const model of ['mindstone/title', 'mindstone/summary']) {
+        const result = await check(model);
+        expect(result.isValid).toBe(false);
+        expect(result.error?.message).toContain('illegal_model_request');
+      }
+      expect(logViolation).toHaveBeenCalledTimes(2);
+    });
+
+    it('another endpoint, or a model that is not mindstone/<id>, stays refused', async () => {
+      const others = [
+        await check('mindstone/scout', 'OpenRouter'),
+        await check('provider/model-x'),
+        await check('mindstone/a b'),
+      ];
+      for (const result of others) {
+        expect(result.isValid).toBe(false);
+      }
+      expect(logViolation).toHaveBeenCalledTimes(3);
+    });
+  });
 });

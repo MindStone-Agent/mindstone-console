@@ -208,6 +208,26 @@ describe("the new agent's chat", () => {
     expect(mockShowToast).not.toHaveBeenCalled();
   });
 
+  /** The gateway's own title and summary ids are an agent's when an agent has one (MindStone-Agent #205, #275), and
+   *  #263's keep rule never holds them: only the after-render queue keeps such a chat off the list's first model. */
+  it.each(['title', 'summary'])(
+    "an agent whose id is the gateway's %s model also opens on mindstone/<id>, after the list the create read is rendered",
+    async (id) => {
+      await renderOpenChat();
+      mockServerModels = {
+        MindStone: ['mindstone/default', 'mindstone/analyst', `mindstone/${id}`],
+      };
+      await act(async () => {
+        await api.reread();
+        api.created({ id, name: id });
+      });
+      await waitFor(() => expect(shown?.conversationId).toBe('new'));
+      expect(shown?.endpoint).toBe('MindStone');
+      expect(shown?.model).toBe(`mindstone/${id}`);
+      expect(mockShowToast).not.toHaveBeenCalled();
+    },
+  );
+
   it('a names read that cuts the models read short: the chat still opens on the new agent once the list names it', async () => {
     await renderOpenChat(true);
     // The names answer at once and now list the agent; each models read takes a while.

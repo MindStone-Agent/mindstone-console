@@ -49,6 +49,8 @@ export * from './accessPermissions';
 export * from './keys';
 /* api call helpers */
 export * from './headers-helpers';
+/* MindStone Console: which models a MindStone chat may send (console #263) */
+export * from './mindstone';
 export {
   loginPage,
   registerPage,

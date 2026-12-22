@@ -123,18 +123,28 @@ const label = () => screen.getByTestId('message-sender-label');
 
 /** A User's names answer that carries the rule for who answered (#250). */
 const USER_NAMES = { 'mindstone/default': 'Juniper', 'mindstone/analyst': 'Threat Analyst' };
-const USER_RULE = {
+/**
+ * What the names route sends a User (console #250): their own agents' names, and `answeredBy` over their own list,
+ * which the chat no longer reads (console #263).
+ */
+const USER_ANSWERED_BY = {
   otherwise: 'mindstone/default',
   listed: ['mindstone/default', 'mindstone/analyst'],
+};
+/** Lets the names answer land, so a label that would change on it has changed. */
+const namesSettled = async () => {
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve, 50));
 };
 
 beforeEach(() => mockGet.mockReset());
 
 describe('the reply sender label for a MindStone agent', () => {
-  it("a reply from an agent outside the User's list is headed with default's name", async () => {
-    mockGet.mockResolvedValueOnce({ names: USER_NAMES, answeredBy: USER_RULE });
+  it("a reply on an agent the names don't hold reads as the sender, never default's name (console #263)", async () => {
+    mockGet.mockResolvedValueOnce({ names: USER_NAMES, answeredBy: USER_ANSWERED_BY });
     renderReply(USER_NAMES, { ...reply, model: 'mindstone/ops' } as TMessage);
-    await waitFor(() => expect(label()).toHaveTextContent(/^Juniper$/));
+    await namesSettled();
+    expect(label()).toHaveTextContent(/^MindStone$/);
     expect(label()).not.toHaveTextContent(/ops/);
   });
 

@@ -117,9 +117,18 @@ const row = () => screen.getByRole('button', { name: 'com_ui_conversation_label'
 
 /** A User's names answer that carries the rule for who answered (#250). */
 const USER_NAMES = { 'mindstone/default': 'Juniper', 'mindstone/analyst': 'Threat Analyst' };
-const USER_RULE = {
+/**
+ * What the names route sends a User (console #250): their own agents' names, and `answeredBy` over their own list,
+ * which the chat no longer reads (console #263).
+ */
+const USER_ANSWERED_BY = {
   otherwise: 'mindstone/default',
   listed: ['mindstone/default', 'mindstone/analyst'],
+};
+/** Lets the names answer land, so a label that would change on it has changed. */
+const namesSettled = async () => {
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve, 50));
 };
 
 beforeEach(() => {
@@ -128,12 +137,11 @@ beforeEach(() => {
 });
 
 describe("a MindStone conversation's row names its agent for screen readers", () => {
-  it("a conversation with an agent outside the User's list is described with default's name", async () => {
-    mockGet.mockResolvedValueOnce({ names: USER_NAMES, answeredBy: USER_RULE });
+  it("a conversation on an agent the names don't hold is never described with default's name (console #263)", async () => {
+    mockGet.mockResolvedValueOnce({ names: USER_NAMES, answeredBy: USER_ANSWERED_BY });
     renderRow(USER_NAMES, { ...conversation, model: 'mindstone/ops' });
-    await waitFor(() =>
-      expect(row()).toHaveAccessibleDescription('com_ui_conversation_agent:Juniper'),
-    );
+    await namesSettled();
+    expect(row()).not.toHaveAccessibleDescription('com_ui_conversation_agent:Juniper');
   });
 
   it("describes the row with the agent's name, its accessible name unchanged", async () => {
