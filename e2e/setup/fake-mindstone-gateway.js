@@ -3,33 +3,33 @@
  * and answers as the MindStone-Agent gateway does at the commits below, for the agents of one fixed install. Its
  * answers copy these ranges, so a change on the gateway side shows as drift here:
  *
- * MindStone-Agent 867b844c46e3f19c2e5e36b109c9fdb74e162b62 (removed agents, #675 / MindStone-Agent #709):
- * - packages/mindstone-gateway/src/index.ts:1861-1865, 1869  the model list, one `mindstone/<agentId>` per agent a
- *   caller may address (`mayAddressAgent`, core config/removed-agents.ts:113-118). Left out: index.ts:1866-1867 also
+ * MindStone-Agent fcb0bdf9f7d3e253ded6acbee8c8f6d59f6a9be7 (main, with removed agents, #675 / MindStone-Agent #709,
+ * and User agents, #558). The removed-agent code below is the same at 867b844c, the release #263 was built against.
+ * - packages/mindstone-gateway/src/index.ts:1897-1901, 1905  the model list, one `mindstone/<agentId>` per agent a
+ *   caller may address (`mayAddressAgent`, core config/removed-agents.ts:113-118). Left out: index.ts:1902-1903 also
  *   list each agent's `defaultModel` and the install's `routing.defaultModel`, provider model ids this install
- *   doesn't set, and :1868's `mindstone/default` for an install with no agents
- * - index.ts:2101-2112  `agentIdFromModel`: an id the caller can't address, or no configured agent, runs as `default`
- * - index.ts:2808-2815  who is told: an Admin always, a User only for an agent Users could use when it was removed
- * - index.ts:11520-11541  the Console's request (it forwards a role) gets the refusal as a 200 assistant reply,
- *   streamed when asked (`openAiStreamFrames`, index.ts:680-686); nothing is stored and no model is asked
+ *   doesn't set, and :1904's `mindstone/default` for an install with no agents
+ * - index.ts:1906-1910, 1924-1928  the model list also holds the caller's own User agents, with their names
+ * - index.ts:2137-2148  `agentIdFromModel`: an id the caller can't address, or no configured agent, runs as
+ *   `default`; a `ua-` id names that User agent
+ * - index.ts:2846-2855  who is told: an Admin always, a User only for an agent Users could use when it was removed
+ * - index.ts:11584-11605  the Console's request (it forwards a role) gets the refusal as a 200 assistant reply,
+ *   streamed when asked (`openAiStreamFrames`, index.ts:681-687); nothing is stored and no model is asked
  * - packages/mindstone-core/src/config/removed-agents.ts:96-100  the text, "<Name> was removed. Start a new chat
  *   with another agent."
  * - core config/removed-agents.ts:75-82  a configured id or `default` is never refused
- *
- * MindStone-Agent a2a007f8 (User agents, #558's head until it merges):
- * - index.ts:1897-1928  the model list also holds the caller's own User agents, with their names
- * - index.ts:2137-2148, 2855-2861  a `ua-` id names that User agent; anyone else's request goes to the store check
- * - index.ts:3657-3674, 11612-11624  the store check: a `ua-` id the caller doesn't own (another user's, a deleted
+ * - index.ts:2857-2861  anyone else's request for a User agent goes on to the store check
+ * - index.ts:3656-3674, 11612-11625  the store check: a `ua-` id the caller doesn't own (another user's, a deleted
  *   one, one that never existed) gets the same 404 for every reason, `agent_unavailable`, before anything is stored
  *   (scripts/smoke-user-agents-routes.sh:1023, GR6, pins the deleted id as byte-for-byte the unknown id's answer)
- * - index.ts:1427-1461, 11785-11793, 12138-12152  an Admin's model the gateway doesn't have (#638), asked by the
+ * - index.ts:1427-1461, 11785-11793, 12138-12153  an Admin's model the gateway doesn't have (#638), asked by the
  *   Console: the route refuses it before any model is asked, and the refusal is the assistant's reply (200), with
  *   the text "The model <id> isn't available: no model provider on this gateway has it. Choose another model, or
  *   add the provider that serves it." The gateway's 404 `model_not_found` is only for callers that forward no role.
  *
  * What it does not copy: the model's own answer, which is the fixed line "<Name> (<agentId>) answered.", the identity
  * signature check (#394), and storage. "Nothing is stored for a refused turn" is the gateway's guarantee, covered by
- * its own smoke (scripts/smoke-agent-removed.sh T1, T1b, T1f, T1g at 867b844c); here a refused turn is recorded as
+ * its own smoke (scripts/smoke-agent-removed.sh T1, T1b, T1f, T1g at fcb0bdf9); here a refused turn is recorded as
  * refused and never as answered.
  *
  * Test controls (never on a real gateway): GET /__log, POST /__remove (removes Scout and Vault, with whether Users
