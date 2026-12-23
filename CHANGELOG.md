@@ -6,6 +6,10 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.13-beta] - 2026-12-23
+
+Tested with **MindStone-Agent 0.3.16-beta**.
+
 ### What's new for you
 - **A chat with an agent an Admin removed now says so, instead of carrying on with the default agent.** The next message in that chat, or in a new chat from an old link to the agent, gets the gateway's answer: "Scout was removed. Start a new chat with another agent." The chat stays on the removed agent, and its header shows the agent's id. A User sees that answer for an agent Users could use; for an agent only Admins could use, a User's message is answered by the default agent, as for any agent the User can't use.
 - **A chat with a User agent that was deleted, or a link to someone else's, says the agent isn't available** ("The agent ua-... isn't available. Start a new chat with another agent."), the same words for both. Before, such a chat opened by its URL, or a stale link, moved silently to the list's first model, and one opened from the conversation list got the illegal-model error.
@@ -349,7 +353,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.12-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.13-beta...HEAD
+[0.2.13-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.12-beta...v0.2.13-beta
 [0.2.12-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.11-beta...v0.2.12-beta
 [0.2.11-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.10-beta...v0.2.11-beta
 [0.2.10-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.9-beta...v0.2.10-beta
