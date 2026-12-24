@@ -1060,6 +1060,39 @@ describe('provider step', () => {
     expect(key()).toHaveValue('');
     expect(mockPost).not.toHaveBeenCalled();
   });
+
+  it('suggests MINDSTONE_OLLAMA_CLOUD_API_KEY for Ollama Cloud, as `mindstone config` does, and names OLLAMA_API_KEY too', async () => {
+    const base = mockGet.getMockImplementation();
+    mockGet.mockImplementation(async (url: string) =>
+      url === `${BASE}/models`
+        ? {
+            presets: [
+              {
+                presetId: 'ollama-cloud',
+                providerId: 'ollama-cloud',
+                name: 'Ollama Cloud',
+                baseUrl: 'https://ollama.com/v1',
+                needsKey: true,
+              },
+            ],
+            providers: [],
+            models: [],
+          }
+        : base?.(url),
+    );
+    renderAt();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_onb_next' }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Ollama Cloud' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'com_mindstone_onb_key_env' }));
+    expect(screen.getByLabelText('com_mindstone_onb_env_name')).toHaveAttribute(
+      'placeholder',
+      'MINDSTONE_OLLAMA_CLOUD_API_KEY',
+    );
+    const strings = english as Record<string, string>;
+    expect(strings.com_mindstone_onb_key_env).toBe(
+      'Use an environment variable on the gateway (MINDSTONE_OLLAMA_CLOUD_API_KEY or OLLAMA_API_KEY)',
+    );
+  });
 });
 
 describe('?step= from the settings page', () => {
