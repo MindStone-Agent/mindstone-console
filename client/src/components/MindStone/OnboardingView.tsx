@@ -1096,7 +1096,7 @@ export default function MindStoneOnboardingView() {
                         value={envName}
                         onChange={(e) => setEnvName(e.target.value)}
                         aria-label={localize('com_mindstone_onb_env_name')}
-                        placeholder="OLLAMA_API_KEY"
+                        placeholder="MINDSTONE_OLLAMA_CLOUD_API_KEY"
                       />
                     )}
                   </div>

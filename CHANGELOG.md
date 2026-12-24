@@ -6,6 +6,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Changed
+- Model setup's environment-variable field suggests MINDSTONE_OLLAMA_CLOUD_API_KEY for Ollama Cloud, as `mindstone config` and the docs do; OLLAMA_API_KEY is still accepted.
+
 ## [0.2.13-beta] - 2026-12-23
 
 Tested with **MindStone-Agent 0.3.16-beta**.
