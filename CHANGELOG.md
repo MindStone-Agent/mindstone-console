@@ -6,6 +6,13 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.14-beta] - 2026-12-25
+
+Tested with **MindStone-Agent 0.3.19-beta**.
+
+### What's new for you
+- **Model setup suggests `MINDSTONE_OLLAMA_CLOUD_API_KEY` for an Ollama Cloud key.** When you choose Ollama Cloud and "Use an environment variable", the field now suggests `MINDSTONE_OLLAMA_CLOUD_API_KEY`, as `mindstone config` and the docs do, and the hint lists it first. `OLLAMA_API_KEY` is still accepted.
+
 ### Changed
 - Model setup's environment-variable field suggests MINDSTONE_OLLAMA_CLOUD_API_KEY for Ollama Cloud, as `mindstone config` and the docs do; OLLAMA_API_KEY is still accepted.
 
@@ -356,7 +363,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.13-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.14-beta...HEAD
+[0.2.14-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.13-beta...v0.2.14-beta
 [0.2.13-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.12-beta...v0.2.13-beta
 [0.2.12-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.11-beta...v0.2.12-beta
 [0.2.11-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.10-beta...v0.2.11-beta
