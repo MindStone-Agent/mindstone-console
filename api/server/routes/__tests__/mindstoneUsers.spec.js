@@ -865,6 +865,14 @@ describe('Users routes (console #160)', () => {
       .send({ name: 'Again' })
       .expect(200);
     expect(mockRefreshTeamsLinkRole).not.toHaveBeenCalled();
+    // A refresh the gateway doesn't confirm never fails the change: the role only picks a default agent.
+    mockRefreshTeamsLinkRole.mockImplementationOnce(async () => false);
+    const unconfirmed = await request(app)
+      .patch(`/api/mindstone-users/${userId}`)
+      .set(as(adminId))
+      .send({ role: 'USER' })
+      .expect(200);
+    expect(unconfirmed.body.user.role).toBe('USER');
     const clash = await request(app)
       .patch(`/api/mindstone-users/${userId}`)
       .set(as(adminId))
