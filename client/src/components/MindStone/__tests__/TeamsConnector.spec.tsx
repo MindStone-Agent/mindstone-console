@@ -368,6 +368,50 @@ describe('saved settings', () => {
     expect(screen.getByTestId('ms-teams-ids-on-host')).toBeTruthy();
   });
 
+  it('with a certificate on the gateway host (MindStone-Agent #480): says so, asks for no secret, and has no secret field', () => {
+    renderCard(
+      savedConfig({
+        tokenFile: undefined,
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    expect(screen.getByTestId('ms-teams-secret-state').textContent).toBe(
+      'com_mindstone_teams_certificate_on_host',
+    );
+    expect(screen.queryByTestId('ms-teams-secret')).toBeNull();
+    expect(screen.queryByText('com_mindstone_teams_secret_needed')).toBeNull();
+    expect(screen.getByTestId('ms-teams-save')).not.toBeDisabled();
+    expect(screen.getByTestId('ms-teams-test').textContent).toBe(
+      'com_mindstone_teams_test_certificate',
+    );
+  });
+
+  it('with a certificate on the gateway host, a save stores no secret and refers to none', async () => {
+    const { onSaved } = renderCard(
+      savedConfig({
+        tokenFile: undefined,
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    type('ms-teams-allowed', '');
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(mockPost).not.toHaveBeenCalled();
+    const teams = patches[0].body.teams as Json;
+    expect(teams).not.toHaveProperty('tokenFile');
+    expect(teams).not.toHaveProperty('tokenEnv');
+    expect(teams).not.toHaveProperty('certificateFile');
+    expect(teams).not.toHaveProperty('certificateKeyFile');
+  });
+
+  it('without a certificate, the secret field and the secret test are as before', () => {
+    renderCard(savedConfig());
+    expect(screen.getByTestId('ms-teams-secret')).toBeTruthy();
+    expect(screen.getByTestId('ms-teams-test').textContent).toBe('com_mindstone_teams_test');
+  });
+
   it('saves without a new secret: no secret write, and the stored one is kept', async () => {
     const { onSaved } = renderCard(savedConfig());
     type('ms-teams-allowed', '');
