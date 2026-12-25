@@ -419,6 +419,17 @@ describe('saved settings', () => {
     );
   });
 
+  it('counts an empty tokenFile beside the certificate as the gateway does', () => {
+    renderCard(
+      savedConfig({
+        tokenFile: '',
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    expect(screen.getByTestId('ms-teams-secret-and-certificate')).toBeTruthy();
+  });
+
   it('with only a certificate, says nothing about a conflict', () => {
     renderCard(
       savedConfig({

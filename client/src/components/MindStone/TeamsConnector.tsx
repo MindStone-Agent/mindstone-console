@@ -584,8 +584,9 @@ export default function TeamsConnector({
             <p className="text-sm text-text-secondary" data-testid="ms-teams-secret-state">
               {localize(secretStateKey)}
             </p>
-            {secretSet && (
-              // The gateway refuses a secret beside a certificate (Teams won't start); both are set on the host.
+            {(saved?.tokenFile !== undefined || saved?.tokenEnv !== undefined) && (
+              // The gateway refuses a secret beside a certificate (Teams won't start); both are set on the host. Any
+              // tokenFile or tokenEnv counts, an empty one too, as the gateway counts it.
               <p
                 className="text-sm text-text-warning"
                 data-testid="ms-teams-secret-and-certificate"
