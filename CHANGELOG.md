@@ -7,7 +7,7 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 ## [Unreleased]
 
 ### Added
-- **The Microsoft Teams card knows a certificate set on the gateway host (MindStone-Agent #480).** When `channels.teams` names a certificate (`certificateFile`, `certificateKeyFile`, set on the gateway host only), the card says "The app uses a certificate on the gateway host. No client secret is needed; the gateway refuses a secret beside it." in place of the **Client secret** field, saves the settings without asking for a secret or referring to one, and its test button reads **Test the app ID and certificate**. Without a certificate, the card is as before. It needs a MindStone-Agent gateway with certificate support: an older one reads no certificate and asks for a client secret.
+- **The Microsoft Teams card knows a certificate set on the gateway host (MindStone-Agent #480).** When `channels.teams` names a certificate (`certificateFile`, `certificateKeyFile`, set on the gateway host only), the card says "The app uses a certificate on the gateway host. No client secret is needed; the gateway refuses a secret beside it." in place of the **Client secret** field, saves the settings without asking for a secret or referring to one, and its test button reads **Test the app ID and certificate**, with a pass that says so. When the host has a client secret set as well, the card says the gateway refuses the two together and what to remove on the host. Without a certificate, the card is as before. It needs a MindStone-Agent gateway with certificate support: an older one reads no certificate and asks for a client secret.
 
 ## [0.2.14-beta] - 2026-12-25
 

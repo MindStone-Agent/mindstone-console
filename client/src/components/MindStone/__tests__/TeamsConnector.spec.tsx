@@ -406,6 +406,30 @@ describe('saved settings', () => {
     expect(teams).not.toHaveProperty('certificateKeyFile');
   });
 
+  it('with a certificate and a secret both on the host, says the gateway refuses them together', () => {
+    renderCard(
+      savedConfig({
+        tokenFile: 'secrets/teams-app.secret',
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    expect(screen.getByTestId('ms-teams-secret-and-certificate').textContent).toBe(
+      'com_mindstone_teams_secret_and_certificate',
+    );
+  });
+
+  it('with only a certificate, says nothing about a conflict', () => {
+    renderCard(
+      savedConfig({
+        tokenFile: undefined,
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    expect(screen.queryByTestId('ms-teams-secret-and-certificate')).toBeNull();
+  });
+
   it('without a certificate, the secret field and the secret test are as before', () => {
     renderCard(savedConfig());
     expect(screen.getByTestId('ms-teams-secret')).toBeTruthy();
@@ -698,6 +722,19 @@ describe('Test', () => {
     const shown = await screen.findByTestId('ms-teams-test-result');
     expect(shown.textContent).toBe('com_mindstone_teams_test_ok bot token acquired');
     expect(mockPost).toHaveBeenCalledWith(`${BASE}/connectors/teams/test`, {});
+  });
+
+  it('says the pass was for the certificate when one is on the host', async () => {
+    renderCard(
+      savedConfig({
+        tokenFile: undefined,
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    fireEvent.click(screen.getByTestId('ms-teams-test'));
+    const shown = await screen.findByTestId('ms-teams-test-result');
+    expect(shown.textContent).toBe('com_mindstone_teams_test_ok_certificate bot token acquired');
   });
 
   it("shows a failure with the gateway's detail, masked", async () => {

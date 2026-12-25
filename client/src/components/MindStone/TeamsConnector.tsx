@@ -253,6 +253,8 @@ export default function TeamsConnector({
     saved?.appIdEnv || saved?.appIdFile || saved?.tenantIdEnv || saved?.tenantIdFile,
   );
   const on = saved !== undefined && saved.enabled !== false;
+  let testPassKey: TranslationKeys = 'com_mindstone_teams_test_ok';
+  if (certificateOnHost) testPassKey = 'com_mindstone_teams_test_ok_certificate';
   let secretStateKey: TranslationKeys = 'com_mindstone_teams_secret_not_set';
   if (certificateOnHost) secretStateKey = 'com_mindstone_teams_certificate_on_host';
   else if (secretOnHost) secretStateKey = 'com_mindstone_teams_secret_env';
@@ -578,9 +580,20 @@ export default function TeamsConnector({
           </p>
         )}
         {certificateOnHost ? (
-          <p className="text-sm text-text-secondary" data-testid="ms-teams-secret-state">
-            {localize(secretStateKey)}
-          </p>
+          <>
+            <p className="text-sm text-text-secondary" data-testid="ms-teams-secret-state">
+              {localize(secretStateKey)}
+            </p>
+            {secretSet && (
+              // The gateway refuses a secret beside a certificate (Teams won't start); both are set on the host.
+              <p
+                className="text-sm text-text-warning"
+                data-testid="ms-teams-secret-and-certificate"
+              >
+                {localize('com_mindstone_teams_secret_and_certificate')}
+              </p>
+            )}
+          </>
         ) : (
           <label className="flex flex-col gap-1 text-sm">
             {localize('com_mindstone_teams_secret')}
@@ -746,7 +759,7 @@ export default function TeamsConnector({
           className={`mt-2 text-sm ${test.ok ? 'text-status-success' : 'text-status-error'}`}
           data-testid="ms-teams-test-result"
         >
-          {localize(test.ok ? 'com_mindstone_teams_test_ok' : 'com_mindstone_teams_test_failed')}
+          {localize(test.ok ? testPassKey : 'com_mindstone_teams_test_failed')}
           {test.detail ? ` ${test.detail}` : ''}
         </p>
       )}
