@@ -442,6 +442,18 @@ describe('saved settings', () => {
     expect(screen.getByTestId('ms-teams-secret-and-certificate')).toBeTruthy();
   });
 
+  it('counts an empty tokenEnv beside the certificate too', () => {
+    renderCard(
+      savedConfig({
+        tokenEnv: '',
+        tokenFile: undefined,
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    expect(screen.getByTestId('ms-teams-secret-and-certificate')).toBeTruthy();
+  });
+
   it('with only a certificate, says nothing about a conflict', () => {
     renderCard(
       savedConfig({
