@@ -28,7 +28,8 @@ describe('Experimental server configuration', () => {
       "app.use(routes.mindstone.exceptKbDocumentUpload(express.json({ limit: '3mb' })));",
     );
     const sanitizerIndex = source.indexOf('app.use(mongoSanitize());');
-    const mindstoneRouteIndex = source.indexOf("app.use('/api/mindstone', routes.mindstone);");
+    // The MindStone routers are mounted through mindstoneMounts.js, as index.js mounts them (#267).
+    const mindstoneRouteIndex = source.indexOf('mountMindStoneRoutes(app, routes);');
 
     expect(jsonParserIndex).toBeGreaterThan(-1);
     expect(sanitizerIndex).toBeGreaterThan(jsonParserIndex);
