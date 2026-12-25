@@ -24,6 +24,8 @@ export type TeamsLinkState = {
   agentAvailable?: boolean;
   /** true: the Admin reviews Teams replies before they're sent, so Teams messages go to the shared agent. */
   repliesReviewed?: boolean;
+  /** The agent whose Teams conversation's classification level this person can reset (#531), or null. */
+  levelReset?: { agentId: string } | null;
   agentId?: string | null;
   defaultAgentId?: string | null;
   choices?: { id: string | null; name: string }[];
@@ -61,6 +63,7 @@ export default function TeamsLinkSettings() {
   const [code, setCode] = useState<{ code: string; expiresAt: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
   const selectId = useId();
 
   if (!teamsLinkAvailable(state) || !state) return null;
@@ -88,6 +91,13 @@ export default function TeamsLinkSettings() {
       await reload();
       setMessage({ ok: true, text: localize('com_mindstone_teams_link_agent_saved') });
     }, localize('com_mindstone_teams_link_failed'));
+
+  const resetLevel = (agentId: string) =>
+    run(async () => {
+      await request.post(`${BASE}/agents/${encodeURIComponent(agentId)}/classification/reset`, {});
+      setConfirmReset(false);
+      setMessage({ ok: true, text: localize('com_mindstone_teams_link_reset_done') });
+    }, localize('com_mindstone_teams_link_reset_failed'));
 
   const unlink = () =>
     run(async () => {
@@ -179,6 +189,49 @@ export default function TeamsLinkSettings() {
               {localize('com_mindstone_teams_link_unlink')}
             </button>
           </div>
+          {state.levelReset && (
+            // #531: the person's own reset of their Teams conversation's classification level, on the agent Teams uses.
+            <div className="flex flex-col gap-2" data-testid="ms-teams-level-reset">
+              {confirmReset ? (
+                <>
+                  <p className="text-pretty">
+                    {localize('com_mindstone_teams_link_reset_confirm')}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      className="rounded-md border border-border-medium px-3 py-1"
+                      disabled={busy}
+                      onClick={() => void resetLevel(state.levelReset!.agentId)}
+                      data-testid="ms-teams-level-reset-confirm"
+                    >
+                      {localize('com_mindstone_teams_link_reset_yes')}
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-md border border-border-medium px-3 py-1"
+                      disabled={busy}
+                      onClick={() => setConfirmReset(false)}
+                    >
+                      {localize('com_mindstone_teams_link_reset_cancel')}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div>
+                  <button
+                    type="button"
+                    className="rounded-md border border-border-medium px-3 py-1"
+                    disabled={busy}
+                    onClick={() => setConfirmReset(true)}
+                    data-testid="ms-teams-level-reset-start"
+                  >
+                    {localize('com_mindstone_teams_link_reset')}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
       {!state.linked && code && (

@@ -103,6 +103,26 @@ describe('TeamsLinkSettings (MindStone-Agent #491)', () => {
     );
   });
 
+  it("offers the reset of the Teams conversation's level only when the link state does, and confirms first", async () => {
+    link = { ...userLinked, levelReset: { agentId: 'ua-x1' } };
+    const { unmount } = render(<TeamsLinkSettings />);
+    fireEvent.click(await screen.findByTestId('ms-teams-level-reset-start'));
+    expect(calls.filter(([m]) => m === 'POST')).toEqual([]);
+    expect(screen.getByText('com_mindstone_teams_link_reset_confirm')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('ms-teams-level-reset-confirm'));
+    await waitFor(() =>
+      expect(calls.filter(([m]) => m === 'POST')).toEqual([
+        ['POST', '/api/mindstone-teams/agents/ua-x1/classification/reset', {}],
+      ]),
+    );
+    expect(await screen.findByText('com_mindstone_teams_link_reset_done')).toBeTruthy();
+    unmount();
+    link = { ...userLinked, levelReset: null };
+    render(<TeamsLinkSettings />);
+    await screen.findByTestId('ms-teams-link-state');
+    expect(screen.queryByTestId('ms-teams-level-reset')).toBeNull();
+  });
+
   it('says so plainly while the Admin reviews Teams replies, and not otherwise', async () => {
     link = { ...userLinked, repliesReviewed: true };
     const { unmount } = render(<TeamsLinkSettings />);

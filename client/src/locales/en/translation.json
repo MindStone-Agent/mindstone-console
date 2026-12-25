@@ -4482,5 +4482,11 @@
   "com_mindstone_teams_link_agent_gone": "The agent you chose (no longer available)",
   "com_mindstone_teams_link_agent_gone_hint": "The agent you chose for Teams is no longer available, so the bot can't answer you in Teams. Choose another.",
   "com_mindstone_teams_link_reviewed": "Your Admin reviews Teams replies before they're sent, so your Teams messages go to the shared agent, not your own.",
-  "com_mindstone_teams_held_users": "While Teams replies wait for approval, people who linked their Teams account are answered by the shared agent, not their own agent, so their private replies never reach the approval queue. Their Settings card and the bot tell them so. MindStone's own fixed notices, such as link confirmations, are sent without review. Nothing an agent writes is."
+  "com_mindstone_teams_held_users": "While Teams replies wait for approval, people who linked their Teams account are answered by the shared agent, not their own agent, so their private replies never reach the approval queue. Their Settings card and the bot tell them so. MindStone's own fixed notices, such as link confirmations, are sent without review. Nothing an agent writes is.",
+  "com_mindstone_teams_link_reset": "Reset the classification level",
+  "com_mindstone_teams_link_reset_confirm": "Reset your Teams conversation's classification level? Your Teams chat continues in a fresh session, so what was said there before isn't sent to the model again. Nothing is deleted.",
+  "com_mindstone_teams_link_reset_yes": "Reset it",
+  "com_mindstone_teams_link_reset_cancel": "Cancel",
+  "com_mindstone_teams_link_reset_done": "Reset. Your next Teams message starts a fresh session.",
+  "com_mindstone_teams_link_reset_failed": "The level couldn't be reset. Try again in a moment."
 }
