@@ -119,3 +119,24 @@ describe('Experimental server configuration', () => {
     expect(source).toContain("app.use('/api/share', preAuthTenantMiddleware, routes.share);");
   });
 });
+
+describe('MindStone mount order (#267)', () => {
+  const sources = Object.fromEntries(
+    ['index.js', 'experimental.js'].map((file) => [
+      file,
+      fs.readFileSync(path.join(__dirname, file), 'utf8'),
+    ]),
+  );
+
+  it.each(['index.js', 'experimental.js'])(
+    "%s mounts a User's own agents ahead of the Admin pages, only through mindstoneMounts.js",
+    (file) => {
+      const source = sources[file];
+      // The helper holds the order: any other mount of either router here could take the path first.
+      expect(source.match(/mountMindStoneRoutes\(app, routes\);/g) ?? []).toHaveLength(1);
+      expect(source).not.toMatch(/['"]\/api\/mindstone(?:\/agents)?\/?['"]/);
+      expect(source).not.toMatch(/routes\.mindstoneUserAgents\b/);
+      expect(source).not.toMatch(/routes\.mindstone\s*[),]/);
+    },
+  );
+});

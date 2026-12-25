@@ -18,7 +18,9 @@
  * - If-Match comes only from ?ifMatch= (the browser's request helper can't set headers).
  * - `Cache-Control: private, no-store` on every answer, refusals included; the per-user limiter on every request.
  * - The gateway's 4xx JSON passes through, except a 401 or a refusal of the signed identity: those mean the
- *   Console's own credentials or signing failed, not the user's session, so they become a 502. A 401 would make
+ *   Console's own credentials or signing failed, not the user's session, so they become a 502. A signed-identity
+ *   refusal keeps the gateway's sentence and code only when both are the gateway's own fixed ones; a 401 with a
+ *   code this router doesn't know, or a known code with other text, is the generic 502. A 401 would make
  *   the browser refresh its session and send the request again, a create included. A 5xx is a generic 502,
  *   except 503 no_models and 503 busy, shown as sent. A Console timeout is a 504.
  *
@@ -58,6 +60,25 @@ const NOT_FOUND = Object.freeze({ ok: false, error: 'not found' });
 
 /** The only 503s whose sentences the browser is shown, as the gateway sent them. */
 const SHOWN_503 = new Set(['no_models', 'busy']);
+
+/**
+ * The gateway's fixed sentences for a refusal of the signed identity, by code (MindStone-Agent
+ * identity-signature.ts REFUSAL_TEXT). Only a refusal that says exactly one of these reaches the browser;
+ * anything else, in these codes or any other on a 401, is the generic 502.
+ */
+const IDENTITY_REFUSAL_TEXT = Object.freeze({
+  identity_signature_required:
+    'A request that names a user must be signed by the Console. A script using the service token sends no user or role headers.',
+  identity_signature_invalid: "The request's identity signature isn't valid.",
+  identity_signature_expired:
+    "The request's identity signature is outside its time window. Check the Console's and the gateway's clocks, then send it again.",
+  identity_signature_replayed: 'This signed request was already used. Send it again.',
+  identity_signature_before_restart:
+    'The gateway restarted after this request was signed. Send it again.',
+  identity_signature_scope: "This identity signature isn't accepted on this route.",
+  identity_replay_cache_full:
+    "The gateway can't check more signed requests right now. Try again shortly.",
+});
 
 const GENERIC_502 = Object.freeze({
   ok: false,
@@ -139,12 +160,17 @@ function matchRoute(segments) {
   return undefined;
 }
 
-/** Each parameter passes its check (a segment that didn't decode never does). */
-function paramsPass(row, params) {
+/**
+ * Each parameter passes its check on the segment exactly as the browser sent it, as the gateway checks its raw
+ * path (a segment that didn't decode, or that was percent-encoded, never does).
+ */
+function paramsPass(row, params, raw) {
   return row.segments.every(
-    (part) =>
+    (part, i) =>
       typeof part === 'string' ||
-      (typeof params[part.param] === 'string' && part.check(params[part.param])),
+      (typeof params[part.param] === 'string' &&
+        params[part.param] === raw[i] &&
+        part.check(params[part.param])),
   );
 }
 
@@ -166,7 +192,7 @@ async function relay(req, res) {
   if (!options) {
     return res.status(405).json({ ok: false, error: row.notAllowed, code: 'method_not_allowed' });
   }
-  if (!paramsPass(row, params)) {
+  if (!paramsPass(row, params, req.path.slice(1).split('/'))) {
     return res.status(404).json(AGENT_UNAVAILABLE);
   }
   /** Headers beyond the credentials and identity, which gatewayRequest adds. */
@@ -218,12 +244,26 @@ async function relay(req, res) {
     }
     const refusal = identityRefusal(response.status, json);
     if (refusal) {
+      const fixed = IDENTITY_REFUSAL_TEXT[refusal.body.code] === json.error;
       logger.error(
-        logLine(row, method, `the gateway refused the signed identity (${refusal.body.code})`),
+        logLine(
+          row,
+          method,
+          `the gateway refused the signed identity (${refusal.body.code}${fixed ? '' : ', not its usual sentence'})`,
+        ),
       );
-      return res.status(refusal.status).json(refusal.body);
+      return fixed
+        ? res.status(refusal.status).json(refusal.body)
+        : res.status(502).json(GENERIC_502);
     }
     if (response.status === 401) {
+      if (json.code !== undefined) {
+        // A code this router doesn't know: nothing of it reaches the browser.
+        logger.error(
+          logLine(row, method, 'the gateway answered 401 with a code the Console does not know'),
+        );
+        return res.status(502).json(GENERIC_502);
+      }
       // Passed through, the browser would refresh its session and send the request again.
       logger.error(logLine(row, method, "the gateway refused the Console's credentials (401)"));
       return res.status(502).json({

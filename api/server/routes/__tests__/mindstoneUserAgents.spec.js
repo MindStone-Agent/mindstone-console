@@ -78,6 +78,45 @@ const GW_AGENT_UNAVAILABLE = {
 };
 const GW_NOT_FOUND = { ok: false, error: 'not found' };
 const GENERIC_502 = { ok: false, error: "the MindStone gateway couldn't handle the request" };
+/** The gateway's fixed identity refusals, written from MindStone-Agent identity-signature.ts REFUSAL_TEXT. */
+const GW_IDENTITY_REFUSALS = [
+  [
+    401,
+    'identity_signature_required',
+    'A request that names a user must be signed by the Console. A script using the service token sends no user or role headers.',
+  ],
+  [401, 'identity_signature_invalid', "The request's identity signature isn't valid."],
+  [
+    401,
+    'identity_signature_expired',
+    "The request's identity signature is outside its time window. Check the Console's and the gateway's clocks, then send it again.",
+  ],
+  [401, 'identity_signature_replayed', 'This signed request was already used. Send it again.'],
+  [
+    401,
+    'identity_signature_before_restart',
+    'The gateway restarted after this request was signed. Send it again.',
+  ],
+  [403, 'identity_signature_scope', "This identity signature isn't accepted on this route."],
+  [
+    503,
+    'identity_replay_cache_full',
+    "The gateway can't check more signed requests right now. Try again shortly.",
+  ],
+];
+/** Headers fetch adds on its own to a request (undici's cache-control and pragma come with an if-match). */
+const FETCH_OWN_HEADERS = [
+  'accept',
+  'accept-encoding',
+  'accept-language',
+  'cache-control',
+  'connection',
+  'content-length',
+  'host',
+  'pragma',
+  'sec-fetch-mode',
+  'user-agent',
+];
 
 /** The five forwards the client makes (client/src/components/MindStone/agents/useAgentsApi.ts). */
 const FORWARDS = [
@@ -163,6 +202,8 @@ beforeAll(async () => {
 
   const app = express();
   app.use(express.json());
+  // As index.js: cookies are parsed before the routers, so a cookie can't decide who is asking either.
+  app.use(require('cookie-parser')());
   app.use((req, _res, next) => {
     const who = CALLERS.get(req.headers['x-test-caller']);
     req.user = who ? { ...who } : undefined;
@@ -249,6 +290,21 @@ function signedAsReceived(received) {
     body: received.body,
     values: receivedValues(received.headers),
   });
+}
+
+/** Runs `fn` with the gateway's address pointing at a port nothing listens on, so a fetch fails outright. */
+async function withNothingListening(fn) {
+  const closed = http.createServer();
+  await new Promise((resolve) => closed.listen(0, '127.0.0.1', resolve));
+  const { port } = closed.address();
+  await new Promise((resolve) => closed.close(resolve));
+  const url = process.env.MINDSTONE_GATEWAY_URL;
+  process.env.MINDSTONE_GATEWAY_URL = `http://127.0.0.1:${port}/v1`;
+  try {
+    return await fn(port);
+  } finally {
+    process.env.MINDSTONE_GATEWAY_URL = url;
+  }
 }
 
 /** Holds Date.now still, so a burst falls in one limiter window however slow the host is. */
@@ -379,7 +435,9 @@ describe('who the gateway is told', () => {
       const path = forward.path.includes('?')
         ? `${forward.path}&userId=${two.id}&role=admin`
         : `${forward.path}?userId=${two.id}&role=admin&ifMatch=${encodeURIComponent(ETAG)}`;
-      const body = forward.body ? { ...forward.body, ownerKey: `console:${two.id}` } : undefined;
+      const body = forward.body
+        ? { ...forward.body, ownerKey: `console:${two.id}`, userId: two.id, role: 'admin' }
+        : undefined;
       const res = await send(one, forward.method, path, body)
         .set('x-mindstone-user-id', two.id)
         .set('x-mindstone-user-role', 'admin')
@@ -387,7 +445,11 @@ describe('who the gateway is told', () => {
         .set('x-mindstone-admin-token', 'forged')
         .set('authorization', 'Bearer forged')
         .set('x-mindstone-conversation-id', 'forged-conversation')
-        .set('x-mindstone-history', 'forged');
+        .set('x-mindstone-history', 'forged')
+        .set('cookie', `role=admin; userId=${two.id}`)
+        .set('x-forwarded-for', '203.0.113.9')
+        .set('x-forwarded-host', 'forged.example')
+        .set('x-mindstone-agent-id', 'ua-zzzzzzzzzzzz');
       expect(res.status).toBe(200);
       const [received] = seen;
       expect(`${received.method} ${received.url}`).toBe(forward.gateway);
@@ -399,42 +461,90 @@ describe('who the gateway is told', () => {
       expect(headers['x-mindstone-conversation-id']).toBeUndefined();
       expect(headers['x-mindstone-history']).toBeUndefined();
       expect(signedAsReceived(received)).toBe(true);
+      // Exactly the router's own headers reach the gateway; fetch's own defaults aside, nothing from the browser.
+      const writes = forward.gateway.startsWith('PATCH') || forward.gateway.startsWith('DELETE');
+      expect([
+        forward.gateway,
+        Object.keys(headers)
+          .filter((name) => !FETCH_OWN_HEADERS.includes(name))
+          .sort(),
+      ]).toEqual([
+        forward.gateway,
+        [
+          'authorization',
+          ...(forward.body ? ['content-type'] : []),
+          ...(writes ? ['if-match'] : []),
+          'x-mindstone-admin-token',
+          'x-mindstone-identity-signature',
+          'x-mindstone-user-id',
+          'x-mindstone-user-role',
+        ].sort(),
+      ]);
       // The body goes as sent (the gateway ignores an owner in it); the identity is the session's.
       expect(received.body.toString('utf8')).toBe(body ? JSON.stringify(body) : '');
     }
   });
 
-  it('W5 an unsigned request refused by the gateway is a 502 with its code, never a 401 or 403', async () => {
-    const refusals = [
+  it("W5 a refusal of the signed identity is a 502 with the gateway's own sentence and code, never a 401 or 403", async () => {
+    for (const [status, code, error] of GW_IDENTITY_REFUSALS) {
+      answer = () => gw(status, { ok: false, error, code });
+      for (const forward of FORWARDS) {
+        const res = await send(caller('USER'), forward.method, forward.path, forward.body);
+        expect([forward.gateway, code, res.status, res.body]).toEqual([
+          forward.gateway,
+          code,
+          502,
+          { ok: false, error, code },
+        ]);
+      }
+    }
+  });
+
+  it('W8 a 401 with a code the Console does not know, or a known code with other text, is the generic 502', async () => {
+    const [, knownCode, knownText] = GW_IDENTITY_REFUSALS[0];
+    const answers = [
       [
         401,
         {
           ok: false,
-          error: 'This request names a user but has no identity signature.',
-          code: 'identity_signature_required',
+          error: 'No such key at /srv/mindstone/keys/console.pem.',
+          code: 'key_missing',
         },
       ],
-      [
-        403,
-        {
-          ok: false,
-          error: 'This route takes a request-scope signature.',
-          code: 'identity_signature_scope',
-        },
-      ],
+      [401, { ok: false, error: knownText, code: 'something_new' }],
+      [401, { ok: false, error: `${knownText} (/srv/mindstone/data)`, code: knownCode }],
+      [403, { ok: false, error: `${knownText} at 10.0.0.5`, code: 'identity_signature_scope' }],
+      [503, { ok: false, error: 'Retry later.', code: 'identity_replay_cache_full' }],
     ];
-    for (const [status, body] of refusals) {
+    for (const [status, body] of answers) {
       answer = () => gw(status, body);
       for (const forward of FORWARDS) {
         const res = await send(caller('USER'), forward.method, forward.path, forward.body);
-        expect([forward.gateway, body.code, res.status, res.body]).toEqual([
+        expect([forward.gateway, status, body.code, res.status, res.body]).toEqual([
           forward.gateway,
+          status,
           body.code,
           502,
-          { ok: false, error: body.error, code: body.code },
+          GENERIC_502,
         ]);
       }
     }
+  });
+
+  it('W7 the gateway not configured: 503, and nothing is sent', async () => {
+    const saved = process.env.MINDSTONE_ADMIN_TOKEN;
+    delete process.env.MINDSTONE_ADMIN_TOKEN;
+    try {
+      const res = await send(one, 'get', '');
+      expect([res.status, res.body, res.headers['cache-control']]).toEqual([
+        503,
+        { ok: false, error: 'the MindStone gateway is not configured' },
+        NO_STORE,
+      ]);
+    } finally {
+      process.env.MINDSTONE_ADMIN_TOKEN = saved;
+    }
+    expect(seen).toEqual([]);
   });
 
   it('W6 signed out: 401, and nothing reaches the gateway', async () => {
@@ -479,6 +589,8 @@ describe('the id rule and what is not forwarded', () => {
       'ua-a%20',
       encodeURIComponent('ua-١٢٣'),
       'ua-%E0%A4%A',
+      'ua-%61bc',
+      '%75%61%2d%61%62%63',
       'agent',
       'default',
     ];
@@ -728,6 +840,14 @@ describe('cache and limiter', () => {
     await take('503 busy', send(caller('USER'), 'get', ''));
     answer = () => gw(412, { ok: false, error: 'Stale.', code: 'stale' });
     await take('4xx', send(caller('USER'), 'patch', `/${ID}?${ETAG_QUERY}`, {}));
+    answer = () =>
+      gw(401, { ok: false, error: GW_IDENTITY_REFUSALS[1][2], code: GW_IDENTITY_REFUSALS[1][1] });
+    await take('identity 502', send(caller('USER'), 'get', ''));
+    answer = () => gw(401, { ok: false, error: 'the admin API needs the admin credential' });
+    await take('credential 502', send(caller('USER'), 'get', ''));
+    answer = () => ({ status: 200, body: '<html>', type: 'text/html' });
+    await take('not JSON 502', send(caller('USER'), 'get', ''));
+    await withNothingListening(() => take('fetch error 502', send(caller('USER'), 'get', '')));
     answer = () => ({});
     const clock = holdClock();
     try {
@@ -756,6 +876,10 @@ describe('cache and limiter', () => {
       ['5xx', 502],
       ['503 busy', 503],
       ['4xx', 412],
+      ['identity 502', 502],
+      ['credential 502', 502],
+      ['not JSON 502', 502],
+      ['fetch error 502', 502],
       ['limited', 429],
       ['timeout', 504],
     ]);
@@ -1059,6 +1183,14 @@ describe('the answer mapping', () => {
         await send(who, forward.method, forward.path, forward.body);
       }
     }
+    // A fetch that fails outright: its message and cause name the gateway's host and port; the log must not.
+    const unreachable = caller('USER');
+    users.push(unreachable.id);
+    const port = await withNothingListening(async (closedPort) => {
+      const res = await send(unreachable, 'get', '');
+      expect(res.status).toBe(502);
+      return closedPort;
+    });
     const lines = [
       ...logger.error.mock.calls,
       ...logger.warn.mock.calls,
@@ -1073,6 +1205,8 @@ describe('the answer mapping', () => {
       SERVICE_TOKEN,
       ADMIN_TOKEN,
       ID,
+      '127.0.0.1',
+      String(port),
     ]) {
       expect([secret, lines.filter((line) => line.includes(secret))]).toEqual([secret, []]);
     }

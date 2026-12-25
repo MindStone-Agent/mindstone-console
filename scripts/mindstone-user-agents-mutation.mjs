@@ -30,6 +30,10 @@ const ROUTER = 'api/server/routes/mindstoneUserAgents.js';
 const MOUNTS = 'api/server/routes/mindstoneMounts.js';
 const PROXY = 'api/server/routes/mindstone.js';
 const SPEC = 'server/routes/__tests__/mindstoneUserAgents.spec.js';
+/** The entry points' own spec: the mount order is read from index.js and experimental.js. */
+const ENTRY_SPEC = 'server/experimental.spec.js';
+const INDEX_JS = 'api/server/index.js';
+const EXPERIMENTAL_JS = 'api/server/experimental.js';
 
 const TABLE = 'the route table';
 const WHO = 'who the gateway is told';
@@ -38,6 +42,7 @@ const IF_MATCH = 'If-Match';
 const CACHE = 'cache and limiter';
 const LIMITER = `${CACHE} the per-user limiter`;
 const MAPPING = 'the answer mapping';
+const ENTRY = 'MindStone mount order (#267)';
 
 const T = {
   MT1: `${TABLE} MT1 a User reaches the router: it is mounted ahead of the Admin pages`,
@@ -47,7 +52,7 @@ const T = {
   W1: `${WHO} W1 a User is sent with their own id and role USER, never admin, signed over exactly what was received`,
   W4: `${WHO} W4 a custom role with every admin capability is sent as its own role, never admin`,
   FG1: `${WHO} FG1 forged identity from the browser is replaced: headers, signature, query and body owner`,
-  W5: `${WHO} W5 an unsigned request refused by the gateway is a 502 with its code, never a 401 or 403`,
+  W5: `${WHO} W5 a refusal of the signed identity is a 502 with the gateway's own sentence and code, never a 401 or 403`,
   ID1: `${IDS} ID1 a 61-character id after ua- reaches the gateway, on PATCH and DELETE`,
   ID2: `${IDS} ID2 an id outside the gateway's check gets its not-found answer, and nothing reaches the gateway`,
   ID3: `${IDS} ID3 the router's refusal has the same bytes as the gateway's not-found passed through`,
@@ -61,6 +66,11 @@ const T = {
   X2: `${MAPPING} X2 any other 5xx is a generic 502, with none of the gateway text`,
   X3: `${MAPPING} X3 503 no_models and 503 busy are shown as sent; anything else in them is the generic 502`,
   X4: `${MAPPING} X4 a gateway 401 for the Console's credentials is a 502, never a 401`,
+  W7: `${WHO} W7 the gateway not configured: 503, and nothing is sent`,
+  W8: `${WHO} W8 a 401 with a code the Console does not know, or a known code with other text, is the generic 502`,
+  LG1: `${MAPPING} LG1 the log names the route, method, status and code, never a body, an etag, a user or a token`,
+  O_INDEX: `${ENTRY} index.js mounts a User's own agents ahead of the Admin pages, only through mindstoneMounts.js`,
+  O_EXPERIMENTAL: `${ENTRY} experimental.js mounts a User's own agents ahead of the Admin pages, only through mindstoneMounts.js`,
   X4B: `${MAPPING} X4b a create answered 401 by the gateway: the browser gets 502, and exactly one create reached the gateway`,
 };
 
@@ -256,7 +266,7 @@ const MUTANTS = [
     file: ROUTER,
     find: '    if (response.status === 401) {\n',
     replace: '    if (false) {\n',
-    kills: [T.X4, T.X4B],
+    kills: [T.X4, T.X4B, T.W8],
   },
   {
     id: 'M20',
@@ -282,6 +292,153 @@ const MUTANTS = [
     find: 'const DELETE_TIMEOUT_MS = 45_000;',
     replace: 'const DELETE_TIMEOUT_MS = 15_000;',
     kills: [T.T1],
+  },
+  {
+    id: 'M23',
+    name: 'index.js mounts the Admin pages first, bypassing the helper (a User gets the Admin 403)',
+    file: INDEX_JS,
+    spec: ENTRY_SPEC,
+    find: '  mountMindStoneRoutes(app, routes);\n',
+    replace:
+      "  app.use('/api/mindstone', routes.mindstone);\n  app.use('/api/mindstone/agents', routes.mindstoneUserAgents);\n",
+    kills: [T.O_INDEX],
+  },
+  {
+    id: 'M24',
+    name: "index.js back to the single Admin mount (a User's agents not mounted)",
+    file: INDEX_JS,
+    spec: ENTRY_SPEC,
+    find: '  mountMindStoneRoutes(app, routes);\n',
+    replace: "  app.use('/api/mindstone', routes.mindstone);\n",
+    kills: [T.O_INDEX],
+  },
+  {
+    id: 'M25',
+    name: 'experimental.js adds an Admin mount before the helper',
+    file: EXPERIMENTAL_JS,
+    spec: ENTRY_SPEC,
+    find: '    mountMindStoneRoutes(app, routes);\n',
+    replace:
+      "    app.use('/api/mindstone', routes.mindstone);\n    mountMindStoneRoutes(app, routes);\n",
+    kills: [T.O_EXPERIMENTAL],
+  },
+  {
+    id: 'M26',
+    name: "the role taken from the request body over the session's",
+    file: ROUTER,
+    find: "role: String(req.user?.role ?? '')",
+    replace: "role: String(req.body?.role ?? req.user?.role ?? '')",
+    kills: [T.FG1],
+  },
+  {
+    id: 'M27',
+    name: "the user id taken from the request body over the session's",
+    file: ROUTER,
+    find: '  const userId = req.user?.id ?? req.user?._id;\n',
+    replace: '  const userId = req.body?.userId ?? req.user?.id ?? req.user?._id;\n',
+    kills: [T.FG1],
+  },
+  {
+    id: 'M28',
+    name: "the role taken from a cookie over the session's",
+    file: ROUTER,
+    find: "role: String(req.user?.role ?? '')",
+    replace: "role: String(req.cookies?.role ?? req.user?.role ?? '')",
+    kills: [T.FG1],
+  },
+  {
+    id: 'M29',
+    name: "the browser's cookie and x-forwarded-for sent on to the gateway",
+    file: ROUTER,
+    find: '  const headers = {};\n',
+    replace:
+      "  const headers = { cookie: req.headers.cookie, 'x-forwarded-for': req.headers['x-forwarded-for'] };\n",
+    kills: [T.FG1],
+  },
+  {
+    id: 'M30',
+    name: 'every browser x-mindstone-* header sent on to the gateway',
+    file: ROUTER,
+    find: '  const headers = {};\n',
+    replace:
+      "  const headers = Object.fromEntries(Object.entries(req.headers).filter(([name]) => name.startsWith('x-mindstone-')));\n",
+    kills: [T.FG1],
+  },
+  {
+    id: 'M31',
+    name: 'Cache-Control dropped on the credentials 502',
+    file: ROUTER,
+    find: `      logger.error(logLine(row, method, "the gateway refused the Console's credentials (401)"));\n`,
+    replace: `      logger.error(logLine(row, method, "the gateway refused the Console's credentials (401)"));\n      res.removeHeader('Cache-Control');\n`,
+    kills: [T.C1],
+  },
+  {
+    id: 'M32',
+    name: 'Cache-Control dropped on the signed-identity 502',
+    file: ROUTER,
+    find: '      const fixed = IDENTITY_REFUSAL_TEXT[refusal.body.code] === json.error;\n',
+    replace:
+      "      const fixed = IDENTITY_REFUSAL_TEXT[refusal.body.code] === json.error;\n      res.removeHeader('Cache-Control');\n",
+    kills: [T.C1],
+  },
+  {
+    id: 'M33',
+    name: 'Cache-Control dropped on the fetch-error 502',
+    file: ROUTER,
+    find: '    logger.warn(logLine(row, method, `the gateway could not be reached (${error?.name})`));\n',
+    replace:
+      "    logger.warn(logLine(row, method, `the gateway could not be reached (${error?.name})`));\n    res.removeHeader('Cache-Control');\n",
+    kills: [T.C1],
+  },
+  {
+    id: 'M34',
+    name: 'a fetch error logged with its message and cause (the gateway host and port)',
+    file: ROUTER,
+    find: '    logger.warn(logLine(row, method, `the gateway could not be reached (${error?.name})`));\n',
+    replace:
+      '    logger.warn(logLine(row, method, `the gateway could not be reached (${error?.message} ${error?.cause?.message})`));\n',
+    kills: [T.LG1],
+  },
+  {
+    id: 'M35',
+    name: 'the not-configured check left out of the admin token (nothing refuses a missing token)',
+    file: ROUTER,
+    find: '    !process.env.MINDSTONE_ADMIN_TOKEN\n',
+    replace: '    false\n',
+    kills: [T.W7],
+  },
+  {
+    id: 'M36',
+    name: 'an identity refusal passed through with whatever text the gateway sent',
+    file: ROUTER,
+    find: '      const fixed = IDENTITY_REFUSAL_TEXT[refusal.body.code] === json.error;\n',
+    replace: '      const fixed = true;\n',
+    kills: [T.W8],
+  },
+  {
+    id: 'M37',
+    name: 'a 401 with a code the Console does not know given the credentials sentence, not the generic 502',
+    file: ROUTER,
+    find: '      if (json.code !== undefined) {\n',
+    replace: '      if (false) {\n',
+    kills: [T.W8],
+  },
+  {
+    id: 'M38',
+    name: 'any other 401 body passed through as a 502, its text and code as sent',
+    file: ROUTER,
+    find: '    if (response.status === 401) {\n      if (json.code !== undefined) {\n',
+    replace:
+      '    if (response.status === 401) {\n      return res.status(502).json(json);\n      if (json.code !== undefined) {\n',
+    kills: [T.W8],
+  },
+  {
+    id: 'M39',
+    name: 'the id checked on the decoded segment only (ua-%61bc forwarded as ua-abc)',
+    file: ROUTER,
+    find: '        params[part.param] === raw[i] &&\n',
+    replace: '',
+    kills: [T.ID2],
   },
 ];
 
@@ -348,10 +505,10 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop(signal
 /** Lets a signal that arrived while a spec ran be handled before the next step. */
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-/** Runs SPEC; returns { name -> { status, assertion } } and whether the suite ran. */
-function runSpec(names) {
+/** Runs one spec file; returns { name -> { status, assertion } } and whether the suite ran. */
+function runSpec(spec, names) {
   const out = join(scratch, `jest-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
-  const run = spawnSync('npx', ['jest', SPEC, '--json', `--outputFile=${out}`, '--silent'], {
+  const run = spawnSync('npx', ['jest', spec, '--json', `--outputFile=${out}`, '--silent'], {
     cwd: API,
     encoding: 'utf8',
     env: { ...process.env, CI: '1' },
@@ -386,15 +543,19 @@ let problems = 0;
 const rows = [];
 
 console.log('-- control run (unmutated)');
-const controlNames = [...new Set(selected.flatMap((m) => m.kills))];
-const control = runSpec(controlNames);
-await tick();
-for (const name of controlNames) {
-  if (!control.ran || control.results[name].status !== 'passed') {
-    problems += 1;
-    console.log(
-      `FAIL control: "${name}" is ${control.ran ? control.results[name].status : 'not run'} on the unmutated code`,
-    );
+for (const spec of new Set(selected.map((m) => m.spec ?? SPEC))) {
+  const controlNames = [
+    ...new Set(selected.filter((m) => (m.spec ?? SPEC) === spec).flatMap((m) => m.kills)),
+  ];
+  const control = runSpec(spec, controlNames);
+  await tick();
+  for (const name of controlNames) {
+    if (!control.ran || control.results[name].status !== 'passed') {
+      problems += 1;
+      console.log(
+        `FAIL control: "${name}" is ${control.ran ? control.results[name].status : 'not run'} on the unmutated code`,
+      );
+    }
   }
 }
 if (problems) {
@@ -421,11 +582,12 @@ for (const mutant of selected) {
   let loaded = 'no';
   try {
     execFileSync(process.execPath, ['--check', path], { stdio: 'pipe' });
-    const { ran, results } = runSpec(mutant.kills);
+    const spec = mutant.spec ?? SPEC;
+    const { ran, results } = runSpec(spec, mutant.kills);
     loaded = ran ? 'yes' : 'no';
     const killedBy = [];
     if (!ran) {
-      console.log(`   ${mutant.id}: ${SPEC} did not run (crash, not a kill)`);
+      console.log(`   ${mutant.id}: ${spec} did not run (crash, not a kill)`);
     }
     for (const name of ran ? mutant.kills : []) {
       const result = results[name];
