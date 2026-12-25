@@ -8,9 +8,12 @@
  * An Admin's change (Disable, Stop running work, Delete on the Users page) uses the Admin's own revoke
  * (DELETE /admin/teams/links/<id>, audited on the gateway as teams_link_revoked by that Admin). A person
  * deleting their own account unlinks as themselves (DELETE /user/teams/link). Either way the answer is
- * true only when the gateway confirmed it: the link is gone, there was none, or this gateway has no
- * Teams links (Users' agents off, or a gateway from before #491, which both answer 404). Anything
- * else is false, and the caller treats the change as not finished.
+ * true only when the gateway confirmed it (200: the link is gone, or there was none; the gateway serves
+ * both routes with Users' agents off too), or the gateway is from before #491 and has no Teams links (its
+ * JSON 404). Anything else is false, and the caller treats the change as not finished.
+ *
+ * refreshTeamsLinkRole tells the gateway an account's new role after an Admin changes it, so the link's
+ * default agent follows (best effort: the role only picks a default, never access).
  */
 const { logger } = require('@librechat/data-schemas');
 const { gatewayBase, gatewayRequest } = require('./gateway');
@@ -65,4 +68,25 @@ async function revokeTeamsLink({ targetId, targetRole, admin }) {
   }
 }
 
-module.exports = { revokeTeamsLink, teamsGatewayConfigured };
+/** After a role change: the gateway keeps the link's role at the role the Console signs (GET refreshes it). */
+async function refreshTeamsLinkRole({ targetId, role }) {
+  if (!teamsGatewayConfigured()) return true;
+  try {
+    const response = await gatewayRequest({
+      path: '/user/teams/link',
+      method: 'GET',
+      identity: { userId: String(targetId), role: String(role ?? '') },
+      admin: true,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    return response.status === 200 || response.status === 404;
+  } catch (error) {
+    logger.warn(
+      '[mindstone] Teams link: the role refresh could not reach the gateway',
+      error?.message ?? error,
+    );
+    return false;
+  }
+}
+
+module.exports = { revokeTeamsLink, refreshTeamsLinkRole, teamsGatewayConfigured };

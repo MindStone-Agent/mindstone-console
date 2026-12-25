@@ -15,6 +15,8 @@ Needs **MindStone-Agent** with #491 (Teams links); with an older gateway, the Te
 ### Changed
 - Disabling an account, and Stop running work, also remove its Teams link on the gateway; when that can't be confirmed, the Disable says so and Stop running work tries again. Deleting an account (by an Admin, by its owner, or with `config/delete-user.js`) removes the link first, deletes nothing when that can't be confirmed, and checks once more after the deletion. An account enabled again links again with a new code.
 - **While Teams replies wait for approval, people who linked Teams are told their messages go to the shared agent.** Their Teams card says so, and the Admin's Teams settings and the status panel say what the policy does to linked people.
+- `config/delete-user.js` removes the Teams link after every question is answered. Without the gateway's settings it deletes nothing, unless `--no-gateway` says this Console has no gateway.
+- Changing an account's role tells the gateway, so a linked Teams account's default agent follows the new role.
 - The Teams card names the Teams account that linked, and says so when the agent chosen for Teams is no longer available.
 - `/api/mindstone-teams/agents/<id>/classification/reset` relays a person's reset of their own Teams conversation's classification level to the gateway (no button yet).
 

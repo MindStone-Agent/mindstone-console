@@ -248,6 +248,13 @@ describe('the revoke (MindStone-Agent #491)', () => {
     });
   });
 
+  it("a role change refreshes the link's role, as the account with its new role, signed", async () => {
+    const { refreshTeamsLinkRole } = require('~/server/services/MindStone/teamsLinks');
+    expect(await refreshTeamsLinkRole({ targetId: TARGET, role: 'ADMIN' })).toBe(true);
+    expect(seen.map((r) => [r.method, r.url])).toEqual([['GET', '/user/teams/link']]);
+    expect(signedFor(seen[0], 'refresh')).toMatchObject({ who: [TARGET, 'ADMIN'], verifies: true });
+  });
+
   it('a person deleting their own account unlinks as themselves', async () => {
     expect(await revokeTeamsLink({ targetId: TARGET, targetRole: 'USER' })).toBe(true);
     expect(seen.map((r) => [r.method, r.url])).toEqual([['DELETE', '/user/teams/link']]);

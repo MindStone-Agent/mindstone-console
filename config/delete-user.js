@@ -69,7 +69,11 @@ async function gracefulExit(code = 0) {
   console.purple('---------------');
 
   // 1) Get email
-  let email = process.argv[2]?.trim();
+  // The email is the first argument that isn't a flag (--no-gateway, MindStone-Agent #491).
+  let email = process.argv
+    .slice(2)
+    .find((arg) => !arg.startsWith('--'))
+    ?.trim();
   if (!email) {
     email = (await askQuestion('Email:')).trim();
   }
@@ -95,19 +99,6 @@ async function gracefulExit(code = 0) {
   const deleteTx = confirmTx.toLowerCase() === 'y';
 
   const uid = user._id.toString();
-
-  // MindStone-Agent #491: the account's Teams link goes first, as the account itself. When the gateway can't
-  // confirm it, nothing is deleted. Without the gateway's settings here, say how to remove it by hand.
-  if (!teamsGatewayConfigured()) {
-    console.yellow(
-      `MINDSTONE_GATEWAY_URL, MINDSTONE_GATEWAY_TOKEN or MINDSTONE_ADMIN_TOKEN isn't set here, so a Teams link this account may have is not removed. Remove it as an Admin: DELETE /admin/teams/links/${uid} on the gateway.`,
-    );
-  } else if (!(await revokeTeamsLink({ targetId: uid, targetRole: user.role }))) {
-    console.red(
-      "The account's Teams link couldn't be removed on the gateway, so nothing was deleted. Try again.",
-    );
-    return gracefulExit(1);
-  }
 
   // The CLI can coordinate live generation aborts only through the shared
   // Redis stream store. Without it, require an explicit offline assertion.
@@ -135,6 +126,23 @@ async function gracefulExit(code = 0) {
   } else {
     GenerationJobManager.configure({ ...streamServices, cleanupOnComplete: false });
     GenerationJobManager.initialize();
+  }
+
+  // MindStone-Agent #491: the account's Teams link goes first, after every question, as the account itself. When the
+  // gateway can't confirm it, nothing is deleted. Without the gateway's settings here the deletion stops, unless
+  // --no-gateway says this Console has no gateway (and so no Teams links).
+  if (!teamsGatewayConfigured()) {
+    if (!process.argv.includes('--no-gateway')) {
+      console.red(
+        `MINDSTONE_GATEWAY_URL, MINDSTONE_GATEWAY_TOKEN or MINDSTONE_ADMIN_TOKEN isn't set here, so this account's Teams link can't be removed, and nothing was deleted. Run this where the Console's gateway settings are set, or remove the link as an Admin first (DELETE /admin/teams/links/${uid} on the gateway) and run again with --no-gateway.`,
+      );
+      return gracefulExit(1);
+    }
+  } else if (!(await revokeTeamsLink({ targetId: uid, targetRole: user.role }))) {
+    console.red(
+      "The account's Teams link couldn't be removed on the gateway, so nothing was deleted. Try again.",
+    );
+    return gracefulExit(1);
   }
 
   let deletionFence;

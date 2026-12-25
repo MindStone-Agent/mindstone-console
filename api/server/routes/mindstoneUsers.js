@@ -25,7 +25,7 @@ const {
 } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireMindStoneAdmin } = require('~/server/services/MindStone/admin');
-const { revokeTeamsLink } = require('~/server/services/MindStone/teamsLinks');
+const { refreshTeamsLinkRole, revokeTeamsLink } = require('~/server/services/MindStone/teamsLinks');
 const { requireJwtAuth } = require('~/server/middleware');
 const { usernameSchema, passwordSchema, MIN_PASSWORD_LENGTH } = require('~/strategies/validators');
 const {
@@ -295,6 +295,16 @@ router.patch('/:id', requireManage, (req, res) =>
         failClosed: true,
       });
       const updated = await db.updateUser(target._id.toString(), data);
+      // MindStone-Agent #491: a linked Teams account's default agent follows the new role. Best effort: the role
+      // only picks the default (an Admin's is the shared agent), never access.
+      if (
+        data.role !== undefined &&
+        !(await refreshTeamsLinkRole({ targetId: target._id.toString(), role: data.role }))
+      ) {
+        logger.warn(
+          '[mindstone-users] the Teams link role refresh after a role change was not confirmed',
+        );
+      }
       return res.json({ user: users.toListItem(updated ?? { ...target, ...data }) });
     } catch (error) {
       logger.error('[mindstone-users] edit failed', error?.message);

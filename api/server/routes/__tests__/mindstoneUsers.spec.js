@@ -36,8 +36,10 @@ jest.mock('~/server/controllers/UserController', () => ({
 
 // MindStone-Agent #491: the gateway's Teams revoke, answered here (its own spec covers the wire).
 const mockRevokeTeamsLink = jest.fn(async () => true);
+const mockRefreshTeamsLinkRole = jest.fn(async () => true);
 jest.mock('~/server/services/MindStone/teamsLinks', () => ({
   revokeTeamsLink: (...args) => mockRevokeTeamsLink(...args),
+  refreshTeamsLinkRole: (...args) => mockRefreshTeamsLinkRole(...args),
 }));
 
 jest.mock('~/server/services/Config', () => ({
@@ -854,6 +856,15 @@ describe('Users routes (console #160)', () => {
     expect(res.body.user).toMatchObject({ name: 'Renamed', role: 'ADMIN' });
     const [entry] = await auditDocs();
     expect(entry.metadata).toEqual({ fields: 'name,role', roleFrom: 'USER', roleTo: 'ADMIN' });
+    // MindStone-Agent #491: the gateway is told the new role, so a linked Teams account's default follows.
+    expect(mockRefreshTeamsLinkRole).toHaveBeenCalledWith({ targetId: userId, role: 'ADMIN' });
+    mockRefreshTeamsLinkRole.mockClear();
+    await request(app)
+      .patch(`/api/mindstone-users/${userId}`)
+      .set(as(adminId))
+      .send({ name: 'Again' })
+      .expect(200);
+    expect(mockRefreshTeamsLinkRole).not.toHaveBeenCalled();
     const clash = await request(app)
       .patch(`/api/mindstone-users/${userId}`)
       .set(as(adminId))
