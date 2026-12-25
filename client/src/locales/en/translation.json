@@ -4480,5 +4480,7 @@
   "com_mindstone_users_teams_revoke_failed": "The Teams link couldn't be revoked. Try again in a moment.",
   "com_mindstone_teams_link_linked_as": "Linked to the Teams account {{0}} (since {{1}}).",
   "com_mindstone_teams_link_agent_gone": "The agent you chose (no longer available)",
-  "com_mindstone_teams_link_agent_gone_hint": "The agent you chose for Teams is no longer available, so the bot can't answer you in Teams. Choose another."
+  "com_mindstone_teams_link_agent_gone_hint": "The agent you chose for Teams is no longer available, so the bot can't answer you in Teams. Choose another.",
+  "com_mindstone_teams_link_reviewed": "Your Admin reviews Teams replies before they're sent, so your Teams messages go to the shared agent, not your own.",
+  "com_mindstone_teams_held_users": "While Teams replies wait for approval, people who linked their Teams account are answered by the shared agent, not their own agent, so their private replies never reach the approval queue. Their Settings card and the bot tell them so."
 }

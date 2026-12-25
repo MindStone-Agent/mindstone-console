@@ -103,6 +103,22 @@ describe('TeamsLinkSettings (MindStone-Agent #491)', () => {
     );
   });
 
+  it('says so plainly while the Admin reviews Teams replies, and not otherwise', async () => {
+    link = { ...userLinked, repliesReviewed: true };
+    const { unmount } = render(<TeamsLinkSettings />);
+    expect((await screen.findByTestId('ms-teams-link-reviewed')).textContent).toBe(
+      'com_mindstone_teams_link_reviewed',
+    );
+    expect(english.com_mindstone_teams_link_reviewed).toBe(
+      "Your Admin reviews Teams replies before they're sent, so your Teams messages go to the shared agent, not your own.",
+    );
+    unmount();
+    link = { ...userLinked, repliesReviewed: false };
+    render(<TeamsLinkSettings />);
+    await screen.findByTestId('ms-teams-link-state');
+    expect(screen.queryByTestId('ms-teams-link-reviewed')).toBeNull();
+  });
+
   it('names the Teams account that linked, and shows a chosen agent that is gone as gone', async () => {
     link = { ...userLinked, linkedAs: 'Pat Teams', agentId: 'ua-gone', agentAvailable: false };
     render(<TeamsLinkSettings />);

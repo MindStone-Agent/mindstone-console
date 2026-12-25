@@ -22,6 +22,8 @@ export type TeamsLinkState = {
   linkedAs?: string;
   /** false: the chosen agent was removed or isn't this person's any more. */
   agentAvailable?: boolean;
+  /** true: the Admin reviews Teams replies before they're sent, so Teams messages go to the shared agent. */
+  repliesReviewed?: boolean;
   agentId?: string | null;
   defaultAgentId?: string | null;
   choices?: { id: string | null; name: string }[];
@@ -127,6 +129,11 @@ export default function TeamsLinkSettings() {
   return (
     <div className="flex flex-col gap-3 text-sm" data-testid="ms-teams-link">
       <p className="text-pretty text-text-secondary">{localize('com_mindstone_teams_link_hint')}</p>
+      {state.repliesReviewed === true && (
+        <p className="text-pretty font-medium" data-testid="ms-teams-link-reviewed">
+          {localize('com_mindstone_teams_link_reviewed')}
+        </p>
+      )}
       {state.linked && (
         <>
           <p data-testid="ms-teams-link-state">

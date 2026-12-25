@@ -70,6 +70,7 @@ export type SavedTeams = {
   ownerSenders?: unknown;
   allowedSenders?: unknown;
   allowedServiceUrls?: unknown;
+  sendPolicy?: unknown;
 };
 
 /** The connector's row in GET /admin/status `system.connectors`. */
@@ -492,6 +493,12 @@ export default function TeamsConnector({
         {localize('com_mindstone_teams_title')}
       </h2>
       <p className="mb-2 text-sm text-text-secondary">{localize('com_mindstone_teams_hint')}</p>
+      {saved?.sendPolicy === 'approval_required' && (
+        // MindStone-Agent #491: what holding replies for approval does to people who linked their Teams account.
+        <p className="mb-2 text-sm text-text-secondary" data-testid="ms-teams-held-users">
+          {localize('com_mindstone_teams_held_users')}
+        </p>
+      )}
 
       <details
         className="mb-3 rounded border border-border-medium p-2"
