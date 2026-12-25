@@ -299,7 +299,7 @@ describe('the route table', () => {
 });
 
 describe('who the gateway is told', () => {
-  it('S1 a User is sent with their own id and role USER, never admin, signed over exactly what was received', async () => {
+  it('W1 a User is sent with their own id and role USER, never admin, signed over exactly what was received', async () => {
     for (const forward of FORWARDS) {
       seen = [];
       const res = await send(one, forward.method, forward.path, forward.body);
@@ -335,7 +335,7 @@ describe('who the gateway is told', () => {
     }
   });
 
-  it("S2 two Users: the second User's request carries their id, never the first's", async () => {
+  it("W2 two Users: the second User's request carries their id, never the first's", async () => {
     await send(one, 'get', '');
     await send(two, 'get', '');
     await send(one, 'post', '', FORWARDS[2].body);
@@ -349,7 +349,7 @@ describe('who the gateway is told', () => {
     expect(seen.every(signedAsReceived)).toBe(true);
   });
 
-  it('S3 an Admin is sent with their own id and role ADMIN', async () => {
+  it('W3 an Admin is sent with their own id and role ADMIN', async () => {
     for (const forward of FORWARDS) {
       seen = [];
       await send(admin, forward.method, forward.path, forward.body);
@@ -360,7 +360,7 @@ describe('who the gateway is told', () => {
     }
   });
 
-  it('S4 a custom role with every admin capability is sent as its own role, never admin', async () => {
+  it('W4 a custom role with every admin capability is sent as its own role, never admin', async () => {
     for (const forward of FORWARDS) {
       seen = [];
       await send(custom, forward.method, forward.path, forward.body);
@@ -404,7 +404,7 @@ describe('who the gateway is told', () => {
     }
   });
 
-  it('S5 an unsigned request refused by the gateway is a 502 with its code, never a 401 or 403', async () => {
+  it('W5 an unsigned request refused by the gateway is a 502 with its code, never a 401 or 403', async () => {
     const refusals = [
       [
         401,
@@ -437,7 +437,7 @@ describe('who the gateway is told', () => {
     }
   });
 
-  it('S6 signed out: 401, and nothing reaches the gateway', async () => {
+  it('W6 signed out: 401, and nothing reaches the gateway', async () => {
     for (const forward of FORWARDS) {
       const res = await send(undefined, forward.method, forward.path, forward.body);
       expect([forward.gateway, res.status]).toEqual([forward.gateway, 401]);
