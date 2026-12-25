@@ -487,7 +487,9 @@ describe('who the gateway is told', () => {
 
   it("W5 a refusal of the signed identity is a 502 with the gateway's own sentence and code, never a 401 or 403", async () => {
     for (const [status, code, error] of GW_IDENTITY_REFUSALS) {
-      answer = () => gw(status, { ok: false, error, code });
+      // Any other field the gateway adds (a path, a key id) is not passed on.
+      answer = () =>
+        gw(status, { ok: false, error, code, detail: '/srv/mindstone/keys/console.pem' });
       for (const forward of FORWARDS) {
         const res = await send(caller('USER'), forward.method, forward.path, forward.body);
         expect([forward.gateway, code, res.status, res.body]).toEqual([
@@ -515,6 +517,10 @@ describe('who the gateway is told', () => {
       [401, { ok: false, error: `${knownText} (/srv/mindstone/data)`, code: knownCode }],
       [403, { ok: false, error: `${knownText} at 10.0.0.5`, code: 'identity_signature_scope' }],
       [503, { ok: false, error: 'Retry later.', code: 'identity_replay_cache_full' }],
+      // Another code's sentence, the sentence padded, and the sentence in a form NFKC folds.
+      [401, { ok: false, error: GW_IDENTITY_REFUSALS[1][2], code: knownCode }],
+      [401, { ok: false, error: `${knownText} `, code: knownCode }],
+      [401, { ok: false, error: knownText.replace('.', '\uFF0E'), code: knownCode }],
     ];
     for (const [status, body] of answers) {
       answer = () => gw(status, body);
@@ -532,17 +538,24 @@ describe('who the gateway is told', () => {
   });
 
   it('W7 the gateway not configured: 503, and nothing is sent', async () => {
-    const saved = process.env.MINDSTONE_ADMIN_TOKEN;
-    delete process.env.MINDSTONE_ADMIN_TOKEN;
-    try {
-      const res = await send(one, 'get', '');
-      expect([res.status, res.body, res.headers['cache-control']]).toEqual([
-        503,
-        { ok: false, error: 'the MindStone gateway is not configured' },
-        NO_STORE,
-      ]);
-    } finally {
-      process.env.MINDSTONE_ADMIN_TOKEN = saved;
+    for (const name of [
+      'MINDSTONE_GATEWAY_URL',
+      'MINDSTONE_GATEWAY_TOKEN',
+      'MINDSTONE_ADMIN_TOKEN',
+    ]) {
+      const saved = process.env[name];
+      delete process.env[name];
+      try {
+        const res = await send(caller('USER'), 'get', '');
+        expect([name, res.status, res.body, res.headers['cache-control']]).toEqual([
+          name,
+          503,
+          { ok: false, error: 'the MindStone gateway is not configured' },
+          NO_STORE,
+        ]);
+      } finally {
+        process.env[name] = saved;
+      }
     }
     expect(seen).toEqual([]);
   });
@@ -688,6 +701,20 @@ describe('the id rule and what is not forwarded', () => {
         405,
         { ok: false, error, code: 'method_not_allowed' },
       ]);
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it('LT1 a percent-encoded literal segment is an id, as at the gateway: GET and PATCH on /option%73 get its own answers', async () => {
+    for (const path of ['/option%73', '/%6Fptions']) {
+      const get = await send(caller('USER'), 'get', path);
+      expect([path, get.status, get.body]).toEqual([
+        path,
+        405,
+        { ok: false, error: 'This route takes PATCH or DELETE.', code: 'method_not_allowed' },
+      ]);
+      const patch = await send(caller('USER'), 'patch', path, {});
+      expect([path, patch.status, patch.body]).toEqual([path, 404, GW_AGENT_UNAVAILABLE]);
     }
     expect(seen).toEqual([]);
   });
@@ -845,6 +872,10 @@ describe('cache and limiter', () => {
     await take('identity 502', send(caller('USER'), 'get', ''));
     answer = () => gw(401, { ok: false, error: 'the admin API needs the admin credential' });
     await take('credential 502', send(caller('USER'), 'get', ''));
+    answer = () => gw(401, { ok: false, error: 'No such key.', code: 'key_missing' });
+    await take('unknown 401 502', send(caller('USER'), 'get', ''));
+    answer = () => gw(401, { ok: false, error: 'Other text.', code: GW_IDENTITY_REFUSALS[1][1] });
+    await take('altered identity 502', send(caller('USER'), 'get', ''));
     answer = () => ({ status: 200, body: '<html>', type: 'text/html' });
     await take('not JSON 502', send(caller('USER'), 'get', ''));
     await withNothingListening(() => take('fetch error 502', send(caller('USER'), 'get', '')));
@@ -878,6 +909,8 @@ describe('cache and limiter', () => {
       ['4xx', 412],
       ['identity 502', 502],
       ['credential 502', 502],
+      ['unknown 401 502', 502],
+      ['altered identity 502', 502],
       ['not JSON 502', 502],
       ['fetch error 502', 502],
       ['limited', 429],

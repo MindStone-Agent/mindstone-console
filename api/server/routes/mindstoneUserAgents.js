@@ -139,8 +139,11 @@ function segmentsOf(path) {
     });
 }
 
-/** The first row whose segments match (count and literals), with its raw parameter values. */
-function matchRoute(segments) {
+/**
+ * The first row whose segments match (count and literals), with its raw parameter values. A literal must match
+ * the segment as sent too, as at the gateway (`option%73` is an id there, not the options row).
+ */
+function matchRoute(segments, raw) {
   for (const row of ROUTES) {
     if (row.segments.length !== segments.length) {
       continue;
@@ -148,7 +151,7 @@ function matchRoute(segments) {
     const params = {};
     const matched = row.segments.every((part, i) => {
       if (typeof part === 'string') {
-        return segments[i] === part;
+        return segments[i] === part && raw[i] === part;
       }
       params[part.param] = segments[i];
       return true;
@@ -181,7 +184,8 @@ function logLine(row, method, what) {
 
 async function relay(req, res) {
   const segments = segmentsOf(req.path);
-  const found = matchRoute(segments);
+  const raw = req.path.slice(1).split('/');
+  const found = matchRoute(segments, raw);
   if (!found) {
     return res.status(404).json(NOT_FOUND);
   }
@@ -192,7 +196,7 @@ async function relay(req, res) {
   if (!options) {
     return res.status(405).json({ ok: false, error: row.notAllowed, code: 'method_not_allowed' });
   }
-  if (!paramsPass(row, params, req.path.slice(1).split('/'))) {
+  if (!paramsPass(row, params, raw)) {
     return res.status(404).json(AGENT_UNAVAILABLE);
   }
   /** Headers beyond the credentials and identity, which gatewayRequest adds. */
