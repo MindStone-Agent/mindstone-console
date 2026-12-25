@@ -141,6 +141,13 @@ describe('the Teams link routes (MindStone-Agent #491)', () => {
     { method: 'put', path: 'link', body: { agentId: null }, gateway: ['PUT', '/user/teams/link'] },
     { method: 'delete', path: 'link', gateway: ['DELETE', '/user/teams/link'] },
     { method: 'post', path: 'link-code', body: {}, gateway: ['POST', '/user/teams/link-code'] },
+    // The gateway's reset is an agent data route (#531): it answers only a request-scope signed identity.
+    {
+      method: 'post',
+      path: 'agents/ua-abc123/classification/reset',
+      body: {},
+      gateway: ['POST', '/user/agents/ua-abc123/classification/reset'],
+    },
   ];
 
   it('each reaches one gateway route as the signed-in person, signed over what the gateway received', async () => {
@@ -170,6 +177,7 @@ describe('the Teams link routes (MindStone-Agent #491)', () => {
       ['POST', '/user/agents/ua-abc123/classification/reset'],
     ]);
     expect(signedFor(seen[0], 'user')).toMatchObject({
+      scope: 'request',
       who: [CALLERS.user.id, 'USER'],
       verifies: true,
     });
