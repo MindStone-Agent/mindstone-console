@@ -353,6 +353,7 @@ describe('who the gateway is told', () => {
     for (const forward of FORWARDS) {
       seen = [];
       await send(admin, forward.method, forward.path, forward.body);
+      expect([forward.gateway, seen.length]).toEqual([forward.gateway, 1]);
       expect(seen[0].headers['x-mindstone-user-id']).toBe(admin.id);
       expect(seen[0].headers['x-mindstone-user-role']).toBe('ADMIN');
       expect(signedAsReceived(seen[0])).toBe(true);
@@ -363,6 +364,7 @@ describe('who the gateway is told', () => {
     for (const forward of FORWARDS) {
       seen = [];
       await send(custom, forward.method, forward.path, forward.body);
+      expect([forward.gateway, seen.length]).toEqual([forward.gateway, 1]);
       expect([forward.gateway, seen[0].headers['x-mindstone-user-role']]).toEqual([
         forward.gateway,
         'OPERATORS',
@@ -645,6 +647,7 @@ describe('If-Match', () => {
     for (const method of ['patch', 'delete']) {
       seen = [];
       const res = await send(one, method, `/${ID}`, method === 'patch' ? {} : undefined);
+      expect([method, seen.length]).toEqual([method, 1]);
       expect(seen[0].headers['if-match']).toBeUndefined();
       expect([method, res.status, res.body.code]).toEqual([method, 428, 'etag_required']);
     }

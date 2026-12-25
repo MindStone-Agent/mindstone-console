@@ -251,7 +251,7 @@ async function relay(req, res) {
     }
     return res.status(response.status).json(json);
   } catch (error) {
-    // Logged by name and message only: a fetch error can quote a URL or a header.
+    // Logged by the error's name only: a fetch error's message can quote a URL or a header.
     if (error?.name === 'TimeoutError') {
       logger.warn(logLine(row, method, 'the gateway did not answer in time'));
       return res.status(504).json({
