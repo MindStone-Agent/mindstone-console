@@ -873,6 +873,7 @@ describe('Users routes (console #160)', () => {
       .send({ role: 'USER' })
       .expect(200);
     expect(unconfirmed.body.user.role).toBe('USER');
+    expect(mockRefreshTeamsLinkRole).toHaveBeenLastCalledWith({ targetId: userId, role: 'USER' });
     const clash = await request(app)
       .patch(`/api/mindstone-users/${userId}`)
       .set(as(adminId))
