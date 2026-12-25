@@ -14,6 +14,8 @@ import { useAuthContext, useLocalize } from '~/hooks';
 import { radio } from './radio';
 
 const BASE = '/api/mindstone-users';
+/** The gateway's Teams links (MindStone-Agent #491), through the admin proxy. */
+const TEAMS_LINKS = '/api/mindstone/admin/teams/links';
 const PAGE = 50;
 
 /** ADMIN or USER, or a custom role an Admin made under Roles (shown, kept, but not set here). */
@@ -321,6 +323,18 @@ export default function MindStoneUsersView() {
   const [typedPassword, setTypedPassword] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmText, setConfirmText] = useState('');
+  /** Which accounts are linked to a Teams account, and since when (#491). Empty when it can't be read. */
+  const [teamsLinks, setTeamsLinks] = useState<Map<string, string>>(new Map());
+  const loadTeamsLinks = useCallback(async () => {
+    try {
+      const answer = await request.get<{ links?: { userId: string; linkedAt: string }[] }>(
+        TEAMS_LINKS,
+      );
+      setTeamsLinks(new Map((answer.links ?? []).map((link) => [link.userId, link.linkedAt])));
+    } catch {
+      setTeamsLinks(new Map());
+    }
+  }, []);
   const searchId = useId();
   const listHeading = useRef<HTMLHeadingElement>(null);
 
@@ -359,6 +373,9 @@ export default function MindStoneUsersView() {
     const timer = setTimeout(() => void load(query), query ? 250 : 0);
     return () => clearTimeout(timer);
   }, [load, query]);
+  useEffect(() => {
+    void loadTeamsLinks();
+  }, [loadTeamsLinks]);
 
   /** From the server, so a search that hides the other Admins doesn't change the answer. */
   const [adminCount, setAdminCount] = useState(0);
@@ -404,6 +421,8 @@ export default function MindStoneUsersView() {
     // finish). Quietly, so the change's own message is what the Admin reads, and still busy, so a
     // second change or "Show more" can't race it. `load` never throws.
     await load(query, Math.max(PAGE, items?.length ?? PAGE), true);
+    // A Disable or a Delete ends the account's Teams link (#491).
+    await loadTeamsLinks();
     setBusy(false);
   };
 
@@ -461,6 +480,22 @@ export default function MindStoneUsersView() {
       },
     );
 
+  /** The Admin's revoke of an account's Teams link (#491): its next Teams message is answered as an unlinked one. */
+  const revokeTeamsLink = async (u: UserItem) => {
+    setBusy(true);
+    try {
+      await request.delete(`${TEAMS_LINKS}/${u.id}`);
+      setMessage({ ok: true, text: localize('com_mindstone_users_teams_revoked', { 0: u.email }) });
+    } catch (error) {
+      setMessage({
+        ok: false,
+        text: errorText(error) ?? localize('com_mindstone_users_teams_revoke_failed'),
+      });
+    } finally {
+      setBusy(false);
+      void loadTeamsLinks();
+    }
+  };
   const disable = (u: UserItem) =>
     run(
       () => request.post(`${BASE}/${u.id}/disable`, {}),
@@ -712,6 +747,24 @@ export default function MindStoneUsersView() {
                               })
                             : localize('com_mindstone_users_never_signed_in')}
                         </span>
+                        {teamsLinks.has(u.id) && (
+                          <span className="whitespace-nowrap" data-testid="ms-user-teams-link">
+                            <span title={exactWhen(teamsLinks.get(u.id) ?? null)}>
+                              {localize('com_mindstone_users_teams_linked', {
+                                0: when(teamsLinks.get(u.id) ?? null) ?? '',
+                              })}
+                            </span>{' '}
+                            <button
+                              type="button"
+                              className="underline"
+                              disabled={busy}
+                              onClick={() => void revokeTeamsLink(u)}
+                              data-testid="ms-user-teams-revoke"
+                            >
+                              {localize('com_mindstone_users_teams_revoke')}
+                            </button>
+                          </span>
+                        )}
                       </p>
                     </div>
                     {!active && (

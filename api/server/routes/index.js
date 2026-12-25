@@ -11,6 +11,7 @@ const mindstone = require('./mindstone');
 const mindstoneModelNames = require('./mindstoneModelNames');
 const mindstoneUsage = require('./mindstoneUsage');
 const mindstonePlan = require('./mindstonePlan');
+const mindstoneTeams = require('./mindstoneTeams');
 const mindstoneAppearance = require('./mindstoneAppearance');
 const mindstoneUsers = require('./mindstoneUsers');
 const mindstonePassword = require('./mindstonePassword');
@@ -55,6 +56,7 @@ module.exports = {
   mindstoneModelNames,
   mindstoneUsage,
   mindstonePlan,
+  mindstoneTeams,
   mindstoneAppearance,
   mindstoneUsers,
   mindstonePassword,

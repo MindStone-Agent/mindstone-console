@@ -6,6 +6,15 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+Needs **MindStone-Agent** with #491 (Teams links); with an older gateway, the Teams card stays hidden and the Users page shows no links.
+
+### What's new for you
+- **Link your Teams account in Settings, Account, Microsoft Teams.** With Users' agents on, get a one-time code, send it to the MindStone bot in a Teams 1:1 chat, and your 1:1 chats go to the agent you choose there (your first agent by default; an Admin's default is the install's agent). Group chats and channels are unchanged. You can unlink there.
+- **The Users page shows which accounts are linked to Teams**, and an Admin can revoke a link.
+
+### Changed
+- Disabling an account, and Stop running work, also remove its Teams link on the gateway; when that can't be confirmed, the Disable says so and Stop running work tries again. Deleting an account (by an Admin or by its owner) removes the link first, and deletes nothing when that can't be confirmed. An account enabled again links again with a new code.
+
 ## [0.2.14-beta] - 2026-12-25
 
 Tested with **MindStone-Agent 0.3.19-beta**.

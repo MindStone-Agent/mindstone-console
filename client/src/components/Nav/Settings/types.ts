@@ -35,6 +35,7 @@ export type SectionId =
   | 'profile'
   | 'security'
   | 'billing'
+  | 'teams'
   | 'about';
 
 export interface SettingsContextValue {
@@ -52,6 +53,8 @@ export interface SettingsContextValue {
   aboutEnabled: boolean;
   engineTTS: string;
   langfuseConnectionAccess: boolean;
+  /** MindStone-Agent #491: a person can link their Teams account (Users' agents are on). */
+  teamsLinkAvailable: boolean;
   adminPanelURL: string;
 }
 
@@ -157,6 +160,7 @@ export const TABS: TabMeta[] = [
       { id: 'profile', labelKey: 'com_ui_settings_section_profile' },
       { id: 'security', labelKey: 'com_ui_settings_section_security' },
       { id: 'billing', labelKey: 'com_ui_settings_section_billing' },
+      { id: 'teams', labelKey: 'com_mindstone_teams_title' },
       { id: 'danger', labelKey: 'com_ui_settings_section_danger_zone', danger: true },
     ],
   },

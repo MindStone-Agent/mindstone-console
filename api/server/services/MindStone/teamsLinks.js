@@ -1,0 +1,65 @@
+/**
+ * MindStone Console: ending an account's Teams link on the gateway (MindStone-Agent #491).
+ *
+ * A Teams account linked to a Console account sends its 1:1 messages to that account's own agent. When
+ * the account is disabled or deleted, the gateway must stop doing that on the next message, and only
+ * the Console knows the account changed, so it tells the gateway here.
+ *
+ * An Admin's change (Disable, Stop running work, Delete on the Users page) uses the Admin's own revoke
+ * (DELETE /admin/teams/links/<id>, audited on the gateway as teams_link_revoked by that Admin). A person
+ * deleting their own account unlinks as themselves (DELETE /user/teams/link). Either way the answer is
+ * true only when the gateway confirmed it: the link is gone, there was none, or this gateway has no
+ * Teams links (Users' agents off, or a gateway from before #491, which both answer 404). Anything
+ * else is false, and the caller treats the change as not finished.
+ */
+const { logger } = require('@librechat/data-schemas');
+const { gatewayBase, gatewayRequest } = require('./gateway');
+
+const TIMEOUT_MS = 15_000;
+
+/**
+ * @param {{ targetId: string, targetRole?: string, admin?: { id: string, role: string } }} input
+ * @returns {Promise<boolean>}
+ */
+async function revokeTeamsLink({ targetId, targetRole, admin }) {
+  // No gateway configured: the Console has no gateway that could hold a link.
+  if (
+    !gatewayBase() ||
+    !process.env.MINDSTONE_GATEWAY_TOKEN ||
+    !process.env.MINDSTONE_ADMIN_TOKEN
+  ) {
+    return true;
+  }
+  const id = String(targetId);
+  try {
+    const response = admin
+      ? await gatewayRequest({
+          path: `/admin/teams/links/${encodeURIComponent(id)}`,
+          method: 'DELETE',
+          identity: { userId: String(admin.id), role: String(admin.role ?? '') },
+          admin: true,
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        })
+      : await gatewayRequest({
+          path: '/user/teams/link',
+          method: 'DELETE',
+          identity: { userId: id, role: String(targetRole ?? '') },
+          admin: true,
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+    if (response.status === 200) return true;
+    // The gateway's 404 is JSON. Anything else is likely a gateway URL pointing at another server.
+    if (response.status === 404 && /json/i.test(response.headers.get('content-type') ?? ''))
+      return true;
+    logger.error(`[mindstone] Teams link: the gateway answered ${response.status} to the revoke`);
+    return false;
+  } catch (error) {
+    logger.error(
+      '[mindstone] Teams link: the gateway could not be reached for the revoke',
+      error?.message ?? error,
+    );
+    return false;
+  }
+}
+
+module.exports = { revokeTeamsLink };

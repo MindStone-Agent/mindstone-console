@@ -34,6 +34,12 @@ jest.mock('~/server/controllers/UserController', () => ({
   resumeAccountSchedules: (...args) => mockResumeAccountSchedules(...args),
 }));
 
+// MindStone-Agent #491: the gateway's Teams revoke, answered here (its own spec covers the wire).
+const mockRevokeTeamsLink = jest.fn(async () => true);
+jest.mock('~/server/services/MindStone/teamsLinks', () => ({
+  revokeTeamsLink: (...args) => mockRevokeTeamsLink(...args),
+}));
+
 jest.mock('~/server/services/Config', () => ({
   getAppConfig: jest.fn(async () => ({ fileStrategy: 'local' })),
 }));
@@ -106,6 +112,8 @@ beforeEach(async () => {
   }
   mockDeleteUserAccount.mockReset();
   mockResumeAccountSchedules.mockReset();
+  mockRevokeTeamsLink.mockReset();
+  mockRevokeTeamsLink.mockImplementation(async () => true);
   mockDeleteUserAccount.mockImplementation(async ({ user }) => {
     await mongoose.models.User.deleteOne({ _id: user._id });
   });
@@ -454,6 +462,68 @@ describe('Users routes (console #160)', () => {
     expect(mockStopAccountWork.mock.calls[0][0]).toMatchObject({ userId });
     // Nothing new can start while it runs: the account is already disabled and signed out.
     expect(seenAtStop).toEqual({ disabled: true, sessions: 0 });
+  });
+
+  describe("the account's Teams link (MindStone-Agent #491)", () => {
+    it('a Disable revokes it as the Admin, once the account is disabled', async () => {
+      let disabledAtRevoke;
+      mockRevokeTeamsLink.mockImplementationOnce(async () => {
+        disabledAtRevoke = (await db.getUserById(userId)).disabledAt instanceof Date;
+        return true;
+      });
+      await request(app)
+        .post(`/api/mindstone-users/${userId}/disable`)
+        .set(as(adminId))
+        .expect(200);
+      expect(mockRevokeTeamsLink).toHaveBeenCalledTimes(1);
+      expect(mockRevokeTeamsLink.mock.calls[0][0]).toEqual({
+        targetId: userId,
+        targetRole: SystemRoles.USER,
+        admin: { id: adminId, role: SystemRoles.ADMIN },
+      });
+      expect(disabledAtRevoke).toBe(true);
+    });
+
+    it('a revoke the gateway does not confirm leaves the Disable unconfirmed, and Stop running work retries it', async () => {
+      mockRevokeTeamsLink.mockImplementationOnce(async () => false);
+      const res = await request(app)
+        .post(`/api/mindstone-users/${userId}/disable`)
+        .set(as(adminId));
+      expect([res.status, res.body.code]).toEqual([500, 'stop_unconfirmed']);
+      expect((await db.getUserById(userId)).disabledAt).toBeInstanceOf(Date);
+      await request(app)
+        .post(`/api/mindstone-users/${userId}/stop-work`)
+        .set(as(adminId))
+        .expect(200);
+      expect(mockRevokeTeamsLink).toHaveBeenCalledTimes(2);
+      expect(mockRevokeTeamsLink.mock.calls[1][0]).toMatchObject({
+        targetId: userId,
+        admin: { id: adminId },
+      });
+    });
+
+    it('a Delete revokes it first; one the gateway does not confirm deletes nothing and records nothing', async () => {
+      mockRevokeTeamsLink.mockImplementationOnce(async () => false);
+      const res = await request(app)
+        .delete(`/api/mindstone-users/${userId}`)
+        .set(as(adminId))
+        .send({ confirm: 'user@example.com' });
+      expect([res.status, res.body.code]).toEqual([502, 'teams_link_unconfirmed']);
+      expect(mockDeleteUserAccount).not.toHaveBeenCalled();
+      expect(await mongoose.models.User.countDocuments({ _id: userId })).toBe(1);
+      expect(await auditDocs()).toEqual([]);
+      await request(app)
+        .delete(`/api/mindstone-users/${userId}`)
+        .set(as(adminId))
+        .send({ confirm: 'user@example.com' })
+        .expect(200);
+      expect(mockRevokeTeamsLink.mock.calls[1][0]).toEqual({
+        targetId: userId,
+        targetRole: SystemRoles.USER,
+        admin: { id: adminId, role: SystemRoles.ADMIN },
+      });
+      expect(mockDeleteUserAccount).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('a Disable whose running work cannot be confirmed stopped says so, and the account stays disabled', async () => {

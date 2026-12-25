@@ -420,6 +420,8 @@ const startServer = async () => {
   /* The usage and cost report (MindStone-Agent #323): every signed-in user, their own usage; admins everyone's. */
   app.use('/api/mindstone-usage', routes.mindstoneUsage);
   app.use('/api/mindstone-plan', routes.mindstonePlan);
+  /* A person's own Teams link (MindStone-Agent #491): every signed-in user, their own link only. */
+  app.use('/api/mindstone-teams', routes.mindstoneTeams);
   app.use('/api/mindstone-appearance', routes.mindstoneAppearance);
   app.use('/api/mindstone-users', routes.mindstoneUsers);
   app.use('/api/admin/groups', routes.adminGroups);
