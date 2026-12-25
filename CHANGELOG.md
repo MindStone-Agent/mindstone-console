@@ -10,6 +10,7 @@ Needs **MindStone-Agent** with #491 (Teams links); with an older gateway, the Te
 
 ### What's new for you
 - **Link your Teams account in Settings, Account, Microsoft Teams.** With Users' agents on, get a one-time code, send it to the MindStone bot in a Teams 1:1 chat, and your 1:1 chats go to the agent you choose there (your first agent by default; an Admin's default is the install's agent). Group chats and channels are unchanged. You can unlink there.
+- **The Teams card mentions `/agent`** (MindStone-Agent #772): in the 1:1 chat, `/agent` lists your agents and `/agent <name>` switches, and the card's choice follows.
 - **The Users page shows which accounts are linked to Teams**, and an Admin can revoke a link.
 
 ### Changed

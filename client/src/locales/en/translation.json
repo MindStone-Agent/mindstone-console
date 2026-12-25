@@ -4460,7 +4460,7 @@
   "com_mindstone_teams_nothing_yet": "Nothing has reached /api/messages since the gateway started. If you have sent the bot a message, check the messaging endpoint and the reverse proxy.",
   "com_mindstone_onb_connector_teams": "Microsoft Teams",
   "com_mindstone_teams_link_label": "Link your Teams account",
-  "com_mindstone_teams_link_hint": "Link your Microsoft Teams account to this one, and your 1:1 chats with the MindStone bot in Teams go to your own agent. Group chats and channels stay on the install's agent.",
+  "com_mindstone_teams_link_hint": "Link your Microsoft Teams account to this one, and your 1:1 chats with the MindStone bot in Teams go to your own agent. Group chats and channels stay on the install's agent. In your 1:1 chat, send /agent to list your agents and /agent <name> to switch: the choice below follows.",
   "com_mindstone_teams_link_get_code": "Get a link code",
   "com_mindstone_teams_link_new_code": "Get a new code",
   "com_mindstone_teams_link_code_how": "Send this code to the MindStone bot in a Teams 1:1 chat, as the whole message, before {{0}}. It works once. Never post it in a group chat or a channel: the bot throws away a code posted there.",
