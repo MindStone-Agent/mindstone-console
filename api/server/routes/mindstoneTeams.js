@@ -11,6 +11,7 @@
  *   PUT    /link        -> PUT    /user/teams/link   { agentId: "ua-..." | null }
  *   DELETE /link        -> DELETE /user/teams/link
  *   POST   /link-code   -> POST   /user/teams/link-code
+ *   POST   /agents/<ua-id>/classification/reset -> POST /user/agents/<ua-id>/classification/reset
  */
 const express = require('express');
 const { logger } = require('@librechat/data-schemas');
@@ -108,5 +109,19 @@ router.delete('/link', (req, res) =>
 router.post('/link-code', (req, res) =>
   relay(req, res, { method: 'POST', path: '/user/teams/link-code' }),
 );
+
+// The reset of a Teams conversation's classification level on one of the person's own agents (#531 on #491). The
+// gateway checks the agent is the caller's, with one answer for another's and a missing one.
+router.post('/agents/:id/classification/reset', (req, res) => {
+  const id = req.params.id;
+  if (typeof id !== 'string' || !USER_AGENT_ID.test(id)) {
+    return res.status(404).json({
+      ok: false,
+      error: 'there is no agent with that id that this request can use',
+      code: 'agent_unavailable',
+    });
+  }
+  return relay(req, res, { method: 'POST', path: `/user/agents/${id}/classification/reset` });
+});
 
 module.exports = router;

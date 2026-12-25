@@ -371,7 +371,7 @@ const TEAMS_REVOKE_UNCONFIRMED =
   "The account's Teams link couldn't be removed, so nothing was deleted. Try again; the server log has the details.";
 
 const CUT_OFF_UNCONFIRMED =
-  "The account is disabled, but ending its sessions and stopping what it had running couldn't all be confirmed. Use Stop running work on the account to try again; the server log has the details.";
+  "The account is disabled, but ending its sessions, removing its Teams link and stopping what it had running couldn't all be confirmed. Use Stop running work on the account to try again; the server log has the details.";
 
 router.post('/:id/disable', requireManage, async (req, res) => {
   try {
@@ -569,6 +569,16 @@ router.delete('/:id', requireManage, (req, res) =>
           throw error;
         }
         await record('success');
+        // A link made while the deletion ran (#491) goes too; best effort, since the account is gone.
+        if (
+          !(await revokeTeamsLink({
+            targetId: id,
+            targetRole: target.role,
+            admin: revokingAdmin(req),
+          }))
+        ) {
+          logger.error('[mindstone-users] the Teams link check after a delete was not confirmed');
+        }
         return res.json({ deleted: true });
       } catch (error) {
         logger.error('[mindstone-users] delete failed', error?.message);

@@ -21,13 +21,16 @@ const TIMEOUT_MS = 15_000;
  * @param {{ targetId: string, targetRole?: string, admin?: { id: string, role: string } }} input
  * @returns {Promise<boolean>}
  */
+/** Whether this process can reach a gateway (its address and both credentials are set). */
+function teamsGatewayConfigured() {
+  return Boolean(
+    gatewayBase() && process.env.MINDSTONE_GATEWAY_TOKEN && process.env.MINDSTONE_ADMIN_TOKEN,
+  );
+}
+
 async function revokeTeamsLink({ targetId, targetRole, admin }) {
   // No gateway configured: the Console has no gateway that could hold a link.
-  if (
-    !gatewayBase() ||
-    !process.env.MINDSTONE_GATEWAY_TOKEN ||
-    !process.env.MINDSTONE_ADMIN_TOKEN
-  ) {
+  if (!teamsGatewayConfigured()) {
     return true;
   }
   const id = String(targetId);
@@ -62,4 +65,4 @@ async function revokeTeamsLink({ targetId, targetRole, admin }) {
   }
 }
 
-module.exports = { revokeTeamsLink };
+module.exports = { revokeTeamsLink, teamsGatewayConfigured };

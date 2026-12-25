@@ -103,6 +103,20 @@ describe('TeamsLinkSettings (MindStone-Agent #491)', () => {
     );
   });
 
+  it('names the Teams account that linked, and shows a chosen agent that is gone as gone', async () => {
+    link = { ...userLinked, linkedAs: 'Pat Teams', agentId: 'ua-gone', agentAvailable: false };
+    render(<TeamsLinkSettings />);
+    expect((await screen.findByTestId('ms-teams-link-state')).textContent).toMatch(
+      /^com_mindstone_teams_link_linked_as:Pat Teams\|/,
+    );
+    expect(screen.getByTestId('ms-teams-link-agent-gone')).toBeTruthy();
+    const select = screen.getByTestId('ms-teams-link-agent') as HTMLSelectElement;
+    expect([select.value, select.options[0].textContent]).toEqual([
+      'ua-gone',
+      'com_mindstone_teams_link_agent_gone',
+    ]);
+  });
+
   it("linked: a User's default names their first agent, and a choice is sent once", async () => {
     link = userLinked;
     render(<TeamsLinkSettings />);

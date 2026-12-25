@@ -18,6 +18,10 @@ export type TeamsLinkState = {
   available?: boolean;
   linked?: boolean;
   linkedAt?: string;
+  /** The Teams display name that linked. */
+  linkedAs?: string;
+  /** false: the chosen agent was removed or isn't this person's any more. */
+  agentAvailable?: boolean;
   agentId?: string | null;
   defaultAgentId?: string | null;
   choices?: { id: string | null; name: string }[];
@@ -112,6 +116,13 @@ export default function TeamsLinkSettings() {
         },
         ...choices.map((choice) => ({ id: choice.id, label: choice.name })),
       ];
+  // A chosen agent that is gone stays selected, named as gone, so the card shows what Teams does: it refuses.
+  const chosenGone = Boolean(state.agentId) && state.agentAvailable === false;
+  if (chosenGone)
+    options.unshift({
+      id: state.agentId ?? null,
+      label: localize('com_mindstone_teams_link_agent_gone'),
+    });
 
   return (
     <div className="flex flex-col gap-3 text-sm" data-testid="ms-teams-link">
@@ -119,10 +130,20 @@ export default function TeamsLinkSettings() {
       {state.linked && (
         <>
           <p data-testid="ms-teams-link-state">
-            {localize('com_mindstone_teams_link_linked', {
-              0: state.linkedAt ? new Date(state.linkedAt).toLocaleString() : '',
-            })}
+            {state.linkedAs
+              ? localize('com_mindstone_teams_link_linked_as', {
+                  0: state.linkedAs,
+                  1: state.linkedAt ? new Date(state.linkedAt).toLocaleString() : '',
+                })
+              : localize('com_mindstone_teams_link_linked', {
+                  0: state.linkedAt ? new Date(state.linkedAt).toLocaleString() : '',
+                })}
           </p>
+          {chosenGone && (
+            <p className="text-pretty text-red-600" data-testid="ms-teams-link-agent-gone">
+              {localize('com_mindstone_teams_link_agent_gone_hint')}
+            </p>
+          )}
           <label htmlFor={selectId} className="font-medium">
             {localize('com_mindstone_teams_link_agent_label')}
           </label>

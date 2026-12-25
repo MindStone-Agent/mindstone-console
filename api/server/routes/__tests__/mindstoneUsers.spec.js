@@ -523,6 +523,11 @@ describe('Users routes (console #160)', () => {
         admin: { id: adminId, role: SystemRoles.ADMIN },
       });
       expect(mockDeleteUserAccount).toHaveBeenCalledTimes(1);
+      // And once more after it, for a link made while the deletion ran.
+      expect(mockRevokeTeamsLink).toHaveBeenCalledTimes(3);
+      expect(mockRevokeTeamsLink.mock.invocationCallOrder[2]).toBeGreaterThan(
+        mockDeleteUserAccount.mock.invocationCallOrder[0],
+      );
     });
   });
 
@@ -533,7 +538,7 @@ describe('Users routes (console #160)', () => {
     const res = await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId));
     expect(res.status).toBe(500);
     expect(res.body.error).toMatch(
-      /disabled, but ending its sessions and stopping what it had running couldn't all be confirmed\. Use Stop running work/,
+      /disabled, but ending its sessions, removing its Teams link and stopping what it had running couldn't all be confirmed\. Use Stop running work/,
     );
     expect(res.body).toMatchObject({ code: 'stop_unconfirmed', user: { status: 'disabled' } });
     expect((await db.getUserById(userId)).disabledAt).toBeInstanceOf(Date);

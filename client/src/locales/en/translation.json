@@ -4477,5 +4477,8 @@
   "com_mindstone_users_teams_linked": "Linked to Teams {{0}}",
   "com_mindstone_users_teams_revoke": "Revoke",
   "com_mindstone_users_teams_revoked": "{{0}}'s Teams link is revoked. Their next Teams message goes to the install's agent.",
-  "com_mindstone_users_teams_revoke_failed": "The Teams link couldn't be revoked. Try again in a moment."
+  "com_mindstone_users_teams_revoke_failed": "The Teams link couldn't be revoked. Try again in a moment.",
+  "com_mindstone_teams_link_linked_as": "Linked to the Teams account {{0}} (since {{1}}).",
+  "com_mindstone_teams_link_agent_gone": "The agent you chose (no longer available)",
+  "com_mindstone_teams_link_agent_gone_hint": "The agent you chose for Teams is no longer available, so the bot can't answer you in Teams. Choose another."
 }

@@ -251,6 +251,11 @@ describe("deleteUserController - the person's Teams link (MindStone-Agent #491)"
     expect(mockRevokeTeamsLink).toHaveBeenCalledWith({ targetId: 'user1', targetRole: 'USER' });
     expect(res.status).toHaveBeenCalledWith(200);
     expect(mockDeleteUserById).toHaveBeenCalled();
+    // Once before the deletion and once after it, for a link made while it ran.
+    expect(mockRevokeTeamsLink).toHaveBeenCalledTimes(2);
+    expect(mockRevokeTeamsLink.mock.invocationCallOrder[1]).toBeGreaterThan(
+      mockDeleteUserById.mock.invocationCallOrder[0],
+    );
   });
 
   it('an unlink the gateway does not confirm deletes nothing and records nothing', async () => {

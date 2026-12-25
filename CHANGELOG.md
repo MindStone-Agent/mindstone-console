@@ -13,7 +13,9 @@ Needs **MindStone-Agent** with #491 (Teams links); with an older gateway, the Te
 - **The Users page shows which accounts are linked to Teams**, and an Admin can revoke a link.
 
 ### Changed
-- Disabling an account, and Stop running work, also remove its Teams link on the gateway; when that can't be confirmed, the Disable says so and Stop running work tries again. Deleting an account (by an Admin or by its owner) removes the link first, and deletes nothing when that can't be confirmed. An account enabled again links again with a new code.
+- Disabling an account, and Stop running work, also remove its Teams link on the gateway; when that can't be confirmed, the Disable says so and Stop running work tries again. Deleting an account (by an Admin, by its owner, or with `config/delete-user.js`) removes the link first, deletes nothing when that can't be confirmed, and checks once more after the deletion. An account enabled again links again with a new code.
+- The Teams card names the Teams account that linked, and says so when the agent chosen for Teams is no longer available.
+- `/api/mindstone-teams/agents/<id>/classification/reset` relays a person's reset of their own Teams conversation's classification level to the gateway (no button yet).
 
 ## [0.2.14-beta] - 2026-12-25
 

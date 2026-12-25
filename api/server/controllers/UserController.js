@@ -718,6 +718,12 @@ const deleteUserController = async (req, res) => {
         throw error;
       }
       await record('success');
+      // A link made while the deletion ran (#491) goes too; best effort, since the account is gone.
+      if (!(await revokeTeamsLink({ targetId: user.id, targetRole: user.role }))) {
+        logger.error(
+          '[deleteUserController] the Teams link check after a delete was not confirmed',
+        );
+      }
       return null;
     });
     if (refused) {

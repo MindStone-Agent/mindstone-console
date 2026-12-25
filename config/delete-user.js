@@ -40,6 +40,10 @@ const {
 const getLogStores = require('~/cache/getLogStores');
 const { getAppConfig } = require('~/server/services/Config');
 const { askQuestion, silentExit } = require('./helpers');
+const {
+  revokeTeamsLink,
+  teamsGatewayConfigured,
+} = require('~/server/services/MindStone/teamsLinks');
 const connect = require('./connect');
 
 const TRIGGER_DRAIN_TIMEOUT_MS = 35_000;
@@ -91,6 +95,19 @@ async function gracefulExit(code = 0) {
   const deleteTx = confirmTx.toLowerCase() === 'y';
 
   const uid = user._id.toString();
+
+  // MindStone-Agent #491: the account's Teams link goes first, as the account itself. When the gateway can't
+  // confirm it, nothing is deleted. Without the gateway's settings here, say how to remove it by hand.
+  if (!teamsGatewayConfigured()) {
+    console.yellow(
+      `MINDSTONE_GATEWAY_URL, MINDSTONE_GATEWAY_TOKEN or MINDSTONE_ADMIN_TOKEN isn't set here, so a Teams link this account may have is not removed. Remove it as an Admin: DELETE /admin/teams/links/${uid} on the gateway.`,
+    );
+  } else if (!(await revokeTeamsLink({ targetId: uid, targetRole: user.role }))) {
+    console.red(
+      "The account's Teams link couldn't be removed on the gateway, so nothing was deleted. Try again.",
+    );
+    return gracefulExit(1);
+  }
 
   // The CLI can coordinate live generation aborts only through the shared
   // Redis stream store. Without it, require an explicit offline assertion.
@@ -238,6 +255,15 @@ async function gracefulExit(code = 0) {
       throw new Error('User disappeared before account deletion could commit');
     }
     userDeleted = true;
+    // A link made while the deletion ran (#491) goes too; best effort, since the account is gone.
+    if (
+      teamsGatewayConfigured() &&
+      !(await revokeTeamsLink({ targetId: uid, targetRole: user.role }))
+    ) {
+      console.yellow(
+        `The Teams link check after the deletion didn't finish. Remove any link as an Admin: DELETE /admin/teams/links/${uid}.`,
+      );
+    }
     let codeEnvironmentCleanupSafe = true;
     try {
       await revokeUserCodeEnvironmentWorkers({

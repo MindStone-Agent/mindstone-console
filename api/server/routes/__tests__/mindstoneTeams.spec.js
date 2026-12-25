@@ -163,6 +163,24 @@ describe('the Teams link routes (MindStone-Agent #491)', () => {
     }
   });
 
+  it("the reset reaches the gateway's owner route for that agent; an id that isn't a User agent's never does", async () => {
+    const res = await send('user', 'post', 'agents/ua-abc123/classification/reset', {});
+    expect(res.status).toBe(200);
+    expect(seen.map((r) => [r.method, r.url])).toEqual([
+      ['POST', '/user/agents/ua-abc123/classification/reset'],
+    ]);
+    expect(signedFor(seen[0], 'user')).toMatchObject({
+      who: [CALLERS.user.id, 'USER'],
+      verifies: true,
+    });
+    seen = [];
+    for (const id of ['default', '..', 'UA-ABC', 'ua-x%2F..']) {
+      const bad = await send('user', 'post', `agents/${id}/classification/reset`, {});
+      expect([id, bad.status]).toEqual([id, 404]);
+    }
+    expect(seen).toEqual([]);
+  });
+
   it('a choice that is not a User agent id never reaches the gateway', async () => {
     for (const body of [
       {},
