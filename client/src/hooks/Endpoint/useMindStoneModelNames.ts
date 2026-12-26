@@ -107,7 +107,7 @@ export function mindStoneAgentName(
 }
 
 /** The bidi embedding, override and isolate controls (U+202A to U+202E, U+2066 to U+2069). */
-const BIDI_CONTROLS = /[‪-‮⁦-⁩]/g;
+const BIDI_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/g;
 
 /**
  * The names as the picker shows them (console #268): without the bidi controls, so a name never reorders the text
