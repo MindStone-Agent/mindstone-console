@@ -5,6 +5,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { TStartupConfig } from 'librechat-data-provider';
 import {
   consumeSetupHello,
+  dropSetupHello,
   setupHelloWaiting,
   takeSetupHello,
 } from '~/components/MindStone/setupHello';
@@ -13,16 +14,18 @@ import { useChatFormContext } from '~/Providers';
 import useLocalize from '~/hooks/useLocalize';
 import { logger } from '~/utils';
 
+const NEW_CHAT_PATH = `/c/${Constants.NEW_CONVO}`;
 const RETRY_MS = 100;
 const MAX_ATTEMPTS = 50;
 
 /**
  * For the chat route: takes setup's Start a chat flag from the navigation state the route opened with,
  * at its first layout effect. That runs before the route's own effects move a new chat on to another
- * history entry, so the flag comes off the entry it arrived on.
+ * history entry, so the flag comes off the entry it arrived on. The hold lasts only while this route
+ * stays mounted on the new chat: it's dropped when the route unmounts or the page leaves `/c/new`.
  *
- * The only input is the router's navigation state, which only this app's own `navigate` can set: a
- * link, a typed address or a redirect always opens a page with none. Nothing here reads the address.
+ * The only input is the router's navigation state, which only script on this page can set: a link, a
+ * typed address or a redirect always opens a page with none. Nothing here reads the address.
  */
 export function useTakeSetupHello() {
   const location = useLocation();
@@ -33,7 +36,14 @@ export function useTakeSetupHello() {
   }));
   useLayoutEffect(() => {
     takeSetupHello(opened.state, opened.pathname, opened.key);
+    return () => dropSetupHello(opened.key);
   }, [opened]);
+  const { pathname } = location;
+  useEffect(() => {
+    if (pathname !== NEW_CHAT_PATH) {
+      dropSetupHello(opened.key);
+    }
+  }, [pathname, opened]);
 }
 
 /**

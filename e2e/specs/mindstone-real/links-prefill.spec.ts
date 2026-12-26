@@ -25,11 +25,13 @@
  *   S3  a reload while the reply is still coming sends nothing more
  *   S4  Back to setup and Forward again once the reply is shown send nothing more (a regression row)
  *   S5  Back to setup and Forward again while the reply is still coming send nothing more (a regression row)
+ *   S6  Start a chat, Back to setup before the chat is ready, then a new chat of your own: no hello
+ *   S7  Start a chat, then an existing conversation before the chat is ready, then New chat: no hello
  *   C1  a typed message and a Send click send it
  *   C2  the shipped librechat.yaml sets interface.autoSubmitFromUrl to false
  */
 import { expect, test } from '@playwright/test';
-import type { Browser, BrowserContext, Page, Request } from '@playwright/test';
+import type { Browser, BrowserContext, Page, Request, Response } from '@playwright/test';
 import {
   STUB_REPLY,
   api,
@@ -455,19 +457,61 @@ test("S3: a reload while setup's hello is still being answered sends nothing mor
 /**
  * Back to setup, past its own entry, then Forward through it to the conversation's address. Back sends nothing.
  * Coming back to a chat page by Forward from another page sends the conversation's last turn to it once more: the
- * chat page does the same after a typed first message, and no turn is added. So after Forward the rows count the
- * stored turns: a hello sent again would start a new chat and store a second one.
+ * chat page does the same after a typed first message. So every request after Forward must be the hello's own
+ * request again (the same `clientRequestId` and `messageId`), and the server must answer it as already settled,
+ * with no new reply (no `streamId`). The rows also count the stored turns.
  */
 async function backToSetupAndForward(page: Page, sends: { list: Send[] }, from: number) {
+  const [hello] = helloSends(sends.list);
+  expect(hello, 'the hello went out').toBeTruthy();
+  const answers: Array<{ body: Record<string, unknown>; answer: Record<string, unknown> }> = [];
+  const onResponse = async (response: Response) => {
+    const request = response.request();
+    if (request.method() !== 'POST' || !CHAT.test(request.url())) return;
+    let body: Record<string, unknown> = {};
+    let answer: Record<string, unknown> = {};
+    try {
+      body = (request.postDataJSON() ?? {}) as Record<string, unknown>;
+      answer = (await response.json()) as Record<string, unknown>;
+    } catch {
+      answer = { unreadable: true };
+    }
+    answers.push({ body, answer });
+  };
   await page.goBack();
   await expect(page).toHaveURL(/\/c\/new$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/mindstone\/onboarding/);
   await nothingMore(page, sends, from, 'Back');
-  await page.goForward();
-  await expect(page).toHaveURL(/\/c\//);
-  await page.waitForTimeout(WAIT_MS);
-  await page.goForward();
+  page.on('response', onResponse);
+  try {
+    await page.goForward();
+    await expect(page).toHaveURL(/\/c\//);
+    await page.waitForTimeout(WAIT_MS);
+    await page.goForward();
+    await page.waitForTimeout(WAIT_MS);
+  } finally {
+    page.off('response', onResponse);
+  }
+  const sent = sends.list.slice(from);
+  expect(answers.length, 'every request after Forward was answered').toBe(sent.length);
+  for (const { body, answer } of answers) {
+    expect(
+      { clientRequestId: body.clientRequestId, messageId: body.messageId, text: body.text },
+      'a request after Forward is the hello again',
+    ).toEqual({
+      clientRequestId: hello.body.clientRequestId,
+      messageId: hello.body.messageId,
+      text: HELLO,
+    });
+    expect(
+      { status: answer.status, streamId: answer.streamId ?? null },
+      'the server answers it with no new reply',
+    ).toEqual({ status: 'settled', streamId: null });
+  }
+  console.log(
+    `after Forward: ${answers.length} request(s), each the hello again, answered as settled`,
+  );
 }
 
 /** Waits WAIT_MS, then requires the hello stored once, ever, with nothing sent to another conversation. */
@@ -510,6 +554,88 @@ test("S5: Back to setup and Forward again while setup's hello is still being ans
     const from = sends.list.length;
     await backToSetupAndForward(page, sends, from);
     await storedOnce(page, before);
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+/** The chat page's lists: held back, the chat form isn't ready when the person leaves. */
+const LISTS = /\/api\/(models|endpoints)/;
+async function slowLists(context: BrowserContext) {
+  await context.route(LISTS, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    await route.continue();
+  });
+}
+
+/** An in-app navigation with no state, as the app's own links and New chat make. */
+async function goInApp(page: Page, to: string) {
+  await page.evaluate((address) => {
+    window.history.pushState({ usr: null, key: `own-${Date.now()}`, idx: 99 }, '', address);
+    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+  }, to);
+}
+
+test('S6: Start a chat, Back to setup before the chat is ready, then a new chat of your own: no hello', async ({
+  browser,
+}) => {
+  const { page, startChat } = await toFinish(browser);
+  const sends = watchSends(page, Date.now());
+  await slowLists(page.context());
+  try {
+    await startChat.click();
+    await page.waitForURL(/\/c\//);
+    await page.waitForTimeout(600);
+    expect(helloSends(sends.list), 'the hello had not gone out before Back').toHaveLength(0);
+    await page.goBack();
+    await expect(page).toHaveURL(/\/mindstone\/onboarding/);
+    await page.context().unroute(LISTS);
+    await page.waitForTimeout(1_000);
+    await goInApp(page, '/c/new');
+    await expect(page).toHaveURL(/\/c\/new/);
+    await page.waitForTimeout(WAIT_MS);
+    expect(
+      texts(helloSends(sends.list)),
+      "setup's hello went into the person's own new chat",
+    ).toEqual([]);
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+test('S7: Start a chat, then an existing conversation before the chat is ready, then New chat: no hello', async ({
+  browser,
+}) => {
+  const { page, startChat } = await toFinish(browser);
+  // An existing conversation of the Admin's, made in another tab.
+  const other = await page.context().newPage();
+  const first = `S7-FIRST-${run}`;
+  await other.goto('/c/new?endpoint=MindStone&model=mindstone/default');
+  await expect(other.getByTestId('model-selector-button')).toContainText('Juniper');
+  await box(other).fill(first);
+  await other.getByTestId('send-button').click();
+  const existing = new URL(await replyShown(other)).pathname;
+  await other.close();
+  const sends = watchSends(page, Date.now());
+  await slowLists(page.context());
+  try {
+    await startChat.click();
+    await page.waitForURL(/\/c\//);
+    await page.waitForTimeout(600);
+    expect(helloSends(sends.list), 'the hello had not gone out before leaving').toHaveLength(0);
+    await goInApp(page, existing);
+    await expect(page).toHaveURL(new RegExp(`${existing}$`));
+    await page.waitForTimeout(1_000);
+    await goInApp(page, '/c/new');
+    await expect(page).toHaveURL(/\/c\/new/);
+    await page.context().unroute(LISTS);
+    await page.waitForTimeout(WAIT_MS);
+    expect(
+      texts(helloSends(sends.list)),
+      "setup's hello went into the person's own new chat",
+    ).toEqual([]);
   } finally {
     sends.stop();
   }

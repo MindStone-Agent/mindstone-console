@@ -2,7 +2,7 @@ import React, { StrictMode, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { render } from '@testing-library/react';
 import { useQueryClient } from '@tanstack/react-query';
-import { consumeSetupHello } from '~/components/MindStone/setupHello';
+import { resetSetupHello } from '~/components/MindStone/setupHello';
 import useSetupHello, { useTakeSetupHello } from './useSetupHello';
 import english from '~/locales/en/translation.json';
 import { useChatFormContext } from '~/Providers';
@@ -75,10 +75,29 @@ function ChatForm({ conversationId, index }: { conversationId: string; index: nu
   return <textarea ref={textAreaRef} />;
 }
 
-/** The chat route and its form, as ChatRoute and ChatForm call the two hooks. */
-function Chat({ conversationId = 'new', index = 0 }: { conversationId?: string; index?: number }) {
+/**
+ * The chat route and its form, as ChatRoute and ChatForm call the two hooks. `form: false` is the route still
+ * loading (no form yet); a new `formKey` mounts the form again under the same route.
+ */
+function Chat({
+  conversationId = 'new',
+  index = 0,
+  form = true,
+  formKey = 0,
+}: {
+  conversationId?: string;
+  index?: number;
+  form?: boolean;
+  formKey?: number;
+}) {
   useTakeSetupHello();
-  return <ChatForm conversationId={conversationId} index={index} />;
+  return form ? <ChatForm key={formKey} conversationId={conversationId} index={index} /> : null;
+}
+
+/** The chat route alone, with no form. */
+function RouteOnly() {
+  useTakeSetupHello();
+  return null;
 }
 
 const submits = () => events.filter((event) => event.kind === 'submit');
@@ -91,8 +110,8 @@ beforeEach(() => {
   text = '';
   startupConfig = { interface: {} };
   submit.mockClear();
-  // Nothing held over from another test.
-  consumeSetupHello();
+  // Nothing held over from another test: no hold, and no entry taken.
+  resetSetupHello();
   (useQueryClient as jest.Mock).mockReturnValue({ getQueryData: () => startupConfig });
   (useChatFormContext as jest.Mock).mockReturnValue({
     setValue: (_name: string, value: string) => {
@@ -241,16 +260,69 @@ describe("useSetupHello: setup's Start a chat sends its first hello once, from n
 
   it('a hello the chat form finds more than 10 seconds after it was taken is not sent', () => {
     openAt('/c/new', SETUP_STATE);
-    function RouteOnly() {
-      useTakeSetupHello();
-      return null;
-    }
-    const route = render(<RouteOnly />);
+    // The route stays on the new chat, and its form comes only after 10 seconds (the chat page's lists were slow).
+    const { rerender } = render(<Chat form={false} />);
     jest.advanceTimersByTime(10_001);
+    rerender(<Chat />);
+    jest.advanceTimersByTime(10_000);
+    expect(submits()).toEqual([]);
+  });
+  it('Start a chat, left before the send, then a new chat of your own: nothing is sent', () => {
+    openAt('/c/new', SETUP_STATE);
+    const route = render(<RouteOnly />);
+    jest.advanceTimersByTime(500);
     route.unmount();
+    jest.advanceTimersByTime(1_500);
     openAt('/c/new', null);
     render(<Chat />);
     jest.advanceTimersByTime(10_000);
     expect(submits()).toEqual([]);
+  });
+
+  it('Start a chat, then an existing conversation before the send, then New chat: nothing is sent', () => {
+    startupConfig = undefined;
+    openAt('/c/new', SETUP_STATE);
+    const { rerender } = render(<Chat />);
+    jest.advanceTimersByTime(500);
+    openAt('/c/existing', null);
+    rerender(<Chat conversationId="existing" />);
+    jest.advanceTimersByTime(1_500);
+    openAt('/c/new', null);
+    startupConfig = { interface: {} };
+    rerender(<Chat conversationId="new" />);
+    jest.advanceTimersByTime(10_000);
+    expect(submits()).toEqual([]);
+  });
+
+  it('two Start a chats in one page (two history entries) each send once', () => {
+    openAt('/c/new', SETUP_STATE);
+    const first = render(<Chat />);
+    jest.advanceTimersByTime(10_000);
+    first.unmount();
+    openAt('/c/new', SETUP_STATE);
+    render(<Chat />);
+    jest.advanceTimersByTime(10_000);
+    expect(submits()).toHaveLength(2);
+  });
+
+  it('after the send, the chat form mounted again on the same new chat sends nothing', () => {
+    openAt('/c/new', SETUP_STATE);
+    const { rerender } = render(<Chat />);
+    jest.advanceTimersByTime(200);
+    expect(submits()).toHaveLength(1);
+    rerender(<Chat formKey={1} />);
+    jest.advanceTimersByTime(10_000);
+    expect(submits()).toHaveLength(1);
+  });
+
+  it('the chat route takes the flag at its first layout effect, and the chat form only sends it (wiring)', () => {
+    const fs = jest.requireActual('fs') as typeof import('fs');
+    const path = jest.requireActual('path') as typeof import('path');
+    const read = (file: string) => fs.readFileSync(path.join(__dirname, file), 'utf8');
+    // The route's body calls the take, before its own effects push the new chat's entry.
+    expect(read('../../routes/ChatRoute.tsx')).toMatch(/\n {2}useTakeSetupHello\(\);\n/);
+    expect(read('../../components/Chat/Input/ChatForm.tsx')).not.toMatch(/useTakeSetupHello\(/);
+    // The take runs in a layout effect, which runs before any passive effect of that commit.
+    expect(read('./useSetupHello.ts')).toMatch(/useLayoutEffect\(\(\) => \{\n\s+takeSetupHello\(/);
   });
 });

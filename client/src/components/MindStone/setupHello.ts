@@ -1,6 +1,7 @@
 /**
- * Setup's first hello travels in the chat page's navigation state (`location.state`), which only this
- * app's own `navigate` can set. A link, a typed address or a redirect opens a page with none.
+ * Setup's first hello travels in the chat page's navigation state (`location.state`), which only script on
+ * this page can set (this app's `navigate`, or `history.pushState`). A link, a typed address or a redirect
+ * opens a page with none.
  *
  * The chat route takes the flag at its first layout effect (`takeSetupHello`): it takes it off the
  * history entry it came in on, before a new chat moves on to an entry of its own (`useNewConvo` pushes
@@ -53,6 +54,23 @@ export function takeSetupHello(
     window.history.replaceState({ ...entry, usr: null }, '');
   }
   takenAt = pathname === NEW_CHAT_PATH ? now : null;
+}
+
+/**
+ * The chat route that took the flag has gone, or has left the new chat, before the chat form used it (the
+ * person left): the hold is dropped, so no later chat sends it.
+ */
+export function dropSetupHello(entryKey: string): void {
+  if (takenFrom === entryKey && takenAt !== null) {
+    takenAt = null;
+    takenFrom = null;
+  }
+}
+
+/** Forgets every take, for tests: each test starts with nothing held and no entry taken. */
+export function resetSetupHello(): void {
+  takenAt = null;
+  takenFrom = null;
 }
 
 /** Whether a taken hello waits for the chat form. */

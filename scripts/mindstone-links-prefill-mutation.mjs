@@ -151,6 +151,32 @@ const CLEAR_AFTER_EDITS = [
       "      window.history.replaceState({ ...window.history.state, usr: null }, '');\n",
   },
 ];
+/** The hold kept when the chat route that took it unmounts. */
+const KEEP_ON_UNMOUNT_EDITS = [
+  { file: HELLO_HOOK, find: '    return () => dropSetupHello(opened.key);\n', replace: '' },
+];
+/** The hold kept when the page leaves the new chat. */
+const KEEP_OFF_NEW_CHAT_EDITS = [
+  {
+    file: HELLO_HOOK,
+    find:
+      '  const { pathname } = location;\n' +
+      '  useEffect(() => {\n' +
+      '    if (pathname !== NEW_CHAT_PATH) {\n' +
+      '      dropSetupHello(opened.key);\n' +
+      '    }\n' +
+      '  }, [pathname, opened]);\n',
+    replace: '',
+  },
+];
+/** The flag isn't required: every chat route on a new chat takes a hello. */
+const ANY_STATE_EDITS = [
+  {
+    file: HELLO_STATE,
+    find: '  if (!holdsSetupHello(state) || takenFrom === entryKey) {\n',
+    replace: '  if (takenFrom === entryKey) {\n',
+  },
+];
 /** The flag never taken off the history entry. */
 const NO_CLEAR_EDITS = [{ file: HELLO_STATE, find: TAKE_CLEAR, replace: '' }];
 
@@ -264,7 +290,10 @@ const MUTANTS = [
         replace: '  const at = takenAt;\n',
       },
     ],
-    kills: [hello('sends exactly once when mounted twice with the same state (StrictMode)')],
+    kills: [
+      hello('sends exactly once when mounted twice with the same state (StrictMode)'),
+      hello('after the send, the chat form mounted again on the same new chat sends nothing'),
+    ],
     killsAll: true,
   },
   {
@@ -339,6 +368,26 @@ const MUTANTS = [
     killsAll: true,
   },
   {
+    id: 'M13',
+    name: 'setup hello kept when the chat route that took it unmounts',
+    edits: KEEP_ON_UNMOUNT_EDITS,
+    kills: [
+      hello('Start a chat, left before the send, then a new chat of your own: nothing is sent'),
+    ],
+    killsAll: true,
+  },
+  {
+    id: 'M14',
+    name: 'setup hello kept when the page leaves the new chat',
+    edits: KEEP_OFF_NEW_CHAT_EDITS,
+    kills: [
+      hello(
+        'Start a chat, then an existing conversation before the send, then New chat: nothing is sent',
+      ),
+    ],
+    killsAll: true,
+  },
+  {
     id: 'B3',
     name: 'browser: setup hello read from the address',
     build: 'build:client',
@@ -346,9 +395,34 @@ const MUTANTS = [
     kills: [browser('U1:')],
     killsAll: true,
   },
+  {
+    id: 'B6',
+    name: 'browser: setup hello sent on every new chat, with or without the flag (sent again on reload)',
+    build: 'build:client',
+    edits: ANY_STATE_EDITS,
+    kills: [browser('S2:'), browser('S3:')],
+    killsAll: true,
+  },
+  {
+    id: 'B7',
+    name: 'browser: setup hello kept when the chat route that took it unmounts',
+    build: 'build:client',
+    edits: KEEP_ON_UNMOUNT_EDITS,
+    kills: [browser('S6:')],
+    killsAll: true,
+  },
+  {
+    id: 'B8',
+    name: 'browser: setup hello kept when the page leaves the new chat',
+    build: 'build:client',
+    edits: KEEP_OFF_NEW_CHAT_EDITS,
+    kills: [browser('S7:')],
+    killsAll: true,
+  },
   // No browser mutants for the flag left on the history entry or cleared only after the send: in a browser, the
-  // app's own navigation already clears the entry's state, so these can't be told apart from the product there. The
-  // jest mutants M4 and M5 cover the same change.
+  // new chat's own navigation (`navigate(path, { replace: true })` in client/src/hooks/useNewConvo.ts) replaces
+  // setup's entry with empty state about 20 ms after the push, before the next entry is pushed, so these can't be
+  // told apart from the product there. The jest mutants M4 and M5 cover the same change.
 ];
 
 const args = process.argv.slice(2);
