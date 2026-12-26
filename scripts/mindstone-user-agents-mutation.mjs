@@ -69,6 +69,7 @@ const T = {
   W7: `${WHO} W7 the gateway not configured: 503, and nothing is sent`,
   W8: `${WHO} W8 a 401 with a code the Console does not know, or a known code with other text, is the generic 502`,
   LT1: `${IDS} LT1 a percent-encoded literal segment is an id, as at the gateway: GET and PATCH on /option%73 get its own answers`,
+  RS1: `${IDS} RS1 each spelling of a route is read as the gateway reads its own path, on every method and under any Host: anything it doesn't take as that route gets its own answer, and nothing else is sent`,
   LG1: `${MAPPING} LG1 the log names the route, method, status and code, never a body, an etag, a user or a token`,
   O_INDEX: `${ENTRY} index.js mounts a User's own agents ahead of the Admin pages, only through mindstoneMounts.js`,
   O_EXPERIMENTAL: `${ENTRY} experimental.js mounts a User's own agents ahead of the Admin pages, only through mindstoneMounts.js`,
@@ -515,6 +516,70 @@ const MUTANTS = [
     find: '        return segments[i] === part && raw[i] === part;\n',
     replace: '        return segments[i] === part;\n',
     kills: [T.LT1],
+  },
+  {
+    id: 'M49',
+    name: 'req.path read again instead of the path as the gateway reads it',
+    file: ROUTER,
+    find: '  const path = pathAfterMount(req);\n',
+    replace: "  const path = req.path === '/' ? '' : req.path;\n",
+    kills: [T.RS1],
+  },
+  {
+    id: 'M50',
+    name: 'an empty segment no longer refused (a trailing slash on the list is the list)',
+    file: ROUTER,
+    find: "path === undefined || raw.includes('') ?",
+    replace: 'path === undefined ?',
+    kills: [T.RS1],
+  },
+  {
+    id: 'M51',
+    name: 'the mount compared in any case',
+    file: ROUTER,
+    find: "    ({ pathname } = new URL(req.originalUrl, 'http://console.invalid'));\n",
+    replace:
+      "    ({ pathname } = new URL(req.originalUrl.toLowerCase(), 'http://console.invalid'));\n",
+    kills: [T.RS1],
+  },
+  {
+    id: 'M52',
+    name: 'dot segments left unresolved',
+    file: ROUTER,
+    find: "    ({ pathname } = new URL(req.originalUrl, 'http://console.invalid'));\n",
+    replace: "    pathname = req.originalUrl.split('?')[0];\n",
+    kills: [T.RS1],
+  },
+  {
+    id: 'M53',
+    name: "a ';' path parameter cut off before matching",
+    file: ROUTER,
+    find: '  const path = pathAfterMount(req);\n',
+    replace: "  const path = pathAfterMount(req)?.replace(/;[^/]*/g, '');\n",
+    kills: [T.RS1],
+  },
+  {
+    id: 'M54',
+    name: "the Express path used again whole (req.path, its '/' for the list and for a trailing slash)",
+    file: ROUTER,
+    find: `  const path = pathAfterMount(req);
+  const raw = path ? path.slice(1).split('/') : [];
+  // An empty segment (a trailing or a double slash) is no route at the gateway: its path is compared exactly.
+  const found =
+    path === undefined || raw.includes('') ? undefined : matchRoute(segmentsOf(path), raw);
+`,
+    replace: `  const raw = req.path.slice(1).split('/');
+  const found = matchRoute(segmentsOf(req.path === '/' ? '' : req.path), raw);
+`,
+    kills: [T.RS1],
+  },
+  {
+    id: 'M55',
+    name: "the URL base built from the request's Host header instead of a fixed constant",
+    file: ROUTER,
+    find: "    ({ pathname } = new URL(req.originalUrl, 'http://console.invalid'));\n",
+    replace: '    ({ pathname } = new URL(req.originalUrl, `http://${req.headers.host}`));\n',
+    kills: [T.RS1],
   },
 ];
 

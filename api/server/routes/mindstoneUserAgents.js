@@ -119,12 +119,31 @@ const ROUTES = [
   },
 ];
 
+/** Where both entry points mount this router (mindstoneMounts.js). */
+const MOUNT = '/api/mindstone/agents';
+
 /**
- * The path's segments after the mount, each decoded once; undefined for one that doesn't decode. An empty
- * segment (`//`, a trailing `/` after an id) is kept, so no row matches it, as at the gateway.
+ * The path after the mount, read as the gateway reads its own path: with the same URL parser (dot segments, raw or
+ * encoded, resolved), the mount in its own case, and a trailing slash kept. Express gives this router `/` for
+ * `/agents` and `/agents/` alike, matches the mount in any case and resolves no dot segment, so req.path can't be
+ * used. undefined when the path isn't under the mount once read that way.
  */
+function pathAfterMount(req) {
+  let pathname;
+  try {
+    ({ pathname } = new URL(req.originalUrl, 'http://console.invalid'));
+  } catch {
+    return undefined;
+  }
+  if (pathname === MOUNT) {
+    return '';
+  }
+  return pathname.startsWith(`${MOUNT}/`) ? pathname.slice(MOUNT.length) : undefined;
+}
+
+/** The path's segments after the mount, each decoded once; undefined for one that doesn't decode. */
 function segmentsOf(path) {
-  if (path === '/' || path === '') {
+  if (path === '') {
     return [];
   }
   return path
@@ -183,9 +202,11 @@ function logLine(row, method, what) {
 }
 
 async function relay(req, res) {
-  const segments = segmentsOf(req.path);
-  const raw = req.path.slice(1).split('/');
-  const found = matchRoute(segments, raw);
+  const path = pathAfterMount(req);
+  const raw = path ? path.slice(1).split('/') : [];
+  // An empty segment (a trailing or a double slash) is no route at the gateway: its path is compared exactly.
+  const found =
+    path === undefined || raw.includes('') ? undefined : matchRoute(segmentsOf(path), raw);
   if (!found) {
     return res.status(404).json(NOT_FOUND);
   }

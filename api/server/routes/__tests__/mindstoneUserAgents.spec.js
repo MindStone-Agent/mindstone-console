@@ -252,7 +252,7 @@ function send(who, method, path, body) {
 }
 
 /** One request with its path sent exactly as written: no client resolves its dot segments. */
-function rawSend(who, method, path) {
+function rawSend(who, method, path, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
@@ -260,7 +260,7 @@ function rawSend(who, method, path) {
         port: consoleServer.address().port,
         method,
         path,
-        headers: { 'x-test-caller': who.id, 'content-type': 'application/json' },
+        headers: { 'x-test-caller': who.id, 'content-type': 'application/json', ...extraHeaders },
       },
       (res) => {
         const chunks = [];
@@ -569,6 +569,123 @@ describe('who the gateway is told', () => {
   });
 });
 
+/** The spec's own copy of the gateway's own answers for the five methods, by name; a forwarded pair names the request the gateway sees. */
+const AGENTS = '/api/mindstone/agents';
+const RS1_ANSWERS = {
+  NF: [404, GW_NOT_FOUND],
+  UA: [404, GW_AGENT_UNAVAILABLE],
+  A405: [
+    405,
+    { ok: false, error: 'This route takes PATCH or DELETE.', code: 'method_not_allowed' },
+  ],
+  L405: [405, { ok: false, error: 'This route takes GET or POST.', code: 'method_not_allowed' }],
+  O405: [405, { ok: false, error: 'This route takes GET.', code: 'method_not_allowed' }],
+  // A mount spelled differently is no match for this router: the Admin pages' router answers, and nothing is sent.
+  ADMIN: [403, { message: 'Forbidden' }],
+};
+const RS1_METHODS = ['GET', 'POST', 'PATCH', 'DELETE', 'PUT'];
+/**
+ * Every spelling of a path under the mount, and for each method the gateway's answer to the same path under /user
+ * at MindStone-Agent 62daf41a: its own not-found (NF), agent_unavailable (UA), its 405s, or the one request it
+ * would take as that route. The gateway reads its path with new URL(...).pathname, so a query or a fragment is
+ * not part of it, dot segments are resolved, and an empty segment is no route.
+ */
+const RS1_TABLE = [
+  [`${AGENTS}`, [`GET /user/agents`, `POST /user/agents`, 'L405', 'L405', 'L405']],
+  [`${AGENTS}/`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}//`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}%2F`, ['ADMIN', 'ADMIN', 'ADMIN', 'ADMIN', 'ADMIN']],
+  [`${AGENTS}%2f`, ['ADMIN', 'ADMIN', 'ADMIN', 'ADMIN', 'ADMIN']],
+  [`${AGENTS}/%2F`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/%2f`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}%252F`, ['ADMIN', 'ADMIN', 'ADMIN', 'ADMIN', 'ADMIN']],
+  [`${AGENTS}/%252F`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS};x`, ['ADMIN', 'ADMIN', 'ADMIN', 'ADMIN', 'ADMIN']],
+  [`${AGENTS}/;x`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/.`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/..`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/./`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/options`, [`GET /user/agents/options`, 'O405', 'O405', 'O405', 'O405']],
+  [`${AGENTS}/options%2F`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/options%2f`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/%2Foptions`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/options%252F`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/options/`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}//options`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/options//`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/options;x`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/option%73`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/%6Fptions`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/./options`, [`GET /user/agents/options`, 'O405', 'O405', 'O405', 'O405']],
+  [`${AGENTS}/options/.`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/options/..`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/x/../options`, [`GET /user/agents/options`, 'O405', 'O405', 'O405', 'O405']],
+  [`${AGENTS}/OPTIONS`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [
+    `${AGENTS}/${ID}`,
+    ['A405', 'A405', `PATCH /user/agents/${ID}`, `DELETE /user/agents/${ID}`, 'A405'],
+  ],
+  [`${AGENTS}/${ID}%2F`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/${ID}%2f`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/%2F${ID}`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/${ID}%252F`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/${ID}/`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}//${ID}`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/${ID}//`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/${ID};x`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/ua-%61bc`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/${ID}/.`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/${ID}/..`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [
+    `${AGENTS}/./${ID}`,
+    ['A405', 'A405', `PATCH /user/agents/${ID}`, `DELETE /user/agents/${ID}`, 'A405'],
+  ],
+  [
+    `${AGENTS}/x/../${ID}`,
+    ['A405', 'A405', `PATCH /user/agents/${ID}`, `DELETE /user/agents/${ID}`, 'A405'],
+  ],
+  [`/api/mindstone/agent%73`, ['ADMIN', 'ADMIN', 'ADMIN', 'ADMIN', 'ADMIN']],
+  [`/api/mindstone/Agents`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`/api/mindstone/Agents/options`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`/api/mindstone/AGENTS/${ID}`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}?a=1`, [`GET /user/agents`, `POST /user/agents`, 'L405', 'L405', 'L405']],
+  [`${AGENTS}?a=/../b`, [`GET /user/agents`, `POST /user/agents`, 'L405', 'L405', 'L405']],
+  [`${AGENTS}?a=%2F..%2Fb`, [`GET /user/agents`, `POST /user/agents`, 'L405', 'L405', 'L405']],
+  [`${AGENTS}#frag`, [`GET /user/agents`, `POST /user/agents`, 'L405', 'L405', 'L405']],
+  [`${AGENTS}#/../x`, [`GET /user/agents`, `POST /user/agents`, 'L405', 'L405', 'L405']],
+  [`${AGENTS}?a=b#c`, [`GET /user/agents`, `POST /user/agents`, 'L405', 'L405', 'L405']],
+  [`${AGENTS}?a?b`, [`GET /user/agents`, `POST /user/agents`, 'L405', 'L405', 'L405']],
+  [`${AGENTS}/?a=1`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/..?a=1`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/options?a=1`, [`GET /user/agents/options`, 'O405', 'O405', 'O405', 'O405']],
+  [`${AGENTS}/options?a=/../x`, [`GET /user/agents/options`, 'O405', 'O405', 'O405', 'O405']],
+  [`${AGENTS}/options?a=%2e%2e/x`, [`GET /user/agents/options`, 'O405', 'O405', 'O405', 'O405']],
+  [`${AGENTS}/options#frag`, [`GET /user/agents/options`, 'O405', 'O405', 'O405', 'O405']],
+  [`${AGENTS}/options#/../x`, [`GET /user/agents/options`, 'O405', 'O405', 'O405', 'O405']],
+  [`${AGENTS}/options?a=b#c`, [`GET /user/agents/options`, 'O405', 'O405', 'O405', 'O405']],
+  [`${AGENTS}/options%3Fa=1`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/options%23frag`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [
+    `${AGENTS}/${ID}?a=1`,
+    ['A405', 'A405', `PATCH /user/agents/${ID}`, `DELETE /user/agents/${ID}`, 'A405'],
+  ],
+  [
+    `${AGENTS}/${ID}?a=/../b`,
+    ['A405', 'A405', `PATCH /user/agents/${ID}`, `DELETE /user/agents/${ID}`, 'A405'],
+  ],
+  [
+    `${AGENTS}/${ID}#frag`,
+    ['A405', 'A405', `PATCH /user/agents/${ID}`, `DELETE /user/agents/${ID}`, 'A405'],
+  ],
+  [
+    `${AGENTS}/${ID}?a=b#c`,
+    ['A405', 'A405', `PATCH /user/agents/${ID}`, `DELETE /user/agents/${ID}`, 'A405'],
+  ],
+  [`${AGENTS}/${ID}%3Fa=1`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/${ID}%23frag`, ['A405', 'A405', 'UA', 'UA', 'A405']],
+  [`${AGENTS}/x/../options?a=/../b`, [`GET /user/agents/options`, 'O405', 'O405', 'O405', 'O405']],
+];
+
 describe('the id rule and what is not forwarded', () => {
   it('ID1 a 61-character id after ua- reaches the gateway, on PATCH and DELETE', async () => {
     expect(LONG_ID).toHaveLength(64);
@@ -614,17 +731,6 @@ describe('the id rule and what is not forwarded', () => {
           method,
           `/${id}?${ETAG_QUERY}`,
           method === 'patch' ? {} : undefined,
-        );
-        expect([method, id, res.status, res.body]).toEqual([method, id, 404, GW_AGENT_UNAVAILABLE]);
-      }
-    }
-    // Dot segments, sent as they are on the wire (a URL parser in a client would resolve them first).
-    for (const id of ['..', '.', '%2e%2e', '%2E', '.%2e']) {
-      for (const method of ['PATCH', 'DELETE']) {
-        const res = await rawSend(
-          caller('USER'),
-          method,
-          `/api/mindstone/agents/${id}?${ETAG_QUERY}`,
         );
         expect([method, id, res.status, res.body]).toEqual([method, id, 404, GW_AGENT_UNAVAILABLE]);
       }
@@ -717,6 +823,32 @@ describe('the id rule and what is not forwarded', () => {
       expect([path, patch.status, patch.body]).toEqual([path, 404, GW_AGENT_UNAVAILABLE]);
     }
     expect(seen).toEqual([]);
+  });
+
+  it("RS1 each spelling of a route is read as the gateway reads its own path, on every method and under any Host: anything it doesn't take as that route gets its own answer, and nothing else is sent", async () => {
+    expect(RS1_TABLE.length * RS1_METHODS.length).toBe(360);
+    for (const host of [undefined, 'evil.example', 'evil.example:8080', 'not a host:99']) {
+      for (const [path, answers] of RS1_TABLE) {
+        for (const [i, method] of RS1_METHODS.entries()) {
+          seen = [];
+          const res = await rawSend(caller('USER'), method, path, host ? { host } : {});
+          const refusal = RS1_ANSWERS[answers[i]];
+          expect([
+            host,
+            method,
+            path,
+            res.status,
+            res.body,
+            seen.map((r) => `${r.method} ${r.url}`),
+          ]).toEqual([
+            host,
+            method,
+            path,
+            ...(refusal ? [refusal[0], refusal[1], []] : [200, { ok: true }, [answers[i]]]),
+          ]);
+        }
+      }
+    }
   });
 
   it("AP1 the Admin pages' proxy never reaches the gateway's /user routes", async () => {
