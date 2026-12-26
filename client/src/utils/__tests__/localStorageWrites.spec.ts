@@ -67,7 +67,12 @@ function isRead(node: ts.Node): boolean {
 
 /** Each direct localStorage write, or jotai storage made outside `store/jotai-utils.ts`, in `text`, as `file:line`. */
 function directWrites(file: string, text: string): string[] {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  /** Each file parsed as its own kind: a `.ts` file read as TSX would misread `<T>value`. */
+  const kind =
+    { ts: ts.ScriptKind.TS, js: ts.ScriptKind.JS, jsx: ts.ScriptKind.JSX }[
+      file.split('.').pop() ?? ''
+    ] ?? ts.ScriptKind.TSX;
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
   const found: string[] = [];
   const at = (node: ts.Node, what: string) => {
     const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
@@ -101,7 +106,11 @@ describe('the client writes localStorage only through the guarded helper (consol
       const file = relative(SRC, path).split(sep).join('/');
       return file === HELPER ? [] : directWrites(file, readFileSync(path, 'utf8'));
     });
-    expect(writes).toEqual([]);
+    // The check's scope is client/src; the theme package (packages/client) is not checked.
+    expect({ scope: 'client/src, tests aside', writes }).toEqual({
+      scope: 'client/src, tests aside',
+      writes: [],
+    });
   });
 
   it('S1 the check finds each way of writing localStorage directly, and passes the reads', () => {

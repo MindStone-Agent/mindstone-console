@@ -9,7 +9,8 @@
  * never kept (buildDefaultConvo.ts), nothing the last account's chat left in the address reaches the next
  * account (redirect.ts, AuthContext.tsx), and a page load as another account starts without the last account's
  * saved chat setup and drafts, in its tab or a new one, once the clear has finished, and a tab saves per-user
- * data only while the saved data's owner is its own account (AuthContext.tsx, localStorage.ts).
+ * data only while the saved data's owner is its own account, and a page load as another account than the tab's last
+ * clears the tab's own sessionStorage work and nothing in localStorage (AuthContext.tsx, localStorage.ts).
  *
  * Each mutant breaks one rule in the real code; a test named for that rule must then fail on an assertion. A mutant
  * counts as killed only when all of this holds:
@@ -145,6 +146,15 @@ const A16 = account(
 );
 const A19 = account(
   'A19 a tab signed in as one account saves none of its chat setup, drafts, toggles or pins once the saved data belongs to another account',
+);
+const A22 = account(
+  "A22 a tab reloaded as the account that signed in elsewhere holds none of the last account's work from its session",
+);
+const A23 = account(
+  "A23 a tab reloaded as the account that signed in elsewhere keeps that account's own draft and chat setup",
+);
+const A24 = account(
+  "A24 a page load as the tab's last account still clears localStorage when its owner is another account (regression pin)",
 );
 const A20 = account(
   'A20 a tab signed in as one account saves none of them once the saved data has no owner (signed out elsewhere)',
@@ -477,11 +487,11 @@ const MUTANTS = [
     edits: [
       {
         file: AUTH,
-        find: '          const clears = isOtherTabAccount(user) || storageOwnerDiffers(user);\n',
-        replace: '          const clears = isOtherTabAccount(user);\n',
+        find: '          const clears = storageOwnerDiffers(user);\n',
+        replace: '          const clears = false;\n',
       },
     ],
-    kills: [A15, A16],
+    kills: [A15, A16, A24],
   },
   {
     id: 'MS13',
@@ -489,9 +499,9 @@ const MUTANTS = [
     edits: [
       {
         file: AUTH,
-        find: '          const clears = isOtherTabAccount(user) || storageOwnerDiffers(user);\n',
+        find: '          const clears = storageOwnerDiffers(user);\n',
         replace:
-          '          recordStorageOwner(user);\n          const clears = isOtherTabAccount(user) || storageOwnerDiffers(user);\n',
+          '          recordStorageOwner(user);\n          const clears = storageOwnerDiffers(user);\n',
       },
     ],
     kills: [A15, A16],
@@ -556,6 +566,30 @@ const MUTANTS = [
       },
     ],
     kills: [A20],
+  },
+  {
+    id: 'MS19',
+    name: "a page load as another account than the tab's last clears localStorage too",
+    edits: [
+      {
+        file: AUTH,
+        find: '          const clears = storageOwnerDiffers(user);\n',
+        replace: '          const clears = isOtherTabAccount(user) || storageOwnerDiffers(user);\n',
+      },
+    ],
+    kills: [A23],
+  },
+  {
+    id: 'MS20',
+    name: "a page load as another account than the tab's last keeps the tab's own session work",
+    edits: [
+      {
+        file: AUTH,
+        find: '          if (isOtherTabAccount(user)) {\n            endTabSession();\n          }\n',
+        replace: '',
+      },
+    ],
+    kills: [A22],
   },
   {
     id: 'MB1',

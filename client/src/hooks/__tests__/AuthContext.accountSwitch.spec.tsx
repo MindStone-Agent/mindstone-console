@@ -35,7 +35,11 @@
  *   A20 the same once the browser's saved data has no owner (signed out elsewhere)
  *   A21 the same saves land while the saved data's owner is the tab's own account (control)
  *   A22 a tab reloaded as the account that signed in elsewhere (the saved data's owner) holds none of the last
- *       account's file cleanup from its session: the tab's last account still triggers the clear
+ *       account's work from its session: the tab's last account clears every per-user sessionStorage key, keeps
+ *       the others, and leaves localStorage to its owner
+ *   A23 the same reload keeps the new account's own draft and chat setup, saved in localStorage from its own tab
+ *   A24 a page load as the tab's last account still clears localStorage when its owner is another account
+ *       (a regression pin: before the marker was limited to sessionStorage, either check cleared this case)
  *
  * The chat settings include `prompt`, `q` and `submit`: A2, A4, A5, A8 and A11 check them too, and A3 and A9 keep them.
  * A8 also checks that the signed-in user reads with its id.
@@ -69,6 +73,10 @@ import {
   openFileDeletionRetention,
   takeRetainedFileDeletions,
 } from '~/utils';
+import {
+  PER_USER_SESSION_STORAGE_KEYS,
+  SESSION_STORAGE_KEYS_NOT_PER_USER,
+} from '~/utils/tabSessionStorage';
 import { AuthContextProvider, useAuthContext } from '../AuthContext';
 import useLocalStorageAlt from '~/hooks/useLocalStorageAlt';
 import authAnswers from './fixtures/authAnswers.json';
@@ -677,7 +685,7 @@ describe('one account after another in one tab (console #268)', () => {
     view.unmount();
   });
 
-  it("A22 a tab reloaded as the account that signed in elsewhere holds none of the last account's file cleanup from its session", async () => {
+  it("A22 a tab reloaded as the account that signed in elsewhere holds none of the last account's work from its session", async () => {
     // User one's tab: its last account, and a file deletion of hers waiting for a retry, kept in the tab's session.
     sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
     openFileDeletionRetention();
@@ -688,15 +696,69 @@ describe('one account after another in one tab (console #268)', () => {
       source: FileSources.local,
     });
     expect(takeRetainedFileDeletions().map((record) => record.file_id)).toEqual(['file-one']);
+    // Every other per-user key of the tab's session, and every kept one, with a value of its own.
+    const perUserKeys = Object.keys(PER_USER_SESSION_STORAGE_KEYS).filter(
+      (key) => key !== 'librechat-retained-file-deletions',
+    );
+    const keptKeys = Object.keys(SESSION_STORAGE_KEYS_NOT_PER_USER).filter(
+      (key) => key !== SIGNED_IN_ACCOUNT_KEY,
+    );
+    expect(perUserKeys.length).toBeGreaterThan(5);
+    for (const key of [...perUserKeys, ...keptKeys]) sessionStorage.setItem(`${key}x`, 'one');
     // User two signed in by the form in another tab: the browser's saved data is his.
     localStorage.setItem(OWNER_KEY, 'user-two');
     window.history.replaceState({}, '', '/c/new');
     renderProvider(true, <FirstSignedIn />);
     await refreshAs('user-two');
     expect(typeof firstRender()).toBe('string');
-    expect(mockClearCalls).toBe(1);
+    // The owner is his, so localStorage isn't cleared.
+    expect(mockClearCalls).toBe(0);
     expect(takeRetainedFileDeletions()).toEqual([]);
     expect(JSON.stringify(Object.entries(sessionStorage))).not.toContain('file-one');
+    for (const key of perUserKeys) {
+      expect([key, sessionStorage.getItem(`${key}x`)]).toEqual([key, null]);
+    }
+    for (const key of keptKeys) {
+      expect([key, sessionStorage.getItem(`${key}x`)]).toEqual([key, 'one']);
+    }
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-two');
+  });
+
+  it("A23 a tab reloaded as the account that signed in elsewhere keeps that account's own draft and chat setup", async () => {
+    // User one's tab, while User two signed in by the form in another tab and saved a draft and a setup there.
+    const twoDraft = 'MARKER-TWO-DRAFT';
+    sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+    localStorage.setItem(OWNER_KEY, 'user-two');
+    localStorage.setItem(DRAFT_KEY, twoDraft);
+    localStorage.setItem(
+      SETUP_KEY,
+      JSON.stringify({ endpoint: 'MindStone', model: 'mindstone/default', promptPrefix: 'TWO' }),
+    );
+    window.history.replaceState({}, '', '/c/new');
+    renderProvider(true, <FirstSignedIn />);
+    await refreshAs('user-two');
+    expect(typeof firstRender()).toBe('string');
+    expect(firstRender()).toContain(twoDraft);
+    expect(firstRender()).toContain('mindstone/default');
+    expect(mockClearCalls).toBe(0);
+    expect(localStorage.getItem(DRAFT_KEY)).toBe(twoDraft);
+    expect(localStorage.getItem(SETUP_KEY)).toContain('mindstone/default');
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-two');
+    expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe('user-two');
+  });
+
+  it("A24 a page load as the tab's last account still clears localStorage when its owner is another account (regression pin)", async () => {
+    sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-two');
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    leaveOnesStorage();
+    window.history.replaceState({}, '', '/c/new');
+    renderProvider(true, <FirstSignedIn />);
+    await refreshAs('user-two');
+    expect(typeof firstRender()).toBe('string');
+    for (const text of [ONE_DRAFT, 'analyst', MARKER]) {
+      expect([text, firstRender()?.includes(text)]).toEqual([text, false]);
+    }
+    expect(mockClearCalls).toBe(1);
     expect(localStorage.getItem(OWNER_KEY)).toBe('user-two');
   });
 });

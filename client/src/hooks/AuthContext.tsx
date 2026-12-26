@@ -34,6 +34,7 @@ import {
   storageOwnerDiffers,
   setStorageTabAccount,
   withoutChatSettings,
+  forgetTabFileState,
   recordSignedInAccount,
   clearComposerDraftStorage,
   clearRetainedFileDeletions,
@@ -48,6 +49,7 @@ import {
 } from '~/data-provider';
 import { resetChatFilterSessionAtom } from '~/components/Conversations/chatFilters';
 import { TAuthConfig, TUserContext, TAuthContext, TResError } from '~/common';
+import { clearPerUserSessionStorage } from '~/utils/tabSessionStorage';
 import useClearStates from './Config/useClearStates';
 import useTimeout from './useTimeout';
 import store from '~/store';
@@ -68,6 +70,14 @@ const endSessionClientState = (): void => {
   getDefaultStore().set(resetChatFilterSessionAtom);
   clearRetainedFileDeletions();
   clearComposerDraftStorage();
+};
+
+/** The work this tab keeps in its sessionStorage for its signed-in account (console #268): dropped, in storage and
+ * in memory, when the tab loads as another account than its last. localStorage is left to its owner's rules. */
+const endTabSession = (): void => {
+  clearRetainedFileDeletions();
+  clearPerUserSessionStorage();
+  forgetTabFileState();
 };
 
 const AuthContextProvider = ({
@@ -270,12 +280,14 @@ const AuthContextProvider = ({
           const signIn = storedRedirect != null && isSafeRedirect(storedRedirect);
           const enter = () =>
             setUserContext({ user, token, isAuthenticated: true, redirect, signIn });
-          /** The tab's last account is checked as well as the owner (console #268). The owner and the write guard
-           * cover localStorage, but a tab also keeps its account's work in sessionStorage: the retained file
-           * deletions and the pending discards. When another account has signed in in another tab, the owner is
-           * already that account, so this tab loading as it matches the owner, and only this check clears that work
-           * before the new session starts. */
-          const clears = isOtherTabAccount(user) || storageOwnerDiffers(user);
+          /** One owner record per storage area (console #268). The tab's last account guards this tab's
+           * sessionStorage: another account than it drops the tab's own session work here, and nothing in
+           * localStorage. */
+          if (isOtherTabAccount(user)) {
+            endTabSession();
+          }
+          /** The owner guards localStorage, which every tab shares. */
+          const clears = storageOwnerDiffers(user);
           if (!clears) {
             recordStorageOwner(user);
             enter();

@@ -1014,6 +1014,13 @@ export const storePendingDiscardIds = (index: number, ids: string[]): void => {
   }
 };
 
+/** Forgets the paste marks this tab read from its sessionStorage, and tells the pending-discard readers to read
+ * theirs again, once that storage was cleared for another account (console #268). */
+export const forgetTabFileState = (): void => {
+  pastedTextFileIds.clear();
+  pendingDiscardListeners.forEach((listener) => listener());
+};
+
 export type PasteAsFileContext = {
   /** The user's `pasteLongTextAsFile` preference. */
   enabled: boolean;
