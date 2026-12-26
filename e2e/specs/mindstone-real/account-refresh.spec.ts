@@ -8,6 +8,7 @@
  * document starts: its first request carries no token at all.
  */
 import { expect, test } from '@playwright/test';
+import { LocalStorageKeys, LOCAL_STORAGE_KEYS_NOT_PER_USER } from 'librechat-data-provider';
 import type { APIRequestContext, BrowserContext, Page, Request, TestInfo } from '@playwright/test';
 import { PASSWORD, PEOPLE, login, needsRealGateway, registerPeople, session } from './real';
 
@@ -15,9 +16,12 @@ needsRealGateway();
 
 const SHORT_EXPIRY = Number(process.env.SESSION_EXPIRY || 0) > 0;
 const CHAT_SEND = /\/api\/agents\/chat\/(?!abort|resume|steer|active|status|stream)[^/?]+$/;
-/** The keys a person's last setup, picks and drafts are kept under in localStorage. */
-const PERSONAL_KEY =
-  /^(lastConversationSetup|lastSelectedModel|lastSelectedTools|lastSelectedSpec|LAST_MCP_|LAST_CODE_TOGGLE_|LAST_MEMORY_TOGGLE_|agent_id__|assistant_id__|textDraft_|filesDraft_)/;
+/** The keys, and key prefixes, one account's own state is kept under in localStorage: every
+ * `LocalStorageKeys` value except the ones the code lists as not per user. */
+const PER_USER_KEYS = (Object.values(LocalStorageKeys) as string[]).filter(
+  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),
+);
+const isPerUserKey = (key: string) => PER_USER_KEYS.some((prefix) => key.startsWith(prefix));
 
 /** Whether `text` holds `marker` as written or base64 encoded (drafts are kept encoded). */
 function holds(text: string, marker: string) {
@@ -254,7 +258,7 @@ test.describe('the default token life', () => {
     await context.close();
   });
 
-  test('reverse read: after a refresh for another account, the tab reads no names or plan as that account before it loads fresh', async ({
+  test('reverse read: after the change, the tab loads fresh before it reads the model names or a plan', async ({
     browser,
   }, testInfo) => {
     const context = await browser.newContext();
@@ -305,7 +309,111 @@ test.describe('the default token life', () => {
     await context.close();
   });
 
-  test('text: what is typed before the change goes out only as the account the tab shows', async ({
+  test('late 401: a 401 that arrives while the tab loads fresh does not send it to sign-in, and the tab lands on a new chat', async ({
+    browser,
+  }, testInfo) => {
+    const context = await browser.newContext();
+    const seen = record(context);
+    const page = await context.newPage();
+    const documents: string[] = [];
+    page.on('request', (r) => {
+      if (r.isNavigationRequest() && r.frame() === page.mainFrame()) {
+        documents.push(new URL(r.url()).pathname);
+      }
+    });
+    const visits: string[] = [];
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame()) visits.push(new URL(frame.url()).pathname);
+    });
+    await signInForm(page, 'one');
+    await send(page, 'LATE-ONE-TEXT');
+    await page.waitForURL(/\/c\/[0-9a-f-]{36}$/, { timeout: 60_000 });
+    const oneConvo = page.url().split('/c/')[1];
+    await page.waitForTimeout(3_000);
+    await page
+      .locator(
+        '[data-testid="new-chat-button"]:visible, [data-testid="header-new-chat-button"]:visible',
+      )
+      .first()
+      .click({ timeout: 10_000 });
+    await page.waitForURL(/\/c\/new$/, { timeout: 30_000 });
+    await page.waitForTimeout(2_000);
+    await markDocument(page);
+
+    await twoSignsInHere(context);
+    const from = seen.length;
+    const visitsFrom = visits.length;
+    const documentsFrom = documents.length;
+    // The fresh load's document is held until the late answers below have been handled.
+    let documentStarted!: () => void;
+    const started = new Promise<void>((resolve) => (documentStarted = resolve));
+    let releaseDocument!: () => void;
+    const released = new Promise<void>((resolve) => (releaseDocument = resolve));
+    await page.route(
+      (url) => /\/c\/new$/.test(url.pathname),
+      async (route) => {
+        if (!route.request().isNavigationRequest()) {
+          await route.fallback();
+          return;
+        }
+        documentStarted();
+        await released;
+        await route.fallback().catch(() => undefined);
+      },
+    );
+    // The first GET answers 401 at once, which starts the refresh (for User two). Every other GET
+    // already sent is held, and answers 401 only once the fresh load's document has been requested.
+    const stub = { first: '', late: [] as string[], released: false };
+    await page.route(
+      (url) => /\/api\//.test(url.pathname) && !/\/api\/auth\//.test(url.pathname),
+      async (route) => {
+        const r = route.request();
+        if (stub.released || !isAxiosGet(r)) {
+          await route.fallback();
+          return;
+        }
+        const what = `${r.method()} ${r.url().replace(/^https?:\/\/[^/]+/, '')}`;
+        if (stub.first) {
+          await started;
+          stub.late.push(what);
+        } else {
+          stub.first = what;
+        }
+        await route
+          .fulfill({
+            status: 401,
+            contentType: 'application/json',
+            body: '{"message":"Unauthorized"}',
+          })
+          .catch(() => undefined);
+      },
+    );
+    // She opens her conversation again, so its requests go out together.
+    await page.evaluate((id) => {
+      window.history.pushState({}, '', `/c/${id}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, oneConvo);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([started, new Promise((resolve) => (timer = setTimeout(resolve, 30_000)))]);
+    clearTimeout(timer);
+    // A timer here, not the page's: the page's own waits hold while its navigation is held.
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    stub.released = true;
+    releaseDocument();
+    await loadedFresh(page, seen, from).catch(() => undefined);
+    await page.waitForTimeout(3_000);
+    await attach(testInfo, seen);
+
+    expect(stub.first).toMatch(/^GET /);
+    expect(stub.late.length).toBeGreaterThan(0);
+    expect(documents.slice(documentsFrom).filter((p) => /\/login$/.test(p))).toEqual([]);
+    expect(visits.slice(visitsFrom).filter((p) => /\/login$/.test(p))).toEqual([]);
+    expect(seen.slice(from).filter((s) => s.as === 'TWO' && s.url.includes(oneConvo))).toEqual([]);
+    await loadedFresh(page, seen, from);
+    await context.close();
+  });
+
+  test("text: after the change, the tab's typed text is sent only by the tab that loads fresh", async ({
     browser,
   }, testInfo) => {
     const context = await browser.newContext();
@@ -362,6 +470,15 @@ test.describe('the default token life', () => {
     expect(holds(Object.values(hers).join('\n'), 'STORAGE-ONE-PREFIX')).toBe(true);
     expect(holds(Object.values(hers).join('\n'), 'STORAGE-ONE-DRAFT')).toBe(true);
     expect(herKeys.length).toBeGreaterThan(0);
+    // Every other key kept for one account, as itself and as a prefix (the way per-conversation keys
+    // are written). The mark is a JSON string, so the app can still parse a key it reads.
+    await page.evaluate((keys) => {
+      const mark = JSON.stringify('STORAGE-ONE-MARK');
+      for (const key of keys) {
+        localStorage.setItem(key, localStorage.getItem(key) ?? mark);
+        localStorage.setItem(`${key}row`, mark);
+      }
+    }, PER_USER_KEYS);
     await markDocument(page);
 
     await twoSignsInHere(context);
@@ -387,7 +504,9 @@ test.describe('the default token life', () => {
       .slice(sent)
       .find((s) => s.method === 'POST' && CHAT_SEND.test(s.url)) as Seen;
 
-    expect(Object.keys(atLoad).filter((k) => PERSONAL_KEY.test(k))).toEqual([]);
+    expect(PER_USER_KEYS.length).toBeGreaterThan(0);
+    expect(Object.keys(atLoad).filter(isPerUserKey)).toEqual([]);
+    expect(holds(JSON.stringify(atLoad), 'STORAGE-ONE-MARK')).toBe(false);
     expect(holds(JSON.stringify(atLoad), 'STORAGE-ONE-PREFIX')).toBe(false);
     expect(holds(JSON.stringify(atLoad), 'STORAGE-ONE-DRAFT')).toBe(false);
     expect(shown).not.toContain('STORAGE-ONE-DRAFT');

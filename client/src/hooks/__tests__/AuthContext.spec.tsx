@@ -776,4 +776,38 @@ describe('AuthContextProvider: the session answers for another account', () => {
     expect(assign.mock.calls).toEqual([['/c/new']]);
     expect(draftsAtLoad).toEqual([[]]);
   });
+
+  it('when clearing the client state fails, storage is still cleared before the new chat page loads', async () => {
+    const personal = ['textDraft_conv-1', 'lastConversationSetup_0', 'lastAgentModel'];
+    const leftAtLoad: string[][] = [];
+    const assign = jest.fn(() =>
+      leftAtLoad.push(Object.keys(localStorage).filter((k) => personal.includes(k))),
+    );
+    Object.defineProperty(window, 'location', {
+      value: { ...savedLocation, assign },
+      writable: true,
+      configurable: true,
+    });
+    for (const key of personal) {
+      localStorage.setItem(key, 'ONE');
+    }
+    mockClearStates.mockImplementationOnce(() => Promise.reject(new Error('clear failed')));
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    renderProvider();
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent(ACCOUNT_CHANGE_RELOAD_EVENT, {
+          detail: { href: '/c/new' },
+          cancelable: true,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    consoleError.mockRestore();
+
+    expect(assign.mock.calls).toEqual([['/c/new']]);
+    expect(leftAtLoad).toEqual([[]]);
+  });
 });

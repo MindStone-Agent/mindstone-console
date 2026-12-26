@@ -27,6 +27,7 @@ import {
   SESSION_KEY,
   isSafeRedirect,
   getPostLoginRedirect,
+  clearLocalStorage,
   clearComposerDraftStorage,
   clearRetainedFileDeletions,
   openFileDeletionRetention,
@@ -346,9 +347,13 @@ const AuthContextProvider = ({
           await clearStates();
         } catch (error) {
           console.error('Clearing client state before the fresh load failed:', error);
+        } finally {
+          /** localStorage outlives the load and the in-memory state does not, so it is cleared
+           * here too, before the load, even when the step above failed part way. */
+          clearLocalStorage();
+          endSessionClientState();
+          window.location.assign(href);
         }
-        endSessionClientState();
-        window.location.assign(href);
       })();
     };
     window.addEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, onAccountChange);

@@ -92,6 +92,7 @@ jest.mock('librechat-data-provider', () => ({
 }));
 
 import useSSE from '~/hooks/SSE/useSSE';
+import useEventHandlers from '~/hooks/SSE/useEventHandlers';
 
 const submission = {
   conversation: { conversationId: 'conv-1' },
@@ -211,6 +212,30 @@ describe('useSSE', () => {
       expect(forTab).toHaveBeenCalledTimes(1);
       expect(dispatch).not.toHaveBeenCalled();
       expect(sse.stream).toHaveBeenCalledTimes(1);
+      unmount();
+    });
+
+    it('while the tab loads fresh, a 401 on the stream shows no error', async () => {
+      let pending = false;
+      jest.spyOn(request, 'isFreshLoadPending').mockImplementation(() => pending);
+      jest.spyOn(request, 'refreshTokenForTab').mockImplementation(async () => {
+        pending = true;
+        return null;
+      });
+      const { unmount } = renderHook(() => useSSE(submission, chatHelpers));
+      const sse = mockSSEInstances.at(-1)!;
+      const handlers = (useEventHandlers as jest.Mock).mock.results.at(-1)?.value as {
+        errorHandler: jest.Mock;
+      };
+      chatHelpers.setIsSubmitting.mockClear();
+
+      await act(async () => {
+        await sse.listeners.error({ responseCode: 401 } as unknown as MessageEvent);
+      });
+
+      expect(sse.stream).toHaveBeenCalledTimes(1);
+      expect(chatHelpers.setIsSubmitting).not.toHaveBeenCalled();
+      expect(handlers.errorHandler).not.toHaveBeenCalled();
       unmount();
     });
 

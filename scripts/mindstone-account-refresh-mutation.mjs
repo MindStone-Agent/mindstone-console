@@ -31,6 +31,25 @@ const RSSE_SPEC = 'src/hooks/SSE/__tests__/useResumableSSE.spec.ts';
 const SSE_SPEC = 'src/hooks/SSE/__tests__/useSSE.spec.ts';
 const AUTH_SPEC = 'src/hooks/__tests__/AuthContext.spec.tsx';
 const OTHER = 'a refresh that answers for another account';
+const LOCAL_STORAGE = 'client/src/utils/localStorage.ts';
+const LOCAL_STORAGE_SPEC = 'src/utils/__tests__/localStorage.test.ts';
+const READS = 'reads the account as a text or number id, else an OpenID `sub` under its `iss`:';
+const LATE =
+  'a request sent before the change that answers 401 after it does not send the tab to sign-in:';
+/** The listener's clear-then-load block in AuthContext.tsx, as written. */
+const AUTH_CLEAR_BLOCK = [
+  '        try {',
+  '          await clearStates();',
+  '        } catch (error) {',
+  "          console.error('Clearing client state before the fresh load failed:', error);",
+  '        } finally {',
+  '          /** localStorage outlives the load and the in-memory state does not, so it is cleared',
+  '           * here too, before the load, even when the step above failed part way. */',
+  '          clearLocalStorage();',
+  '          endSessionClientState();',
+  '          window.location.assign(href);',
+  '        }',
+].join('\n');
 
 /** A refresh that takes whatever token comes back, the way every path did before the compare. */
 const RAW = (retry) =>
@@ -151,7 +170,7 @@ const MUTANTS = [
     id: 'M4',
     name: 'navigate without clearing',
     file: 'client/src/hooks/AuthContext.tsx',
-    find: "        try {\n          await clearStates();\n        } catch (error) {\n          console.error('Clearing client state before the fresh load failed:', error);\n        }\n        endSessionClientState();\n        window.location.assign(href);",
+    find: AUTH_CLEAR_BLOCK,
     replace: '        window.location.assign(href);',
     kills: [
       [
@@ -161,6 +180,109 @@ const MUTANTS = [
       ],
     ],
     browser: { title: 'storage:' },
+  },
+  {
+    id: 'M5',
+    name: 'the sign-in redirect ignores a pending fresh load',
+    file: REQUEST,
+    find: '  if (isAuthRedirectInProgress() || isFreshLoadPending()) {',
+    replace: '  if (isAuthRedirectInProgress()) {',
+    kills: [
+      [DP, REQUEST_SPEC, `${OTHER} ${LATE} axios`],
+      [DP, REQUEST_SPEC, `${OTHER} ${LATE} fetch`],
+    ],
+    browser: { title: 'late 401:' },
+  },
+  {
+    id: 'M6',
+    name: 'an OpenID subject compared without its issuer',
+    file: REQUEST,
+    find: "  if (typeof sub === 'string' && sub !== '' && typeof iss === 'string' && iss !== '') {\n    return JSON.stringify(['oidc', iss, sub]);",
+    replace:
+      "  if (typeof sub === 'string' && sub !== '') {\n    return JSON.stringify(['oidc', sub]);",
+    kills: [
+      [DP, REQUEST_SPEC, `${OTHER} ${READS} the same \`sub\` under another \`iss\``],
+      [DP, REQUEST_SPEC, `${OTHER} ${READS} a \`sub\` with no \`iss\` on both`],
+    ],
+  },
+  {
+    id: 'M7',
+    name: 'a missing id counts as the same account',
+    file: REQUEST,
+    find: "    if (account === '' || account !== accountIdOfToken(token)) {",
+    replace: "    if (account !== '' && account !== accountIdOfToken(token)) {",
+    kills: [
+      [DP, REQUEST_SPEC, `${OTHER} ${READS} a \`sub\` with no \`iss\` on both`],
+      [DP, REQUEST_SPEC, `${OTHER} ${READS} boolean ids`],
+    ],
+  },
+  {
+    id: 'M8',
+    name: 'one key left out of the clear',
+    file: LOCAL_STORAGE,
+    find: '  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),\n);',
+    replace:
+      '  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER) && key !== LocalStorageKeys.LAST_AGENT_MODEL,\n);',
+    kills: [
+      [
+        'client',
+        LOCAL_STORAGE_SPEC,
+        'clearLocalStorage clears every key kept for one account, read from LocalStorageKeys, and keeps the rest',
+      ],
+    ],
+    browser: { title: 'storage:' },
+  },
+  {
+    id: 'M9a',
+    name: 'the resumable stream hook ignores a pending fresh load',
+    file: 'client/src/hooks/SSE/useResumableSSE.ts',
+    find: '            if (!isCurrentSubscription() || request.isFreshLoadPending()) {',
+    replace: '            if (!isCurrentSubscription()) {',
+    kills: [
+      [
+        'client',
+        RSSE_SPEC,
+        'useResumableSSE while the tab loads fresh, a 401 on the stream neither reconnects nor ends the run',
+      ],
+    ],
+  },
+  {
+    id: 'M9b',
+    name: 'the stream hook ignores a pending fresh load',
+    file: 'client/src/hooks/SSE/useSSE.ts',
+    find: '          if (request.isFreshLoadPending()) {\n            return;\n          }\n          if (!token) {',
+    replace: '          if (!token) {',
+    kills: [
+      [
+        'client',
+        SSE_SPEC,
+        'useSSE a 401 on the stream while the tab loads fresh, a 401 on the stream shows no error',
+      ],
+    ],
+  },
+  {
+    id: 'M10',
+    name: 'a clear error aborts the load',
+    file: 'client/src/hooks/AuthContext.tsx',
+    find: AUTH_CLEAR_BLOCK,
+    replace: [
+      '        try {',
+      '          await clearStates();',
+      '        } catch (error) {',
+      "          console.error('Clearing client state before the fresh load failed:', error);",
+      '          return;',
+      '        }',
+      '        clearLocalStorage();',
+      '        endSessionClientState();',
+      '        window.location.assign(href);',
+    ].join('\n'),
+    kills: [
+      [
+        'client',
+        AUTH_SPEC,
+        'AuthContextProvider: the session answers for another account when clearing the client state fails, storage is still cleared before the new chat page loads',
+      ],
+    ],
   },
 ];
 

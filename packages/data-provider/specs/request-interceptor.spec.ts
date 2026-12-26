@@ -1074,6 +1074,125 @@ describe('a refresh that answers for another account', () => {
     expect(hrefs).toEqual(['/c/new']);
     expect(assign).not.toHaveBeenCalled();
   });
+
+  it('a request sent before the change that answers 401 after it does not send the tab to sign-in: axios', async () => {
+    setTokenHeader(ONE);
+    const { assign, hrefWrites } = trackLocation();
+    const late = createDeferred<void>();
+    mockAdapter.mockImplementation((config: RetryableAdapterConfig) => {
+      if (config.url?.includes('/api/auth/refresh') === true) {
+        return createAdapterResponse(config, { token: TWO });
+      }
+      if (config.url?.includes('/api/convos') === true) {
+        return late.promise.then(() => create401Error(config));
+      }
+      return create401Error(config);
+    });
+
+    const sentBefore = axios.get('/api/convos').catch(() => 'rejected');
+    await waitForAdapterCall('/api/convos');
+    await axios.get('/api/messages').catch(() => undefined);
+    expect(assign.mock.calls).toEqual([['/c/new']]);
+
+    late.resolve();
+    expect(await sentBefore).toBe('rejected');
+
+    expect(hrefWrites).toEqual([]);
+    expect(assign.mock.calls).toEqual([['/c/new']]);
+    expect(getCallsForUrl('/api/convos')).toHaveLength(1);
+    expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
+  });
+
+  it('a request sent before the change that answers 401 after it does not send the tab to sign-in: fetch', async () => {
+    setTokenHeader(ONE);
+    const { assign, hrefWrites } = trackLocation();
+    serve(TWO);
+    const late = createDeferred<void>();
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(() => late.promise.then(() => new Response(null, { status: 401 })));
+
+    const sentBefore = dataRequest.authenticatedFetch('/api/agents/chat/MindStone', {
+      method: 'POST',
+      body: '{"text":"ONE-TEXT"}',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    await axios.get('/api/messages').catch(() => undefined);
+    expect(assign.mock.calls).toEqual([['/c/new']]);
+
+    late.resolve();
+    const response = await sentBefore;
+
+    expect(response.status).toBe(401);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(hrefWrites).toEqual([]);
+    expect(assign.mock.calls).toEqual([['/c/new']]);
+    fetchSpy.mockRestore();
+  });
+
+  const ISSUER = 'https://idp.example';
+  it.each([
+    [
+      'an OpenID token for the same person (`sub` under the same `iss`, no `id`)',
+      jwtOf({ sub: 'person-a', iss: ISSUER, n: 'old' }),
+      jwtOf({ sub: 'person-a', iss: ISSUER, n: 'new' }),
+      false,
+    ],
+    [
+      'an OpenID token for another person (another `sub`, the same `iss`)',
+      jwtOf({ sub: 'person-a', iss: ISSUER }),
+      jwtOf({ sub: 'person-b', iss: ISSUER }),
+      true,
+    ],
+    [
+      'the same `sub` under another `iss`',
+      jwtOf({ sub: 'person-a', iss: ISSUER }),
+      jwtOf({ sub: 'person-a', iss: 'https://other-idp.example' }),
+      true,
+    ],
+    [
+      'a `sub` with no `iss` on both',
+      jwtOf({ sub: 'person-a', n: 'old' }),
+      jwtOf({ sub: 'person-a', n: 'new' }),
+      true,
+    ],
+    [
+      'an id before and only `sub` and `iss` after',
+      createJwt(undefined, 'person-a'),
+      jwtOf({ sub: 'person-a', iss: ISSUER }),
+      true,
+    ],
+    [
+      'only `sub` and `iss` before and an id after',
+      jwtOf({ sub: 'person-a', iss: ISSUER }),
+      createJwt(undefined, 'person-a'),
+      true,
+    ],
+    ['object ids', createJwt(undefined, { a: 1 }), createJwt(undefined, { b: 2 }), true],
+    [
+      'array ids with the same items',
+      createJwt(undefined, ['a']),
+      createJwt(undefined, ['a']),
+      true,
+    ],
+    ['boolean ids', createJwt(undefined, true), createJwt(undefined, true), true],
+  ])(
+    'reads the account as a text or number id, else an OpenID `sub` under its `iss`: %s',
+    async (_name, before, after, reloads) => {
+      setTokenHeader(before as string);
+      const { assign } = trackLocation();
+      serve(after as string);
+
+      const result = await axios.get('/api/messages').then(
+        (r) => r.data,
+        () => 'rejected',
+      );
+
+      expect(result).toEqual(reloads ? 'rejected' : { ok: true });
+      expect(assign).toHaveBeenCalledTimes(reloads ? 1 : 0);
+    },
+  );
 });
 
 describe('axios 401 interceptor — a disabled account (MindStone Console #160)', () => {

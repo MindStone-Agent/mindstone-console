@@ -1,4 +1,4 @@
-import { LocalStorageKeys } from 'librechat-data-provider';
+import { LocalStorageKeys, LOCAL_STORAGE_KEYS_NOT_PER_USER } from 'librechat-data-provider';
 import { clearAllConversationStorage, clearLocalStorage } from '../localStorage';
 
 describe('clearAllConversationStorage', () => {
@@ -48,6 +48,30 @@ describe('clearLocalStorage', () => {
 
     expect(localStorage.getItem(`${LocalStorageKeys.FILES_DRAFT}new`)).toBeNull();
     expect(localStorage.getItem(`${LocalStorageKeys.TEXT_DRAFT}new`)).toBeNull();
+    expect(localStorage.getItem('unrelated-key')).toBe('keep-me');
+  });
+
+  it('clears every key kept for one account, read from LocalStorageKeys, and keeps the rest', () => {
+    const perUser = (Object.values(LocalStorageKeys) as string[]).filter(
+      (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),
+    );
+    const kept = Object.keys(LOCAL_STORAGE_KEYS_NOT_PER_USER);
+    expect(perUser.length).toBeGreaterThan(0);
+    for (const key of perUser) {
+      localStorage.setItem(key, 'ONE');
+      localStorage.setItem(`${key}conv-1`, 'ONE');
+    }
+    for (const key of kept) {
+      localStorage.setItem(key, 'kept');
+    }
+    localStorage.setItem('unrelated-key', 'keep-me');
+
+    clearLocalStorage();
+
+    expect(Object.keys(localStorage).filter((k) => perUser.some((p) => k.startsWith(p)))).toEqual(
+      [],
+    );
+    expect(kept.map((key) => localStorage.getItem(key))).toEqual(kept.map(() => 'kept'));
     expect(localStorage.getItem('unrelated-key')).toBe('keep-me');
   });
 

@@ -1554,6 +1554,35 @@ describe('useResumableSSE', () => {
     unmount();
   });
 
+  it('while the tab loads fresh, a 401 on the stream neither reconnects nor ends the run', async () => {
+    jest.useFakeTimers();
+    (request.refreshTokenForTab as jest.Mock).mockImplementation(async () => {
+      (request.isFreshLoadPending as jest.Mock).mockReturnValue(true);
+      return null;
+    });
+    const submission = buildSubmission();
+    const chatHelpers = buildChatHelpers();
+
+    const { unmount } = renderHook(() => useResumableSSE(submission, chatHelpers));
+    await flushMicrotasks();
+    const sse = getLastSSE();
+    const streams = mockSSEInstances.length;
+    mockSetIsSubmitting.mockClear();
+
+    await act(async () => {
+      sse._emit('error', { responseCode: 401 });
+      await Promise.resolve();
+    });
+    await advanceRetryTimer(60_000);
+
+    expect(request.refreshTokenForTab).toHaveBeenCalledTimes(1);
+    expect(sse.close).not.toHaveBeenCalled();
+    expect(mockSSEInstances).toHaveLength(streams);
+    expect(mockSetIsSubmitting).not.toHaveBeenCalled();
+    expect(mockErrorHandler).not.toHaveBeenCalled();
+    unmount();
+  });
+
   it('withholds live Stop until the start response installs a generation epoch', async () => {
     let resolveStart: ((value: { streamId: string; generationCreatedAt: number }) => void) | null =
       null;

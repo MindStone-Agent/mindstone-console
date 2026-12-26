@@ -305,7 +305,8 @@ export const PASSWORD_CHANGE_REQUIRED_EVENT = 'mindstone:password-change-require
 
 /** `reason`: an error code the sign-in page explains (MindStone Console #160: `account_disabled`). */
 const redirectToLoginOnce = (reason?: string) => {
-  if (isAuthRedirectInProgress()) {
+  /** While the tab loads fresh for the account now signed in, that load is where it goes. */
+  if (isAuthRedirectInProgress() || isFreshLoadPending()) {
     return;
   }
 
@@ -325,7 +326,7 @@ const getBearerToken = () => {
   return authorization.slice('Bearer '.length);
 };
 
-type JwtPayload = { exp?: unknown; id?: unknown; _id?: unknown };
+type JwtPayload = { exp?: unknown; id?: unknown; _id?: unknown; sub?: unknown; iss?: unknown };
 
 const decodeJwtPayload = (token: string): JwtPayload | null => {
   const payload = token.split('.')[1];
@@ -351,11 +352,28 @@ const getJwtExpiryMs = (token: string) => {
   return typeof exp === 'number' ? exp * 1000 : null;
 };
 
-/** The account a token is for: its payload's `id`, else `_id`, as text; empty when unreadable. */
+/**
+ * The account a token is for, as text to compare; empty when unreadable, which counts as another
+ * account. The rule follows `getSessionPrincipal` (`client/src/utils/session.ts`): the app's own
+ * token names its user by `id` (here also `_id`), and with OpenID token reuse the token is the
+ * provider's, which names its subject as `sub` under an issuer `iss` and carries no `id`. An id
+ * counts only as non-empty text or a finite number (a number and the same number as text are one
+ * account). Two differences from `getSessionPrincipal`, both in the safe direction: a `sub` counts
+ * only with a non-empty `iss`, and a token that names no one is unknown here, not its own text. An id
+ * and an OpenID subject never compare equal.
+ */
 const accountIdOfToken = (token: string): string => {
   const payload = decodeJwtPayload(token);
   const id = payload?.id ?? payload?._id;
-  return id == null ? '' : String(id);
+  if ((typeof id === 'string' && id !== '') || (typeof id === 'number' && Number.isFinite(id))) {
+    return JSON.stringify(['id', String(id)]);
+  }
+  const sub = payload?.sub;
+  const iss = payload?.iss;
+  if (typeof sub === 'string' && sub !== '' && typeof iss === 'string' && iss !== '') {
+    return JSON.stringify(['oidc', iss, sub]);
+  }
+  return '';
 };
 
 const shouldRefreshBeforeRequest = (url?: string) => {
@@ -426,9 +444,7 @@ async function _authenticatedFetch(url: string, options?: RequestInit): Promise<
   }
 
   if (!refreshedToken) {
-    if (!isFreshLoadPending()) {
-      redirectToLoginOnce();
-    }
+    redirectToLoginOnce();
     return response;
   }
 
@@ -520,9 +536,7 @@ if (typeof window !== 'undefined') {
             return await axios(originalRequest);
           }
 
-          if (!isFreshLoadPending()) {
-            redirectToLoginOnce();
-          }
+          redirectToLoginOnce();
           return Promise.reject(error);
         } catch {
           /** A rejected refresh (stale/invalid session → 401/403) must route to
