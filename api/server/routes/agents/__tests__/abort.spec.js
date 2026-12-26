@@ -24,6 +24,8 @@ const mockGenerationJobManager = {
 };
 
 const mockSaveMessage = jest.fn();
+/** The signed-in user's tenant, when a test gives one. */
+let mockAuthTenantId;
 
 const mockRecordScheduleOutcome = jest.fn();
 const mockBeginScheduledStop = jest.fn();
@@ -60,7 +62,7 @@ jest.mock('~/server/middleware', () => ({
   uaParser: (req, res, next) => next(),
   checkBan: (req, res, next) => next(),
   requireJwtAuth: (req, res, next) => {
-    req.user = { id: 'test-user-123' };
+    req.user = { id: 'test-user-123', ...(mockAuthTenantId && { tenantId: mockAuthTenantId }) };
     next();
   },
   moderateText: (req, res, next) => next(),
@@ -97,6 +99,7 @@ describe('Agent Abort Endpoint', () => {
     mockGenerationJobManager.getJob.mockReset();
     mockGenerationJobManager.abortJob.mockReset();
     mockGenerationJobManager.getActiveJobIdsForUser.mockReset();
+    mockAuthTenantId = undefined;
     mockSaveMessage.mockReset();
     mockSaveMessage.mockImplementation(async (_context, message) => message);
     mockRecordScheduleOutcome.mockReset();
@@ -109,23 +112,97 @@ describe('Agent Abort Endpoint', () => {
 
   describe('POST /chat/abort', () => {
     describe('Authorization', () => {
-      it("should return 403 when user tries to abort another user's job", async () => {
-        const jobStreamId = 'test-stream-123';
+      /** What a caller learns from an answer: its status, its protocol header and its body. */
+      const answerOf = (response) => ({
+        status: response.status,
+        protocol: response.headers['x-librechat-generation-protocol'],
+        body: response.body,
+      });
 
+      /** The answer to a stop for `jobStreamId` when nothing runs there. */
+      const missingAnswer = async (jobStreamId) => {
+        mockGenerationJobManager.getJob.mockResolvedValueOnce(null);
+        return answerOf(
+          await request(app).post('/api/agents/chat/abort').send({ conversationId: jobStreamId }),
+        );
+      };
+
+      it.each([
+        ["another user's generation", { userId: 'other-user-456' }, undefined],
+        [
+          "the same user id's generation in another tenant",
+          { userId: 'test-user-123', tenantId: 'tenant-a' },
+          'tenant-b',
+        ],
+      ])(
+        'a stop for %s answers exactly as a missing id, and stops and returns nothing',
+        async (_case, metadata, authTenantId) => {
+          const jobStreamId = 'test-stream-123';
+          mockAuthTenantId = authTenantId;
+          mockGenerationJobManager.getJob.mockResolvedValue({
+            createdAt: 1000,
+            status: 'running',
+            metadata: {
+              ...metadata,
+              scheduleId: 'schedule-1',
+              scheduledFor: '2026-12-26T12:00:00.000Z',
+            },
+          });
+
+          const response = await request(app)
+            .post('/api/agents/chat/abort')
+            .send({ conversationId: jobStreamId });
+
+          expect(answerOf(response)).toEqual(await missingAnswer(jobStreamId));
+          expect(response.status).toBe(404);
+          expect(response.body).toEqual({
+            error: 'Job not found',
+            streamId: jobStreamId,
+            generationProtocolVersion: 1,
+          });
+          expect(mockGenerationJobManager.abortJob).not.toHaveBeenCalled();
+          expect(mockBeginScheduledStop).not.toHaveBeenCalled();
+          expect(mockSaveMessage).not.toHaveBeenCalled();
+          expect(mockRecordScheduleOutcome).not.toHaveBeenCalled();
+        },
+      );
+
+      it("fences the owner's stop to the generation the owner check read", async () => {
+        mockGenerationJobManager.getJob.mockResolvedValue({
+          createdAt: 1000,
+          status: 'running',
+          metadata: { userId: 'test-user-123' },
+        });
+        mockGenerationJobManager.abortJob.mockResolvedValue({
+          success: false,
+          failureReason: 'generation_replaced',
+          jobData: null,
+          content: [],
+          text: '',
+        });
+
+        await request(app)
+          .post('/api/agents/chat/abort')
+          .send({ conversationId: 'test-stream-123' });
+
+        expect(mockGenerationJobManager.abortJob).toHaveBeenCalledWith(
+          'test-stream-123',
+          expect.objectContaining({ expectedCreatedAt: 1000 }),
+        );
+      });
+
+      it("logs a stop for another user's generation on the server", async () => {
         mockGenerationJobManager.getJob.mockResolvedValue({
           metadata: { userId: 'other-user-456' },
         });
 
-        const response = await request(app)
+        await request(app)
           .post('/api/agents/chat/abort')
-          .send({ conversationId: jobStreamId });
+          .send({ conversationId: 'test-stream-123' });
 
-        expect(response.status).toBe(403);
-        expect(response.body).toEqual({ error: 'Unauthorized', generationProtocolVersion: 1 });
         expect(mockLogger.warn).toHaveBeenCalledWith(
           expect.stringContaining('Unauthorized abort attempt'),
         );
-        expect(mockGenerationJobManager.abortJob).not.toHaveBeenCalled();
       });
 
       it('should allow abort when user owns the job', async () => {
@@ -177,8 +254,7 @@ describe('Agent Abort Endpoint', () => {
           .post('/api/agents/chat/abort')
           .send({ conversationId: jobStreamId });
 
-        expect(response.status).toBe(403);
-        expect(response.body).toEqual({ error: 'Unauthorized', generationProtocolVersion: 1 });
+        expect(answerOf(response)).toEqual(await missingAnswer(jobStreamId));
         expect(mockGenerationJobManager.abortJob).not.toHaveBeenCalled();
       });
     });

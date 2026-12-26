@@ -671,7 +671,7 @@ describe('SSE stream tenant isolation', () => {
       expect(mockGenerationJobManager.abortJob).not.toHaveBeenCalled();
     });
 
-    it('returns 403 when tenant does not match', async () => {
+    it('answers a tenant mismatch exactly as a missing job', async () => {
       mockUserId = 'user-123';
       mockTenantId = 'tenant-b';
 
@@ -681,11 +681,16 @@ describe('SSE stream tenant isolation', () => {
       });
 
       const res = await request(app).post('/agents/chat/abort').send({ streamId: 'stream-123' });
-      expect(res.status).toBe(403);
-      expect(res.body.error).toBe('Unauthorized');
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({
+        error: 'Job not found',
+        streamId: 'stream-123',
+        generationProtocolVersion: 1,
+      });
+      expect(mockGenerationJobManager.abortJob).not.toHaveBeenCalled();
     });
 
-    it('fails closed when the stored job owner is missing', async () => {
+    it('fails closed, as a missing job, when the stored job owner is missing', async () => {
       mockGenerationJobManager.getJob.mockResolvedValue({
         metadata: {},
         status: 'running',
@@ -697,7 +702,12 @@ describe('SSE stream tenant isolation', () => {
         generationCreatedAt: 1000,
       });
 
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({
+        error: 'Job not found',
+        streamId: 'stream-123',
+        generationProtocolVersion: 1,
+      });
       expect(mockGenerationJobManager.abortJob).not.toHaveBeenCalled();
     });
 

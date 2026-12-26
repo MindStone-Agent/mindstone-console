@@ -103,6 +103,17 @@ function sendGenerationJson(res, status, body, generationProtocolVersion) {
   return res.status(status).json({ ...body, generationProtocolVersion });
 }
 
+/** The answer for a resume of a generation that doesn't exist, and for one the caller
+ * doesn't own (another user's or another tenant's): the same status and body. */
+function sendNoPausedGeneration(res, generationProtocolVersion) {
+  return sendGenerationJson(
+    res,
+    404,
+    { error: 'No paused generation for this conversation' },
+    generationProtocolVersion,
+  );
+}
+
 /**
  * How long a resume waits on best-effort steering bookkeeping before answering
  * anyway. The approval is already consumed by that point, so a stalled Redis
@@ -716,20 +727,17 @@ const ResumeAgentController = async (req, res, next, initializeClient, addTitle)
 
   const job = await GenerationJobManager.getJob(streamId);
   if (!job) {
-    return sendGenerationJson(
-      res,
-      404,
-      { error: 'No paused generation for this conversation' },
-      generationProtocolVersion,
-    );
+    return sendNoPausedGeneration(res, generationProtocolVersion);
   }
   // Every persisted generation is owner-scoped. A missing/corrupt owner is
-  // not a legacy wildcard: fail closed before reading or resolving its action.
+  // not a legacy wildcard: fail closed before reading or resolving its action,
+  // and before a stale scheduled run is stopped below. Another user's or tenant's
+  // generation answers exactly as a missing one.
   if (job.metadata?.userId !== userId) {
-    return sendGenerationJson(res, 403, { error: 'Unauthorized' }, generationProtocolVersion);
+    return sendNoPausedGeneration(res, generationProtocolVersion);
   }
   if (hasTenantMismatch(job, req.user)) {
-    return sendGenerationJson(res, 403, { error: 'Unauthorized' }, generationProtocolVersion);
+    return sendNoPausedGeneration(res, generationProtocolVersion);
   }
   generationProtocolVersion = negotiateExistingGenerationProtocol(req, job);
   if (generationCreatedAt != null && job.createdAt !== generationCreatedAt) {

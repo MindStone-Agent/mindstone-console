@@ -100,6 +100,18 @@ function sendGenerationJson(res, status, body, generationProtocolVersion) {
   return res.status(status).json({ ...body, generationProtocolVersion });
 }
 
+/** A stop for a generation the caller doesn't own (another user's or another tenant's) gets
+ * this same answer as a stop for one that doesn't exist: nothing is stopped, and nothing
+ * about the generation is returned. */
+function sendAbortJobNotFound(res, streamId, generationProtocolVersion) {
+  return sendGenerationJson(
+    res,
+    404,
+    { error: 'Job not found', streamId },
+    generationProtocolVersion,
+  );
+}
+
 async function sendJoblessStatus(req, res, conversationId) {
   // The default completeJob path deletes the job record immediately, so the
   // jobless branch IS the common reload-after-terminal case — parked steers
@@ -678,11 +690,11 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
         logger.warn(
           `[AgentStream] Unauthorized abort attempt for ${jobStreamId} by user ${userId}`,
         );
-        return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);
+        return sendAbortJobNotFound(res, jobStreamId, requestProtocolVersion);
       }
 
       if (hasTenantMismatch(job, req.user)) {
-        return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);
+        return sendAbortJobNotFound(res, jobStreamId, requestProtocolVersion);
       }
       const generationProtocolVersion = negotiateExistingGenerationProtocol(req, job);
       responseProtocolVersion = generationProtocolVersion;
@@ -1058,12 +1070,7 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
     }
 
     logger.warn(`[AgentStream] Job not found for streamId: ${jobStreamId}`);
-    return sendGenerationJson(
-      res,
-      404,
-      { error: 'Job not found', streamId: jobStreamId },
-      requestProtocolVersion,
-    );
+    return sendAbortJobNotFound(res, jobStreamId, requestProtocolVersion);
   } catch (error) {
     logger.error('[AgentStream] Abort request failed', error);
     if (res.headersSent) {
