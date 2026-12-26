@@ -22,6 +22,7 @@ const { logger, SystemCapabilities } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireJwtAuth } = require('~/server/middleware');
 const { requireMindStoneAdmin } = require('~/server/services/MindStone/admin');
+const { requireMayDecideApprovals } = require('~/server/services/MindStone/approvalDeciders');
 const {
   gatewayBase,
   gatewayRequest,
@@ -39,6 +40,23 @@ const router = express.Router();
 
 const requireRead = requireCapability(SystemCapabilities.READ_CONFIGS, { platformOnly: true });
 const requireManage = requireCapability(SystemCapabilities.MANAGE_CONFIGS, { platformOnly: true });
+/**
+ * MindStone-Agent #786: deciding an approval (any POST under approvals/) also needs mayDecideApprovals,
+ * the one function the Teams Admin list uses too (services/MindStone/approvalDeciders.js), so a Teams card
+ * decides for exactly the people this route does.
+ */
+const requireApprovalDecider = requireMayDecideApprovals({
+  ok: false,
+  error: 'Deciding approvals is for Admins who can manage the configuration.',
+});
+function requireDeciderForDecisions(req, res, next) {
+  const segments = req.params.path;
+  const path = Array.isArray(segments) ? segments.join('/') : (segments ?? '');
+  if (req.method === 'POST' && path.startsWith('approvals/')) {
+    return requireApprovalDecider(req, res, next);
+  }
+  next();
+}
 
 router.use(
   requireJwtAuth,
@@ -675,270 +693,277 @@ function channelsPatchProblem(path, body) {
 }
 
 // Express 5 path syntax: a named wildcard, whose value is an array of segments.
-router.all('/admin/*path', requireForMethod, readKbDocument, readSkillDraft, async (req, res) => {
-  // Nothing here may be cached: the config is masked, but it is still the config.
-  res.set('Cache-Control', 'no-store');
-  const segments = req.params.path;
-  const path = Array.isArray(segments) ? segments.join('/') : (segments ?? '');
-  const segmentCount = Array.isArray(segments) ? segments.length : path.split('/').length;
-  const allowed = ALLOWED.some(
-    (rule) =>
-      rule.method === req.method &&
-      rule.path.test(path) &&
-      (rule.segments === undefined || rule.segments === segmentCount),
-  );
-  if (!allowed) {
-    return res.status(404).json({ ok: false, error: 'unknown MindStone admin endpoint' });
-  }
-  if (req.method === 'PATCH') {
-    const problem = channelsPatchProblem(path, req.body);
-    if (problem) {
-      return res.status(422).json({ ok: false, error: problem });
+router.all(
+  '/admin/*path',
+  requireForMethod,
+  requireDeciderForDecisions,
+  readKbDocument,
+  readSkillDraft,
+  async (req, res) => {
+    // Nothing here may be cached: the config is masked, but it is still the config.
+    res.set('Cache-Control', 'no-store');
+    const segments = req.params.path;
+    const path = Array.isArray(segments) ? segments.join('/') : (segments ?? '');
+    const segmentCount = Array.isArray(segments) ? segments.length : path.split('/').length;
+    const allowed = ALLOWED.some(
+      (rule) =>
+        rule.method === req.method &&
+        rule.path.test(path) &&
+        (rule.segments === undefined || rule.segments === segmentCount),
+    );
+    if (!allowed) {
+      return res.status(404).json({ ok: false, error: 'unknown MindStone admin endpoint' });
     }
-  }
-  // A local provider's key comes only from a stored secret or its own MINDSTONE_LOCAL_<ID>_API_KEY; Ollama
-  // Cloud's only from a stored secret, OLLAMA_API_KEY or MINDSTONE_OLLAMA_CLOUD_API_KEY.
-  const keySourceProblem = localProviderKeySourceProblem(req.method, path, req.body);
-  if (keySourceProblem) {
-    return res.status(400).json({ ok: false, error: keySourceProblem });
-  }
-  // A stored secret is used only by what stored it (the stored secret ownership rule): a key, token or secret
-  // header named by a secret whose name gives another owner is refused before the gateway is asked.
-  const secretOwnerProblem = storedSecretOwnerProblem(req.method, path, req.body);
-  if (secretOwnerProblem) {
-    return res.status(400).json({ ok: false, error: secretOwnerProblem });
-  }
-  const base = gatewayBase();
-  const token = process.env.MINDSTONE_GATEWAY_TOKEN;
-  const adminToken = process.env.MINDSTONE_ADMIN_TOKEN;
-  if (!base || !token || !adminToken) {
-    return res.status(503).json({
-      ok: false,
-      error:
-        'MINDSTONE_GATEWAY_URL, MINDSTONE_GATEWAY_TOKEN and MINDSTONE_ADMIN_TOKEN must be set on the Console server',
-    });
-  }
-  const userId = req.user?.id ?? req.user?._id;
-  if (!userId) {
-    return res.status(401).json({ ok: false, error: 'no signed-in user' });
-  }
-  /** Headers beyond the credentials and identity, which gatewayRequest adds. */
-  const headers = {};
-  const ifMatch = req.query?.ifMatch;
-  if (ifMatch !== undefined) {
-    // A present but malformed etag is refused rather than dropped, so a save
-    // never silently loses its stale-write guard.
-    if (typeof ifMatch !== 'string' || ifMatch.length > 100 || !/^"[0-9a-f]+"$/.test(ifMatch)) {
-      return res
-        .status(400)
-        .json({ ok: false, error: 'ifMatch must be the etag the settings page read' });
-    }
-    headers['if-match'] = ifMatch;
-  }
-  // Three queries reach the gateway, each on one path only: all=1 on the
-  // approvals list (decided actions too), lines on the log tail and source on
-  // one skill; nothing else from the browser's query string does.
-  let query = path === 'approvals' && req.query?.all === '1' ? '?all=1' : '';
-  if (
-    req.method === 'GET' &&
-    /^skills\/[a-z0-9-]+$/.test(path) &&
-    req.query?.source !== undefined
-  ) {
-    const source = req.query.source;
-    if (source !== 'installed' && source !== 'draft' && source !== 'builtin') {
-      return res
-        .status(400)
-        .json({ ok: false, error: 'source must be installed, draft or builtin' });
-    }
-    query = `?source=${source}`;
-  }
-  // lines: digits only here; the gateway checks the 1 to 500 range.
-  if (path === 'logs' && req.query?.lines !== undefined) {
-    const lines = req.query.lines;
-    if (typeof lines !== 'string' || !/^[0-9]{1,3}$/.test(lines)) {
-      return res
-        .status(400)
-        .json({ ok: false, error: 'lines must be a whole number from 1 to 500' });
-    }
-    query = `?lines=${lines}`;
-  }
-  // The learned-memory list's paging: limit as digits (the gateway checks 1 to 100) and before as a
-  // learned-memory id, and only on that list.
-  if (path === 'memory/learned') {
-    const params = [];
-    const { limit, before } = req.query ?? {};
-    if (limit !== undefined) {
-      if (typeof limit !== 'string' || !/^[0-9]{1,3}$/.test(limit)) {
-        return res
-          .status(400)
-          .json({ ok: false, error: 'limit must be a whole number from 1 to 100' });
+    if (req.method === 'PATCH') {
+      const problem = channelsPatchProblem(path, req.body);
+      if (problem) {
+        return res.status(422).json({ ok: false, error: problem });
       }
-      params.push(`limit=${limit}`);
     }
-    if (before !== undefined) {
-      if (typeof before !== 'string' || !LEARNED_ID.test(before)) {
-        return res.status(400).json({ ok: false, error: 'before must be a learned memory id' });
-      }
-      params.push(`before=${before}`);
+    // A local provider's key comes only from a stored secret or its own MINDSTONE_LOCAL_<ID>_API_KEY; Ollama
+    // Cloud's only from a stored secret, OLLAMA_API_KEY or MINDSTONE_OLLAMA_CLOUD_API_KEY.
+    const keySourceProblem = localProviderKeySourceProblem(req.method, path, req.body);
+    if (keySourceProblem) {
+      return res.status(400).json({ ok: false, error: keySourceProblem });
     }
-    query = params.length > 0 ? `?${params.join('&')}` : '';
-  }
-  // A memory's weights (#188): exactly one id, in a shape the gateway gives out; nothing else is passed on.
-  if (path === 'memory/weights') {
-    const id = req.query?.id;
-    if (typeof id !== 'string' || id.length > 1024 || !WEIGHTS_MEMORY_ID.test(id)) {
-      return res.status(400).json({ ok: false, error: "id must be a memory's id" });
+    // A stored secret is used only by what stored it (the stored secret ownership rule): a key, token or secret
+    // header named by a secret whose name gives another owner is refused before the gateway is asked.
+    const secretOwnerProblem = storedSecretOwnerProblem(req.method, path, req.body);
+    if (secretOwnerProblem) {
+      return res.status(400).json({ ok: false, error: secretOwnerProblem });
     }
-    query = `?id=${encodeURIComponent(id)}`;
-  }
-  const longWait = LONG_WAIT.paths.has(path);
-  // A browser that leaves a download stops it on the gateway, which frees its
-  // one download slot at once (#145).
-  const browserGone = new AbortController();
-  if (longWait) {
-    res.on('close', () => {
-      if (!res.writableEnded) {
-        browserGone.abort();
-      }
-    });
-  }
-  /** An error answer; once the headers have gone, its JSON ends the 200. */
-  const fail = (status, body) =>
-    res.headersSent ? res.end(JSON.stringify(body)) : res.status(status).json(body);
-  let heartbeat;
-  try {
-    // Each segment encoded again, as it arrived decoded: a KB folder name may hold a space, # or ? (MindStone-Agent #166).
-    const upstreamPath = Array.isArray(segments)
-      ? segments.map((segment) => encodeURIComponent(segment)).join('/')
-      : path;
-    // gatewayRequest never follows a redirect: fetch would carry the admin credential (and the body,
-    // which can hold a secret) to wherever it points.
-    const response = await gatewayRequest({
-      path: `/admin/${upstreamPath}`,
-      query,
-      method: req.method,
-      identity: { userId, role: 'admin' },
-      admin: true,
-      contentType: 'application/json',
-      headers,
-      body: req.method === 'GET' ? undefined : JSON.stringify(req.body ?? {}),
-      signal: AbortSignal.any([
-        AbortSignal.timeout(
-          ROUTE_TIMEOUT_MS[path] ??
-            (INGEST_PATH.test(path) || APPROVE_PATH.test(path) ? INGEST_TIMEOUT_MS : TIMEOUT_MS),
-        ),
-        browserGone.signal,
-      ]),
-    });
-    if (longWait && response.status === 200) {
-      // Accepted: a refusal (403, 409) came as its own status, before this.
-      res.status(200);
-      res.type('application/json');
-      res.flushHeaders();
-      heartbeat = setInterval(() => {
-        if (res.writableEnded || res.destroyed) {
-          return;
-        }
-        res.write('\n');
-        // Compression holds a small write back until it is flushed.
-        res.flush?.();
-      }, LONG_WAIT.heartbeatMs);
-    }
-    const text = await response.text();
-    let refusal;
-    try {
-      refusal = identityRefusal(response.status, JSON.parse(text));
-    } catch {
-      refusal = undefined;
-    }
-    if (refusal) {
-      // The gateway refused the Console's signed identity (a clock out of step, or a request to send again).
-      logger.error(
-        `[mindstone] the gateway refused the Console's signed identity (${refusal.body.code})`,
-      );
-      return fail(refusal.status, refusal.body);
-    }
-    if (response.status === 401) {
-      // The gateway refused the Console's own credentials. Passing 401 through
-      // would read as an expired session in the browser and log the admin out.
-      logger.error('[mindstone] the gateway refused the Console credentials (401)');
-      return fail(502, {
+    const base = gatewayBase();
+    const token = process.env.MINDSTONE_GATEWAY_TOKEN;
+    const adminToken = process.env.MINDSTONE_ADMIN_TOKEN;
+    if (!base || !token || !adminToken) {
+      return res.status(503).json({
         ok: false,
         error:
-          "the MindStone gateway refused the Console's credentials; check MINDSTONE_GATEWAY_TOKEN and MINDSTONE_ADMIN_TOKEN",
+          'MINDSTONE_GATEWAY_URL, MINDSTONE_GATEWAY_TOKEN and MINDSTONE_ADMIN_TOKEN must be set on the Console server',
       });
     }
-    // Only the gateway's own JSON answers pass through. A 5xx, or a body that
-    // isn't JSON (a proxy's HTML error page), can carry host paths or other
-    // internals, so it is logged here and the browser gets a generic 502.
-    let isJson = true;
-    try {
-      JSON.parse(text);
-    } catch {
-      isJson = false;
+    const userId = req.user?.id ?? req.user?._id;
+    if (!userId) {
+      return res.status(401).json({ ok: false, error: 'no signed-in user' });
     }
-    // One exception: undoing a learned memory answers 503 when nothing was undone (the memory index
-    // couldn't be updated, or the config couldn't be read), and the page shows why. Only a string
-    // error, bounded, goes on; anything else is the generic 502 below.
-    if (response.status === 503 && isJson && LEARNED_UNDO_PATH.test(path)) {
-      const error = JSON.parse(text)?.error;
-      if (typeof error === 'string' && error.length <= 300) {
-        return fail(503, { ok: false, error });
+    /** Headers beyond the credentials and identity, which gatewayRequest adds. */
+    const headers = {};
+    const ifMatch = req.query?.ifMatch;
+    if (ifMatch !== undefined) {
+      // A present but malformed etag is refused rather than dropped, so a save
+      // never silently loses its stale-write guard.
+      if (typeof ifMatch !== 'string' || ifMatch.length > 100 || !/^"[0-9a-f]+"$/.test(ifMatch)) {
+        return res
+          .status(400)
+          .json({ ok: false, error: 'ifMatch must be the etag the settings page read' });
       }
+      headers['if-match'] = ifMatch;
     }
-    if (response.status >= 500 || !isJson) {
-      logger.error(
-        `[mindstone] the gateway answered ${response.status}${isJson ? '' : ' with a body that is not JSON'}`,
-      );
-      return fail(502, { ok: false, error: "the MindStone gateway couldn't handle the request" });
-    }
-    // An agent created, changed or removed (console #250), an approved agent name change
-    // (MindStone-Agent #543) or an agents config change (such as a description saved in Settings): the
-    // model names' kept answer is dropped before the page hears back, so the names it reads next are
-    // the gateway's own.
-    let answer;
-    try {
-      answer = JSON.parse(text);
-    } catch {
-      answer = undefined;
-    }
+    // Three queries reach the gateway, each on one path only: all=1 on the
+    // approvals list (decided actions too), lines on the log tail and source on
+    // one skill; nothing else from the browser's query string does.
+    let query = path === 'approvals' && req.query?.all === '1' ? '?all=1' : '';
     if (
-      agentWriteChangesNames({ method: req.method, path, status: response.status, body: answer })
+      req.method === 'GET' &&
+      /^skills\/[a-z0-9-]+$/.test(path) &&
+      req.query?.source !== undefined
     ) {
-      clearNamesCache();
+      const source = req.query.source;
+      if (source !== 'installed' && source !== 'draft' && source !== 'builtin') {
+        return res
+          .status(400)
+          .json({ ok: false, error: 'source must be installed, draft or builtin' });
+      }
+      query = `?source=${source}`;
     }
-    if (res.headersSent) {
-      return res.end(text);
+    // lines: digits only here; the gateway checks the 1 to 500 range.
+    if (path === 'logs' && req.query?.lines !== undefined) {
+      const lines = req.query.lines;
+      if (typeof lines !== 'string' || !/^[0-9]{1,3}$/.test(lines)) {
+        return res
+          .status(400)
+          .json({ ok: false, error: 'lines must be a whole number from 1 to 500' });
+      }
+      query = `?lines=${lines}`;
     }
-    const etag = response.headers.get('etag');
-    if (etag) {
-      res.set('ETag', etag);
+    // The learned-memory list's paging: limit as digits (the gateway checks 1 to 100) and before as a
+    // learned-memory id, and only on that list.
+    if (path === 'memory/learned') {
+      const params = [];
+      const { limit, before } = req.query ?? {};
+      if (limit !== undefined) {
+        if (typeof limit !== 'string' || !/^[0-9]{1,3}$/.test(limit)) {
+          return res
+            .status(400)
+            .json({ ok: false, error: 'limit must be a whole number from 1 to 100' });
+        }
+        params.push(`limit=${limit}`);
+      }
+      if (before !== undefined) {
+        if (typeof before !== 'string' || !LEARNED_ID.test(before)) {
+          return res.status(400).json({ ok: false, error: 'before must be a learned memory id' });
+        }
+        params.push(`before=${before}`);
+      }
+      query = params.length > 0 ? `?${params.join('&')}` : '';
     }
-    res.status(response.status);
-    res.type('application/json');
-    return res.send(text);
-  } catch (error) {
-    // Logged here, never sent: a fetch error can quote a header value (the
-    // tokens) or a URL with credentials.
-    logger.error('[mindstone] gateway request failed', error);
-    if (browserGone.signal.aborted) {
-      // Nobody is waiting for an answer.
-      return;
+    // A memory's weights (#188): exactly one id, in a shape the gateway gives out; nothing else is passed on.
+    if (path === 'memory/weights') {
+      const id = req.query?.id;
+      if (typeof id !== 'string' || id.length > 1024 || !WEIGHTS_MEMORY_ID.test(id)) {
+        return res.status(400).json({ ok: false, error: "id must be a memory's id" });
+      }
+      query = `?id=${encodeURIComponent(id)}`;
     }
-    // The Console stopped waiting: the gateway may still be working on it (a
-    // long ingest), which isn't the same as a gateway that is down (#125).
-    if (error?.name === 'TimeoutError') {
-      return fail(504, {
-        ok: false,
-        error: "the MindStone gateway didn't answer in time; it may still finish",
-        code: 'gateway_timeout',
+    const longWait = LONG_WAIT.paths.has(path);
+    // A browser that leaves a download stops it on the gateway, which frees its
+    // one download slot at once (#145).
+    const browserGone = new AbortController();
+    if (longWait) {
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          browserGone.abort();
+        }
       });
     }
-    return fail(502, { ok: false, error: "the MindStone gateway didn't answer" });
-  } finally {
-    clearInterval(heartbeat);
-  }
-});
+    /** An error answer; once the headers have gone, its JSON ends the 200. */
+    const fail = (status, body) =>
+      res.headersSent ? res.end(JSON.stringify(body)) : res.status(status).json(body);
+    let heartbeat;
+    try {
+      // Each segment encoded again, as it arrived decoded: a KB folder name may hold a space, # or ? (MindStone-Agent #166).
+      const upstreamPath = Array.isArray(segments)
+        ? segments.map((segment) => encodeURIComponent(segment)).join('/')
+        : path;
+      // gatewayRequest never follows a redirect: fetch would carry the admin credential (and the body,
+      // which can hold a secret) to wherever it points.
+      const response = await gatewayRequest({
+        path: `/admin/${upstreamPath}`,
+        query,
+        method: req.method,
+        identity: { userId, role: 'admin' },
+        admin: true,
+        contentType: 'application/json',
+        headers,
+        body: req.method === 'GET' ? undefined : JSON.stringify(req.body ?? {}),
+        signal: AbortSignal.any([
+          AbortSignal.timeout(
+            ROUTE_TIMEOUT_MS[path] ??
+              (INGEST_PATH.test(path) || APPROVE_PATH.test(path) ? INGEST_TIMEOUT_MS : TIMEOUT_MS),
+          ),
+          browserGone.signal,
+        ]),
+      });
+      if (longWait && response.status === 200) {
+        // Accepted: a refusal (403, 409) came as its own status, before this.
+        res.status(200);
+        res.type('application/json');
+        res.flushHeaders();
+        heartbeat = setInterval(() => {
+          if (res.writableEnded || res.destroyed) {
+            return;
+          }
+          res.write('\n');
+          // Compression holds a small write back until it is flushed.
+          res.flush?.();
+        }, LONG_WAIT.heartbeatMs);
+      }
+      const text = await response.text();
+      let refusal;
+      try {
+        refusal = identityRefusal(response.status, JSON.parse(text));
+      } catch {
+        refusal = undefined;
+      }
+      if (refusal) {
+        // The gateway refused the Console's signed identity (a clock out of step, or a request to send again).
+        logger.error(
+          `[mindstone] the gateway refused the Console's signed identity (${refusal.body.code})`,
+        );
+        return fail(refusal.status, refusal.body);
+      }
+      if (response.status === 401) {
+        // The gateway refused the Console's own credentials. Passing 401 through
+        // would read as an expired session in the browser and log the admin out.
+        logger.error('[mindstone] the gateway refused the Console credentials (401)');
+        return fail(502, {
+          ok: false,
+          error:
+            "the MindStone gateway refused the Console's credentials; check MINDSTONE_GATEWAY_TOKEN and MINDSTONE_ADMIN_TOKEN",
+        });
+      }
+      // Only the gateway's own JSON answers pass through. A 5xx, or a body that
+      // isn't JSON (a proxy's HTML error page), can carry host paths or other
+      // internals, so it is logged here and the browser gets a generic 502.
+      let isJson = true;
+      try {
+        JSON.parse(text);
+      } catch {
+        isJson = false;
+      }
+      // One exception: undoing a learned memory answers 503 when nothing was undone (the memory index
+      // couldn't be updated, or the config couldn't be read), and the page shows why. Only a string
+      // error, bounded, goes on; anything else is the generic 502 below.
+      if (response.status === 503 && isJson && LEARNED_UNDO_PATH.test(path)) {
+        const error = JSON.parse(text)?.error;
+        if (typeof error === 'string' && error.length <= 300) {
+          return fail(503, { ok: false, error });
+        }
+      }
+      if (response.status >= 500 || !isJson) {
+        logger.error(
+          `[mindstone] the gateway answered ${response.status}${isJson ? '' : ' with a body that is not JSON'}`,
+        );
+        return fail(502, { ok: false, error: "the MindStone gateway couldn't handle the request" });
+      }
+      // An agent created, changed or removed (console #250), an approved agent name change
+      // (MindStone-Agent #543) or an agents config change (such as a description saved in Settings): the
+      // model names' kept answer is dropped before the page hears back, so the names it reads next are
+      // the gateway's own.
+      let answer;
+      try {
+        answer = JSON.parse(text);
+      } catch {
+        answer = undefined;
+      }
+      if (
+        agentWriteChangesNames({ method: req.method, path, status: response.status, body: answer })
+      ) {
+        clearNamesCache();
+      }
+      if (res.headersSent) {
+        return res.end(text);
+      }
+      const etag = response.headers.get('etag');
+      if (etag) {
+        res.set('ETag', etag);
+      }
+      res.status(response.status);
+      res.type('application/json');
+      return res.send(text);
+    } catch (error) {
+      // Logged here, never sent: a fetch error can quote a header value (the
+      // tokens) or a URL with credentials.
+      logger.error('[mindstone] gateway request failed', error);
+      if (browserGone.signal.aborted) {
+        // Nobody is waiting for an answer.
+        return;
+      }
+      // The Console stopped waiting: the gateway may still be working on it (a
+      // long ingest), which isn't the same as a gateway that is down (#125).
+      if (error?.name === 'TimeoutError') {
+        return fail(504, {
+          ok: false,
+          error: "the MindStone gateway didn't answer in time; it may still finish",
+          code: 'gateway_timeout',
+        });
+      }
+      return fail(502, { ok: false, error: "the MindStone gateway didn't answer" });
+    } finally {
+      clearInterval(heartbeat);
+    }
+  },
+);
 
 module.exports = router;
 module.exports.channelsPatchProblem = channelsPatchProblem;

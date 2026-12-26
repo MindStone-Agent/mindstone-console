@@ -7,6 +7,11 @@ jest.mock('~/models', () => ({
   ...jest.requireActual('~/models'),
   deleteAllUserSessions: jest.fn().mockResolvedValue(true),
 }));
+const mockRequestTeamsAdminsPush = jest.fn();
+// The signal the Teams Admin list's sender listens to (MindStone-Agent #786), with this test listening.
+require('~/server/services/MindStone/adminChangeSignal').onAdminChange((...args) =>
+  mockRequestTeamsAdminsPush(...args),
+);
 
 describe('banViolation', () => {
   let mongoServer;
@@ -46,6 +51,32 @@ describe('banViolation', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  it('a ban sends the Teams Admin list at once, after the ban is recorded (MindStone-Agent #786)', async () => {
+    const getLogStores = require('./getLogStores');
+    const banLogs = getLogStores('ban');
+    // What the push would read: whether the ban is already in the ban log when it is asked for.
+    let readAtPush;
+    mockRequestTeamsAdminsPush.mockImplementation(() => {
+      readAtPush = banLogs.get(errorMessage.user_id);
+      return readAtPush;
+    });
+    errorMessage.prev_count = 19;
+    errorMessage.violation_count = 20;
+    await banViolation(req, res, errorMessage);
+    expect(errorMessage.ban).toBe(true);
+    expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(1);
+    expect(mockRequestTeamsAdminsPush).toHaveBeenCalledWith();
+    expect(await readAtPush).toMatchObject({ type: 'someViolation' });
+  });
+
+  it('no ban, no Teams Admin list push (MindStone-Agent #786)', async () => {
+    errorMessage.prev_count = 1;
+    errorMessage.violation_count = 2;
+    await banViolation(req, res, errorMessage);
+    expect(errorMessage.ban).toBeFalsy();
+    expect(mockRequestTeamsAdminsPush).not.toHaveBeenCalled();
   });
 
   it('should not ban if BAN_VIOLATIONS are not enabled', async () => {

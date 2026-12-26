@@ -10,7 +10,19 @@
  * role it decided, and builds the rest here. Redirects are never followed (fetch would carry the
  * credentials, and the body, to wherever one points).
  */
-const { signMindStoneRequest, IDENTITY_SIGNATURE_HEADER } = require('@librechat/api');
+const {
+  signMindStoneRequest,
+  isConsoleSystemUserId,
+  CONSOLE_SYSTEM_USER_ID,
+  IDENTITY_SIGNATURE_HEADER,
+} = require('@librechat/api');
+
+/**
+ * The identity the Console's own calls use (MindStone-Agent #786): the agent names read
+ * (routes/mindstoneModelNames.js) and the Teams Admin list (services/MindStone/teamsAdmins.js). Each
+ * passes `system: true` with it; every other caller passes a person's id, a Mongo ObjectId string.
+ */
+const CONSOLE_IDENTITY = Object.freeze({ userId: CONSOLE_SYSTEM_USER_ID, role: 'admin' });
 
 /**
  * Header names only gatewayRequest sets: the credentials, the five identity headers and the signature. A caller's
@@ -46,6 +58,8 @@ function gatewayBase() {
  * @param {string} [options.contentType]
  * @param {Record<string, string>} [options.headers] - other headers (if-match); reserved names are dropped
  * @param {AbortSignal} [options.signal]
+ * @param {boolean} [options.system] - the Console itself is the caller: only then may the identity be the
+ *   Console's own user id (MindStone-Agent #786). Without it such a request throws and is never sent.
  */
 async function gatewayRequest({
   path,
@@ -57,7 +71,11 @@ async function gatewayRequest({
   contentType,
   headers: extra = {},
   signal,
+  system = false,
 }) {
+  if (system !== true && isConsoleSystemUserId(String(identity?.userId ?? ''))) {
+    throw new Error("the Console's own identity is reserved for the Console's own calls");
+  }
   const root = gatewayBase();
   const url = new URL(`${root}${path}${query}`);
   const callerHeaders = Object.fromEntries(
@@ -83,6 +101,7 @@ async function gatewayRequest({
     root,
     body: bytes,
     headers,
+    system: system === true,
   });
   if (signature) {
     headers[IDENTITY_SIGNATURE_HEADER] = signature;
@@ -125,6 +144,7 @@ function identityRefusal(status, json) {
 }
 
 module.exports = {
+  CONSOLE_IDENTITY,
   gatewayBase,
   gatewayRequest,
   identityRefusal,

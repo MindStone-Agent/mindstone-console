@@ -25,7 +25,9 @@ const {
 } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireMindStoneAdmin } = require('~/server/services/MindStone/admin');
+const { SystemRoles } = require('librechat-data-provider');
 const { refreshTeamsLinkRole, revokeTeamsLink } = require('~/server/services/MindStone/teamsLinks');
+const { requestTeamsAdminsPush } = require('~/server/services/MindStone/teamsAdmins');
 const { requireJwtAuth } = require('~/server/middleware');
 const { usernameSchema, passwordSchema, MIN_PASSWORD_LENGTH } = require('~/strategies/validators');
 const {
@@ -245,6 +247,53 @@ router.post('/', requireManage, async (req, res) => {
   }
 });
 
+const TEAMS_LINK_ROLE_UNCONFIRMED =
+  "The role changed, but its Teams link couldn't be updated. Revoke it on the Users page.";
+
+/**
+ * After a role change is saved: the account's Teams link takes the new role. The link's role picks its
+ * default agent (an Admin's is the shared agent), and it gates approval cards in Teams too
+ * (MindStone-Agent #786): a sender decides one only while their link's role is admin and they are on the
+ * Console's Admin list. So a move away from Admin must be confirmed: the refresh (a 200, or the gateway's
+ * JSON 404 for no link), or else the link revoked, as the Admin. Returns false only when neither was
+ * confirmed for a move away from Admin. Either way the Admin list is pushed right after.
+ */
+async function teamsLinkFollowsRole(req, target, role) {
+  const targetId = target._id.toString();
+  // Neither call throws today; one that did would count as unconfirmed, never as done.
+  const confirmed = (call) =>
+    Promise.resolve()
+      .then(call)
+      .catch(() => false);
+  try {
+    if (await confirmed(() => refreshTeamsLinkRole({ targetId, role }))) return true;
+    if (target.role !== SystemRoles.ADMIN || role === SystemRoles.ADMIN) {
+      // Toward Admin, or between other roles: a link left at its old role can only refuse a card, never
+      // allow one, so the change stands (the default agent catches up on the person's next request).
+      logger.warn(
+        '[mindstone-users] the Teams link role refresh after a role change was not confirmed',
+      );
+      return true;
+    }
+    if (
+      await confirmed(() =>
+        revokeTeamsLink({ targetId, targetRole: role, admin: revokingAdmin(req) }),
+      )
+    ) {
+      logger.warn(
+        '[mindstone-users] the Teams link role refresh after a move away from Admin was not confirmed, so the link was revoked',
+      );
+      return true;
+    }
+    logger.error(
+      '[mindstone-users] after a move away from Admin, neither the Teams link role refresh nor its revoke was confirmed',
+    );
+    return false;
+  } finally {
+    requestTeamsAdminsPush();
+  }
+}
+
 router.patch('/:id', requireManage, (req, res) =>
   users.withAdminChangeLock(async () => {
     try {
@@ -295,17 +344,15 @@ router.patch('/:id', requireManage, (req, res) =>
         failClosed: true,
       });
       const updated = await db.updateUser(target._id.toString(), data);
-      // MindStone-Agent #491: a linked Teams account's default agent follows the new role. Best effort: the role
-      // only picks the default (an Admin's is the shared agent), never access.
-      if (
-        data.role !== undefined &&
-        !(await refreshTeamsLinkRole({ targetId: target._id.toString(), role: data.role }))
-      ) {
-        logger.warn(
-          '[mindstone-users] the Teams link role refresh after a role change was not confirmed',
-        );
+      const item = users.toListItem(updated ?? { ...target, ...data });
+      if (data.role !== undefined && !(await teamsLinkFollowsRole(req, target, data.role))) {
+        // The role change itself is saved; the Admin list the gateway checks drops the person at the
+        // next push in any case.
+        return res
+          .status(502)
+          .json({ error: TEAMS_LINK_ROLE_UNCONFIRMED, code: 'teams_link_unconfirmed', user: item });
       }
-      return res.json({ user: users.toListItem(updated ?? { ...target, ...data }) });
+      return res.json({ user: item });
     } catch (error) {
       logger.error('[mindstone-users] edit failed', error?.message);
       return res.status(500).json({ error: 'Could not save the user.' });
@@ -335,6 +382,9 @@ router.post('/:id/reset-password', requireManage, async (req, res) => {
       password: await bcrypt.hash(password, 10),
       mustChangePassword: true,
     });
+    // MindStone-Agent #786: an account waiting to change its password can't decide approvals, in the
+    // Console or in Teams, until it does. Sent once the change is saved, whatever happens next.
+    requestTeamsAdminsPush();
     await users.revokeSessions(target._id);
     return res.json({ temporaryPassword: password });
   } catch (error) {
@@ -421,6 +471,8 @@ router.post('/:id/disable', requireManage, async (req, res) => {
         return false;
       });
       if (answered) return;
+      // MindStone-Agent #786: a disabled account is never on the Teams Admin list.
+      requestTeamsAdminsPush();
       // Disabled now, and admission rechecks refuse a disabled account, so nothing new starts.
       // Outside the Users lock: stopping can wait on drains, and other changes shouldn't queue.
       if (!(await cutOff(disabled.target, revokingAdmin(req)))) {
@@ -503,7 +555,10 @@ router.post('/:id/enable', requireManage, async (req, res) => {
         target,
         failClosed: true,
       });
-      return db.updateUser(target._id.toString(), { disabledAt: null });
+      const enabled = await db.updateUser(target._id.toString(), { disabledAt: null });
+      // MindStone-Agent #786: an enabled Admin is back on the Teams Admin list.
+      requestTeamsAdminsPush();
+      return enabled;
     });
     if (!updated) {
       return res.status(404).json({ error: 'No such user.' });
@@ -597,6 +652,9 @@ router.delete('/:id', requireManage, (req, res) =>
             ? "The delete didn't finish. If the account is still listed, try again. The server log has the details."
             : 'Could not delete the user.',
         });
+      } finally {
+        // MindStone-Agent #786: once a delete has begun, finished or not, the Teams Admin list is pushed.
+        if (started) requestTeamsAdminsPush();
       }
     }),
   ),

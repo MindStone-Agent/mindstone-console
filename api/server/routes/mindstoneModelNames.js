@@ -39,6 +39,7 @@ const {
   gatewayBase,
   gatewayRequest,
   identityRefusal,
+  CONSOLE_IDENTITY,
 } = require('~/server/services/MindStone/gateway');
 const { mindStoneUserLimiter } = require('~/server/middleware/limiters/mindstoneUserLimiter');
 
@@ -157,8 +158,9 @@ async function readNames() {
   if (!base || !token || !adminToken) return NOTHING;
   const response = await gatewayRequest({
     path: '/admin/status',
-    // The Console itself asks, not a user.
-    identity: { userId: 'mindstone-console', role: 'admin' },
+    // The Console itself asks, not a user (MindStone-Agent #786: only a `system` call may use this id).
+    identity: CONSOLE_IDENTITY,
+    system: true,
     admin: true,
     signal: AbortSignal.timeout(5_000),
   });

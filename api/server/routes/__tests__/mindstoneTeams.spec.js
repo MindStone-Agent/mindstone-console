@@ -263,6 +263,30 @@ describe('the revoke (MindStone-Agent #491)', () => {
     expect(signedFor(seen[0], 'refresh')).toMatchObject({ who: [TARGET, 'ADMIN'], verifies: true });
   });
 
+  it("a role refresh is confirmed only by a 200 or the gateway's JSON 404 (MindStone-Agent #786)", async () => {
+    const { refreshTeamsLinkRole } = require('~/server/services/MindStone/teamsLinks');
+    const cases = [
+      [{ status: 200, body: '{"ok":true}' }, true],
+      [{ status: 404, body: '{"ok":false,"error":"no link"}' }, true],
+      [{ status: 404, body: '<html>Not Found</html>', type: 'text/html' }, false],
+      [{ status: 404, body: 'Not Found', type: 'text/plain' }, false],
+      [{ status: 500, body: '{"ok":false}' }, false],
+      [{ status: 401, body: '{"ok":false,"code":"identity_signature_required"}' }, false],
+    ];
+    for (const [reply, confirmed] of cases) {
+      answer = () => reply;
+      expect([
+        reply.status,
+        reply.type ?? 'json',
+        await refreshTeamsLinkRole({ targetId: TARGET, role: 'USER' }),
+      ]).toEqual([reply.status, reply.type ?? 'json', confirmed]);
+    }
+    const saved = process.env.MINDSTONE_GATEWAY_URL;
+    process.env.MINDSTONE_GATEWAY_URL = 'http://127.0.0.1:1/v1';
+    expect(await refreshTeamsLinkRole({ targetId: TARGET, role: 'USER' })).toBe(false);
+    process.env.MINDSTONE_GATEWAY_URL = saved;
+  });
+
   it('a person deleting their own account unlinks as themselves', async () => {
     expect(await revokeTeamsLink({ targetId: TARGET, targetRole: 'USER' })).toBe(true);
     expect(seen.map((r) => [r.method, r.url])).toEqual([['DELETE', '/user/teams/link']]);

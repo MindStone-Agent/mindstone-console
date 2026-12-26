@@ -555,3 +555,71 @@ describe('checkBan middleware', () => {
     });
   });
 });
+
+/**
+ * MindStone-Agent #786: the Teams Admin list leaves out a banned account by isUserBanned, which must give
+ * exactly checkBan's answer for that account's user id, and change nothing.
+ */
+describe('isUserBanned (MindStone-Agent #786)', () => {
+  const { isUserBanned } = require('~/server/middleware/checkBan');
+  let originalEnv;
+  const USER = 'user123';
+
+  beforeEach(() => {
+    originalEnv = { ...process.env };
+    process.env.BAN_VIOLATIONS = 'true';
+    delete process.env.USE_REDIS;
+    mockBanLogs.opts.ttl = 7200000;
+  });
+
+  afterEach(() => {
+    process.env = originalEnv;
+    jest.clearAllMocks();
+    mockBanCacheGet.mockReset().mockResolvedValue(undefined);
+    mockBanLogsGet.mockReset().mockResolvedValue(undefined);
+  });
+
+  /** What checkBan decides for a request from this account with no IP: banned or not. */
+  async function checkBanSays() {
+    const req = createReq({ ip: undefined, user: { id: USER } });
+    const next = jest.fn();
+    await checkBan(req, createRes(), next);
+    return req.banned === true;
+  }
+
+  const cases = [
+    [
+      'bans off, with a ban recorded',
+      { env: 'false', log: { expiresAt: Date.now() + 60_000 } },
+      false,
+    ],
+    ['nothing recorded', {}, false],
+    ['the ban cache holds it', { cache: { expiresAt: Date.now() + 60_000 } }, true],
+    ['the ban log holds one still running', { log: { expiresAt: Date.now() + 60_000 } }, true],
+    ['the ban log holds one that ran out', { log: { expiresAt: Date.now() - 1 } }, false],
+    ['the ban log holds one with no end', { log: { type: 'concurrent' } }, true],
+    ['bans last no time at all', { ttl: 0, log: { expiresAt: Date.now() + 60_000 } }, false],
+  ];
+
+  it.each(cases)('%s: the same answer as checkBan', async (_name, setup, banned) => {
+    if (setup.env) process.env.BAN_VIOLATIONS = setup.env;
+    if (setup.ttl !== undefined) mockBanLogs.opts.ttl = setup.ttl;
+    const answer = (value) => async (key) => (key === USER ? value : undefined);
+    mockBanCacheGet.mockImplementation(answer(setup.cache));
+    mockBanLogsGet.mockImplementation(answer(setup.log));
+    expect(await isUserBanned(USER)).toBe(banned);
+    mockBanCacheSet.mockClear();
+    mockBanLogsDelete.mockClear();
+    // isUserBanned wrote nothing; checkBan, run after it, agrees.
+    expect(await checkBanSays()).toBe(banned);
+  });
+
+  it('reads the ban cache under its Redis key with Redis on, and writes or deletes nothing', async () => {
+    process.env.USE_REDIS = 'true';
+    mockBanLogsGet.mockResolvedValue({ expiresAt: Date.now() - 1 });
+    expect(await isUserBanned(USER)).toBe(false);
+    expect(mockBanCacheGet).toHaveBeenCalledWith(`ban_cache:user:${USER}`);
+    expect(mockBanCacheSet).not.toHaveBeenCalled();
+    expect(mockBanLogsDelete).not.toHaveBeenCalled();
+  });
+});
