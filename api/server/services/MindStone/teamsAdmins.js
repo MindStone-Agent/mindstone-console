@@ -8,15 +8,9 @@
  * change, Disable, Enable, Delete, a ban, an OpenID sign-in that demotes). Anything else that ends an
  * Admin (a direct database edit, a capability taken from the Admin role) reaches Teams at the next push.
  *
- * The list holds, by id only, every account the Console's own approve and reject routes let decide
- * (`POST /api/mindstone/admin/approvals/<id>/approve|reject`, routes/mindstone.js: the router's
- * requireCapability(ACCESS_ADMIN) and requireMindStoneAdmin, then requireManage), so a Teams card decides
- * for exactly the people the Approvals page does:
- * - role SystemRoles.ADMIN (isMindStoneAdmin, admin.js);
- * - holding `access:admin` in their own tenant, and `manage:configs` with `platformOnly` (a tenant's
- *   account counts only by a grant to it directly, never by a role's), by the same `hasCapability`
- *   requireCapability runs (middleware/roles/capabilities.js). A change to that gate in
- *   routes/mindstone.js changes this list too: keep them the same;
+ * The list holds, by id only, every account mayDecideApprovals (approvalDeciders.js) says yes to: the one
+ * function the Console's approve and reject routes also call, so a Teams card decides for exactly the
+ * people the Approvals page does (the Admin role, `access:admin`, `manage:configs` platform-only), and:
  * - enabled (`disabledAt` null, as countOtherEnabledAdmins in users.js reads it) and not mid-deletion
  *   (jwtStrategy.js refuses an account whose `agentTriggerDeletionStartedAt` is set);
  * - not banned by its user id, by the rule checkBan applies (isUserBanned in middleware/checkBan.js: the
@@ -51,13 +45,9 @@
 const mongoose = require('mongoose');
 const { SystemRoles } = require('librechat-data-provider');
 const { isLeader } = require('@librechat/api');
-const {
-  logger,
-  runAsSystem,
-  tenantStorage,
-  SystemCapabilities,
-} = require('@librechat/data-schemas');
+const { logger, runAsSystem, tenantStorage } = require('@librechat/data-schemas');
 const { CONSOLE_IDENTITY, gatewayRequest } = require('./gateway');
+const { onAdminChange } = require('./adminChangeSignal');
 const { teamsGatewayConfigured } = require('./teamsLinks');
 
 /**
@@ -67,7 +57,8 @@ const { teamsGatewayConfigured } = require('./teamsLinks');
  */
 function listDependencies() {
   return {
-    hasCapability: require('~/server/middleware/roles/capabilities').hasCapability,
+    // Called through the module object (approvalDeciders.mayDecideApprovals), never copied out of it.
+    approvalDeciders: require('./approvalDeciders'),
     isUserBanned: require('~/server/middleware/checkBan').isUserBanned,
   };
 }
@@ -87,7 +78,7 @@ function inAccountTenant(tenantId, fn) {
 
 /** The ids of the Console's current Admins, sorted. Throws when any check can't be made. */
 async function listTeamsAdmins() {
-  const { hasCapability, isUserBanned } = listDependencies();
+  const { approvalDeciders, isUserBanned } = listDependencies();
   // From the primary, with majority read concern, never a secondary (see the top of this file): the read
   // must see the change the push follows, or a higher sequence could carry an older view.
   const candidates = await runAsSystem(() =>
@@ -113,15 +104,11 @@ async function listTeamsAdmins() {
       tenantId: user.tenantId,
       idOnTheSource: user.idOnTheSource ?? null,
     };
-    // The approve route's gate (routes/mindstone.js): access:admin, then manage:configs platform-only.
-    const capable = await inAccountTenant(user.tenantId, () =>
-      hasCapability(subject, SystemCapabilities.ACCESS_ADMIN),
+    // The approve route's own check (approvalDeciders.js), in the account's tenant as its request would be.
+    const mayDecide = await inAccountTenant(user.tenantId, () =>
+      approvalDeciders.mayDecideApprovals(subject),
     );
-    if (capable !== true) continue;
-    const manages = await inAccountTenant(user.tenantId, () =>
-      hasCapability(subject, SystemCapabilities.MANAGE_CONFIGS, { platformOnly: true }),
-    );
-    if (manages === true) admins.push(id);
+    if (mayDecide === true) admins.push(id);
   }
   return admins.sort();
 }
@@ -248,6 +235,11 @@ function requestTeamsAdminsPush({ tick = false } = {}) {
   }
   return queued.promise;
 }
+
+// A change signaled where this module can't be loaded (an automatic ban, adminChangeSignal.js): a push now.
+onAdminChange(() => {
+  requestTeamsAdminsPush();
+});
 
 let timer = null;
 

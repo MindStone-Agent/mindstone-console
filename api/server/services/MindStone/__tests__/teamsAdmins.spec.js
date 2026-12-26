@@ -220,6 +220,48 @@ describe('the Admin list (MindStone-Agent #786)', () => {
     await db.revokeCapability(operatorGrant);
   });
 
+  it("asks the approve route's own function, mayDecideApprovals, for each candidate, and only its yes counts", async () => {
+    const deciders = require('../approvalDeciders');
+    const spy = jest
+      .spyOn(deciders, 'mayDecideApprovals')
+      .mockImplementation(async (subject) => subject.id === admins.a);
+    try {
+      expect(await sender.listTeamsAdmins()).toEqual([admins.a]);
+      expect(spy.mock.calls.map(([subject]) => subject.id).sort()).toEqual(
+        [admins.a, admins.b].sort(),
+      );
+      expect(spy.mock.calls[0][0]).toMatchObject({ role: SystemRoles.ADMIN });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('mayDecideApprovals needs the Admin role too: every capability granted directly is not enough', async () => {
+    const deciders = require('../approvalDeciders');
+    const { SystemCapabilities, runAsSystem } = require('@librechat/data-schemas');
+    const id = await makeUser('capable-user@example.com', { role: SystemRoles.USER });
+    const grants = [SystemCapabilities.ACCESS_ADMIN, SystemCapabilities.MANAGE_CONFIGS].map(
+      (capability) => ({
+        principalType: PrincipalType.USER,
+        principalId: id,
+        capability,
+      }),
+    );
+    for (const grant of grants) await db.grantCapability(grant);
+    try {
+      const ask = (role) =>
+        runAsSystem(() =>
+          deciders.mayDecideApprovals({ id, role, tenantId: undefined, idOnTheSource: null }),
+        );
+      expect(await ask(SystemRoles.USER)).toBe(false);
+      // The control: the same grants with the Admin role.
+      expect(await ask(SystemRoles.ADMIN)).toBe(true);
+      expect(await runAsSystem(() => deciders.mayDecideApprovals(undefined))).toBe(false);
+    } finally {
+      for (const grant of grants) await db.revokeCapability(grant);
+    }
+  });
+
   it('is exactly who the approve route lets decide: a tenant Admin only by a direct manage:configs grant', async () => {
     // The approve route's gate (routes/mindstone.js): access:admin in the account's tenant, the Admin role,
     // then manage:configs with platformOnly, which counts only a grant to the account itself when it has a
@@ -276,7 +318,11 @@ describe('the Admin list (MindStone-Agent #786)', () => {
       principalId: SystemRoles.ADMIN,
       capability: SystemCapabilities.MANAGE_CONFIGS,
     };
-    const direct = { principalType: PrincipalType.USER, principalId: admins.a, capability: grant.capability };
+    const direct = {
+      principalType: PrincipalType.USER,
+      principalId: admins.a,
+      capability: grant.capability,
+    };
     await db.revokeCapability(grant);
     try {
       expect(await sender.listTeamsAdmins()).toEqual([]);
@@ -583,6 +629,14 @@ describe('the push (MindStone-Agent #786)', () => {
     expect(maxConcurrent).toBe(1);
     expect(received(seen[1]).body.admins).toContain(late);
     expect(received(seen[1]).body.sequence).toBe(received(seen[0]).body.sequence + 1);
+  });
+
+  it('pushes, as a change, on the admin-change signal (an automatic ban)', async () => {
+    mockIsLeader.mockResolvedValue(false);
+    require('../adminChangeSignal').adminChanged();
+    await until(() => seen.length === 1);
+    await until(() => concurrent === 0);
+    expect(received(seen[0]).body.admins).toEqual([admins.a, admins.b].sort());
   });
 
   it('starts at boot, then every 60 s on an unref’d timer', async () => {

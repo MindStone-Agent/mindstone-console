@@ -8,9 +8,10 @@ jest.mock('~/models', () => ({
   deleteAllUserSessions: jest.fn().mockResolvedValue(true),
 }));
 const mockRequestTeamsAdminsPush = jest.fn();
-jest.mock('~/server/services/MindStone/teamsAdmins', () => ({
-  requestTeamsAdminsPush: (...args) => mockRequestTeamsAdminsPush(...args),
-}));
+// The signal the Teams Admin list's sender listens to (MindStone-Agent #786), with this test listening.
+require('~/server/services/MindStone/adminChangeSignal').onAdminChange((...args) =>
+  mockRequestTeamsAdminsPush(...args),
+);
 
 describe('banViolation', () => {
   let mongoServer;

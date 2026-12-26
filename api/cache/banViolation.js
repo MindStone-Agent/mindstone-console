@@ -81,9 +81,8 @@ const banViolation = async (req, res, errorMessage) => {
   errorMessage.ban_duration = duration;
 
   // MindStone-Agent #786: a banned account leaves the Teams Admin list now, not at the next 60 s push.
-  // Loaded here, not at the top: this module is loaded by the CLI scripts and the cache, before the
-  // gateway's settings and models are.
-  require('~/server/services/MindStone/teamsAdmins').requestTeamsAdminsPush();
+  // Through the signal, not the sender itself, which loads the ban check (a load cycle).
+  require('~/server/services/MindStone/adminChangeSignal').adminChanged();
 
   return;
 };
