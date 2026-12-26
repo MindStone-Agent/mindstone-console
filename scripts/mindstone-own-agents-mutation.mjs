@@ -8,8 +8,8 @@
  * ConvoLink.tsx), and one account after another in one tab: a User agent's model the caller's list doesn't hold is
  * never kept (buildDefaultConvo.ts), nothing the last account's chat left in the address reaches the next
  * account (redirect.ts, AuthContext.tsx), and a page load as another account starts without the last account's
- * saved chat setup and drafts, in its tab or a new one, once the clear has finished (AuthContext.tsx,
- * localStorage.ts).
+ * saved chat setup and drafts, in its tab or a new one, once the clear has finished, and a tab saves per-user
+ * data only while the saved data's owner is its own account (AuthContext.tsx, localStorage.ts).
  *
  * Each mutant breaks one rule in the real code; a test named for that rule must then fail on an assertion. A mutant
  * counts as killed only when all of this holds:
@@ -142,6 +142,12 @@ const A18 = account(
 );
 const A16 = account(
   "A16 a page load as another account than the saved data's owner, in a new tab, waits for a slow clear before it signs in",
+);
+const A19 = account(
+  'A19 a tab signed in as one account saves none of its chat setup, drafts, toggles or pins once the saved data belongs to another account',
+);
+const A20 = account(
+  'A20 a tab signed in as one account saves none of them once the saved data has no owner (signed out elsewhere)',
 );
 const MENTION_BIDI = [
   CLIENT,
@@ -526,6 +532,30 @@ const MUTANTS = [
       },
     ],
     kills: [A16],
+  },
+  {
+    id: 'MS17',
+    name: 'a per-user save made whoever owns the saved data (the write guard removed)',
+    edits: [
+      {
+        file: LOCAL_STORAGE,
+        find: '  if (isPerUserStorageKey(key) && !storageOwnedByThisTab()) {\n',
+        replace: '  if (false) {\n',
+      },
+    ],
+    kills: [A19, A20],
+  },
+  {
+    id: 'MS18',
+    name: 'a per-user save refused only for another owner, not for none',
+    edits: [
+      {
+        file: LOCAL_STORAGE,
+        find: '    return owner != null && owner === storageTabAccount;\n',
+        replace: '    return owner == null || owner === storageTabAccount;\n',
+      },
+    ],
+    kills: [A20],
   },
   {
     id: 'MB1',

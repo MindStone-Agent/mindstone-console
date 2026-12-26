@@ -1,5 +1,6 @@
 import debounce from 'lodash/debounce';
 import { Constants, LocalStorageKeys } from 'librechat-data-provider';
+import { saveLocalStorageItem } from './localStorage';
 import { isPasteSubmitted } from './files';
 
 export type PendingTextAttachmentDraft = {
@@ -274,7 +275,7 @@ const getLocalStorageItem = (key: string): string | null => {
 
 const setLocalStorageItem = (key: string, value: string): void => {
   try {
-    localStorage.setItem(key, value);
+    saveLocalStorageItem(key, value);
   } catch {
     // Quota or disabled storage must not abort paste/upload recovery.
   }
@@ -575,7 +576,7 @@ const readTabPresence = (tabId: string): TabPresence | null => {
 
 const writeTabPresence = (tabId: string, presence: TabPresence): void => {
   try {
-    localStorage.setItem(`${TAB_PRESENCE_KEY_PREFIX}${tabId}`, JSON.stringify(presence));
+    saveLocalStorageItem(`${TAB_PRESENCE_KEY_PREFIX}${tabId}`, JSON.stringify(presence));
   } catch {
     // A tab that cannot record a heartbeat reads as gone, which only ever releases its claims.
   }
@@ -1120,7 +1121,7 @@ export const migrateFilesDraft = (fromId: string, toId: string): string => {
 
   removeLocalStorageItem(key);
   try {
-    localStorage.setItem(`${LocalStorageKeys.FILES_DRAFT}${toId}`, record);
+    saveLocalStorageItem(`${LocalStorageKeys.FILES_DRAFT}${toId}`, record);
     return toId;
   } catch {
     /** Storage cannot hold the record even with the source freed, so put it back rather than

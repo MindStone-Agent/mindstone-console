@@ -32,6 +32,7 @@ import type {
 } from 'librechat-data-provider';
 import type { QueryClient } from '@tanstack/react-query';
 import type { ExtendedFile } from '~/common';
+import { saveLocalStorageItem } from './localStorage';
 
 export const partialTypes = ['text/x-'];
 
@@ -778,7 +779,7 @@ export const markPasteSubmitted = (fileId?: string | null): void => {
   }
   const bounded = Object.fromEntries(entries);
   try {
-    localStorage.setItem(SUBMITTED_PASTES_STORAGE_KEY, JSON.stringify(bounded));
+    saveLocalStorageItem(SUBMITTED_PASTES_STORAGE_KEY, JSON.stringify(bounded));
     submittedPastesCache = null;
   } catch {
     /** The write is the protection, so a failure has to be remembered in memory at least: this

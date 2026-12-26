@@ -52,6 +52,53 @@ export function recordStorageOwner(user: { id?: unknown; _id?: unknown } | null 
   }
 }
 
+/** The account this tab is signed in as, for the write guard (console #268); empty while it is signed out. */
+let storageTabAccount = '';
+
+/** Sets the account this tab is signed in as, or none for `undefined` (console #268). */
+export function setStorageTabAccount(
+  user: { id?: unknown; _id?: unknown } | null | undefined,
+): void {
+  storageTabAccount = accountIdOf(user);
+}
+
+/**
+ * Whether this tab may save per-user data (console #268): the owner written for the browser is the account this tab
+ * is signed in as. No owner (a logout elsewhere removed it) or another account's (a sign-in elsewhere wrote it)
+ * refuses the save, as does a tab that is signed out or storage that can't be read.
+ */
+export function storageOwnedByThisTab(): boolean {
+  if (storageTabAccount === '') return false;
+  try {
+    const owner = localStorage.getItem(LocalStorageKeys.STORAGE_OWNER);
+    return owner != null && owner === storageTabAccount;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The one way the client writes localStorage (console #268). A per-user key is written only while this tab owns the
+ * browser's per-user data (`storageOwnedByThisTab`); any other key is written as `setItem` writes it. Says whether it
+ * wrote; throws what `setItem` throws.
+ */
+export function saveLocalStorageItem(key: string, value: string): boolean {
+  if (isPerUserStorageKey(key) && !storageOwnedByThisTab()) {
+    return false;
+  }
+  localStorage.setItem(key, value);
+  return true;
+}
+
+/** localStorage for a library that takes a storage object, with its writes through `saveLocalStorageItem`. */
+export const guardedLocalStorage = {
+  getItem: (key: string): string | null => localStorage.getItem(key),
+  setItem: (key: string, value: string): void => {
+    saveLocalStorageItem(key, value);
+  },
+  removeItem: (key: string): void => localStorage.removeItem(key),
+};
+
 export function getLocalStorageItems() {
   const items = {
     lastSelectedModel: localStorage.getItem(LocalStorageKeys.LAST_MODEL) ?? '',

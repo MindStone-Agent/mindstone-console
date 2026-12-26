@@ -14,6 +14,7 @@ import type { AgentForm, AgentModelPanelProps, StringOption } from '~/common';
 import { pruneAgentModelParameters, resolveAgentParameterSettings } from './parameters';
 import { componentMapping } from '~/components/SidePanel/Parameters/components';
 import { useGetEndpointsQuery, useGetStartupConfig } from '~/data-provider';
+import { saveLocalStorageItem } from '~/utils/localStorage';
 import { useLocalize, useHasAccess } from '~/hooks';
 import { useLiveAnnouncer } from '~/Providers';
 import { Panel } from '~/common';
@@ -174,9 +175,9 @@ export default function ModelPanel({
                         modelsData[resolveModelCatalogKey(value, modelsData)]?.[0] ?? '';
                       field.onChange(value);
                       setValue('model', nextModel);
-                      localStorage.setItem(LocalStorageKeys.LAST_AGENT_PROVIDER, value);
+                      saveLocalStorageItem(LocalStorageKeys.LAST_AGENT_PROVIDER, value);
                       if (nextModel) {
-                        localStorage.setItem(LocalStorageKeys.LAST_AGENT_MODEL, nextModel);
+                        saveLocalStorageItem(LocalStorageKeys.LAST_AGENT_MODEL, nextModel);
                       } else {
                         localStorage.removeItem(LocalStorageKeys.LAST_AGENT_MODEL);
                       }
@@ -227,9 +228,9 @@ export default function ModelPanel({
                     searchPlaceholder={localize('com_ui_select_model')}
                     setValue={(value) => {
                       field.onChange(value);
-                      localStorage.setItem(LocalStorageKeys.LAST_AGENT_PROVIDER, provider);
+                      saveLocalStorageItem(LocalStorageKeys.LAST_AGENT_PROVIDER, provider);
                       if (value) {
-                        localStorage.setItem(LocalStorageKeys.LAST_AGENT_MODEL, value);
+                        saveLocalStorageItem(LocalStorageKeys.LAST_AGENT_MODEL, value);
                       } else {
                         localStorage.removeItem(LocalStorageKeys.LAST_AGENT_MODEL);
                       }

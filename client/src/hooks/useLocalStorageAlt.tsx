@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState, useCallback } from 'react';
+import { saveLocalStorageItem } from '~/utils/localStorage';
 
 export default function useLocalStorage<T>(
   key: string,
@@ -19,9 +20,9 @@ export default function useLocalStorage<T>(
     const item = localStorage.getItem(key);
 
     if (!item && !storageCondition) {
-      localStorage.setItem(key, JSON.stringify(defaultValue));
+      saveLocalStorageItem(key, JSON.stringify(defaultValue));
     } else if (!item && storageCondition && storageCondition(defaultValue)) {
-      localStorage.setItem(key, JSON.stringify(defaultValue));
+      saveLocalStorageItem(key, JSON.stringify(defaultValue));
     }
 
     const initialValue = item && item !== 'undefined' ? JSON.parse(item) : defaultValue;
@@ -52,8 +53,10 @@ export default function useLocalStorage<T>(
       try {
         setValue(value);
         const storeLocal = () => {
-          localStorage.setItem(key, JSON.stringify(value));
-          window?.dispatchEvent(new StorageEvent('storage', { key }));
+          /** A save the write guard refused (console #268) has nothing new to announce. */
+          if (saveLocalStorageItem(key, JSON.stringify(value))) {
+            window?.dispatchEvent(new StorageEvent('storage', { key }));
+          }
         };
         if (!storageCondition) {
           storeLocal();

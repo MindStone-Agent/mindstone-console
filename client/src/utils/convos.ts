@@ -14,6 +14,7 @@ import type { TConversation, GroupedConversations } from 'librechat-data-provide
 import type { InvalidateQueryFilters } from '@tanstack/react-query';
 import type { InfiniteData } from '@tanstack/react-query';
 import { isTemporaryConversation } from './conversation';
+import { saveLocalStorageItem } from './localStorage';
 
 // Date group helpers
 export const dateKeys = {
@@ -570,7 +571,7 @@ export function storeEndpointSettings(conversation: TConversation | null) {
   }
   const lastModel = JSON.parse(localStorage.getItem(LocalStorageKeys.LAST_MODEL) ?? '{}');
   lastModel[endpoint] = model;
-  localStorage.setItem(LocalStorageKeys.LAST_MODEL, JSON.stringify(lastModel));
+  saveLocalStorageItem(LocalStorageKeys.LAST_MODEL, JSON.stringify(lastModel));
 }
 
 // Add

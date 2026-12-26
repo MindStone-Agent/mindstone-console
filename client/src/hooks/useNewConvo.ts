@@ -51,6 +51,7 @@ import { supersedeNavigation } from './Conversations/useNavigateToConvo';
 import useGetConversation from './Conversations/useGetConversation';
 import useAssistantListMap from './Assistants/useAssistantListMap';
 import { clearUploadRecovery } from './Files/useFileHandling';
+import { saveLocalStorageItem } from '~/utils/localStorage';
 import { useResetChatBadges } from './useChatBadges';
 import { useApplyModelSpecEffects } from './Agents';
 import { useAgentsMapContext } from '~/Providers';
@@ -465,7 +466,7 @@ const useNewConvo = (index = 0) => {
         );
         removeTabAttachmentPresence(discardedFileIds, index);
         setFiles(new Map());
-        localStorage.setItem(LocalStorageKeys.FILES_TO_DELETE, JSON.stringify({}));
+        saveLocalStorageItem(LocalStorageKeys.FILES_TO_DELETE, JSON.stringify({}));
         if (!saveDrafts && filesToDelete.length > 0) {
           /** Another tab's draft or live presence wins over this reset's cleanup: its chip or sent
            * message may still reference the same server upload. The discarded draft keys are

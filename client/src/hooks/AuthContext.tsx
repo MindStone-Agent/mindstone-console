@@ -32,6 +32,7 @@ import {
   clearLocalStorage,
   recordStorageOwner,
   storageOwnerDiffers,
+  setStorageTabAccount,
   withoutChatSettings,
   recordSignedInAccount,
   clearComposerDraftStorage,
@@ -107,6 +108,8 @@ const AuthContextProvider = ({
       debounce((userContext: TUserContext & { signIn?: boolean }) => {
         const { token, isAuthenticated, redirect, signIn = false } = userContext;
         const user = withAccountId(userContext.user);
+        /** Per-user data is saved only while the browser's owner is this account (console #268). */
+        setStorageTabAccount(isAuthenticated ? user : undefined);
         setUser(user);
         setToken(token);
         setTokenHeader(token);
@@ -267,6 +270,11 @@ const AuthContextProvider = ({
           const signIn = storedRedirect != null && isSafeRedirect(storedRedirect);
           const enter = () =>
             setUserContext({ user, token, isAuthenticated: true, redirect, signIn });
+          /** The tab's last account is checked as well as the owner (console #268). The owner and the write guard
+           * cover localStorage, but a tab also keeps its account's work in sessionStorage: the retained file
+           * deletions and the pending discards. When another account has signed in in another tab, the owner is
+           * already that account, so this tab loading as it matches the owner, and only this check clears that work
+           * before the new session starts. */
           const clears = isOtherTabAccount(user) || storageOwnerDiffers(user);
           if (!clears) {
             recordStorageOwner(user);

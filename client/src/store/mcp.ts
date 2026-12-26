@@ -1,32 +1,26 @@
 import { atom } from 'jotai';
-import { atomFamily, atomWithStorage } from 'jotai/utils';
+import { atomFamily } from 'jotai/utils';
 import { Constants, LocalStorageKeys } from 'librechat-data-provider';
-import { createTabIsolatedStorage } from './jotai-utils';
-
-/**
- * Tab-isolated storage for MCP values — prevents cross-tab sync so that
- * each tab's MCP server selections are independent (especially for new chats
- * which all share the same `LAST_MCP_new` localStorage key).
- */
-const mcpTabIsolatedStorage = createTabIsolatedStorage<string[]>();
+import { createStorageAtom, createTabIsolatedAtom } from './jotai-utils';
 
 /**
  * Creates a storage atom for MCP values per conversation
- * Uses atomFamily to create unique atoms for each conversation ID
+ * Uses atomFamily to create unique atoms for each conversation ID.
+ * Tab-isolated storage prevents cross-tab sync so that each tab's MCP server
+ * selections are independent (especially for new chats which all share the
+ * same `LAST_MCP_new` localStorage key).
  */
 export const mcpValuesAtomFamily = atomFamily((conversationId: string | null) => {
   const key = conversationId ?? Constants.NEW_CONVO;
   const storageKey = `${LocalStorageKeys.LAST_MCP_}${key}`;
 
-  return atomWithStorage<string[]>(storageKey, [], mcpTabIsolatedStorage, { getOnInit: true });
+  return createTabIsolatedAtom<string[]>(storageKey, []);
 });
 
 /**
  * Global storage atom for MCP pinned state (shared across all conversations)
  */
-export const mcpPinnedAtom = atomWithStorage<boolean>(LocalStorageKeys.PIN_MCP_, true, undefined, {
-  getOnInit: true,
-});
+export const mcpPinnedAtom = createStorageAtom<boolean>(LocalStorageKeys.PIN_MCP_, true);
 
 /**
  * Server initialization state - shared globally so chat dropdown and settings panel

@@ -31,6 +31,9 @@
  *   B13j the same new tab as User one keeps her saved draft and her model, in its header and first send
  *        (control). The box itself restores a new chat's draft only once the tab that wrote it has been gone for
  *        its presence window, as before
+ *   B13k a tab left open as User one keeps saving after User two signs in by the form in another tab of the
+ *        browser; a new tab then opened as User two holds neither her draft nor her model, in its box, header,
+ *        storage, first send or saved conversation
  *   B13f a signed-in caller's link naming someone else's own agent never keeps it, for the Admin and for a User
  *   B14  the names answer held 3 s: the picker opens as a menu for an owner, the header never shows a raw id,
  *        and a message sent at once goes to the agent the User picked
@@ -713,6 +716,55 @@ test('B13j: a new tab as User one keeps her draft and her model (control)', asyn
   expect(seen.body.model).toBe('mindstone/analyst');
   expect((await session(tab)).id).toBe((await session(one)).id);
   await tab.context().close();
+});
+
+test('B13k: a tab left open as User one keeps saving after User two signs in by the form in another tab: a new tab as User two holds neither her draft nor her model', async ({
+  browser,
+}) => {
+  const draft = 'B13K-ONE-DRAFT-3f9a';
+  const sends: string[] = [];
+  const context = await watchedContext(browser, sends);
+  const page = await context.newPage();
+  await page.goto('/login');
+  await signInAs(page, 'one');
+  await page.goto('/c/new');
+  await page.getByTestId('text-input').waitFor();
+  // User two signs in by the sign-in form in another tab of the same browser.
+  await context.clearCookies();
+  const other = await context.newPage();
+  await other.goto('/login');
+  await signInAs(other, 'two');
+  await other.getByTestId('text-input').waitFor();
+  expect((await session(other)).id).toBe((await session(two)).id);
+  await other.close();
+  // User one's tab, still open as her, keeps saving: she picks Threat Analyst and leaves a draft.
+  await page.bringToFront();
+  const menu = await openMindStoneMenu(page);
+  await menu.getByRole('option').filter({ hasText: 'Threat Analyst' }).first().click();
+  await expect(page.getByTestId('model-selector-name').first()).toHaveText('Threat Analyst');
+  await page.getByTestId('text-input').fill(draft);
+  // Three seconds: past the wait before a draft is saved.
+  await page.waitForTimeout(3_000);
+  await page.close();
+  const tab = await context.newPage();
+  await tab.goto('/c/new');
+  await tab.getByTestId('text-input').waitFor();
+  await tab.waitForTimeout(3_000);
+  await expect(tab.getByTestId('text-input')).toHaveValue('');
+  expect(sends).toEqual([]);
+  const seen = await sendOne(tab, 'B13k from User two');
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).not.toContain(draft);
+  expect(seen.body.text).toBe('B13k from User two');
+  expect(seen.headers.filter((header) => /Threat Analyst/.test(header))).toEqual([]);
+  expect(seen.body.model).not.toBe('mindstone/analyst');
+  expect(seen.storage).not.toContain(draft);
+  expect(seen.storage).not.toContain(encoded(draft));
+  expect(JSON.stringify(seen.saved)).not.toContain(draft);
+  expect(seen.saved.model).not.toBe('mindstone/analyst');
+  // The new tab was User two's.
+  expect((await session(tab)).id).toBe((await session(two)).id);
+  await context.close();
 });
 
 test("B13f: a signed-in caller's link naming someone else's own agent never keeps it", async () => {

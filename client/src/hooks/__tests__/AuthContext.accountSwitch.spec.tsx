@@ -30,6 +30,12 @@
  *   A17 a clear that fails still leaves none of the last account's chat setup and drafts at the sign-in
  *   A18 a key that holds nothing of one account's own (the app title, a display preference), alone and with no
  *       owner written, clears nothing, and the owner is written as usual
+ *   A19 a tab signed in as one account saves none of its chat setup, drafts, toggles or pins once the browser's
+ *       saved data belongs to another account (signed in elsewhere)
+ *   A20 the same once the browser's saved data has no owner (signed out elsewhere)
+ *   A21 the same saves land while the saved data's owner is the tab's own account (control)
+ *   A22 a tab reloaded as the account that signed in elsewhere (the saved data's owner) holds none of the last
+ *       account's file cleanup from its session: the tab's last account still triggers the clear
  *
  * The chat settings include `prompt`, `q` and `submit`: A2, A4, A5, A8 and A11 check them too, and A3 and A9 keep them.
  * A8 also checks that the signed-in user reads with its id.
@@ -37,20 +43,37 @@
  * controllers by `api/server/controllers/__tests__/authAnswerFixture.spec.js`).
  */
 import React from 'react';
-import { RecoilRoot } from 'recoil';
+import { getDefaultStore } from 'jotai';
 import { MemoryRouter } from 'react-router-dom';
 import { render, act } from '@testing-library/react';
+import { RecoilRoot, useSetRecoilState } from 'recoil';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Constants,
+  FileSources,
   LocalStorageKeys,
   LOCAL_STORAGE_KEYS_NOT_PER_USER,
 } from 'librechat-data-provider';
-import type { TUser } from 'librechat-data-provider';
+import type { TConversation, TUser } from 'librechat-data-provider';
 import type { ReactNode } from 'react';
-import { SESSION_KEY, SIGNED_IN_ACCOUNT_KEY, withoutChatSettings } from '~/utils';
+import {
+  setDraft,
+  SESSION_KEY,
+  setTimestamp,
+  setFilesDraft,
+  retainFileDeletion,
+  withoutChatSettings,
+  SIGNED_IN_ACCOUNT_KEY,
+  storeEndpointSettings,
+  updateLastSelectedModel,
+  openFileDeletionRetention,
+  takeRetainedFileDeletions,
+} from '~/utils';
 import { AuthContextProvider, useAuthContext } from '../AuthContext';
+import useLocalStorageAlt from '~/hooks/useLocalStorageAlt';
 import authAnswers from './fixtures/authAnswers.json';
+import { mcpPinnedAtom } from '~/store/mcp';
+import store from '~/store';
 
 const mockNavigate = jest.fn();
 jest.mock('react-router-dom', () => ({
@@ -550,5 +573,130 @@ describe('one account after another in one tab (console #268)', () => {
       ]).toEqual([key, 0, 'kept', 'user-one']);
       view.unmount();
     }
+  });
+
+  /** The new chat's draft id. */
+  const NEW_CHAT: string = Constants.NEW_CONVO;
+  /** A tool toggle's pin, as the toggle keeps it. */
+  const PIN_KEY = `${LocalStorageKeys.LAST_CODE_TOGGLE_}pinned`;
+  /** Each key the page's saves below write, as the signed-in page writes them. */
+  const SAVED_KEYS = [
+    DRAFT_KEY,
+    `${LocalStorageKeys.FILES_DRAFT}${Constants.NEW_CONVO}`,
+    SETUP_KEY,
+    LocalStorageKeys.LAST_MODEL,
+    LocalStorageKeys.LAST_SPEC,
+    LocalStorageKeys.LAST_TOOLS,
+    `${LocalStorageKeys.AGENT_ID_PREFIX}0`,
+    `${LocalStorageKeys.LAST_CODE_TOGGLE_}${Constants.NEW_CONVO}_TIMESTAMP`,
+    LocalStorageKeys.PIN_MCP_,
+    PIN_KEY,
+  ];
+  /** The per-user keys in localStorage, the owner left out. */
+  const perUserKeysSaved = () =>
+    Object.keys(localStorage)
+      .filter((key) => key !== OWNER_KEY && !KEPT_KEYS.includes(key))
+      .filter((key) =>
+        (Object.values(LocalStorageKeys) as string[]).some((prefix) => key.startsWith(prefix)),
+      )
+      .sort();
+
+  /** The signed-in page's own saves: a draft, a files draft, the chat setup and model, a toggle, the pins. */
+  let runSaves: (() => void) | undefined;
+  function Saves() {
+    const setConversation = useSetRecoilState(store.conversationByIndex(0));
+    const [, setPin] = useLocalStorageAlt<boolean>(PIN_KEY, false);
+    runSaves = () => {
+      setDraft({ id: NEW_CHAT, value: ONE_DRAFT });
+      setFilesDraft(NEW_CHAT, { fileIds: ['file-one'], pendingPastes: {} });
+      const conversation = {
+        conversationId: NEW_CHAT,
+        endpoint: 'MindStone',
+        model: 'mindstone/analyst',
+        spec: 'analyst',
+        agent_id: 'agent_one',
+        tools: ['web_search'],
+        promptPrefix: MARKER,
+      } as unknown as TConversation;
+      storeEndpointSettings(conversation);
+      updateLastSelectedModel({ endpoint: 'MindStone', model: 'mindstone/analyst' });
+      setTimestamp(`${LocalStorageKeys.LAST_CODE_TOGGLE_}${Constants.NEW_CONVO}`);
+      getDefaultStore().set(mcpPinnedAtom, false);
+      setPin(true);
+      setConversation(conversation);
+    };
+    return null;
+  }
+  function SavesWhenSignedIn() {
+    const { isAuthenticated } = useAuthContext();
+    return isAuthenticated ? <Saves /> : null;
+  }
+
+  /** Signs the tab in as `user-one`, sets the browser's saved data's owner to `owner`, and runs the page's saves on
+   * a storage that holds no per-user key but the owner. */
+  async function savesWithOwner(owner: string | null) {
+    runSaves = undefined;
+    window.history.replaceState({}, '', '/c/new');
+    const view = renderProvider(true, <SavesWhenSignedIn />);
+    await refreshAs('user-one');
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-one');
+    expect(typeof runSaves).toBe('function');
+    localStorage.clear();
+    if (owner != null) localStorage.setItem(OWNER_KEY, owner);
+    await act(async () => {
+      runSaves?.();
+      for (let i = 0; i < 50; i += 1) await Promise.resolve();
+    });
+    settle();
+    return view;
+  }
+
+  it('A19 a tab signed in as one account saves none of its chat setup, drafts, toggles or pins once the saved data belongs to another account', async () => {
+    const view = await savesWithOwner('user-two');
+    expect(perUserKeysSaved()).toEqual([]);
+    expect(storageText()).not.toContain('analyst');
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-two');
+    view.unmount();
+  });
+
+  it('A20 a tab signed in as one account saves none of them once the saved data has no owner (signed out elsewhere)', async () => {
+    const view = await savesWithOwner(null);
+    expect(perUserKeysSaved()).toEqual([]);
+    expect(storageText()).not.toContain('analyst');
+    expect(localStorage.getItem(OWNER_KEY)).toBeNull();
+    view.unmount();
+  });
+
+  it("A21 the same saves land while the saved data's owner is the tab's own account (control)", async () => {
+    const view = await savesWithOwner('user-one');
+    const saved = perUserKeysSaved();
+    for (const key of SAVED_KEYS) {
+      expect([key, saved.includes(key)]).toEqual([key, true]);
+    }
+    expect(localStorage.getItem(SETUP_KEY)).toContain('mindstone/analyst');
+    view.unmount();
+  });
+
+  it("A22 a tab reloaded as the account that signed in elsewhere holds none of the last account's file cleanup from its session", async () => {
+    // User one's tab: its last account, and a file deletion of hers waiting for a retry, kept in the tab's session.
+    sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+    openFileDeletionRetention();
+    retainFileDeletion({
+      file_id: 'file-one',
+      embedded: false,
+      filepath: '/uploads/user-one/file-one.txt',
+      source: FileSources.local,
+    });
+    expect(takeRetainedFileDeletions().map((record) => record.file_id)).toEqual(['file-one']);
+    // User two signed in by the form in another tab: the browser's saved data is his.
+    localStorage.setItem(OWNER_KEY, 'user-two');
+    window.history.replaceState({}, '', '/c/new');
+    renderProvider(true, <FirstSignedIn />);
+    await refreshAs('user-two');
+    expect(typeof firstRender()).toBe('string');
+    expect(mockClearCalls).toBe(1);
+    expect(takeRetainedFileDeletions()).toEqual([]);
+    expect(JSON.stringify(Object.entries(sessionStorage))).not.toContain('file-one');
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-two');
   });
 });

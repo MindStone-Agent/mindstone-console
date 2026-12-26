@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { saveLocalStorageItem } from '~/utils/localStorage';
 
 export default function useLocalStorage<T>(key: string, defaultValue: T): [T, (value: T) => void] {
   const [value, setValue] = useState(defaultValue);
@@ -14,7 +15,7 @@ export default function useLocalStorage<T>(key: string, defaultValue: T): [T, (v
     const item = localStorage.getItem(key);
 
     if (!item) {
-      localStorage.setItem(key, JSON.stringify(defaultValue));
+      saveLocalStorageItem(key, JSON.stringify(defaultValue));
     }
 
     setValue(item ? JSON.parse(item) : defaultValue);
@@ -40,7 +41,7 @@ export default function useLocalStorage<T>(key: string, defaultValue: T): [T, (v
     try {
       setValue(value);
 
-      localStorage.setItem(key, JSON.stringify(value));
+      saveLocalStorageItem(key, JSON.stringify(value));
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new StorageEvent('storage', { key }));
       }

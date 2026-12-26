@@ -1,6 +1,19 @@
 import { atom } from 'jotai';
-import { atomWithStorage } from 'jotai/utils';
+import { atomWithStorage, createJSONStorage } from 'jotai/utils';
 import type { SyncStorage } from 'jotai/vanilla/utils/atomWithStorage';
+import { saveLocalStorageItem } from '~/utils/localStorage';
+
+/** Jotai's own localStorage JSON storage (its reads, and its sync across tabs), with each write made through
+ * `saveLocalStorageItem` (console #268). */
+const savedJSONStorage = (() => {
+  const storage = createJSONStorage<unknown>();
+  return {
+    ...storage,
+    setItem: (key: string, newValue: unknown): void => {
+      saveLocalStorageItem(key, JSON.stringify(newValue));
+    },
+  };
+})();
 
 /**
  * Create a simple atom with localStorage persistence
@@ -11,7 +24,7 @@ import type { SyncStorage } from 'jotai/vanilla/utils/atomWithStorage';
  * @returns Jotai atom with localStorage persistence
  */
 export function createStorageAtom<T>(key: string, defaultValue: T) {
-  return atomWithStorage<T>(key, defaultValue, undefined, {
+  return atomWithStorage<T>(key, defaultValue, savedJSONStorage as SyncStorage<T>, {
     getOnInit: true,
   });
 }
@@ -72,7 +85,7 @@ export function createTabIsolatedStorage<Value>(): SyncStorage<Value> {
         return;
       }
       try {
-        localStorage.setItem(key, JSON.stringify(newValue));
+        saveLocalStorageItem(key, JSON.stringify(newValue));
       } catch {
         // quota exceeded or other write error — silently ignore
       }
@@ -137,7 +150,7 @@ export function initializeFromStorage<T>(
 
     // Reset corrupted value
     try {
-      localStorage.setItem(key, JSON.stringify(defaultValue));
+      saveLocalStorageItem(key, JSON.stringify(defaultValue));
     } catch (setError) {
       console.error(`Error resetting corrupted ${key} in localStorage:`, setError);
     }
