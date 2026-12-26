@@ -10,8 +10,8 @@ import {
   request,
 } from 'librechat-data-provider';
 import type { TMessage, TSubmission } from 'librechat-data-provider';
-import { pendingApprovalActionFamily } from '~/components/Chat/approval/state';
 import { MINDSTONE_REPLY_STATUS_EVENT, mindstoneReplyStatusAtom } from '~/store/replyStatus';
+import { pendingApprovalActionFamily } from '~/components/Chat/approval/state';
 
 type SSEEventListener = (e: Partial<MessageEvent> & { responseCode?: number }) => void;
 
@@ -271,6 +271,8 @@ jest.mock('librechat-data-provider', () => {
         generationCreatedAt: 1000,
       }),
       refreshToken: jest.fn(),
+      refreshTokenForTab: jest.fn(),
+      isFreshLoadPending: jest.fn(() => false),
       dispatchTokenUpdatedEvent: jest.fn(),
     },
   };
@@ -407,6 +409,9 @@ describe('useResumableSSE', () => {
       generationCreatedAt: 1000,
     });
     (request.refreshToken as jest.Mock).mockReset();
+    (request.refreshTokenForTab as jest.Mock).mockReset();
+    (request.isFreshLoadPending as jest.Mock).mockReset();
+    (request.isFreshLoadPending as jest.Mock).mockReturnValue(false);
     (request.dispatchTokenUpdatedEvent as jest.Mock).mockReset();
     mockPostGenerationRequest.mockReset();
     mockPostGenerationRequest.mockImplementation((url: string, body: Record<string, unknown>) =>
@@ -1500,7 +1505,7 @@ describe('useResumableSSE', () => {
   });
 
   it('preserves the generation protocol header across a 401 token refresh', async () => {
-    (request.refreshToken as jest.Mock).mockResolvedValueOnce({ token: 'refreshed-token' });
+    (request.refreshTokenForTab as jest.Mock).mockResolvedValueOnce('refreshed-token');
     const submission = buildSubmission();
     const chatHelpers = buildChatHelpers();
 
@@ -1517,8 +1522,35 @@ describe('useResumableSSE', () => {
       Authorization: 'Bearer refreshed-token',
       'X-LibreChat-Generation-Protocol': '2',
     });
-    expect(request.dispatchTokenUpdatedEvent).toHaveBeenCalledWith('refreshed-token');
+    expect(request.refreshTokenForTab).toHaveBeenCalledTimes(1);
     expect(sse.stream).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
+  it('a 401 whose refresh answers for another account does not open the stream again', async () => {
+    // The session now answers for another account, and the tab is on its way to a fresh load.
+    (request.refreshToken as jest.Mock).mockResolvedValue({ token: 'another-account-token' });
+    (request.refreshTokenForTab as jest.Mock).mockImplementation(async () => {
+      (request.isFreshLoadPending as jest.Mock).mockReturnValue(true);
+      return null;
+    });
+    const submission = buildSubmission();
+    const chatHelpers = buildChatHelpers();
+
+    const { unmount } = renderHook(() => useResumableSSE(submission, chatHelpers));
+    await flushMicrotasks();
+    const sse = getLastSSE();
+    const headersBefore = { ...sse.headers };
+
+    await act(async () => {
+      sse._emit('error', { responseCode: 401 });
+      await Promise.resolve();
+    });
+
+    expect(request.refreshTokenForTab).toHaveBeenCalledTimes(1);
+    expect(request.dispatchTokenUpdatedEvent).not.toHaveBeenCalled();
+    expect(sse.headers).toEqual(headersBefore);
+    expect(sse.stream).toHaveBeenCalledTimes(1);
     unmount();
   });
 

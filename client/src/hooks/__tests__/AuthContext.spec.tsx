@@ -6,6 +6,7 @@ import { RecoilRoot } from 'recoil';
 import { getDefaultStore } from 'jotai';
 import { MemoryRouter } from 'react-router-dom';
 import { render, act } from '@testing-library/react';
+import { ACCOUNT_CHANGE_RELOAD_EVENT } from 'librechat-data-provider';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { TAuthConfig } from '~/common';
 import {
@@ -70,6 +71,18 @@ jest.mock('~/data-provider', () => ({
   })),
   useGetRole: jest.fn(() => ({ data: null })),
   useListRoles: jest.fn(() => ({ data: undefined })),
+}));
+
+let mockClearStatesDone: (() => void) | null = null;
+const mockClearStates = jest.fn(
+  () =>
+    new Promise<void>((resolve) => {
+      mockClearStatesDone = resolve;
+    }),
+);
+jest.mock('~/hooks/Config/useClearStates', () => ({
+  __esModule: true,
+  default: () => mockClearStates,
 }));
 
 const authConfig: TAuthConfig = { loginRedirect: '/login', test: true };
@@ -714,5 +727,53 @@ describe('AuthContextProvider — custom role detection and fetching', () => {
 
     mockUseGetRole.mockReturnValue({ data: null });
     jest.useRealTimers();
+  });
+});
+
+describe('AuthContextProvider: the session answers for another account', () => {
+  const savedLocation = window.location;
+  afterEach(() => {
+    Object.defineProperty(window, 'location', {
+      value: savedLocation,
+      writable: true,
+      configurable: true,
+    });
+    localStorage.clear();
+    mockClearStates.mockClear();
+    mockClearStatesDone = null;
+  });
+
+  it('clears the client state as a sign-out does, waits for it, then loads the new chat page', async () => {
+    const draftsAtLoad: string[][] = [];
+    const assign = jest.fn(() =>
+      draftsAtLoad.push(Object.keys(localStorage).filter((k) => k.startsWith('textDraft_'))),
+    );
+    Object.defineProperty(window, 'location', {
+      value: { ...savedLocation, assign },
+      writable: true,
+      configurable: true,
+    });
+    localStorage.setItem('textDraft_conv-1', 'ONE-DRAFT');
+    renderProvider();
+
+    const event = new CustomEvent(ACCOUNT_CHANGE_RELOAD_EVENT, {
+      detail: { href: '/c/new' },
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(event);
+    });
+
+    expect(event.defaultPrevented).toBe(true);
+    expect(mockClearStates).toHaveBeenCalledTimes(1);
+    expect(assign).not.toHaveBeenCalled();
+
+    await act(async () => {
+      mockClearStatesDone?.();
+      await Promise.resolve();
+    });
+
+    expect(assign.mock.calls).toEqual([['/c/new']]);
+    expect(draftsAtLoad).toEqual([[]]);
   });
 });

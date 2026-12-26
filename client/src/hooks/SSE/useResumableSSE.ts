@@ -2,7 +2,6 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { v4 } from 'uuid';
 import { SSE } from 'sse.js';
 import { useStore } from 'jotai';
-import { applyMindStoneReplyStatusEvent, clearMindStoneReplyStatus } from './mindstoneReplyStatus';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSetRecoilState, useRecoilCallback } from 'recoil';
 import {
@@ -86,6 +85,7 @@ import useEventHandlers, {
   buildCreatedInitialResponse,
   keepLocalCodeApprovalMode,
 } from './useEventHandlers';
+import { applyMindStoneReplyStatusEvent, clearMindStoneReplyStatus } from './mindstoneReplyStatus';
 import { pendingApprovalActionFamily } from '~/components/Chat/approval/state';
 import useSteerConvert from '~/hooks/Chat/useSteerConvert';
 import { useAuthContext } from '~/hooks/AuthContext';
@@ -3304,11 +3304,10 @@ export default function useResumableSSE(
         // Check for 401 and try to refresh token (same pattern as useSSE)
         if (responseCode === 401) {
           try {
-            const refreshResponse = await request.refreshToken();
-            if (!isCurrentSubscription()) {
+            const newToken = await request.refreshTokenForTab();
+            if (!isCurrentSubscription() || request.isFreshLoadPending()) {
               return;
             }
-            const newToken = refreshResponse?.token ?? '';
             if (!newToken) {
               throw new Error('Token refresh failed.');
             }
@@ -3317,7 +3316,6 @@ export default function useResumableSSE(
               ...generationProtocolHeaders(),
               Authorization: `Bearer ${newToken}`,
             };
-            request.dispatchTokenUpdatedEvent(newToken);
             sse.stream();
             return;
           } catch (error) {

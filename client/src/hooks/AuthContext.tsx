@@ -18,6 +18,7 @@ import {
   setTokenHeader,
   isSystemRoleName,
   buildLoginRedirectUrl,
+  ACCOUNT_CHANGE_RELOAD_EVENT,
   PASSWORD_CHANGE_REQUIRED_EVENT,
 } from 'librechat-data-provider';
 import type * as t from 'librechat-data-provider';
@@ -39,6 +40,7 @@ import {
 } from '~/data-provider';
 import { resetChatFilterSessionAtom } from '~/components/Conversations/chatFilters';
 import { TAuthConfig, TUserContext, TAuthContext, TResError } from '~/common';
+import useClearStates from '~/hooks/Config/useClearStates';
 import useTimeout from './useTimeout';
 import store from '~/store';
 
@@ -328,6 +330,30 @@ const AuthContextProvider = ({
     return () =>
       window.removeEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordChangeRequired);
   }, [setUser]);
+
+  /** A refresh answered for another account: clear this tab's client state as a sign-out does,
+   * then load the new chat page, so the tab starts fresh as the account now signed in. */
+  const clearStates = useClearStates();
+  useEffect(() => {
+    const onAccountChange = (event: Event) => {
+      const href = (event as CustomEvent<{ href?: string }>).detail?.href;
+      if (!href) {
+        return;
+      }
+      event.preventDefault();
+      void (async () => {
+        try {
+          await clearStates();
+        } catch (error) {
+          console.error('Clearing client state before the fresh load failed:', error);
+        }
+        endSessionClientState();
+        window.location.assign(href);
+      })();
+    };
+    window.addEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, onAccountChange);
+    return () => window.removeEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, onAccountChange);
+  }, [clearStates]);
 
   useEffect(() => {
     const handleTokenUpdate = (event: CustomEvent<string>) => {

@@ -21,6 +21,7 @@ const mockAdapter = jest.fn();
 let originalAdapter: typeof axios.defaults.adapter;
 let savedLocation: Location;
 let dataRequest: typeof import('../src/request').default;
+let ACCOUNT_CHANGE_RELOAD_EVENT: string;
 
 type RetryableAdapterConfig = InternalAxiosRequestConfig & { _retry?: boolean };
 
@@ -64,18 +65,35 @@ async function waitForAdapterCall(urlPart: string) {
   throw new Error(`Adapter was not called for ${urlPart}`);
 }
 
-function createJwt(expiresAtMs: number) {
-  const payload = Buffer.from(JSON.stringify({ exp: Math.floor(expiresAtMs / 1000) })).toString(
-    'base64url',
-  );
+/** A token for `id` (the request layer compares the account of the old and new token). `name`
+ * tells tokens of one account apart; `expiresAtMs` sets `exp`. */
+function createJwt(expiresAtMs?: number, id: unknown = 'user-one', name = 'token') {
+  const claims: Record<string, unknown> = { n: name };
+  if (expiresAtMs !== undefined) claims.exp = Math.floor(expiresAtMs / 1000);
+  if (id !== undefined) claims.id = id;
+  const payload = Buffer.from(JSON.stringify(claims)).toString('base64url');
   return `header.${payload}.signature`;
 }
+
+function jwtOf(claims: Record<string, unknown>) {
+  return `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`;
+}
+
+const EXPIRED_TOKEN = createJwt(undefined, 'user-one', 'expired');
+const FRESH_TOKEN = createJwt(undefined, 'user-one', 'fresh');
+const NEW_TOKEN = createJwt(undefined, 'user-one', 'new');
+const NEXT_TOKEN = createJwt(undefined, 'user-one', 'next');
+const RETRIED_TOKEN = createJwt(undefined, 'user-one', 'retried');
+const SOME_TOKEN = createJwt(undefined, 'user-one', 'some');
+const VALID_TOKEN = createJwt(undefined, 'user-one', 'valid');
 
 beforeAll(async () => {
   originalAdapter = axios.defaults.adapter;
   axios.defaults.adapter = mockAdapter;
 
-  dataRequest = (await import('../src/request')).default;
+  const requestModule = await import('../src/request');
+  dataRequest = requestModule.default;
+  ACCOUNT_CHANGE_RELOAD_EVENT = requestModule.ACCOUNT_CHANGE_RELOAD_EVENT;
 });
 
 beforeEach(() => {
@@ -163,7 +181,7 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     });
 
     mockAdapter.mockResolvedValueOnce({
-      data: { token: 'new-token' },
+      data: { token: NEW_TOKEN },
       status: 200,
       headers: {},
       config: {},
@@ -205,7 +223,7 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     });
 
     mockAdapter.mockResolvedValueOnce({
-      data: { token: 'new-token' },
+      data: { token: NEW_TOKEN },
       status: 200,
       headers: {},
       config: {},
@@ -393,7 +411,7 @@ describe('axios 401 interceptor — Authorization header guard', () => {
 
   it('redirects to login with redirect_to when authenticated and refresh returns no token on share page', async () => {
     expect.assertions(1);
-    setTokenHeader('some-token');
+    setTokenHeader(SOME_TOKEN);
 
     setWindowLocation({
       href: 'http://localhost/share/abc123',
@@ -425,7 +443,7 @@ describe('axios 401 interceptor — Authorization header guard', () => {
 
   it('redirects to login with redirect_to when refresh returns no token on regular page', async () => {
     expect.assertions(1);
-    setTokenHeader('some-token');
+    setTokenHeader(SOME_TOKEN);
 
     setWindowLocation({
       href: 'http://localhost/c/some-conversation',
@@ -457,7 +475,7 @@ describe('axios 401 interceptor — Authorization header guard', () => {
 
   it('redirects to plain /login without redirect_to when already on a login path', async () => {
     expect.assertions(1);
-    setTokenHeader('some-token');
+    setTokenHeader(SOME_TOKEN);
 
     setWindowLocation({
       href: 'http://localhost/login/2fa',
@@ -489,7 +507,7 @@ describe('axios 401 interceptor — Authorization header guard', () => {
 
   it('attempts refresh when Authorization header is present', async () => {
     expect.assertions(2);
-    setTokenHeader('valid-token');
+    setTokenHeader(VALID_TOKEN);
 
     mockAdapter.mockRejectedValueOnce({
       response: { status: 401 },
@@ -497,7 +515,7 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     });
 
     mockAdapter.mockResolvedValueOnce({
-      data: { token: 'new-token' },
+      data: { token: NEW_TOKEN },
       status: 200,
       headers: {},
       config: {},
@@ -524,11 +542,11 @@ describe('axios 401 interceptor — Authorization header guard', () => {
 
   it('coalesces concurrent 401 responses into one refresh and retries with the new token', async () => {
     expect.assertions(3);
-    setTokenHeader('expired-token');
+    setTokenHeader(EXPIRED_TOKEN);
 
     mockAdapter.mockImplementation((config: RetryableAdapterConfig) => {
       if (config.url?.includes('/api/auth/refresh') === true) {
-        return createAdapterResponse(config, { token: 'new-token' });
+        return createAdapterResponse(config, { token: NEW_TOKEN });
       }
       if (config._retry === true) {
         return createAdapterResponse(config, { ok: true });
@@ -552,13 +570,13 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     expect(
       mockAdapter.mock.calls
         .filter(([config]) => (config as RetryableAdapterConfig)._retry === true)
-        .every(([config]) => config.headers?.Authorization === 'Bearer new-token'),
+        .every(([config]) => config.headers?.Authorization === `Bearer ${NEW_TOKEN}`),
     ).toBe(true);
   });
 
   it('holds new requests behind an in-flight auth recovery', async () => {
     expect.assertions(4);
-    setTokenHeader('expired-token');
+    setTokenHeader(EXPIRED_TOKEN);
     const refresh = createDeferred<string>();
 
     mockAdapter.mockImplementation((config: RetryableAdapterConfig) => {
@@ -579,17 +597,19 @@ describe('axios 401 interceptor — Authorization header guard', () => {
 
     expect(getCallsForUrl('/api/projects')).toHaveLength(0);
 
-    refresh.resolve('new-token');
+    refresh.resolve(NEW_TOKEN);
     const responses = await Promise.all([firstRequest, secondRequest]);
     expect(responses.map((response) => response.data)).toEqual([{ ok: true }, { ok: true }]);
 
     expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
-    expect(getCallsForUrl('/api/projects')[0][0].headers?.Authorization).toBe('Bearer new-token');
+    expect(getCallsForUrl('/api/projects')[0][0].headers?.Authorization).toBe(
+      `Bearer ${NEW_TOKEN}`,
+    );
   });
 
   it('redirects once when a burst of 401s cannot refresh a token', async () => {
     expect.assertions(3);
-    setTokenHeader('expired-token');
+    setTokenHeader(EXPIRED_TOKEN);
     const hrefWrites = setTrackedWindowLocation({
       href: 'http://localhost/c/race',
       pathname: '/c/race',
@@ -616,7 +636,7 @@ describe('axios 401 interceptor — Authorization header guard', () => {
   });
 
   it('settles concurrent idle-tab requests and preserves the deep link when the session is gone', async () => {
-    setTokenHeader('expired-token');
+    setTokenHeader(EXPIRED_TOKEN);
     const hrefWrites = setTrackedWindowLocation({
       href: 'http://localhost/c/resume?view=chat',
       pathname: '/c/resume',
@@ -652,7 +672,7 @@ describe('axios 401 interceptor — Authorization header guard', () => {
 
   it('keeps redirect deduping when the storage timestamp is corrupted', async () => {
     expect.assertions(2);
-    setTokenHeader('expired-token');
+    setTokenHeader(EXPIRED_TOKEN);
     const hrefWrites = setTrackedWindowLocation({
       href: 'http://localhost/c/race',
       pathname: '/c/race',
@@ -681,7 +701,7 @@ describe('axios 401 interceptor — Authorization header guard', () => {
 
     mockAdapter.mockImplementation((config: InternalAxiosRequestConfig) => {
       if (config.url?.includes('/api/auth/refresh') === true) {
-        return createAdapterResponse(config, { token: 'fresh-token' });
+        return createAdapterResponse(config, { token: FRESH_TOKEN });
       }
       return createAdapterResponse(config, { ok: true });
     });
@@ -692,7 +712,7 @@ describe('axios 401 interceptor — Authorization header guard', () => {
 
     expect(mockAdapter.mock.calls[0][0].url).toContain('/api/auth/refresh');
     expect(mockAdapter.mock.calls[1][0].url).toBe('/api/messages');
-    expect(mockAdapter.mock.calls[1][0].headers?.Authorization).toBe('Bearer fresh-token');
+    expect(mockAdapter.mock.calls[1][0].headers?.Authorization).toBe(`Bearer ${FRESH_TOKEN}`);
   });
 
   it('uses shared proactive refresh for authenticated fetch requests', async () => {
@@ -701,7 +721,7 @@ describe('axios 401 interceptor — Authorization header guard', () => {
 
     mockAdapter.mockImplementation((config: InternalAxiosRequestConfig) => {
       if (config.url?.includes('/api/auth/refresh') === true) {
-        return createAdapterResponse(config, { token: 'fresh-token' });
+        return createAdapterResponse(config, { token: FRESH_TOKEN });
       }
       return createAdapterResponse(config, { ok: true });
     });
@@ -721,17 +741,17 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const uploadHeaders = new Headers(fetchSpy.mock.calls[0][1]?.headers);
-    expect(uploadHeaders.get('Authorization')).toBe('Bearer fresh-token');
+    expect(uploadHeaders.get('Authorization')).toBe(`Bearer ${FRESH_TOKEN}`);
     expect(uploadHeaders.get('Accept')).toBe('text/event-stream');
   });
 
   it('refreshes and retries an authenticated fetch request after a 401', async () => {
     expect.assertions(4);
-    setTokenHeader('expired-token');
+    setTokenHeader(EXPIRED_TOKEN);
 
     mockAdapter.mockImplementation((config: InternalAxiosRequestConfig) => {
       if (config.url?.includes('/api/auth/refresh') === true) {
-        return createAdapterResponse(config, { token: 'fresh-token' });
+        return createAdapterResponse(config, { token: FRESH_TOKEN });
       }
       return createAdapterResponse(config, { ok: true });
     });
@@ -754,13 +774,13 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     const firstHeaders = new Headers(fetchSpy.mock.calls[0][1]?.headers);
     const retriedHeaders = new Headers(fetchSpy.mock.calls[1][1]?.headers);
-    expect(firstHeaders.get('Authorization')).toBe('Bearer expired-token');
-    expect(retriedHeaders.get('Authorization')).toBe('Bearer fresh-token');
+    expect(firstHeaders.get('Authorization')).toBe(`Bearer ${EXPIRED_TOKEN}`);
+    expect(retriedHeaders.get('Authorization')).toBe(`Bearer ${FRESH_TOKEN}`);
   });
 
   it('shares one refresh request between the boot refresh and a 401 recovery that overlap (#149)', async () => {
     expect.assertions(4);
-    setTokenHeader('expired-token');
+    setTokenHeader(EXPIRED_TOKEN);
     const refreshResponse = createDeferred<{ token: string }>();
 
     mockAdapter.mockImplementation((config: RetryableAdapterConfig) => {
@@ -781,10 +801,10 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     for (let i = 0; i < 5; i++) {
       await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    refreshResponse.resolve({ token: 'new-token' });
+    refreshResponse.resolve({ token: NEW_TOKEN });
 
     const [a, b, response] = await Promise.all([bootA, bootB, recovered]);
-    expect(a).toEqual({ token: 'new-token' });
+    expect(a).toEqual({ token: NEW_TOKEN });
     expect(b).toBe(a);
     expect(response.data).toEqual({ ok: true });
     expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
@@ -792,17 +812,17 @@ describe('axios 401 interceptor — Authorization header guard', () => {
 
   it('a failed boot refresh recovers through a retry refresh without waiting on itself', async () => {
     expect.assertions(2);
-    setTokenHeader('expired-token');
+    setTokenHeader(EXPIRED_TOKEN);
     let plainRefreshes = 0;
     mockAdapter.mockImplementation((config: RetryableAdapterConfig) => {
       if (config.url?.includes('/api/auth/refresh?retry=true') === true) {
-        return createAdapterResponse(config, { token: 'retried-token' });
+        return createAdapterResponse(config, { token: RETRIED_TOKEN });
       }
       if (config.url?.includes('/api/auth/refresh') === true) {
         plainRefreshes += 1;
         return plainRefreshes === 1
           ? create401Error(config)
-          : createAdapterResponse(config, { token: 'retried-token' });
+          : createAdapterResponse(config, { token: RETRIED_TOKEN });
       }
       return createAdapterResponse(config, { ok: true });
     });
@@ -811,14 +831,14 @@ describe('axios 401 interceptor — Authorization header guard', () => {
       dataRequest.refreshToken(),
       new Promise((resolve) => setTimeout(() => resolve('hung'), 1_000)),
     ]);
-    expect(outcome).toEqual({ token: 'retried-token' });
+    expect(outcome).toEqual({ token: RETRIED_TOKEN });
     expect(getCallsForUrl('/api/auth/refresh?retry=true')).toHaveLength(1);
   });
 
   it('sends a new refresh once the previous one has settled', async () => {
     expect.assertions(1);
     mockAdapter.mockImplementation((config: InternalAxiosRequestConfig) =>
-      createAdapterResponse(config, { token: 'next-token' }),
+      createAdapterResponse(config, { token: NEXT_TOKEN }),
     );
     await dataRequest.refreshToken();
     await dataRequest.refreshToken();
@@ -844,10 +864,222 @@ describe('axios 401 interceptor — Authorization header guard', () => {
   });
 });
 
+describe('a refresh that answers for another account', () => {
+  const ONE = createJwt(undefined, 'user-one', 'one');
+  const TWO = createJwt(undefined, 'user-two', 'two');
+
+  /** The page's location with `assign` and `href` writes recorded. */
+  function trackLocation() {
+    const assign = jest.fn();
+    const hrefWrites = setTrackedWindowLocation({
+      href: 'http://localhost/c/abc',
+      pathname: '/c/abc',
+      search: '',
+      hash: '',
+    } as Partial<Location>);
+    (window.location as unknown as { assign: jest.Mock }).assign = assign;
+    return { assign, hrefWrites };
+  }
+
+  function tokenUpdates() {
+    const seen: string[] = [];
+    const listener = (event: Event) => seen.push((event as CustomEvent<string>).detail);
+    window.addEventListener('tokenUpdated', listener);
+    return { seen, stop: () => window.removeEventListener('tokenUpdated', listener) };
+  }
+
+  /** Every request answers 401 the first time and ok when sent again; the refresh answers `token`. */
+  function serve(token: string) {
+    mockAdapter.mockImplementation((config: RetryableAdapterConfig) => {
+      if (config.url?.includes('/api/auth/refresh') === true) {
+        return createAdapterResponse(config, { token });
+      }
+      if (config._retry === true) {
+        return createAdapterResponse(config, { ok: true });
+      }
+      return create401Error(config);
+    });
+  }
+
+  it('axios 401: the request is not sent again, the tab loads a new chat once, and the token is not taken', async () => {
+    setTokenHeader(ONE);
+    const { assign, hrefWrites } = trackLocation();
+    const updates = tokenUpdates();
+    serve(TWO);
+
+    const results = await Promise.allSettled([
+      axios.get('/api/messages'),
+      axios.get('/api/convos'),
+    ]);
+    updates.stop();
+
+    expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+    expect(getCallsForUrl('/api/messages')).toHaveLength(1);
+    expect(getCallsForUrl('/api/convos')).toHaveLength(1);
+    expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
+    expect(assign.mock.calls).toEqual([['/c/new']]);
+    expect(hrefWrites).toEqual([]);
+    expect(updates.seen).toEqual([]);
+    expect(axios.defaults.headers.common['Authorization']).toBe(`Bearer ${ONE}`);
+    expect(dataRequest.isFreshLoadPending()).toBe(true);
+  });
+
+  it('fetch 401: the request is not sent again and the tab loads a new chat', async () => {
+    setTokenHeader(ONE);
+    const { assign, hrefWrites } = trackLocation();
+    serve(TWO);
+    const fetchSpy = jest
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValue(new Response(null, { status: 200 }));
+
+    const response = await dataRequest.authenticatedFetch('/api/agents/chat/MindStone', {
+      method: 'POST',
+      body: '{"text":"ONE-TEXT"}',
+    });
+
+    expect(response.status).toBe(401);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(new Headers(fetchSpy.mock.calls[0][1]?.headers).get('Authorization')).toBe(
+      `Bearer ${ONE}`,
+    );
+    expect(assign.mock.calls).toEqual([['/c/new']]);
+    expect(hrefWrites).toEqual([]);
+    fetchSpy.mockRestore();
+  });
+
+  it('early refresh: the request that waited on it is never sent, by axios or by fetch', async () => {
+    setTokenHeader(createJwt(Date.now() + 60_000, 'user-one', 'near'));
+    const { assign } = trackLocation();
+    serve(TWO);
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null));
+
+    const [viaAxios, viaFetch] = await Promise.allSettled([
+      axios.get('/api/messages'),
+      dataRequest.authenticatedFetch('/api/agents/chat/MindStone', {
+        method: 'POST',
+        body: '{"text":"ONE-TEXT"}',
+      }),
+    ]);
+
+    expect(viaAxios.status).toBe('rejected');
+    expect(viaFetch.status).toBe('rejected');
+    expect(getCallsForUrl('/api/messages')).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(assign.mock.calls).toEqual([['/c/new']]);
+    fetchSpy.mockRestore();
+  });
+
+  it.each([
+    [
+      'an `_id` only new token, same account',
+      createJwt(undefined, 'user-one'),
+      jwtOf({ _id: 'user-one' }),
+      false,
+    ],
+    [
+      'a number id and the same id as text',
+      createJwt(undefined, 7),
+      createJwt(undefined, '7'),
+      false,
+    ],
+    [
+      'an old token whose id cannot be read',
+      'opaque-token',
+      createJwt(undefined, 'user-one'),
+      true,
+    ],
+    ['an old token with no id', jwtOf({ n: 'no-id' }), createJwt(undefined, 'user-one'), true],
+    ['a new token whose id cannot be read', createJwt(undefined, 'user-one'), 'opaque-token', true],
+    ['an empty id on both', createJwt(undefined, ''), createJwt(undefined, ''), true],
+  ])('reads the account as `id ?? _id`, as text: %s', async (_name, before, after, reloads) => {
+    setTokenHeader(before as string);
+    const { assign } = trackLocation();
+    serve(after as string);
+
+    const result = await axios.get('/api/messages').then(
+      (r) => r.data,
+      () => 'rejected',
+    );
+
+    expect(result).toEqual(reloads ? 'rejected' : { ok: true });
+    expect(assign).toHaveBeenCalledTimes(reloads ? 1 : 0);
+  });
+
+  it('the same account on every path: sent again with the new token, and no fresh load', async () => {
+    const { assign } = trackLocation();
+    const fetchSpy = jest.spyOn(globalThis, 'fetch');
+
+    const outcome = <T>(sent: Promise<T>) => sent.catch(() => 'rejected' as const);
+
+    setTokenHeader(ONE);
+    serve(FRESH_TOKEN);
+    const viaAxios401 = await outcome(axios.get('/api/messages').then((r) => r.data));
+
+    fetchSpy
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(new Response(null, { status: 200 }));
+    const viaFetch401 = await outcome(
+      dataRequest
+        .authenticatedFetch('/api/agents/chat/MindStone', { method: 'POST' })
+        .then((r) => r.status),
+    );
+
+    setTokenHeader(createJwt(Date.now() + 60_000, 'user-one', 'near'));
+    const viaEarly = await outcome(axios.get('/api/convos').then((r) => r.data));
+
+    expect({ viaAxios401, viaFetch401, viaEarly }).toEqual({
+      viaAxios401: { ok: true },
+      viaFetch401: 200,
+      viaEarly: { ok: true },
+    });
+    expect(assign).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
+  });
+
+  it('a share page with no session still refreshes and sends again, with no fresh load', async () => {
+    setTokenHeader(undefined);
+    const assign = jest.fn();
+    setWindowLocation({
+      href: 'http://localhost/share/abc123',
+      pathname: '/share/abc123',
+      search: '',
+      hash: '',
+      assign,
+    } as unknown as Partial<Location>);
+    serve(TWO);
+
+    const response = await axios.get('/api/share/abc123');
+
+    expect(response.data).toEqual({ ok: true });
+    expect(getCallsForUrl('/api/share/abc123')).toHaveLength(2);
+    expect(getCallsForUrl('/api/share/abc123')[1][0].headers?.Authorization).toBe(`Bearer ${TWO}`);
+    expect(assign).not.toHaveBeenCalled();
+  });
+
+  it('the app that handles the change loads the page itself; the request layer then does not', async () => {
+    setTokenHeader(ONE);
+    const { assign } = trackLocation();
+    const hrefs: string[] = [];
+    const handler = (event: Event) => {
+      event.preventDefault();
+      hrefs.push((event as CustomEvent<{ href: string }>).detail.href);
+    };
+    window.addEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, handler);
+    serve(TWO);
+
+    await Promise.allSettled([axios.get('/api/messages'), axios.get('/api/convos')]);
+    window.removeEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, handler);
+
+    expect(hrefs).toEqual(['/c/new']);
+    expect(assign).not.toHaveBeenCalled();
+  });
+});
+
 describe('axios 401 interceptor — a disabled account (MindStone Console #160)', () => {
   it('goes straight to sign-in with the reason, without trying a refresh it cannot win', async () => {
     expect.assertions(2);
-    setTokenHeader('some-token');
+    setTokenHeader(SOME_TOKEN);
     setWindowLocation({
       href: 'http://localhost/c/some-conversation',
       pathname: '/c/some-conversation',
@@ -873,7 +1105,7 @@ describe('axios 401 interceptor — a disabled account (MindStone Console #160)'
 
 describe('axios interceptor — a password that became temporary (MindStone Console #160)', () => {
   it('tells the app once per refused request, and never retries or redirects', async () => {
-    setTokenHeader('some-token');
+    setTokenHeader(SOME_TOKEN);
     const heard = jest.fn();
     window.addEventListener('mindstone:password-change-required', heard);
     mockAdapter.mockRejectedValue({
@@ -890,7 +1122,7 @@ describe('axios interceptor — a password that became temporary (MindStone Cons
   });
 
   it('other 403s say nothing', async () => {
-    setTokenHeader('some-token');
+    setTokenHeader(SOME_TOKEN);
     const heard = jest.fn();
     window.addEventListener('mindstone:password-change-required', heard);
     mockAdapter.mockRejectedValueOnce({

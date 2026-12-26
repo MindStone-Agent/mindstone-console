@@ -76,7 +76,18 @@ type RetryableAxiosRequestConfig = AxiosRequestConfig & { _retry?: boolean };
 type AuthRecoveryState = {
   lastRedirectStartedAt: number;
   refreshPromise: Promise<string | null> | null;
+  /** Set once a refresh answered for another account: the tab is on its way to a fresh load. */
+  freshLoadStarted?: boolean;
 };
+
+/**
+ * Dispatched on window (cancelable, `detail.href`) when a refresh answers for an account other
+ * than the one this tab's token was for. The app clears its client state, then loads `href`; it
+ * calls `preventDefault()` to say it will. With nothing listening, the request layer loads `href`.
+ */
+export const ACCOUNT_CHANGE_RELOAD_EVENT = 'mindstone:account-change-reload';
+
+const FRESH_LOAD_MESSAGE = 'Not sent: the tab is loading fresh for the account now signed in.';
 
 type AuthRecoveryWindow = Window & {
   __librechatAuthRecovery?: AuthRecoveryState;
@@ -229,6 +240,51 @@ const isAuthRecoveryEndpoint = (url?: string) =>
   url?.includes('/api/auth/logout') === true ||
   url?.includes('/api/auth/refresh') === true;
 
+const isFreshLoadPending = () => getAuthRecoveryState().freshLoadStarted === true;
+
+/** Starts the tab's fresh load at a new chat, once (see ACCOUNT_CHANGE_RELOAD_EVENT). */
+const loadFreshForAccountChange = () => {
+  const state = getAuthRecoveryState();
+  if (state.freshLoadStarted === true) {
+    return;
+  }
+  state.freshLoadStarted = true;
+  const href = `${endpoints.apiBaseUrl()}/c/new`;
+  const event = new CustomEvent(ACCOUNT_CHANGE_RELOAD_EVENT, {
+    detail: { href },
+    cancelable: true,
+  });
+  if (window.dispatchEvent(event)) {
+    window.location.assign(href);
+  }
+};
+
+/**
+ * Refreshes the session for this tab, for every refresh that can send a request again: the 401
+ * paths, the early refresh and the stream hooks. When the tab held a token, the new token must be
+ * for the same account; an id that can't be read on either side counts as another account. Same
+ * account: the new token is taken (`tokenUpdated`) and returned. Another account: nothing is taken
+ * or sent again, the tab loads fresh, and this resolves null. Without a token before (a share page
+ * with no session) there is no account to compare, and the new token is taken.
+ */
+const refreshTokenForTab = async (retry?: boolean): Promise<string | null> => {
+  const before = getBearerToken();
+  const response = await refreshToken(retry);
+  const token = response?.token ?? '';
+  if (!token || isFreshLoadPending()) {
+    return null;
+  }
+  if (before != null) {
+    const account = accountIdOfToken(before);
+    if (account === '' || account !== accountIdOfToken(token)) {
+      loadFreshForAccountChange();
+      return null;
+    }
+  }
+  dispatchTokenUpdatedEvent(token);
+  return token;
+};
+
 const startAuthRecovery = (retryRefresh?: boolean) => {
   const state = getAuthRecoveryState();
   if (state.refreshPromise) {
@@ -236,19 +292,10 @@ const startAuthRecovery = (retryRefresh?: boolean) => {
   }
 
   dispatchAuthRecoveryEvent('started');
-  state.refreshPromise = refreshToken(retryRefresh)
-    .then((response) => {
-      const token = response?.token ?? '';
-      if (!token) {
-        return null;
-      }
-      dispatchTokenUpdatedEvent(token);
-      return token;
-    })
-    .finally(() => {
-      state.refreshPromise = null;
-      dispatchAuthRecoveryEvent('finished');
-    });
+  state.refreshPromise = refreshTokenForTab(retryRefresh).finally(() => {
+    state.refreshPromise = null;
+    dispatchAuthRecoveryEvent('finished');
+  });
 
   return state.refreshPromise;
 };
@@ -278,7 +325,9 @@ const getBearerToken = () => {
   return authorization.slice('Bearer '.length);
 };
 
-const getJwtExpiryMs = (token: string) => {
+type JwtPayload = { exp?: unknown; id?: unknown; _id?: unknown };
+
+const decodeJwtPayload = (token: string): JwtPayload | null => {
   const payload = token.split('.')[1];
   if (!payload) {
     return null;
@@ -290,11 +339,23 @@ const getJwtExpiryMs = (token: string) => {
       normalizedPayload.length + ((4 - (normalizedPayload.length % 4)) % 4),
       '=',
     );
-    const decodedPayload = JSON.parse(window.atob(paddedPayload)) as { exp?: number };
-    return typeof decodedPayload.exp === 'number' ? decodedPayload.exp * 1000 : null;
+    const decoded = JSON.parse(window.atob(paddedPayload)) as unknown;
+    return decoded != null && typeof decoded === 'object' ? (decoded as JwtPayload) : null;
   } catch {
     return null;
   }
+};
+
+const getJwtExpiryMs = (token: string) => {
+  const exp = decodeJwtPayload(token)?.exp;
+  return typeof exp === 'number' ? exp * 1000 : null;
+};
+
+/** The account a token is for: its payload's `id`, else `_id`, as text; empty when unreadable. */
+const accountIdOfToken = (token: string): string => {
+  const payload = decodeJwtPayload(token);
+  const id = payload?.id ?? payload?._id;
+  return id == null ? '' : String(id);
 };
 
 const shouldRefreshBeforeRequest = (url?: string) => {
@@ -343,6 +404,9 @@ async function _authenticatedFetch(url: string, options?: RequestInit): Promise<
   }
 
   const token = (await refreshBeforeRequest(url)) ?? getBearerToken();
+  if (isFreshLoadPending()) {
+    throw new Error(FRESH_LOAD_MESSAGE);
+  }
   const response = await fetch(url, withAuthorization(options, token));
   if (
     response.status !== 401 ||
@@ -362,7 +426,9 @@ async function _authenticatedFetch(url: string, options?: RequestInit): Promise<
   }
 
   if (!refreshedToken) {
-    redirectToLoginOnce();
+    if (!isFreshLoadPending()) {
+      redirectToLoginOnce();
+    }
     return response;
   }
 
@@ -373,6 +439,9 @@ async function _authenticatedFetch(url: string, options?: RequestInit): Promise<
 if (typeof window !== 'undefined') {
   axios.interceptors.request.use(async (config) => {
     const token = await refreshBeforeRequest(config.url);
+    if (isFreshLoadPending()) {
+      throw new Error(FRESH_LOAD_MESSAGE);
+    }
     if (token) {
       setRequestAuthorizationHeader(config, token);
     }
@@ -451,7 +520,9 @@ if (typeof window !== 'undefined') {
             return await axios(originalRequest);
           }
 
-          redirectToLoginOnce();
+          if (!isFreshLoadPending()) {
+            redirectToLoginOnce();
+          }
           return Promise.reject(error);
         } catch {
           /** A rejected refresh (stale/invalid session → 401/403) must route to
@@ -479,5 +550,7 @@ export default {
   patch: _patch,
   authenticatedFetch: _authenticatedFetch,
   refreshToken,
+  refreshTokenForTab,
+  isFreshLoadPending,
   dispatchTokenUpdatedEvent,
 };

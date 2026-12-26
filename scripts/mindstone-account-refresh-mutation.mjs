@@ -1,0 +1,387 @@
+#!/usr/bin/env node
+/**
+ * Mutation check for an open tab whose session's account changes. Each mutant changes one place in
+ * the real code; a named test must then fail on an assertion. A mutant counts as killed only when
+ * all of this holds:
+ * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
+ * - one of its named tests fails with an assertion (jest's matcher result, or a Playwright `expect`),
+ *   in a suite that ran; a suite that failed to run, a test that died on an error, or a test that
+ *   ran out of time, is NOT a kill (so a mutant that doesn't compile can't pass as killed);
+ * - the same named tests pass on the unmutated code (the control run, done first).
+ * Every file is restored after its mutant.
+ *
+ *   node scripts/mindstone-account-refresh-mutation.mjs                  # every mutant, jest rows
+ *   node scripts/mindstone-account-refresh-mutation.mjs --only M2a,M3    # mutants with these ids
+ *   node scripts/mindstone-account-refresh-mutation.mjs --browser        # each mutant's browser row
+ * `--browser` needs E2E_MSA_DIR (a built MindStone-Agent checkout) and rebuilds the client for each
+ * mutant (`npm run frontend`), then once more from the restored files. A filter that matches no
+ * mutant fails (exit 1), so a typo can't pass as "all killed".
+ */
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const DP = 'packages/data-provider';
+const REQUEST = `${DP}/src/request.ts`;
+const REQUEST_SPEC = 'specs/request-interceptor.spec.ts';
+const RSSE_SPEC = 'src/hooks/SSE/__tests__/useResumableSSE.spec.ts';
+const SSE_SPEC = 'src/hooks/SSE/__tests__/useSSE.spec.ts';
+const AUTH_SPEC = 'src/hooks/__tests__/AuthContext.spec.tsx';
+const OTHER = 'a refresh that answers for another account';
+
+/** A refresh that takes whatever token comes back, the way every path did before the compare. */
+const RAW = (retry) =>
+  `refreshToken(${retry}).then((r) => { const t = r?.token ?? ''; if (t) dispatchTokenUpdatedEvent(t); return t || null; })`;
+
+/**
+ * Each mutant: one exact replacement; `kills` are jest rows [workspace, file, full name]; `browser`
+ * is the row of e2e/specs/mindstone-real/account-refresh.spec.ts that kills it under --browser.
+ */
+const MUTANTS = [
+  {
+    id: 'M1',
+    name: 'retry with the new token anyway',
+    file: REQUEST,
+    find: "    if (account === '' || account !== accountIdOfToken(token)) {",
+    replace: "    if (false && (account === '' || account !== accountIdOfToken(token))) {",
+    kills: [
+      [
+        DP,
+        REQUEST_SPEC,
+        `${OTHER} axios 401: the request is not sent again, the tab loads a new chat once, and the token is not taken`,
+      ],
+    ],
+    browser: { title: 'P1:' },
+  },
+  {
+    id: 'M2a',
+    name: 'the axios 401 path skips the compare',
+    file: REQUEST,
+    find: '          const token = await startAuthRecovery(\n            // Handle edge case where we get a blank screen if the initial 401 error is from a refresh token request\n            isRefreshRequest,\n          );',
+    replace: `          const token = await ${RAW('isRefreshRequest')};`,
+    kills: [
+      [
+        DP,
+        REQUEST_SPEC,
+        `${OTHER} axios 401: the request is not sent again, the tab loads a new chat once, and the token is not taken`,
+      ],
+    ],
+    browser: { title: 'reverse read:' },
+  },
+  {
+    id: 'M2b',
+    name: 'the fetch 401 path skips the compare',
+    file: REQUEST,
+    find: '    refreshedToken = await startAuthRecovery(false);',
+    replace: `    refreshedToken = await ${RAW('false')};`,
+    kills: [
+      [
+        DP,
+        REQUEST_SPEC,
+        `${OTHER} fetch 401: the request is not sent again and the tab loads a new chat`,
+      ],
+    ],
+    browser: { title: 'P1:' },
+  },
+  {
+    id: 'M2c',
+    name: 'the early refresh skips the compare',
+    file: REQUEST,
+    find: '  return startAuthRecovery(false).catch(() => null);',
+    replace: `  return ${RAW('false')}.catch(() => null);`,
+    kills: [
+      [
+        DP,
+        REQUEST_SPEC,
+        `${OTHER} early refresh: the request that waited on it is never sent, by axios or by fetch`,
+      ],
+    ],
+    browser: { title: 'P2:', env: { SESSION_EXPIRY: '45000' } },
+  },
+  {
+    id: 'M2d',
+    name: 'the resumable stream 401 path skips the compare',
+    file: 'client/src/hooks/SSE/useResumableSSE.ts',
+    find: '            const newToken = await request.refreshTokenForTab();\n            if (!isCurrentSubscription() || request.isFreshLoadPending()) {',
+    replace:
+      "            const newToken = (await request.refreshToken())?.token ?? '';\n            if (newToken) request.dispatchTokenUpdatedEvent(newToken);\n            if (!isCurrentSubscription()) {",
+    kills: [
+      [
+        'client',
+        RSSE_SPEC,
+        'useResumableSSE a 401 whose refresh answers for another account does not open the stream again',
+      ],
+    ],
+  },
+  {
+    id: 'M2e',
+    name: 'the stream 401 path skips the compare',
+    file: 'client/src/hooks/SSE/useSSE.ts',
+    find: '          const token = await request.refreshTokenForTab();\n          if (request.isFreshLoadPending()) {\n            return;\n          }',
+    replace:
+      "          const token = (await request.refreshToken())?.token ?? '';\n          if (token) request.dispatchTokenUpdatedEvent(token);",
+    kills: [
+      [
+        'client',
+        SSE_SPEC,
+        'useSSE a 401 on the stream a refresh that answers for another account does not send the stream again',
+      ],
+    ],
+  },
+  {
+    id: 'M3',
+    name: 'a reload on a same-user refresh',
+    file: REQUEST,
+    find: '      loadFreshForAccountChange();\n      return null;\n    }\n  }',
+    replace:
+      '      loadFreshForAccountChange();\n      return null;\n    }\n    loadFreshForAccountChange();\n    return null;\n  }',
+    kills: [
+      [
+        DP,
+        REQUEST_SPEC,
+        `${OTHER} the same account on every path: sent again with the new token, and no fresh load`,
+      ],
+    ],
+    browser: { title: 'control:' },
+  },
+  {
+    id: 'M4',
+    name: 'navigate without clearing',
+    file: 'client/src/hooks/AuthContext.tsx',
+    find: "        try {\n          await clearStates();\n        } catch (error) {\n          console.error('Clearing client state before the fresh load failed:', error);\n        }\n        endSessionClientState();\n        window.location.assign(href);",
+    replace: '        window.location.assign(href);',
+    kills: [
+      [
+        'client',
+        AUTH_SPEC,
+        'AuthContextProvider: the session answers for another account clears the client state as a sign-out does, waits for it, then loads the new chat page',
+      ],
+    ],
+    browser: { title: 'storage:' },
+  },
+];
+
+const args = process.argv.slice(2);
+const browserMode = args.includes('--browser');
+const onlyAt = args.indexOf('--only');
+const only = onlyAt === -1 ? null : (args[onlyAt + 1] ?? '').split(',').filter(Boolean);
+let selected = only
+  ? MUTANTS.filter((m) => only.some((o) => m.id === o || m.name.includes(o)))
+  : MUTANTS;
+if (selected.length === 0) {
+  console.log(`FAIL no mutant matches --only ${JSON.stringify(only)}`);
+  process.exit(1);
+}
+if (browserMode) {
+  selected = selected.filter((m) => m.browser);
+  if (!process.env.E2E_MSA_DIR) {
+    console.log('FAIL --browser needs E2E_MSA_DIR (a built MindStone-Agent checkout)');
+    process.exit(1);
+  }
+}
+
+const scratch = mkdtempSync(join(tmpdir(), 'mindstone-account-refresh-mutation-'));
+
+/** Runs one jest file in its workspace; returns { name -> { status, assertion } } and whether the suite ran. */
+function runJest(workspace, file, names) {
+  const out = join(scratch, `jest-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
+  // Only the named tests run: a mutant that breaks one test's shared state can't fail them by a crash elsewhere.
+  const pattern = names.map((n) => `^${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`).join('|');
+  spawnSync(
+    'npx',
+    ['jest', file, '--json', `--outputFile=${out}`, '--silent', '--testNamePattern', pattern],
+    {
+      cwd: join(ROOT, workspace),
+      encoding: 'utf8',
+      env: { ...process.env, CI: '1' },
+    },
+  );
+  let report;
+  try {
+    report = JSON.parse(readFileSync(out, 'utf8'));
+  } catch {
+    return { ran: false, results: {} };
+  }
+  const suite = report.testResults[0];
+  const ran =
+    Boolean(suite) &&
+    !/Test suite failed to run/.test(suite.message ?? '') &&
+    report.numRuntimeErrorTestSuites === 0;
+  const results = {};
+  for (const name of names) {
+    const found = suite?.assertionResults?.find((r) => r.fullName === name);
+    results[name] = found
+      ? {
+          status: found.status,
+          assertion: (found.failureDetails ?? []).some((d) => d && d.matcherResult),
+        }
+      : { status: 'missing', assertion: false };
+  }
+  return { ran, results };
+}
+
+const buildFrontend = () =>
+  spawnSync('npm', ['run', 'frontend'], { cwd: ROOT, encoding: 'utf8' }).status === 0;
+
+/** Runs one browser row; returns { status, assertion } ('missing' when the row didn't run). */
+function runBrowser({ title, env = {} }) {
+  const out = join(scratch, `pw-${Date.now()}.json`);
+  spawnSync(
+    'npx',
+    [
+      'playwright',
+      'test',
+      '--config=e2e/playwright.config.mindstone-real.ts',
+      'account-refresh',
+      '--grep',
+      title,
+      '--reporter=json',
+    ],
+    {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, E2E_MSA_SKIP_BUILD: '1', PLAYWRIGHT_JSON_OUTPUT_NAME: out, ...env },
+    },
+  );
+  let report;
+  try {
+    report = JSON.parse(readFileSync(out, 'utf8'));
+  } catch {
+    return { status: 'missing', assertion: false };
+  }
+  const specs = [];
+  const walk = (suite) => {
+    for (const spec of suite.specs ?? []) specs.push(spec);
+    for (const child of suite.suites ?? []) walk(child);
+  };
+  for (const suite of report.suites ?? []) walk(suite);
+  const results = specs
+    .filter((s) => s.title.startsWith(title))
+    .flatMap((s) => s.tests.flatMap((t) => t.results));
+  const ran = results.filter((r) => r.status !== 'skipped');
+  if (ran.length !== 1) return { status: 'missing', assertion: false };
+  const [result] = ran;
+  const messages = (result.errors ?? []).map((e) => e.message ?? '').join('\n');
+  return {
+    status: result.status,
+    assertion: result.status === 'failed' && /expect\(/.test(messages),
+  };
+}
+
+function groupKills(kills) {
+  const groups = new Map();
+  for (const [workspace, file, name] of kills) {
+    const key = `${workspace}\u0000${file}`;
+    if (!groups.has(key)) groups.set(key, { workspace, file, names: [] });
+    groups.get(key).names.push(name);
+  }
+  return [...groups.values()];
+}
+
+let problems = 0;
+const rows = [];
+
+console.log(`-- control run (unmutated${browserMode ? ', browser rows' : ''})`);
+if (browserMode) {
+  if (!buildFrontend()) {
+    console.log('FAIL the unmutated client does not build');
+    process.exit(1);
+  }
+  for (const browser of new Map(selected.map((m) => [m.browser.title, m.browser])).values()) {
+    const result = runBrowser(browser);
+    if (result.status !== 'passed') {
+      problems += 1;
+      console.log(
+        `FAIL control: browser row "${browser.title}" is ${result.status} on the unmutated code`,
+      );
+    }
+  }
+} else {
+  for (const group of groupKills(selected.flatMap((m) => m.kills))) {
+    const { ran, results } = runJest(group.workspace, group.file, group.names);
+    for (const name of group.names) {
+      if (!ran || results[name].status !== 'passed') {
+        problems += 1;
+        console.log(
+          `FAIL control: ${group.file} "${name}" is ${ran ? results[name].status : 'not run'} on the unmutated code`,
+        );
+      }
+    }
+  }
+}
+if (problems) process.exit(1);
+console.log('ok control: every named test passes on the unmutated code');
+
+for (const mutant of selected) {
+  const path = join(ROOT, mutant.file);
+  const original = readFileSync(path, 'utf8');
+  const count = original.split(mutant.find).length - 1;
+  if (count !== 1) {
+    problems += 1;
+    console.log(
+      `FAIL ${mutant.id} ${mutant.name}: its text is found ${count} times in ${mutant.file}`,
+    );
+    rows.push([mutant.id, mutant.name, 'NOT APPLIED']);
+    continue;
+  }
+  writeFileSync(path, original.replace(mutant.find, mutant.replace));
+  let verdict = 'SURVIVED';
+  try {
+    const killedBy = [];
+    if (browserMode) {
+      if (!buildFrontend()) throw new Error('the client does not build with the mutant');
+      const result = runBrowser(mutant.browser);
+      if (result.assertion) killedBy.push(`browser row "${mutant.browser.title}"`);
+      else
+        console.log(`   ${mutant.id}: browser row "${mutant.browser.title}" is ${result.status}`);
+    } else {
+      for (const group of groupKills(mutant.kills)) {
+        const { ran, results } = runJest(group.workspace, group.file, group.names);
+        if (!ran) {
+          console.log(`   ${mutant.id}: ${group.file} did not run (crash, not a kill)`);
+          continue;
+        }
+        for (const name of group.names) {
+          const result = results[name];
+          if (result.status === 'failed' && result.assertion)
+            killedBy.push(`${group.file} "${name}"`);
+          else if (result.status === 'failed')
+            console.log(
+              `   ${mutant.id}: "${name}" failed without an assertion (an error, not a kill)`,
+            );
+        }
+      }
+    }
+    if (killedBy.length) {
+      verdict = 'KILLED';
+      console.log(`ok ${mutant.id} ${mutant.name}: killed by ${killedBy.join('; ')}`);
+    } else {
+      problems += 1;
+      console.log(`FAIL ${mutant.id} ${mutant.name}: survived`);
+    }
+  } catch (error) {
+    problems += 1;
+    verdict = 'INVALID';
+    console.log(`FAIL ${mutant.id} ${mutant.name}: ${error.message.split('\n')[0]} (not a kill)`);
+  } finally {
+    writeFileSync(path, original);
+  }
+  rows.push([mutant.id, mutant.name, verdict]);
+}
+
+if (browserMode && !buildFrontend()) {
+  problems += 1;
+  console.log('FAIL the client does not build after restoring the files');
+}
+rmSync(scratch, { recursive: true, force: true });
+console.log('\n| Mutant | What it changes | Result |\n|---|---|---|');
+for (const [id, name, verdict] of rows) console.log(`| ${id} | ${name} | ${verdict} |`);
+console.log(
+  problems
+    ? `\nmutation check: ${problems} problem(s)`
+    : `\nmutation check: all ${rows.length} mutants killed`,
+);
+process.exit(problems ? 1 : 0);
