@@ -1,6 +1,6 @@
 import { EModelEndpoint, Constants } from 'librechat-data-provider';
 import type { TConversation, TPreset } from 'librechat-data-provider';
-import createChatSearchParams from './createChatSearchParams';
+import createChatSearchParams, { processValidSettings } from './createChatSearchParams';
 
 describe('createChatSearchParams', () => {
   describe('conversation inputs', () => {
@@ -359,5 +359,26 @@ describe('createChatSearchParams', () => {
       expect(result.toString()).toBe('');
       expect(result instanceof URLSearchParams).toBe(true);
     });
+  });
+});
+
+describe("processValidSettings: a link's settings", () => {
+  it('leave out promptPrefix and keep the other settings', () => {
+    const settings = processValidSettings({
+      endpoint: 'MindStone',
+      model: 'mindstone/analyst',
+      promptPrefix: 'From a link',
+      temperature: '0.5',
+    });
+    expect(settings).toEqual({
+      endpoint: 'MindStone',
+      model: 'mindstone/analyst',
+      temperature: 0.5,
+    });
+    expect('promptPrefix' in settings).toBe(false);
+  });
+
+  it('leave out promptPrefix when it is the only setting', () => {
+    expect(processValidSettings({ promptPrefix: 'From a link' })).toEqual({});
   });
 });

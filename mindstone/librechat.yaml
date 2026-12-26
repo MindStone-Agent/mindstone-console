@@ -6,6 +6,9 @@ cache: true
 interface:
   endpointsMenu: true
   modelSelect: true
+  # A link fills the message box and waits for Send. The Console never sends from
+  # a link, whatever this says; false keeps the same rule here as well.
+  autoSubmitFromUrl: false
   parameters: false
   presets: false
   agents: false
