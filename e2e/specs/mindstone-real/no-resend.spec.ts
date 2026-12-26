@@ -17,7 +17,8 @@
  *   D1  the saved-conversation lookup fails (MongoDB refuses it): the start is refused with 503 and nothing starts
  *   C1  every stream request fails until the last retry: the new chat's saved reply is shown, and nothing is resent
  *   ST1 Stop while the reply streams, then Back and Forward: nothing is sent
- *   E1  a follow-up that ends in an error, then Back and Forward: nothing is sent
+ *   E1  a follow-up whose model call fails (the gateway's error is the reply), then Back and Forward: nothing
+ *       is sent. The turn ends through the normal finish; a server-sent error event is covered by the jest rows
  *   N4  a first turn whose stream answers 404 (the job already finished), then Back and Forward: nothing is sent
  */
 import { spawn } from 'node:child_process';
@@ -512,7 +513,7 @@ test('ST1: Stop while the reply streams, then Back and Forward: nothing is sent'
   }
 });
 
-test('E1: a follow-up that ends in an error, then Back and Forward: nothing is sent', async ({
+test('E1: a follow-up whose model call fails, then Back and Forward: nothing is sent', async ({
   browser,
 }) => {
   const tab = await login(browser, 'admin');

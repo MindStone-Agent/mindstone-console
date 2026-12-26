@@ -96,33 +96,46 @@ const NOT_FOUND_CLEAR = {
   replace: '',
 };
 
+/**
+ * The re-attach a chat view does when it mounts again on a submission it started. It is a second defense: with it
+ * in place, a remount sends nothing even when a clear is missing. So each clear's mutant also turns it off, and its
+ * browser row then shows that clear alone keeps the message from being sent again. M6 turns it off alone.
+ */
+const REATTACH_OFF = {
+  file: HOOK,
+  find: '        const recordedStart = recordedStarts.get(submission);\n',
+  replace: '        const recordedStart = undefined as RecordedStart | undefined;\n',
+};
+
 /** Each mutant: what it puts back (its name), its edits, the tests that must catch it. */
 const MUTANTS = [
   {
     id: 'M1',
-    name: 'a normal finish (FINAL) keeps the submission',
+    name: 'a normal finish (FINAL) keeps the submission (re-attach off)',
     build: 'build:client',
-    edits: [FINAL_CLEAR],
+    edits: [FINAL_CLEAR, REATTACH_OFF],
     kills: [
       hook('clears the submission when the turn finishes (FINAL)'),
       browser('B1:'),
       browser('B2:'),
+      browser('E1:'),
     ],
     killsAll: true,
   },
   {
     id: 'M2',
-    name: 'a turn that ends in an error keeps the submission',
-    build: 'build:client',
+    name: 'a turn that ends in a server-sent error keeps the submission',
     edits: [ERROR_CLEAR],
-    kills: [hook('clears the submission when the turn ends in an error'), browser('E1:')],
+    // No real-gateway row reaches a server-sent error event on demand: a failed model call ends through the normal
+    // finish (E1 shows that path). The jest row covers this one.
+    kills: [hook('clears the submission when the turn ends in an error')],
     killsAll: true,
   },
   {
     id: 'M3',
-    name: 'a stream that answers 404 keeps the submission',
+    name: 'a stream that answers 404 keeps the submission (re-attach off)',
     build: 'build:client',
-    edits: [NOT_FOUND_CLEAR],
+    edits: [NOT_FOUND_CLEAR, REATTACH_OFF],
     kills: [
       hook('clears the submission when the stream answers 404 (the job is gone)'),
       browser('N4:'),
@@ -131,10 +144,11 @@ const MUTANTS = [
   },
   {
     id: 'M4',
-    name: 'Stop keeps the submission (the abort clear and the aborted final clear both removed)',
+    name: 'Stop keeps the submission (the abort clear and the aborted final clear both removed, re-attach off)',
     build: 'build:client',
     edits: [
       FINAL_CLEAR,
+      REATTACH_OFF,
       {
         file: ABORT,
         find: '        clearAllSubmissions();\n',
@@ -146,9 +160,10 @@ const MUTANTS = [
   },
   {
     id: 'M5',
-    name: 'the retry ceiling keeps the submission',
+    name: 'the retry ceiling keeps the submission (re-attach off)',
     build: 'build:client',
     edits: [
+      REATTACH_OFF,
       {
         file: HOOK,
         find:
@@ -175,13 +190,7 @@ const MUTANTS = [
     id: 'M6',
     name: 'a chat view that mounts again on a submission it started sends it again',
     build: 'build:client',
-    edits: [
-      {
-        file: HOOK,
-        find: '        const recordedStart = recordedStarts.get(submission);\n',
-        replace: '        const recordedStart = undefined as RecordedStart | undefined;\n',
-      },
-    ],
+    edits: [REATTACH_OFF],
     kills: [
       hook(
         're-attaches to its own stream, and sends nothing, when the view mounts again on a submission it started',
