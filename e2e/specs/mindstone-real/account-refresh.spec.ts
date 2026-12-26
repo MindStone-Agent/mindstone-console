@@ -173,6 +173,132 @@ async function history(
   return text;
 }
 
+/** The sessionStorage each document starts from, read before the app runs. */
+async function readSessionAtLoad(page: Page) {
+  await page.addInitScript(() => {
+    (window as unknown as { __sessionAtLoad?: string }).__sessionAtLoad = JSON.stringify({
+      ...sessionStorage,
+    });
+  });
+}
+async function sessionAtLoad(page: Page) {
+  return JSON.parse(
+    await page.evaluate(
+      () => (window as unknown as { __sessionAtLoad?: string }).__sessionAtLoad ?? '{}',
+    ),
+  ) as Record<string, string>;
+}
+
+/** The main frame's visits (path and query), same-document ones included. */
+function watchVisits(page: Page) {
+  const visits: string[] = [];
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) {
+      const url = new URL(frame.url());
+      visits.push(`${url.pathname}${url.search}`);
+    }
+  });
+  return visits;
+}
+
+/** Holds the fresh load's `/c/new` document until `release()`; says whether its request failed. */
+async function holdFreshDocument(page: Page) {
+  let documentStarted!: () => void;
+  const started = new Promise<void>((resolve) => (documentStarted = resolve));
+  let releaseDocument!: () => void;
+  const released = new Promise<void>((resolve) => (releaseDocument = resolve));
+  const state = { started: false, failed: false };
+  page.on('requestfailed', (r) => {
+    if (r.isNavigationRequest() && /\/c\/new$/.test(new URL(r.url()).pathname)) {
+      state.failed = true;
+    }
+  });
+  await page.route(
+    (url) => /\/c\/new$/.test(url.pathname),
+    async (route) => {
+      if (!route.request().isNavigationRequest() || state.started) {
+        await route.fallback();
+        return;
+      }
+      state.started = true;
+      documentStarted();
+      await released;
+      await route.fallback().catch(() => undefined);
+    },
+  );
+  return {
+    state,
+    /** Resolves once the fresh load's document has been requested (or after 30 s). */
+    async waitStarted() {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([started, new Promise((r) => (timer = setTimeout(r, 30_000)))]);
+      clearTimeout(timer);
+    },
+    release: () => releaseDocument(),
+  };
+}
+
+/** A timer here, not the page's: the page's own waits hold while its navigation is held. */
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Starts the change from the tab: the next axios GET answers 401 and the refresh is the server's. */
+async function startChange(page: Page) {
+  const stub = await one401(page, isAxiosGet);
+  await page.evaluate(() => {
+    document.dispatchEvent(new Event('visibilitychange'));
+    window.dispatchEvent(new Event('focus'));
+  });
+  return stub;
+}
+
+type PendingAction = 'sign out' | 'router navigate' | 'Navigate element';
+
+/**
+ * Arms an action the page itself runs once the fresh load has started (the request layer's latch is
+ * set), `delayMs` later. Playwright's own page calls wait while the page's navigation is held, so the
+ * action is the page's. What it did is read back from the main frame's visits.
+ */
+async function armPendingAction(page: Page, action: PendingAction, delayMs = 500) {
+  await page.evaluate(
+    ([what, delay]) => {
+      const visible = (selector: string) =>
+        Array.from(document.querySelectorAll<HTMLElement>(selector)).find(
+          (el) => el.offsetParent !== null,
+        );
+      const press = (el: HTMLElement | undefined) => {
+        if (!el) return false;
+        for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+          el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
+        }
+        el.click();
+        return true;
+      };
+      const timer = setInterval(() => {
+        const state = (
+          window as unknown as { __librechatAuthRecovery?: { freshLoadStarted?: boolean } }
+        ).__librechatAuthRecovery;
+        if (state?.freshLoadStarted !== true) return;
+        clearInterval(timer);
+        setTimeout(() => {
+          if (what === 'sign out') {
+            press(visible('[data-testid="nav-user"]'));
+            setTimeout(() => {
+              const items = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+              press(items.find((el) => el.textContent?.trim() === 'Log out'));
+            }, 300);
+          } else if (what === 'router navigate') {
+            press(visible('[data-testid="convo-item"] a') ?? visible('[data-testid="convo-item"]'));
+          } else {
+            window.history.pushState({}, '', '/register');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          }
+        }, delay);
+      }, 5);
+    },
+    [action, delayMs] as const,
+  );
+}
+
 async function attach(testInfo: TestInfo, seen: Seen[]) {
   await testInfo.attach('requests', {
     body: seen.map((s) => `${s.t} ${s.method} ${s.url} as=${s.as} ${s.type}`).join('\n'),
@@ -412,6 +538,176 @@ test.describe('the default token life', () => {
     await loadedFresh(page, seen, from);
     await context.close();
   });
+
+  test('user query 401: a 401 on the user query during the change still lands the tab on a new chat', async ({
+    browser,
+  }, testInfo) => {
+    const context = await browser.newContext();
+    const seen = record(context);
+    const page = await context.newPage();
+    await readSessionAtLoad(page);
+    const visits = watchVisits(page);
+    await signInForm(page, 'one');
+    await send(page, 'USERQ-ONE-TEXT');
+    await page.waitForURL(/\/c\/[0-9a-f-]{36}$/, { timeout: 60_000 });
+    const oneConvo = page.url().split('/c/')[1];
+    await page.waitForTimeout(3_000);
+
+    // Her conversation loads again; its user query is held, and answers 401 once User two has signed in.
+    let releaseUser!: () => void;
+    const userReleased = new Promise<void>((resolve) => (releaseUser = resolve));
+    let userHeld!: () => void;
+    const held = new Promise<void>((resolve) => (userHeld = resolve));
+    const user = { calls: 0 };
+    await page.route(
+      (url) => url.pathname === '/api/user',
+      async (route) => {
+        user.calls += 1;
+        if (user.calls !== 1) {
+          await route.fallback();
+          return;
+        }
+        userHeld();
+        await userReleased;
+        await route
+          .fulfill({
+            status: 401,
+            contentType: 'application/json',
+            body: '{"message":"Unauthorized"}',
+          })
+          .catch(() => undefined);
+      },
+    );
+    const fresh = await holdFreshDocument(page);
+    await page.goto(`/c/${oneConvo}`, { waitUntil: 'commit' });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([held, new Promise((resolve) => (timer = setTimeout(resolve, 30_000)))]);
+    clearTimeout(timer);
+    await twoSignsInHere(context);
+    const from = seen.length;
+    const visitsFrom = visits.length;
+    releaseUser();
+    await fresh.waitStarted();
+    await pause(2_000);
+    fresh.release();
+    await loadedFresh(page, seen, from).catch(() => undefined);
+    await page.waitForTimeout(4_000);
+    await attach(testInfo, seen);
+    await testInfo.attach('visits', { body: visits.join('\n'), contentType: 'text/plain' });
+
+    expect(user.calls).toBeGreaterThan(0);
+    expect(fresh.state.started).toBe(true);
+    // The failed user query sent the old page to sign-in, with the page it was on as its target.
+    expect(
+      visits
+        .slice(visitsFrom)
+        .some((v) => v.startsWith('/login?redirect_to=') && v.includes(oneConvo)),
+    ).toBe(true);
+    expect(Object.keys(await sessionAtLoad(page))).not.toContain('post_login_redirect_to');
+    expect(seen.slice(from).filter((s) => s.as === 'TWO' && s.url.includes(oneConvo))).toEqual([]);
+    await loadedFresh(page, seen, from);
+    await context.close();
+  });
+
+  test('sign-out: signing out while the tab loads fresh still lands it on a new chat', async ({
+    browser,
+  }, testInfo) => {
+    const context = await browser.newContext();
+    const seen = record(context);
+    const page = await context.newPage();
+    await readSessionAtLoad(page);
+    const visits = watchVisits(page);
+    await signInForm(page, 'one');
+    await send(page, 'SIGNOUT-ONE-TEXT');
+    await page.waitForURL(/\/c\/[0-9a-f-]{36}$/, { timeout: 60_000 });
+    const oneConvo = page.url().split('/c/')[1];
+    await page.waitForTimeout(3_000);
+    await markDocument(page);
+
+    await twoSignsInHere(context);
+    const from = seen.length;
+    const visitsFrom = visits.length;
+    const fresh = await holdFreshDocument(page);
+    // She signs out while the fresh load's document is on its way.
+    await armPendingAction(page, 'sign out', 0);
+    const stub = await startChange(page);
+    await fresh.waitStarted();
+    await pause(3_000);
+    const pendingVisits = visits.slice(visitsFrom);
+    fresh.release();
+    await loadedFresh(page, seen, from).catch(() => undefined);
+    await page.waitForTimeout(4_000);
+    await attach(testInfo, seen);
+    await testInfo.attach('visits', { body: visits.join('\n'), contentType: 'text/plain' });
+
+    expect(stub.fired).toMatch(/^GET /);
+    expect(fresh.state.started).toBe(true);
+    // The sign-out reached the sign-in page with a target to save, while the load was pending.
+    expect(pendingVisits.some((v) => v.startsWith('/login?redirect_to='))).toBe(true);
+    expect(Object.keys(await sessionAtLoad(page))).not.toContain('post_login_redirect_to');
+    expect(seen.slice(from).filter((s) => s.as === 'TWO' && s.url.includes(oneConvo))).toEqual([]);
+    await loadedFresh(page, seen, from);
+    await context.close();
+  });
+
+  /** Whether a navigation inside the page can cancel the fresh load once it has started. */
+  for (const kind of [
+    'router navigate',
+    'Navigate element',
+    'timer in the auth-redirect hook',
+  ] as const) {
+    test(`pending load: a ${kind} while the fresh load is on its way does not cancel it`, async ({
+      browser,
+    }, testInfo) => {
+      const context = await browser.newContext();
+      const seen = record(context);
+      const page = await context.newPage();
+      const visits = watchVisits(page);
+      await signInForm(page, 'one');
+      await send(page, `PENDING-ONE-TEXT-${kind.replace(/\W/g, '')}`);
+      await page.waitForURL(/\/c\/[0-9a-f-]{36}$/, { timeout: 60_000 });
+      await page.waitForTimeout(3_000);
+      if (kind === 'router navigate') {
+        // A new chat page that lists her conversation in the sidebar, loaded fresh.
+        await page.goto('/c/new');
+        await page.getByTestId('text-input').waitFor();
+        await page.getByTestId('convo-item').first().waitFor({ timeout: 60_000 });
+        await page.waitForTimeout(2_000);
+      }
+      await markDocument(page);
+
+      await twoSignsInHere(context);
+      const from = seen.length;
+      const visitsFrom = visits.length;
+      const fresh = await holdFreshDocument(page);
+      // The sidebar's conversation link navigates with the router; the `/register` route renders
+      // `<Navigate to="/login" replace>`; signed out, the chat route's auth-redirect hook navigates
+      // after its 300 ms timer.
+      await armPendingAction(page, kind === 'timer in the auth-redirect hook' ? 'sign out' : kind);
+      await startChange(page);
+      await fresh.waitStarted();
+      await pause(3_000);
+      const pendingVisits = visits.slice(visitsFrom);
+      fresh.release();
+      await loadedFresh(page, seen, from).catch(() => undefined);
+      await attach(testInfo, seen);
+      await testInfo.attach('pending visits', {
+        body: pendingVisits.join('\n'),
+        contentType: 'text/plain',
+      });
+
+      expect(fresh.state.started).toBe(true);
+      // The in-page navigation ran while the load was held.
+      expect(
+        pendingVisits.filter((v) =>
+          kind === 'router navigate' ? /^\/c\/[0-9a-f-]{36}$/.test(v) : v.startsWith('/login'),
+        ).length,
+      ).toBeGreaterThan(0);
+      expect(fresh.state.failed).toBe(false);
+      await loadedFresh(page, seen, from);
+      await context.close();
+    });
+  }
 
   test("text: after the change, the tab's typed text is sent only by the tab that loads fresh", async ({
     browser,

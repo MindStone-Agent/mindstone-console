@@ -63,6 +63,15 @@ const endSessionClientState = (): void => {
   clearComposerDraftStorage();
 };
 
+/** Removes the sign-in target saved for after sign-in, so a fresh load lands where it was sent. */
+const forgetLoginTarget = (): void => {
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    /** Storage that throws on access holds nothing the fresh load can read either. */
+  }
+};
+
 const AuthContextProvider = ({
   authConfig,
   children,
@@ -342,8 +351,15 @@ const AuthContextProvider = ({
         return;
       }
       event.preventDefault();
+      /** A sign-in target saved in this tab's sessionStorage outlives the load, and the fresh load
+       * would follow it. This document stays live until the next one replaces it, and a sign-in
+       * page opened in that time saves one, so it is removed just before the load and again as
+       * this document is hidden for the next. */
+      window.addEventListener('pagehide', forgetLoginTarget);
       void (async () => {
         try {
+          /** Every value this awaits is local state today; anything async that joins it needs a
+           * time bound, or the tab stays latched with nothing sent until it is reloaded. */
           await clearStates();
         } catch (error) {
           console.error('Clearing client state before the fresh load failed:', error);
@@ -358,6 +374,7 @@ const AuthContextProvider = ({
              * read; the tab still loads. */
             console.error('Clearing stored client state before the fresh load failed:', error);
           } finally {
+            forgetLoginTarget();
             window.location.assign(href);
           }
         }

@@ -1,3 +1,5 @@
+import { LocalStorageKeys } from 'librechat-data-provider';
+
 /**
  * Renderer switch for the message thread, read once per page load. The flat
  * renderer is the default; `VITE_FLAT_THREAD=false` at build time or
@@ -6,7 +8,7 @@
 function readFlag(): boolean {
   const fallback = import.meta.env.VITE_FLAT_THREAD !== 'false';
   try {
-    const stored = localStorage.getItem('LC_FLAT_THREAD');
+    const stored = localStorage.getItem(LocalStorageKeys.FLAT_THREAD);
     return stored == null ? fallback : stored !== 'false';
   } catch {
     return fallback;

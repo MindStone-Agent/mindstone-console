@@ -39,6 +39,8 @@ const LATE =
 /** The listener's clear-then-load block in AuthContext.tsx, as written. */
 const AUTH_CLEAR_BLOCK = [
   '        try {',
+  '          /** Every value this awaits is local state today; anything async that joins it needs a',
+  '           * time bound, or the tab stays latched with nothing sent until it is reloaded. */',
   '          await clearStates();',
   '        } catch (error) {',
   "          console.error('Clearing client state before the fresh load failed:', error);",
@@ -53,6 +55,7 @@ const AUTH_CLEAR_BLOCK = [
   '             * read; the tab still loads. */',
   "            console.error('Clearing stored client state before the fresh load failed:', error);",
   '          } finally {',
+  '            forgetLoginTarget();',
   '            window.location.assign(href);',
   '          }',
   '        }',
@@ -178,7 +181,7 @@ const MUTANTS = [
     name: 'navigate without clearing',
     file: 'client/src/hooks/AuthContext.tsx',
     find: AUTH_CLEAR_BLOCK,
-    replace: '        window.location.assign(href);',
+    replace: '        forgetLoginTarget();\n        window.location.assign(href);',
     kills: [
       [
         'client',
@@ -281,6 +284,7 @@ const MUTANTS = [
       '        }',
       '        clearLocalStorage();',
       '        endSessionClientState();',
+      '        forgetLoginTarget();',
       '        window.location.assign(href);',
     ].join('\n'),
     kills: [
@@ -305,6 +309,7 @@ const MUTANTS = [
       '          try {',
       '            clearLocalStorage();',
       '            endSessionClientState();',
+      '            forgetLoginTarget();',
       '            window.location.assign(href);',
       '          } catch (error) {',
       "            console.error('Clearing stored client state before the fresh load failed:', error);",
@@ -316,6 +321,55 @@ const MUTANTS = [
         'client',
         AUTH_SPEC,
         'AuthContextProvider: the session answers for another account when localStorage throws on access, the tab still loads the new chat page and nothing is sent',
+      ],
+    ],
+  },
+  {
+    id: 'M12',
+    name: 'the listener keeps the saved sign-in target',
+    file: 'client/src/hooks/AuthContext.tsx',
+    find: '  try {\n    sessionStorage.removeItem(SESSION_KEY);\n  } catch {',
+    replace: '  try {\n    void SESSION_KEY;\n  } catch {',
+    kills: [
+      [
+        'client',
+        AUTH_SPEC,
+        'AuthContextProvider: the session answers for another account a 401 on the user query during the pending load: the fresh load lands on the new chat page',
+      ],
+      [
+        'client',
+        AUTH_SPEC,
+        'AuthContextProvider: the session answers for another account a sign-out during the pending load: the fresh load lands on the new chat page',
+      ],
+    ],
+    browser: { title: 'sign-out:' },
+  },
+  {
+    id: 'M13',
+    name: 'a key moved into the enum left out of the clear',
+    file: LOCAL_STORAGE,
+    find: '  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),\n);',
+    replace:
+      '  (key) =>\n    !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER) &&\n    key !== LocalStorageKeys.CODE_WORKSPACE_PREFERENCES,\n);',
+    kills: [
+      [
+        'client',
+        LOCAL_STORAGE_SPEC,
+        'clearLocalStorage clears every key kept for one account, read from LocalStorageKeys, and keeps the rest',
+      ],
+    ],
+  },
+  {
+    id: 'M14',
+    name: 'a localStorage key written as a literal string again',
+    file: 'client/src/locales/i18n.ts',
+    find: '  const raw = localStorage.getItem(LocalStorageKeys.LANGUAGE);',
+    replace: "  const raw = localStorage.getItem('lang');",
+    kills: [
+      [
+        'client',
+        'src/utils/__tests__/localStorageKeys.test.ts',
+        'localStorage keys are never written as a literal string outside LocalStorageKeys',
       ],
     ],
   },

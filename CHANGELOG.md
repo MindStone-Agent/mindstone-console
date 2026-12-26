@@ -12,7 +12,7 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ### Changed
 - An open tab reloads when its session's account changes, so it starts fresh as the account now signed in.
-- Signing out now also clears the agent model and provider last chosen, the last prompt category, and the tool toggles and pins kept in the browser, along with the other choices it already cleared. Display preferences stay.
+- Signing out now also clears the agent model and provider last chosen, the last prompt category, the tool toggles and pins, the code workspace last used and the speech engines kept in the browser, along with the other choices it already cleared. Display preferences stay.
 
 ## [0.2.14-beta] - 2026-12-25
 

@@ -4307,7 +4307,69 @@ export enum LocalStorageKeys {
   PIN_WEB_SEARCH_ = 'PIN_WEB_SEARCH_',
   /** Pin state for Code Interpreter per conversation ID */
   PIN_CODE_INTERPRETER_ = 'PIN_CODE_INTERPRETER_',
+  /** The code workspace last used per account, agent and environment */
+  CODE_WORKSPACE_PREFERENCES = 'codeWorkspacePreferences',
+  /** The speech-to-text engine: the browser's own, or the server's */
+  ENGINE_STT = 'engineSTT',
+  /** The text-to-speech engine: the browser's own, or the server's */
+  ENGINE_TTS = 'engineTTS',
+  /** Sort order of the chat list */
+  CHAT_LIST_SORT = 'chatListSort',
+  /** Interface language */
+  LANGUAGE = 'lang',
+  /** Flat (rather than threaded) message view */
+  FLAT_THREAD = 'LC_FLAT_THREAD',
+  /** Width of the side panel */
+  SIDEBAR_WIDTH = 'side:width',
+  SIDEBAR_EXPANDED = 'unifiedSidebarExpanded',
+  KEEP_SCREEN_AWAKE = 'keepScreenAwake',
+  NEW_CHAT_SWITCH_TO_HISTORY = 'newChatSwitchToHistory',
+  CHAT_TITLE_IN_TAB = 'chatTitleInTab',
+  ENTER_TO_SEND = 'enterToSend',
+  DURING_RUN_DEFAULT_ACTION = 'duringRunDefaultAction',
+  STEER_INTERRUPTS_BY_DEFAULT = 'steerInterruptsByDefault',
+  MAXIMIZE_CHAT_SPACE = 'maximizeChatSpace',
+  CHAT_DIRECTION = 'chatDirection',
+  SAVE_DRAFTS = 'saveDrafts',
+  COLLAPSE_LONG_USER_MESSAGES = 'collapseLongUserMessages',
+  PASTE_LONG_TEXT_AS_FILE = 'pasteLongTextAsFile',
+  SHOW_SCROLL_BUTTON = 'showScrollButton',
+  SAVE_BADGES_STATE = 'saveBadgesState',
+  CLIENT_IMAGE_RESIZE = 'clientImageResize',
+  COPY_RICH_TEXT = 'copyRichText',
+  MODULAR_CHAT = 'modularChat',
+  LATEX_PARSING = 'LaTeXParsing',
+  CENTER_FORM_ON_LANDING = 'centerFormOnLanding',
+  MOBILE_DRAWER_STRIP = 'mobileDrawerStrip',
+  SHOW_FOOTER = 'showFooter',
+  AT_COMMAND = 'atCommand',
+  PLUS_COMMAND = 'plusCommand',
+  SLASH_COMMAND = 'slashCommand',
+  DOLLAR_COMMAND = 'dollarCommand',
+  CONVERSATION_MODE = 'conversationMode',
+  ADVANCED_MODE = 'advancedMode',
+  SPEECH_TO_TEXT = 'speechToText',
+  LANGUAGE_STT = 'languageSTT',
+  AUTO_TRANSCRIBE_AUDIO = 'autoTranscribeAudio',
+  DECIBEL_VALUE = 'decibelValue',
+  AUTO_SEND_TEXT = 'autoSendText',
+  TEXT_TO_SPEECH = 'textToSpeech',
+  VOICE = 'voice',
+  CLOUD_BROWSER_VOICES = 'cloudBrowserVoices',
+  LANGUAGE_TTS = 'languageTTS',
+  AUTOMATIC_PLAYBACK = 'automaticPlayback',
+  PLAYBACK_RATE = 'playbackRate',
+  CACHE_TTS = 'cacheTTS',
+  USERNAME_DISPLAY = 'UsernameDisplay',
 }
+
+const DISPLAY = 'a display preference of this browser, like the theme; it holds no content';
+const INPUT =
+  'how this browser sends or enters text; it holds no content and chooses no agent, model, endpoint, file or tool';
+const SPEECH =
+  'a speech setting of this browser (voice, language, level, playback); it holds no content and chooses no endpoint';
+const FORK_OPTION =
+  "a fork option sent with the user's own fork request: one account's choice, with no content";
 
 /**
  * The `LocalStorageKeys` that stay when a session's client state is cleared (signing out, or an
@@ -4319,12 +4381,57 @@ export enum LocalStorageKeys {
 export const LOCAL_STORAGE_KEYS_NOT_PER_USER: Partial<Record<LocalStorageKeys, string>> = {
   [LocalStorageKeys.APP_TITLE]:
     'the app title from the server config, the same for every account and read before sign-in',
-  [LocalStorageKeys.FORK_SETTING]: 'a display preference of this browser, like the theme',
-  [LocalStorageKeys.REMEMBER_FORK_OPTION]: 'a display preference of this browser, like the theme',
-  [LocalStorageKeys.FORK_SPLIT_AT_TARGET]: 'a display preference of this browser, like the theme',
-  [LocalStorageKeys.ENABLE_USER_MSG_MARKDOWN]:
-    'a display preference of this browser, like the theme',
-  [LocalStorageKeys.AUTO_EXPAND_TOOLS]: 'a display preference of this browser, like the theme',
+  [LocalStorageKeys.FORK_SETTING]: FORK_OPTION,
+  [LocalStorageKeys.REMEMBER_FORK_OPTION]: FORK_OPTION,
+  [LocalStorageKeys.FORK_SPLIT_AT_TARGET]: FORK_OPTION,
+  [LocalStorageKeys.ENABLE_USER_MSG_MARKDOWN]: DISPLAY,
+  [LocalStorageKeys.AUTO_EXPAND_TOOLS]: DISPLAY,
+  [LocalStorageKeys.CHAT_LIST_SORT]: DISPLAY,
+  [LocalStorageKeys.LANGUAGE]: 'the interface language of this browser, read before sign-in',
+  [LocalStorageKeys.FLAT_THREAD]: DISPLAY,
+  [LocalStorageKeys.SIDEBAR_WIDTH]: DISPLAY,
+  [LocalStorageKeys.SIDEBAR_EXPANDED]: DISPLAY,
+  [LocalStorageKeys.KEEP_SCREEN_AWAKE]: DISPLAY,
+  [LocalStorageKeys.NEW_CHAT_SWITCH_TO_HISTORY]: DISPLAY,
+  [LocalStorageKeys.CHAT_TITLE_IN_TAB]: DISPLAY,
+  [LocalStorageKeys.ENTER_TO_SEND]: INPUT,
+  [LocalStorageKeys.DURING_RUN_DEFAULT_ACTION]: INPUT,
+  [LocalStorageKeys.STEER_INTERRUPTS_BY_DEFAULT]: INPUT,
+  [LocalStorageKeys.MAXIMIZE_CHAT_SPACE]: DISPLAY,
+  [LocalStorageKeys.CHAT_DIRECTION]: DISPLAY,
+  [LocalStorageKeys.SAVE_DRAFTS]:
+    'whether this browser keeps drafts; the drafts themselves are cleared, and this holds no content',
+  [LocalStorageKeys.COLLAPSE_LONG_USER_MESSAGES]: DISPLAY,
+  [LocalStorageKeys.PASTE_LONG_TEXT_AS_FILE]: INPUT,
+  [LocalStorageKeys.SHOW_SCROLL_BUTTON]: DISPLAY,
+  [LocalStorageKeys.SAVE_BADGES_STATE]: DISPLAY,
+  [LocalStorageKeys.CLIENT_IMAGE_RESIZE]:
+    'whether this browser downscales images before upload; it holds no content and chooses no file',
+  [LocalStorageKeys.COPY_RICH_TEXT]: DISPLAY,
+  [LocalStorageKeys.MODULAR_CHAT]: DISPLAY,
+  [LocalStorageKeys.LATEX_PARSING]: DISPLAY,
+  [LocalStorageKeys.CENTER_FORM_ON_LANDING]: DISPLAY,
+  [LocalStorageKeys.MOBILE_DRAWER_STRIP]: DISPLAY,
+  [LocalStorageKeys.SHOW_FOOTER]: DISPLAY,
+  [LocalStorageKeys.AT_COMMAND]: INPUT,
+  [LocalStorageKeys.PLUS_COMMAND]: INPUT,
+  [LocalStorageKeys.SLASH_COMMAND]: INPUT,
+  [LocalStorageKeys.DOLLAR_COMMAND]: INPUT,
+  [LocalStorageKeys.CONVERSATION_MODE]: INPUT,
+  [LocalStorageKeys.ADVANCED_MODE]: INPUT,
+  [LocalStorageKeys.SPEECH_TO_TEXT]: SPEECH,
+  [LocalStorageKeys.LANGUAGE_STT]: SPEECH,
+  [LocalStorageKeys.AUTO_TRANSCRIBE_AUDIO]: SPEECH,
+  [LocalStorageKeys.DECIBEL_VALUE]: SPEECH,
+  [LocalStorageKeys.AUTO_SEND_TEXT]: INPUT,
+  [LocalStorageKeys.TEXT_TO_SPEECH]: SPEECH,
+  [LocalStorageKeys.VOICE]: SPEECH,
+  [LocalStorageKeys.CLOUD_BROWSER_VOICES]: SPEECH,
+  [LocalStorageKeys.LANGUAGE_TTS]: SPEECH,
+  [LocalStorageKeys.AUTOMATIC_PLAYBACK]: SPEECH,
+  [LocalStorageKeys.PLAYBACK_RATE]: SPEECH,
+  [LocalStorageKeys.CACHE_TTS]: SPEECH,
+  [LocalStorageKeys.USERNAME_DISPLAY]: DISPLAY,
 };
 
 export enum ForkOptions {

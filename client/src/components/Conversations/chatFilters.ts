@@ -1,4 +1,5 @@
 import { atom } from 'jotai';
+import { LocalStorageKeys } from 'librechat-data-provider';
 import type { ConversationListParams } from 'librechat-data-provider';
 import { createStorageAtom } from '~/store/jotai-utils';
 
@@ -57,7 +58,10 @@ export const chatFilterStatusAtom = atom<ChatFilterStatus>('active');
 export const chatFilterTagsAtom = atom<string[]>([]);
 
 /** Ordering is a preference rather than a filter, so it is the one part that is kept. */
-const storedChatSortAtom = createStorageAtom<ChatSort>('chatListSort', DEFAULT_CHAT_SORT);
+const storedChatSortAtom = createStorageAtom<ChatSort>(
+  LocalStorageKeys.CHAT_LIST_SORT,
+  DEFAULT_CHAT_SORT,
+);
 
 export const chatSortAtom = atom(
   (get) => sanitizeSort(get(storedChatSortAtom), get(chatFilterStatusAtom)),

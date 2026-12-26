@@ -1,6 +1,6 @@
 import { LocalStorageKeys } from 'librechat-data-provider';
 
-export const CHAT_TITLE_IN_TAB_KEY = 'chatTitleInTab';
+export const CHAT_TITLE_IN_TAB_KEY = LocalStorageKeys.CHAT_TITLE_IN_TAB;
 export const DEFAULT_APP_TITLE = 'LibreChat';
 
 export const hasRealTitle = (title?: string | null): title is string =>

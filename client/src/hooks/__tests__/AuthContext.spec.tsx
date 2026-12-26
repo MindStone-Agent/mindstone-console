@@ -6,8 +6,8 @@ import { RecoilRoot } from 'recoil';
 import { getDefaultStore } from 'jotai';
 import { MemoryRouter } from 'react-router-dom';
 import { render, act } from '@testing-library/react';
-import { ACCOUNT_CHANGE_RELOAD_EVENT } from 'librechat-data-provider';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ACCOUNT_CHANGE_RELOAD_EVENT, request } from 'librechat-data-provider';
 import type { TAuthConfig } from '~/common';
 import {
   chatFilterStatusAtom,
@@ -16,7 +16,7 @@ import {
   resetChatFilterSessionAtom,
 } from '~/components/Conversations/chatFilters';
 import { AuthContextProvider, useAuthContext } from '../AuthContext';
-import { SESSION_KEY } from '~/utils';
+import { SESSION_KEY, persistRedirectToSession } from '~/utils';
 
 const mockNavigate = jest.fn();
 jest.mock('react-router-dom', () => ({
@@ -86,6 +86,7 @@ jest.mock('~/hooks/Config/useClearStates', () => ({
 }));
 
 const authConfig: TAuthConfig = { loginRedirect: '/login', test: true };
+const mockUseGetUserQuery = jest.requireMock('~/data-provider').useGetUserQuery as jest.Mock;
 
 function TestConsumer() {
   const ctx = useAuthContext();
@@ -305,6 +306,8 @@ describe('AuthContextProvider — logout onSuccess/onError handling', () => {
     expect(mockSetTokenHeader).toHaveBeenCalledWith(undefined);
   });
   it('resets account-scoped chat filters at the logout session boundary', () => {
+    /** Fake timers flush the provider's 50 ms session update here, so it can't fire in a later row. */
+    jest.useFakeTimers();
     const jotaiStore = getDefaultStore();
     jotaiStore.set(chatFilterStatusAtom, 'archived');
     jotaiStore.set(chatFilterTagsAtom, ['legacy-bookmark']);
@@ -320,9 +323,14 @@ describe('AuthContextProvider — logout onSuccess/onError handling', () => {
     expect(jotaiStore.get(chatFilterTagsAtom)).toEqual([]);
     expect(jotaiStore.get(chatSortAtom)).toEqual({ field: 'title', direction: 'asc' });
     jotaiStore.set(resetChatFilterSessionAtom);
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    jest.useRealTimers();
   });
 
   it('does not call window.location.replace when redirect is absent', async () => {
+    jest.useFakeTimers();
     const replaceSpy = jest.spyOn(window.location, 'replace').mockImplementation(() => {});
 
     renderProvider();
@@ -330,6 +338,10 @@ describe('AuthContextProvider — logout onSuccess/onError handling', () => {
     act(() => {
       mockCapturedLogoutOptions.onSuccess({ message: 'Logout successful' });
     });
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    jest.useRealTimers();
 
     expect(replaceSpy).not.toHaveBeenCalled();
   });
@@ -739,8 +751,127 @@ describe('AuthContextProvider: the session answers for another account', () => {
       configurable: true,
     });
     localStorage.clear();
+    sessionStorage.clear();
+    delete (window as unknown as Record<string, unknown>).__librechatAuthRecovery;
     mockClearStates.mockClear();
+    mockClearStates.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          mockClearStatesDone = resolve;
+        }),
+    );
     mockClearStatesDone = null;
+    mockUseGetUserQuery.mockReturnValue({ data: undefined, isError: false, error: null });
+    jest.useRealTimers();
+  });
+
+  /** The request layer's state once a refresh answered for another account: the fresh load is pending. */
+  const startFreshLoad = () => {
+    (window as unknown as Record<string, unknown>).__librechatAuthRecovery = {
+      lastRedirectStartedAt: 0,
+      refreshPromise: null,
+      freshLoadStarted: true,
+    };
+  };
+
+  const dispatchAccountChange = async () => {
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent(ACCOUNT_CHANGE_RELOAD_EVENT, {
+          detail: { href: '/c/new' },
+          cancelable: true,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  };
+
+  /** A boot of the provider, with fake timers, whose silent refresh answers for `user`. */
+  const bootAs = (user: { id: string }, token: string) => {
+    const view = renderProviderLive();
+    const calls = mockRefreshMutate.mock.calls;
+    const [, boot] = calls[calls.length - 1] as [unknown, { onSuccess: (data: unknown) => void }];
+    act(() => boot.onSuccess({ user, token }));
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    return view;
+  };
+
+  /** The page this tab loads fresh: it boots as the account now signed in. Returns where it goes. */
+  const freshLoadAsTwo = (first: { unmount: () => void }) => {
+    first.unmount();
+    window.history.replaceState({}, '', '/c/new');
+    mockNavigate.mockClear();
+    mockRefreshMutate.mockClear();
+    mockUseGetUserQuery.mockReturnValue({ data: undefined, isError: false, error: null });
+    bootAs({ id: 'two' }, 'tok-two');
+    return mockNavigate.mock.calls.map(([to]) => to as string);
+  };
+
+  it('a 401 on the user query during the pending load: the fresh load lands on the new chat page', async () => {
+    jest.useFakeTimers();
+    const assign = jest.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    mockClearStates.mockImplementation(() => Promise.resolve());
+    window.history.replaceState({}, '', '/c/HER-CONVO');
+    startFreshLoad();
+    mockUseGetUserQuery.mockReturnValue({
+      data: undefined,
+      isError: true,
+      error: new Error('Unauthorized'),
+    });
+    const first = bootAs({ id: 'one' }, 'tok-one');
+    expect(mockNavigate.mock.calls).toContainEqual([
+      '/login?redirect_to=%2Fc%2FHER-CONVO',
+      { replace: true },
+    ]);
+    /** The sign-in page saves its `redirect_to` (Login.tsx). */
+    persistRedirectToSession('/c/HER-CONVO');
+
+    await dispatchAccountChange();
+    window.dispatchEvent(new Event('pagehide'));
+
+    expect(assign.mock.calls).toEqual([['/c/new']]);
+    const went = freshLoadAsTwo(first);
+    assign.mockRestore();
+    expect(went).toEqual(['/c/new']);
+    expect(went.filter((to) => to.includes('HER-CONVO'))).toEqual([]);
+  });
+
+  it('a sign-out during the pending load: the fresh load lands on the new chat page', async () => {
+    jest.useFakeTimers();
+    const assign = jest.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    mockClearStates.mockImplementation(() => Promise.resolve());
+    window.history.replaceState({}, '', '/c/HER-CONVO');
+    const first = bootAs({ id: 'one' }, 'tok-one');
+    startFreshLoad();
+    await dispatchAccountChange();
+    expect(assign.mock.calls).toEqual([['/c/new']]);
+
+    /** While the next document is on its way, she signs out: the request layer refuses the sign-out
+     * and the silent refresh after it, and the tab goes to sign-in with the page it was on. */
+    const refused = new Error('Not sent: the tab is loading fresh for the account now signed in.');
+    mockNavigate.mockClear();
+    const refreshesBefore = mockRefreshMutate.mock.calls.length;
+    act(() => mockCapturedLogoutOptions.onError(refused));
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    const [, again] = mockRefreshMutate.mock.calls[refreshesBefore] as [
+      unknown,
+      { onError: (error: unknown) => void },
+    ];
+    act(() => again.onError(refused));
+    expect(mockNavigate.mock.calls).toContainEqual(['/login?redirect_to=%2Fc%2FHER-CONVO']);
+    /** The sign-in page saves its `redirect_to` (Login.tsx), after the load was started. */
+    persistRedirectToSession('/c/HER-CONVO');
+    window.dispatchEvent(new Event('pagehide'));
+
+    const went = freshLoadAsTwo(first);
+    assign.mockRestore();
+    expect(went).toEqual(['/c/new']);
+    expect(went.filter((to) => to.includes('HER-CONVO'))).toEqual([]);
   });
 
   it('clears the client state as a sign-out does, waits for it, then loads the new chat page', async () => {
@@ -812,6 +943,7 @@ describe('AuthContextProvider: the session answers for another account', () => {
   });
 
   it('when localStorage throws on access, the tab still loads the new chat page and nothing is sent', async () => {
+    jest.useFakeTimers();
     const assign = jest.fn();
     Object.defineProperty(window, 'location', {
       value: { ...savedLocation, assign },
@@ -822,8 +954,14 @@ describe('AuthContextProvider: the session answers for another account', () => {
     const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     mockClearStates.mockImplementationOnce(() => Promise.resolve());
     renderProvider();
+    /** The provider's 50 ms session update, when one is scheduled, settles before storage throws. */
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    jest.useRealTimers();
     const storageDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
     const sentBefore = fetchSpy.mock.calls.length;
+    const refusals: string[] = [];
 
     try {
       Object.defineProperty(window, 'localStorage', {
@@ -832,6 +970,7 @@ describe('AuthContextProvider: the session answers for another account', () => {
           throw new Error('storage is off');
         },
       });
+      startFreshLoad();
       await act(async () => {
         window.dispatchEvent(
           new CustomEvent(ACCOUNT_CHANGE_RELOAD_EVENT, {
@@ -842,6 +981,16 @@ describe('AuthContextProvider: the session answers for another account', () => {
         await Promise.resolve();
         await Promise.resolve();
       });
+      /** A send while the load is pending, by axios and by fetch, is refused before it goes out. */
+      for (const send of [
+        () => request.get('/api/convos/HER-CONVO'),
+        () => request.authenticatedFetch('/api/messages/HER-CONVO'),
+      ]) {
+        await send().then(
+          () => refusals.push('sent'),
+          (error: Error) => refusals.push(error.message),
+        );
+      }
     } finally {
       if (storageDescriptor) {
         Object.defineProperty(window, 'localStorage', storageDescriptor);
@@ -852,6 +1001,10 @@ describe('AuthContextProvider: the session answers for another account', () => {
     }
 
     expect(assign.mock.calls).toEqual([['/c/new']]);
+    expect(refusals).toEqual([
+      'Not sent: the tab is loading fresh for the account now signed in.',
+      'Not sent: the tab is loading fresh for the account now signed in.',
+    ]);
     expect(fetchSpy.mock.calls.length).toBe(sentBefore);
     fetchSpy.mockRestore();
   });
