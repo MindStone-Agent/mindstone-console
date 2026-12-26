@@ -125,6 +125,9 @@ const A5 = account(
   'A5 a refreshed session that is another account follows the path and drops the chat settings',
 );
 const A10 = account("A10 a refreshed session's user reads with its id, as a signed-in one's does");
+const A11 = account(
+  'A11 an account id that is empty or missing is never the same account as another: the path is followed and the settings drop',
+);
 const MENTION_BIDI = [
   CLIENT,
   MENTION_SPEC,
@@ -396,6 +399,44 @@ const MUTANTS = [
       },
     ],
     kills: [A10],
+  },
+  {
+    id: 'C1',
+    name: "an answer with no account id reads as the tab's last account",
+    edits: [
+      {
+        file: REDIRECT,
+        find: "  return id == null ? '' : String(id);\n",
+        replace:
+          "  return id == null || id === '' ? (sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY) ?? '') : String(id);\n",
+      },
+    ],
+    kills: [A11],
+  },
+  {
+    id: 'C1b',
+    name: 'an empty account id is the same account',
+    edits: [
+      {
+        file: REDIRECT,
+        find: "  if (!userId) return 'unknown';\n",
+        replace: "  if (!userId) return 'same';\n",
+      },
+    ],
+    kills: [A11],
+  },
+  {
+    id: 'C2',
+    name: "the signed-in user kept as the answer gave it on a sign-in's path (the form, and another site's)",
+    edits: [
+      {
+        file: AUTH,
+        find: '        const user = withAccountId(userContext.user);\n',
+        replace:
+          '        const user = signIn ? userContext.user : withAccountId(userContext.user);\n',
+      },
+    ],
+    kills: [A8],
   },
   {
     id: 'MB1',

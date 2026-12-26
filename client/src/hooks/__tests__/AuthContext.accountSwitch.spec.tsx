@@ -18,8 +18,10 @@
  *   A9  a sign-in through the form, then a refreshed session of the same account, is one account: the link is
  *       followed whole (control)
  *   A10 a refreshed session's user reads with its id, as a signed-in one's does
+ *   A11 an account id that is empty or missing is never the same account as another
  *
- * The chat settings include `prompt`, `q` and `submit`: A2, A4, A5 and A8 check them too, and A3 and A9 keep them.
+ * The chat settings include `prompt`, `q` and `submit`: A2, A4, A5, A8 and A11 check them too, and A3 and A9 keep them.
+ * A8 also checks that the signed-in user reads with its id.
  * Each sign-in, refresh and logout answer here is the real controller's (`fixtures/authAnswers.json`, held to the
  * controllers by `api/server/controllers/__tests__/authAnswerFixture.spec.js`).
  */
@@ -244,11 +246,12 @@ describe('one account after another in one tab (console #268)', () => {
   it('A8 a sign-in through another site in a tab with no account remembered follows the path and drops the settings', () => {
     sessionStorage.setItem(SESSION_KEY, ONE_CHAT);
     window.history.replaceState({}, '', '/oauth/success');
-    renderProvider(true);
+    renderProvider(true, <ReadUser />);
     refreshAs('user-two');
     expect(mockNavigate).toHaveBeenCalledWith('/c/new', { replace: true });
     expect(navigated()).not.toContain(MARKER);
     expectNoMessage();
+    expect(readUser?.id).toBe('user-two');
   });
 
   it('A9 a sign-in through the form, then a refreshed session of the same account, is one account: the link is followed whole (control)', () => {
@@ -272,5 +275,36 @@ describe('one account after another in one tab (console #268)', () => {
     renderProvider(true, <ReadUser />);
     refreshAs('user-two');
     expect(readUser?.id).toBe('user-two');
+  });
+
+  it('A11 an account id that is empty or missing is never the same account as another: the path is followed and the settings drop', () => {
+    const cases: Array<{ remembered: string; ids: 'empty' | 'missing' }> = [
+      { remembered: 'user-one', ids: 'empty' },
+      { remembered: 'user-one', ids: 'missing' },
+      { remembered: '', ids: 'missing' },
+      { remembered: '', ids: 'empty' },
+    ];
+    for (const { remembered, ids } of cases) {
+      sessionStorage.clear();
+      mockNavigate.mockClear();
+      sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, remembered);
+      window.history.replaceState({}, '', `/login?redirect_to=${encodeURIComponent(ONE_CHAT)}`);
+      const view = renderProvider();
+      const answer = answerFor('login', 'user-two');
+      const user: Record<string, unknown> = { ...answer.user };
+      for (const key of ['_id', 'id']) {
+        if (ids === 'empty') user[key] = '';
+        else delete user[key];
+      }
+      act(() => {
+        mockLogin.onSuccess({ ...answer, user });
+      });
+      settle();
+      expect(mockNavigate).toHaveBeenCalledWith('/c/new', { replace: true });
+      expect(navigated()).not.toContain(MARKER);
+      expectNoMessage();
+      expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe(remembered);
+      view.unmount();
+    }
   });
 });
