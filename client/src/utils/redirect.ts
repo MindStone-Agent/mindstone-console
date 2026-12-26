@@ -65,14 +65,15 @@ export function recordSignedInAccount(userId: string | null | undefined): TabAcc
   }
 }
 
-/** The query keys that hold a new chat's settings in its address (its endpoint, model, instructions and the rest). */
-const CHAT_SETTING_KEYS = new Set<string>(Object.keys(tQueryParamsSchema.shape));
+/** The query keys that set up a new chat (console #268). */
+const CHAT_SETTING_KEYS = new Set<string>([
+  ...Object.keys(tQueryParamsSchema.shape),
+  'prompt',
+  'q',
+  'submit',
+]);
 
-/**
- * `target` without the chat settings its query holds (console #268): the path, any other query key and the hash
- * stay. A page's address holds the open chat's settings, and a sign-in follows the address the last session left;
- * an account that may not be the one that left it starts with settings of its own.
- */
+/** `target` without the chat settings its query holds (console #268). */
 export function withoutChatSettings(target: string): string {
   const hashAt = target.indexOf('#');
   const hash = hashAt < 0 ? '' : target.slice(hashAt);

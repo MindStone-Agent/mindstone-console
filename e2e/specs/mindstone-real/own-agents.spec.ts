@@ -18,6 +18,10 @@
  *   B13c a new tab opened with User one's sign-in address (her session ran out): User two follows its path, and
  *        none of her chat's settings reach his address, storage, first send or saved conversation
  *   B13d the same User signing in again after the session ran out keeps the chat's settings (control)
+ *   B13e User one's message text never reaches User two, in four sign-in paths: her session ran out, a sign-in
+ *        address opened in a new tab, the sign-in page reloaded, and a sign-in through another site. User two's box
+ *        stays empty, his first send is his own, and none of his saved conversations holds her text
+ *   B13f a signed-in caller's link naming someone else's own agent never keeps it, for the Admin and for a User
  *   B14  the names answer held 3 s: the picker opens as a menu for an owner, the header never shows a raw id,
  *        and a message sent at once goes to the agent the User picked
  */
@@ -403,6 +407,167 @@ test("B13d: the same User signing in again after the session ran out keeps the c
   expect(seen.body.model).toBe('mindstone/analyst');
   expect(seen.body.promptPrefix).toBe(MARKER);
   expect(seen.saved.promptPrefix).toBe(MARKER);
+});
+
+/** User one's address: a new chat with her message text. */
+function oneMessageLink(text: string, key: 'prompt' | 'q', withSettings: boolean) {
+  const params = new URLSearchParams(
+    withSettings ? { endpoint: 'MindStone', model: 'mindstone/analyst', promptPrefix: MARKER } : {},
+  );
+  params.set(key, text);
+  params.set('submit', 'true');
+  return `/c/new?${params.toString()}`;
+}
+
+/** A new browser context whose every chat send, from any of its pages, is added to `sends`. */
+async function watchedContext(browser: Browser, sends: string[]) {
+  const context = await browser.newContext();
+  context.on('request', (request) => {
+    if (request.method() === 'POST' && /\/api\/agents\/chat\//.test(request.url())) {
+      sends.push(request.postData() ?? '');
+    }
+  });
+  return context;
+}
+
+/** Every conversation the page's user has saved, with its messages, as one text. */
+async function savedConversations(page: Page) {
+  const list = await api(page, 'GET', '/api/convos?limit=100');
+  expect(list.status).toBe(200);
+  const conversations =
+    (list.json as unknown as { conversations?: Array<{ conversationId: string }> }).conversations ??
+    [];
+  const texts = [JSON.stringify(list.json)];
+  for (const { conversationId } of conversations) {
+    const messages = await api(page, 'GET', `/api/messages/${conversationId}`);
+    texts.push(JSON.stringify(messages.json));
+  }
+  return { count: conversations.length, text: texts.join('\n') };
+}
+
+/** User one signed in in a new tab whose session then runs out as she opens `link`: the tab is on the sign-in page. */
+async function oneSessionRunsOutOn(browser: Browser, link: string, sends: string[]) {
+  const context = await watchedContext(browser, sends);
+  const page = await context.newPage();
+  await page.goto('/login');
+  await signInAs(page, 'one');
+  await page.getByTestId('text-input').waitFor();
+  await context.clearCookies();
+  await page.goto(link);
+  await page.waitForURL(/\/login/, { timeout: 60_000 });
+  return page;
+}
+
+const B13E_PATHS: Array<{
+  label: string;
+  key: 'prompt' | 'q';
+  withSettings: boolean;
+  /** Brings User two in, signed in, on the tab it returns; every chat send of that tab's context goes in `sends`. */
+  signIn: (browser: Browser, link: string, sends: string[]) => Promise<Page>;
+}> = [
+  {
+    label: 'her session ran out, then User two signs in in that tab',
+    key: 'prompt',
+    withSettings: true,
+    signIn: async (browser, link, sends) => {
+      const page = await oneSessionRunsOutOn(browser, link, sends);
+      await signInAs(page, 'two');
+      return page;
+    },
+  },
+  {
+    label: 'a sign-in address opened in a new tab',
+    key: 'q',
+    withSettings: true,
+    signIn: async (browser, link, sends) => {
+      const page = await (await watchedContext(browser, sends)).newPage();
+      await page.goto(`/login?redirect_to=${encodeURIComponent(link)}`);
+      await signInAs(page, 'two');
+      return page;
+    },
+  },
+  {
+    label: 'her session ran out and the sign-in page is reloaded, then User two signs in',
+    key: 'prompt',
+    withSettings: false,
+    signIn: async (browser, link, sends) => {
+      const page = await oneSessionRunsOutOn(browser, link, sends);
+      await page.reload();
+      await page.locator('#email').waitFor();
+      await signInAs(page, 'two');
+      return page;
+    },
+  },
+  {
+    label: 'a sign-in through another site',
+    key: 'prompt',
+    withSettings: true,
+    signIn: async (browser, link, sends) => {
+      const context = await watchedContext(browser, sends);
+      const page = await context.newPage();
+      await page.goto(`/login?redirect_to=${encodeURIComponent(link)}`);
+      await page.locator('#email').waitFor();
+      await expect
+        .poll(() => page.evaluate(() => sessionStorage.getItem('post_login_redirect_to')))
+        .toBe(link);
+      // The other site sets User two's session, and the browser comes back to the Console.
+      const signedIn = await context.request.post('/api/auth/login', {
+        data: { email: PEOPLE.two.email, password: PASSWORD },
+      });
+      expect(signedIn.status()).toBe(200);
+      await page.goto('/c/new');
+      await page.waitForURL(/\/c\//, { timeout: 60_000 });
+      return page;
+    },
+  },
+];
+
+for (const [index, path] of B13E_PATHS.entries()) {
+  test(`B13e-${index + 1}: User one's message text never reaches User two: ${path.label}`, async ({
+    browser,
+  }) => {
+    const text = `B13E-ONE-TEXT-${index + 1}-5c2d`;
+    const link = oneMessageLink(text, path.key, path.withSettings);
+    const before = await savedConversations(two);
+    const sends: string[] = [];
+    const page = await path.signIn(browser, link, sends);
+    await page.getByTestId('text-input').waitFor();
+    // Eight seconds after his sign-in: the page has settled.
+    await page.waitForTimeout(8_000);
+    expect(sends).toEqual([]);
+    await expect(page.getByTestId('text-input')).toHaveValue('');
+    expect(decodeURIComponent(page.url())).not.toContain(text);
+    // His first send is his own.
+    const seen = await sendOne(page, `B13e-${index + 1} from User two`);
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).not.toContain(text);
+    expect(seen.body.text).toBe(`B13e-${index + 1} from User two`);
+    expect(JSON.stringify(seen.saved)).not.toContain(text);
+    await page.context().close();
+    // None of his saved conversations holds her text, and only his one send was added.
+    const after = await savedConversations(two);
+    expect(after.text).not.toContain(text);
+    expect(after.count).toBe(before.count + 1);
+  });
+}
+
+test("B13f: a signed-in caller's link naming someone else's own agent never keeps it", async () => {
+  const theirs = `mindstone/${ids.Research}`;
+  for (const [who, page] of [
+    ['admin', admin],
+    ['two', two],
+  ] as const) {
+    await page.goto(`/c/new?endpoint=MindStone&model=${encodeURIComponent(theirs)}`);
+    await page.getByTestId('text-input').waitFor();
+    const seen = await sendOne(page, `B13f from ${who}`);
+    expect([who, seen.headers.filter((text) => /Your agent|ua-|Research/.test(text))]).toEqual([
+      who,
+      [],
+    ]);
+    expect([who, seen.body.model]).not.toEqual([who, theirs]);
+    expect([who, JSON.stringify(seen.body).includes(ids.Research)]).toEqual([who, false]);
+    expect([who, JSON.stringify(seen.saved).includes(ids.Research)]).toEqual([who, false]);
+  }
 });
 
 test('B14: names held 3 s: the picker opens as a menu for an owner, the header shows no raw id, and an immediate send reaches the agent the User picked', async () => {

@@ -23,6 +23,7 @@ import useMindStoneModelNames, {
   MINDSTONE_ENDPOINT,
   withMindStoneMenuModels,
   isOwnAgentModel,
+  pickerNames,
   withoutUnnamedOwnAgents,
   mindStoneMenuDescriptions,
   useMindStoneModelDescriptions,
@@ -227,7 +228,7 @@ export const useEndpoints = ({
           isGlobal: false,
         }));
         if (isMindStone && mindStoneModelNames) {
-          result.modelNames = mindStoneModelNames;
+          result.modelNames = pickerNames(mindStoneModelNames);
         }
         const descriptions = mindStoneMenuDescriptions(ep, mindStoneModelDescriptions);
         if (descriptions) {

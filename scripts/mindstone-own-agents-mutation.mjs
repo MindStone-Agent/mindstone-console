@@ -116,6 +116,17 @@ const A2 = account(
 const A4 = account(
   'A4 a sign-in in a tab with no account remembered follows the path and drops the chat settings',
 );
+const A1B = account('A1b a logout whose request fails still lands on a plain /login');
+const A7 = account('A7 only the chat settings go: the path, any other query key and the hash stay');
+const A8 = account(
+  'A8 a sign-in through another site in a tab with no account remembered follows the path and drops the settings',
+);
+const P9 = picker(
+  'P9 a name holding bidi controls shows without them, in order, in the picker rows and the header',
+);
+const CV4 = caption(
+  'CV4 a name holding bidi controls (U+202A to U+202E, U+2066 to U+2069) reads in order without them',
+);
 
 /** Each mutant: the rule it breaks, its exact edits, and the tests any of which must kill it. */
 const MUTANTS = [
@@ -318,6 +329,56 @@ const MUTANTS = [
       },
     ],
     kills: [A4],
+  },
+  {
+    id: 'MS7',
+    name: "a new chat's message text and send flag (prompt, q, submit) kept when the chat settings are dropped",
+    edits: [
+      {
+        file: REDIRECT,
+        find: "  ...Object.keys(tQueryParamsSchema.shape),\n  'prompt',\n  'q',\n  'submit',\n",
+        replace: '  ...Object.keys(tQueryParamsSchema.shape),\n',
+      },
+    ],
+    kills: [A2, A4, A7, A8],
+  },
+  {
+    id: 'MS8',
+    name: "a logout whose request fails keeps the open chat's address for the next sign-in",
+    edits: [
+      {
+        file: AUTH,
+        find: "      doSetError((error as Error).message);\n      logoutRedirectRef.current ??= '/login';\n",
+        replace:
+          '      doSetError((error as Error).message);\n      logoutRedirectRef.current ??= buildLoginRedirectUrl();\n',
+      },
+    ],
+    kills: [A1B],
+  },
+  {
+    id: 'MB1',
+    name: 'the picker shows a name with its bidi controls',
+    edits: [
+      {
+        file: ENDPOINTS_HOOK,
+        find: '          result.modelNames = pickerNames(mindStoneModelNames);\n',
+        replace: '          result.modelNames = mindStoneModelNames;\n',
+      },
+    ],
+    kills: [P9],
+  },
+  {
+    id: 'MB2',
+    name: 'a shown agent name keeps its bidi controls (the caption)',
+    edits: [
+      {
+        file: NAMES_HOOK,
+        find: "    .replace(HIDDEN_IN_NAME, '')\n",
+        replace:
+          "    .replace(HIDDEN_IN_NAME, (c) => (/[\\u202A-\\u202E\\u2066-\\u2069]/.test(c) ? c : ''))\n",
+      },
+    ],
+    kills: [CV4],
   },
   {
     id: 'MS4',

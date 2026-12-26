@@ -12,6 +12,8 @@
  *   P6  names and purposes with markup are text
  *   P7  each own row carries a "Yours" marker, so an own agent named like a configured one never reads the same
  *   P8  the header shows the caller's own agent as "Your agent" until its name is known, never as its id
+ *   P9  a name holding bidi controls (U+202A to U+202E, U+2066 to U+2069) shows without them, in order, in the
+ *       picker's rows and the header
  */
 import React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -414,6 +416,32 @@ describe("the caller's own agents in the picker (#268)", () => {
       renderSelector();
       await waitFor(() => expect(header()).toHaveTextContent('Research'));
     });
+  });
+
+  it('P9 a name holding bidi controls shows without them, in order, in the picker rows and the header', async () => {
+    const controls = (name: string) =>
+      `\u202E${name}\u202C\u2067\u2069\u202A\u202B\u202D\u2066\u2068`;
+    serve({
+      names: {
+        ...OWN_NAMES,
+        'mindstone/analyst': `Threat\u2066 Analyst\u2069`,
+        [RESEARCH]: controls('Research'),
+      },
+      descriptions: OWN_DESCRIPTIONS,
+    });
+    mockChatModel = RESEARCH;
+    renderSelector();
+    const menu = await openMindStoneMenu('Drafts');
+    expect(rowsOf(menu)).toEqual([
+      'JuniperAnswers plant questions.',
+      'Threat AnalystReads alerts.',
+      'ResearchYoursFinds and cites sources.',
+      'DraftsYoursWrites first drafts.',
+      'ReviewYours',
+    ]);
+    expect(menu.textContent).not.toMatch(/[\u202A-\u202E\u2066-\u2069]/);
+    const header = screen.getByTestId('model-selector-name');
+    expect(header.textContent).toBe('Research');
   });
 
   it('P6 names and purposes with markup are text, never elements', async () => {

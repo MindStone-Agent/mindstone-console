@@ -106,6 +106,26 @@ export function mindStoneAgentName(
   return agentDisplayName(name);
 }
 
+/** The bidi embedding, override and isolate controls (U+202A to U+202E, U+2066 to U+2069). */
+const BIDI_CONTROLS = /[‪-‮⁦-⁩]/g;
+
+/**
+ * The names as the picker shows them (console #268): without the bidi controls, so a name never reorders the text
+ * around it. A name with nothing left is left out, as a name not known.
+ */
+export function pickerNames(
+  names: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  if (!names) return names;
+  const shown: Record<string, string> = {};
+  for (const [model, name] of Object.entries(names)) {
+    if (typeof name !== 'string') continue;
+    const text = name.replace(BIDI_CONTROLS, '');
+    if (text.trim()) shown[model] = text;
+  }
+  return shown;
+}
+
 /**
  * The models the menu lists for MindStone: its agents (mindstone/<agentId>).
  * The gateway's list also carries the provider ids its agents run on, for

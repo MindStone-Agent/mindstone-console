@@ -6,12 +6,16 @@
  * instructions) are kept in the page's address, and a sign-in follows the address the last session left. So:
  *
  *   A1  an explicit logout lands on a plain /login: nothing of the open chat's address goes with it
+ *   A1b the same when the logout request fails
  *   A2  a sign-in as another account than the tab's last follows the address's path, never its chat settings
  *   A3  the same account signing in again, as after its session ran out, follows all of it (control)
  *   A4  a sign-in in a tab with no account remembered (a new tab opened with a sign-in link) drops the settings too
  *   A5  a refreshed session that is another account (signed in from another tab) drops them too
  *   A6  a page opened while signed in, in a new tab, is not a sign-in: its link's settings stay (control)
  *   A7  only the chat settings go: the path, any other query key and the hash stay
+ *
+ * The chat settings include a new chat's message text and its send flag (`prompt`, `q`, `submit`): A2, A4 and A8
+ * check them too, and A3 keeps them.
  *   A8  a sign-in through another site in a tab with no account remembered (the address the sign-in page stored)
  *       follows the path and drops the settings too
  */
@@ -56,8 +60,17 @@ jest.mock('~/data-provider', () => ({
 }));
 
 const MARKER = 'MARKER-ONE-INSTRUCTIONS';
-/** User one's new chat as its address holds it: a configured agent and her instructions. */
-const ONE_CHAT = `/c/new?endpoint=MindStone&model=mindstone%2Fanalyst&promptPrefix=${MARKER}`;
+/** User one's message text. */
+const ONE_TEXT = 'MARKER-ONE-TEXT';
+/** User one's new chat as its address holds it: a configured agent, her instructions and her message. */
+const ONE_CHAT = `/c/new?endpoint=MindStone&model=mindstone%2Fanalyst&promptPrefix=${MARKER}&prompt=${ONE_TEXT}&submit=true`;
+
+/** Neither User one's message text nor its send flag is anywhere the page was sent. */
+function expectNoMessage() {
+  expect(navigated()).not.toContain(ONE_TEXT);
+  expect(navigated()).not.toContain('submit');
+  expect(navigated()).not.toContain('prompt=');
+}
 
 function renderProvider(live = false) {
   const queryClient = new QueryClient({
@@ -116,6 +129,18 @@ describe('one account after another in one tab (console #268)', () => {
     expect(navigated()).not.toContain('redirect_to');
   });
 
+  it('A1b a logout whose request fails still lands on a plain /login', () => {
+    window.history.replaceState({}, '', ONE_CHAT);
+    renderProvider();
+    act(() => {
+      mockLogout.onError(new Error('network'));
+    });
+    settle();
+    expect(mockNavigate).toHaveBeenCalledWith('/login', { replace: true });
+    expect(navigated()).not.toContain(MARKER);
+    expect(navigated()).not.toContain('redirect_to');
+  });
+
   it("A2 a sign-in as another account than the tab's last follows the address's path, never its chat settings", () => {
     sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
     window.history.replaceState({}, '', `/login?redirect_to=${encodeURIComponent(ONE_CHAT)}`);
@@ -124,6 +149,7 @@ describe('one account after another in one tab (console #268)', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/c/new', { replace: true });
     expect(navigated()).not.toContain(MARKER);
     expect(navigated()).not.toContain('analyst');
+    expectNoMessage();
     expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe('user-two');
   });
 
@@ -133,6 +159,7 @@ describe('one account after another in one tab (console #268)', () => {
     renderProvider();
     signIn('user-one');
     expect(mockNavigate).toHaveBeenCalledWith(ONE_CHAT, { replace: true });
+    expect(navigated()).toContain(ONE_TEXT);
   });
 
   it('A4 a sign-in in a tab with no account remembered follows the path and drops the chat settings', () => {
@@ -142,6 +169,7 @@ describe('one account after another in one tab (console #268)', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/c/new', { replace: true });
     expect(navigated()).not.toContain(MARKER);
     expect(navigated()).not.toContain('analyst');
+    expectNoMessage();
     expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe('user-two');
   });
 
@@ -178,7 +206,8 @@ describe('one account after another in one tab (console #268)', () => {
     ).toBe('/c/abc?keep=1#part');
     expect(withoutChatSettings('/c/new?promptPrefix=x')).toBe('/c/new');
     expect(withoutChatSettings('/c/new')).toBe('/c/new');
-    expect(withoutChatSettings('/search?q=hello')).toBe('/search?q=hello');
+    expect(withoutChatSettings('/c/new?prompt=x&q=y&submit=true&keep=1')).toBe('/c/new?keep=1');
+    expect(withoutChatSettings('/search?q=hello')).toBe('/search');
   });
 
   it('A8 a sign-in through another site in a tab with no account remembered follows the path and drops the settings', () => {
@@ -192,5 +221,6 @@ describe('one account after another in one tab (console #268)', () => {
     settle();
     expect(mockNavigate).toHaveBeenCalledWith('/c/new', { replace: true });
     expect(navigated()).not.toContain(MARKER);
+    expectNoMessage();
   });
 });

@@ -121,9 +121,7 @@ const AuthContextProvider = ({
 
         const searchParams = new URLSearchParams(window.location.search);
         const postLoginRedirect = getPostLoginRedirect(searchParams);
-        /** The address the last session left holds its chat's settings (console #268). Unless this is the tab's
-         * last account again, its path is followed without them: another account in this tab, or a sign-in in a
-         * tab with no account remembered, starts with settings of its own. */
+        /** A model and settings are kept across a sign-in only for the tab's last account (console #268). */
         const account = isAuthenticated
           ? recordSignedInAccount(user?.id == null ? null : String(user.id))
           : 'same';

@@ -242,6 +242,15 @@ describe("each conversation row's visible agent caption (console #268)", () => {
       mockGet.mockReset();
     }
   });
+
+  it('CV4 a name holding bidi controls (U+202A to U+202E, U+2066 to U+2069) reads in order without them', async () => {
+    const name = '\u202ERe\u2067sea\u2069rch\u202C\u202A\u202B\u202D\u2066\u2068';
+    renderCaptionRow({ [OWN]: name }, { ...conversation, model: OWN });
+    const caption = await screen.findByTestId('convo-agent-name');
+    expect(caption.textContent).toBe('com_ui_conversation_agent:Research');
+    expect(caption).toHaveAttribute('title', 'Research');
+    expect(row()).toHaveAccessibleDescription('com_ui_conversation_agent:Research');
+  });
 });
 
 /** One row, unmountable, for the caption rows: each renders a few conversations in turn. */
