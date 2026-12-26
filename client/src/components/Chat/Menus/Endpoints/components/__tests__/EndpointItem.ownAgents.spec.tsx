@@ -192,6 +192,8 @@ describe("the caller's own agents in the picker (#268)", () => {
   it('P1 a User: the agents they may use first, unheaded, then "Your agents" with each name and purpose', async () => {
     renderSelector();
     const menu = await openMindStoneMenu('Research');
+    // Asserted, not thrown: a menu with no such group fails here on the matcher.
+    expect(within(menu).queryByRole('group', { name: 'Your agents' })).not.toBeNull();
     const group = within(menu).getByRole('group', { name: 'Your agents' });
     const own = within(group).getAllByRole('option');
     expect(own.map((row) => row.textContent?.replace(/selected$/, ''))).toEqual([
@@ -308,6 +310,15 @@ describe("the caller's own agents in the picker (#268)", () => {
       'ResearchFinds and cites sources.',
     ]);
     expect(mockOnSelectEndpoint).not.toHaveBeenCalled();
+  });
+
+  it(`P5 a list that holds only the caller's own agent opens as the menu, with it under "Your agents"`, async () => {
+    mockModels = { MindStone: [RESEARCH] };
+    renderSelector();
+    const menu = await openMindStoneMenu('Research');
+    const group = within(menu).queryByRole('group', { name: 'Your agents' });
+    expect(group).not.toBeNull();
+    expect(rowsOf(group as HTMLElement)).toEqual(['ResearchFinds and cites sources.']);
   });
 
   it('P5 a User with one agent and none of their own keeps the one-agent shortcut', async () => {

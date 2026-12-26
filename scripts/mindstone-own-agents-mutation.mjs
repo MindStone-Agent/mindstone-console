@@ -79,6 +79,9 @@ const P3_UNREAD = picker(
   'P3 while the names are not read yet, no own agent is a row; the configured agents show as before',
 );
 const P5 = picker('P5 a User who owns an agent gets the menu, not the one-agent shortcut');
+const P5_ONLY = picker(
+  `P5 a list that holds only the caller's own agent opens as the menu, with it under "Your agents"`,
+);
 const CV2 = caption("CV2 no caption for a model the names don't hold: never another agent's name");
 
 /** Each mutant: the rule it breaks, its exact edits, and the tests any of which must kill it. */
@@ -220,7 +223,7 @@ const MUTANTS = [
         replace: '    hasGroupedSpecs || isAdmin ? undefined : mindStoneOnlyModel(endpoint);\n',
       },
     ],
-    kills: [P5],
+    kills: [P5, P5_ONLY],
   },
   {
     id: 'MC1',
