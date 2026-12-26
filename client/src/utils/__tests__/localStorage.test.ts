@@ -75,6 +75,24 @@ describe('clearLocalStorage', () => {
     expect(localStorage.getItem('unrelated-key')).toBe('keep-me');
   });
 
+  it('clears the speech settings that choose a voice or speak or send on their own', () => {
+    const speech = [
+      'cloudBrowserVoices',
+      'voice',
+      'automaticPlayback',
+      'conversationMode',
+      'autoSendText',
+      'autoTranscribeAudio',
+    ];
+    for (const key of speech) {
+      localStorage.setItem(key, 'true');
+    }
+
+    clearLocalStorage();
+
+    expect(speech.filter((key) => localStorage.getItem(key) != null)).toEqual([]);
+  });
+
   it('drops them even for the pane skipFirst would otherwise spare', () => {
     localStorage.setItem(`${LocalStorageKeys.FILES_DRAFT}new:0`, JSON.stringify({ fileIds: [] }));
     localStorage.setItem(`${LocalStorageKeys.TEXT_DRAFT}new:0`, 'first pane text');

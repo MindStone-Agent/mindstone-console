@@ -4313,6 +4313,10 @@ export enum LocalStorageKeys {
   ENGINE_STT = 'engineSTT',
   /** The text-to-speech engine: the browser's own, or the server's */
   ENGINE_TTS = 'engineTTS',
+  /** File ids of pastes already sent, shared by this browser's tabs */
+  SUBMITTED_PASTE_FILE_IDS = 'librechat-submitted-paste-file-ids',
+  /** Prefix key for each tab's live record, with the file ids its composers hold */
+  LIVE_TAB_ = 'librechat-live-tab:',
   /** Sort order of the chat list */
   CHAT_LIST_SORT = 'chatListSort',
   /** Interface language */
@@ -4367,9 +4371,9 @@ const DISPLAY = 'a display preference of this browser, like the theme; it holds 
 const INPUT =
   'how this browser sends or enters text; it holds no content and chooses no agent, model, endpoint, file or tool';
 const SPEECH =
-  'a speech setting of this browser (voice, language, level, playback); it holds no content and chooses no endpoint';
+  'a speech setting of this browser (on or off, language, level, playback speed, cache); it holds no content and chooses no endpoint';
 const FORK_OPTION =
-  "a fork option sent with the user's own fork request: one account's choice, with no content";
+  "a fork option of the user's own fork requests (which messages a fork copies, and whether to ask); one account's choice, with no content";
 
 /**
  * The `LocalStorageKeys` that stay when a session's client state is cleared (signing out, or an
@@ -4417,18 +4421,12 @@ export const LOCAL_STORAGE_KEYS_NOT_PER_USER: Partial<Record<LocalStorageKeys, s
   [LocalStorageKeys.PLUS_COMMAND]: INPUT,
   [LocalStorageKeys.SLASH_COMMAND]: INPUT,
   [LocalStorageKeys.DOLLAR_COMMAND]: INPUT,
-  [LocalStorageKeys.CONVERSATION_MODE]: INPUT,
   [LocalStorageKeys.ADVANCED_MODE]: INPUT,
   [LocalStorageKeys.SPEECH_TO_TEXT]: SPEECH,
   [LocalStorageKeys.LANGUAGE_STT]: SPEECH,
-  [LocalStorageKeys.AUTO_TRANSCRIBE_AUDIO]: SPEECH,
   [LocalStorageKeys.DECIBEL_VALUE]: SPEECH,
-  [LocalStorageKeys.AUTO_SEND_TEXT]: INPUT,
   [LocalStorageKeys.TEXT_TO_SPEECH]: SPEECH,
-  [LocalStorageKeys.VOICE]: SPEECH,
-  [LocalStorageKeys.CLOUD_BROWSER_VOICES]: SPEECH,
   [LocalStorageKeys.LANGUAGE_TTS]: SPEECH,
-  [LocalStorageKeys.AUTOMATIC_PLAYBACK]: SPEECH,
   [LocalStorageKeys.PLAYBACK_RATE]: SPEECH,
   [LocalStorageKeys.CACHE_TTS]: SPEECH,
   [LocalStorageKeys.USERNAME_DISPLAY]: DISPLAY,

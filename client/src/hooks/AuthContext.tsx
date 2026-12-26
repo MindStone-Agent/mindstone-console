@@ -72,6 +72,18 @@ const forgetLoginTarget = (): void => {
   }
 };
 
+/** The last moment of a document that is loading fresh for another account. It stays live after the
+ * clear until the next document replaces it, and what it writes in that time (a tab's live record, a
+ * draft, a sign-in target) would outlive the load, so it is removed again here. */
+const leaveForFreshLoad = (): void => {
+  forgetLoginTarget();
+  try {
+    clearLocalStorage();
+  } catch {
+    /** Storage that throws on access holds nothing the fresh load can read either. */
+  }
+};
+
 const AuthContextProvider = ({
   authConfig,
   children,
@@ -354,8 +366,18 @@ const AuthContextProvider = ({
       /** A sign-in target saved in this tab's sessionStorage outlives the load, and the fresh load
        * would follow it. This document stays live until the next one replaces it, and a sign-in
        * page opened in that time saves one, so it is removed just before the load and again as
-       * this document is hidden for the next. */
-      window.addEventListener('pagehide', forgetLoginTarget);
+       * this document is hidden for the next, with the stored state written since the clear. */
+      window.addEventListener('pagehide', leaveForFreshLoad);
+      /** Going back in this tab's history, or coming back from the back-forward cache, cancels a
+       * load still on its way; once it has started, it starts again. */
+      let loadIssued = false;
+      const loadAgain = () => {
+        if (loadIssued) {
+          window.location.assign(href);
+        }
+      };
+      window.addEventListener('popstate', loadAgain);
+      window.addEventListener('pageshow', loadAgain);
       void (async () => {
         try {
           /** Every value this awaits is local state today; anything async that joins it needs a
@@ -376,6 +398,7 @@ const AuthContextProvider = ({
           } finally {
             forgetLoginTarget();
             window.location.assign(href);
+            loadIssued = true;
           }
         }
       })();

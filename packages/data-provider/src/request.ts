@@ -358,10 +358,10 @@ const getJwtExpiryMs = (token: string) => {
  * token names its user by `id` (here also `_id`), and with OpenID token reuse the token is the
  * provider's, which names its subject as `sub` under an issuer `iss` and carries no `id`. An id
  * counts only as non-empty text or a finite number (a number and the same number as text are one
- * account). It differs from `getSessionPrincipal` in four ways: it also reads `_id`; a finite number
- * id counts, as text; and, in the safe direction, a `sub` counts only with a non-empty `iss`, and a
- * token that names no one is unknown here, not its own text. An id and an OpenID subject never
- * compare equal.
+ * account). It differs from `getSessionPrincipal` in five ways: it also reads `_id`; a finite number
+ * id counts, as text; and, in the safe direction, an empty `id` or `sub` counts for nothing, a `sub`
+ * counts only with a non-empty `iss`, and a token that names no one is unknown here, not its own
+ * text. An id and an OpenID subject never compare equal.
  */
 const accountIdOfToken = (token: string): string => {
   const payload = decodeJwtPayload(token);

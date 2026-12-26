@@ -839,6 +839,49 @@ describe('AuthContextProvider: the session answers for another account', () => {
     expect(went.filter((to) => to.includes('HER-CONVO'))).toEqual([]);
   });
 
+  it('going back in history after the load started starts it again', async () => {
+    const assign = jest.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    mockClearStates.mockImplementation(() => Promise.resolve());
+    renderProvider();
+    await dispatchAccountChange();
+    expect(assign.mock.calls).toEqual([['/c/new']]);
+
+    /** Listeners of earlier rows' providers may answer too; each call must be the new chat page. */
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    const afterBack = assign.mock.calls.length;
+    window.dispatchEvent(new Event('pageshow'));
+    const afterShow = assign.mock.calls.length;
+    const targets = new Set(assign.mock.calls.map(([to]) => to));
+    assign.mockRestore();
+    expect(afterBack).toBeGreaterThan(1);
+    expect(afterShow).toBeGreaterThan(afterBack);
+    expect([...targets]).toEqual(['/c/new']);
+  });
+
+  it.each([
+    ['the sent-paste ledger', 'librechat-submitted-paste-file-ids', '{"file-one":1}'],
+    [
+      "a tab's live record",
+      'librechat-live-tab:tab-one',
+      '{"seenAt":1,"attachments":{"0":["file-one"]}}',
+    ],
+  ])('the fresh load starts without %s', async (_what, key, value) => {
+    const leftAtLoad: Array<string | null> = [];
+    const assign = jest
+      .spyOn(window.location, 'assign')
+      .mockImplementation(() => void leftAtLoad.push(localStorage.getItem(key)));
+    mockClearStates.mockImplementation(() => Promise.resolve());
+    localStorage.setItem(key, value);
+    renderProvider();
+    await dispatchAccountChange();
+    /** Written again by this page after the clear, before the next page replaces it. */
+    localStorage.setItem(key, value);
+    window.dispatchEvent(new Event('pagehide'));
+    assign.mockRestore();
+    expect(leftAtLoad).toEqual([null]);
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+
   it('a sign-out during the pending load: the fresh load lands on the new chat page', async () => {
     jest.useFakeTimers();
     const assign = jest.spyOn(window.location, 'assign').mockImplementation(() => undefined);

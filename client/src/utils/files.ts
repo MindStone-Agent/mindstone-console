@@ -14,6 +14,7 @@ import {
   excelMimeTypes,
   EToolResources,
   EModelEndpoint,
+  LocalStorageKeys,
   retrievalMimeTypes,
   isBedrockDocumentType,
   isExplicitMimeConfig,
@@ -727,7 +728,7 @@ export const isPastedTextFileMarked = (fileId?: string | null): boolean =>
  * suspended tab still holding cleanup work, which is the same bug again with a longer fuse. The
  * ledger is bounded by count instead, evicting the oldest entries only when it would otherwise
  * grow without limit, since running out of origin quota would break draft writes for everyone. */
-const SUBMITTED_PASTES_STORAGE_KEY = 'librechat-submitted-paste-file-ids';
+const SUBMITTED_PASTES_STORAGE_KEY = LocalStorageKeys.SUBMITTED_PASTE_FILE_IDS;
 const SUBMITTED_PASTE_LIMIT = 5000;
 
 type SubmittedPastes = Record<string, number>;

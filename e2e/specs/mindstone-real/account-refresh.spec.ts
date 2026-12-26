@@ -207,7 +207,7 @@ async function holdFreshDocument(page: Page) {
   const started = new Promise<void>((resolve) => (documentStarted = resolve));
   let releaseDocument!: () => void;
   const released = new Promise<void>((resolve) => (releaseDocument = resolve));
-  const state = { started: false, failed: false };
+  const state = { started: false, failed: false, documents: 0 };
   page.on('requestfailed', (r) => {
     if (r.isNavigationRequest() && /\/c\/new$/.test(new URL(r.url()).pathname)) {
       state.failed = true;
@@ -216,7 +216,12 @@ async function holdFreshDocument(page: Page) {
   await page.route(
     (url) => /\/c\/new$/.test(url.pathname),
     async (route) => {
-      if (!route.request().isNavigationRequest() || state.started) {
+      if (!route.request().isNavigationRequest()) {
+        await route.fallback();
+        return;
+      }
+      state.documents += 1;
+      if (state.started) {
         await route.fallback();
         return;
       }
@@ -251,7 +256,12 @@ async function startChange(page: Page) {
   return stub;
 }
 
-type PendingAction = 'sign out' | 'router navigate' | 'Navigate element';
+type PendingAction =
+  | 'sign out'
+  | 'router navigate'
+  | 'Navigate element'
+  | 'history back'
+  | 'history go -1';
 
 /**
  * Arms an action the page itself runs once the fresh load has started (the request layer's latch is
@@ -288,6 +298,11 @@ async function armPendingAction(page: Page, action: PendingAction, delayMs = 500
             }, 300);
           } else if (what === 'router navigate') {
             press(visible('[data-testid="convo-item"] a') ?? visible('[data-testid="convo-item"]'));
+          } else if (what === 'history back') {
+            window.history.back();
+          } else if (what === 'history go -1') {
+            // What the router's `navigate(-1)` calls, as the skill form's Cancel does.
+            window.history.go(-1);
           } else {
             window.history.pushState({}, '', '/register');
             window.dispatchEvent(new PopStateEvent('popstate'));
@@ -697,13 +712,71 @@ test.describe('the default token life', () => {
       });
 
       expect(fresh.state.started).toBe(true);
-      // The in-page navigation ran while the load was held.
-      expect(
-        pendingVisits.filter((v) =>
-          kind === 'router navigate' ? /^\/c\/[0-9a-f-]{36}$/.test(v) : v.startsWith('/login'),
-        ).length,
-      ).toBeGreaterThan(0);
-      expect(fresh.state.failed).toBe(false);
+      if (kind === 'Navigate element') {
+        // The page is moved to `/register` with a `popstate`, which also starts the held load
+        // again; either the element navigated or a second load was started.
+        expect(pendingVisits.some((v) => v.startsWith('/login')) || fresh.state.documents > 1).toBe(
+          true,
+        );
+      } else {
+        // The in-page navigation ran while the load was held, and the load was not cancelled.
+        expect(
+          pendingVisits.filter((v) =>
+            kind === 'router navigate' ? /^\/c\/[0-9a-f-]{36}$/.test(v) : v.startsWith('/login'),
+          ).length,
+        ).toBeGreaterThan(0);
+        expect(fresh.state.failed).toBe(false);
+      }
+      await loadedFresh(page, seen, from);
+      await context.close();
+    });
+  }
+
+  /** Going back in the tab's history while the fresh load is on its way: the tab still ends on a
+   * new chat. Each pushes a same-document entry first, so going back stays in the page. */
+  for (const kind of ['history back', 'history go -1'] as const) {
+    test(`pending load: a ${kind} while the fresh load is on its way still ends on a new chat`, async ({
+      browser,
+    }, testInfo) => {
+      const context = await browser.newContext();
+      const seen = record(context);
+      const page = await context.newPage();
+      const visits = watchVisits(page);
+      await signInForm(page, 'one');
+      await send(page, `PENDING-ONE-TEXT-${kind.replace(/\W/g, '')}`);
+      await page.waitForURL(/\/c\/[0-9a-f-]{36}$/, { timeout: 60_000 });
+      await page.waitForTimeout(3_000);
+      await page.evaluate(() => window.history.pushState({}, '', '/c/new?entry=1'));
+      await markDocument(page);
+
+      await twoSignsInHere(context);
+      const from = seen.length;
+      const visitsFrom = visits.length;
+      const fresh = await holdFreshDocument(page);
+      await armPendingAction(page, kind);
+      await startChange(page);
+      await fresh.waitStarted();
+      await pause(3_000);
+      const pendingVisits = visits.slice(visitsFrom);
+      fresh.release();
+      await loadedFresh(page, seen, from).catch(() => undefined);
+      await attach(testInfo, seen);
+      await testInfo.attach('pending visits', {
+        body: pendingVisits.join('\n'),
+        contentType: 'text/plain',
+      });
+      console.log(
+        `PENDING_RESULT ${JSON.stringify({
+          kind,
+          firstLoadFailed: fresh.state.failed,
+          documents: fresh.state.documents,
+          pendingVisits,
+        })}`,
+      );
+
+      expect(fresh.state.started).toBe(true);
+      // Going back ran while the load was held (where it lands depends on what the page did first).
+      expect(pendingVisits.length).toBeGreaterThan(0);
       await loadedFresh(page, seen, from);
       await context.close();
     });

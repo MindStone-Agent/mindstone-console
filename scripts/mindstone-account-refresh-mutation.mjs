@@ -57,6 +57,7 @@ const AUTH_CLEAR_BLOCK = [
   '          } finally {',
   '            forgetLoginTarget();',
   '            window.location.assign(href);',
+  '            loadIssued = true;',
   '          }',
   '        }',
 ].join('\n');
@@ -189,7 +190,7 @@ const MUTANTS = [
         'AuthContextProvider: the session answers for another account clears the client state as a sign-out does, waits for it, then loads the new chat page',
       ],
     ],
-    browser: { title: 'storage:' },
+    // No browser row: the clear as the page is left (M16) also removes the keys in the browser.
   },
   {
     id: 'M5',
@@ -360,18 +361,39 @@ const MUTANTS = [
     ],
   },
   {
-    id: 'M14',
-    name: 'a localStorage key written as a literal string again',
-    file: 'client/src/locales/i18n.ts',
-    find: '  const raw = localStorage.getItem(LocalStorageKeys.LANGUAGE);',
-    replace: "  const raw = localStorage.getItem('lang');",
+    id: 'M16',
+    name: 'what the page writes after the clear outlives the fresh load',
+    file: 'client/src/hooks/AuthContext.tsx',
+    find: '  forgetLoginTarget();\n  try {\n    clearLocalStorage();\n  } catch {',
+    replace: '  forgetLoginTarget();\n  try {\n    void clearLocalStorage;\n  } catch {',
     kills: [
       [
         'client',
-        'src/utils/__tests__/localStorageKeys.test.ts',
-        'localStorage keys are never written as a literal string outside LocalStorageKeys',
+        AUTH_SPEC,
+        'AuthContextProvider: the session answers for another account the fresh load starts without the sent-paste ledger',
+      ],
+      [
+        'client',
+        AUTH_SPEC,
+        "AuthContextProvider: the session answers for another account the fresh load starts without a tab's live record",
       ],
     ],
+  },
+  // M14 (a literal localStorage key written again) is gone with the row that killed it.
+  {
+    id: 'M15',
+    name: 'no fresh load again after going back in history',
+    file: 'client/src/hooks/AuthContext.tsx',
+    find: "      window.addEventListener('popstate', loadAgain);\n      window.addEventListener('pageshow', loadAgain);",
+    replace: '      void loadAgain;',
+    kills: [
+      [
+        'client',
+        AUTH_SPEC,
+        'AuthContextProvider: the session answers for another account going back in history after the load started starts it again',
+      ],
+    ],
+    browser: { title: 'pending load: a history back' },
   },
 ];
 

@@ -507,7 +507,7 @@ const RECENT_ATTACHMENT_WINDOW_MS = 600_000;
 /** One key per tab, never a shared map. Two tabs beating at the same time would otherwise read
  * the same registry and write back rival snapshots, and the loser of that race disappears until
  * its next beat, long enough for another tab to treat its live draft as abandoned. */
-const TAB_PRESENCE_KEY_PREFIX = 'librechat-live-tab:';
+const TAB_PRESENCE_KEY_PREFIX = LocalStorageKeys.LIVE_TAB_;
 const TAB_HEARTBEAT_MS = 10_000;
 /** A hidden tab has its timers throttled to roughly one tick a minute, so the gap between two
  * heartbeats of a perfectly healthy background composer is far wider than the interval asks for.
