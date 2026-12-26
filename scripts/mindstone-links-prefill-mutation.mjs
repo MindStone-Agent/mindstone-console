@@ -126,7 +126,14 @@ const MUTANTS = [
     name: 'browser: auto-submit restored, with the host setting true',
     build: 'build:client',
     edits: SEND_EDITS,
-    kills: [browser('L1:'), browser('L2:'), browser('L3:'), browser('L4:'), browser('L5:')],
+    kills: [
+      browser('L1:'),
+      browser('L2:'),
+      browser('L3:'),
+      browser('L4:'),
+      browser('L5:'),
+      browser('P1:'),
+    ],
     killsAll: true,
   },
   {
@@ -134,7 +141,7 @@ const MUTANTS = [
     name: "browser: promptPrefix kept in a link's settings",
     build: 'build:client',
     edits: PREFIX_EDITS,
-    kills: [browser('L6:')],
+    kills: [browser('L6:'), browser('L7:')],
     killsAll: true,
   },
 ];

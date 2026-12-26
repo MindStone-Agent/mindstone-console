@@ -14,6 +14,9 @@
  *   L4  an existing conversation's address with prompt and submit=true: the same
  *   L5  a reload of a chat tab whose address holds prompt and submit=true: the same
  *   L6  a link with promptPrefix: the first message's body and the saved conversation hold none
+ *   L7  an existing conversation's address with promptPrefix: the same
+ *   P1  setup's Start a chat (an in-app navigation to /c/new?prompt=...&submit=true): the first hello is in the
+ *       box, and nothing is sent
  *   C1  a typed message and a Send click send it
  *   C2  the shipped librechat.yaml sets interface.autoSubmitFromUrl to false
  */
@@ -62,6 +65,25 @@ function watchSends(tab: Page, started: number) {
 
 const box = (tab: Page) => tab.getByTestId('text-input');
 
+/** The host setting `true`, on the `/api/config` answer every page of `context` reads. */
+async function hostSettingTrue(context: BrowserContext) {
+  await context.route(CONFIG, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.interface = { ...(json.interface ?? {}), autoSubmitFromUrl: true };
+    await route.fulfill({ response, json });
+  });
+}
+
+/** Whether the page reads the host setting as `true` from `/api/config`, as the chat form does. */
+async function pageReadsTrue(page: Page) {
+  const { token } = await session(page);
+  return page.evaluate(async (bearer) => {
+    const answer = await fetch('/api/config', { headers: { Authorization: `Bearer ${bearer}` } });
+    return (await answer.json())?.interface?.autoSubmitFromUrl;
+  }, token);
+}
+
 /** Opens `link` in `tab`: no message may go out within WAIT_MS of the load, and the box then holds `text`. */
 async function opensPrefilled(tab: Page, link: string, text: string, load = () => tab.goto(link)) {
   const started = Date.now();
@@ -103,20 +125,9 @@ test.beforeAll(async ({ browser, request }) => {
   await registerPeople(request);
   const page = await login(browser, 'one');
   context = page.context();
-  // The host setting `true`, on the answer the page reads.
-  await context.route(CONFIG, async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    json.interface = { ...(json.interface ?? {}), autoSubmitFromUrl: true };
-    await route.fulfill({ response, json });
-  });
+  await hostSettingTrue(context);
   await page.goto('/c/new');
-  const { token } = await session(page);
-  const seen = await page.evaluate(async (bearer) => {
-    const answer = await fetch('/api/config', { headers: { Authorization: `Bearer ${bearer}` } });
-    return (await answer.json())?.interface?.autoSubmitFromUrl;
-  }, token);
-  expect(seen, 'the page reads the host setting as true').toBe(true);
+  expect(await pageReadsTrue(page), 'the page reads the host setting as true').toBe(true);
   // One own agent for L2, reused when a worker starts again after a failed row.
   const listed = await api(page, 'GET', '/api/mindstone/agents');
   expect(listed.status).toBe(200);
@@ -224,6 +235,82 @@ test('L6: a link with promptPrefix: the first message and the saved conversation
     sends.stop();
   }
   await tab.close();
+});
+
+test("L7: an existing conversation's address with promptPrefix: the next message and the saved conversation hold none", async () => {
+  const tab = await context.newPage();
+  const id = await sendTyped(tab, `L7-FIRST-${run}`);
+  const prefix = `L7-PREFIX-${run}`;
+  const text = `L7-TEXT-${run}`;
+  const sends = watchSends(tab, Date.now());
+  try {
+    await tab.goto(
+      `/c/${id}?endpoint=MindStone&model=mindstone/analyst&promptPrefix=${prefix}&prompt=${text}`,
+    );
+    await expect(box(tab)).toHaveValue(text);
+    await tab.getByTestId('send-button').click();
+    await expect.poll(() => sends.list.length, { timeout: 20_000 }).toBe(1);
+    const [first] = sends.list;
+    expect(first.body.text).toBe(text);
+    expect(first.body.promptPrefix ?? null, 'the first body').toBeNull();
+    expect(JSON.stringify(first.body)).not.toContain(prefix);
+    await expect(tab.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({
+      timeout: 30_000,
+    });
+    const { token } = await session(tab);
+    const saved = await tab.request.get(`/api/convos/${id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(saved.status()).toBe(200);
+    const convo = await saved.json();
+    expect(convo.conversationId).toBe(id);
+    expect(convo.promptPrefix ?? null, 'the saved conversation').toBeNull();
+    expect(JSON.stringify(convo)).not.toContain(prefix);
+  } finally {
+    sends.stop();
+  }
+  await tab.close();
+});
+
+test("P1: setup's Start a chat: the first hello is in the box and nothing is sent", async ({
+  browser,
+}) => {
+  // The Admin runs setup's last steps: memory skipped, no connector, About you saved, then Finish.
+  const page = await login(browser, 'admin');
+  const admin = page.context();
+  await hostSettingTrue(admin);
+  expect(await pageReadsTrue(page), 'the page reads the host setting as true').toBe(true);
+  await page.goto('/mindstone/onboarding?step=memory');
+  const access = page.getByRole('heading', { name: 'Turn on setup access' });
+  const skipMemory = page.getByTestId('ms-onb-memory-skip');
+  await expect(access.or(skipMemory)).toBeVisible();
+  if (await access.isVisible()) {
+    await page.getByLabel('Confirmation').fill('enable advanced settings');
+    await page.getByRole('button', { name: 'Turn on', exact: true }).click();
+  }
+  await skipMemory.click();
+  await expect(page.locator('#ms-onb-connectors')).toBeVisible();
+  await page.getByRole('button', { name: 'Skip', exact: true }).click();
+  await expect(page.locator('#ms-onb-about')).toBeVisible();
+  await page.getByRole('button', { name: 'Save and continue', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'MindStone is set up' })).toBeVisible();
+  const startChat = page.getByRole('button', { name: 'Start a chat', exact: true });
+  await expect(startChat).toBeEnabled();
+  const started = Date.now();
+  const sends = watchSends(page, started);
+  try {
+    await startChat.click();
+    await page.waitForURL(/\/c\/new/);
+    await page.waitForTimeout(Math.max(0, WAIT_MS - (Date.now() - started)));
+    expect(
+      sends.list.map(({ t, url, body }) => ({ t, url, text: body.text })),
+      'a message went out with no click',
+    ).toEqual([]);
+    await expect(box(page)).toHaveValue('Hi! I just finished setting you up.');
+  } finally {
+    sends.stop();
+  }
+  await admin.close();
 });
 
 test('C2: the shipped librechat.yaml sets interface.autoSubmitFromUrl to false', async () => {
