@@ -28,6 +28,7 @@ import {
   getPostLoginRedirect,
   accountIdOf,
   withAccountId,
+  isOtherTabAccount,
   withoutChatSettings,
   recordSignedInAccount,
   clearComposerDraftStorage,
@@ -43,6 +44,7 @@ import {
 } from '~/data-provider';
 import { resetChatFilterSessionAtom } from '~/components/Conversations/chatFilters';
 import { TAuthConfig, TUserContext, TAuthContext, TResError } from '~/common';
+import useClearStates from './Config/useClearStates';
 import useTimeout from './useTimeout';
 import store from '~/store';
 
@@ -212,6 +214,7 @@ const AuthContextProvider = ({
     },
   });
   const refreshToken = useRefreshTokenMutation();
+  const clearStates = useClearStates();
 
   const logout = useCallback(
     (redirect?: string) => {
@@ -257,7 +260,27 @@ const AuthContextProvider = ({
             storedRedirect && isSafeRedirect(storedRedirect) ? storedRedirect : fallbackRedirect;
           /** A redirect the sign-in page stored (a sign-in through another site) makes this a sign-in too. */
           const signIn = storedRedirect != null && isSafeRedirect(storedRedirect);
-          setUserContext({ user, token, isAuthenticated: true, redirect, signIn });
+          const enter = () =>
+            setUserContext({ user, token, isAuthenticated: true, redirect, signIn });
+          if (!isOtherTabAccount(user)) {
+            enter();
+            return;
+          }
+          /** Another account than the tab's last (console #268): the last account's chats, saved chat setup and
+           * drafts are cleared as a logout clears them, before anything renders for this one. A clear that fails
+           * is logged and the sign-in goes on, as on the logout path. */
+          const clearThenEnter = async () => {
+            try {
+              await clearStates();
+            } catch (clearError) {
+              console.error('Clearing the previous account state failed:', clearError);
+            }
+            endSessionClientState();
+            if (!isExternalRedirectRef.current) {
+              enter();
+            }
+          };
+          void clearThenEnter();
           return;
         }
         console.log('Token is not present. User is not authenticated.');

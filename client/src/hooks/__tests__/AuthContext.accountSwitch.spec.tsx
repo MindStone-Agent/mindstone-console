@@ -19,6 +19,9 @@
  *       followed whole (control)
  *   A10 a refreshed session's user reads with its id, as a signed-in one's does
  *   A11 an account id that is empty or missing is never the same account as another
+ *   A12 a page load whose refreshed session is another account than the tab's last, or has no account id, starts
+ *       without the last account's saved chat setup and drafts: they are gone before the first signed-in render
+ *   A13 a page load as the tab's last account, or in a tab with no account remembered, keeps them (control)
  *
  * The chat settings include `prompt`, `q` and `submit`: A2, A4, A5, A8 and A11 check them too, and A3 and A9 keep them.
  * A8 also checks that the signed-in user reads with its id.
@@ -29,6 +32,7 @@ import React from 'react';
 import { RecoilRoot } from 'recoil';
 import { MemoryRouter } from 'react-router-dom';
 import { render, act } from '@testing-library/react';
+import { Constants, LocalStorageKeys } from 'librechat-data-provider';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { TUser } from 'librechat-data-provider';
 import type { ReactNode } from 'react';
@@ -133,25 +137,62 @@ function signIn(id: string) {
 }
 
 /** The page's refresh, the `call`th since the test began, answers as `account`. */
-function refreshAs(account: string, call = 0) {
+async function refreshAs(account: string, call = 0) {
   const [, refresh] = mockRefreshMutate.mock.calls[call] as [unknown, Options];
-  act(() => {
+  await act(async () => {
     refresh.onSuccess(answerFor('refresh', account));
+    // Whatever the page awaits before it signs the user in.
+    for (let i = 0; i < 50; i += 1) await Promise.resolve();
   });
   settle();
 }
+
+/** User one's draft in the new chat's box. */
+const ONE_DRAFT = 'MARKER-ONE-DRAFT';
+const DRAFT_KEY = `${LocalStorageKeys.TEXT_DRAFT}${Constants.NEW_CONVO}`;
+const SETUP_KEY = `${LocalStorageKeys.LAST_CONVO_SETUP}_0`;
+
+/** What User one's tab leaves in storage: her draft, and her new chat's agent and instructions. */
+function leaveOnesStorage() {
+  localStorage.setItem(DRAFT_KEY, ONE_DRAFT);
+  localStorage.setItem(
+    SETUP_KEY,
+    JSON.stringify({ endpoint: 'MindStone', model: 'mindstone/analyst', promptPrefix: MARKER }),
+  );
+  localStorage.setItem(
+    LocalStorageKeys.LAST_MODEL,
+    JSON.stringify({ MindStone: 'mindstone/analyst' }),
+  );
+}
+
+/** Everything in localStorage, as one text. */
+const storageText = () =>
+  JSON.stringify(Object.keys(localStorage).map((key) => [key, localStorage.getItem(key)]));
+
+/** localStorage as the first render with a signed-in user saw it. */
+let firstSignedIn: string | undefined;
+function FirstSignedIn() {
+  const { isAuthenticated } = useAuthContext();
+  if (isAuthenticated && firstSignedIn === undefined) firstSignedIn = storageText();
+  return null;
+}
+/** What the first signed-in render saw, read after the test's own resets. */
+const firstRender = (): string | undefined => firstSignedIn;
 
 beforeEach(() => {
   jest.useFakeTimers();
   jest.clearAllMocks();
   sessionStorage.clear();
+  localStorage.clear();
 });
 
 afterEach(() => {
   jest.useRealTimers();
   sessionStorage.clear();
+  localStorage.clear();
   window.history.replaceState({}, '', '/');
   readUser = undefined;
+  firstSignedIn = undefined;
 });
 
 describe('one account after another in one tab (console #268)', () => {
@@ -211,12 +252,12 @@ describe('one account after another in one tab (console #268)', () => {
     expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe('user-two');
   });
 
-  it('A5 a refreshed session that is another account follows the path and drops the chat settings', () => {
+  it('A5 a refreshed session that is another account follows the path and drops the chat settings', async () => {
     sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
     window.history.replaceState({}, '', ONE_CHAT);
     renderProvider(true);
     expect(mockRefreshMutate).toHaveBeenCalledTimes(1);
-    refreshAs('user-two');
+    await refreshAs('user-two');
     expect(mockNavigate).toHaveBeenCalledWith('/c/new', { replace: true });
     expect(navigated()).not.toContain(MARKER);
     expect(navigated()).not.toContain('analyst');
@@ -224,10 +265,10 @@ describe('one account after another in one tab (console #268)', () => {
     expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe('user-two');
   });
 
-  it("A6 a page opened while signed in, in a new tab, is not a sign-in: its link's settings stay (control)", () => {
+  it("A6 a page opened while signed in, in a new tab, is not a sign-in: its link's settings stay (control)", async () => {
     window.history.replaceState({}, '', ONE_CHAT);
     renderProvider(true);
-    refreshAs('user-one');
+    await refreshAs('user-one');
     expect(mockNavigate).toHaveBeenCalledWith(ONE_CHAT, { replace: true });
   });
 
@@ -243,18 +284,18 @@ describe('one account after another in one tab (console #268)', () => {
     expect(withoutChatSettings('/search?q=hello')).toBe('/search');
   });
 
-  it('A8 a sign-in through another site in a tab with no account remembered follows the path and drops the settings', () => {
+  it('A8 a sign-in through another site in a tab with no account remembered follows the path and drops the settings', async () => {
     sessionStorage.setItem(SESSION_KEY, ONE_CHAT);
     window.history.replaceState({}, '', '/oauth/success');
     renderProvider(true, <ReadUser />);
-    refreshAs('user-two');
+    await refreshAs('user-two');
     expect(mockNavigate).toHaveBeenCalledWith('/c/new', { replace: true });
     expect(navigated()).not.toContain(MARKER);
     expectNoMessage();
     expect(readUser?.id).toBe('user-two');
   });
 
-  it('A9 a sign-in through the form, then a refreshed session of the same account, is one account: the link is followed whole (control)', () => {
+  it('A9 a sign-in through the form, then a refreshed session of the same account, is one account: the link is followed whole (control)', async () => {
     window.history.replaceState({}, '', '/login');
     const first = renderProvider(true);
     signIn('user-one');
@@ -264,16 +305,16 @@ describe('one account after another in one tab (console #268)', () => {
     // The tab then opens User one's link: the page loads again and its session is refreshed.
     window.history.replaceState({}, '', ONE_CHAT);
     renderProvider(true);
-    refreshAs('user-one', mockRefreshMutate.mock.calls.length - 1);
+    await refreshAs('user-one', mockRefreshMutate.mock.calls.length - 1);
     expect(mockNavigate).toHaveBeenCalledWith(ONE_CHAT, { replace: true });
     expect(navigated()).toContain(ONE_TEXT);
     expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe('user-one');
   });
 
-  it("A10 a refreshed session's user reads with its id, as a signed-in one's does", () => {
+  it("A10 a refreshed session's user reads with its id, as a signed-in one's does", async () => {
     window.history.replaceState({}, '', '/c/new');
     renderProvider(true, <ReadUser />);
-    refreshAs('user-two');
+    await refreshAs('user-two');
     expect(readUser?.id).toBe('user-two');
   });
 
@@ -304,6 +345,54 @@ describe('one account after another in one tab (console #268)', () => {
       expect(navigated()).not.toContain(MARKER);
       expectNoMessage();
       expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe(remembered);
+      view.unmount();
+    }
+  });
+
+  it("A12 a page load as another account than the tab's last, or with no account id, starts without the last account's chat setup and drafts", async () => {
+    for (const account of ['user-two', '']) {
+      sessionStorage.clear();
+      localStorage.clear();
+      mockRefreshMutate.mockClear();
+      firstSignedIn = undefined;
+      sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+      leaveOnesStorage();
+      window.history.replaceState({}, '', '/c/new');
+      const view = renderProvider(true, <FirstSignedIn />);
+      await refreshAs(account);
+      expect([account, typeof firstRender()]).toEqual([account, 'string']);
+      for (const text of [ONE_DRAFT, 'analyst', MARKER]) {
+        // Gone before anything renders for the new account, and still gone after.
+        expect([account, text, firstRender()?.includes(text)]).toEqual([account, text, false]);
+        expect([account, text, storageText().includes(text)]).toEqual([account, text, false]);
+      }
+      expect([account, localStorage.getItem(DRAFT_KEY), localStorage.getItem(SETUP_KEY)]).toEqual([
+        account,
+        null,
+        null,
+      ]);
+      expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe(
+        account === '' ? 'user-one' : account,
+      );
+      view.unmount();
+    }
+  });
+
+  it('A13 a page load as the same account, in its tab or in a new tab with no account remembered, keeps its chat setup and drafts (control)', async () => {
+    for (const remembered of ['user-one', null]) {
+      sessionStorage.clear();
+      localStorage.clear();
+      mockRefreshMutate.mockClear();
+      firstSignedIn = undefined;
+      if (remembered != null) sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, remembered);
+      leaveOnesStorage();
+      window.history.replaceState({}, '', '/c/new');
+      const view = renderProvider(true, <FirstSignedIn />);
+      await refreshAs('user-one');
+      for (const text of [ONE_DRAFT, 'analyst', MARKER]) {
+        expect([remembered, text, firstRender()?.includes(text)]).toEqual([remembered, text, true]);
+        expect([remembered, text, storageText().includes(text)]).toEqual([remembered, text, true]);
+      }
       view.unmount();
     }
   });

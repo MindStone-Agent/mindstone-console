@@ -23,6 +23,9 @@
  *        signed in in another tab before her tab opens a link. User two's box stays empty, his first send is his
  *        own, and none of his saved conversations holds her text; on the last path his header and first send hold
  *        none of the link's settings either
+ *   B13g User one picks a model and leaves a draft, User two signs in elsewhere in the browser, and her tab
+ *        reloads: his box is empty, his header and first send hold neither her draft nor her model
+ *   B13h the same reload as User one keeps her draft and her model (control)
  *   B13f a signed-in caller's link naming someone else's own agent never keeps it, for the Admin and for a User
  *   B14  the names answer held 3 s: the picker opens as a menu for an owner, the header never shows a raw id,
  *        and a message sent at once goes to the agent the User picked
@@ -581,6 +584,76 @@ for (const [index, path] of B13E_PATHS.entries()) {
     expect(after.count).toBe(before.count + 1);
   });
 }
+
+/** `text` as the page keeps a draft of it. */
+const encoded = (text: string) => Buffer.from(text, 'utf8').toString('base64');
+
+/** User one, signed in in a new tab, picks Threat Analyst for a new chat and leaves `draft` in its box. */
+async function oneLeavesDraftAndModel(browser: Browser, sends: string[], draft: string) {
+  const context = await watchedContext(browser, sends);
+  const page = await context.newPage();
+  await page.goto('/login');
+  await signInAs(page, 'one');
+  await page.goto('/c/new');
+  await page.getByTestId('text-input').waitFor();
+  const menu = await openMindStoneMenu(page);
+  await menu.getByRole('option').filter({ hasText: 'Threat Analyst' }).first().click();
+  await expect(page.getByTestId('model-selector-name').first()).toHaveText('Threat Analyst');
+  await page.getByTestId('text-input').fill(draft);
+  // The tab has kept both (a draft is kept encoded).
+  const stored = () => page.evaluate(() => JSON.stringify(localStorage));
+  await expect.poll(stored).toContain(encoded(draft));
+  await expect.poll(stored).toContain('mindstone/analyst');
+  return page;
+}
+
+test("B13g: User two signs in elsewhere in the browser and User one's tab reloads: neither her draft nor her model reaches him", async ({
+  browser,
+}) => {
+  const draft = 'B13G-ONE-DRAFT-9e41';
+  const sends: string[] = [];
+  const page = await oneLeavesDraftAndModel(browser, sends, draft);
+  // User two signs in in the same browser, as another tab does.
+  const signedIn = await page.context().request.post('/api/auth/login', {
+    data: { email: PEOPLE.two.email, password: PASSWORD },
+  });
+  expect(signedIn.status()).toBe(200);
+  await page.reload();
+  await page.getByTestId('text-input').waitFor();
+  // Three seconds after the load: the box has had its chance to restore a draft.
+  await page.waitForTimeout(3_000);
+  await expect(page.getByTestId('text-input')).toHaveValue('');
+  expect(sends).toEqual([]);
+  const seen = await sendOne(page, 'B13g from User two');
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).not.toContain(draft);
+  expect(seen.body.text).toBe('B13g from User two');
+  expect(seen.headers.filter((header) => /Threat Analyst/.test(header))).toEqual([]);
+  expect(seen.body.model).not.toBe('mindstone/analyst');
+  expect(seen.storage).not.toContain(draft);
+  expect(seen.storage).not.toContain(encoded(draft));
+  expect(JSON.stringify(seen.saved)).not.toContain(draft);
+  expect(seen.saved.model).not.toBe('mindstone/analyst');
+  // The page was User two's.
+  expect((await session(page)).id).toBe((await session(two)).id);
+  await page.context().close();
+});
+
+test('B13h: User one reloading her own tab keeps her draft and her model (control)', async ({
+  browser,
+}) => {
+  const draft = 'B13H-ONE-DRAFT-2b7c';
+  const sends: string[] = [];
+  const page = await oneLeavesDraftAndModel(browser, sends, draft);
+  await page.reload();
+  await page.getByTestId('text-input').waitFor();
+  await expect(page.getByTestId('text-input')).toHaveValue(draft, { timeout: 15_000 });
+  await expect(page.getByTestId('model-selector-name').first()).toHaveText('Threat Analyst');
+  const seen = await sendOne(page, 'B13h from User one');
+  expect(seen.body.model).toBe('mindstone/analyst');
+  expect((await session(page)).id).toBe((await session(one)).id);
+  await page.context().close();
+});
 
 test("B13f: a signed-in caller's link naming someone else's own agent never keeps it", async () => {
   const theirs = `mindstone/${ids.Research}`;

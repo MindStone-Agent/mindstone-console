@@ -6,8 +6,9 @@
  * the names without bidi controls in the favorites and the mention list (FavoriteItem.tsx, useMindStoneModelNames.ts),
  * the conversation row's caption, which never names another agent (useMindStoneModelNames.ts, read by Convo.tsx and
  * ConvoLink.tsx), and one account after another in one tab: a User agent's model the caller's list doesn't hold is
- * never kept (buildDefaultConvo.ts), and nothing the last account's chat left in the address reaches the next
- * account (redirect.ts, AuthContext.tsx).
+ * never kept (buildDefaultConvo.ts), nothing the last account's chat left in the address reaches the next
+ * account (redirect.ts, AuthContext.tsx), and a page load as another account starts without the last account's
+ * saved chat setup and drafts (AuthContext.tsx).
  *
  * Each mutant breaks one rule in the real code; a test named for that rule must then fail on an assertion. A mutant
  * counts as killed only when all of this holds:
@@ -127,6 +128,9 @@ const A5 = account(
 const A10 = account("A10 a refreshed session's user reads with its id, as a signed-in one's does");
 const A11 = account(
   'A11 an account id that is empty or missing is never the same account as another: the path is followed and the settings drop',
+);
+const A12 = account(
+  "A12 a page load as another account than the tab's last, or with no account id, starts without the last account's chat setup and drafts",
 );
 const MENTION_BIDI = [
   CLIENT,
@@ -437,6 +441,18 @@ const MUTANTS = [
       },
     ],
     kills: [A8],
+  },
+  {
+    id: 'MS11',
+    name: "a page load as another account than the tab's last skips the clear",
+    edits: [
+      {
+        file: AUTH,
+        find: "            try {\n              await clearStates();\n            } catch (clearError) {\n              console.error('Clearing the previous account state failed:', clearError);\n            }\n            endSessionClientState();\n",
+        replace: '',
+      },
+    ],
+    kills: [A12],
   },
   {
     id: 'MB1',
