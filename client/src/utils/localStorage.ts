@@ -63,6 +63,30 @@ export function recordStorageOwner(user: { id?: unknown; _id?: unknown } | null 
 /** The account this tab is signed in as, for the write guard (console #268); empty while it is signed out. */
 let storageTabAccount = '';
 
+/** Set for the rest of this page once a signed-in tab's per-user save is refused (console #268): the owner names
+ * another account or none. Nothing unsets it; a reload starts a new page. */
+let savesRefused = false;
+
+/** Records a refused save of this tab's per-user data, when the tab is signed in. */
+function noteRefusedSave(): void {
+  if (storageTabAccount !== '') {
+    savesRefused = true;
+  }
+}
+
+/**
+ * Whether this tab may make a deletion on its own (console #268): a cleanup, a retry, a deletion nobody clicked. Not
+ * once a per-user save of this signed-in tab was refused in this page, or would be now (the owner is another
+ * account or none). Its records of other tabs' work are then missing, so it can't tell what they still hold or sent.
+ * A file may be left behind; none is deleted. A deletion the person clicks for a file doesn't ask this.
+ */
+export function deferredDeletionsAllowed(): boolean {
+  if (storageTabAccount !== '' && !storageOwnedByThisTab()) {
+    noteRefusedSave();
+  }
+  return !savesRefused;
+}
+
 /** Sets the account this tab is signed in as, or none for `undefined` (console #268). */
 export function setStorageTabAccount(
   user: { id?: unknown; _id?: unknown } | null | undefined,
@@ -96,6 +120,7 @@ export function saveLocalStorageItem(key: string, value: string): boolean {
     return false;
   }
   if (isPerUserStorageKey(key) && !storageOwnedByThisTab()) {
+    noteRefusedSave();
     return false;
   }
   localStorage.setItem(key, value);

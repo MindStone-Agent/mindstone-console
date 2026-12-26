@@ -10,7 +10,8 @@
  * account (redirect.ts, AuthContext.tsx), and a page load as another account starts without the last account's
  * saved chat setup and drafts, in its tab or a new one, once the clear has finished, and a tab saves per-user
  * data only while the saved data's owner is its own account, and a page load as another account than the tab's last
- * clears the tab's own sessionStorage work and nothing in localStorage (AuthContext.tsx, localStorage.ts).
+ * clears the tab's own sessionStorage work and nothing in localStorage, and a tab whose saves are refused makes no
+ * deletion on its own (AuthContext.tsx, localStorage.ts, useNewChat.ts).
  *
  * Each mutant breaks one rule in the real code; a test named for that rule must then fail on an assertion. A mutant
  * counts as killed only when all of this holds:
@@ -65,6 +66,8 @@ const JOTAI_UTILS = 'client/src/store/jotai-utils.ts';
 const WRITES_SPEC = 'src/utils/__tests__/localStorageWrites.spec.ts';
 const MCP_PIN_SPEC = 'src/store/__tests__/mcpPinned.storage.spec.ts';
 const FAVORITES_SPEC = 'src/store/__tests__/favorites.storage.spec.ts';
+const NEW_CHAT = 'client/src/hooks/Chat/useNewChat.ts';
+const NEW_CHAT_SPEC = 'src/hooks/Chat/__tests__/useNewChat.spec.ts';
 
 const NAMES = "a caller's own agents in the model menu's names (#268)";
 const PICKER = "the caller's own agents in the picker (#268)";
@@ -188,6 +191,11 @@ const FV1 = [
   CLIENT,
   FAVORITES_SPEC,
   'the favorites atom (console #268) FV1 the favorites atom holds nothing of what its storage held when the app loaded, once a page load cleared it',
+];
+const TS1 = [
+  CLIENT,
+  NEW_CHAT_SPEC,
+  "useNewChat TS1 a tab whose saves are refused deletes no paste on New Chat, though its account's other tab sent it",
 ];
 const A27 = account(
   'A27 a form sign-in writes its account as the owner of the saved data (regression pin)',
@@ -766,6 +774,18 @@ const MUTANTS = [
       },
     ],
     kills: [MP1, FV1],
+  },
+  {
+    id: 'MS33',
+    name: "New Chat's cleanup deletes from a tab whose saves are refused",
+    edits: [
+      {
+        file: NEW_CHAT,
+        find: '      if (discardable.length > 0 && deferredDeletionsAllowed()) {\n',
+        replace: '      if (discardable.length > 0) {\n',
+      },
+    ],
+    kills: [TS1],
   },
   {
     id: 'MB1',

@@ -43,8 +43,9 @@ function createLazyStorageAtom<T>(key: string, defaultValue: T, storage: SyncSto
 }
 
 /**
- * Puts every storage atom back to unread (console #268), once this tab's account changed: the next read of each takes
- * storage as it is after the clear, which is its default when nothing is saved. Storage itself is not touched.
+ * Puts every storage atom back to unread (console #268), once this tab's account changed. An atom is reset to unread,
+ * so its next read takes storage as it is after the clear: its default when nothing is saved. Storage itself is not
+ * touched.
  */
 export function resetStorageAtoms(store = getDefaultStore()): void {
   storageAtomSlots.forEach((slotAtom) => store.set(slotAtom, { value: UNREAD }));

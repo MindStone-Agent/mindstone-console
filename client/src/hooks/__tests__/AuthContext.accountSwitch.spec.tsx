@@ -50,6 +50,8 @@
  *   A28b a tab whose saves are refused still remembers, in memory, the pastes it sent
  *   A30 the owner written over none clears the saved data first
  *   A31 a sign-in in this tab as another account, whose own favorites read fails, saves only its own favorite
+ *   TS0 a signed-in tab makes no deletion on its own once a save of its per-user data is refused, for the rest of the
+ *       page; a signed-out tab's refused save doesn't stop them
  *
  * The chat settings include `prompt`, `q` and `submit`: A2, A4, A5, A8 and A11 check them too, and A3 and A9 keep them.
  * A8 also checks that the signed-in user reads with its id.
@@ -1019,5 +1021,44 @@ describe('one account after another in one tab (console #268)', () => {
     });
     expect(mockUpdateFavorites).toHaveBeenCalledTimes(1);
     expect(mockUpdateFavorites).toHaveBeenCalledWith([{ spec: 'his-spec' }]);
+  });
+
+  it('TS0 a signed-in tab makes no deletion on its own once a save of its per-user data is refused, for the rest of the page', () => {
+    type Guard = typeof import('~/utils/localStorage');
+    const freshPage = (): Guard => {
+      let guard: Guard | undefined;
+      jest.isolateModules(() => {
+        guard = jest.requireActual<Guard>('~/utils/localStorage');
+      });
+      return guard as Guard;
+    };
+    // A signed-out tab: its refused save stops nothing.
+    let guard = freshPage();
+    expect(guard.deferredDeletionsAllowed()).toBe(true);
+    expect(guard.saveLocalStorageItem(DRAFT_KEY, 'x')).toBe(false);
+    expect(guard.deferredDeletionsAllowed()).toBe(true);
+    // Signed in as the saved data's owner: allowed.
+    guard.setStorageTabAccount({ id: 'user-one' });
+    guard.recordStorageOwner({ id: 'user-one' });
+    expect(guard.deferredDeletionsAllowed()).toBe(true);
+    // Another account signs in elsewhere, and this tab's save is refused: stopped, and still stopped once the owner
+    // is this tab's own again.
+    localStorage.setItem(OWNER_KEY, 'user-two');
+    expect(guard.saveLocalStorageItem(DRAFT_KEY, 'x')).toBe(false);
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    expect(guard.deferredDeletionsAllowed()).toBe(false);
+    // A new page signed in while another account, or none, owns the saved data: stopped before any save.
+    for (const owner of ['user-two', null]) {
+      guard = freshPage();
+      guard.setStorageTabAccount({ id: 'user-one' });
+      if (owner == null) localStorage.removeItem(OWNER_KEY);
+      else localStorage.setItem(OWNER_KEY, owner);
+      expect([owner, guard.deferredDeletionsAllowed()]).toEqual([owner, false]);
+    }
+    // A new page, signed in as the owner, is allowed again.
+    guard = freshPage();
+    guard.setStorageTabAccount({ id: 'user-one' });
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    expect(guard.deferredDeletionsAllowed()).toBe(true);
   });
 });
