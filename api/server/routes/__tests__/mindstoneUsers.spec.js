@@ -866,6 +866,22 @@ describe('Users routes (console #160)', () => {
     expect(JSON.stringify(entry)).not.toContain(res.body.temporaryPassword);
   });
 
+  it('a password reset sends the Teams Admin list even when ending the sessions fails (MindStone-Agent #786)', async () => {
+    const users = require('~/server/services/MindStone/users');
+    const spy = jest.spyOn(users, 'revokeSessions').mockRejectedValue(new Error('sessions down'));
+    try {
+      const res = await request(app)
+        .post(`/api/mindstone-users/${userId}/reset-password`)
+        .set(as(adminId));
+      expect(res.status).toBe(500);
+      const stored = await mongoose.models.User.findById(userId).lean();
+      expect(stored.mustChangePassword).toBe(true);
+      expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   describe('a move away from Admin and its Teams link (MindStone-Agent #786)', () => {
     const demote = () =>
       request(app)
