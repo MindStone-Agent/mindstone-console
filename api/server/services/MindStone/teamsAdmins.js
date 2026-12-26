@@ -8,10 +8,15 @@
  * change, Disable, Enable, Delete, a ban, an OpenID sign-in that demotes). Anything else that ends an
  * Admin (a direct database edit, a capability taken from the Admin role) reaches Teams at the next push.
  *
- * The list holds, by id only, every account that the Console's own admin pages let in as an Admin:
- * - role SystemRoles.ADMIN (isMindStoneAdmin, admin.js), and holding `access:admin`, by the same
- *   capability check the admin routes use (`hasCapability` from middleware/roles/capabilities.js, the one
- *   requireCapability(ACCESS_ADMIN) runs at routes/mindstoneUsers.js:44);
+ * The list holds, by id only, every account the Console's own approve and reject routes let decide
+ * (`POST /api/mindstone/admin/approvals/<id>/approve|reject`, routes/mindstone.js: the router's
+ * requireCapability(ACCESS_ADMIN) and requireMindStoneAdmin, then requireManage), so a Teams card decides
+ * for exactly the people the Approvals page does:
+ * - role SystemRoles.ADMIN (isMindStoneAdmin, admin.js);
+ * - holding `access:admin` in their own tenant, and `manage:configs` with `platformOnly` (a tenant's
+ *   account counts only by a grant to it directly, never by a role's), by the same `hasCapability`
+ *   requireCapability runs (middleware/roles/capabilities.js). A change to that gate in
+ *   routes/mindstone.js changes this list too: keep them the same;
  * - enabled (`disabledAt` null, as countOtherEnabledAdmins in users.js reads it) and not mid-deletion
  *   (jwtStrategy.js refuses an account whose `agentTriggerDeletionStartedAt` is set);
  * - not banned by its user id, by the rule checkBan applies (isUserBanned in middleware/checkBan.js: the
@@ -102,18 +107,21 @@ async function listTeamsAdmins() {
     // The exact role again: the query matched it, and a later change to the query must not loosen it.
     if (user.role !== SystemRoles.ADMIN) continue;
     if (await isUserBanned(id)) continue;
+    const subject = {
+      id,
+      role: user.role,
+      tenantId: user.tenantId,
+      idOnTheSource: user.idOnTheSource ?? null,
+    };
+    // The approve route's gate (routes/mindstone.js): access:admin, then manage:configs platform-only.
     const capable = await inAccountTenant(user.tenantId, () =>
-      hasCapability(
-        {
-          id,
-          role: user.role,
-          tenantId: user.tenantId,
-          idOnTheSource: user.idOnTheSource ?? null,
-        },
-        SystemCapabilities.ACCESS_ADMIN,
-      ),
+      hasCapability(subject, SystemCapabilities.ACCESS_ADMIN),
     );
-    if (capable === true) admins.push(id);
+    if (capable !== true) continue;
+    const manages = await inAccountTenant(user.tenantId, () =>
+      hasCapability(subject, SystemCapabilities.MANAGE_CONFIGS, { platformOnly: true }),
+    );
+    if (manages === true) admins.push(id);
   }
   return admins.sort();
 }

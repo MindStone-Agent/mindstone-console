@@ -38,6 +38,9 @@ const { HOST_ONLY_KEYS } = require('./hostOnlyKeys');
 const router = express.Router();
 
 const requireRead = requireCapability(SystemCapabilities.READ_CONFIGS, { platformOnly: true });
+// MindStone-Agent #786: the Teams Admin list (services/MindStone/teamsAdmins.js listTeamsAdmins) holds
+// exactly who passes this router's gate for an approval decision (access:admin, the Admin role, then
+// requireManage below). Change one and the other changes too.
 const requireManage = requireCapability(SystemCapabilities.MANAGE_CONFIGS, { platformOnly: true });
 
 router.use(

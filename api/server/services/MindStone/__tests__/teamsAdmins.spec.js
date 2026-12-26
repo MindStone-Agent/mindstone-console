@@ -220,6 +220,74 @@ describe('the Admin list (MindStone-Agent #786)', () => {
     await db.revokeCapability(operatorGrant);
   });
 
+  it('is exactly who the approve route lets decide: a tenant Admin only by a direct manage:configs grant', async () => {
+    // The approve route's gate (routes/mindstone.js): access:admin in the account's tenant, the Admin role,
+    // then manage:configs with platformOnly, which counts only a grant to the account itself when it has a
+    // tenant. The same middleware, run for each account, says who it lets in.
+    const { requireCapability } = require('~/server/middleware/roles/capabilities');
+    const { SystemCapabilities, tenantStorage, runAsSystem } = require('@librechat/data-schemas');
+    const gate = [
+      requireCapability(SystemCapabilities.ACCESS_ADMIN),
+      requireCapability(SystemCapabilities.MANAGE_CONFIGS, { platformOnly: true }),
+    ];
+    const passes = async (id) => {
+      const user = await mongoose.models.User.findById(id).lean();
+      const req = {
+        user: { id, _id: user._id, role: user.role, tenantId: user.tenantId, idOnTheSource: null },
+      };
+      const run = async () => {
+        for (const middleware of gate) {
+          let passed = false;
+          const res = { status: () => res, json: () => res };
+          await middleware(req, res, () => {
+            passed = true;
+          });
+          if (!passed) return false;
+        }
+        return user.role === SystemRoles.ADMIN;
+      };
+      return user.tenantId ? tenantStorage.run({ tenantId: user.tenantId }, run) : runAsSystem(run);
+    };
+    const tenantAdmin = await makeUser('tenant-admin@example.com', { tenantId: 'tenant-a' });
+    const tenantGranted = await makeUser('tenant-granted@example.com', { tenantId: 'tenant-a' });
+    const direct = {
+      principalType: PrincipalType.USER,
+      principalId: tenantGranted,
+      capability: SystemCapabilities.MANAGE_CONFIGS,
+    };
+    await db.grantCapability(direct);
+    try {
+      const list = await sender.listTeamsAdmins();
+      for (const id of [admins.a, admins.b, tenantAdmin, tenantGranted]) {
+        expect([id, list.includes(id)]).toEqual([id, await passes(id)]);
+      }
+      expect(list).not.toContain(tenantAdmin);
+      expect(list).toContain(tenantGranted);
+      expect(list).toContain(admins.a);
+    } finally {
+      await db.revokeCapability(direct);
+    }
+  });
+
+  it("leaves out every Admin once the Admin role's manage:configs is taken, except one who holds it directly", async () => {
+    const { SystemCapabilities } = require('@librechat/data-schemas');
+    const grant = {
+      principalType: PrincipalType.ROLE,
+      principalId: SystemRoles.ADMIN,
+      capability: SystemCapabilities.MANAGE_CONFIGS,
+    };
+    const direct = { principalType: PrincipalType.USER, principalId: admins.a, capability: grant.capability };
+    await db.revokeCapability(grant);
+    try {
+      expect(await sender.listTeamsAdmins()).toEqual([]);
+      await db.grantCapability(direct);
+      expect(await sender.listTeamsAdmins()).toEqual([admins.a]);
+    } finally {
+      await db.grantCapability(grant);
+      await db.revokeCapability(direct);
+    }
+  });
+
   it("leaves out an Admin once the Admin role's access:admin is taken, except one who holds it directly", async () => {
     const grant = {
       principalType: PrincipalType.ROLE,
