@@ -1,0 +1,473 @@
+#!/usr/bin/env node
+/**
+ * Mutation check for a caller's own agents in the Console (console #268): the names route's own-agent names and
+ * purposes and its shared-cache rule (api/server/routes/mindstoneModelNames.js), the picker's "Your agents" group
+ * and its never-an-id rule (EndpointItem.tsx, useEndpoints.ts with useMindStoneModelNames.ts), and the conversation
+ * row's caption, which never names another agent (useMindStoneModelNames.ts, read by Convo.tsx and ConvoLink.tsx).
+ *
+ * Each mutant breaks one rule in the real code; a test named for that rule must then fail on an assertion. A mutant
+ * counts as killed only when all of this holds:
+ * - each of its texts is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
+ * - every file it changes parses: `typescript.transpileModule` for TypeScript, `node --check` for JavaScript;
+ * - one of its named tests fails with an assertion (jest's matcher result), in a suite that ran; a suite that
+ *   failed to run, or a test that died on an error, is NOT a kill;
+ * - the same named tests pass on the unmutated code (the control run, done first).
+ * Every file is restored after its mutant, and also when the run stops early: on SIGINT (Ctrl-C) or SIGTERM, on a
+ * thrown error, or on any other exit. The specs run from their own workspaces (client, api). The api workspace's
+ * specs load packages/api's built dist/, so run `npm run build:api` on the unmutated tree first.
+ *
+ *   node scripts/mindstone-own-agents-mutation.mjs               # every mutant
+ *   node scripts/mindstone-own-agents-mutation.mjs --only MN1,MC1  # mutants with these ids (or names containing them)
+ * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
+ */
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+const ts = require('typescript');
+
+const CLIENT = 'client';
+const API = 'api';
+
+const ROUTE = 'api/server/routes/mindstoneModelNames.js';
+const NAMES_HOOK = 'client/src/hooks/Endpoint/useMindStoneModelNames.ts';
+const ENDPOINTS_HOOK = 'client/src/hooks/Endpoint/useEndpoints.ts';
+const ITEM = 'client/src/components/Chat/Menus/Endpoints/components/EndpointItem.tsx';
+
+const NAMES_SPEC = 'server/routes/__tests__/mindstoneModelNamesOwnAgents.spec.js';
+const PICKER_SPEC =
+  'src/components/Chat/Menus/Endpoints/components/__tests__/EndpointItem.ownAgents.spec.tsx';
+const CAPTION_SPEC = 'src/components/Conversations/__tests__/Convo.agentName.spec.tsx';
+
+const NAMES = "a caller's own agents in the model menu's names (#268)";
+const PICKER = "the caller's own agents in the picker (#268)";
+const CAPTION = "each conversation row's visible agent caption (console #268)";
+const names = (name) => [API, NAMES_SPEC, `${NAMES} ${name}`];
+const picker = (name) => [CLIENT, PICKER_SPEC, `${PICKER} ${name}`];
+const caption = (name) => [CLIENT, CAPTION_SPEC, `${CAPTION} ${name}`];
+
+const N1 = names("N1 a User's own agents are named, beside the configured agents in their list");
+const N2 = names(
+  'N2 an Admin who owns User agents gets every configured agent and their own, by name and purpose',
+);
+const N3_RULE = names(
+  'N3 purposes are held to the description rule, and one that fails is left out whole',
+);
+const N3_OWN = names("N3 purposes are taken only for the agents the caller's own list names");
+const N4 = names(
+  "N4 the shared names cache never holds a caller's own agent, one caller after another and together",
+);
+const N5 = names('N5 a ua- id in the admin status is never a shared name or description');
+const N9 = names(
+  "N9 no-store, the per-user limiter, and the purposes read is the caller's own, signed",
+);
+const P1 = picker(
+  'P1 a User: the agents they may use first, unheaded, then "Your agents" with each name and purpose',
+);
+const P2_ORDER = picker(
+  "P2 an Admin's own agent listed before a configured one by the gateway still follows the configured agents",
+);
+const P3 = picker(
+  'P3 an own agent the names do not name is never a row, in the menu or its search, and is listed once named',
+);
+const P3_UNREAD = picker(
+  'P3 while the names are not read yet, no own agent is a row; the configured agents show as before',
+);
+const P5 = picker('P5 a User who owns an agent gets the menu, not the one-agent shortcut');
+const CV2 = caption("CV2 no caption for a model the names don't hold: never another agent's name");
+
+/** Each mutant: the rule it breaks, its exact edits, and the tests any of which must kill it. */
+const MUTANTS = [
+  {
+    id: 'MN1',
+    name: "names by id only: the caller's list gives no own names (the regression)",
+    edits: [{ file: ROUTE, find: '    if (name) ownNames[id] = name;\n', replace: '' }],
+    kills: [N1, N2],
+  },
+  {
+    id: 'MN2',
+    name: "the shared cache: an Admin's own names written into the kept names",
+    edits: [
+      {
+        file: ROUTE,
+        find: '      names: { ...all.names, ...ownNames },\n',
+        replace: '      names: Object.assign(all.names, ownNames),\n',
+      },
+    ],
+    kills: [N4],
+  },
+  {
+    id: 'MN3',
+    name: 'the shared cache: own names kept in one map for every request',
+    edits: [
+      {
+        file: ROUTE,
+        find: '  const ownNames = {};\n',
+        replace: '  const ownNames = (readCallerModels.kept ??= {});\n',
+      },
+    ],
+    kills: [N4],
+  },
+  {
+    id: 'MN4',
+    name: "an Admin's own list never read (their own agents unnamed)",
+    edits: [
+      {
+        file: ROUTE,
+        find: '  if (!canReadCallerModels()) return isAdmin ? all : NOTHING;\n',
+        replace: '  if (isAdmin || !canReadCallerModels()) return isAdmin ? all : NOTHING;\n',
+      },
+    ],
+    kills: [N2],
+  },
+  {
+    id: 'MN5',
+    name: 'the shared read: a ua- id in the status let through',
+    edits: [
+      {
+        file: ROUTE,
+        find: "  return typeof id === 'string' && /^[A-Za-z0-9_.-]+$/.test(id) && !USER_AGENT_ID.test(id);\n",
+        replace: "  return typeof id === 'string' && /^[A-Za-z0-9_.-]+$/.test(id);\n",
+      },
+    ],
+    kills: [N5],
+  },
+  {
+    id: 'MN6',
+    name: 'purposes not held to the description rule',
+    edits: [
+      {
+        file: ROUTE,
+        find: '      const text = plainDescription(agent.purpose);\n',
+        replace:
+          "      const text = typeof agent.purpose === 'string' ? agent.purpose.trim() : undefined;\n",
+      },
+    ],
+    kills: [N3_RULE],
+  },
+  {
+    id: 'MN7',
+    name: 'an unnamed own agent listed under its id',
+    edits: [
+      {
+        file: ENDPOINTS_HOOK,
+        find: '          ? withoutUnnamedOwnAgents(menuModels, mindStoneModelNames)\n',
+        replace: '          ? menuModels\n',
+      },
+    ],
+    kills: [P3, P3_UNREAD],
+  },
+  {
+    id: 'MN8',
+    name: 'the purposes read sent as an Admin for a User',
+    edits: [
+      {
+        file: ROUTE,
+        find: "      identity: { userId: String(userId), role: String(user?.role ?? '') },\n",
+        replace: "      identity: { userId: String(userId), role: 'admin' },\n",
+      },
+    ],
+    kills: [N9],
+  },
+  {
+    id: 'MN9',
+    name: "purposes taken for agents the caller's list doesn't name",
+    edits: [
+      {
+        file: ROUTE,
+        find: '      if (!Object.hasOwn(ownNames, model)) continue;\n',
+        replace: '      if (!model) continue;\n',
+      },
+    ],
+    kills: [N3_OWN],
+  },
+  {
+    id: 'MP1',
+    name: "a User's own agents not grouped under Your agents",
+    edits: [
+      {
+        file: ITEM,
+        find: '  const ownGroup = !agentPicker && ownModels.length > 0 && !isVirtualized;\n',
+        replace: '  const ownGroup = false;\n',
+      },
+    ],
+    kills: [P1],
+  },
+  {
+    id: 'MP2',
+    name: "an Admin's own agents in the gateway's order, not after the configured agents",
+    edits: [
+      {
+        file: ITEM,
+        find: '    models = yourAgents(modelRows([...otherModels, ...ownModels], precedingOptionCount));\n',
+        replace: '    models = yourAgents(modelRows(renderedModels, precedingOptionCount));\n',
+      },
+    ],
+    kills: [P2_ORDER],
+  },
+  {
+    id: 'MP3',
+    name: 'a User who owns an agent gets the one-agent shortcut',
+    edits: [
+      {
+        file: ITEM,
+        find: '    hasGroupedSpecs || isAdmin || ownsAgent ? undefined : mindStoneOnlyModel(endpoint);\n',
+        replace: '    hasGroupedSpecs || isAdmin ? undefined : mindStoneOnlyModel(endpoint);\n',
+      },
+    ],
+    kills: [P5],
+  },
+  {
+    id: 'MC1',
+    name: "a caption from another agent: a model the names don't hold read as the default agent",
+    edits: [
+      {
+        file: NAMES_HOOK,
+        find: '  const name = names?.[model];\n  // The gateway falls back',
+        replace:
+          "  const name = names?.[model] ?? names?.['mindstone/default'];\n  // The gateway falls back",
+      },
+    ],
+    kills: [CV2],
+  },
+];
+
+const args = process.argv.slice(2);
+let only;
+for (let i = 0; i < args.length; i += 1) {
+  const arg = args[i];
+  if (arg.startsWith('--only=')) {
+    only = arg.slice('--only='.length);
+  } else if (arg === '--only' && args[i + 1] !== undefined && !args[i + 1].startsWith('--')) {
+    only = args[i + 1];
+    i += 1;
+  } else {
+    console.log(
+      `FAIL usage: node scripts/mindstone-own-agents-mutation.mjs [--only <ids>] (got ${JSON.stringify(arg)})`,
+    );
+    process.exit(2);
+  }
+}
+const wanted = only === undefined ? undefined : only.split(',').filter(Boolean);
+if (wanted && wanted.length === 0) {
+  console.log('FAIL --only names no mutant');
+  process.exit(1);
+}
+const selected = wanted
+  ? MUTANTS.filter((m) => wanted.some((w) => m.id === w || m.name.includes(w)))
+  : MUTANTS;
+if (selected.length === 0) {
+  console.log(`FAIL no mutant matches --only ${JSON.stringify(only)}`);
+  process.exit(1);
+}
+
+const scratch = mkdtempSync(join(tmpdir(), 'mindstone-own-agents-mutation-'));
+
+/** Each file mutated and not yet restored, with its original text. */
+const mutated = new Map();
+
+/** Writes every mutated file back; a file that can't be written is named, with the command that restores it. */
+function restoreAll() {
+  for (const [path, original] of mutated) {
+    try {
+      writeFileSync(path, original);
+      mutated.delete(path);
+    } catch (error) {
+      console.log(
+        `FAIL could not restore ${path} (${error.message}); run: git checkout -- ${path}`,
+      );
+    }
+  }
+}
+
+/** Stops the run at once: every file restored, the scratch folder removed, exit 130 (SIGINT) or 143 (SIGTERM). */
+function stop(signal) {
+  restoreAll();
+  rmSync(scratch, { recursive: true, force: true });
+  console.log(`\nstopped by ${signal}: every mutated file restored`);
+  process.exit(signal === 'SIGINT' ? 130 : 143);
+}
+
+process.on('exit', restoreAll);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop(signal));
+
+/** Lets a signal that arrived while a spec ran be handled before the next step. */
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Throws when the file does not parse as what it is: JavaScript by `node --check`, TypeScript by the compiler. */
+function checkParses(path) {
+  const text = readFileSync(path, 'utf8');
+  if (path.endsWith('.js')) {
+    execFileSync(process.execPath, ['--check', path], { stdio: 'pipe' });
+    return;
+  }
+  const result = ts.transpileModule(text, {
+    fileName: path,
+    reportDiagnostics: true,
+    compilerOptions: {
+      jsx: ts.JsxEmit.ReactJSX,
+      target: ts.ScriptTarget.ES2020,
+      module: ts.ModuleKind.ESNext,
+    },
+  });
+  const errors = (result.diagnostics ?? []).filter(
+    (d) => d.category === ts.DiagnosticCategory.Error,
+  );
+  if (errors.length) {
+    throw new Error(ts.flattenDiagnosticMessageText(errors[0].messageText, ' '));
+  }
+}
+
+/**
+ * Runs the given spec files of one workspace in one jest run; returns, per file, whether its suite
+ * ran and { name -> { status, assertion } }.
+ */
+function runSpecs(workspace, files, namesByFile) {
+  const out = join(scratch, `jest-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
+  const run = spawnSync(
+    'npx',
+    ['jest', ...files, '--ci', '--coverage=false', '--json', `--outputFile=${out}`, '--silent'],
+    { cwd: join(ROOT, workspace), encoding: 'utf8', env: { ...process.env, CI: '1' } },
+  );
+  if (run.signal === 'SIGINT' || run.signal === 'SIGTERM') stop(run.signal);
+  let report;
+  try {
+    report = JSON.parse(readFileSync(out, 'utf8'));
+  } catch {
+    return new Map(files.map((file) => [file, { ran: false, results: {} }]));
+  }
+  const byFile = new Map();
+  for (const file of files) {
+    const suite = report.testResults.find((r) => r.name.endsWith(file));
+    const ran =
+      Boolean(suite) &&
+      !/Test suite failed to run/.test(suite.message ?? '') &&
+      (suite.assertionResults ?? []).length > 0;
+    const results = {};
+    for (const name of namesByFile.get(file) ?? []) {
+      const found = suite?.assertionResults?.find((r) => r.fullName === name);
+      results[name] = found
+        ? {
+            status: found.status,
+            assertion: (found.failureDetails ?? []).some((d) => d && d.matcherResult),
+          }
+        : { status: 'missing', assertion: false };
+    }
+    byFile.set(file, { ran, results });
+  }
+  return byFile;
+}
+
+/** Runs every named test, grouped by workspace; returns [workspace, file, name, ran, result] rows. */
+function runKills(kills) {
+  const byWorkspace = new Map();
+  for (const [workspace, file, name] of kills) {
+    if (!byWorkspace.has(workspace)) byWorkspace.set(workspace, new Map());
+    const files = byWorkspace.get(workspace);
+    files.set(file, [...new Set([...(files.get(file) ?? []), name])]);
+  }
+  const rows = [];
+  for (const [workspace, files] of byWorkspace) {
+    const results = runSpecs(workspace, [...files.keys()], files);
+    for (const [file, names] of files) {
+      const { ran, results: byName } = results.get(file);
+      for (const name of names) rows.push([workspace, file, name, ran, byName[name]]);
+    }
+  }
+  return rows;
+}
+
+let problems = 0;
+const table = [];
+
+console.log('-- control run (unmutated)');
+const controlKills = selected.flatMap((m) => m.kills);
+for (const [, file, name, ran, result] of runKills(controlKills)) {
+  if (!ran || result.status !== 'passed') {
+    problems += 1;
+    console.log(
+      `FAIL control ${file}: "${name}" is ${ran ? result.status : 'not run'} on the unmutated code`,
+    );
+  }
+}
+await tick();
+if (problems) {
+  rmSync(scratch, { recursive: true, force: true });
+  process.exit(1);
+}
+console.log('ok control: every named test passes on the unmutated code');
+
+for (const mutant of selected) {
+  const originals = new Map();
+  let applied = true;
+  for (const edit of mutant.edits) {
+    const path = join(ROOT, edit.file);
+    if (!originals.has(path)) originals.set(path, readFileSync(path, 'utf8'));
+    const current = readFileSync(path, 'utf8');
+    const count = current.split(edit.find).length - 1;
+    if (count !== 1) {
+      applied = false;
+      console.log(
+        `FAIL ${mutant.id} ${mutant.name}: its text is found ${count} times in ${edit.file}`,
+      );
+      break;
+    }
+    mutated.set(path, originals.get(path));
+    writeFileSync(path, current.replace(edit.find, edit.replace));
+  }
+  if (!applied) {
+    problems += 1;
+    restoreAll();
+    table.push([mutant.id, mutant.name, 'NOT APPLIED']);
+    continue;
+  }
+  let verdict = 'SURVIVED';
+  try {
+    for (const path of originals.keys()) checkParses(path);
+    const killedBy = [];
+    for (const [, file, name, ran, result] of runKills(mutant.kills)) {
+      if (!ran) {
+        console.log(`   ${mutant.id}: ${file} did not run (crash, not a kill)`);
+        continue;
+      }
+      if (result.status === 'failed' && result.assertion) killedBy.push(`"${name}"`);
+      else if (result.status === 'failed')
+        console.log(
+          `   ${mutant.id}: "${name}" failed without an assertion (an error, not a kill)`,
+        );
+    }
+    const killed = mutant.killsAll ? killedBy.length === mutant.kills.length : killedBy.length > 0;
+    if (killed) {
+      verdict = 'KILLED';
+      console.log(`ok ${mutant.id} ${mutant.name}: killed by ${killedBy.join('; ')}`);
+    } else {
+      problems += 1;
+      console.log(
+        `FAIL ${mutant.id} ${mutant.name}: survived${mutant.killsAll ? ` (killed by ${killedBy.length} of the ${mutant.kills.length} it must fail)` : ''}`,
+      );
+    }
+  } catch (error) {
+    problems += 1;
+    verdict = 'INVALID';
+    console.log(`FAIL ${mutant.id} ${mutant.name}: ${error.message.split('\n')[0]} (not a kill)`);
+  } finally {
+    restoreAll();
+  }
+  table.push([mutant.id, mutant.name, verdict]);
+  await tick();
+}
+
+rmSync(scratch, { recursive: true, force: true });
+console.log('\n| Mutant | What it changes | Result |\n|---|---|---|');
+for (const [id, name, verdict] of table) console.log(`| ${id} | ${name} | ${verdict} |`);
+console.log(
+  problems
+    ? `\nmutation check: ${problems} problem(s)`
+    : `\nmutation check: all ${table.length} mutants killed`,
+);
+process.exit(problems ? 1 : 0);
