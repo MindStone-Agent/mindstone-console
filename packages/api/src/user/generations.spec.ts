@@ -71,11 +71,13 @@ describe('isOwnedBy', () => {
 describe('getOwnedGeneration', () => {
   it("returns the caller's own generation and reads someone else's as missing", async () => {
     const manager = new FakeJobManager();
-    await expect(getOwnedGeneration('s1', { id: 'u1' }, manager)).resolves.toMatchObject({
+    await expect(getOwnedGeneration('s1', { id: 'u1' }, control(manager))).resolves.toMatchObject({
       createdAt: 7,
     });
-    await expect(getOwnedGeneration('s2', { id: 'u1' }, manager)).resolves.toBeUndefined();
-    await expect(getOwnedGeneration('missing', { id: 'u1' }, manager)).resolves.toBeUndefined();
+    await expect(getOwnedGeneration('s2', { id: 'u1' }, control(manager))).resolves.toBeUndefined();
+    await expect(
+      getOwnedGeneration('missing', { id: 'u1' }, control(manager)),
+    ).resolves.toBeUndefined();
   });
 });
 
