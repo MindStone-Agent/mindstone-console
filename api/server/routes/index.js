@@ -15,6 +15,7 @@ const mindstoneTeams = require('./mindstoneTeams');
 const mindstoneAppearance = require('./mindstoneAppearance');
 const mindstoneUsers = require('./mindstoneUsers');
 const mindstonePassword = require('./mindstonePassword');
+const mindstoneUserAgents = require('./mindstoneUserAgents');
 const adminGroups = require('./admin/groups');
 const adminRoles = require('./admin/roles');
 const adminSkills = require('./admin/skills');
@@ -60,6 +61,7 @@ module.exports = {
   mindstoneAppearance,
   mindstoneUsers,
   mindstonePassword,
+  mindstoneUserAgents,
   insights,
   rum,
   mcp,
