@@ -160,7 +160,9 @@ describe('MindStone model names (#53)', () => {
     });
     await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
     await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
-    expect(global.fetch).toHaveBeenCalledTimes(1);
+    // The failed status read is remembered. The user's own list is read on each request (console #268).
+    expect(callsTo(global.fetch, '/admin/status')).toHaveLength(1);
+    expect(callsTo(global.fetch, '/v1/models')).toHaveLength(2);
   });
 
   it("shows MindStone, not setup's placeholder title, for an agent without a name of its own", async () => {
@@ -499,11 +501,16 @@ describe('MindStone model names (#53)', () => {
       expect(init.headers['x-mindstone-user-id']).toBe('u1');
     });
 
-    it('gives an Admin every agent, from the admin status alone', async () => {
+    it("gives an Admin every agent from the admin status, and reads the Admin's own list only for their own agents (#268)", async () => {
       const res = await get({ id: 'a1', role: 'ADMIN' });
       expect(res.status).toBe(200);
       expect(res.body).toEqual(ALL);
-      expect(callsTo(global.fetch, '/v1/models')).toHaveLength(0);
+      // The Admin's own list, asked with their own id and role: it holds their User agents, if they own any.
+      const [[, init]] = callsTo(global.fetch, '/v1/models');
+      expect(init.headers['x-mindstone-user-id']).toBe('a1');
+      expect(init.headers['x-mindstone-user-role']).toBe('ADMIN');
+      // No User agent in it: their purposes aren't asked for.
+      expect(callsTo(global.fetch, '/user/agents')).toHaveLength(0);
     });
 
     it("filters a custom role, and a user with no role, by the gateway's list for them", async () => {
@@ -566,11 +573,12 @@ describe('MindStone model names (#53)', () => {
       expect((await get({ id: 'a1', role: 'ADMIN' })).body).toEqual(ALL);
     });
 
-    it("gives no names when the gateway's status can't be read, and then doesn't ask for the user's list", async () => {
+    it("gives no names when nothing can be read, and still asks for the user's own list when the status can't be read (#268)", async () => {
       global.fetch = jest.fn(async () => ({ ok: false, status: 502, json: async () => ({}) }));
       const res = await get({ id: 'u1', role: 'USER' });
       expect([res.status, res.body]).toEqual([200, { names: {}, descriptions: {} }]);
-      expect(callsTo(global.fetch, '/v1/models')).toHaveLength(0);
+      // The user's own agents are in their own list, not in the status: it is asked for all the same.
+      expect(callsTo(global.fetch, '/v1/models')).toHaveLength(1);
     });
 
     it("never gives one user's list to another, in either order, one after another or together", async () => {
@@ -606,9 +614,10 @@ describe('MindStone model names (#53)', () => {
       }
       const together = await Promise.all([get(u2), get(u1), get(admin), get(u1), get(u2)]);
       expect(together.map((r) => r.body)).toEqual([U2_VIEW, U1_VIEW, ALL, U1_VIEW, U2_VIEW]);
-      // The admin status is read once for all of them; each User's list is asked for on each request.
+      // The admin status is read once for all of them; each caller's own list, an Admin's too (#268), is asked
+      // for on each request.
       expect(callsTo(global.fetch, '/admin/status')).toHaveLength(1);
-      expect(callsTo(global.fetch, '/v1/models')).toHaveLength(9);
+      expect(callsTo(global.fetch, '/v1/models')).toHaveLength(12);
     });
 
     describe('who answered (#250)', () => {

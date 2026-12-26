@@ -22,6 +22,7 @@ import type { Endpoint } from '~/common';
 import useMindStoneModelNames, {
   MINDSTONE_ENDPOINT,
   withMindStoneMenuModels,
+  withoutUnnamedOwnAgents,
   mindStoneMenuDescriptions,
   useMindStoneModelDescriptions,
 } from './useMindStoneModelNames';
@@ -211,7 +212,11 @@ export const useEndpoints = ({
       ) {
         // A custom endpoint's value is its configured name, not an EModelEndpoint member.
         const isMindStone = (ep as string) === MINDSTONE_ENDPOINT;
-        const listed = withMindStoneMenuModels(modelsQuery.data)?.[ep] ?? [];
+        const menuModels = withMindStoneMenuModels(modelsQuery.data)?.[ep] ?? [];
+        // The caller's own agents are listed by name only (console #268), never under their ids.
+        const listed = isMindStone
+          ? withoutUnnamedOwnAgents(menuModels, mindStoneModelNames)
+          : menuModels;
         result.models = listed.map((model) => ({
           name: model,
           isGlobal: false,

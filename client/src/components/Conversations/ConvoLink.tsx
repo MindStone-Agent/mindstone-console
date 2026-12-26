@@ -15,8 +15,9 @@ interface ConvoLinkProps {
   /** Shortcuts the row responds to, declared on the element that takes focus so
    *  assistive tech announces them when the user arrives here. */
   keyShortcuts?: string;
-  /** Who the conversation is with (a MindStone agent's name, MindStone-Agent #417): read out
-   *  after the row's name, since the icon that shows it as a tooltip is hidden from screen readers. */
+  /** Who the conversation is with (a MindStone agent's name, MindStone-Agent #417): shown as a
+   *  caption under the row's name (console #268) and read out after it. Absent when the names
+   *  don't hold the conversation's agent: then there is no caption, never another agent's name. */
   agentName?: string;
   children: React.ReactNode;
 }
@@ -148,31 +149,41 @@ const ConvoLink: React.FC<ConvoLinkProps> = ({
       }
     >
       {children}
-      {agentName && (
-        <span id={agentNameId} className="sr-only" data-testid="convo-agent-name">
-          {localize('com_ui_conversation_agent', { 0: agentName })}
+      <span className="flex min-w-0 flex-1 flex-col justify-center">
+        <span
+          ref={titleRef}
+          className={cn(
+            agentName ? 'leading-5' : '',
+            'min-w-0 overflow-hidden whitespace-nowrap [--convo-title-fade-width:24px] [--convo-title-reveal-duration:800ms] [mask-position:left] [mask-repeat:no-repeat] [mask-size:100%_100%] [text-align:start] [transition-duration:0ms] [transition-property:mask-size] [transition-timing-function:linear] [&:dir(rtl)]:[mask-position:right]',
+            isOverflowing &&
+              '[mask-image:linear-gradient(to_right,currentColor_calc(100%_-_var(--convo-title-fade-width)),transparent)] [&:dir(rtl)]:[mask-image:linear-gradient(to_left,currentColor_calc(100%_-_var(--convo-title-fade-width)),transparent)]',
+            'data-[title-revealed=true]:[mask-size:calc(100%_+_var(--convo-title-fade-width))_100%] data-[title-revealed=true]:[transition-duration:var(--convo-title-reveal-duration)]',
+          )}
+          onDoubleClick={(e) => {
+            if (isSmallScreen) {
+              return;
+            }
+            e.preventDefault();
+            e.stopPropagation();
+            onRename();
+          }}
+        >
+          <span ref={textRef} className="inline-block">
+            {displayTitle}
+          </span>
         </span>
-      )}
-      <span
-        ref={titleRef}
-        className={cn(
-          'min-w-0 flex-1 overflow-hidden whitespace-nowrap [--convo-title-fade-width:24px] [--convo-title-reveal-duration:800ms] [mask-position:left] [mask-repeat:no-repeat] [mask-size:100%_100%] [text-align:start] [transition-duration:0ms] [transition-property:mask-size] [transition-timing-function:linear] [&:dir(rtl)]:[mask-position:right]',
-          isOverflowing &&
-            '[mask-image:linear-gradient(to_right,currentColor_calc(100%_-_var(--convo-title-fade-width)),transparent)] [&:dir(rtl)]:[mask-image:linear-gradient(to_left,currentColor_calc(100%_-_var(--convo-title-fade-width)),transparent)]',
-          'data-[title-revealed=true]:[mask-size:calc(100%_+_var(--convo-title-fade-width))_100%] data-[title-revealed=true]:[transition-duration:var(--convo-title-reveal-duration)]',
+        {/* One line under the title, within the row's own height: the full name stays in the text (cut by
+            CSS only) and in the tooltip. Plain text, never markup. */}
+        {agentName && (
+          <span
+            id={agentNameId}
+            className="min-w-0 truncate text-xs leading-4 text-text-secondary"
+            title={agentName}
+            data-testid="convo-agent-name"
+          >
+            {localize('com_ui_conversation_agent', { 0: agentName })}
+          </span>
         )}
-        onDoubleClick={(e) => {
-          if (isSmallScreen) {
-            return;
-          }
-          e.preventDefault();
-          e.stopPropagation();
-          onRename();
-        }}
-      >
-        <span ref={textRef} className="inline-block">
-          {displayTitle}
-        </span>
       </span>
     </button>
   );
