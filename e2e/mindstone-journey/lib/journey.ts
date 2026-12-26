@@ -68,10 +68,6 @@ export type JourneyState = {
   chosenModel?: string;
   conversationUrl?: string;
   agentSpokeFirst?: boolean;
-  /** The text Start a chat left unsent in the message box (empty when the box was empty). */
-  firstPrefill?: string;
-  /** The journey pressed Send on that prefilled hello (the person's step). */
-  sentPrefill?: boolean;
   firstReply?: string;
   /** Set when J2 finished guided setup; later steps that depend on it report "blocked by J2" otherwise. */
   j2Passed?: boolean;
@@ -80,7 +76,7 @@ export type JourneyState = {
   /** The memory step's Test result text, and the embedding model chosen there (#102 flow). */
   memoryCheck?: string;
   embedModel?: string;
-  /** The first user turn of J4's conversation (the hello Start a chat fills in, sent by the journey in the #102 flow). */
+  /** The first user turn of J4's conversation (sent by Start a chat itself in the #102 flow). */
   firstUserText?: string;
   /** The reply to J4's own hello (the last exchange J4 checked). */
   lastReply?: string;
@@ -110,7 +106,7 @@ export const FLOWS = {
   '102': {
     setupSteps: ['Access', 'Model provider', 'Model', 'Persona', 'Memory', 'Connectors', 'About you', 'Finish'],
     statusSteps: ['connectors', 'identity', 'memory', 'persona', 'provider'],
-    label: '#102 setup (adds Memory, Connectors, About you; Start a chat fills in the first hello)',
+    label: '#102 setup (adds Memory, Connectors, About you; the agent speaks first)',
   },
 } as const;
 export type FlowName = keyof typeof FLOWS;
@@ -652,8 +648,8 @@ function recordReplyWait(entry: Record<string, unknown>): void {
 
 /**
  * Waits until the assistant's reply to a user turn is done, then requires both turns to be visible on screen.
- * `text` is the user turn; without it, the conversation's first user turn is used (in the #102 flow, the hello
- * Start a chat fills in and the journey sends). `priorUserIds`: the user turns stored before the send, never this one (an earlier turn
+ * `text` is the user turn; without it, the conversation's first user turn is used (the one Start a chat sends by
+ * itself in the #102 flow). `priorUserIds`: the user turns stored before the send, never this one (an earlier turn
  * with the same text). Returns the reply as stored.
  *
  * Done is read from the Console's generation state as well as the stored rows (lib/reply-wait.js): each poll reads
