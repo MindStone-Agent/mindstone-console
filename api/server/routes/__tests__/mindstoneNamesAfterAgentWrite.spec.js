@@ -34,6 +34,8 @@ jest.mock('~/server/middleware/limiters/mindstoneUserLimiter', () => ({
 }));
 jest.mock('~/server/middleware/roles/capabilities', () => ({
   requireCapability: () => (req, res, next) => next(),
+  // As requireCapability above: every capability held (mayDecideApprovals, MindStone-Agent #786).
+  hasCapability: async () => true,
 }));
 
 const KEY = testIdentityKey();
