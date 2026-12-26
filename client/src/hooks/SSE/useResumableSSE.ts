@@ -2,7 +2,6 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { v4 } from 'uuid';
 import { SSE } from 'sse.js';
 import { useStore } from 'jotai';
-import { applyMindStoneReplyStatusEvent, clearMindStoneReplyStatus } from './mindstoneReplyStatus';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSetRecoilState, useRecoilCallback } from 'recoil';
 import {
@@ -86,6 +85,7 @@ import useEventHandlers, {
   buildCreatedInitialResponse,
   keepLocalCodeApprovalMode,
 } from './useEventHandlers';
+import { applyMindStoneReplyStatusEvent, clearMindStoneReplyStatus } from './mindstoneReplyStatus';
 import { pendingApprovalActionFamily } from '~/components/Chat/approval/state';
 import useSteerConvert from '~/hooks/Chat/useSteerConvert';
 import { useAuthContext } from '~/hooks/AuthContext';
@@ -3630,6 +3630,8 @@ export default function useResumableSSE(
             }
             const fetched = await queryClient.fetchQuery<TMessage[]>({
               queryKey: messageQueryKey,
+              /** A conversation whose `created` frame never arrived has no query of its own to read through. */
+              queryFn: () => dataService.getMessagesByConvoId(recoveryConvoId),
             });
             if (!isCurrentSubscription()) {
               return;
@@ -3688,7 +3690,49 @@ export default function useResumableSSE(
             !createdStreamIdsRef.current.has(currentStreamId) &&
             optimisticStreamIdsRef.current.has(currentStreamId)
           ) {
-            removeConvoFromAllQueries(queryClient, currentStreamId);
+            /** A run that ended with no frame to say so, in a conversation the pane created
+             *  optimistically and whose `created` frame never arrived: that proves neither that the
+             *  conversation was saved nor that it was not, so the server is asked. A saved one is
+             *  taken into the caches and the pane, and only one the server says it does not have
+             *  is removed. An inconclusive read leaves it, and the lists are read again either way. */
+            try {
+              const persisted = await dataService.getConversationById(recoveryConvoId);
+              if (!isCurrentSubscription()) {
+                return;
+              }
+              if (persisted?.conversationId === recoveryConvoId) {
+                queryClient.setQueryData([QueryKeys.conversation, recoveryConvoId], persisted);
+                upsertConvoInAllQueries(queryClient, persisted);
+                if (!isAddedRequest) {
+                  setConversation?.((current) => {
+                    if (
+                      current?.conversationId != null &&
+                      current.conversationId !== Constants.NEW_CONVO &&
+                      current.conversationId !== recoveryConvoId
+                    ) {
+                      return current;
+                    }
+                    return keepLocalCodeApprovalMode(
+                      { ...current, ...persisted },
+                      current,
+                      current?.conversationId,
+                    );
+                  });
+                }
+              }
+            } catch (error) {
+              if (!isCurrentSubscription()) {
+                return;
+              }
+              if (toStartGenerationError(error)?.response?.status === 404) {
+                removeConvoFromAllQueries(queryClient, currentStreamId);
+              }
+            }
+            invalidateConversationLists(queryClient);
+            queryClient.invalidateQueries({ queryKey: [QueryKeys.pinnedConversations] });
+          }
+          if (persistedMessages) {
+            setMessages(persistedMessages);
           }
           subscriptionRetired = true;
           setIsSubmitting(false);
@@ -3866,6 +3910,8 @@ export default function useResumableSSE(
       setSubmission,
       updateActiveGenerationCreatedAt,
       jotaiStore,
+      isAddedRequest,
+      setConversation,
     ],
   );
 

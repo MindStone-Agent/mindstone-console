@@ -10,8 +10,8 @@ import {
   request,
 } from 'librechat-data-provider';
 import type { TMessage, TSubmission } from 'librechat-data-provider';
-import { pendingApprovalActionFamily } from '~/components/Chat/approval/state';
 import { MINDSTONE_REPLY_STATUS_EVENT, mindstoneReplyStatusAtom } from '~/store/replyStatus';
+import { pendingApprovalActionFamily } from '~/components/Chat/approval/state';
 
 type SSEEventListener = (e: Partial<MessageEvent> & { responseCode?: number }) => void;
 
@@ -4862,6 +4862,97 @@ describe('useResumableSSE', () => {
       }),
     );
     unmount();
+  });
+
+  describe("the retry ceiling reads a new chat's saved reply back (upstream LibreChat #18531)", () => {
+    it("after the retry ceiling, reads back a new chat's saved reply with a fetch of its own and keeps the chat", async () => {
+      jest.useFakeTimers();
+      mockFindAll.mockImplementation((queryKey?: unknown) => [
+        { queryKey: [(queryKey as unknown[])[0]] },
+      ]);
+      const saved = [
+        {
+          messageId: 'msg-1',
+          parentMessageId: Constants.NO_PARENT,
+          conversationId: 'stream-123',
+          text: 'Hello',
+          isCreatedByUser: true,
+        },
+        {
+          messageId: 'resp-1',
+          parentMessageId: 'msg-1',
+          conversationId: 'stream-123',
+          text: 'The saved reply',
+          isCreatedByUser: false,
+        },
+      ] as TMessage[];
+      mockFetchStreamStatus.mockResolvedValue({ active: false, status: 'complete' });
+      mockGetConversationById.mockResolvedValue({
+        conversationId: 'stream-123',
+        endpoint: 'agents',
+      });
+      mockFetchQuery.mockResolvedValue(saved);
+      const submission = buildSubmission({
+        conversation: {},
+        userMessage: {
+          messageId: 'msg-1',
+          conversationId: null,
+          text: 'Hello',
+          isCreatedByUser: true,
+          sender: 'User',
+          parentMessageId: Constants.NO_PARENT,
+        },
+        initialResponse: {
+          messageId: 'msg-1_',
+          conversationId: null,
+          text: '',
+          isCreatedByUser: false,
+          sender: 'Assistant',
+        },
+      });
+      const chatHelpers = buildChatHelpers();
+      const { unmount } = renderHook(() => useResumableSSE(submission, chatHelpers));
+      await flushMicrotasks();
+
+      for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000]) {
+        const current = getLastSSE();
+        await act(async () => {
+          current._emit('error');
+          await Promise.resolve();
+        });
+        await advanceRetryTimer(delay);
+      }
+      await act(async () => {
+        getLastSSE()._emit('error');
+        await Promise.resolve();
+      });
+      await flushMicrotasks();
+
+      const read = mockFetchQuery.mock.calls.find(
+        ([options]) => (options as { queryKey: unknown[] }).queryKey[1] === 'stream-123',
+      )?.[0] as { queryFn?: () => unknown } | undefined;
+      expect(read?.queryFn).toEqual(expect.any(Function));
+      expect(mockGetConversationById).toHaveBeenCalledWith('stream-123');
+      expect(chatHelpers.setConversation).toHaveBeenCalled();
+      expect(chatHelpers.setMessages).toHaveBeenCalledWith(saved);
+      const listWrites = mockSetQueryData.mock.calls.filter(
+        ([queryKey]) => Array.isArray(queryKey) && queryKey[0] === QueryKeys.allConversations,
+      );
+      for (const [, updater] of listWrites) {
+        const kept = (
+          updater as (data: {
+            pages: { conversations: { conversationId: string }[]; nextCursor: null }[];
+            pageParams: never[];
+          }) => { pages: { conversations: { conversationId: string }[] }[] }
+        )({
+          pages: [{ conversations: [{ conversationId: 'stream-123' }], nextCursor: null }],
+          pageParams: [],
+        }).pages[0].conversations.map((c) => c.conversationId);
+        expect(kept).toContain('stream-123');
+      }
+      expect(mockSetSubmission).toHaveBeenCalledWith(null);
+      unmount();
+    });
   });
 });
 
