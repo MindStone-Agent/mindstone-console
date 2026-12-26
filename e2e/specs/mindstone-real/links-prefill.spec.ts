@@ -25,8 +25,13 @@
  *   S3  a reload while the reply is still coming sends nothing more
  *   S4  Back to setup and Forward again once the reply is shown send nothing more (a regression row)
  *   S5  Back to setup and Forward again while the reply is still coming send nothing more (a regression row)
- *   S6  Start a chat, Back to setup before the chat is ready, then a new chat of your own: no hello
- *   S7  Start a chat, then an existing conversation before the chat is ready, then New chat: no hello
+ *   S6  the chat's lists not loaded by Start a chat: the hello is in the box, nothing is sent; Send sends it
+ *   S7  the lists slow, under the button's wait: Start a chat waits, then the hello goes out once
+ *   S8  the lists failing: Start a chat goes on, the hello is in the box, and nothing is sent
+ *   S9  the lists not loaded, then the person's own New chat: nothing is sent
+ *   S10 the lists not loaded, then an agent picked once the chat is up: nothing is sent
+ *   S11 the lists not loaded, then a new chat opened by an in-app address (as the schedule panel's
+ *       "open agent" does): nothing is sent
  *   C1  a typed message and a Send click send it
  *   C2  the shipped librechat.yaml sets interface.autoSubmitFromUrl to false
  */
@@ -38,6 +43,7 @@ import {
   createAgent,
   login,
   needsRealGateway,
+  openMindStoneMenu,
   registerPeople,
   session,
 } from './real';
@@ -310,7 +316,7 @@ async function storedTurns(page: Page, text: string) {
 }
 
 /** Signs the Admin in and runs setup's last steps (memory skipped, no connector, About you saved) to Finish. */
-async function toFinish(browser: Browser) {
+async function toFinish(browser: Browser, lists?: { holdMs?: number; fail?: boolean }) {
   const page = await login(browser, 'admin');
   await hostSettingTrue(page.context());
   expect(await pageReadsTrue(page), 'the page reads the host setting as true').toBe(true);
@@ -318,6 +324,9 @@ async function toFinish(browser: Browser) {
   // MindStone's default agent once first, as an install that offers only MindStone has it.
   await page.goto('/c/new?endpoint=MindStone&model=mindstone/default');
   await expect(page.getByTestId('model-selector-button')).toContainText('Juniper');
+  // Lists held or failing from the setup page on: the chat's lists aren't loaded when Start a chat is clicked.
+  if (lists?.holdMs) await holdLists(page.context(), lists.holdMs);
+  if (lists?.fail) await failLists(page.context());
   await page.goto('/mindstone/onboarding?step=memory');
   const access = page.getByRole('heading', { name: 'Turn on setup access' });
   const skipMemory = page.getByTestId('ms-onb-memory-skip');
@@ -522,8 +531,9 @@ async function storedOnce(page: Page, before: number) {
     .toBe(before + 1);
 }
 
-// A regression row: no build of this page was found that makes it fail. Back stays inside the chat route, and
-// Forward from setup is taken over by the chat page's own replay of the last turn (see backToSetupAndForward).
+// A regression row: no build of this page was found that makes it fail, the flag not required included. Back
+// stays inside the chat route, and Forward from setup is taken over by the chat page's own replay of the last
+// turn (see backToSetupAndForward).
 test("S4: Back to setup and Forward again after setup's hello and its reply send nothing more", async ({
   browser,
 }) => {
@@ -541,8 +551,9 @@ test("S4: Back to setup and Forward again after setup's hello and its reply send
   await page.context().close();
 });
 
-// A regression row: no build of this page was found that makes it fail. Back stays inside the chat route, and
-// Forward from setup is taken over by the chat page's own replay of the last turn (see backToSetupAndForward).
+// A regression row: no build of this page was found that makes it fail, the flag not required included. Back
+// stays inside the chat route, and Forward from setup is taken over by the chat page's own replay of the last
+// turn (see backToSetupAndForward).
 test("S5: Back to setup and Forward again while setup's hello is still being answered send nothing more", async ({
   browser,
 }) => {
@@ -560,16 +571,23 @@ test("S5: Back to setup and Forward again while setup's hello is still being ans
   await page.context().close();
 });
 
-/** The chat page's lists: held back, the chat form isn't ready when the person leaves. */
+/** The chat's lists (models and endpoints). */
 const LISTS = /\/api\/(models|endpoints)/;
-async function slowLists(context: BrowserContext) {
+/** Each list request answers only after `ms`. */
+async function holdLists(context: BrowserContext, ms: number) {
   await context.route(LISTS, async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 3_000));
-    await route.continue();
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    await route.continue().catch(() => undefined);
   });
 }
+/** Each list request fails. */
+async function failLists(context: BrowserContext) {
+  await context.route(LISTS, (route) => route.abort());
+}
+/** Past the button's 5 s wait. */
+const PAST_THE_WAIT_MS = 7_000;
 
-/** An in-app navigation with no state, as the app's own links and New chat make. */
+/** An in-app navigation with no state, as the app's own links make. */
 async function goInApp(page: Page, to: string) {
   await page.evaluate((address) => {
     window.history.pushState({ usr: null, key: `own-${Date.now()}`, idx: 99 }, '', address);
@@ -577,65 +595,119 @@ async function goInApp(page: Page, to: string) {
   }, to);
 }
 
-test('S6: Start a chat, Back to setup before the chat is ready, then a new chat of your own: no hello', async ({
+/** Waits until the chat page's lists have arrived and the page has settled, then requires no hello sent. */
+async function noHelloSent(page: Page, sends: { list: Send[] }, what: string) {
+  await page.waitForTimeout(PAST_THE_WAIT_MS + WAIT_MS);
+  expect(texts(helloSends(sends.list)), `setup's hello went out on its own (${what})`).toEqual([]);
+}
+
+test('S6: the lists not loaded by Start a chat: the hello is in the box and nothing is sent; Send sends it', async ({
   browser,
 }) => {
-  const { page, startChat } = await toFinish(browser);
+  const { page, startChat } = await toFinish(browser, { holdMs: PAST_THE_WAIT_MS });
   const sends = watchSends(page, Date.now());
-  await slowLists(page.context());
   try {
     await startChat.click();
-    await page.waitForURL(/\/c\//);
-    await page.waitForTimeout(600);
-    expect(helloSends(sends.list), 'the hello had not gone out before Back').toHaveLength(0);
-    await page.goBack();
-    await expect(page).toHaveURL(/\/mindstone\/onboarding/);
-    await page.context().unroute(LISTS);
-    await page.waitForTimeout(1_000);
-    await goInApp(page, '/c/new');
-    await expect(page).toHaveURL(/\/c\/new/);
+    await page.waitForURL(/\/c\//, { timeout: 20_000 });
+    await expect(box(page)).toHaveValue(HELLO, { timeout: 30_000 });
     await page.waitForTimeout(WAIT_MS);
-    expect(
-      texts(helloSends(sends.list)),
-      "setup's hello went into the person's own new chat",
-    ).toEqual([]);
+    expect(texts(helloSends(sends.list)), 'a message went out with no click').toEqual([]);
+    await page.getByTestId('send-button').click();
+    await expect.poll(() => helloSends(sends.list).length, { timeout: 20_000 }).toBe(1);
+    await replyShown(page);
   } finally {
     sends.stop();
   }
   await page.context().close();
 });
 
-test('S7: Start a chat, then an existing conversation before the chat is ready, then New chat: no hello', async ({
+test('S7: the lists slow, under the wait: Start a chat waits for them, then the hello goes out once', async ({
   browser,
 }) => {
-  const { page, startChat } = await toFinish(browser);
-  // An existing conversation of the Admin's, made in another tab.
-  const other = await page.context().newPage();
-  const first = `S7-FIRST-${run}`;
-  await other.goto('/c/new?endpoint=MindStone&model=mindstone/default');
-  await expect(other.getByTestId('model-selector-button')).toContainText('Juniper');
-  await box(other).fill(first);
-  await other.getByTestId('send-button').click();
-  const existing = new URL(await replyShown(other)).pathname;
-  await other.close();
+  const { page, startChat, before } = await toFinish(browser, { holdMs: 3_000 });
   const sends = watchSends(page, Date.now());
-  await slowLists(page.context());
   try {
     await startChat.click();
-    await page.waitForURL(/\/c\//);
-    await page.waitForTimeout(600);
-    expect(helloSends(sends.list), 'the hello had not gone out before leaving').toHaveLength(0);
-    await goInApp(page, existing);
-    await expect(page).toHaveURL(new RegExp(`${existing}$`));
+    // The button waits for the lists: still on setup a second later.
     await page.waitForTimeout(1_000);
-    await goInApp(page, '/c/new');
-    await expect(page).toHaveURL(/\/c\/new/);
+    expect(new URL(page.url()).pathname, 'Start a chat waited for the lists').toMatch(
+      /\/mindstone\/onboarding/,
+    );
+    await page.waitForURL(/\/c\//, { timeout: 20_000 });
+    await expect.poll(() => helloSends(sends.list).length, { timeout: 20_000 }).toBe(1);
+    await replyShown(page);
+    await sentOnce(page, sends, before, 1);
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+test('S8: the lists failing: Start a chat goes on, the hello is in the box, and nothing is sent', async ({
+  browser,
+}) => {
+  const { page, startChat } = await toFinish(browser, { fail: true });
+  const sends = watchSends(page, Date.now());
+  try {
+    await startChat.click();
+    await page.waitForURL(/\/c\//, { timeout: 20_000 });
+    // The chat page's own lists load again.
     await page.context().unroute(LISTS);
+    await page.reload();
+    await expect(box(page)).toHaveValue(HELLO, { timeout: 30_000 });
     await page.waitForTimeout(WAIT_MS);
-    expect(
-      texts(helloSends(sends.list)),
-      "setup's hello went into the person's own new chat",
-    ).toEqual([]);
+    expect(texts(helloSends(sends.list)), 'a message went out with no click').toEqual([]);
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+test("S9: the lists not loaded, then the person's own New chat: nothing is sent", async ({
+  browser,
+}) => {
+  const { page, startChat } = await toFinish(browser, { holdMs: PAST_THE_WAIT_MS });
+  const sends = watchSends(page, Date.now());
+  try {
+    await startChat.click();
+    await page.waitForURL(/\/c\//, { timeout: 20_000 });
+    await page.getByTestId('new-chat-button').click();
+    await noHelloSent(page, sends, 'New chat');
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+test('S10: the lists not loaded, then an agent picked once the chat is up: nothing is sent', async ({
+  browser,
+}) => {
+  const { page, startChat } = await toFinish(browser, { holdMs: PAST_THE_WAIT_MS });
+  const sends = watchSends(page, Date.now());
+  try {
+    await startChat.click();
+    await page.waitForURL(/\/c\//, { timeout: 20_000 });
+    const menu = await openMindStoneMenu(page);
+    await menu.getByRole('option', { name: /Threat Analyst/ }).click();
+    await expect(page.getByTestId('model-selector-button')).toContainText('Threat Analyst');
+    await noHelloSent(page, sends, 'an agent pick');
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+test('S11: the lists not loaded, then a new chat opened by an in-app address: nothing is sent', async ({
+  browser,
+}) => {
+  const { page, startChat } = await toFinish(browser, { holdMs: PAST_THE_WAIT_MS });
+  const sends = watchSends(page, Date.now());
+  try {
+    await startChat.click();
+    await page.waitForURL(/\/c\//, { timeout: 20_000 });
+    // What the schedule panel's "open agent" does: navigate('/c/new?agent_id=...').
+    await goInApp(page, '/c/new?agent_id=analyst');
+    await noHelloSent(page, sends, 'an in-app address');
   } finally {
     sends.stop();
   }

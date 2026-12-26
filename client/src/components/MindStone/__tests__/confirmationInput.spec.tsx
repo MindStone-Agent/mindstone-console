@@ -20,6 +20,11 @@ jest.mock('librechat-data-provider', () => ({
   },
 }));
 const mockLocalize = (key: string) => key;
+/** Setup's Start a chat waits for the chat's lists; not under test here. */
+jest.mock('../setupChatReady', () => ({
+  useSetupChatLists: () => undefined,
+  waitForSetupChat: () => Promise.resolve(),
+}));
 jest.mock('~/hooks', () => ({
   useLocalize: () => mockLocalize,
   useAuthContext: () => ({ user: { id: 'u1', role: 'ADMIN' } }),

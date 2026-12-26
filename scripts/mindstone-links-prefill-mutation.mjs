@@ -45,6 +45,8 @@ const HOOK = 'client/src/hooks/Input/useQueryParams.ts';
 const SETTINGS = 'client/src/utils/createChatSearchParams.ts';
 const HELLO_HOOK = 'client/src/hooks/Input/useSetupHello.ts';
 const HELLO_STATE = 'client/src/components/MindStone/setupHello.ts';
+const HELLO_READY = 'client/src/components/MindStone/setupChatReady.ts';
+const SETUP_VIEW = 'client/src/components/MindStone/OnboardingView.tsx';
 
 const HOOK_SPEC = 'src/hooks/Input/useQueryParams.spec.ts';
 const SETTINGS_SPEC = 'src/utils/createChatSearchParams.spec.ts';
@@ -121,13 +123,13 @@ const URL_HELLO_EDITS = [
   },
   {
     file: HELLO_HOOK,
-    find: "      const hello = latest.current.localize('com_mindstone_onb_first_message');\n",
+    find: "    const hello = latest.current.localize('com_mindstone_onb_first_message');\n",
     replace:
-      '      const fromAddress = new URLSearchParams(window.location.search);\n' +
-      '      const hello =\n' +
-      "        fromAddress.get('prompt') ||\n" +
-      "        fromAddress.get('q') ||\n" +
-      "        latest.current.localize('com_mindstone_onb_first_message');\n",
+      '    const fromAddress = new URLSearchParams(window.location.search);\n' +
+      '    const hello =\n' +
+      "      fromAddress.get('prompt') ||\n" +
+      "      fromAddress.get('q') ||\n" +
+      "      latest.current.localize('com_mindstone_onb_first_message');\n",
   },
 ];
 const TAKE_CLEAR =
@@ -139,7 +141,7 @@ const TAKE_CLEAR =
   "    window.history.replaceState({ ...entry, usr: null }, '');\n" +
   '  }\n';
 const SEND_CALL =
-  '      methods.handleSubmit((data) => {\n        latest.current.submit(data);\n      })();\n';
+  '    methods.handleSubmit((data) => {\n      latest.current.submit(data);\n    })();\n';
 /** The flag cleared only once the hello is sent, from the entry current then, as the old address path cleaned up. */
 const CLEAR_AFTER_EDITS = [
   { file: HELLO_STATE, find: TAKE_CLEAR, replace: '' },
@@ -147,35 +149,48 @@ const CLEAR_AFTER_EDITS = [
     file: HELLO_HOOK,
     find: SEND_CALL,
     replace:
-      SEND_CALL +
-      "      window.history.replaceState({ ...window.history.state, usr: null }, '');\n",
+      SEND_CALL + "    window.history.replaceState({ ...window.history.state, usr: null }, '');\n",
   },
 ];
-/** The hold kept when the chat route that took it unmounts. */
-const KEEP_ON_UNMOUNT_EDITS = [
-  { file: HELLO_HOOK, find: '    return () => dropSetupHello(opened.key);\n', replace: '' },
-];
-/** The hold kept when the page leaves the new chat. */
-const KEEP_OFF_NEW_CHAT_EDITS = [
+/** A chat not ready at the take keeps the hello and sends it once the chat form mounts. */
+const HOLD_EDITS = [
+  {
+    file: HELLO_STATE,
+    find: "  return 'prefill';\n}\n",
+    replace: "  toSend = true;\n  return 'send';\n}\n",
+  },
   {
     file: HELLO_HOOK,
     find:
-      '  const { pathname } = location;\n' +
-      '  useEffect(() => {\n' +
-      '    if (pathname !== NEW_CHAT_PATH) {\n' +
-      '      dropSetupHello(opened.key);\n' +
-      '    }\n' +
-      '  }, [pathname, opened]);\n',
+      '    if (renders.current >= 2 && setupHelloToSend()) {\n' +
+      '      consumeSetupHello();\n' +
+      '      prefill();\n' +
+      '    }\n',
     replace: '',
   },
 ];
-/** The flag isn't required: every chat route on a new chat takes a hello. */
-const ANY_STATE_EDITS = [
+/** The chat counts as ready whatever is loaded. */
+const ALWAYS_READY_EDITS = [
+  {
+    file: HELLO_READY,
+    find: 'export function setupChatReady(queryClient: QueryClient): boolean {\n',
+    replace:
+      'export function setupChatReady(queryClient: QueryClient): boolean {\n' +
+      '  if (queryClient) return true;\n',
+  },
+];
+/** The once guard keyed on the address, not the history entry. */
+const GUARD_ON_PATH_EDITS = [
   {
     file: HELLO_STATE,
     find: '  if (!holdsSetupHello(state) || takenFrom === entryKey) {\n',
-    replace: '  if (takenFrom === entryKey) {\n',
+    replace: '  if (!holdsSetupHello(state) || takenFrom === pathname) {\n',
   },
+  { file: HELLO_STATE, find: '  takenFrom = entryKey;\n', replace: '  takenFrom = pathname;\n' },
+];
+/** Setup's Start a chat opens the chat without waiting for its lists. */
+const NO_WAIT_EDITS = [
+  { file: SETUP_VIEW, find: '      await waitForSetupChat(queryClient);\n', replace: '' },
 ];
 /** The flag never taken off the history entry. */
 const NO_CLEAR_EDITS = [{ file: HELLO_STATE, find: TAKE_CLEAR, replace: '' }];
@@ -286,8 +301,8 @@ const MUTANTS = [
     edits: [
       {
         file: HELLO_STATE,
-        find: '  const at = takenAt;\n  takenAt = null;\n',
-        replace: '  const at = takenAt;\n',
+        find: '  const was = toSend;\n  toSend = false;\n',
+        replace: '  const was = toSend;\n',
       },
     ],
     kills: [
@@ -302,24 +317,11 @@ const MUTANTS = [
     edits: [
       {
         file: HELLO_HOOK,
-        find: '    if (index !== 0 || !setupHelloWaiting()) {\n',
-        replace: '    if (!setupHelloWaiting()) {\n',
+        find: '    if (index !== 0 || !consumeSetupHello()) {\n',
+        replace: '    if (!consumeSetupHello()) {\n',
       },
     ],
     kills: [hello('only the primary chat pane sends it')],
-    killsAll: true,
-  },
-  {
-    id: 'M9',
-    name: 'setup hello waits for a ready chat with no limit',
-    edits: [
-      {
-        file: HELLO_HOOK,
-        find: '        if (attempts < MAX_ATTEMPTS) {\n',
-        replace: '        if (attempts > 0) {\n',
-      },
-    ],
-    kills: [hello('gives up after 5 seconds when the chat never gets ready, and sends nothing')],
     killsAll: true,
   },
   {
@@ -353,38 +355,21 @@ const MUTANTS = [
     killsAll: true,
   },
   {
-    id: 'M12',
-    name: 'setup hello kept for the chat form with no time limit',
-    edits: [
-      {
-        file: HELLO_STATE,
-        find: '  return at !== null && now - at <= SETUP_HELLO_WAIT_MS;\n',
-        replace: '  return at !== null && now - at >= 0;\n',
-      },
-    ],
-    kills: [
-      hello('a hello the chat form finds more than 10 seconds after it was taken is not sent'),
-    ],
-    killsAll: true,
-  },
-  {
-    id: 'M13',
-    name: 'setup hello kept when the chat route that took it unmounts',
-    edits: KEEP_ON_UNMOUNT_EDITS,
-    kills: [
-      hello('Start a chat, left before the send, then a new chat of your own: nothing is sent'),
-    ],
-    killsAll: true,
-  },
-  {
-    id: 'M14',
-    name: 'setup hello kept when the page leaves the new chat',
-    edits: KEEP_OFF_NEW_CHAT_EDITS,
+    id: 'M15',
+    name: 'setup hello kept when the chat is not ready at the take, and sent later',
+    edits: HOLD_EDITS,
     kills: [
       hello(
-        'Start a chat, then an existing conversation before the send, then New chat: nothing is sent',
+        'not ready at the take: the hello goes into the message box through the address, and nothing is sent',
       ),
     ],
+    killsAll: true,
+  },
+  {
+    id: 'M16',
+    name: 'setup hello once guard keyed on the address, not the history entry',
+    edits: GUARD_ON_PATH_EDITS,
+    kills: [hello('two Start a chats in one page (two history entries) each send once')],
     killsAll: true,
   },
   {
@@ -396,29 +381,32 @@ const MUTANTS = [
     killsAll: true,
   },
   {
-    id: 'B6',
-    name: 'browser: setup hello sent on every new chat, with or without the flag (sent again on reload)',
+    id: 'B9',
+    name: 'browser: setup hello kept when the chat is not ready at the take, and sent later',
     build: 'build:client',
-    edits: ANY_STATE_EDITS,
-    kills: [browser('S2:'), browser('S3:')],
-    killsAll: true,
-  },
-  {
-    id: 'B7',
-    name: 'browser: setup hello kept when the chat route that took it unmounts',
-    build: 'build:client',
-    edits: KEEP_ON_UNMOUNT_EDITS,
+    edits: HOLD_EDITS,
     kills: [browser('S6:')],
     killsAll: true,
   },
   {
-    id: 'B8',
-    name: 'browser: setup hello kept when the page leaves the new chat',
+    id: 'B10',
+    name: 'browser: the chat counts as ready whatever is loaded',
     build: 'build:client',
-    edits: KEEP_OFF_NEW_CHAT_EDITS,
+    edits: ALWAYS_READY_EDITS,
     kills: [browser('S7:')],
     killsAll: true,
   },
+  {
+    id: 'B11',
+    name: "browser: setup's Start a chat opens the chat without waiting for its lists",
+    build: 'build:client',
+    edits: NO_WAIT_EDITS,
+    kills: [browser('S7:')],
+    killsAll: true,
+  },
+  // No browser mutant for the flag not required (M11's edit): a reload starts with the chat's lists not loaded,
+  // so the take only fills the box, and Forward lands on the conversation, where the form doesn't send. M11
+  // covers it in jest.
   // No browser mutants for the flag left on the history entry or cleared only after the send: in a browser, the
   // new chat's own navigation (`navigate(path, { replace: true })` in client/src/hooks/useNewConvo.ts) replaces
   // setup's entry with empty state about 20 ms after the push, before the next entry is pushed, so these can't be

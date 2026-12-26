@@ -25,6 +25,15 @@ const mockLocalize = (key: string, values?: Record<string, string>) =>
 jest.mock('~/hooks', () => ({
   useLocalize: () => mockLocalize,
 }));
+/** The chat's lists, as setup's Start a chat waits for them: ready at once here. */
+const mockWaitForSetupChat = jest.fn(() => Promise.resolve());
+jest.mock('../setupChatReady', () => ({
+  useSetupChatLists: () => undefined,
+  waitForSetupChat: () => mockWaitForSetupChat(),
+}));
+jest.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => ({}),
+}));
 
 const BASE = '/api/mindstone/admin';
 const DONE = { done: true, detail: 'done' };
@@ -794,6 +803,7 @@ describe('about step and finish', () => {
     fireEvent.click(button('com_mindstone_onb_save_next'));
     await screen.findByRole('heading', { name: 'com_mindstone_onb_done_title' });
     expect(screen.getByText('com_mindstone_onb_say_hello')).toBeInTheDocument();
+    mockWaitForSetupChat.mockClear();
     fireEvent.click(button('com_mindstone_onb_start_chat'));
     const chat = await screen.findByTestId('chat-page');
     // Nothing in the address: no prompt, no q, no submit.
@@ -801,6 +811,8 @@ describe('about step and finish', () => {
     expect(JSON.parse(screen.getByTestId('chat-state').textContent ?? 'null')).toEqual({
       mindstoneSetupHello: true,
     });
+    // It waited for the chat's lists before it opened the chat.
+    expect(mockWaitForSetupChat).toHaveBeenCalledTimes(1);
     expect(postsTo('permissions/advanced')).toEqual([
       [`${BASE}/permissions/advanced`, { enabled: false }],
     ]);

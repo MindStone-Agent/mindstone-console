@@ -1,7 +1,6 @@
 import React, { StrictMode, useRef } from 'react';
-import { useLocation } from 'react-router-dom';
 import { render } from '@testing-library/react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { resetSetupHello } from '~/components/MindStone/setupHello';
 import useSetupHello, { useTakeSetupHello } from './useSetupHello';
 import english from '~/locales/en/translation.json';
@@ -9,9 +8,10 @@ import { useChatFormContext } from '~/Providers';
 
 jest.mock('react-router-dom', () => ({
   useLocation: jest.fn(),
+  useNavigate: jest.fn(),
 }));
 jest.mock('@tanstack/react-query', () => ({
-  useQueryClient: jest.fn(),
+  useQueryClient: () => ({}),
 }));
 jest.mock('~/Providers', () => ({
   useChatFormContext: jest.fn(),
@@ -26,8 +26,10 @@ jest.mock('~/hooks/useLocalize', () => ({
     return mockEnglish[key] ?? key;
   },
 }));
-jest.mock('~/data-provider', () => ({
-  startupConfigKey: (loggedIn: boolean) => ['startupConfig', loggedIn],
+/** Whether the chat is ready at the take (`setupChatReady`), as each test sets it. */
+let mockReady = true;
+jest.mock('~/components/MindStone/setupChatReady', () => ({
+  setupChatReady: () => mockReady,
 }));
 jest.mock('~/utils', () => ({
   logger: { log: jest.fn(), warn: jest.fn(), error: jest.fn() },
@@ -36,9 +38,13 @@ jest.mock('~/utils', () => ({
 const HELLO = 'Hi! I just finished setting you up.';
 const SETUP_STATE = { mindstoneSetupHello: true };
 
-/** What happened, in order: each change of the history entry's state, and each submit. */
-let events: Array<{ kind: 'entry'; usr: unknown } | { kind: 'submit'; text: string }>;
-let startupConfig: unknown;
+/** What happened, in order: each change of the entry's state, each navigation, each fill and submit. */
+type Event =
+  | { kind: 'entry'; usr: unknown }
+  | { kind: 'navigate'; to: unknown; options: unknown }
+  | { kind: 'fill'; text: string }
+  | { kind: 'submit'; text: string };
+let events: Event[];
 let text: string;
 let entryKey = 0;
 
@@ -76,8 +82,8 @@ function ChatForm({ conversationId, index }: { conversationId: string; index: nu
 }
 
 /**
- * The chat route and its form, as ChatRoute and ChatForm call the two hooks. `form: false` is the route still
- * loading (no form yet); a new `formKey` mounts the form again under the same route.
+ * The chat route and its form, as ChatRoute and ChatForm call the two hooks. `form: false` is the route
+ * with no chat form yet; a new `formKey` mounts the form again under the same route.
  */
 function Chat({
   conversationId = 'new',
@@ -94,28 +100,31 @@ function Chat({
   return form ? <ChatForm key={formKey} conversationId={conversationId} index={index} /> : null;
 }
 
-/** The chat route alone, with no form. */
-function RouteOnly() {
-  useTakeSetupHello();
-  return null;
-}
-
 const submits = () => events.filter((event) => event.kind === 'submit');
+const navigations = () => events.filter((event) => event.kind === 'navigate');
+/** The navigation that puts the hello in the message box of `/c/new`, for the person to send. */
+const PREFILL = {
+  kind: 'navigate',
+  to: { pathname: '/c/new', search: `?${new URLSearchParams({ prompt: HELLO }).toString()}` },
+  options: { replace: true, state: null },
+};
 
 let replaceSpy: jest.SpyInstance;
 
 beforeEach(() => {
-  jest.useFakeTimers();
   events = [];
   text = '';
-  startupConfig = { interface: {} };
+  mockReady = true;
   submit.mockClear();
-  // Nothing held over from another test: no hold, and no entry taken.
+  // Nothing held over from another test: no entry taken, nothing to send.
   resetSetupHello();
-  (useQueryClient as jest.Mock).mockReturnValue({ getQueryData: () => startupConfig });
+  (useNavigate as jest.Mock).mockReturnValue((to: unknown, options: unknown) => {
+    events.push({ kind: 'navigate', to, options });
+  });
   (useChatFormContext as jest.Mock).mockReturnValue({
     setValue: (_name: string, value: string) => {
       text = value;
+      events.push({ kind: 'fill', text: value });
     },
     handleSubmit: (onValid: (data: { text: string }) => void) => () => onValid({ text }),
   });
@@ -132,14 +141,12 @@ beforeEach(() => {
 
 afterEach(() => {
   replaceSpy.mockRestore();
-  jest.useRealTimers();
 });
 
 describe("useSetupHello: setup's Start a chat sends its first hello once, from navigation state only", () => {
-  it('sends the fixed first hello once, through the Send route, on a new chat', () => {
+  it('ready at the take: sends the fixed first hello once, through the Send route', () => {
     openAt('/c/new', SETUP_STATE);
     render(<Chat />);
-    jest.advanceTimersByTime(10_000);
     expect(submits()).toEqual([{ kind: 'submit', text: HELLO }]);
     expect(HELLO).toBe(english.com_mindstone_onb_first_message);
   });
@@ -147,9 +154,9 @@ describe("useSetupHello: setup's Start a chat sends its first hello once, from n
   it('takes the flag off the history entry it arrived on, before the hello is sent', () => {
     openAt('/c/new', SETUP_STATE);
     render(<Chat />);
-    jest.advanceTimersByTime(10_000);
     expect(events).toEqual([
       { kind: 'entry', usr: null },
+      { kind: 'fill', text: HELLO },
       { kind: 'submit', text: HELLO },
     ]);
   });
@@ -163,6 +170,34 @@ describe("useSetupHello: setup's Start a chat sends its first hello once, from n
     );
   });
 
+  it('not ready at the take: the hello goes into the message box through the address, and nothing is sent', () => {
+    mockReady = false;
+    openAt('/c/new', SETUP_STATE);
+    const { rerender } = render(<Chat form={false} />);
+    rerender(<Chat />);
+    rerender(<Chat />);
+    expect(submits()).toEqual([]);
+    expect(navigations()).toEqual([PREFILL]);
+  });
+
+  it("ready, but the chat form can't send at its mount: the hello is in the box and nothing is sent", () => {
+    openAt('/c/new', SETUP_STATE);
+    render(<Chat conversationId="old-chat" />);
+    expect(submits()).toEqual([]);
+    expect(events.filter((event) => event.kind === 'fill')).toEqual([
+      { kind: 'fill', text: HELLO },
+    ]);
+  });
+
+  it("ready, but no chat form by the route's next render: the hello goes into the message box", () => {
+    openAt('/c/new', SETUP_STATE);
+    const { rerender } = render(<Chat form={false} />);
+    rerender(<Chat form={false} />);
+    rerender(<Chat />);
+    expect(submits()).toEqual([]);
+    expect(navigations()).toEqual([PREFILL]);
+  });
+
   it('sends exactly once when mounted twice with the same state (StrictMode)', () => {
     openAt('/c/new', SETUP_STATE);
     render(
@@ -170,25 +205,40 @@ describe("useSetupHello: setup's Start a chat sends its first hello once, from n
         <Chat />
       </StrictMode>,
     );
-    jest.advanceTimersByTime(10_000);
     expect(submits()).toHaveLength(1);
   });
 
   it('one history entry gives the hello once: the chat route mounted on it again sends nothing', () => {
     openAt('/c/new', SETUP_STATE);
     const first = render(<Chat />);
-    jest.advanceTimersByTime(10_000);
     first.unmount();
     // The router still holds the entry's first location (state included) until it navigates again.
     render(<Chat />);
-    jest.advanceTimersByTime(10_000);
+    expect(submits()).toHaveLength(1);
+  });
+
+  it('two Start a chats in one page (two history entries) each send once', () => {
+    openAt('/c/new', SETUP_STATE);
+    const first = render(<Chat />);
+    first.unmount();
+    openAt('/c/new', SETUP_STATE);
+    render(<Chat />);
+    expect(submits()).toHaveLength(2);
+  });
+
+  // A unit guard: no app path was found that mounts the chat form again on /c/new after the send (the
+  // address moves to the conversation's at once).
+  it('after the send, the chat form mounted again on the same new chat sends nothing', () => {
+    openAt('/c/new', SETUP_STATE);
+    const { rerender } = render(<Chat />);
+    expect(submits()).toHaveLength(1);
+    rerender(<Chat formKey={1} />);
     expect(submits()).toHaveLength(1);
   });
 
   it('a page opened again without the state (a reload, Back or Forward after the take) sends nothing', () => {
     openAt('/c/new', null);
     render(<Chat />);
-    jest.advanceTimersByTime(10_000);
     expect(events).toEqual([]);
   });
 
@@ -207,7 +257,6 @@ describe("useSetupHello: setup's Start a chat sends its first hello once, from n
   ])('an address with no navigation state never sends: %s', (path) => {
     openAt(path, null);
     render(<Chat />);
-    jest.advanceTimersByTime(10_000);
     expect(events).toEqual([]);
   });
 
@@ -215,7 +264,6 @@ describe("useSetupHello: setup's Start a chat sends its first hello once, from n
     const state = { mindstoneSetupHello: 'true', preserveSubagentAtomsFor: 'abc' };
     openAt('/c/new', state);
     render(<Chat />);
-    jest.advanceTimersByTime(10_000);
     expect(events).toEqual([]);
     expect(window.history.state.usr).toEqual(state);
   });
@@ -223,96 +271,13 @@ describe("useSetupHello: setup's Start a chat sends its first hello once, from n
   it("the flag on an existing conversation's address is taken off and nothing is sent", () => {
     openAt('/c/abc123', SETUP_STATE);
     render(<Chat conversationId="abc123" />);
-    jest.advanceTimersByTime(10_000);
     expect(events).toEqual([{ kind: 'entry', usr: null }]);
   });
 
   it('only the primary chat pane sends it', () => {
     openAt('/c/new', SETUP_STATE);
     render(<Chat index={1} />);
-    jest.advanceTimersByTime(10_000);
     expect(submits()).toEqual([]);
-  });
-
-  it('waits until the new chat is ready, then sends once', () => {
-    startupConfig = undefined;
-    openAt('/c/new', SETUP_STATE);
-    const { rerender } = render(<Chat conversationId="old-chat" />);
-    jest.advanceTimersByTime(1_000);
-    expect(submits()).toEqual([]);
-    startupConfig = { interface: {} };
-    rerender(<Chat conversationId="new" />);
-    jest.advanceTimersByTime(1_000);
-    expect(submits()).toEqual([{ kind: 'submit', text: HELLO }]);
-    jest.advanceTimersByTime(10_000);
-    expect(submits()).toHaveLength(1);
-  });
-
-  it('gives up after 5 seconds when the chat never gets ready, and sends nothing', () => {
-    startupConfig = undefined;
-    openAt('/c/new', SETUP_STATE);
-    render(<Chat />);
-    jest.advanceTimersByTime(5_100);
-    startupConfig = { interface: {} };
-    jest.advanceTimersByTime(10_000);
-    expect(submits()).toEqual([]);
-  });
-
-  it('a hello the chat form finds more than 10 seconds after it was taken is not sent', () => {
-    openAt('/c/new', SETUP_STATE);
-    // The route stays on the new chat, and its form comes only after 10 seconds (the chat page's lists were slow).
-    const { rerender } = render(<Chat form={false} />);
-    jest.advanceTimersByTime(10_001);
-    rerender(<Chat />);
-    jest.advanceTimersByTime(10_000);
-    expect(submits()).toEqual([]);
-  });
-  it('Start a chat, left before the send, then a new chat of your own: nothing is sent', () => {
-    openAt('/c/new', SETUP_STATE);
-    const route = render(<RouteOnly />);
-    jest.advanceTimersByTime(500);
-    route.unmount();
-    jest.advanceTimersByTime(1_500);
-    openAt('/c/new', null);
-    render(<Chat />);
-    jest.advanceTimersByTime(10_000);
-    expect(submits()).toEqual([]);
-  });
-
-  it('Start a chat, then an existing conversation before the send, then New chat: nothing is sent', () => {
-    startupConfig = undefined;
-    openAt('/c/new', SETUP_STATE);
-    const { rerender } = render(<Chat />);
-    jest.advanceTimersByTime(500);
-    openAt('/c/existing', null);
-    rerender(<Chat conversationId="existing" />);
-    jest.advanceTimersByTime(1_500);
-    openAt('/c/new', null);
-    startupConfig = { interface: {} };
-    rerender(<Chat conversationId="new" />);
-    jest.advanceTimersByTime(10_000);
-    expect(submits()).toEqual([]);
-  });
-
-  it('two Start a chats in one page (two history entries) each send once', () => {
-    openAt('/c/new', SETUP_STATE);
-    const first = render(<Chat />);
-    jest.advanceTimersByTime(10_000);
-    first.unmount();
-    openAt('/c/new', SETUP_STATE);
-    render(<Chat />);
-    jest.advanceTimersByTime(10_000);
-    expect(submits()).toHaveLength(2);
-  });
-
-  it('after the send, the chat form mounted again on the same new chat sends nothing', () => {
-    openAt('/c/new', SETUP_STATE);
-    const { rerender } = render(<Chat />);
-    jest.advanceTimersByTime(200);
-    expect(submits()).toHaveLength(1);
-    rerender(<Chat formKey={1} />);
-    jest.advanceTimersByTime(10_000);
-    expect(submits()).toHaveLength(1);
   });
 
   it('the chat route takes the flag at its first layout effect, and the chat form only sends it (wiring)', () => {
@@ -323,6 +288,6 @@ describe("useSetupHello: setup's Start a chat sends its first hello once, from n
     expect(read('../../routes/ChatRoute.tsx')).toMatch(/\n {2}useTakeSetupHello\(\);\n/);
     expect(read('../../components/Chat/Input/ChatForm.tsx')).not.toMatch(/useTakeSetupHello\(/);
     // The take runs in a layout effect, which runs before any passive effect of that commit.
-    expect(read('./useSetupHello.ts')).toMatch(/useLayoutEffect\(\(\) => \{\n\s+takeSetupHello\(/);
+    expect(read('./useSetupHello.ts')).toMatch(/useLayoutEffect\(\(\) => \{[^}]*takeSetupHello\(/);
   });
 });
