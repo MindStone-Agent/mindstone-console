@@ -25,11 +25,16 @@ const parseQueryValue = (value: string) => {
  * Processes and validates URL query parameters using schema definitions.
  * Extracts valid settings based on tQueryParamsSchema and handles special endpoint cases
  * for assistants and agents.
+ *
+ * A link never sets the chat's custom instructions: `promptPrefix` is left out, for every user.
  */
 export function processValidSettings(queryParams: Record<string, string>) {
   const validSettings = {} as TPreset;
 
   for (const [key, value] of Object.entries(queryParams)) {
+    if (key === 'promptPrefix') {
+      continue;
+    }
     try {
       const schema = tQueryParamsSchema.shape[key] as ZodAny | undefined;
       if (schema) {

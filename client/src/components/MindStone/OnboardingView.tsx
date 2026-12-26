@@ -827,8 +827,8 @@ export default function MindStoneOnboardingView() {
    */
   const startChat = async () => {
     if (!(await turnOffAccess()) && permissions?.advancedSettings !== false) return;
-    // The chat form sends ?prompt= itself when submit=true (hooks/Input/useQueryParams),
-    // so the first chat opens with a hello and the agent's answer.
+    // The chat form puts ?prompt= in the message box (hooks/Input/useQueryParams) and never sends it
+    // itself, whatever submit says: the first chat opens with a hello for the person to send.
     const query = new URLSearchParams({
       prompt: localize('com_mindstone_onb_first_message'),
       submit: 'true',

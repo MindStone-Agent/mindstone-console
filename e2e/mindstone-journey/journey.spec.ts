@@ -623,16 +623,33 @@ test('J4 start a chat; the agent answers', async ({}, testInfo) => {
     await navigate(page, '/c/new');
   }
   // /c/new (maybe with ?prompt=…&submit=true), or already /c/<id>: the #102 flow's Start a chat
-  // sends the first turn itself and redirects. Any of them is fine; the conversation is what counts.
+  // puts the first hello in the message box, and the journey sends it (the person's step).
+  // Any of them is fine; the conversation is what counts.
   await expect(page).toHaveURL(/\/c\/[^/?#]+/, { timeout: 30_000 });
   await page.waitForTimeout(15_000);
   page.off('request', onRequest);
   const spoke = chatPosts.length > 0;
-  writeState({ agentSpokeFirst: spoke });
-  note(testInfo, spoke ? `a first turn was sent by Start a chat (${chatPosts.join(', ')})` : 'the chat opened empty; the agent did not speak first');
+  const composer = page.getByRole('textbox', { name: 'Message input' });
+  const prefill = spoke ? '' : ((await composer.inputValue().catch(() => '')) ?? '').trim();
+  writeState({ agentSpokeFirst: spoke, firstPrefill: prefill });
+  let opened = 'the chat opened empty; the agent did not speak first';
+  if (spoke) {
+    opened = `a first turn was sent by Start a chat (${chatPosts.join(', ')})`;
+  } else if (prefill) {
+    opened = `Start a chat filled in the first hello and waits for Send: "${prefill.slice(0, 160)}"`;
+  }
+  note(testInfo, opened);
   await shot(page, testInfo, 'new-chat');
 
-  if (spoke) {
+  // The #102 flow: nothing was sent and the box holds the hello, so the journey presses Send itself.
+  const sendPrefill = state.flow === '102' && !spoke && prefill !== '';
+  if (sendPrefill) {
+    await composer.press('Enter');
+    writeState({ sentPrefill: true });
+    note(testInfo, 'pressed Send on the prefilled hello');
+  }
+
+  if (spoke || sendPrefill) {
     // The first exchange Start a chat began: stored, finished, and on screen.
     const first = await waitForReplyTo(page, undefined);
     writeState({
@@ -719,7 +736,9 @@ test('J5 identity formation on the first chat', async ({}, testInfo) => {
   // #102 flow: the real test. The gateway's own record decides, not how the reply reads:
   // the identity-formation prompt was injected into THIS conversation's first turn.
   requireSetupDone();
-  expect(state.agentSpokeFirst, 'Start a chat sent the first turn, so the agent answers first').toBe(true);
+  expect(state.agentSpokeFirst, 'Start a chat fills in the hello and waits for Send').toBe(false);
+  expect(state.firstPrefill, 'Start a chat put the first hello in the message box').toBeTruthy();
+  expect(state.sentPrefill, 'the journey sent the prefilled hello').toBe(true);
   expect(state.conversationId, 'J4 recorded its conversation').toBeTruthy();
   const conversation = state.conversationId!;
   const formation = formationEvidence(conversation);

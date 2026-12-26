@@ -18,8 +18,8 @@ import {
   getConvoSwitchLogic,
   logger,
 } from '~/utils';
-import { useAuthContext, useAgentsMap, useDefaultConvo, useSubmitMessage } from '~/hooks';
 import { startupConfigKey, useGetAgentByIdQuery } from '~/data-provider';
+import { useAuthContext, useAgentsMap, useDefaultConvo } from '~/hooks';
 import { useChatContext, useChatFormContext } from '~/Providers';
 import store from '~/store';
 
@@ -42,8 +42,10 @@ const injectAgentIntoAgentsMap = (queryClient: QueryClient, agent: any) => {
 
 /**
  * Hook that processes URL query parameters to initialize chat with specified settings and prompt.
- * Handles model switching, prompt auto-filling, and optional auto-submission with race condition protection.
- * Supports immediate or deferred submission based on whether settings need to be applied first.
+ * Handles model switching and prompt auto-filling.
+ *
+ * A link never sends a message: `prompt` (or `q`) only fills the message box, and the person presses
+ * Send. `submit` is not read, whatever the host's `interface.autoSubmitFromUrl` says.
  */
 export default function useQueryParams({
   textAreaRef,
@@ -52,21 +54,14 @@ export default function useQueryParams({
 }) {
   const maxAttempts = 50;
   const attemptsRef = useRef(0);
-  const MAX_SETTINGS_WAIT_MS = 3000;
   const processedRef = useRef(false);
-  const pendingSubmitRef = useRef(false);
-  const settingsAppliedRef = useRef(false);
-  const submissionHandledRef = useRef(false);
-  const promptTextRef = useRef<string | null>(null);
   const validSettingsRef = useRef<TPreset | null>(null);
-  const settingsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const methods = useChatFormContext();
   const [searchParams, setSearchParams] = useSearchParams();
   const getDefaultConversation = useDefaultConvo();
   const modularChat = useRecoilValue(store.modularChat);
   const availableTools = useRecoilValue(store.availableTools);
-  const { submitMessage } = useSubmitMessage();
 
   const queryClient = useQueryClient();
   const { conversation, newConversation } = useChatContext();
@@ -216,31 +211,6 @@ export default function useQueryParams({
     return true;
   }, []);
 
-  /**
-   * Processes message submission exactly once, preventing duplicate submissions.
-   * Sets the prompt text, submits the message, and cleans up URL parameters afterward.
-   * Has internal guards to ensure it only executes once regardless of how many times it's called.
-   */
-  const processSubmission = useCallback(() => {
-    if (submissionHandledRef.current || !pendingSubmitRef.current || !promptTextRef.current) {
-      return;
-    }
-
-    submissionHandledRef.current = true;
-    pendingSubmitRef.current = false;
-
-    methods.setValue('text', promptTextRef.current, { shouldValidate: true });
-
-    methods.handleSubmit((data) => {
-      if (data.text?.trim()) {
-        submitMessage(data);
-        logger.log('conversation', 'Message submitted from query params');
-      }
-    })();
-
-    setSearchParams(getPreservedSearchParams(), { replace: true });
-  }, [methods, submitMessage, setSearchParams, getPreservedSearchParams]);
-
   useEffect(() => {
     const processQueryParams = () => {
       const queryParams: Record<string, string> = {};
@@ -250,14 +220,13 @@ export default function useQueryParams({
 
       // Support both 'prompt' and 'q' as query parameters, with 'prompt' taking precedence
       const decodedPrompt = queryParams.prompt || queryParams.q || '';
-      const shouldAutoSubmit = queryParams.submit?.toLowerCase() === 'true';
       delete queryParams.prompt;
       delete queryParams.q;
       delete queryParams.submit;
       delete queryParams[PROJECT_ID_SEARCH_PARAM];
       const validSettings = processValidSettings(queryParams);
 
-      return { decodedPrompt, validSettings, shouldAutoSubmit };
+      return { decodedPrompt, validSettings };
     };
 
     const intervalId = setInterval(() => {
@@ -279,69 +248,26 @@ export default function useQueryParams({
         return;
       }
 
-      const { decodedPrompt, validSettings, shouldAutoSubmit } = processQueryParams();
+      const { decodedPrompt, validSettings } = processQueryParams();
       const hasSettings = Object.keys(validSettings).length > 0;
 
-      const autoSubmitAllowed = startupConfig.interface?.autoSubmitFromUrl !== false;
-      const willAutoSubmit = shouldAutoSubmit && autoSubmitAllowed;
-
-      if (!willAutoSubmit) {
-        submissionHandledRef.current = true;
-      }
-
-      /** Mark processing as complete and clean up as needed */
+      /** Mark processing as complete and clean up */
       const success = () => {
         processedRef.current = true;
         logger.log('conversation', 'Query parameters processed successfully');
         clearInterval(intervalId);
-
-        // Defer URL cleanup until after submission completes (processSubmission handles it)
-        if (!pendingSubmitRef.current) {
-          setSearchParams(getPreservedSearchParams(), { replace: true });
-        }
+        setSearchParams(getPreservedSearchParams(), { replace: true });
       };
 
       if (hasSettings) {
         validSettingsRef.current = validSettings;
       }
 
+      // Fill the message box only: the person sends it
       if (decodedPrompt) {
-        promptTextRef.current = decodedPrompt;
-      }
-
-      // Handle auto-submission
-      if (willAutoSubmit && decodedPrompt) {
-        if (hasSettings) {
-          // Settings are changing, defer submission
-          pendingSubmitRef.current = true;
-
-          // Set a timeout to handle the case where settings might never fully apply
-          settingsTimeoutRef.current = setTimeout(() => {
-            if (!submissionHandledRef.current && pendingSubmitRef.current) {
-              logger.log(
-                'conversation',
-                'Settings application timeout, proceeding with submission',
-              );
-              processSubmission();
-            }
-          }, MAX_SETTINGS_WAIT_MS);
-        } else {
-          methods.setValue('text', decodedPrompt, { shouldValidate: true });
-          textAreaRef.current.focus();
-          textAreaRef.current.setSelectionRange(decodedPrompt.length, decodedPrompt.length);
-
-          methods.handleSubmit((data) => {
-            if (data.text?.trim()) {
-              submitMessage(data);
-            }
-          })();
-        }
-      } else if (decodedPrompt) {
         methods.setValue('text', decodedPrompt, { shouldValidate: true });
         textAreaRef.current.focus();
         textAreaRef.current.setSelectionRange(decodedPrompt.length, decodedPrompt.length);
-      } else {
-        submissionHandledRef.current = true;
       }
 
       if (hasSettings && !areSettingsApplied()) {
@@ -353,9 +279,6 @@ export default function useQueryParams({
 
     return () => {
       clearInterval(intervalId);
-      if (settingsTimeoutRef.current) {
-        clearTimeout(settingsTimeoutRef.current);
-      }
     };
   }, [
     searchParams,
@@ -363,40 +286,11 @@ export default function useQueryParams({
     textAreaRef,
     newQueryConvo,
     newConversation,
-    submitMessage,
     setSearchParams,
     getPreservedSearchParams,
     queryClient,
-    processSubmission,
     areSettingsApplied,
   ]);
-
-  useEffect(() => {
-    // Only proceed if we've already processed URL parameters but haven't yet handled submission
-    if (
-      !processedRef.current ||
-      submissionHandledRef.current ||
-      settingsAppliedRef.current ||
-      !validSettingsRef.current ||
-      !conversation
-    ) {
-      return;
-    }
-
-    if (areSettingsApplied()) {
-      settingsAppliedRef.current = true;
-
-      if (pendingSubmitRef.current) {
-        if (settingsTimeoutRef.current) {
-          clearTimeout(settingsTimeoutRef.current);
-          settingsTimeoutRef.current = null;
-        }
-
-        logger.log('conversation', 'Settings fully applied, processing submission');
-        processSubmission();
-      }
-    }
-  }, [conversation, processSubmission, areSettingsApplied]);
 
   const { isAuthenticated } = useAuthContext();
   const agentsMap = useAgentsMap({ isAuthenticated });
