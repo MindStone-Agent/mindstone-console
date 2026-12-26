@@ -605,6 +605,18 @@ const RS1_TABLE = [
   [`${AGENTS}/.`, ['NF', 'NF', 'NF', 'NF', 'NF']],
   [`${AGENTS}/..`, ['NF', 'NF', 'NF', 'NF', 'NF']],
   [`${AGENTS}/./`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  // Encoded dot segments: the gateway's parser resolves %2e as it does '.'.
+  [`${AGENTS}/%2e`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/%2E%2E`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/.%2e`, ['NF', 'NF', 'NF', 'NF', 'NF']],
+  [`${AGENTS}/%2e/options`, [`GET /user/agents/options`, 'O405', 'O405', 'O405', 'O405']],
+  [
+    `${AGENTS}/x/%2E%2E/${ID}`,
+    ['A405', 'A405', `PATCH /user/agents/${ID}`, `DELETE /user/agents/${ID}`, 'A405'],
+  ],
+  // A backslash: the gateway's parser reads it as '/' in an http URL.
+  [`${AGENTS}/x\\..\\options`, [`GET /user/agents/options`, 'O405', 'O405', 'O405', 'O405']],
+  [`${AGENTS}/${ID}\\`, ['NF', 'NF', 'NF', 'NF', 'NF']],
   [`${AGENTS}/options`, [`GET /user/agents/options`, 'O405', 'O405', 'O405', 'O405']],
   [`${AGENTS}/options%2F`, ['A405', 'A405', 'UA', 'UA', 'A405']],
   [`${AGENTS}/options%2f`, ['A405', 'A405', 'UA', 'UA', 'A405']],
@@ -826,22 +838,28 @@ describe('the id rule and what is not forwarded', () => {
   });
 
   it("RS1 each spelling of a route is read as the gateway reads its own path, on every method and under any Host: anything it doesn't take as that route gets its own answer, and nothing else is sent", async () => {
-    expect(RS1_TABLE.length * RS1_METHODS.length).toBe(360);
-    for (const host of [undefined, 'evil.example', 'evil.example:8080', 'not a host:99']) {
+    expect(RS1_TABLE.length * RS1_METHODS.length).toBe(395);
+    for (const headers of [
+      {},
+      { host: 'evil.example' },
+      { host: 'evil.example:8080' },
+      { host: 'not a host:99' },
+      { 'x-forwarded-host': 'not a host:99', 'x-forwarded-proto': 'not a scheme' },
+    ]) {
       for (const [path, answers] of RS1_TABLE) {
         for (const [i, method] of RS1_METHODS.entries()) {
           seen = [];
-          const res = await rawSend(caller('USER'), method, path, host ? { host } : {});
+          const res = await rawSend(caller('USER'), method, path, headers);
           const refusal = RS1_ANSWERS[answers[i]];
           expect([
-            host,
+            headers,
             method,
             path,
             res.status,
             res.body,
             seen.map((r) => `${r.method} ${r.url}`),
           ]).toEqual([
-            host,
+            headers,
             method,
             path,
             ...(refusal ? [refusal[0], refusal[1], []] : [200, { ok: true }, [answers[i]]]),

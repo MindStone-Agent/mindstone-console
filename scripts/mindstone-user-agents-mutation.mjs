@@ -581,6 +581,32 @@ const MUTANTS = [
     replace: '    ({ pathname } = new URL(req.originalUrl, `http://${req.headers.host}`));\n',
     kills: [T.RS1],
   },
+  {
+    id: 'M56',
+    name: 'dot segments resolved by hand, raw only (an encoded dot and a backslash are left as sent)',
+    file: ROUTER,
+    find: "    ({ pathname } = new URL(req.originalUrl, 'http://console.invalid'));\n",
+    replace:
+      "    pathname = req.originalUrl.split(/[?#]/)[0].split('/').reduce((acc, s, i, all) => { const last = i === all.length - 1; if (s === '.') { if (last) acc.push(''); return acc; } if (s === '..') { if (acc.length > 1) acc.pop(); if (last) acc.push(''); return acc; } acc.push(s); return acc; }, []).join('/');\n",
+    kills: [T.RS1],
+  },
+  {
+    id: 'M57',
+    name: 'a base whose scheme is not special (a backslash is no longer a slash)',
+    file: ROUTER,
+    find: "    ({ pathname } = new URL(req.originalUrl, 'http://console.invalid'));\n",
+    replace: "    ({ pathname } = new URL(req.originalUrl, 'console://invalid'));\n",
+    kills: [T.RS1],
+  },
+  {
+    id: 'M58',
+    name: 'the URL base built from X-Forwarded-Host instead of a fixed constant',
+    file: ROUTER,
+    find: "    ({ pathname } = new URL(req.originalUrl, 'http://console.invalid'));\n",
+    replace:
+      "    ({ pathname } = new URL(req.originalUrl, `http://${req.headers['x-forwarded-host'] ?? 'console.invalid'}`));\n",
+    kills: [T.RS1],
+  },
 ];
 
 const args = process.argv.slice(2);
