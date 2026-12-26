@@ -24,6 +24,7 @@ import LangfuseConnection from '../SettingsTabs/Integrations/LangfuseConnection'
 import ClockFormatSelector from '../SettingsTabs/General/ClockFormatSelector';
 import ImportConversations from '../SettingsTabs/Data/ImportConversations';
 import WeekStartSelector from '../SettingsTabs/General/WeekStartSelector';
+import TeamsLinkSettings from '~/components/MindStone/TeamsLinkSettings';
 import { ArchiveAllChats } from '../SettingsTabs/Data/ArchiveAllChats';
 import BackupCodesItem from '../SettingsTabs/Account/BackupCodesItem';
 import { EngineSTTSetting, EngineTTSSetting } from './SpeechControls';
@@ -771,6 +772,16 @@ export const registry: SettingEntry[] = [
     labelKey: 'com_ui_settings_label_auto_refill',
     show: (ctx) => ctx.balanceEnabled,
     Component: AutoRefill,
+  },
+  // Account · Microsoft Teams (MindStone-Agent #491): link a Teams account to this one.
+  {
+    id: 'teamsLink',
+    tab: ACCOUNT,
+    section: 'teams',
+    labelKey: 'com_mindstone_teams_link_label',
+    keywords: ['teams', 'microsoft teams', 'link', 'chat'],
+    show: (ctx) => ctx.teamsLinkAvailable,
+    Component: TeamsLinkSettings,
   },
   // Account · Danger zone
   {

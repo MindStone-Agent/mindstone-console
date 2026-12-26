@@ -119,6 +119,10 @@ const ALLOWED = [
   // Microsoft Teams (MindStone-Agent #405): the connector's own check, a token request to the tenant's Entra
   // endpoint with the saved app id and secret. The gateway decides who may (advanced settings) and audits it.
   { method: 'POST', path: /^connectors\/teams\/test$/ },
+  // Teams links (MindStone-Agent #491): who is linked to a Teams account, and the Admin's revoke of one account's
+  // link (a Console account id: 24 lower-case hex). Never a message.
+  { method: 'GET', path: /^teams\/links$/ },
+  { method: 'DELETE', path: /^teams\/links\/[0-9a-f]{24}$/ },
   { method: 'GET', path: /^logs$/ },
   { method: 'GET', path: /^approvals$/ },
   { method: 'GET', path: /^approvals\/[0-9a-f-]{8,36}$/ },

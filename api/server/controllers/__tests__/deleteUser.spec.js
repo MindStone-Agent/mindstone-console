@@ -163,6 +163,12 @@ const mockAccountUsers = {
 };
 jest.mock('~/server/services/MindStone/users', () => mockAccountUsers);
 
+// MindStone-Agent #491: the person's Teams link goes before their account.
+const mockRevokeTeamsLink = jest.fn(async () => true);
+jest.mock('~/server/services/MindStone/teamsLinks', () => ({
+  revokeTeamsLink: (...args) => mockRevokeTeamsLink(...args),
+}));
+
 jest.mock('~/server/services/Endpoints/agents/subagentThreadStore', () => ({
   cancelAndDrainForOwner: (...args) => mockCancelAndDrainSubagentThreads(...args),
 }));
@@ -234,6 +240,36 @@ function stubDeletionMocks() {
 beforeEach(() => {
   jest.clearAllMocks();
   stubDeletionMocks();
+});
+
+describe("deleteUserController - the person's Teams link (MindStone-Agent #491)", () => {
+  it('unlinks it as the person first, then deletes', async () => {
+    const req = { user: { id: 'user1', _id: 'user1', email: 'a@b.com', role: 'USER' }, body: {} };
+    const res = createRes();
+    mockGetUserById.mockResolvedValue({ _id: 'user1', twoFactorEnabled: false });
+    await deleteUserController(req, res);
+    expect(mockRevokeTeamsLink).toHaveBeenCalledWith({ targetId: 'user1', targetRole: 'USER' });
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(mockDeleteUserById).toHaveBeenCalled();
+    // Once before the deletion and once after it, for a link made while it ran.
+    expect(mockRevokeTeamsLink).toHaveBeenCalledTimes(2);
+    expect(mockRevokeTeamsLink.mock.invocationCallOrder[1]).toBeGreaterThan(
+      mockDeleteUserById.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('an unlink the gateway does not confirm deletes nothing and records nothing', async () => {
+    mockRevokeTeamsLink.mockResolvedValueOnce(false);
+    const req = { user: { id: 'user1', _id: 'user1', email: 'a@b.com', role: 'USER' }, body: {} };
+    const res = createRes();
+    mockGetUserById.mockResolvedValue({ _id: 'user1', twoFactorEnabled: false });
+    await deleteUserController(req, res);
+    expect(res.status).toHaveBeenCalledWith(409);
+    expect(res.json.mock.calls[0][0].message).toMatch(/Teams link couldn't be removed/);
+    expect(mockDeleteUserById).not.toHaveBeenCalled();
+    expect(mockDeleteMessages).not.toHaveBeenCalled();
+    expect(mockAccountUsers.auditAccountChange).not.toHaveBeenCalled();
+  });
 });
 
 describe('deleteUserController - 2FA enforcement', () => {

@@ -88,6 +88,32 @@ describe('MindStone SystemStatus', () => {
     expect(screen.getByTestId('ms-system-empty')).toHaveTextContent('com_mindstone_sys_none');
   });
 
+  it("says, next to Teams' approval policy, what it does to people who linked Teams (#491)", () => {
+    const withTeams = (effective: string) => ({
+      ...healthy,
+      connectors: [
+        {
+          connectorId: 'teams',
+          enabled: true,
+          sendPolicy: { effective, overridden: true },
+          runtime: { state: 'running' },
+          queue: { pending: 0, delivered: 1, dead: 0 },
+        },
+      ],
+    });
+    const { unmount } = render(
+      <SystemStatus system={withTeams('approval_required') as SystemStatusData} />,
+    );
+    expect(screen.getByTestId('ms-sys-teams-held-users').textContent).toBe(
+      'com_mindstone_teams_held_users',
+    );
+    unmount();
+    render(<SystemStatus system={withTeams('auto') as SystemStatusData} />);
+    expect(screen.queryByTestId('ms-sys-teams-held-users')).toBeNull();
+    // Another connector holding for approval says nothing about Teams links.
+    expect(screen.queryAllByTestId('ms-sys-teams-held-users')).toHaveLength(0);
+  });
+
   it('renders every section of a healthy status, including connector queue depth', () => {
     render(<SystemStatus system={healthy} />);
     expect(screen.getByTestId('ms-system-overall')).toHaveTextContent(/^com_mindstone_sys_ok$/);

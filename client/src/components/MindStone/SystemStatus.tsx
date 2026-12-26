@@ -585,6 +585,12 @@ export default function SystemStatus({ system }: { system?: SystemStatusData | n
                           })}`
                         : ''}
                     </div>
+                    {text(c.connectorId) === 'teams' && policy === 'approval_required' && (
+                      // MindStone-Agent #491: next to the policy, what it does to people who linked Teams.
+                      <div className="text-text-secondary" data-testid="ms-sys-teams-held-users">
+                        {localize('com_mindstone_teams_held_users')}
+                      </div>
+                    )}
                     <Issues issues={connectorIssues(c)} />
                   </li>
                 );

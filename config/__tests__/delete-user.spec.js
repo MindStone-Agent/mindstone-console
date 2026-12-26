@@ -31,6 +31,9 @@ const mockSilentExit = jest.fn();
 const mockAskQuestion = jest.fn();
 const mockGetAppConfig = jest.fn();
 const mockRevokeUserCodeEnvironmentWorkers = jest.fn();
+// MindStone-Agent #491: the account's Teams link on the gateway, removed first and checked again after.
+const mockRevokeTeamsLink = jest.fn();
+const mockTeamsGatewayConfigured = jest.fn();
 
 jest.mock('../connect', () => jest.fn(async () => undefined));
 jest.mock('mongoose', () => ({ disconnect: jest.fn(async () => undefined) }));
@@ -52,6 +55,10 @@ jest.mock('@librechat/api', () => ({
   revokeUserCodeEnvironmentWorkers: (...args) => mockRevokeUserCodeEnvironmentWorkers(...args),
 }));
 jest.mock('~/cache/getLogStores', () => jest.fn());
+jest.mock('~/server/services/MindStone/teamsLinks', () => ({
+  revokeTeamsLink: (...args) => mockRevokeTeamsLink(...args),
+  teamsGatewayConfigured: (...args) => mockTeamsGatewayConfigured(...args),
+}));
 jest.mock('~/server/services/Config', () => ({
   getAppConfig: (...args) => mockGetAppConfig(...args),
 }));
@@ -114,12 +121,57 @@ describe('Delete user CLI', () => {
     mockGetAppConfig.mockReset().mockResolvedValue({});
     mockRevokeUserCodeEnvironmentWorkers.mockReset().mockResolvedValue(0);
     mockAskQuestion.mockReset().mockResolvedValueOnce('y').mockResolvedValueOnce('n');
+    mockRevokeTeamsLink.mockReset().mockResolvedValue(true);
+    mockTeamsGatewayConfigured.mockReset().mockReturnValue(true);
   });
 
   afterEach(() => {
     process.argv = originalArgv;
     logSpy.mockRestore();
     jest.restoreAllMocks();
+  });
+
+  describe("the account's Teams link (MindStone-Agent #491)", () => {
+    it('removes it after every question and before any fence, and checks again after the deletion', async () => {
+      expect(await runCli()).toBe(0);
+      expect(mockRevokeTeamsLink).toHaveBeenCalledTimes(2);
+      expect(mockRevokeTeamsLink.mock.calls[0][0]).toMatchObject({ targetId: USER_ID });
+      expect(mockRevokeTeamsLink.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mockAskQuestion.mock.invocationCallOrder[
+          mockAskQuestion.mock.invocationCallOrder.length - 1
+        ],
+      );
+      expect(mockRevokeTeamsLink.mock.invocationCallOrder[0]).toBeLessThan(
+        mockMethods.beginAgentTriggerUserDeletion.mock.invocationCallOrder[0],
+      );
+      expect(mockRevokeTeamsLink.mock.invocationCallOrder[1]).toBeGreaterThan(
+        mockMethods.deleteUserById.mock.invocationCallOrder[0],
+      );
+    });
+
+    it('deletes nothing, and takes no fence, when the gateway does not confirm it', async () => {
+      mockRevokeTeamsLink.mockResolvedValueOnce(false);
+      expect(await runCli()).toBe(1);
+      expect(mockMethods.beginAgentTriggerUserDeletion).not.toHaveBeenCalled();
+      expect(mockMethods.deleteUserById).not.toHaveBeenCalled();
+      expect(mockModelFor('Message').deleteMany).not.toHaveBeenCalled();
+    });
+
+    it("deletes nothing without the gateway's settings, unless --no-gateway is passed", async () => {
+      mockTeamsGatewayConfigured.mockReturnValue(false);
+      expect(await runCli()).toBe(1);
+      expect(mockMethods.deleteUserById).not.toHaveBeenCalled();
+      expect(mockRevokeTeamsLink).not.toHaveBeenCalled();
+    });
+
+    it('--no-gateway deletes without a gateway, and the email is still the first argument that is not a flag', async () => {
+      mockTeamsGatewayConfigured.mockReturnValue(false);
+      process.argv = ['node', 'delete-user.js', '--no-gateway', 'deleted@example.com'];
+      expect(await runCli()).toBe(0);
+      expect(mockModelFor('User').findOne).toHaveBeenCalledWith({ email: 'deleted@example.com' });
+      expect(mockMethods.deleteUserById).toHaveBeenCalled();
+      expect(mockRevokeTeamsLink).not.toHaveBeenCalled();
+    });
   });
 
   it('fences triggers and schedules before inspecting active work', async () => {

@@ -25,6 +25,7 @@ const {
 } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireMindStoneAdmin } = require('~/server/services/MindStone/admin');
+const { refreshTeamsLinkRole, revokeTeamsLink } = require('~/server/services/MindStone/teamsLinks');
 const { requireJwtAuth } = require('~/server/middleware');
 const { usernameSchema, passwordSchema, MIN_PASSWORD_LENGTH } = require('~/strategies/validators');
 const {
@@ -294,6 +295,16 @@ router.patch('/:id', requireManage, (req, res) =>
         failClosed: true,
       });
       const updated = await db.updateUser(target._id.toString(), data);
+      // MindStone-Agent #491: a linked Teams account's default agent follows the new role. Best effort: the role
+      // only picks the default (an Admin's is the shared agent), never access.
+      if (
+        data.role !== undefined &&
+        !(await refreshTeamsLinkRole({ targetId: target._id.toString(), role: data.role }))
+      ) {
+        logger.warn(
+          '[mindstone-users] the Teams link role refresh after a role change was not confirmed',
+        );
+      }
       return res.json({ user: users.toListItem(updated ?? { ...target, ...data }) });
     } catch (error) {
       logger.error('[mindstone-users] edit failed', error?.message);
@@ -337,8 +348,20 @@ router.post('/:id/reset-password', requireManage, async (req, res) => {
  * Each part runs even if the other fails. Returns whether both were confirmed. Call it inside
  * users.withAccountLock, after checking the account is still disabled.
  */
-async function cutOff(target) {
+/** The Admin making the change, as the gateway's Teams revoke is told (MindStone-Agent #491). */
+function revokingAdmin(req) {
+  return { id: String(req.user?._id ?? req.user?.id), role: String(req.user?.role ?? '') };
+}
+
+async function cutOff(target, admin) {
   let confirmed = true;
+  // MindStone-Agent #491: the account's Teams link, if it has one, stops routing on the next message.
+  if (
+    !(await revokeTeamsLink({ targetId: target._id.toString(), targetRole: target.role, admin }))
+  ) {
+    logger.error('[mindstone-users] could not confirm the Teams link was removed');
+    confirmed = false;
+  }
   try {
     await users.revokeSessions(target._id);
   } catch (error) {
@@ -354,8 +377,11 @@ async function cutOff(target) {
   return confirmed;
 }
 
+const TEAMS_REVOKE_UNCONFIRMED =
+  "The account's Teams link couldn't be removed, so nothing was deleted. Try again; the server log has the details.";
+
 const CUT_OFF_UNCONFIRMED =
-  "The account is disabled, but ending its sessions and stopping what it had running couldn't all be confirmed. Use Stop running work on the account to try again; the server log has the details.";
+  "The account is disabled, but ending its sessions, removing its Teams link and stopping what it had running couldn't all be confirmed. Use Stop running work on the account to try again; the server log has the details.";
 
 router.post('/:id/disable', requireManage, async (req, res) => {
   try {
@@ -397,7 +423,7 @@ router.post('/:id/disable', requireManage, async (req, res) => {
       if (answered) return;
       // Disabled now, and admission rechecks refuse a disabled account, so nothing new starts.
       // Outside the Users lock: stopping can wait on drains, and other changes shouldn't queue.
-      if (!(await cutOff(disabled.target))) {
+      if (!(await cutOff(disabled.target, revokingAdmin(req)))) {
         res
           .status(500)
           .json({ error: CUT_OFF_UNCONFIRMED, code: 'stop_unconfirmed', user: disabled.item });
@@ -417,7 +443,7 @@ router.post('/:id/disable', requireManage, async (req, res) => {
  * #164: in the account's own turn, stops a disabled account's work again. The Admin's use of it is
  * recorded first, the way other account changes are: no record, no stop.
  */
-function stopInTurn(target, actor) {
+function stopInTurn(target, actor, admin) {
   return users.withAccountLock(target._id, async () => {
     const current = await db.getUserById(target._id.toString(), '_id disabledAt');
     if (!current) return 'missing';
@@ -428,7 +454,7 @@ function stopInTurn(target, actor) {
       target,
       failClosed: true,
     });
-    return (await cutOff(target)) ? 'stopped' : 'unconfirmed';
+    return (await cutOff(target, admin)) ? 'stopped' : 'unconfirmed';
   });
 }
 
@@ -437,7 +463,7 @@ router.post('/:id/stop-work', requireManage, async (req, res) => {
   try {
     const target = await loadTarget(req, res);
     if (!target) return;
-    const outcome = await stopInTurn(target, users.actorFromRequest(req));
+    const outcome = await stopInTurn(target, users.actorFromRequest(req), revokingAdmin(req));
     if (outcome === 'missing') {
       return res.status(404).json({ error: 'No such user.' });
     }
@@ -527,6 +553,19 @@ router.delete('/:id', requireManage, (req, res) =>
             outcome,
             failClosed,
           });
+        // MindStone-Agent #491: the account's Teams link goes first. If the gateway can't confirm it,
+        // nothing is deleted, so a deleted account's link can never go on routing.
+        if (
+          !(await revokeTeamsLink({
+            targetId: id,
+            targetRole: target.role,
+            admin: revokingAdmin(req),
+          }))
+        ) {
+          return res
+            .status(502)
+            .json({ error: TEAMS_REVOKE_UNCONFIRMED, code: 'teams_link_unconfirmed' });
+        }
         await record('pending', true);
         started = true;
         try {
@@ -540,6 +579,16 @@ router.delete('/:id', requireManage, (req, res) =>
           throw error;
         }
         await record('success');
+        // A link made while the deletion ran (#491) goes too; best effort, since the account is gone.
+        if (
+          !(await revokeTeamsLink({
+            targetId: id,
+            targetRole: target.role,
+            admin: revokingAdmin(req),
+          }))
+        ) {
+          logger.error('[mindstone-users] the Teams link check after a delete was not confirmed');
+        }
         return res.json({ deleted: true });
       } catch (error) {
         logger.error('[mindstone-users] delete failed', error?.message);
