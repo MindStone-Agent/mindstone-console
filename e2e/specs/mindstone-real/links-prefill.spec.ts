@@ -15,13 +15,21 @@
  *   L5  a reload of a chat tab whose address holds prompt and submit=true: the same
  *   L6  a link with promptPrefix: the first message's body and the saved conversation hold none
  *   L7  an existing conversation's address with promptPrefix: the same
- *   P1  setup's Start a chat (an in-app navigation to /c/new?prompt=...&submit=true): the first hello is in the
- *       box, and nothing is sent
+ *   U1  /c/new with prompt, q and submit in other cases, repeated and encoded: each only fills the box
+ *   U2  the same on an existing conversation's address
+ *
+ * Setup's Start a chat sends its first hello itself, from the setup page's own navigation state (never from the
+ * address), once:
+ *   S1  Start a chat: the address carries no prompt or submit, the hello goes out once, and the reply is shown
+ *   S2  a reload once the reply is shown sends nothing more: the conversation's address, then setup's own entry
+ *   S3  a reload while the reply is still coming sends nothing more
+ *   S4  Back to setup and Forward again once the reply is shown send nothing more (a regression row)
+ *   S5  Back to setup and Forward again while the reply is still coming send nothing more (a regression row)
  *   C1  a typed message and a Send click send it
  *   C2  the shipped librechat.yaml sets interface.autoSubmitFromUrl to false
  */
 import { expect, test } from '@playwright/test';
-import type { BrowserContext, Page, Request } from '@playwright/test';
+import type { Browser, BrowserContext, Page, Request } from '@playwright/test';
 import {
   STUB_REPLY,
   api,
@@ -272,14 +280,42 @@ test("L7: an existing conversation's address with promptPrefix: the next message
   await tab.close();
 });
 
-test("P1: setup's Start a chat: the first hello is in the box and nothing is sent", async ({
-  browser,
-}) => {
-  // The Admin runs setup's last steps: memory skipped, no connector, About you saved, then Finish.
+/** The hello setup's Start a chat sends (`com_mindstone_onb_first_message`). */
+const HELLO = 'Hi! I just finished setting you up.';
+
+/** The sends in `list` that carry the hello. */
+const helloSends = (list: Send[]) => list.filter(({ body }) => body.text === HELLO);
+/** The sends in `list` that carry any text, as the failure message shows them. */
+const texts = (list: Send[]) => list.map(({ t, url, body }) => ({ t, url, text: body.text }));
+
+/** How many stored user turns of the page's user hold `text`, across all their conversations. */
+async function storedTurns(page: Page, text: string) {
+  const { token } = await session(page);
+  const headers = { Authorization: `Bearer ${token}` };
+  const listed = await page.request.get('/api/convos?limit=100', { headers });
+  expect(listed.status()).toBe(200);
+  const { conversations = [] } = (await listed.json()) as {
+    conversations?: Array<{ conversationId: string }>;
+  };
+  let count = 0;
+  for (const { conversationId } of conversations) {
+    const answer = await page.request.get(`/api/messages/${conversationId}`, { headers });
+    expect(answer.status()).toBe(200);
+    const messages = (await answer.json()) as Array<{ isCreatedByUser?: boolean; text?: string }>;
+    count += messages.filter((message) => message.isCreatedByUser && message.text === text).length;
+  }
+  return count;
+}
+
+/** Signs the Admin in and runs setup's last steps (memory skipped, no connector, About you saved) to Finish. */
+async function toFinish(browser: Browser) {
   const page = await login(browser, 'admin');
-  const admin = page.context();
-  await hostSettingTrue(admin);
+  await hostSettingTrue(page.context());
   expect(await pageReadsTrue(page), 'the page reads the host setting as true').toBe(true);
+  // A new chat opens on the last agent chosen. This harness also offers other endpoints, so the Admin chooses
+  // MindStone's default agent once first, as an install that offers only MindStone has it.
+  await page.goto('/c/new?endpoint=MindStone&model=mindstone/default');
+  await expect(page.getByTestId('model-selector-button')).toContainText('Juniper');
   await page.goto('/mindstone/onboarding?step=memory');
   const access = page.getByRole('heading', { name: 'Turn on setup access' });
   const skipMemory = page.getByTestId('ms-onb-memory-skip');
@@ -296,21 +332,251 @@ test("P1: setup's Start a chat: the first hello is in the box and nothing is sen
   await expect(page.getByRole('heading', { name: 'MindStone is set up' })).toBeVisible();
   const startChat = page.getByRole('button', { name: 'Start a chat', exact: true });
   await expect(startChat).toBeEnabled();
-  const started = Date.now();
-  const sends = watchSends(page, started);
+  return { page, startChat, before: await storedTurns(page, HELLO) };
+}
+
+/** Clicks Start a chat and waits for the hello to go out once; the address it opened carries no message. */
+async function startTheChat(
+  page: Page,
+  startChat: ReturnType<Page['getByRole']>,
+  sends: { list: Send[] },
+) {
+  const opened: string[] = [];
+  const onNavigated = (frame: ReturnType<Page['mainFrame']>) => {
+    if (frame === page.mainFrame()) opened.push(frame.url());
+  };
+  page.on('framenavigated', onNavigated);
   try {
     await startChat.click();
-    await page.waitForURL(/\/c\/new/);
-    await page.waitForTimeout(Math.max(0, WAIT_MS - (Date.now() - started)));
-    expect(
-      sends.list.map(({ t, url, body }) => ({ t, url, text: body.text })),
-      'a message went out with no click',
-    ).toEqual([]);
-    await expect(box(page)).toHaveValue('Hi! I just finished setting you up.');
+    await expect.poll(() => helloSends(sends.list).length, { timeout: 20_000 }).toBe(1);
+  } finally {
+    page.off('framenavigated', onNavigated);
+  }
+  // In-app navigations don't fire framenavigated; the address is read from the page as well.
+  opened.push(page.url());
+  for (const address of opened.filter((url) => /\/c\//.test(url))) {
+    const search = new URL(address).searchParams;
+    for (const key of [...search.keys()]) {
+      expect(['prompt', 'q', 'submit'], `Start a chat's address: ${address}`).not.toContain(
+        key.toLowerCase(),
+      );
+    }
+  }
+}
+
+/** Waits for the stub's reply on screen and the conversation's own address; returns that address. */
+async function replyShown(page: Page) {
+  await expect(page.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({ timeout: 30_000 });
+  await page.waitForURL(/\/c\/(?!new)[^/?]+/);
+  return page.url();
+}
+
+/** Waits WAIT_MS, then requires that the hello went out exactly once, ever, and is stored once. */
+async function sentOnce(page: Page, sends: { list: Send[] }, before: number, from: number) {
+  await page.waitForTimeout(WAIT_MS);
+  expect(texts(sends.list.slice(from)), 'a message went out after the first hello').toEqual([]);
+  expect(texts(helloSends(sends.list)), 'the hello went out once').toHaveLength(1);
+  await expect
+    .poll(() => storedTurns(page, HELLO), { timeout: 20_000, message: 'the hello is stored once' })
+    .toBe(before + 1);
+}
+
+test("S1: setup's Start a chat: no prompt or submit in the address, the hello goes out once, and the reply is shown", async ({
+  browser,
+}) => {
+  const { page, startChat, before } = await toFinish(browser);
+  const sends = watchSends(page, Date.now());
+  try {
+    await startTheChat(page, startChat, sends);
+    expect(helloSends(sends.list)[0].body.text).toBe(HELLO);
+    await replyShown(page);
+    await expect(box(page)).toHaveValue('');
+    await sentOnce(page, sends, before, 1);
   } finally {
     sends.stop();
   }
-  await admin.close();
+  await page.context().close();
+});
+
+/** Waits WAIT_MS on the page as it is now, and requires that nothing more went out since `from`. */
+async function nothingMore(page: Page, sends: { list: Send[] }, from: number, what: string) {
+  await page.waitForTimeout(WAIT_MS);
+  expect(texts(sends.list.slice(from)), `a message went out on ${what}`).toEqual([]);
+}
+
+/**
+ * Setup's own entry, the `/c/new` that Start a chat opened, sits between setup and the conversation: a new chat
+ * moves on to an entry of its own (`useNewConvo`), which becomes the conversation's address. These rows open
+ * setup's entry again as a new page (a reload of it, or Forward from setup) as well as the conversation's.
+ */
+test("S2: a reload after setup's hello sends nothing more: the conversation's address, then setup's own entry", async ({
+  browser,
+}) => {
+  const { page, startChat, before } = await toFinish(browser);
+  const sends = watchSends(page, Date.now());
+  try {
+    await startTheChat(page, startChat, sends);
+    const chat = await replyShown(page);
+    const from = sends.list.length;
+    await page.reload();
+    expect(page.url()).toBe(chat);
+    await expect(page.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({
+      timeout: 30_000,
+    });
+    await nothingMore(page, sends, from, "a reload of the conversation's address");
+    await page.goBack();
+    await expect(page).toHaveURL(/\/c\/new$/);
+    await page.reload();
+    await expect(page).toHaveURL(/\/c\/new$/);
+    await sentOnce(page, sends, before, from);
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+test("S3: a reload while setup's hello is still being answered sends nothing more", async ({
+  browser,
+}) => {
+  const { page, startChat, before } = await toFinish(browser);
+  const sends = watchSends(page, Date.now());
+  try {
+    await startTheChat(page, startChat, sends);
+    // The harness holds each model call for 1.5 s: the reply is still coming.
+    const from = sends.list.length;
+    await page.reload();
+    await sentOnce(page, sends, before, from);
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+/**
+ * Back to setup, past its own entry, then Forward through it to the conversation's address. Back sends nothing.
+ * Coming back to a chat page by Forward from another page sends the conversation's last turn to it once more: the
+ * chat page does the same after a typed first message, and no turn is added. So after Forward the rows count the
+ * stored turns: a hello sent again would start a new chat and store a second one.
+ */
+async function backToSetupAndForward(page: Page, sends: { list: Send[] }, from: number) {
+  await page.goBack();
+  await expect(page).toHaveURL(/\/c\/new$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/mindstone\/onboarding/);
+  await nothingMore(page, sends, from, 'Back');
+  await page.goForward();
+  await expect(page).toHaveURL(/\/c\//);
+  await page.waitForTimeout(WAIT_MS);
+  await page.goForward();
+}
+
+/** Waits WAIT_MS, then requires the hello stored once, ever, with nothing sent to another conversation. */
+async function storedOnce(page: Page, before: number) {
+  await page.waitForTimeout(WAIT_MS);
+  await expect
+    .poll(() => storedTurns(page, HELLO), { timeout: 20_000, message: 'the hello is stored once' })
+    .toBe(before + 1);
+}
+
+// A regression row: no build of this page was found that makes it fail. Back stays inside the chat route, and
+// Forward from setup is taken over by the chat page's own replay of the last turn (see backToSetupAndForward).
+test("S4: Back to setup and Forward again after setup's hello and its reply send nothing more", async ({
+  browser,
+}) => {
+  const { page, startChat, before } = await toFinish(browser);
+  const sends = watchSends(page, Date.now());
+  try {
+    await startTheChat(page, startChat, sends);
+    await replyShown(page);
+    const from = sends.list.length;
+    await backToSetupAndForward(page, sends, from);
+    await storedOnce(page, before);
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+// A regression row: no build of this page was found that makes it fail. Back stays inside the chat route, and
+// Forward from setup is taken over by the chat page's own replay of the last turn (see backToSetupAndForward).
+test("S5: Back to setup and Forward again while setup's hello is still being answered send nothing more", async ({
+  browser,
+}) => {
+  const { page, startChat, before } = await toFinish(browser);
+  const sends = watchSends(page, Date.now());
+  try {
+    await startTheChat(page, startChat, sends);
+    await page.waitForURL(/\/c\/(?!new)[^/?]+/);
+    const from = sends.list.length;
+    await backToSetupAndForward(page, sends, from);
+    await storedOnce(page, before);
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+/**
+ * Chat addresses carrying the message parameters, each with what the box then holds. The parameter names are read
+ * as written, so `PROMPT` and `Q` fill nothing; no case of `submit` sends.
+ */
+const variants = (tag: string) => {
+  const x = `${tag}-${run}`;
+  return [
+    { query: `prompt=${x}&submit=true`, box: x },
+    { query: `prompt=${x}&SUBMIT=TRUE`, box: x },
+    { query: `prompt=${x}&Submit=True&submit=1`, box: x },
+    { query: `prompt=${x}&submit=true&submit=true`, box: x },
+    { query: `q=${x}&submit=true`, box: x },
+    { query: `prompt=first-${x}&prompt=${x}&submit=true`, box: x },
+    { query: `%70rompt=${x}&%73ubmit=%74rue`, box: x },
+    { query: `prompt=${x}%26submit%3Dtrue`, box: `${x}&submit=true` },
+    { query: `PROMPT=${x}&submit=true`, box: '' },
+    { query: `Q=${x}&SUBMIT=true`, box: '' },
+  ];
+};
+
+/** Opens each variant on `path` in its own tab, `together` at a time: each only fills the box. */
+async function eachOnlyFills(path: string, tag: string, together = 5) {
+  const list = variants(tag);
+  for (let i = 0; i < list.length; i += together) {
+    await Promise.all(
+      list.slice(i, i + together).map(async ({ query, box: text }) => {
+        const tab = await context.newPage();
+        try {
+          await opensPrefilled(tab, `${path}?${query}`, text);
+        } finally {
+          await tab.close();
+        }
+      }),
+    );
+  }
+}
+
+test('U1: /c/new with prompt, q and submit in other cases, repeated or encoded: each only fills the box', async () => {
+  await eachOnlyFills('/c/new', 'U1');
+});
+
+test("U2: an existing conversation's address with prompt, q and submit in other cases, repeated or encoded: each only fills the box", async () => {
+  const tab = await context.newPage();
+  const first = `U2-FIRST-${run}`;
+  const id = await sendTyped(tab, first);
+  const { token } = await session(tab);
+  const turns = async () => {
+    const answer = await tab.request.get(`/api/messages/${id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(answer.status()).toBe(200);
+    return ((await answer.json()) as Array<{ isCreatedByUser?: boolean }>).filter(
+      (message) => message.isCreatedByUser,
+    ).length;
+  };
+  expect(await turns()).toBe(1);
+  // One tab at a time: an existing conversation's page sends only once its messages have loaded, and tabs of the
+  // same conversation opened together can delay that past the wait, so a send would go unseen.
+  await eachOnlyFills(`/c/${id}`, 'U2', 1);
+  expect(await turns(), 'the conversation got no new turn').toBe(1);
+  await tab.close();
 });
 
 test('C2: the shipped librechat.yaml sets interface.autoSubmitFromUrl to false', async () => {

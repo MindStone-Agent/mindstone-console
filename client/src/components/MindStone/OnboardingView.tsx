@@ -24,6 +24,7 @@ import EnterpriseEndpointForm, { TestResult, testProvider } from './EnterpriseEn
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
 import TeamsConnector, { type TeamsStatusRow } from './TeamsConnector';
 import { changeableStep, linkableStep, returnPage } from './steps';
+import { setupHelloState } from './setupHello';
 import { useLocalize } from '~/hooks';
 
 type Preset = {
@@ -827,13 +828,9 @@ export default function MindStoneOnboardingView() {
    */
   const startChat = async () => {
     if (!(await turnOffAccess()) && permissions?.advancedSettings !== false) return;
-    // The chat form puts ?prompt= in the message box (hooks/Input/useQueryParams) and never sends it
-    // itself, whatever submit says: the first chat opens with a hello for the person to send.
-    const query = new URLSearchParams({
-      prompt: localize('com_mindstone_onb_first_message'),
-      submit: 'true',
-    });
-    navigate(`/c/new?${query.toString()}`);
+    // The chat page sends the first hello itself, once, so the agent answers first. It comes from this
+    // navigation's state (hooks/Input/useSetupHello), never from the address: a link only fills the box.
+    navigate('/c/new', { state: setupHelloState() });
   };
 
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';

@@ -3,7 +3,8 @@
  * Mutation check for links that prefill a message and wait for Send: a link's `prompt` (or `q`) only fills the
  * message box, whatever `submit` or the host's `interface.autoSubmitFromUrl` says
  * (client/src/hooks/Input/useQueryParams.ts), and a link's settings never carry `promptPrefix`
- * (`processValidSettings` in client/src/utils/createChatSearchParams.ts).
+ * (`processValidSettings` in client/src/utils/createChatSearchParams.ts). Setup's Start a chat sends its first
+ * hello once, from navigation state only (client/src/hooks/Input/useSetupHello.ts).
  *
  * Each mutant puts back one thing the change took out, and its named tests must then fail on an assertion. A mutant
  * counts as killed only when all of this holds:
@@ -42,9 +43,12 @@ const ts = require('typescript');
 const CLIENT = 'client';
 const HOOK = 'client/src/hooks/Input/useQueryParams.ts';
 const SETTINGS = 'client/src/utils/createChatSearchParams.ts';
+const HELLO_HOOK = 'client/src/hooks/Input/useSetupHello.ts';
+const HELLO_STATE = 'client/src/components/MindStone/setupHello.ts';
 
 const HOOK_SPEC = 'src/hooks/Input/useQueryParams.spec.ts';
 const SETTINGS_SPEC = 'src/utils/createChatSearchParams.spec.ts';
+const HELLO_SPEC = 'src/hooks/Input/useSetupHello.spec.tsx';
 const BROWSER_SPEC = 'e2e/specs/mindstone-real/links-prefill.spec.ts';
 
 const PREFILL =
@@ -55,6 +59,11 @@ const settings = (name) => [
   SETTINGS_SPEC,
   `processValidSettings: a link's settings ${name}`,
 ];
+const ONCE =
+  "useSetupHello: setup's Start a chat sends its first hello once, from navigation state only";
+const hello = (name) => [CLIENT, HELLO_SPEC, `${ONCE} ${name}`];
+/** The `it.each` address rows, by address. */
+const address = (path) => hello(`an address with no navigation state never sends: ${path}`);
 /** A browser test, by the start of its title. */
 const browser = (prefix) => ['browser', BROWSER_SPEC, prefix];
 
@@ -96,6 +105,55 @@ const PREFIX_EDITS = [
   },
 ];
 
+/** The hello read from the address as well: `prompt` or `q` with `submit` true, in any case, sends it. */
+const URL_HELLO_EDITS = [
+  {
+    file: HELLO_HOOK,
+    find: '    state: location.state as unknown,\n',
+    replace:
+      '    state: ([...new URLSearchParams(location.search)].some(\n' +
+      "      ([key, value]) => key.toLowerCase() === 'submit' && value.toLowerCase() === 'true',\n" +
+      '    ) &&\n' +
+      "    (new URLSearchParams(location.search).has('prompt') ||\n" +
+      "      new URLSearchParams(location.search).has('q'))\n" +
+      '      ? { mindstoneSetupHello: true }\n' +
+      '      : location.state) as unknown,\n',
+  },
+  {
+    file: HELLO_HOOK,
+    find: "      const hello = latest.current.localize('com_mindstone_onb_first_message');\n",
+    replace:
+      '      const fromAddress = new URLSearchParams(window.location.search);\n' +
+      '      const hello =\n' +
+      "        fromAddress.get('prompt') ||\n" +
+      "        fromAddress.get('q') ||\n" +
+      "        latest.current.localize('com_mindstone_onb_first_message');\n",
+  },
+];
+const TAKE_CLEAR =
+  '  if (\n' +
+  "    typeof entry === 'object' &&\n" +
+  '    entry !== null &&\n' +
+  '    holdsSetupHello((entry as { usr?: unknown }).usr)\n' +
+  '  ) {\n' +
+  "    window.history.replaceState({ ...entry, usr: null }, '');\n" +
+  '  }\n';
+const SEND_CALL =
+  '      methods.handleSubmit((data) => {\n        latest.current.submit(data);\n      })();\n';
+/** The flag cleared only once the hello is sent, from the entry current then, as the old address path cleaned up. */
+const CLEAR_AFTER_EDITS = [
+  { file: HELLO_STATE, find: TAKE_CLEAR, replace: '' },
+  {
+    file: HELLO_HOOK,
+    find: SEND_CALL,
+    replace:
+      SEND_CALL +
+      "      window.history.replaceState({ ...window.history.state, usr: null }, '');\n",
+  },
+];
+/** The flag never taken off the history entry. */
+const NO_CLEAR_EDITS = [{ file: HELLO_STATE, find: TAKE_CLEAR, replace: '' }];
+
 /** Each mutant: what it puts back (its name), its edits, the tests that must catch it. */
 const MUTANTS = [
   {
@@ -132,7 +190,8 @@ const MUTANTS = [
       browser('L3:'),
       browser('L4:'),
       browser('L5:'),
-      browser('P1:'),
+      browser('U1:'),
+      browser('U2:'),
     ],
     killsAll: true,
   },
@@ -144,6 +203,152 @@ const MUTANTS = [
     kills: [browser('L6:'), browser('L7:')],
     killsAll: true,
   },
+  {
+    id: 'M3',
+    name: 'setup hello read from the address: prompt or q with submit true, in any case, sends',
+    edits: URL_HELLO_EDITS,
+    kills: [
+      address('/c/new?prompt=Hello&submit=true'),
+      address('/c/new?prompt=Hello&SUBMIT=TRUE'),
+      address('/c/new?prompt=Hello&Submit=True&submit=1'),
+      address('/c/new?prompt=Hello&submit=true&submit=true'),
+      address('/c/new?q=Hello&submit=true'),
+      address('/c/new?prompt=A&prompt=Hello&submit=true'),
+      address('/c/new?%70rompt=Hello&%73ubmit=%74rue'),
+      address('/c/new?mindstoneSetupHello=true&prompt=Hello&submit=true'),
+    ],
+    killsAll: true,
+  },
+  {
+    id: 'M4',
+    name: 'setup hello flag cleared only once the hello is sent',
+    edits: CLEAR_AFTER_EDITS,
+    kills: [hello('takes the flag off the history entry it arrived on, before the hello is sent')],
+    killsAll: true,
+  },
+  {
+    id: 'M5',
+    name: 'setup hello flag never taken off the history entry',
+    edits: NO_CLEAR_EDITS,
+    kills: [
+      hello('takes the flag off the history entry it arrived on, before the hello is sent'),
+      hello('keeps the address and the entry key when it takes the flag off'),
+    ],
+    killsAll: true,
+  },
+  {
+    id: 'M6',
+    name: 'setup hello taken again from the same history entry (the once guard dropped)',
+    edits: [
+      {
+        file: HELLO_STATE,
+        find: '  if (!holdsSetupHello(state) || takenFrom === entryKey) {\n',
+        replace: '  if (!holdsSetupHello(state)) {\n',
+      },
+    ],
+    kills: [
+      hello('sends exactly once when mounted twice with the same state (StrictMode)'),
+      hello(
+        'one history entry gives the hello once: the chat route mounted on it again sends nothing',
+      ),
+    ],
+    killsAll: true,
+  },
+  {
+    id: 'M7',
+    name: 'setup hello not used up by the send',
+    edits: [
+      {
+        file: HELLO_STATE,
+        find: '  const at = takenAt;\n  takenAt = null;\n',
+        replace: '  const at = takenAt;\n',
+      },
+    ],
+    kills: [hello('sends exactly once when mounted twice with the same state (StrictMode)')],
+    killsAll: true,
+  },
+  {
+    id: 'M8',
+    name: 'setup hello sent by every chat pane',
+    edits: [
+      {
+        file: HELLO_HOOK,
+        find: '    if (index !== 0 || !setupHelloWaiting()) {\n',
+        replace: '    if (!setupHelloWaiting()) {\n',
+      },
+    ],
+    kills: [hello('only the primary chat pane sends it')],
+    killsAll: true,
+  },
+  {
+    id: 'M9',
+    name: 'setup hello waits for a ready chat with no limit',
+    edits: [
+      {
+        file: HELLO_HOOK,
+        find: '        if (attempts < MAX_ATTEMPTS) {\n',
+        replace: '        if (attempts > 0) {\n',
+      },
+    ],
+    kills: [hello('gives up after 5 seconds when the chat never gets ready, and sends nothing')],
+    killsAll: true,
+  },
+  {
+    id: 'M10',
+    name: "setup hello sent for any state that holds the key, not only setup's flag",
+    edits: [
+      {
+        file: HELLO_STATE,
+        find: '  (state as Record<string, unknown>)[SETUP_HELLO_STATE] === true;\n',
+        replace: '  Boolean((state as Record<string, unknown>)[SETUP_HELLO_STATE]);\n',
+      },
+    ],
+    kills: [hello("a state that isn't setup's flag is left alone and sends nothing")],
+    killsAll: true,
+  },
+  {
+    id: 'M11',
+    name: 'setup hello sent on every new chat, with or without the flag',
+    edits: [
+      {
+        file: HELLO_STATE,
+        find: '  if (!holdsSetupHello(state) || takenFrom === entryKey) {\n',
+        replace: '  if (takenFrom === entryKey) {\n',
+      },
+    ],
+    kills: [
+      hello(
+        'a page opened again without the state (a reload, Back or Forward after the take) sends nothing',
+      ),
+    ],
+    killsAll: true,
+  },
+  {
+    id: 'M12',
+    name: 'setup hello kept for the chat form with no time limit',
+    edits: [
+      {
+        file: HELLO_STATE,
+        find: '  return at !== null && now - at <= SETUP_HELLO_WAIT_MS;\n',
+        replace: '  return at !== null && now - at >= 0;\n',
+      },
+    ],
+    kills: [
+      hello('a hello the chat form finds more than 10 seconds after it was taken is not sent'),
+    ],
+    killsAll: true,
+  },
+  {
+    id: 'B3',
+    name: 'browser: setup hello read from the address',
+    build: 'build:client',
+    edits: URL_HELLO_EDITS,
+    kills: [browser('U1:')],
+    killsAll: true,
+  },
+  // No browser mutants for the flag left on the history entry or cleared only after the send: in a browser, the
+  // app's own navigation already clears the entry's state, so these can't be told apart from the product there. The
+  // jest mutants M4 and M5 cover the same change.
 ];
 
 const args = process.argv.slice(2);

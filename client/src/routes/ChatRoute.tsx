@@ -27,20 +27,21 @@ import {
   clearMessagesCache,
 } from '~/utils';
 import {
-  useGetConvoIdQuery,
-  useGetStartupConfig,
-  useGetEndpointsQuery,
-  useListAgentsQuery,
-  useProjectQuery,
-} from '~/data-provider';
-import {
   useAssistantListMap,
   useIdChangeEffect,
   useHasAccess,
   useAppStartup,
   useNewConvo,
   useLocalize,
+  useTakeSetupHello,
 } from '~/hooks';
+import {
+  useGetConvoIdQuery,
+  useGetStartupConfig,
+  useGetEndpointsQuery,
+  useListAgentsQuery,
+  useProjectQuery,
+} from '~/data-provider';
 import { ToolCallsMapProvider, useAgentsMapContext } from '~/Providers';
 import ChatView from '~/components/Chat/ChatView';
 import { NotificationSeverity } from '~/common';
@@ -65,6 +66,8 @@ export default function ChatRoute() {
     [],
   );
   const index = 0;
+  // Setup's Start a chat: its flag comes off the history entry it arrived on, before a new chat moves on.
+  useTakeSetupHello();
   const [searchParams, setSearchParams] = useSearchParams();
   const { conversationId = '' } = useParams();
   const projectIdParam = searchParams.get('projectId');

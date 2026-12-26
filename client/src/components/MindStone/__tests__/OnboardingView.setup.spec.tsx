@@ -1,7 +1,7 @@
 /**
  * Guided setup after the persona (MindStone-Agent #102): memory is required
  * and passes a live embed check first, a connector is optional, what the
- * agent should know is sent once, and "Start a chat" puts the first hello in the message box.
+ * agent should know is sent once, and "Start a chat" sends the first hello.
  * The settings page links straight to a step with ?step=.
  */
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -41,7 +41,12 @@ let statusFails: boolean;
 
 function ChatProbe() {
   const location = useLocation();
-  return <p data-testid="chat-page">{location.search}</p>;
+  return (
+    <>
+      <p data-testid="chat-page">{location.search}</p>
+      <p data-testid="chat-state">{JSON.stringify(location.state ?? null)}</p>
+    </>
+  );
 }
 
 function renderAt(step?: string) {
@@ -782,7 +787,7 @@ describe('about step and finish', () => {
     expect(screen.queryByRole('heading', { name: 'com_mindstone_onb_done_title' })).toBeNull();
   });
 
-  it('Start a chat opens a new chat with the first hello in the message box', async () => {
+  it('Start a chat opens a new chat that sends the first hello, from navigation state and not the address', async () => {
     mockPost.mockResolvedValue({ ok: true });
     renderAt('about');
     await screen.findByRole('heading', { name: 'com_mindstone_onb_about_title' });
@@ -791,9 +796,11 @@ describe('about step and finish', () => {
     expect(screen.getByText('com_mindstone_onb_say_hello')).toBeInTheDocument();
     fireEvent.click(button('com_mindstone_onb_start_chat'));
     const chat = await screen.findByTestId('chat-page');
-    const query = new URLSearchParams(chat.textContent ?? '');
-    expect(query.get('prompt')).toBe('com_mindstone_onb_first_message');
-    expect(query.get('submit')).toBe('true');
+    // Nothing in the address: no prompt, no q, no submit.
+    expect(chat.textContent).toBe('');
+    expect(JSON.parse(screen.getByTestId('chat-state').textContent ?? 'null')).toEqual({
+      mindstoneSetupHello: true,
+    });
     expect(postsTo('permissions/advanced')).toEqual([
       [`${BASE}/permissions/advanced`, { enabled: false }],
     ]);
