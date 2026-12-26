@@ -80,25 +80,6 @@ export function recordSignedInAccount(userId: string | null | undefined): TabAcc
   }
 }
 
-/**
- * Whether `user` is another account than the one this browser tab was last signed in as (console #268), without
- * remembering it. A tab with no account remembered, or whose storage can't be read, has no last account to differ
- * from. Once one is remembered, an answer without an account id is never that same account.
- */
-export function isOtherTabAccount(
-  user: { id?: unknown; _id?: unknown } | null | undefined,
-): boolean {
-  let last: string | null;
-  try {
-    last = sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY);
-  } catch {
-    return false;
-  }
-  if (last == null) return false;
-  const id = accountIdOf(user);
-  return last === '' || id === '' || last !== id;
-}
-
 /** The query keys that set up a new chat (console #268). */
 const CHAT_SETTING_KEYS = new Set<string>([
   ...Object.keys(tQueryParamsSchema.shape),

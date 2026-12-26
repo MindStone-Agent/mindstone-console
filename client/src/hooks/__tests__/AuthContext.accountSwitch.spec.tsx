@@ -47,6 +47,9 @@
  *   A28 the file ids of the account's sent pastes are its saved data: cleared on a page load as another account and
  *       on the first load after this update, and a tab saves none while another account owns the saved data
  *   A29 the same for each tab's presence record, which names the files attached in that tab
+ *   A28b a tab whose saves are refused still remembers, in memory, the pastes it sent
+ *   A30 the owner written over none clears the saved data first
+ *   A31 a sign-in in this tab as another account, whose own favorites read fails, saves only its own favorite
  *
  * The chat settings include `prompt`, `q` and `submit`: A2, A4, A5, A8 and A11 check them too, and A3 and A9 keep them.
  * A8 also checks that the signed-in user reads with its id.
@@ -72,7 +75,10 @@ import {
   SESSION_KEY,
   setTimestamp,
   setFilesDraft,
+  isPasteSubmitted,
   markPasteSubmitted,
+  recordStorageOwner,
+  setStorageTabAccount,
   markPastedTextFile,
   publishTabAttachmentIds,
   retainFileDeletion,
@@ -85,6 +91,7 @@ import {
   updateLastSelectedModel,
   openFileDeletionRetention,
   takeRetainedFileDeletions,
+  clearRetainedFileDeletion,
 } from '~/utils';
 import {
   PER_USER_SESSION_STORAGE_KEYS,
@@ -93,6 +100,8 @@ import {
 import { AuthContextProvider, useAuthContext } from '../AuthContext';
 import useLocalStorageAlt from '~/hooks/useLocalStorageAlt';
 import authAnswers from './fixtures/authAnswers.json';
+import { favoritesAtom } from '~/store/favorites';
+import useFavorites from '~/hooks/useFavorites';
 import { mcpPinnedAtom } from '~/store/mcp';
 import store from '~/store';
 
@@ -109,6 +118,7 @@ jest.mock('librechat-data-provider', () => ({
 }));
 
 type Options = { onSuccess: (...args: unknown[]) => void; onError: (...args: unknown[]) => void };
+const mockUpdateFavorites = jest.fn();
 let mockLogin: Options;
 let mockLogout: Options;
 const mockRefreshMutate = jest.fn();
@@ -126,6 +136,14 @@ jest.mock('~/data-provider', () => ({
   useGetUserQuery: jest.fn(() => ({ data: undefined, isError: false, error: null })),
   useGetRole: jest.fn(() => ({ data: null })),
   useListRoles: jest.fn(() => ({ data: undefined })),
+  /** The favorites read fails, and their save is counted (A31). */
+  useGetFavoritesQuery: jest.fn(() => ({
+    data: undefined,
+    isError: true,
+    error: new Error('favorites read failed'),
+    refetch: jest.fn(),
+  })),
+  useUpdateFavoritesMutation: jest.fn(() => ({ mutateAsync: mockUpdateFavorites })),
 }));
 
 /** The page's clear, counted, run as written unless a test stands in for it (`real` runs the written one). */
@@ -753,6 +771,15 @@ describe('one account after another in one tab (console #268)', () => {
     // The owner is his, so localStorage isn't cleared.
     expect(mockClearCalls).toBe(0);
     expect(takeRetainedFileDeletions()).toEqual([]);
+    // Retention is open for the new session: a failed deletion of the new account is kept for its retry.
+    retainFileDeletion({
+      file_id: 'his-file',
+      embedded: false,
+      filepath: '/uploads/user-two/his-file.txt',
+      source: FileSources.local,
+    });
+    expect(takeRetainedFileDeletions().map((record) => record.file_id)).toEqual(['his-file']);
+    clearRetainedFileDeletion('his-file');
     expect(isPastedTextFileMarked('her-paste')).toBe(false);
     expect(JSON.stringify(Object.entries(sessionStorage))).not.toContain('file-one');
     for (const key of perUserKeys) {
@@ -837,6 +864,9 @@ describe('one account after another in one tab (console #268)', () => {
     const view = renderProvider(true);
     await refreshAs('user-one');
     expect(loadPendingDiscardIds(0)).toEqual(['her-file']);
+    act(() => {
+      getDefaultStore().set(favoritesAtom, [{ model: 'mindstone/analyst', endpoint: 'MindStone' }]);
+    });
     // Her logout, then his sign-in by the form in the same tab.
     act(() => {
       mockLogout.onSuccess(authAnswers.logout);
@@ -858,6 +888,17 @@ describe('one account after another in one tab (console #268)', () => {
       ]);
     };
     herWorkGone('after his sign-in');
+    // Her favorites, held in memory by this tab, are gone from it too.
+    expect(getDefaultStore().get(favoritesAtom)).toEqual([]);
+    // Retention is open for the new session: a failed deletion of the new account is kept for its retry.
+    retainFileDeletion({
+      file_id: 'his-file',
+      embedded: false,
+      filepath: '/uploads/user-two/his-file.txt',
+      source: FileSources.local,
+    });
+    expect(takeRetainedFileDeletions().map((record) => record.file_id)).toEqual(['his-file']);
+    clearRetainedFileDeletion('his-file');
     expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe('user-two');
     // His page load in the same tab.
     view.unmount();
@@ -931,5 +972,52 @@ describe('one account after another in one tab (console #268)', () => {
       JSON.stringify({ seenAt: Date.now(), attachments: [{ id: 'her-file', index: 0 }] }),
       () => publishTabAttachmentIds(0, ['her-file']),
     );
+  });
+
+  it('A28b a tab whose saves are refused still remembers, in memory, the pastes it sent', () => {
+    setStorageTabAccount({ id: 'user-one' });
+    localStorage.setItem(OWNER_KEY, 'user-two');
+    markPasteSubmitted('her-sent-paste');
+    expect(localStorage.getItem(LocalStorageKeys.SUBMITTED_PASTES)).toBeNull();
+    expect(isPasteSubmitted('her-sent-paste')).toBe(true);
+    setStorageTabAccount(undefined);
+  });
+
+  it('A30 the owner written over none clears the saved data first', () => {
+    localStorage.setItem(SETUP_KEY, JSON.stringify({ model: 'mindstone/analyst' }));
+    recordStorageOwner({ id: 'user-two' });
+    expect(localStorage.getItem(SETUP_KEY)).toBeNull();
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-two');
+  });
+
+  it('A31 a sign-in in this tab as another account, whose own favorites read fails, saves only its own favorite', async () => {
+    let addFavoriteSpec: ((spec: string) => void) | undefined;
+    function Favorites() {
+      addFavoriteSpec = useFavorites().addFavoriteSpec;
+      return null;
+    }
+    mockUpdateFavorites.mockReset();
+    mockUpdateFavorites.mockResolvedValue(undefined);
+    // User one signed in in this tab, with her favorites in memory; the favorites stay mounted throughout.
+    sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    window.history.replaceState({}, '', '/c/new');
+    renderProvider(true, <Favorites />);
+    await refreshAs('user-one');
+    act(() => {
+      getDefaultStore().set(favoritesAtom, [{ model: 'mindstone/analyst', endpoint: 'MindStone' }]);
+    });
+    // Her logout, then his sign-in by the form in the same tab; his favorites read fails.
+    act(() => {
+      mockLogout.onSuccess(authAnswers.logout);
+    });
+    settle();
+    signIn('user-two');
+    await act(async () => {
+      addFavoriteSpec?.('his-spec');
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    });
+    expect(mockUpdateFavorites).toHaveBeenCalledTimes(1);
+    expect(mockUpdateFavorites).toHaveBeenCalledWith([{ spec: 'his-spec' }]);
   });
 });

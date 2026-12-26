@@ -38,6 +38,8 @@
  *        his chat starts on his own default, in its header, storage, first send and saved conversation
  *   B13m User one's saved favorites never show in User two's sidebar in a new tab, while his favorites are still
  *        loading or after they arrive
+ *   B13n User one's logout, then User two's sign-in by the form in the same tab: none of her favorites shows in
+ *        his sidebar at any time, while his favorites load or after
  *   B13f a signed-in caller's link naming someone else's own agent never keeps it, for the Admin and for a User
  *   B14  the names answer held 3 s: the picker opens as a menu for an owner, the header never shows a raw id,
  *        and a message sent at once goes to the agent the User picked
@@ -886,6 +888,69 @@ test("B13m: User one's saved favorites never show in User two's sidebar, while h
       await tab.getByTestId('favorite-item').filter({ hasText: 'Threat Analyst' }).count(),
     ).toBe(0);
     expect((await session(tab)).id).toBe((await session(two)).id);
+  } finally {
+    await context.close();
+    await api(one, 'POST', '/api/user/settings/favorites', { favorites: [] });
+  }
+});
+
+test("B13n: User one's logout, then User two's sign-in by the form in the same tab: none of her favorites shows in his sidebar", async ({
+  browser,
+}) => {
+  const favorite = { model: 'mindstone/analyst', endpoint: 'MindStone' };
+  const set = await api(one, 'POST', '/api/user/settings/favorites', { favorites: [favorite] });
+  expect(set.status).toBe(200);
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    // Every favorite item the tab shows, with the account signed in at the time, from the tab's first load.
+    await page.addInitScript(() => {
+      const seen: string[] = [];
+      (window as unknown as { __favoritesSeen: string[] }).__favoritesSeen = seen;
+      new MutationObserver(() => {
+        document.querySelectorAll('[data-testid="favorite-item"]').forEach((item) => {
+          const text = (item as HTMLElement).innerText || item.textContent || '';
+          if (!seen.includes(text)) seen.push(text);
+        });
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    });
+    const favoritesSeen = () =>
+      page.evaluate(() => (window as unknown as { __favoritesSeen: string[] }).__favoritesSeen);
+    const hers = (texts: string[]) =>
+      texts.filter((text) => /Threat Analyst|mindstone\/analyst/.test(text));
+    await page.goto('/login');
+    await signInAs(page, 'one');
+    await page.goto('/c/new');
+    await page.getByTestId('text-input').waitFor();
+    // Her favorite shows in her sidebar.
+    await expect(
+      page.getByTestId('favorite-item').filter({ hasText: 'Threat Analyst' }).first(),
+    ).toBeVisible({ timeout: 30_000 });
+    // Her logout from the account menu.
+    await page.getByTestId('nav-user').click();
+    await page.getByRole('menuitem', { name: 'Log out' }).click();
+    await page.waitForURL(/\/login/);
+    await page.evaluate(() => {
+      (window as unknown as { __favoritesSeen: string[] }).__favoritesSeen.length = 0;
+    });
+    // His sign-in by the form in the same tab, with his favorites read held.
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/api/user/settings/favorites', async (route) => {
+      if (route.request().method() === 'GET') await held;
+      await route.continue().catch(() => undefined);
+    });
+    await signInAs(page, 'two');
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(3_000);
+    expect(hers(await favoritesSeen())).toEqual([]);
+    release();
+    await page.waitForTimeout(3_000);
+    expect(hers(await favoritesSeen())).toEqual([]);
+    expect(hers(await page.getByTestId('favorite-item').allInnerTexts())).toEqual([]);
+    expect((await session(page)).id).toBe((await session(two)).id);
   } finally {
     await context.close();
     await api(one, 'POST', '/api/user/settings/favorites', { favorites: [] });

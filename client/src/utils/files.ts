@@ -780,13 +780,17 @@ export const markPasteSubmitted = (fileId?: string | null): void => {
   }
   const bounded = Object.fromEntries(entries);
   try {
-    saveLocalStorageItem(SUBMITTED_PASTES_STORAGE_KEY, JSON.stringify(bounded));
-    submittedPastesCache = null;
+    if (saveLocalStorageItem(SUBMITTED_PASTES_STORAGE_KEY, JSON.stringify(bounded))) {
+      submittedPastesCache = null;
+      return;
+    }
   } catch {
-    /** The write is the protection, so a failure has to be remembered in memory at least: this
-     * tab's own cleanup must not turn around and delete what it just sent. */
-    submittedPastesCache = { raw: submittedPastesCache?.raw ?? null, ids: bounded };
+    // Remembered below, as a refused save is.
   }
+  /** The write is the protection, so a failure, or a save refused while another account owns the
+   * saved data (console #268), has to be remembered in memory at least: this tab's own cleanup
+   * must not turn around and delete what it just sent. */
+  submittedPastesCache = { raw: submittedPastesCache?.raw ?? null, ids: bounded };
 };
 
 export const isPasteSubmitted = (fileId?: string | null): boolean =>

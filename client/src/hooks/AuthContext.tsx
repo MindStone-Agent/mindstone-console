@@ -49,6 +49,7 @@ import {
 import { resetChatFilterSessionAtom } from '~/components/Conversations/chatFilters';
 import { TAuthConfig, TUserContext, TAuthContext, TResError } from '~/common';
 import { clearPerUserSessionStorage } from '~/utils/tabSessionStorage';
+import { resetStorageAtoms } from '~/store/jotai-utils';
 import useClearStates from './Config/useClearStates';
 import useTimeout from './useTimeout';
 import store from '~/store';
@@ -81,10 +82,11 @@ const endTabSession = (): void => {
 
 /** The one handler for "this tab's account changed" (console #268). A page load and a sign-in in this tab both reach
  * it through `setUserContext`: the tab's own session work goes, file-deletion retention reopens for the new session,
- * and `target` loses its chat settings. */
+ * the storage atoms read storage again (as it is after the clear), and `target` loses its chat settings. */
 const tabAccountChanged = (target: string | null): string | null => {
   endTabSession();
   openFileDeletionRetention();
+  resetStorageAtoms();
   return target == null ? null : withoutChatSettings(target);
 };
 

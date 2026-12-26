@@ -1,7 +1,54 @@
-import { atom } from 'jotai';
-import { atomWithStorage, createJSONStorage } from 'jotai/utils';
+import { atom, getDefaultStore } from 'jotai';
+import { RESET, createJSONStorage } from 'jotai/utils';
 import type { SyncStorage } from 'jotai/vanilla/utils/atomWithStorage';
+import type { PrimitiveAtom, SetStateAction } from 'jotai';
 import { saveLocalStorageItem } from '~/utils/localStorage';
+
+/** A storage atom's value before its first read (console #268). */
+const UNREAD = Symbol('unread');
+/** A storage atom's value in memory, or `UNREAD`; a new object on every change, so a reset is always seen. */
+type Slot<T> = { value: T | typeof UNREAD };
+
+/** Every storage atom this module makes, `atomFamily` members as they are made (console #268). */
+const storageAtomSlots = new Set<PrimitiveAtom<Slot<unknown>>>();
+
+/**
+ * An atom kept in localStorage that never reads storage when it is made (console #268): a module loads before the
+ * page's startup clear, so a read then could hold the last account's value. Its first read, a mount or a `get`,
+ * takes storage as it is then; a write sets memory and storage. `resetStorageAtoms` puts it back to unread.
+ */
+function createLazyStorageAtom<T>(key: string, defaultValue: T, storage: SyncStorage<T>) {
+  const slotAtom = atom<Slot<T>>({ value: UNREAD });
+  slotAtom.onMount = (setSlot) => {
+    setSlot({ value: storage.getItem(key, defaultValue) });
+    return storage.subscribe?.(key, (value) => setSlot({ value }), defaultValue);
+  };
+  storageAtomSlots.add(slotAtom as unknown as PrimitiveAtom<Slot<unknown>>);
+  const read = (slot: Slot<T>): T =>
+    slot.value === UNREAD ? storage.getItem(key, defaultValue) : slot.value;
+  return atom(
+    (get) => read(get(slotAtom)),
+    (get, set, update: SetStateAction<T> | typeof RESET) => {
+      if (update === RESET) {
+        set(slotAtom, { value: defaultValue });
+        storage.removeItem(key);
+        return;
+      }
+      const next =
+        typeof update === 'function' ? (update as (previous: T) => T)(read(get(slotAtom))) : update;
+      set(slotAtom, { value: next });
+      storage.setItem(key, next);
+    },
+  );
+}
+
+/**
+ * Puts every storage atom back to unread (console #268), once this tab's account changed: the next read of each takes
+ * storage as it is after the clear, which is its default when nothing is saved. Storage itself is not touched.
+ */
+export function resetStorageAtoms(store = getDefaultStore()): void {
+  storageAtomSlots.forEach((slotAtom) => store.set(slotAtom, { value: UNREAD }));
+}
 
 /** Jotai's own localStorage JSON storage (its reads, and its sync across tabs), with each write made through
  * `saveLocalStorageItem` (console #268). */
@@ -16,17 +63,14 @@ const savedJSONStorage = (() => {
 })();
 
 /**
- * Create a simple atom with localStorage persistence
- * Uses Jotai's atomWithStorage with getOnInit for proper SSR support
+ * Create a simple atom with localStorage persistence, synced across tabs, read when it is first used
  *
  * @param key - localStorage key
  * @param defaultValue - default value if no saved value exists
  * @returns Jotai atom with localStorage persistence
  */
 export function createStorageAtom<T>(key: string, defaultValue: T) {
-  return atomWithStorage<T>(key, defaultValue, savedJSONStorage as SyncStorage<T>, {
-    getOnInit: true,
-  });
+  return createLazyStorageAtom<T>(key, defaultValue, savedJSONStorage as SyncStorage<T>);
 }
 
 /**
@@ -106,19 +150,14 @@ export function createTabIsolatedStorage<Value>(): SyncStorage<Value> {
 
 /**
  * Create an atom with localStorage persistence that does NOT sync across tabs.
- * Parallels `createStorageAtom` but uses tab-isolated storage.
+ * Parallels `createStorageAtom` but uses tab-isolated storage; read when it is first used.
  *
  * @param key - localStorage key
  * @param defaultValue - default value if no saved value exists
- * @param options.getOnInit - read the storage when the atom is made (the default), or only when it is first used
  * @returns Jotai atom with localStorage persistence, isolated per tab
  */
-export function createTabIsolatedAtom<T>(
-  key: string,
-  defaultValue: T,
-  { getOnInit = true }: { getOnInit?: boolean } = {},
-) {
-  return atomWithStorage<T>(key, defaultValue, createTabIsolatedStorage<T>(), { getOnInit });
+export function createTabIsolatedAtom<T>(key: string, defaultValue: T) {
+  return createLazyStorageAtom<T>(key, defaultValue, createTabIsolatedStorage<T>());
 }
 
 /**

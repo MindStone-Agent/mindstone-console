@@ -140,6 +140,24 @@ function ownerWrites(file: string, text: string): string[] {
   };
   const visit = (node: ts.Node) => {
     if (file !== HELPER && namesOwner(node)) at(node, 'names the owner key');
+    if (file === HELPER && namesOwner(node)) {
+      // In the helper the owner key is only read, compared, or written by the checked `setItem` below.
+      const use = node.parent;
+      const isCallArgument = (method: string) =>
+        ts.isCallExpression(use) &&
+        use.arguments[0] === node &&
+        ts.isPropertyAccessExpression(use.expression) &&
+        use.expression.name.text === method;
+      const isCompared =
+        ts.isBinaryExpression(use) &&
+        [
+          ts.SyntaxKind.EqualsEqualsEqualsToken,
+          ts.SyntaxKind.ExclamationEqualsEqualsToken,
+        ].includes(use.operatorToken.kind);
+      if (!isCallArgument('getItem') && !isCallArgument('setItem') && !isCompared) {
+        at(node, 'names the owner key other than to read, compare or write it');
+      }
+    }
     if (
       file === HELPER &&
       ts.isCallExpression(node) &&
@@ -187,10 +205,9 @@ describe('the client writes localStorage only through the guarded helper (consol
       return file === HELPER ? [] : directWrites(file, readFileSync(path, 'utf8'));
     });
     // The check's scope is client/src; the theme package (packages/client) is not checked.
-    expect({ scope: 'client/src, tests aside', writes }).toEqual({
-      scope: 'client/src, tests aside',
-      writes: [],
-    });
+    const scope =
+      "client/src, tests aside; not caught: localStorage reached through a computed name, such as self['local' + 'Storage']";
+    expect({ scope, writes }).toEqual({ scope, writes: [] });
   });
 
   it('S1 the check finds each way of writing localStorage directly, and passes the reads', () => {
@@ -264,6 +281,11 @@ describe('the client writes localStorage only through the guarded helper (consol
       ],
       ['hooks/Example.ts', 'saveLocalStorageItem(LocalStorageKeys.STORAGE_OWNER, id);'],
       ['hooks/Example.ts', `localStorage.removeItem('${OWNER}');`],
+      [
+        HELPER,
+        `${writer(`${checked}\n${write}`)}\nlocalStorage[LocalStorageKeys.STORAGE_OWNER] = 'x';`,
+      ],
+      [HELPER, `${writer(`${checked}\n${write}`)}\nconst key = LocalStorageKeys.STORAGE_OWNER;`],
     ];
     for (const [file, text] of failing) {
       expect([text, ownerWrites(file, text).length > 0]).toEqual([text, true]);

@@ -60,6 +60,11 @@ const MENTION_SPEC = 'src/components/Chat/Menus/Endpoints/__tests__/mindstoneNam
 const FAVORITE_SPEC = 'src/components/Nav/Favorites/tests/FavoriteItem.spec.tsx';
 const CONVO_SPEC = 'src/utils/__tests__/buildDefaultConvo.removedAgent.spec.ts';
 const SWITCH_SPEC = 'src/hooks/__tests__/AuthContext.accountSwitch.spec.tsx';
+const FILES = 'client/src/utils/files.ts';
+const JOTAI_UTILS = 'client/src/store/jotai-utils.ts';
+const WRITES_SPEC = 'src/utils/__tests__/localStorageWrites.spec.ts';
+const MCP_PIN_SPEC = 'src/store/__tests__/mcpPinned.storage.spec.ts';
+const FAVORITES_SPEC = 'src/store/__tests__/favorites.storage.spec.ts';
 
 const NAMES = "a caller's own agents in the model menu's names (#268)";
 const PICKER = "the caller's own agents in the picker (#268)";
@@ -162,6 +167,28 @@ const A25 = account(
 const A26 = account(
   "A26 a logout, then a form sign-in as another account in the same tab, drops the tab's own session work",
 );
+const A28B = account(
+  'A28b a tab whose saves are refused still remembers, in memory, the pastes it sent',
+);
+const A30 = account('A30 the owner written over none clears the saved data first');
+const A31 = account(
+  'A31 a sign-in in this tab as another account, whose own favorites read fails, saves only its own favorite',
+);
+const S3 = [
+  CLIENT,
+  WRITES_SPEC,
+  'the client writes localStorage only through the guarded helper (console #268) S3 the owner of the saved data is written only by recordStorageOwner, after it reads the owner and clears',
+];
+const MP1 = [
+  CLIENT,
+  MCP_PIN_SPEC,
+  "the MCP pin atom (console #268) MP1 a new tab's MCP pin atom first reads its default, not the pin state saved before the page load's clear",
+];
+const FV1 = [
+  CLIENT,
+  FAVORITES_SPEC,
+  'the favorites atom (console #268) FV1 the favorites atom holds nothing of what its storage held when the app loaded, once a page load cleared it',
+];
 const A27 = account(
   'A27 a form sign-in writes its account as the owner of the saved data (regression pin)',
 );
@@ -663,6 +690,82 @@ const MUTANTS = [
       },
     ],
     kills: [A27],
+  },
+  {
+    id: 'MS27',
+    name: "a sent paste's mark dropped from memory when its save is refused",
+    edits: [
+      {
+        file: FILES,
+        find: '    if (saveLocalStorageItem(SUBMITTED_PASTES_STORAGE_KEY, JSON.stringify(bounded))) {\n      submittedPastesCache = null;\n      return;\n    }\n',
+        replace:
+          '    saveLocalStorageItem(SUBMITTED_PASTES_STORAGE_KEY, JSON.stringify(bounded));\n    submittedPastesCache = null;\n    return;\n',
+      },
+    ],
+    kills: [A28B],
+  },
+  {
+    id: 'MS28',
+    name: 'the owner written over none with no clear (only another owner clears)',
+    edits: [
+      {
+        file: LOCAL_STORAGE,
+        find: '    if (localStorage.getItem(LocalStorageKeys.STORAGE_OWNER) !== id) {\n',
+        replace:
+          '    const written = localStorage.getItem(LocalStorageKeys.STORAGE_OWNER);\n    if (written != null && written !== id) {\n',
+      },
+    ],
+    kills: [A30],
+  },
+  {
+    id: 'MS29',
+    name: "the tab's account-change handler leaves file-deletion retention shut",
+    edits: [
+      {
+        file: AUTH,
+        find: '  openFileDeletionRetention();\n  resetStorageAtoms();\n',
+        replace: '  resetStorageAtoms();\n',
+      },
+    ],
+    kills: [A22, A26],
+  },
+  {
+    id: 'MS30',
+    name: 'a second writer of the owner in the helper, by bracket assignment',
+    edits: [
+      {
+        file: LOCAL_STORAGE,
+        find: '  storageTabAccount = accountIdOf(user);\n',
+        replace:
+          '  storageTabAccount = accountIdOf(user);\n  localStorage[LocalStorageKeys.STORAGE_OWNER] = storageTabAccount;\n',
+      },
+    ],
+    kills: [S3],
+  },
+  {
+    id: 'MS31',
+    name: "the storage atoms kept as they were when the tab's account changes",
+    edits: [
+      {
+        file: AUTH,
+        find: '  resetStorageAtoms();\n',
+        replace: '',
+      },
+    ],
+    kills: [A26, A31],
+  },
+  {
+    id: 'MS32',
+    name: 'a storage atom read when its module loads',
+    edits: [
+      {
+        file: JOTAI_UTILS,
+        find: '  const slotAtom = atom<Slot<T>>({ value: UNREAD });\n',
+        replace:
+          '  const slotAtom = atom<Slot<T>>({ value: storage.getItem(key, defaultValue) });\n',
+      },
+    ],
+    kills: [MP1, FV1],
   },
   {
     id: 'MB1',

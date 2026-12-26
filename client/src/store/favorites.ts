@@ -12,9 +12,6 @@ export type FavoriteModel = {
 export type FavoritesState = Favorite[];
 
 /**
- * This atom stores the user's favorite models/agents. It reads its storage when it is first used, not when this
- * module loads, so it never holds what the storage held before a page load's clear (console #268).
+ * This atom stores the user's favorite models/agents
  */
-export const favoritesAtom = createTabIsolatedAtom<FavoritesState>(LocalStorageKeys.FAVORITES, [], {
-  getOnInit: false,
-});
+export const favoritesAtom = createTabIsolatedAtom<FavoritesState>(LocalStorageKeys.FAVORITES, []);
