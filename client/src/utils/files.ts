@@ -785,11 +785,11 @@ export const markPasteSubmitted = (fileId?: string | null): void => {
       return;
     }
   } catch {
-    // Remembered below, as a refused save is.
+    // Remembered below.
   }
-  /** The write is the protection, so a failure, or a save refused while another account owns the
-   * saved data (console #268), has to be remembered in memory at least: this tab's own cleanup
-   * must not turn around and delete what it just sent. */
+  /** The write is the protection, so a failure has to be remembered in memory at least: this tab's
+   * own cleanup must not turn around and delete what it just sent. The guard never refuses this
+   * key, which is on the list of keys the clears keep (console #268). */
   submittedPastesCache = { raw: submittedPastesCache?.raw ?? null, ids: bounded };
 };
 
