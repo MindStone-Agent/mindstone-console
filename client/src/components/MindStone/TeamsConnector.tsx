@@ -7,6 +7,9 @@
  * - The client secret is write-only: what is typed goes to `POST secrets/teams-app.secret` and nowhere
  *   else, the config refers to it as `tokenFile`, and the field is emptied as it is sent. Afterwards the
  *   page only says whether one is set (the masked config's `tokenFile` / `tokenEnv`).
+ * - A certificate (MindStone-Agent #480) is set on the gateway host only (`certificateFile`,
+ *   `certificateKeyFile`). While one is set, the card says so, asks for no client secret and has no secret
+ *   field: the gateway uses a secret or a certificate, never both, and refuses a section with both.
  * - Owners and others allowed are Entra object IDs (GUIDs), lower-cased, one per line or comma-separated;
  *   everyone the connector answers is `allowedSenders` (the allowed IDs and always the owners), as on the
  *   other connectors.
@@ -67,6 +70,8 @@ export type SavedTeams = {
   tenantIdFile?: unknown;
   tokenFile?: unknown;
   tokenEnv?: unknown;
+  certificateFile?: unknown;
+  certificateKeyFile?: unknown;
   ownerSenders?: unknown;
   allowedSenders?: unknown;
   allowedServiceUrls?: unknown;
@@ -242,12 +247,17 @@ export default function TeamsConnector({
   const saved = savedTeamsOf(config);
   const secretSet = Boolean(saved?.tokenFile || saved?.tokenEnv);
   const secretOnHost = !saved?.tokenFile && Boolean(saved?.tokenEnv);
+  // MindStone-Agent #480: the app's credential is a certificate on the gateway host, in place of a secret.
+  const certificateOnHost = Boolean(saved?.certificateFile || saved?.certificateKeyFile);
   const idsOnHost = Boolean(
     saved?.appIdEnv || saved?.appIdFile || saved?.tenantIdEnv || saved?.tenantIdFile,
   );
   const on = saved !== undefined && saved.enabled !== false;
+  let testPassKey: TranslationKeys = 'com_mindstone_teams_test_ok';
+  if (certificateOnHost) testPassKey = 'com_mindstone_teams_test_ok_certificate';
   let secretStateKey: TranslationKeys = 'com_mindstone_teams_secret_not_set';
-  if (secretOnHost) secretStateKey = 'com_mindstone_teams_secret_env';
+  if (certificateOnHost) secretStateKey = 'com_mindstone_teams_certificate_on_host';
+  else if (secretOnHost) secretStateKey = 'com_mindstone_teams_secret_env';
   else if (secretSet) secretStateKey = 'com_mindstone_teams_secret_set';
 
   const [appId, setAppId] = useState('');
@@ -296,7 +306,7 @@ export default function TeamsConnector({
   const problems: string[] = [];
   if (!GUID.test(appId.trim())) problems.push(localize('com_mindstone_teams_bad_app_id'));
   if (!GUID.test(tenantId.trim())) problems.push(localize('com_mindstone_teams_bad_tenant_id'));
-  if (!secretSet && !secret && !secretStored)
+  if (!certificateOnHost && !secretSet && !secret && !secretStored)
     problems.push(localize('com_mindstone_teams_secret_needed'));
   if (ownerIds.length === 0) problems.push(localize('com_mindstone_teams_owner_needed'));
   const badOwners = badIds(ownerIds);
@@ -372,7 +382,8 @@ export default function TeamsConnector({
         // Live at once only when the saved settings already read this file (a host env var would still win).
         secretReplaced = saved?.tokenFile === TEAMS_TOKEN_FILE && !saved?.tokenEnv;
       }
-      const referSecret = Boolean(typed) || secretStored;
+      // With a certificate on the host there is no secret field, so nothing typed and nothing to refer to.
+      const referSecret = !certificateOnHost && (Boolean(typed) || secretStored);
       const response = await patchChannels({
         teams: {
           // A first save turns it on, as the other connectors' setup does; afterwards the switch decides.
@@ -568,22 +579,40 @@ export default function TeamsConnector({
             {localize('com_mindstone_teams_ids_on_host')}
           </p>
         )}
-        <label className="flex flex-col gap-1 text-sm">
-          {localize('com_mindstone_teams_secret')}
-          <input
-            className={input}
-            type="password"
-            autoComplete="off"
-            data-lpignore="true"
-            data-1p-ignore=""
-            value={secret}
-            onChange={(event) => setSecret(event.target.value)}
-            data-testid="ms-teams-secret"
-          />
-          <span className="text-text-secondary" data-testid="ms-teams-secret-state">
-            {localize(secretStateKey)}
-          </span>
-        </label>
+        {certificateOnHost ? (
+          <>
+            <p className="text-sm text-text-secondary" data-testid="ms-teams-secret-state">
+              {localize(secretStateKey)}
+            </p>
+            {(saved?.tokenFile !== undefined || saved?.tokenEnv !== undefined) && (
+              // The gateway refuses a secret beside a certificate (Teams won't start); both are set on the host. Any
+              // tokenFile or tokenEnv counts, an empty one too, as the gateway counts it.
+              <p
+                className="text-sm text-text-warning"
+                data-testid="ms-teams-secret-and-certificate"
+              >
+                {localize('com_mindstone_teams_secret_and_certificate')}
+              </p>
+            )}
+          </>
+        ) : (
+          <label className="flex flex-col gap-1 text-sm">
+            {localize('com_mindstone_teams_secret')}
+            <input
+              className={input}
+              type="password"
+              autoComplete="off"
+              data-lpignore="true"
+              data-1p-ignore=""
+              value={secret}
+              onChange={(event) => setSecret(event.target.value)}
+              data-testid="ms-teams-secret"
+            />
+            <span className="text-text-secondary" data-testid="ms-teams-secret-state">
+              {localize(secretStateKey)}
+            </span>
+          </label>
+        )}
         <label className="flex flex-col gap-1 text-sm">
           {localize('com_mindstone_teams_owners')}
           <textarea
@@ -662,7 +691,11 @@ export default function TeamsConnector({
               onClick={() => void runTest()}
               data-testid="ms-teams-test"
             >
-              {localize('com_mindstone_teams_test')}
+              {localize(
+                certificateOnHost
+                  ? 'com_mindstone_teams_test_certificate'
+                  : 'com_mindstone_teams_test',
+              )}
             </button>
           )}
         </div>
@@ -727,7 +760,7 @@ export default function TeamsConnector({
           className={`mt-2 text-sm ${test.ok ? 'text-status-success' : 'text-status-error'}`}
           data-testid="ms-teams-test-result"
         >
-          {localize(test.ok ? 'com_mindstone_teams_test_ok' : 'com_mindstone_teams_test_failed')}
+          {localize(test.ok ? testPassKey : 'com_mindstone_teams_test_failed')}
           {test.detail ? ` ${test.detail}` : ''}
         </p>
       )}
