@@ -8,7 +8,8 @@
  * ConvoLink.tsx), and one account after another in one tab: a User agent's model the caller's list doesn't hold is
  * never kept (buildDefaultConvo.ts), nothing the last account's chat left in the address reaches the next
  * account (redirect.ts, AuthContext.tsx), and a page load as another account starts without the last account's
- * saved chat setup and drafts (AuthContext.tsx).
+ * saved chat setup and drafts, in its tab or a new one, once the clear has finished (AuthContext.tsx,
+ * localStorage.ts).
  *
  * Each mutant breaks one rule in the real code; a test named for that rule must then fail on an assertion. A mutant
  * counts as killed only when all of this holds:
@@ -47,6 +48,7 @@ const ITEM = 'client/src/components/Chat/Menus/Endpoints/components/EndpointItem
 const BUILD_CONVO = 'client/src/utils/buildDefaultConvo.ts';
 const REDIRECT = 'client/src/utils/redirect.ts';
 const AUTH = 'client/src/hooks/AuthContext.tsx';
+const LOCAL_STORAGE = 'client/src/utils/localStorage.ts';
 const PICKER_UTILS = 'client/src/components/Chat/Menus/Endpoints/utils.ts';
 
 const NAMES_SPEC = 'server/routes/__tests__/mindstoneModelNamesOwnAgents.spec.js';
@@ -131,6 +133,15 @@ const A11 = account(
 );
 const A12 = account(
   "A12 a page load as another account than the tab's last, or with no account id, starts without the last account's chat setup and drafts",
+);
+const A15 = account(
+  'A15 saved data with no owner written is cleared once before the first signed-in render, and the owner is written',
+);
+const A18 = account(
+  "A18 a key that holds nothing of one account's own, alone with no owner written, clears nothing, and the owner is written",
+);
+const A16 = account(
+  "A16 a page load as another account than the saved data's owner, in a new tab, waits for a slow clear before it signs in",
 );
 const MENTION_BIDI = [
   CLIENT,
@@ -448,11 +459,73 @@ const MUTANTS = [
     edits: [
       {
         file: AUTH,
-        find: "            try {\n              await clearStates();\n            } catch (clearError) {\n              console.error('Clearing the previous account state failed:', clearError);\n            }\n            endSessionClientState();\n",
+        find: "            try {\n              await clearStates();\n            } catch (clearError) {\n              console.error('Clearing the previous account state failed:', clearError);\n            } finally {\n              clearLocalStorage();\n            }\n            endSessionClientState();\n",
         replace: '',
       },
     ],
     kills: [A12],
+  },
+  {
+    id: 'MS12',
+    name: "a page load ignores the saved data's owner",
+    edits: [
+      {
+        file: AUTH,
+        find: '          const clears = isOtherTabAccount(user) || storageOwnerDiffers(user);\n',
+        replace: '          const clears = isOtherTabAccount(user);\n',
+      },
+    ],
+    kills: [A15, A16],
+  },
+  {
+    id: 'MS13',
+    name: "a page load writes the saved data's owner before it compares",
+    edits: [
+      {
+        file: AUTH,
+        find: '          const clears = isOtherTabAccount(user) || storageOwnerDiffers(user);\n',
+        replace:
+          '          recordStorageOwner(user);\n          const clears = isOtherTabAccount(user) || storageOwnerDiffers(user);\n',
+      },
+    ],
+    kills: [A15, A16],
+  },
+  {
+    id: 'MS14',
+    name: 'saved data with no owner written counts as the same account',
+    edits: [
+      {
+        file: LOCAL_STORAGE,
+        find: '    if (owner == null) return hasPerUserStorage();\n',
+        replace: '    if (owner == null) return false;\n',
+      },
+    ],
+    kills: [A15],
+  },
+  {
+    id: 'MS16',
+    name: "a key that holds nothing of one account's own counts as saved data",
+    edits: [
+      {
+        file: LOCAL_STORAGE,
+        find: '    (key) => key !== LocalStorageKeys.STORAGE_OWNER && isPerUserStorageKey(key),\n',
+        replace:
+          '    (key) =>\n      key !== LocalStorageKeys.STORAGE_OWNER &&\n      (Object.values(LocalStorageKeys) as string[]).some((prefix) => key.startsWith(prefix)),\n',
+      },
+    ],
+    kills: [A18],
+  },
+  {
+    id: 'MS15',
+    name: 'a page load signs in without waiting for the clear',
+    edits: [
+      {
+        file: AUTH,
+        find: '              await clearStates();\n',
+        replace: '              void clearStates();\n',
+      },
+    ],
+    kills: [A16],
   },
   {
     id: 'MB1',

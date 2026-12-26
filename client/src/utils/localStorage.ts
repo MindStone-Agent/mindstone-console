@@ -1,4 +1,56 @@
-import { LocalStorageKeys, TConversation, isUUID } from 'librechat-data-provider';
+import {
+  LocalStorageKeys,
+  LOCAL_STORAGE_KEYS_NOT_PER_USER,
+  TConversation,
+  isUUID,
+} from 'librechat-data-provider';
+import { accountIdOf } from './redirect';
+
+/** The keys, and key prefixes, one account's own client state is kept under: every
+ * `LocalStorageKeys` value except those `LOCAL_STORAGE_KEYS_NOT_PER_USER` lists with its reason. A
+ * key added to the enum is cleared with the session unless it is listed there. */
+const PER_USER_STORAGE_KEYS = (Object.values(LocalStorageKeys) as string[]).filter(
+  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),
+);
+
+/** Whether `key` is one of the per-user keys, or starts with one. */
+const isPerUserStorageKey = (key: string): boolean =>
+  PER_USER_STORAGE_KEYS.some((prefix) => key.startsWith(prefix));
+
+/** Whether localStorage holds any account's own client state: a per-user key other than the owner (console #268). */
+export function hasPerUserStorage(): boolean {
+  return Object.keys(localStorage).some(
+    (key) => key !== LocalStorageKeys.STORAGE_OWNER && isPerUserStorageKey(key),
+  );
+}
+
+/**
+ * Whether the per-user data in localStorage may belong to another account than `user` (console #268). With no owner
+ * written, any per-user data counts as another account's (data saved before the owner was kept); with none, there is
+ * nothing to clear. Once an owner is written, an account id that is empty on either side is never the same account.
+ * Storage that can't be read holds nothing to clear.
+ */
+export function storageOwnerDiffers(
+  user: { id?: unknown; _id?: unknown } | null | undefined,
+): boolean {
+  try {
+    const owner = localStorage.getItem(LocalStorageKeys.STORAGE_OWNER);
+    if (owner == null) return hasPerUserStorage();
+    const id = accountIdOf(user);
+    return owner === '' || id === '' || owner !== id;
+  } catch {
+    return false;
+  }
+}
+
+/** Writes `user` as the owner of the per-user data in localStorage (console #268). */
+export function recordStorageOwner(user: { id?: unknown; _id?: unknown } | null | undefined): void {
+  try {
+    localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, accountIdOf(user));
+  } catch {
+    // Storage that can't be written holds no per-user data either.
+  }
+}
 
 export function getLocalStorageItems() {
   const items = {
@@ -41,6 +93,8 @@ export function clearComposerDraftStorage() {
   });
 }
 
+/** Clears the client state a session leaves in localStorage: on signing out, and when an open tab
+ * loads fresh for the account now signed in. */
 export function clearLocalStorage(skipFirst?: boolean) {
   /** Ahead of `skipFirst`: that exception exists to preserve the first pane's settings, and a
    * shared browser is no place to make an exception for someone else's writing. */
@@ -50,18 +104,7 @@ export function clearLocalStorage(skipFirst?: boolean) {
     if (skipFirst === true && key.endsWith('0')) {
       return;
     }
-    if (
-      key.startsWith(LocalStorageKeys.LAST_MCP_) ||
-      key.startsWith(LocalStorageKeys.LAST_CODE_TOGGLE_) ||
-      key.startsWith(LocalStorageKeys.LAST_MEMORY_TOGGLE_) ||
-      key.startsWith(LocalStorageKeys.ASST_ID_PREFIX) ||
-      key.startsWith(LocalStorageKeys.AGENT_ID_PREFIX) ||
-      key.startsWith(LocalStorageKeys.LAST_CONVO_SETUP) ||
-      key === LocalStorageKeys.LAST_SPEC ||
-      key === LocalStorageKeys.LAST_TOOLS ||
-      key === LocalStorageKeys.LAST_MODEL ||
-      key === LocalStorageKeys.FILES_TO_DELETE
-    ) {
+    if (isPerUserStorageKey(key)) {
       localStorage.removeItem(key);
     }
   });

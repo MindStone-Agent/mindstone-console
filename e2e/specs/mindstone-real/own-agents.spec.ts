@@ -26,6 +26,11 @@
  *   B13g User one picks a model and leaves a draft, User two signs in elsewhere in the browser, and her tab
  *        reloads: his box is empty, his header and first send hold neither her draft nor her model
  *   B13h the same reload as User one keeps her draft and her model (control)
+ *   B13i User one leaves a draft and a model and closes her tab, User two signs in elsewhere in the browser and
+ *        opens a new tab: his box is empty, his header and first send hold neither her draft nor her model
+ *   B13j the same new tab as User one keeps her saved draft and her model, in its header and first send
+ *        (control). The box itself restores a new chat's draft only once the tab that wrote it has been gone for
+ *        its presence window, as before
  *   B13f a signed-in caller's link naming someone else's own agent never keeps it, for the Admin and for a User
  *   B14  the names answer held 3 s: the picker opens as a menu for an owner, the header never shows a raw id,
  *        and a message sent at once goes to the agent the User picked
@@ -653,6 +658,61 @@ test('B13h: User one reloading her own tab keeps her draft and her model (contro
   expect(seen.body.model).toBe('mindstone/analyst');
   expect((await session(page)).id).toBe((await session(one)).id);
   await page.context().close();
+});
+
+/** User one's tab, left as `oneLeavesDraftAndModel` left it, is closed, and a new tab of the browser opens a new chat. */
+async function newTabAfterOne(page: Page) {
+  const context = page.context();
+  await page.close();
+  const tab = await context.newPage();
+  await tab.goto('/c/new');
+  await tab.getByTestId('text-input').waitFor();
+  return tab;
+}
+
+test("B13i: User two signs in elsewhere in the browser and opens a new tab: neither User one's draft nor her model reaches him", async ({
+  browser,
+}) => {
+  const draft = 'B13I-ONE-DRAFT-5d08';
+  const sends: string[] = [];
+  const page = await oneLeavesDraftAndModel(browser, sends, draft);
+  const signedIn = await page.context().request.post('/api/auth/login', {
+    data: { email: PEOPLE.two.email, password: PASSWORD },
+  });
+  expect(signedIn.status()).toBe(200);
+  const tab = await newTabAfterOne(page);
+  await tab.waitForTimeout(3_000);
+  await expect(tab.getByTestId('text-input')).toHaveValue('');
+  expect(sends).toEqual([]);
+  const seen = await sendOne(tab, 'B13i from User two');
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).not.toContain(draft);
+  expect(seen.body.text).toBe('B13i from User two');
+  expect(seen.headers.filter((header) => /Threat Analyst/.test(header))).toEqual([]);
+  expect(seen.body.model).not.toBe('mindstone/analyst');
+  expect(seen.storage).not.toContain(draft);
+  expect(seen.storage).not.toContain(encoded(draft));
+  expect(JSON.stringify(seen.saved)).not.toContain(draft);
+  expect(seen.saved.model).not.toBe('mindstone/analyst');
+  // The new tab was User two's.
+  expect((await session(tab)).id).toBe((await session(two)).id);
+  await tab.context().close();
+});
+
+test('B13j: a new tab as User one keeps her draft and her model (control)', async ({ browser }) => {
+  const draft = 'B13J-ONE-DRAFT-8a61';
+  const sends: string[] = [];
+  const page = await oneLeavesDraftAndModel(browser, sends, draft);
+  const tab = await newTabAfterOne(page);
+  await tab.waitForTimeout(3_000);
+  const stored = await tab.evaluate(() => JSON.stringify(localStorage));
+  expect(stored).toContain(encoded(draft));
+  expect(stored).toContain('mindstone/analyst');
+  await expect(tab.getByTestId('model-selector-name').first()).toHaveText('Threat Analyst');
+  const seen = await sendOne(tab, 'B13j from User one');
+  expect(seen.body.model).toBe('mindstone/analyst');
+  expect((await session(tab)).id).toBe((await session(one)).id);
+  await tab.context().close();
 });
 
 test("B13f: a signed-in caller's link naming someone else's own agent never keeps it", async () => {

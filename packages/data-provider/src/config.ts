@@ -4307,7 +4307,26 @@ export enum LocalStorageKeys {
   PIN_WEB_SEARCH_ = 'PIN_WEB_SEARCH_',
   /** Pin state for Code Interpreter per conversation ID */
   PIN_CODE_INTERPRETER_ = 'PIN_CODE_INTERPRETER_',
+  /** The account the per-user keys here belong to, for every tab of the site */
+  STORAGE_OWNER = 'storageOwner',
 }
+
+/**
+ * The `LocalStorageKeys` that hold nothing of one account's own, each with the reason. They stay
+ * when a session's client state is cleared (signing out, or an open tab loading fresh for the
+ * account now signed in). Every other `LocalStorageKeys` value, and every key that starts with one,
+ * is cleared then, so a key added to the enum is cleared too unless it is listed here.
+ */
+export const LOCAL_STORAGE_KEYS_NOT_PER_USER: Partial<Record<LocalStorageKeys, string>> = {
+  [LocalStorageKeys.APP_TITLE]:
+    'the app title from the server config, the same for every account and read before sign-in',
+  [LocalStorageKeys.FORK_SETTING]: 'a display preference of this browser, like the theme',
+  [LocalStorageKeys.REMEMBER_FORK_OPTION]: 'a display preference of this browser, like the theme',
+  [LocalStorageKeys.FORK_SPLIT_AT_TARGET]: 'a display preference of this browser, like the theme',
+  [LocalStorageKeys.ENABLE_USER_MSG_MARKDOWN]:
+    'a display preference of this browser, like the theme',
+  [LocalStorageKeys.AUTO_EXPAND_TOOLS]: 'a display preference of this browser, like the theme',
+};
 
 export enum ForkOptions {
   /** Key for direct path option */

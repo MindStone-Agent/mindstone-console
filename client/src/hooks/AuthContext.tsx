@@ -29,6 +29,9 @@ import {
   accountIdOf,
   withAccountId,
   isOtherTabAccount,
+  clearLocalStorage,
+  recordStorageOwner,
+  storageOwnerDiffers,
   withoutChatSettings,
   recordSignedInAccount,
   clearComposerDraftStorage,
@@ -158,6 +161,8 @@ const AuthContextProvider = ({
         return;
       }
       setError(undefined);
+      /** The sign-in's own clear has emptied the per-user data: it is this account's from here (console #268). */
+      recordStorageOwner(user);
       setUserContext({ token, isAuthenticated: true, user, redirect: '/c/new', signIn: true });
     },
     onError: (error: TResError | unknown) => {
@@ -262,21 +267,27 @@ const AuthContextProvider = ({
           const signIn = storedRedirect != null && isSafeRedirect(storedRedirect);
           const enter = () =>
             setUserContext({ user, token, isAuthenticated: true, redirect, signIn });
-          if (!isOtherTabAccount(user)) {
+          const clears = isOtherTabAccount(user) || storageOwnerDiffers(user);
+          if (!clears) {
+            recordStorageOwner(user);
             enter();
             return;
           }
-          /** Another account than the tab's last (console #268): the last account's chats, saved chat setup and
-           * drafts are cleared as a logout clears them, before anything renders for this one. A clear that fails
-           * is logged and the sign-in goes on, as on the logout path. */
+          /** Another account than the tab's last, or than the one the browser's per-user data belongs to, or an
+           * owner that can't be told (console #268): the chats, saved chat setup and drafts are cleared as a logout
+           * clears them, before anything renders for this account. A clear that fails is logged and the sign-in goes
+           * on, as on the logout path, and the saved data is cleared all the same. */
           const clearThenEnter = async () => {
             try {
               await clearStates();
             } catch (clearError) {
               console.error('Clearing the previous account state failed:', clearError);
+            } finally {
+              clearLocalStorage();
             }
             endSessionClientState();
             if (!isExternalRedirectRef.current) {
+              recordStorageOwner(user);
               enter();
             }
           };

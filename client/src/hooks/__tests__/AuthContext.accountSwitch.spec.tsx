@@ -22,6 +22,14 @@
  *   A12 a page load whose refreshed session is another account than the tab's last, or has no account id, starts
  *       without the last account's saved chat setup and drafts: they are gone before the first signed-in render
  *   A13 a page load as the tab's last account, or in a tab with no account remembered, keeps them (control)
+ *   A14 a first page load in the browser, with no owner of its saved data written and none of it saved, clears nothing
+ *       (control)
+ *   A15 saved data with no owner written (saved before the owner was kept) is cleared once, and the owner is written
+ *   A16 a page load as another account than the saved data's owner, in a tab with no account remembered, waits for
+ *       a clear slower than the 50 ms sign-in wait before it signs in
+ *   A17 a clear that fails still leaves none of the last account's chat setup and drafts at the sign-in
+ *   A18 a key that holds nothing of one account's own (the app title, a display preference), alone and with no
+ *       owner written, clears nothing, and the owner is written as usual
  *
  * The chat settings include `prompt`, `q` and `submit`: A2, A4, A5, A8 and A11 check them too, and A3 and A9 keep them.
  * A8 also checks that the signed-in user reads with its id.
@@ -32,8 +40,12 @@ import React from 'react';
 import { RecoilRoot } from 'recoil';
 import { MemoryRouter } from 'react-router-dom';
 import { render, act } from '@testing-library/react';
-import { Constants, LocalStorageKeys } from 'librechat-data-provider';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  Constants,
+  LocalStorageKeys,
+  LOCAL_STORAGE_KEYS_NOT_PER_USER,
+} from 'librechat-data-provider';
 import type { TUser } from 'librechat-data-provider';
 import type { ReactNode } from 'react';
 import { SESSION_KEY, SIGNED_IN_ACCOUNT_KEY, withoutChatSettings } from '~/utils';
@@ -71,6 +83,23 @@ jest.mock('~/data-provider', () => ({
   useGetRole: jest.fn(() => ({ data: null })),
   useListRoles: jest.fn(() => ({ data: undefined })),
 }));
+
+/** The page's clear, counted, run as written unless a test stands in for it (`real` runs the written one). */
+let mockClearCalls = 0;
+let mockClearStandIn: ((real: () => Promise<void>) => Promise<void>) | undefined;
+jest.mock('../Config/useClearStates', () => {
+  const actual = jest.requireActual('../Config/useClearStates');
+  return {
+    __esModule: true,
+    default: () => {
+      const real = actual.default() as (...args: unknown[]) => Promise<void>;
+      return (...args: unknown[]) => {
+        mockClearCalls += 1;
+        return mockClearStandIn ? mockClearStandIn(() => real(...args)) : real(...args);
+      };
+    },
+  };
+});
 
 const MARKER = 'MARKER-ONE-INSTRUCTIONS';
 /** User one's message text. */
@@ -151,6 +180,10 @@ async function refreshAs(account: string, call = 0) {
 const ONE_DRAFT = 'MARKER-ONE-DRAFT';
 const DRAFT_KEY = `${LocalStorageKeys.TEXT_DRAFT}${Constants.NEW_CONVO}`;
 const SETUP_KEY = `${LocalStorageKeys.LAST_CONVO_SETUP}_0`;
+/** The account the saved data belongs to, for every tab. */
+const OWNER_KEY = LocalStorageKeys.STORAGE_OWNER;
+/** The keys that hold nothing of one account's own. */
+const KEPT_KEYS = Object.keys(LOCAL_STORAGE_KEYS_NOT_PER_USER);
 
 /** What User one's tab leaves in storage: her draft, and her new chat's agent and instructions. */
 function leaveOnesStorage() {
@@ -184,6 +217,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   sessionStorage.clear();
   localStorage.clear();
+  mockClearCalls = 0;
+  mockClearStandIn = undefined;
 });
 
 afterEach(() => {
@@ -356,6 +391,7 @@ describe('one account after another in one tab (console #268)', () => {
       mockRefreshMutate.mockClear();
       firstSignedIn = undefined;
       sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+      localStorage.setItem(OWNER_KEY, 'user-one');
       leaveOnesStorage();
       window.history.replaceState({}, '', '/c/new');
       const view = renderProvider(true, <FirstSignedIn />);
@@ -385,6 +421,7 @@ describe('one account after another in one tab (console #268)', () => {
       mockRefreshMutate.mockClear();
       firstSignedIn = undefined;
       if (remembered != null) sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, remembered);
+      localStorage.setItem(OWNER_KEY, 'user-one');
       leaveOnesStorage();
       window.history.replaceState({}, '', '/c/new');
       const view = renderProvider(true, <FirstSignedIn />);
@@ -393,6 +430,124 @@ describe('one account after another in one tab (console #268)', () => {
         expect([remembered, text, firstRender()?.includes(text)]).toEqual([remembered, text, true]);
         expect([remembered, text, storageText().includes(text)]).toEqual([remembered, text, true]);
       }
+      view.unmount();
+    }
+  });
+
+  it('A14 a first page load, with no owner of the saved data and none of it saved, clears nothing (control)', async () => {
+    // A key that isn't one of the code's per-user keys.
+    localStorage.setItem('outsideThePerUserKeys', 'kept');
+    window.history.replaceState({}, '', '/c/new');
+    renderProvider(true, <FirstSignedIn />);
+    await refreshAs('user-one');
+    expect(typeof firstRender()).toBe('string');
+    expect(mockClearCalls).toBe(0);
+    expect(localStorage.getItem('outsideThePerUserKeys')).toBe('kept');
+  });
+
+  it('A15 saved data with no owner written is cleared once before the first signed-in render, and the owner is written', async () => {
+    leaveOnesStorage();
+    window.history.replaceState({}, '', '/c/new');
+    const view = renderProvider(true, <FirstSignedIn />);
+    await refreshAs('user-one');
+    expect(typeof firstRender()).toBe('string');
+    for (const text of [ONE_DRAFT, 'analyst', MARKER]) {
+      expect([text, firstRender()?.includes(text)]).toEqual([text, false]);
+    }
+    expect(mockClearCalls).toBe(1);
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-one');
+    view.unmount();
+    // Each of the code's own per-user keys, alone, counts as saved data.
+    const perUser = (Object.values(LocalStorageKeys) as string[]).filter(
+      (key) => key !== OWNER_KEY && !KEPT_KEYS.includes(key),
+    );
+    expect(perUser.length).toBeGreaterThan(20);
+    for (const key of perUser) {
+      sessionStorage.clear();
+      localStorage.clear();
+      mockRefreshMutate.mockClear();
+      mockClearCalls = 0;
+      localStorage.setItem(key, '{}');
+      const each = renderProvider(true);
+      await refreshAs('user-one');
+      expect([key, mockClearCalls, localStorage.getItem(OWNER_KEY)]).toEqual([key, 1, 'user-one']);
+      each.unmount();
+    }
+  });
+
+  it("A16 a page load as another account than the saved data's owner, in a new tab, waits for a slow clear before it signs in", async () => {
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    leaveOnesStorage();
+    let clearEnded = false;
+    mockClearStandIn = async (real) => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await real();
+      clearEnded = true;
+    };
+    let endedAtFirstRender: boolean | undefined;
+    function ClearEndedAtFirstRender() {
+      const { isAuthenticated } = useAuthContext();
+      if (isAuthenticated && endedAtFirstRender === undefined) endedAtFirstRender = clearEnded;
+      return null;
+    }
+    window.history.replaceState({}, '', '/c/new');
+    renderProvider(
+      true,
+      <>
+        <FirstSignedIn />
+        <ClearEndedAtFirstRender />
+      </>,
+    );
+    await refreshAs('user-two');
+    // 100 ms on, past the 50 ms sign-in wait: the clear is still running, and nothing is signed in.
+    expect(firstRender()).toBeUndefined();
+    await act(async () => {
+      jest.advanceTimersByTime(200);
+      for (let i = 0; i < 50; i += 1) await Promise.resolve();
+    });
+    settle();
+    expect(typeof firstRender()).toBe('string');
+    expect(endedAtFirstRender).toBe(true);
+    for (const text of [ONE_DRAFT, 'analyst', MARKER]) {
+      expect([text, firstRender()?.includes(text)]).toEqual([text, false]);
+    }
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-two');
+  });
+
+  it("A17 a clear that fails still leaves none of the last account's chat setup and drafts at the sign-in", async () => {
+    sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    leaveOnesStorage();
+    mockClearStandIn = () => Promise.reject(new Error('clear failed'));
+    const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    window.history.replaceState({}, '', '/c/new');
+    renderProvider(true, <FirstSignedIn />);
+    await refreshAs('user-two');
+    expect(mockClearCalls).toBe(1);
+    expect(typeof firstRender()).toBe('string');
+    for (const text of [ONE_DRAFT, 'analyst', MARKER]) {
+      expect([text, firstRender()?.includes(text)]).toEqual([text, false]);
+    }
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-two');
+    logged.mockRestore();
+  });
+
+  it("A18 a key that holds nothing of one account's own, alone with no owner written, clears nothing, and the owner is written", async () => {
+    expect(KEPT_KEYS[0]).toBe(LocalStorageKeys.APP_TITLE);
+    for (const key of KEPT_KEYS) {
+      sessionStorage.clear();
+      localStorage.clear();
+      mockRefreshMutate.mockClear();
+      mockClearCalls = 0;
+      localStorage.setItem(key, 'kept');
+      const view = renderProvider(true);
+      await refreshAs('user-one');
+      expect([
+        key,
+        mockClearCalls,
+        localStorage.getItem(key),
+        localStorage.getItem(OWNER_KEY),
+      ]).toEqual([key, 0, 'kept', 'user-one']);
       view.unmount();
     }
   });
