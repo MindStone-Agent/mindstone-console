@@ -4,6 +4,7 @@ import type { Agent, TModelSpec, TEndpointsConfig } from 'librechat-data-provide
 import type { FavoriteModel } from '~/store/favorites';
 import useMindStoneModelNames, {
   MINDSTONE_ENDPOINT,
+  withoutBidiControls,
 } from '~/hooks/Endpoint/useMindStoneModelNames';
 import SpecIcon from '~/components/Chat/Menus/Endpoints/components/SpecIcon';
 import UnpinButton from '~/components/Conversations/UnpinButton';
@@ -125,7 +126,9 @@ export default function FavoriteItem(props: FavoriteItemProps) {
     typeLabel = localize('com_ui_model_spec');
   } else {
     // A MindStone agent is listed by its name, as in the model menu (#56).
-    name = (isMindStoneModel ? mindStoneNames?.[props.item.model] : undefined) ?? props.item.model;
+    name =
+      (isMindStoneModel ? withoutBidiControls(mindStoneNames?.[props.item.model]) : undefined) ??
+      props.item.model;
     typeLabel = localize('com_ui_model');
   }
   const ariaLabel = `${name} (${typeLabel})`;

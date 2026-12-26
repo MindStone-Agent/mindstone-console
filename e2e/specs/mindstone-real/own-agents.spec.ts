@@ -18,9 +18,11 @@
  *   B13c a new tab opened with User one's sign-in address (her session ran out): User two follows its path, and
  *        none of her chat's settings reach his address, storage, first send or saved conversation
  *   B13d the same User signing in again after the session ran out keeps the chat's settings (control)
- *   B13e User one's message text never reaches User two, in four sign-in paths: her session ran out, a sign-in
- *        address opened in a new tab, the sign-in page reloaded, and a sign-in through another site. User two's box
- *        stays empty, his first send is his own, and none of his saved conversations holds her text
+ *   B13e User one's message text never reaches User two, in five sign-in paths: her session ran out, a sign-in
+ *        address opened in a new tab, the sign-in page reloaded, a sign-in through another site, and User two
+ *        signed in in another tab before her tab opens a link. User two's box stays empty, his first send is his
+ *        own, and none of his saved conversations holds her text; on the last path his header and first send hold
+ *        none of the link's settings either
  *   B13f a signed-in caller's link naming someone else's own agent never keeps it, for the Admin and for a User
  *   B14  the names answer held 3 s: the picker opens as a menu for an owner, the header never shows a raw id,
  *        and a message sent at once goes to the agent the User picked
@@ -462,6 +464,8 @@ const B13E_PATHS: Array<{
   label: string;
   key: 'prompt' | 'q';
   withSettings: boolean;
+  /** Also checks that none of the link's settings reach User two: his header and his first send. */
+  checksSettings?: boolean;
   /** Brings User two in, signed in, on the tab it returns; every chat send of that tab's context goes in `sends`. */
   signIn: (browser: Browser, link: string, sends: string[]) => Promise<Page>;
 }> = [
@@ -520,6 +524,27 @@ const B13E_PATHS: Array<{
       return page;
     },
   },
+  {
+    label: 'User two signs in in another tab, then her tab opens the link',
+    key: 'prompt',
+    withSettings: true,
+    checksSettings: true,
+    signIn: async (browser, link, sends) => {
+      const context = await watchedContext(browser, sends);
+      const page = await context.newPage();
+      await page.goto('/login');
+      await signInAs(page, 'one');
+      await page.getByTestId('text-input').waitFor();
+      // User two signs in in the same browser, as another tab does.
+      const signedIn = await context.request.post('/api/auth/login', {
+        data: { email: PEOPLE.two.email, password: PASSWORD },
+      });
+      expect(signedIn.status()).toBe(200);
+      await page.goto(link);
+      await page.waitForURL(/\/c\//, { timeout: 60_000 });
+      return page;
+    },
+  },
 ];
 
 for (const [index, path] of B13E_PATHS.entries()) {
@@ -543,6 +568,12 @@ for (const [index, path] of B13E_PATHS.entries()) {
     expect(sends[0]).not.toContain(text);
     expect(seen.body.text).toBe(`B13e-${index + 1} from User two`);
     expect(JSON.stringify(seen.saved)).not.toContain(text);
+    if (path.checksSettings) {
+      expect(seen.headers.filter((header) => /Threat Analyst/.test(header))).toEqual([]);
+      expect(JSON.stringify(seen.body)).not.toContain(MARKER);
+      expect(seen.body.model).not.toBe('mindstone/analyst');
+      expect(JSON.stringify(seen.saved)).not.toContain(MARKER);
+    }
     await page.context().close();
     // None of his saved conversations holds her text, and only his one send was added.
     const after = await savedConversations(two);

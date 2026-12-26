@@ -45,6 +45,21 @@ export function persistRedirectToSession(value: string): void {
 /** The account this browser tab was last signed in as (console #268). */
 export const SIGNED_IN_ACCOUNT_KEY = 'signed_in_account';
 
+/** The signed-in user's id as text, whichever of `id` and `_id` the answer holds; empty when it holds neither. */
+export function accountIdOf(user: { id?: unknown; _id?: unknown } | null | undefined): string {
+  const id = user?.id ?? user?._id;
+  return id == null ? '' : String(id);
+}
+
+/** `user` with its `id` set from `accountIdOf`, so every reader of the signed-in user finds it (console #268). */
+export function withAccountId<T extends { id?: unknown; _id?: unknown }>(
+  user: T | undefined,
+): T | undefined {
+  if (user == null) return user;
+  const id = accountIdOf(user);
+  return id === '' || user.id === id ? user : { ...user, id };
+}
+
 /** How a signed-in account relates to the one this tab was last signed in as. */
 export type TabAccount = 'same' | 'other' | 'unknown';
 

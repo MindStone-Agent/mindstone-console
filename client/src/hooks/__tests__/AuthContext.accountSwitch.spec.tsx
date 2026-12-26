@@ -2,8 +2,8 @@
  * @jest-environment @happy-dom/jest-environment
  */
 /**
- * One browser tab, one account after another (console #268). A new chat's settings (its endpoint, model and
- * instructions) are kept in the page's address, and a sign-in follows the address the last session left. So:
+ * One browser tab, one account after another (console #268): a model and settings are kept across a sign-in
+ * only for the tab's last account.
  *
  *   A1  an explicit logout lands on a plain /login: nothing of the open chat's address goes with it
  *   A1b the same when the logout request fails
@@ -13,19 +13,26 @@
  *   A5  a refreshed session that is another account (signed in from another tab) drops them too
  *   A6  a page opened while signed in, in a new tab, is not a sign-in: its link's settings stay (control)
  *   A7  only the chat settings go: the path, any other query key and the hash stay
- *
- * The chat settings include a new chat's message text and its send flag (`prompt`, `q`, `submit`): A2, A4 and A8
- * check them too, and A3 keeps them.
  *   A8  a sign-in through another site in a tab with no account remembered (the address the sign-in page stored)
  *       follows the path and drops the settings too
+ *   A9  a sign-in through the form, then a refreshed session of the same account, is one account: the link is
+ *       followed whole (control)
+ *   A10 a refreshed session's user reads with its id, as a signed-in one's does
+ *
+ * The chat settings include `prompt`, `q` and `submit`: A2, A4, A5 and A8 check them too, and A3 and A9 keep them.
+ * Each sign-in, refresh and logout answer here is the real controller's (`fixtures/authAnswers.json`, held to the
+ * controllers by `api/server/controllers/__tests__/authAnswerFixture.spec.js`).
  */
 import React from 'react';
 import { RecoilRoot } from 'recoil';
 import { MemoryRouter } from 'react-router-dom';
 import { render, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { TUser } from 'librechat-data-provider';
+import type { ReactNode } from 'react';
 import { SESSION_KEY, SIGNED_IN_ACCOUNT_KEY, withoutChatSettings } from '~/utils';
-import { AuthContextProvider } from '../AuthContext';
+import { AuthContextProvider, useAuthContext } from '../AuthContext';
+import authAnswers from './fixtures/authAnswers.json';
 
 const mockNavigate = jest.fn();
 jest.mock('react-router-dom', () => ({
@@ -65,14 +72,33 @@ const ONE_TEXT = 'MARKER-ONE-TEXT';
 /** User one's new chat as its address holds it: a configured agent, her instructions and her message. */
 const ONE_CHAT = `/c/new?endpoint=MindStone&model=mindstone%2Fanalyst&promptPrefix=${MARKER}&prompt=${ONE_TEXT}&submit=true`;
 
-/** Neither User one's message text nor its send flag is anywhere the page was sent. */
+/** None of User one's text, `prompt=` or `submit` is anywhere the page was sent. */
 function expectNoMessage() {
   expect(navigated()).not.toContain(ONE_TEXT);
   expect(navigated()).not.toContain('submit');
   expect(navigated()).not.toContain('prompt=');
 }
 
-function renderProvider(live = false) {
+/**
+ * A real controller's sign-in or refresh answer for `account`: its user's id fields, whichever of `_id` and `id` the
+ * answer carries, hold `account`.
+ */
+function answerFor(name: 'login' | 'refresh', account: string) {
+  const user: Record<string, unknown> = { ...authAnswers[name].user };
+  for (const key of ['_id', 'id']) {
+    if (key in user) user[key] = account;
+  }
+  return { ...authAnswers[name], user, token: `token-${account}` };
+}
+
+/** The user the page reads from the auth context, as every reader of the signed-in user does. */
+let readUser: TUser | undefined;
+function ReadUser() {
+  readUser = useAuthContext().user;
+  return null;
+}
+
+function renderProvider(live = false, children: ReactNode = <div />) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
@@ -81,7 +107,7 @@ function renderProvider(live = false) {
       <RecoilRoot>
         <MemoryRouter>
           <AuthContextProvider authConfig={{ loginRedirect: '/login', test: !live }}>
-            <div />
+            {children}
           </AuthContextProvider>
         </MemoryRouter>
       </RecoilRoot>
@@ -99,7 +125,16 @@ const navigated = () => JSON.stringify(mockNavigate.mock.calls);
 
 function signIn(id: string) {
   act(() => {
-    mockLogin.onSuccess({ user: { id, role: 'USER' }, token: `token-${id}` });
+    mockLogin.onSuccess(answerFor('login', id));
+  });
+  settle();
+}
+
+/** The page's refresh, the `call`th since the test began, answers as `account`. */
+function refreshAs(account: string, call = 0) {
+  const [, refresh] = mockRefreshMutate.mock.calls[call] as [unknown, Options];
+  act(() => {
+    refresh.onSuccess(answerFor('refresh', account));
   });
   settle();
 }
@@ -114,6 +149,7 @@ afterEach(() => {
   jest.useRealTimers();
   sessionStorage.clear();
   window.history.replaceState({}, '', '/');
+  readUser = undefined;
 });
 
 describe('one account after another in one tab (console #268)', () => {
@@ -121,7 +157,7 @@ describe('one account after another in one tab (console #268)', () => {
     window.history.replaceState({}, '', ONE_CHAT);
     renderProvider();
     act(() => {
-      mockLogout.onSuccess({ message: 'Logout successful' });
+      mockLogout.onSuccess(authAnswers.logout);
     });
     settle();
     expect(mockNavigate).toHaveBeenCalledWith('/login', { replace: true });
@@ -178,23 +214,18 @@ describe('one account after another in one tab (console #268)', () => {
     window.history.replaceState({}, '', ONE_CHAT);
     renderProvider(true);
     expect(mockRefreshMutate).toHaveBeenCalledTimes(1);
-    const [, refresh] = mockRefreshMutate.mock.calls[0] as [unknown, Options];
-    act(() => {
-      refresh.onSuccess({ user: { id: 'user-two', role: 'USER' }, token: 'token-two' });
-    });
-    settle();
+    refreshAs('user-two');
     expect(mockNavigate).toHaveBeenCalledWith('/c/new', { replace: true });
     expect(navigated()).not.toContain(MARKER);
+    expect(navigated()).not.toContain('analyst');
+    expectNoMessage();
+    expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe('user-two');
   });
 
   it("A6 a page opened while signed in, in a new tab, is not a sign-in: its link's settings stay (control)", () => {
     window.history.replaceState({}, '', ONE_CHAT);
     renderProvider(true);
-    const [, refresh] = mockRefreshMutate.mock.calls[0] as [unknown, Options];
-    act(() => {
-      refresh.onSuccess({ user: { id: 'user-one', role: 'USER' }, token: 'token-one' });
-    });
-    settle();
+    refreshAs('user-one');
     expect(mockNavigate).toHaveBeenCalledWith(ONE_CHAT, { replace: true });
   });
 
@@ -214,13 +245,32 @@ describe('one account after another in one tab (console #268)', () => {
     sessionStorage.setItem(SESSION_KEY, ONE_CHAT);
     window.history.replaceState({}, '', '/oauth/success');
     renderProvider(true);
-    const [, refresh] = mockRefreshMutate.mock.calls[0] as [unknown, Options];
-    act(() => {
-      refresh.onSuccess({ user: { id: 'user-two', role: 'USER' }, token: 'token-two' });
-    });
-    settle();
+    refreshAs('user-two');
     expect(mockNavigate).toHaveBeenCalledWith('/c/new', { replace: true });
     expect(navigated()).not.toContain(MARKER);
     expectNoMessage();
+  });
+
+  it('A9 a sign-in through the form, then a refreshed session of the same account, is one account: the link is followed whole (control)', () => {
+    window.history.replaceState({}, '', '/login');
+    const first = renderProvider(true);
+    signIn('user-one');
+    expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe('user-one');
+    first.unmount();
+    mockNavigate.mockClear();
+    // The tab then opens User one's link: the page loads again and its session is refreshed.
+    window.history.replaceState({}, '', ONE_CHAT);
+    renderProvider(true);
+    refreshAs('user-one', mockRefreshMutate.mock.calls.length - 1);
+    expect(mockNavigate).toHaveBeenCalledWith(ONE_CHAT, { replace: true });
+    expect(navigated()).toContain(ONE_TEXT);
+    expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe('user-one');
+  });
+
+  it("A10 a refreshed session's user reads with its id, as a signed-in one's does", () => {
+    window.history.replaceState({}, '', '/c/new');
+    renderProvider(true, <ReadUser />);
+    refreshAs('user-two');
+    expect(readUser?.id).toBe('user-two');
   });
 });

@@ -3,6 +3,7 @@
  * Mutation check for a caller's own agents in the Console (console #268): the names route's own-agent names and
  * purposes and its shared-cache rule (api/server/routes/mindstoneModelNames.js), the picker's "Your agents" group
  * and its never-an-id rule (EndpointItem.tsx, useEndpoints.ts with useMindStoneModelNames.ts, the header in utils.ts),
+ * the names without bidi controls in the favorites and the mention list (FavoriteItem.tsx, useMindStoneModelNames.ts),
  * the conversation row's caption, which never names another agent (useMindStoneModelNames.ts, read by Convo.tsx and
  * ConvoLink.tsx), and one account after another in one tab: a User agent's model the caller's list doesn't hold is
  * never kept (buildDefaultConvo.ts), and nothing the last account's chat left in the address reaches the next
@@ -39,6 +40,7 @@ const API = 'api';
 
 const ROUTE = 'api/server/routes/mindstoneModelNames.js';
 const NAMES_HOOK = 'client/src/hooks/Endpoint/useMindStoneModelNames.ts';
+const FAVORITE = 'client/src/components/Nav/Favorites/FavoriteItem.tsx';
 const ENDPOINTS_HOOK = 'client/src/hooks/Endpoint/useEndpoints.ts';
 const ITEM = 'client/src/components/Chat/Menus/Endpoints/components/EndpointItem.tsx';
 const BUILD_CONVO = 'client/src/utils/buildDefaultConvo.ts';
@@ -50,6 +52,8 @@ const NAMES_SPEC = 'server/routes/__tests__/mindstoneModelNamesOwnAgents.spec.js
 const PICKER_SPEC =
   'src/components/Chat/Menus/Endpoints/components/__tests__/EndpointItem.ownAgents.spec.tsx';
 const CAPTION_SPEC = 'src/components/Conversations/__tests__/Convo.agentName.spec.tsx';
+const MENTION_SPEC = 'src/components/Chat/Menus/Endpoints/__tests__/mindstoneNames.test.ts';
+const FAVORITE_SPEC = 'src/components/Nav/Favorites/tests/FavoriteItem.spec.tsx';
 const CONVO_SPEC = 'src/utils/__tests__/buildDefaultConvo.removedAgent.spec.ts';
 const SWITCH_SPEC = 'src/hooks/__tests__/AuthContext.accountSwitch.spec.tsx';
 
@@ -117,6 +121,20 @@ const A4 = account(
   'A4 a sign-in in a tab with no account remembered follows the path and drops the chat settings',
 );
 const A1B = account('A1b a logout whose request fails still lands on a plain /login');
+const A5 = account(
+  'A5 a refreshed session that is another account follows the path and drops the chat settings',
+);
+const A10 = account("A10 a refreshed session's user reads with its id, as a signed-in one's does");
+const MENTION_BIDI = [
+  CLIENT,
+  MENTION_SPEC,
+  'a model in the "@" mention list reads a name holding bidi controls in order without them, and as its id when nothing else is left',
+];
+const FAVORITE_BIDI = [
+  CLIENT,
+  FAVORITE_SPEC,
+  'a MindStone agent as a favourite (#56) shows a name holding bidi controls in order without them, in its text and its label',
+];
 const A7 = account('A7 only the chat settings go: the path, any other query key and the hash stay');
 const A8 = account(
   'A8 a sign-in through another site in a tab with no account remembered follows the path and drops the settings',
@@ -332,7 +350,7 @@ const MUTANTS = [
   },
   {
     id: 'MS7',
-    name: "a new chat's message text and send flag (prompt, q, submit) kept when the chat settings are dropped",
+    name: 'the prompt, q and submit keys kept when the chat settings are dropped',
     edits: [
       {
         file: REDIRECT,
@@ -354,6 +372,30 @@ const MUTANTS = [
       },
     ],
     kills: [A1B],
+  },
+  {
+    id: 'MS9',
+    name: "the signed-in account read from the answer's `id` only",
+    edits: [
+      {
+        file: REDIRECT,
+        find: '  const id = user?.id ?? user?._id;\n',
+        replace: '  const id = user?.id;\n',
+      },
+    ],
+    kills: [A5],
+  },
+  {
+    id: 'MS10',
+    name: 'the signed-in user kept as the answer gave it',
+    edits: [
+      {
+        file: AUTH,
+        find: '        const user = withAccountId(userContext.user);\n',
+        replace: '        const user = userContext.user;\n',
+      },
+    ],
+    kills: [A10],
   },
   {
     id: 'MB1',
@@ -379,6 +421,30 @@ const MUTANTS = [
       },
     ],
     kills: [CV4],
+  },
+  {
+    id: 'MB3',
+    name: 'the mention list shows a name with its bidi controls',
+    edits: [
+      {
+        file: NAMES_HOOK,
+        find: '  const name = isMindStone ? withoutBidiControls(names?.[model]) : undefined;\n',
+        replace: '  const name = isMindStone ? names?.[model] : undefined;\n',
+      },
+    ],
+    kills: [MENTION_BIDI],
+  },
+  {
+    id: 'MB4',
+    name: 'the favorites list shows a name with its bidi controls',
+    edits: [
+      {
+        file: FAVORITE,
+        find: '      (isMindStoneModel ? withoutBidiControls(mindStoneNames?.[props.item.model]) : undefined) ??\n',
+        replace: '      (isMindStoneModel ? mindStoneNames?.[props.item.model] : undefined) ??\n',
+      },
+    ],
+    kills: [FAVORITE_BIDI],
   },
   {
     id: 'MS4',

@@ -26,6 +26,8 @@ import {
   SESSION_KEY,
   isSafeRedirect,
   getPostLoginRedirect,
+  accountIdOf,
+  withAccountId,
   withoutChatSettings,
   recordSignedInAccount,
   clearComposerDraftStorage,
@@ -98,7 +100,8 @@ const AuthContextProvider = ({
   const setUserContext = useMemo(
     () =>
       debounce((userContext: TUserContext & { signIn?: boolean }) => {
-        const { token, isAuthenticated, user, redirect, signIn = false } = userContext;
+        const { token, isAuthenticated, redirect, signIn = false } = userContext;
+        const user = withAccountId(userContext.user);
         setUser(user);
         setToken(token);
         setTokenHeader(token);
@@ -122,9 +125,7 @@ const AuthContextProvider = ({
         const searchParams = new URLSearchParams(window.location.search);
         const postLoginRedirect = getPostLoginRedirect(searchParams);
         /** A model and settings are kept across a sign-in only for the tab's last account (console #268). */
-        const account = isAuthenticated
-          ? recordSignedInAccount(user?.id == null ? null : String(user.id))
-          : 'same';
+        const account = isAuthenticated ? recordSignedInAccount(accountIdOf(user)) : 'same';
         const dropsChatSettings = account === 'other' || (account === 'unknown' && signIn);
 
         const logoutRedirect = logoutRedirectRef.current;
