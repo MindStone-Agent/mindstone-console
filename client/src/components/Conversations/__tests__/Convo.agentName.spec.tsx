@@ -1,7 +1,8 @@
 /**
  * A MindStone conversation's row in the list says who it is with (MindStone-Agent #417): the
  * icon shows the agent's name as a tooltip but is hidden from screen readers, so the row's
- * button carries the name as its accessible description, as text, and follows a rename.
+ * button carries the name as its accessible description, as text, and follows a rename. Since
+ * console #268 that description is also a visible caption under the row's title (CV1 to CV3).
  */
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
@@ -149,7 +150,8 @@ describe("a MindStone conversation's row names its agent for screen readers", ()
     await waitFor(() =>
       expect(row()).toHaveAccessibleDescription('com_ui_conversation_agent:Juniper'),
     );
-    expect(screen.getByTestId('convo-agent-name')).toHaveClass('sr-only');
+    // Shown, not for screen readers alone (console #268): CV1 below.
+    expect(screen.getByTestId('convo-agent-name')).not.toHaveClass('sr-only');
   });
 
   it('keeps markup in a name as text', async () => {
@@ -183,3 +185,86 @@ describe("a MindStone conversation's row names its agent for screen readers", ()
     expect(row()).not.toHaveAttribute('aria-describedby');
   });
 });
+
+describe("each conversation row's visible agent caption (console #268)", () => {
+  const OWN = 'mindstone/ua-a1research0001';
+  const NAMES = { 'mindstone/default': 'Juniper', [OWN]: 'Research' };
+
+  it('CV1 shows "With <name>" under the title, for a configured agent and for the caller\'s own, and it is the row\'s description', async () => {
+    for (const [model, name] of [
+      ['mindstone/default', 'Juniper'],
+      [OWN, 'Research'],
+    ]) {
+      const { unmount } = renderCaptionRow(NAMES, { ...conversation, model });
+      const caption = await screen.findByTestId('convo-agent-name');
+      expect(caption.textContent).toBe(`com_ui_conversation_agent:${name}`);
+      // Visible: no class or attribute hides it.
+      expect(caption).not.toHaveClass('sr-only');
+      expect(caption).toBeVisible();
+      expect(caption).toHaveAttribute('title', name);
+      // Under the title, in the same row button, and read out once, as the row's description.
+      const title = screen.getByText('Pump maintenance');
+      // The title's text, in the title's own box, in the column that holds the caption too.
+      expect(caption.parentElement).toBe(title.parentElement?.parentElement);
+      expect(
+        title.compareDocumentPosition(caption) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(row()).toHaveAttribute('aria-describedby', caption.id);
+      expect(row()).toHaveAccessibleDescription(`com_ui_conversation_agent:${name}`);
+      unmount();
+    }
+  });
+
+  it("CV2 no caption for a model the names don't hold: never another agent's name", async () => {
+    for (const model of ['mindstone/ua-zz0000000001', 'mindstone/ops', 'mindstone/gone']) {
+      const { unmount } = renderCaptionRow(NAMES, { ...conversation, model });
+      await namesSettled();
+      expect([model, screen.queryByTestId('convo-agent-name')]).toEqual([model, null]);
+      expect(row()).not.toHaveAttribute('aria-describedby');
+      const text = row().textContent ?? '';
+      expect([model, /Juniper|Research/.test(text)]).toEqual([model, false]);
+      unmount();
+      mockGet.mockReset();
+    }
+  });
+
+  it('CV3 the name is text, never markup, and is cut to one line by CSS with the whole name kept', async () => {
+    const markup = '"><img src=x onerror=window.__cv3=1>';
+    const long = `Research ${'and more '.repeat(10)}`.trim();
+    for (const name of [markup, long]) {
+      const { unmount } = renderCaptionRow({ [OWN]: name }, { ...conversation, model: OWN });
+      const caption = await screen.findByTestId('convo-agent-name');
+      expect(caption.textContent).toBe(`com_ui_conversation_agent:${name}`);
+      expect(caption).toHaveClass('truncate');
+      expect(caption).toHaveAttribute('title', name);
+      expect(document.querySelector('img, [onerror]')).toBeNull();
+      unmount();
+      mockGet.mockReset();
+    }
+  });
+
+  it('CV4 a name holding bidi controls (U+202A to U+202E, U+2066 to U+2069) reads in order without them', async () => {
+    const name = '\u202ERe\u2067sea\u2069rch\u202C\u202A\u202B\u202D\u2066\u2068';
+    renderCaptionRow({ [OWN]: name }, { ...conversation, model: OWN });
+    const caption = await screen.findByTestId('convo-agent-name');
+    expect(caption.textContent).toBe('com_ui_conversation_agent:Research');
+    expect(caption).toHaveAttribute('title', 'Research');
+    expect(row()).toHaveAccessibleDescription('com_ui_conversation_agent:Research');
+  });
+});
+
+/** One row, unmountable, for the caption rows: each renders a few conversations in turn. */
+function renderCaptionRow(names: Record<string, string>, convo: TConversation) {
+  mockGet.mockResolvedValue({ names });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+    logger: { log: () => undefined, warn: () => undefined, error: () => undefined },
+  });
+  return render(
+    <QueryClientProvider client={client}>
+      <DndProvider backend={HTML5Backend}>
+        <Conversation conversation={convo} retainView={jest.fn()} toggleNav={jest.fn()} />
+      </DndProvider>
+    </QueryClientProvider>,
+  );
+}

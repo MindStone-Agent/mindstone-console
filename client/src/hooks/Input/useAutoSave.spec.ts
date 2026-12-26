@@ -46,6 +46,7 @@ import {
 import { markPastedTextFile } from '~/utils/files';
 import store from '~/store';
 import { useAutoSave } from '~/hooks';
+import { ownTabStorage } from 'test/storageOwner';
 
 const mockSetValue = jest.fn();
 const mockGetDraft = getDraft as jest.Mock;
@@ -65,6 +66,7 @@ const markTabGone = (tabId: string): void => localStorage.removeItem(`librechat-
 
 beforeEach(() => {
   localStorage.clear();
+  ownTabStorage();
   (useRecoilValue as jest.Mock).mockImplementation((atom) => {
     if (atom === store.saveDrafts) return true;
     return undefined;
@@ -258,6 +260,7 @@ describe('useAutoSave — ask-answer draft swap', () => {
 
   afterEach(() => {
     localStorage.clear();
+    ownTabStorage();
   });
 
   it('stashes the conversation draft and empties the box when answer mode takes the key', () => {
@@ -597,6 +600,7 @@ describe('useAutoSave — file cache updates', () => {
      * tab clearing it, a quota failure, private browsing. The attachment the user
      * just added is still in the composer either way. */
     localStorage.clear();
+    ownTabStorage();
     act(() => {
       rerender({ fileList: [persistedRecord] });
     });

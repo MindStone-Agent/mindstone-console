@@ -2,6 +2,7 @@ import React from 'react';
 import { RecoilRoot } from 'recoil';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { LocalStorageKeys, Tools } from 'librechat-data-provider';
+import { ownTabStorage } from 'test/storageOwner';
 import { useToolToggle } from '../useToolToggle';
 
 /**
@@ -44,6 +45,7 @@ describe('useToolToggle — defaultPinnedTools seeding (real localStorage)', () 
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
+    ownTabStorage();
     mockStartupConfig = undefined;
   });
 

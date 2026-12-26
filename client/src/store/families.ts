@@ -27,6 +27,7 @@ import {
   logger,
 } from '~/utils';
 import { useSetConvoContext } from '~/Providers/SetConvoContext';
+import { saveLocalStorageItem } from '~/utils/localStorage';
 
 const submissionKeysAtom = atom<(string | number)[]>({
   key: 'submissionKeys',
@@ -80,19 +81,19 @@ const conversationByIndex = atomFamily<TConversation | null, string | number>({
           oldValue,
         });
         if (newValue?.assistant_id != null && newValue.assistant_id) {
-          localStorage.setItem(
+          saveLocalStorageItem(
             `${LocalStorageKeys.ASST_ID_PREFIX}${index}${newValue.endpoint}`,
             newValue.assistant_id,
           );
         }
         if (newValue?.agent_id != null && !isEphemeralAgentId(newValue.agent_id)) {
-          localStorage.setItem(`${LocalStorageKeys.AGENT_ID_PREFIX}${index}`, newValue.agent_id);
+          saveLocalStorageItem(`${LocalStorageKeys.AGENT_ID_PREFIX}${index}`, newValue.agent_id);
         }
         if (newValue?.spec != null && newValue.spec) {
-          localStorage.setItem(LocalStorageKeys.LAST_SPEC, newValue.spec);
+          saveLocalStorageItem(LocalStorageKeys.LAST_SPEC, newValue.spec);
         }
         if (newValue?.tools && Array.isArray(newValue.tools)) {
-          localStorage.setItem(
+          saveLocalStorageItem(
             LocalStorageKeys.LAST_TOOLS,
             JSON.stringify(newValue.tools.filter((el) => !!el)),
           );
@@ -106,7 +107,7 @@ const conversationByIndex = atomFamily<TConversation | null, string | number>({
 
         const convoToStore = { ...newValue };
         clearModelForNonEphemeralAgent(convoToStore);
-        localStorage.setItem(
+        saveLocalStorageItem(
           `${LocalStorageKeys.LAST_CONVO_SETUP}_${index}`,
           JSON.stringify(convoToStore),
         );

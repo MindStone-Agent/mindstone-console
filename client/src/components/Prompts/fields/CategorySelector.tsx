@@ -6,6 +6,7 @@ import { LocalStorageKeys } from 'librechat-data-provider';
 import { useFormContext, Controller } from 'react-hook-form';
 import type { MenuItemProps } from '@librechat/client';
 import type { ReactNode } from 'react';
+import { saveLocalStorageItem } from '~/utils/localStorage';
 import { usePromptGroupsContext } from '~/Providers';
 import { useCategories } from '~/hooks';
 import { cn } from '~/utils';
@@ -69,7 +70,7 @@ const CategorySelector: React.FC<CategorySelectorProps> = ({
         if (formContext && setValue) {
           setValue('category', value, { shouldDirty: false });
         }
-        localStorage.setItem(LocalStorageKeys.LAST_PROMPT_CATEGORY, value);
+        saveLocalStorageItem(LocalStorageKeys.LAST_PROMPT_CATEGORY, value);
         onValueChange?.(value);
         setIsOpen(false);
       },

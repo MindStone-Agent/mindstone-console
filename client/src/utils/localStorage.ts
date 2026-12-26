@@ -1,4 +1,146 @@
-import { LocalStorageKeys, TConversation, isUUID } from 'librechat-data-provider';
+import {
+  LocalStorageKeys,
+  LOCAL_STORAGE_KEYS_NOT_PER_USER,
+  TConversation,
+  isUUID,
+} from 'librechat-data-provider';
+import { accountIdOf } from './redirect';
+
+/** The keys, and key prefixes, one account's own client state is kept under: every
+ * `LocalStorageKeys` value except those `LOCAL_STORAGE_KEYS_NOT_PER_USER` lists with its reason. A
+ * key added to the enum is cleared with the session unless it is listed there. */
+const PER_USER_STORAGE_KEYS = (Object.values(LocalStorageKeys) as string[]).filter(
+  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),
+);
+
+/** Whether `key` is one of the per-user keys, or starts with one. */
+const isPerUserStorageKey = (key: string): boolean =>
+  PER_USER_STORAGE_KEYS.some((prefix) => key.startsWith(prefix));
+
+/** Whether localStorage holds any account's own client state: a per-user key other than the owner (console #268). */
+export function hasPerUserStorage(): boolean {
+  return Object.keys(localStorage).some(
+    (key) => key !== LocalStorageKeys.STORAGE_OWNER && isPerUserStorageKey(key),
+  );
+}
+
+/**
+ * Whether the per-user data in localStorage may belong to another account than `user` (console #268). With no owner
+ * written, any per-user data counts as another account's (data saved before the owner was kept); with none, there is
+ * nothing to clear. Once an owner is written, an account id that is empty on either side is never the same account.
+ * Storage that can't be read holds nothing to clear.
+ */
+export function storageOwnerDiffers(
+  user: { id?: unknown; _id?: unknown } | null | undefined,
+): boolean {
+  try {
+    const owner = localStorage.getItem(LocalStorageKeys.STORAGE_OWNER);
+    if (owner == null) return hasPerUserStorage();
+    const id = accountIdOf(user);
+    return owner === '' || id === '' || owner !== id;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Writes `user` as the owner of the per-user data in localStorage (console #268), the only writer of the owner. The
+ * owner is written only over itself: when it names another account, or none, the per-user data is cleared first, in
+ * the same task, so data another tab saved meanwhile never stays under this account.
+ */
+export function recordStorageOwner(user: { id?: unknown; _id?: unknown } | null | undefined): void {
+  try {
+    const id = accountIdOf(user);
+    if (localStorage.getItem(LocalStorageKeys.STORAGE_OWNER) !== id) {
+      clearLocalStorage();
+    }
+    localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, id);
+  } catch {
+    // Storage that can't be written holds no per-user data either.
+  }
+}
+
+/** The account this tab is signed in as, for the write guard (console #268); empty while it is signed out. */
+let storageTabAccount = '';
+
+/** Set for the rest of this page once a signed-in tab's per-user save is refused (console #268): the owner names
+ * another account or none. Nothing unsets it; a reload starts a new page. */
+let savesRefused = false;
+
+/** Starts the guard over as a new page does (console #268); for tests, whose page outlives one row. */
+export function resetStorageGuardForTests(): void {
+  storageTabAccount = '';
+  savesRefused = false;
+}
+
+/** Records a refused save of this tab's per-user data, when the tab is signed in. */
+function noteRefusedSave(): void {
+  if (storageTabAccount !== '') {
+    savesRefused = true;
+  }
+}
+
+/**
+ * Whether this tab may make a deletion on its own (console #268): a cleanup, a retry, a deletion nobody clicked. Not
+ * once a per-user save of this signed-in tab was refused in this page, or would be now (the owner is another
+ * account or none). Its records of other tabs' work are then missing, so it can't tell what they still hold or sent.
+ * A file may be left behind; none is deleted. A deletion the person clicks for a file doesn't ask this.
+ */
+export function deferredDeletionsAllowed(): boolean {
+  if (storageTabAccount !== '' && !storageOwnedByThisTab()) {
+    noteRefusedSave();
+  }
+  return !savesRefused;
+}
+
+/** Sets the account this tab is signed in as, or none for `undefined` (console #268). */
+export function setStorageTabAccount(
+  user: { id?: unknown; _id?: unknown } | null | undefined,
+): void {
+  storageTabAccount = accountIdOf(user);
+}
+
+/**
+ * Whether this tab may save per-user data (console #268): the owner written for the browser is the account this tab
+ * is signed in as. No owner (a logout elsewhere removed it) or another account's (a sign-in elsewhere wrote it)
+ * refuses the save, as does a tab that is signed out or storage that can't be read.
+ */
+export function storageOwnedByThisTab(): boolean {
+  if (storageTabAccount === '') return false;
+  try {
+    const owner = localStorage.getItem(LocalStorageKeys.STORAGE_OWNER);
+    return owner != null && owner === storageTabAccount;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The one way the client writes localStorage (console #268). A per-user key is written only while this tab owns the
+ * browser's per-user data (`storageOwnedByThisTab`); any other key is written as `setItem` writes it. Says whether it
+ * wrote; throws what `setItem` throws.
+ */
+export function saveLocalStorageItem(key: string, value: string): boolean {
+  if (key === LocalStorageKeys.STORAGE_OWNER) {
+    // Written only by `recordStorageOwner`, which clears first when it changes.
+    return false;
+  }
+  if (isPerUserStorageKey(key) && !storageOwnedByThisTab()) {
+    noteRefusedSave();
+    return false;
+  }
+  localStorage.setItem(key, value);
+  return true;
+}
+
+/** localStorage for a library that takes a storage object, with its writes through `saveLocalStorageItem`. */
+export const guardedLocalStorage = {
+  getItem: (key: string): string | null => localStorage.getItem(key),
+  setItem: (key: string, value: string): void => {
+    saveLocalStorageItem(key, value);
+  },
+  removeItem: (key: string): void => localStorage.removeItem(key),
+};
 
 export function getLocalStorageItems() {
   const items = {
@@ -41,6 +183,8 @@ export function clearComposerDraftStorage() {
   });
 }
 
+/** Clears the client state a session leaves in localStorage: on signing out, and when an open tab
+ * loads fresh for the account now signed in. */
 export function clearLocalStorage(skipFirst?: boolean) {
   /** Ahead of `skipFirst`: that exception exists to preserve the first pane's settings, and a
    * shared browser is no place to make an exception for someone else's writing. */
@@ -50,18 +194,7 @@ export function clearLocalStorage(skipFirst?: boolean) {
     if (skipFirst === true && key.endsWith('0')) {
       return;
     }
-    if (
-      key.startsWith(LocalStorageKeys.LAST_MCP_) ||
-      key.startsWith(LocalStorageKeys.LAST_CODE_TOGGLE_) ||
-      key.startsWith(LocalStorageKeys.LAST_MEMORY_TOGGLE_) ||
-      key.startsWith(LocalStorageKeys.ASST_ID_PREFIX) ||
-      key.startsWith(LocalStorageKeys.AGENT_ID_PREFIX) ||
-      key.startsWith(LocalStorageKeys.LAST_CONVO_SETUP) ||
-      key === LocalStorageKeys.LAST_SPEC ||
-      key === LocalStorageKeys.LAST_TOOLS ||
-      key === LocalStorageKeys.LAST_MODEL ||
-      key === LocalStorageKeys.FILES_TO_DELETE
-    ) {
+    if (isPerUserStorageKey(key)) {
       localStorage.removeItem(key);
     }
   });

@@ -115,7 +115,16 @@ jest.mock('~/store', () => ({
   },
 }));
 
+import { LocalStorageKeys } from 'librechat-data-provider';
+import {
+  saveLocalStorageItem,
+  setStorageTabAccount,
+  resetStorageGuardForTests,
+} from '~/utils/localStorage';
 import useNewConvo, { clearInheritedAgentWorkspace } from '../useNewConvo';
+
+/** Each row starts the save guard over, as a new page does (console #268). */
+afterEach(() => resetStorageGuardForTests());
 
 describe('clearInheritedAgentWorkspace', () => {
   const workspaceBinding = [{ environmentId: 'machine-a', workspaceId: 'project-a' }];
@@ -227,5 +236,33 @@ describe('useNewConvo reset cleanup', () => {
 
     expect(mockStorePendingDiscardIds).toHaveBeenCalledWith(0, ['inflight-paste']);
     expect(mockPendingDiscardIds).toEqual(new Set(['inflight-paste']));
+  });
+});
+
+describe('useNewConvo reset cleanup in a tab whose saves are refused (console #268)', () => {
+  it("TS3 the new conversation's discard sends no deletion request once this tab's save was refused", () => {
+    jest.clearAllMocks();
+    mockDeleteFiles.mockResolvedValue({});
+    mockForeignClaims.clear();
+    mockFiles.clear();
+    mockFiles.set('own-file', {
+      file_id: 'own-file',
+      temp_file_id: 'client-own-file',
+      filepath: '/uploads/own-file.txt',
+      source: 'local',
+    });
+    // Signed in as User one while User two owns the browser's saved data: this tab's save is refused.
+    setStorageTabAccount({ id: 'user-one' });
+    localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, 'user-two');
+    expect(saveLocalStorageItem(`${LocalStorageKeys.TEXT_DRAFT}new`, 'x')).toBe(false);
+    const { result } = renderHook(() => useNewConvo());
+
+    act(() => {
+      result.current.newConversation();
+    });
+
+    expect(mockDeleteFiles).not.toHaveBeenCalled();
+    setStorageTabAccount(undefined);
+    localStorage.clear();
   });
 });

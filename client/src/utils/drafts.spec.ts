@@ -28,6 +28,7 @@ import {
   removePendingTextAttachmentDraft,
   setPendingTextAttachmentDraft,
 } from './drafts';
+import { ownTabStorage } from 'test/storageOwner';
 import { markPasteSubmitted } from './files';
 
 describe('new-conversation draft tokens', () => {
@@ -218,6 +219,7 @@ describe('applyPendingPastesToDraft', () => {
 describe('clearComposerDrafts', () => {
   beforeEach(() => {
     localStorage.clear();
+    ownTabStorage();
   });
 
   it('clears pane-scoped pending and new-chat keys without touching another pane', () => {
@@ -259,6 +261,7 @@ describe('clearComposerDrafts', () => {
 describe('pending paste encoding', () => {
   beforeEach(() => {
     localStorage.clear();
+    ownTabStorage();
   });
 
   /** Past the argument limit that a spread into String.fromCharCode blows */
@@ -287,6 +290,7 @@ const markTabLive = (tabId: string, seenAt = Date.now()): void =>
 describe('browser tab ownership of unsaved-chat drafts', () => {
   beforeEach(() => {
     localStorage.clear();
+    ownTabStorage();
     sessionStorage.clear();
   });
 
@@ -799,6 +803,7 @@ describe('browser tab ownership of unsaved-chat drafts', () => {
 describe('migrateFilesDraft', () => {
   beforeEach(() => {
     localStorage.clear();
+    ownTabStorage();
   });
 
   it('moves the record to the destination key', () => {
@@ -861,6 +866,7 @@ describe('migrateFilesDraft', () => {
 describe('migrateTextDraft', () => {
   beforeEach(() => {
     localStorage.clear();
+    ownTabStorage();
   });
 
   it('moves the draft and reports that it did', () => {
@@ -880,6 +886,7 @@ describe('migrateTextDraft', () => {
 describe('setDraft persistExact', () => {
   beforeEach(() => {
     localStorage.clear();
+    ownTabStorage();
   });
 
   it('drops a one-character value by default', () => {

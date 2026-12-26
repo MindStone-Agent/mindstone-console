@@ -31,6 +31,7 @@ import {
   takeRetainedFileDeletions,
 } from '~/utils';
 import { useGetFiles, useDeleteFilesMutation } from '~/data-provider';
+import { deferredDeletionsAllowed } from '~/utils/localStorage';
 import useNewConvo from '~/hooks/useNewConvo';
 import store from '~/store';
 
@@ -172,6 +173,11 @@ export default function useNewChat({
   useEffect(() => {
     const retained = takeRetainedFileDeletions();
     if ((pendingDiscardIds.length === 0 && retained.length === 0) || fileList == null) {
+      return;
+    }
+    /** A tab whose saves are refused can't see what its account's other tabs hold or sent, so it
+     * retries no deletion (console #268): the work is left where it is. */
+    if (!deferredDeletionsAllowed()) {
       return;
     }
     /** Another mounted instance is already running this pass. Ask for a later one rather than
@@ -400,7 +406,8 @@ export default function useNewChat({
        * are excluded, because those hold exactly what this discard is throwing away. */
       const claimedElsewhere = collectForeignAttachmentClaims([draftId, pendingId], index);
       const discardable = deletable.filter((record) => !claimedElsewhere.has(record.file_id));
-      if (discardable.length > 0) {
+      /** Not from a tab whose saves are refused (console #268): those claims may be missing. */
+      if (discardable.length > 0 && deferredDeletionsAllowed()) {
         mutateAsync({ files: discardable })
           .then((result) => {
             const failedIds = failedFileIdsFrom(result);

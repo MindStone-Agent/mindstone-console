@@ -7,10 +7,12 @@ import {
   cleanupTimestampedStorage,
   migrateExistingEntries,
 } from '../timestamps';
+import { ownTabStorage } from 'test/storageOwner';
 
 describe('timestamps', () => {
   beforeEach(() => {
     localStorage.clear();
+    ownTabStorage();
     jest.clearAllMocks();
   });
 

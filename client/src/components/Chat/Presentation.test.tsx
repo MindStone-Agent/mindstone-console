@@ -1,9 +1,15 @@
 import React from 'react';
 import { useSetAtom } from 'jotai';
 import { RecoilRoot, useSetRecoilState } from 'recoil';
+import { LocalStorageKeys } from 'librechat-data-provider';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { TConversation } from 'librechat-data-provider';
 import type { Artifact } from '~/common';
+import {
+  saveLocalStorageItem,
+  setStorageTabAccount,
+  resetStorageGuardForTests,
+} from '~/utils/localStorage';
 import { activeSubagentPanel } from '~/components/Chat/Subagents/state';
 import { ChatSurfaceHarness } from 'test/harness';
 import Presentation from './Presentation';
@@ -61,8 +67,9 @@ jest.mock('~/hooks/Artifacts/useResetArtifactsOnConversationChange', () => ({
   default: jest.fn(),
 }));
 
+const mockDeleteFiles = jest.fn();
 jest.mock('~/data-provider', () => ({
-  useDeleteFilesMutation: () => ({ mutateAsync: jest.fn() }),
+  useDeleteFilesMutation: () => ({ mutateAsync: mockDeleteFiles }),
   useParentSubagentsQuery: (conversationId: string, config?: unknown) =>
     mockUseParentSubagentsQuery(conversationId, config),
 }));
@@ -141,6 +148,9 @@ const SelectAgentConversation = () => {
   );
 };
 
+/** Each row starts the save guard over, as a new page does (console #268). */
+afterEach(() => resetStorageGuardForTests());
+
 describe('Presentation Artifact loading', () => {
   it('loads the Artifact panel bundle only when the panel is opened', async () => {
     const testGlobal = globalThis as typeof globalThis & {
@@ -202,5 +212,41 @@ describe('Presentation Artifact loading', () => {
     fireEvent.click(screen.getByRole('button', { name: mockOpenArtifactLabel }));
     expect(await screen.findByText(mockArtifactPanelLabel)).toBeInTheDocument();
     expect(screen.queryByText(mockChildPanelLabel)).not.toBeInTheDocument();
+  });
+});
+
+describe('Presentation in a tab whose saves are refused (console #268)', () => {
+  it("TS4 the temporary files recorded for deletion get no deletion request at load once this tab's save was refused", () => {
+    mockDeleteFiles.mockClear();
+    localStorage.setItem(
+      LocalStorageKeys.FILES_TO_DELETE,
+      JSON.stringify({
+        'temp-file': {
+          file_id: 'temp-file',
+          temp_file_id: 'client-temp-file',
+          filepath: '/uploads/temp-file.txt',
+          source: 'local',
+          embedded: false,
+        },
+      }),
+    );
+    // Signed in as User one while User two owns the browser's saved data: this tab's save is refused.
+    setStorageTabAccount({ id: 'user-one' });
+    localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, 'user-two');
+    expect(saveLocalStorageItem(`${LocalStorageKeys.TEXT_DRAFT}new`, 'x')).toBe(false);
+
+    render(
+      <ChatSurfaceHarness>
+        <RecoilRoot>
+          <Presentation>
+            <div />
+          </Presentation>
+        </RecoilRoot>
+      </ChatSurfaceHarness>,
+    );
+
+    expect(mockDeleteFiles).not.toHaveBeenCalled();
+    setStorageTabAccount(undefined);
+    localStorage.clear();
   });
 });

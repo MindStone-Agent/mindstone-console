@@ -11,6 +11,7 @@ import {
   Providers,
   QueryKeys,
   inferMimeType,
+  LocalStorageKeys,
   excelMimeTypes,
   EToolResources,
   EModelEndpoint,
@@ -32,6 +33,7 @@ import type {
 } from 'librechat-data-provider';
 import type { QueryClient } from '@tanstack/react-query';
 import type { ExtendedFile } from '~/common';
+import { saveLocalStorageItem } from './localStorage';
 
 export const partialTypes = ['text/x-'];
 
@@ -727,7 +729,7 @@ export const isPastedTextFileMarked = (fileId?: string | null): boolean =>
  * suspended tab still holding cleanup work, which is the same bug again with a longer fuse. The
  * ledger is bounded by count instead, evicting the oldest entries only when it would otherwise
  * grow without limit, since running out of origin quota would break draft writes for everyone. */
-const SUBMITTED_PASTES_STORAGE_KEY = 'librechat-submitted-paste-file-ids';
+const SUBMITTED_PASTES_STORAGE_KEY: string = LocalStorageKeys.SUBMITTED_PASTES;
 const SUBMITTED_PASTE_LIMIT = 5000;
 
 type SubmittedPastes = Record<string, number>;
@@ -778,13 +780,17 @@ export const markPasteSubmitted = (fileId?: string | null): void => {
   }
   const bounded = Object.fromEntries(entries);
   try {
-    localStorage.setItem(SUBMITTED_PASTES_STORAGE_KEY, JSON.stringify(bounded));
-    submittedPastesCache = null;
+    if (saveLocalStorageItem(SUBMITTED_PASTES_STORAGE_KEY, JSON.stringify(bounded))) {
+      submittedPastesCache = null;
+      return;
+    }
   } catch {
-    /** The write is the protection, so a failure has to be remembered in memory at least: this
-     * tab's own cleanup must not turn around and delete what it just sent. */
-    submittedPastesCache = { raw: submittedPastesCache?.raw ?? null, ids: bounded };
+    // Remembered below, as a refused save is.
   }
+  /** The write is the protection, so a failure, or a save refused while another account owns the
+   * saved data (console #268), has to be remembered in memory at least: this tab's own cleanup
+   * must not turn around and delete what it just sent. */
+  submittedPastesCache = { raw: submittedPastesCache?.raw ?? null, ids: bounded };
 };
 
 export const isPasteSubmitted = (fileId?: string | null): boolean =>
@@ -1011,6 +1017,13 @@ export const storePendingDiscardIds = (index: number, ids: string[]): void => {
   } catch {
     // Privacy-blocked storage cannot persist deferred discards across reloads.
   }
+};
+
+/** Forgets the paste marks this tab read from its sessionStorage, and tells the pending-discard readers to read
+ * theirs again, once that storage was cleared for another account (console #268). */
+export const forgetTabFileState = (): void => {
+  pastedTextFileIds.clear();
+  pendingDiscardListeners.forEach((listener) => listener());
 };
 
 export type PasteAsFileContext = {

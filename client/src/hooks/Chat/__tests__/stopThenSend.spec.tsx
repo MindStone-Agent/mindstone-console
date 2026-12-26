@@ -8,6 +8,7 @@ import type { TConversation, TMessage, TSubmission } from 'librechat-data-provid
 import type { QueuedMessage, RunEnd } from '~/store/families';
 import { isStoppedBeforeReply } from '~/components/Chat/Messages/Content/StoppedBeforeReply';
 import { getDraft, getConversationDraftId } from '~/utils/drafts';
+import { ownTabStorage } from 'test/storageOwner';
 import useChatHelpers from '../useChatHelpers';
 import useQueueDrain from '../useQueueDrain';
 import store from '~/store';
@@ -522,6 +523,7 @@ describe('early abort, then the drain or a send (#100)', () => {
     mockAbortMutateAsync.mockReset();
     mockLoggerWarn.mockReset();
     localStorage.clear();
+    ownTabStorage();
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
   });
 
