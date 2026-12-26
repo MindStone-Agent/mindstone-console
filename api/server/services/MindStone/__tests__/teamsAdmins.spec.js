@@ -258,18 +258,28 @@ describe('the Admin list (MindStone-Agent #786)', () => {
     expect(await sender.listTeamsAdmins()).toEqual([admins.a, admins.b].sort());
   });
 
-  it('mayDecideApprovals refuses the reserved system tenant', async () => {
+  it('mayDecideApprovals refuses the reserved system tenant, even with every capability granted directly', async () => {
     const deciders = require('../approvalDeciders');
-    const { SYSTEM_TENANT_ID, runAsSystem } = require('@librechat/data-schemas');
-    expect(
-      await runAsSystem(() =>
-        deciders.mayDecideApprovals({
-          id: admins.a,
-          role: SystemRoles.ADMIN,
-          tenantId: SYSTEM_TENANT_ID,
-        }),
-      ),
-    ).toBe(false);
+    const {
+      SYSTEM_TENANT_ID,
+      SystemCapabilities,
+      runAsSystem,
+    } = require('@librechat/data-schemas');
+    const grants = [SystemCapabilities.ACCESS_ADMIN, SystemCapabilities.MANAGE_CONFIGS].map(
+      (capability) => ({ principalType: PrincipalType.USER, principalId: admins.a, capability }),
+    );
+    for (const grant of grants) await db.grantCapability(grant);
+    try {
+      const ask = (tenantId) =>
+        runAsSystem(() =>
+          deciders.mayDecideApprovals({ id: admins.a, role: SystemRoles.ADMIN, tenantId }),
+        );
+      // The control: the same account and grants in an ordinary tenant may decide.
+      expect(await ask('tenant-z')).toBe(true);
+      expect(await ask(SYSTEM_TENANT_ID)).toBe(false);
+    } finally {
+      for (const grant of grants) await db.revokeCapability(grant);
+    }
   });
 
   it('mayDecideApprovals needs the Admin role too: every capability granted directly is not enough', async () => {
