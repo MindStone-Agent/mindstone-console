@@ -412,7 +412,10 @@ export function EndpointItem({ endpoint, endpointIndex }: EndpointItemProps) {
   // An Admin keeps the menu too: New agent is in it (#250). So does a caller with an agent of
   // their own: it is listed under "Your agents" (console #268).
   const hasGroupedSpecs = (modelSpecs ?? []).some((spec) => spec.group === endpoint.value);
-  const ownsAgent = (endpoint.models ?? []).some((model) => isOwnAgentModel(model.name));
+  // From the whole list, not only the named rows: before the first names answer an owner still gets the menu.
+  const ownsAgent =
+    endpoint.ownsAgent === true ||
+    (endpoint.models ?? []).some((model) => isOwnAgentModel(model.name));
   const onlyModel =
     hasGroupedSpecs || isAdmin || ownsAgent ? undefined : mindStoneOnlyModel(endpoint);
   // That row is the agent's: its name, as on the selected-model button, and its description.

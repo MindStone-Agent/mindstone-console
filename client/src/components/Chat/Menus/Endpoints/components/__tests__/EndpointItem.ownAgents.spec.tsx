@@ -10,6 +10,8 @@
  *   P3  an own agent the names don't name is never a row, in the menu or its search, and is listed once named
  *   P5  a User who owns an agent gets the menu, not the one-agent shortcut
  *   P6  names and purposes with markup are text
+ *   P7  each own row carries a "Yours" marker, so an own agent named like a configured one never reads the same
+ *   P8  the header shows the caller's own agent as "Your agent" until its name is known, never as its id
  */
 import React from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -88,12 +90,13 @@ jest.mock('~/components/Input/SetKeyDialog', () => ({ SetKeyDialog: () => null }
 
 /** The chat the selector belongs to: an open conversation on the default agent. */
 const mockNewConversation = jest.fn();
+let mockChatModel = 'mindstone/default';
 const mockNewConversationAfterRender = jest.fn();
 jest.mock('../../ModelSelectorChatContext', () => ({
   ModelSelectorChatProvider: ({ children }: { children: React.ReactNode }) => children,
   useModelSelectorChatContext: () => ({
     endpoint: 'MindStone',
-    model: 'mindstone/default',
+    model: mockChatModel,
     spec: null,
     agent_id: null,
     assistant_id: null,
@@ -182,6 +185,7 @@ const rowsOf = (list: HTMLElement) =>
 beforeEach(() => {
   jest.clearAllMocks();
   mockRole = 'USER';
+  mockChatModel = 'mindstone/default';
   mockModels = {
     MindStone: ['mindstone/default', 'mindstone/analyst', 'stub/chat', RESEARCH, DRAFTS, REVIEW],
   };
@@ -197,9 +201,9 @@ describe("the caller's own agents in the picker (#268)", () => {
     const group = within(menu).getByRole('group', { name: 'Your agents' });
     const own = within(group).getAllByRole('option');
     expect(own.map((row) => row.textContent?.replace(/selected$/, ''))).toEqual([
-      'ResearchFinds and cites sources.',
-      'DraftsWrites first drafts.',
-      'Review',
+      'ResearchYoursFinds and cites sources.',
+      'DraftsYoursWrites first drafts.',
+      'ReviewYours',
     ]);
     // Each own row's purpose is its description line, as a configured agent's.
     expect(within(own[0]).getByTestId('model-description')).toHaveTextContent(
@@ -209,9 +213,9 @@ describe("the caller's own agents in the picker (#268)", () => {
     expect(rowsOf(menu)).toEqual([
       'JuniperAnswers plant questions.',
       'Threat AnalystReads alerts.',
-      'ResearchFinds and cites sources.',
-      'DraftsWrites first drafts.',
-      'Review',
+      'ResearchYoursFinds and cites sources.',
+      'DraftsYoursWrites first drafts.',
+      'ReviewYours',
     ]);
     expect(within(group).queryByText('Juniper')).toBeNull();
     // No raw id anywhere in the menu.
@@ -239,9 +243,9 @@ describe("the caller's own agents in the picker (#268)", () => {
     expect(rowsOf(group)).toEqual([
       'JuniperAnswers plant questions.',
       'Threat AnalystReads alerts.',
-      'ResearchFinds and cites sources.',
-      'DraftsWrites first drafts.',
-      'Review',
+      'ResearchYoursFinds and cites sources.',
+      'DraftsYoursWrites first drafts.',
+      'ReviewYours',
     ]);
     // New agent stays the last row, outside the group.
     const names = rowsOf(menu);
@@ -258,7 +262,7 @@ describe("the caller's own agents in the picker (#268)", () => {
     expect(rowsOf(group)).toEqual([
       'JuniperAnswers plant questions.',
       'Threat AnalystReads alerts.',
-      'ResearchFinds and cites sources.',
+      'ResearchYoursFinds and cites sources.',
     ]);
   });
 
@@ -307,7 +311,7 @@ describe("the caller's own agents in the picker (#268)", () => {
     const menu = await openMindStoneMenu('Research');
     expect(rowsOf(menu)).toEqual([
       'JuniperAnswers plant questions.',
-      'ResearchFinds and cites sources.',
+      'ResearchYoursFinds and cites sources.',
     ]);
     expect(mockOnSelectEndpoint).not.toHaveBeenCalled();
   });
@@ -318,7 +322,32 @@ describe("the caller's own agents in the picker (#268)", () => {
     const menu = await openMindStoneMenu('Research');
     const group = within(menu).queryByRole('group', { name: 'Your agents' });
     expect(group).not.toBeNull();
-    expect(rowsOf(group as HTMLElement)).toEqual(['ResearchFinds and cites sources.']);
+    expect(rowsOf(group as HTMLElement)).toEqual(['ResearchYoursFinds and cites sources.']);
+  });
+
+  it('P5 before the first names answer, an owner gets the menu, never the one-agent shortcut', async () => {
+    serve(() => new Promise(() => undefined));
+    mockModels = { MindStone: ['mindstone/default', RESEARCH] };
+    renderSelector();
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('model-selector-button'));
+    });
+    const row = await waitFor(() => {
+      const found = document.getElementById('endpoint-MindStone-menu');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
+    });
+    await act(async () => {
+      fireEvent.click(row);
+    });
+    // The shortcut would have moved the chat to the shared agent at once.
+    expect(mockOnSelectEndpoint).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole('listbox').some((list) => within(list).queryByRole('option')),
+      ).toBe(true),
+    );
+    expect(document.body.textContent).not.toMatch(/ua-/);
   });
 
   it('P5 a User with one agent and none of their own keeps the one-agent shortcut', async () => {
@@ -336,6 +365,57 @@ describe("the caller's own agents in the picker (#268)", () => {
     expect(row).toHaveTextContent('Answers plant questions.');
   });
 
+  it('P7 an own agent named like a configured one, neither with a purpose: the two rows differ by the "Yours" marker', async () => {
+    for (const role of ['ADMIN', 'USER']) {
+      mockRole = role;
+      serve({ names: { ...OWN_NAMES, [RESEARCH]: 'Juniper' }, descriptions: {} });
+      mockModels = { MindStone: ['mindstone/default', 'mindstone/analyst', RESEARCH] };
+      const { unmount } = renderSelector();
+      const menu = await openMindStoneMenu('Threat Analyst');
+      const rows = within(menu)
+        .getAllByRole('option')
+        .filter((option) => within(option).queryByText('Juniper'));
+      expect([role, rows.length]).toEqual([role, 2]);
+      const markers = within(menu).queryAllByTestId('own-agent-marker');
+      expect([role, markers.length]).toEqual([role, 1]);
+      // The marker is in the own agent's row, the second one, and reads "Yours".
+      expect([role, rows[1].contains(markers[0]), rows[0].contains(markers[0])]).toEqual([
+        role,
+        true,
+        false,
+      ]);
+      expect(markers[0]).toHaveTextContent('Yours');
+      unmount();
+    }
+  });
+
+  describe("P8 the header with the caller's own agent selected and its name not known", () => {
+    const header = () => screen.getByTestId('model-selector-name');
+    const cases: Array<[string, unknown]> = [
+      ['while the names answer is slow', () => new Promise(() => undefined)],
+      ['when the names read fails', { throws: new Error('502') }],
+      ['when the names come back empty (the server could not read the list)', { names: {} }],
+    ];
+    it.each(cases)('reads "Your agent", never its id, %s', async (_label, names) => {
+      mockChatModel = RESEARCH;
+      serve(names);
+      renderSelector();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(header()).toHaveTextContent('Your agent');
+      expect(screen.getByTestId('model-selector-button').textContent).not.toMatch(
+        /ua-|mindstone\//,
+      );
+    });
+
+    it('reads the name once it is known (control)', async () => {
+      mockChatModel = RESEARCH;
+      renderSelector();
+      await waitFor(() => expect(header()).toHaveTextContent('Research'));
+    });
+  });
+
   it('P6 names and purposes with markup are text, never elements', async () => {
     const markup = '<img src=x onerror=window.__p6=1>';
     const script = '"><script>window.__p6b=1</script>';
@@ -346,7 +426,7 @@ describe("the caller's own agents in the picker (#268)", () => {
     renderSelector();
     const menu = await openMindStoneMenu(markup);
     const group = within(menu).getByRole('group', { name: 'Your agents' });
-    expect(within(group).getAllByRole('option')[0].textContent).toBe(`${markup}${script}`);
+    expect(within(group).getAllByRole('option')[0].textContent).toBe(`${markup}Yours${script}`);
     expect(document.querySelector('img[src="x"], [onerror], script')).toBeNull();
   });
 });

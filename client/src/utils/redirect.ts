@@ -1,3 +1,5 @@
+import { tQueryParamsSchema } from 'librechat-data-provider';
+
 export const REDIRECT_PARAM = 'redirect_to';
 export const SESSION_KEY = 'post_login_redirect_to';
 
@@ -38,4 +40,49 @@ export function persistRedirectToSession(value: string): void {
   if (isSafeRedirect(value)) {
     sessionStorage.setItem(SESSION_KEY, value);
   }
+}
+
+/** The account this browser tab was last signed in as (console #268). */
+export const SIGNED_IN_ACCOUNT_KEY = 'signed_in_account';
+
+/** How a signed-in account relates to the one this tab was last signed in as. */
+export type TabAccount = 'same' | 'other' | 'unknown';
+
+/**
+ * Remembers `userId` as this tab's account and says how it relates to the last one (console #268): `unknown` when
+ * the tab has none remembered (a first sign-in in it, such as a new tab opened with a sign-in link) or its storage
+ * can't be read.
+ */
+export function recordSignedInAccount(userId: string | null | undefined): TabAccount {
+  if (!userId) return 'unknown';
+  try {
+    const last = sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY);
+    sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, userId);
+    if (last == null) return 'unknown';
+    return last === userId ? 'same' : 'other';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/** The query keys that hold a new chat's settings in its address (its endpoint, model, instructions and the rest). */
+const CHAT_SETTING_KEYS = new Set<string>(Object.keys(tQueryParamsSchema.shape));
+
+/**
+ * `target` without the chat settings its query holds (console #268): the path, any other query key and the hash
+ * stay. A page's address holds the open chat's settings, and a sign-in follows the address the last session left;
+ * an account that may not be the one that left it starts with settings of its own.
+ */
+export function withoutChatSettings(target: string): string {
+  const hashAt = target.indexOf('#');
+  const hash = hashAt < 0 ? '' : target.slice(hashAt);
+  const beforeHash = hashAt < 0 ? target : target.slice(0, hashAt);
+  const queryAt = beforeHash.indexOf('?');
+  if (queryAt < 0) return target;
+  const params = new URLSearchParams(beforeHash.slice(queryAt + 1));
+  for (const key of Array.from(params.keys())) {
+    if (CHAT_SETTING_KEYS.has(key)) params.delete(key);
+  }
+  const rest = params.toString();
+  return `${beforeHash.slice(0, queryAt)}${rest ? `?${rest}` : ''}${hash}`;
 }

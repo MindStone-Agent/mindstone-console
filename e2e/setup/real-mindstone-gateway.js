@@ -5,7 +5,10 @@
  *
  * What it runs, all on 127.0.0.1:
  * - MindStone-Agent's own model stub (scripts/stub-openai-server.mjs), registered as the provider `stub` with the
- *   models `stub/chat` and `stub/other`. It answers every chat turn with E2E_REAL_STUB_REPLY.
+ *   models `stub/chat` and `stub/other`. It answers every chat turn with E2E_REAL_STUB_REPLY. The gateway reaches it
+ *   through the control server's `/v1`, which holds each model request for E2E_REAL_MODEL_LATENCY_MS (1500 ms) as a
+ *   real model takes a moment to answer: a turn never ends before the browser has opened its reply stream, which
+ *   a page's first message takes most of a second to do.
  * - The gateway (scripts/start-gateway.sh) in a temporary runtime folder made by scripts/init-runtime.sh, with Users'
  *   agents on (`multiUser`, at most E2E_REAL_MAX_AGENTS each), token auth, the admin credential and the Console's
  *   public key (E2E_REAL_CONSOLE_PUBLIC_KEY; the config passes the private key to the Console). Two configured
@@ -32,8 +35,9 @@
  *
  * E2E_MSA_DIR is a MindStone-Agent checkout (main aeb9de7e or later). It is installed when it has no node_modules and
  * built (`npm run build:pi` when its vendored Pi isn't built, then `npm run build:mindstone`) unless
- * E2E_MSA_SKIP_BUILD=1. On exit the processes are stopped, any stopped gateway is resumed first, and the runtime
- * folder is removed (KEEP_RUNTIME=1 keeps it).
+ * E2E_MSA_SKIP_BUILD=1. On macOS the run holds a power assertion (`caffeinate -s`) so the machine doesn't sleep
+ * mid-row. On exit (the runner sends SIGTERM) the processes are stopped, any stopped gateway is resumed first, and
+ * the runtime folder is removed (KEEP_RUNTIME=1 keeps it).
  */
 const fs = require('node:fs');
 const os = require('node:os');
@@ -63,6 +67,7 @@ const ADMIN_TOKEN = need('E2E_REAL_ADMIN_TOKEN');
 const CONSOLE_PUBLIC_KEY = need('E2E_REAL_CONSOLE_PUBLIC_KEY');
 const STUB_REPLY = process.env.E2E_REAL_STUB_REPLY || 'Stub model reply.';
 const MAX_AGENTS = Number(process.env.E2E_REAL_MAX_AGENTS || 3);
+const MODEL_LATENCY_MS = Number(process.env.E2E_REAL_MODEL_LATENCY_MS || 1500);
 
 const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'mindstone-real-e2e-'));
 const pauseFile = path.join(runtime, 'turn-pause');
@@ -72,6 +77,7 @@ let gateway;
 let stub;
 let control;
 let resumeTimer;
+let awake;
 let stopping = false;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -113,6 +119,9 @@ function stopAll() {
     }
   }
   control?.close();
+  if (awake && awake.exitCode === null) {
+    awake.kill('SIGTERM');
+  }
   if (process.env.KEEP_RUNTIME === '1') {
     log(`kept ${runtime}`);
   } else {
@@ -141,6 +150,20 @@ function buildMsa() {
     cwd: MSA,
     stdio: ['ignore', 'ignore', 'inherit'],
   });
+}
+
+/**
+ * On macOS, a power assertion for the run (`caffeinate -s`, which also holds off the return to sleep after a dark
+ * wake), held by this process: a sleep in the middle of a row would stretch it past its timeout without failing it.
+ * `-w` ends it with this process.
+ */
+function stayAwake() {
+  if (process.platform !== 'darwin') {
+    return;
+  }
+  awake = spawn('caffeinate', ['-s', '-w', String(process.pid)], { stdio: 'ignore' });
+  awake.on('error', (error) => log(`caffeinate did not start: ${error.message}`));
+  log(`holding a power assertion (caffeinate -s, pid ${awake.pid})`);
 }
 
 /** MindStone-Agent's model stub, on its own port: it prints {"port": N} once it listens. */
@@ -192,7 +215,7 @@ async function prepareRuntime() {
     'stub',
     {
       name: 'Model stub',
-      baseUrl: `http://127.0.0.1:${STUB_PORT}/v1`,
+      baseUrl: `http://127.0.0.1:${CONTROL_PORT}/v1`,
       api: 'openai-completions',
       apiKey: 'stub-key',
       models: [{ id: 'chat', contextWindow: 32000 }, { id: 'other' }],
@@ -367,8 +390,43 @@ const controls = {
   'GET /__health': () => [200, { ok: true }],
 };
 
+/** A model request to the stub, sent on after MODEL_LATENCY_MS; its answer is passed back as the stub gives it. */
+function forwardToStub(req, res) {
+  const forward = () => {
+    const upstream = http.request(
+      {
+        host: '127.0.0.1',
+        port: STUB_PORT,
+        path: req.url,
+        method: req.method,
+        headers: req.headers,
+      },
+      (answer) => {
+        res.writeHead(answer.statusCode ?? 502, answer.headers);
+        answer.pipe(res);
+      },
+    );
+    upstream.on('error', (error) => {
+      if (!res.headersSent) {
+        res.writeHead(502, { 'content-type': 'text/plain' });
+      }
+      res.end(`the model stub did not answer: ${error.message}`);
+    });
+    req.pipe(upstream);
+  };
+  if (req.method === 'POST') {
+    setTimeout(forward, MODEL_LATENCY_MS);
+  } else {
+    forward();
+  }
+}
+
 function startControl() {
   control = http.createServer((req, res) => {
+    if (req.url?.startsWith('/v1/')) {
+      forwardToStub(req, res);
+      return;
+    }
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
@@ -396,6 +454,7 @@ function startControl() {
       throw new Error(`port ${port} is in use; set MINDSTONE_SMOKE_PORT_BASE to a free range`);
     }
   }
+  stayAwake();
   buildMsa();
   await startStub();
   await prepareRuntime();

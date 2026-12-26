@@ -106,17 +106,20 @@ function fallbackName(id) {
 }
 
 /**
- * A User agent's id as the gateway forms it (MindStone-Agent index.ts ROUTE_USER_AGENT_ID). The status lists
- * configured agents only; an id of this form there is skipped all the same, so the shared names can never hold
- * a User agent, whatever the gateway sends.
+ * The prefix the gateway reserves for User agents (MindStone-Agent index.ts ROUTE_USER_AGENT_ID), in any case: on a
+ * case-insensitive disk `UA-abc1` is the folder of User agent `ua-abc1` (mindstone-core hasReservedPrefix). The
+ * status lists configured agents only; an id with this prefix there is skipped all the same, so the shared names
+ * can never hold a User agent, whatever the gateway sends.
  */
-const USER_AGENT_ID = /^ua-[a-z0-9]{1,61}$/;
+const RESERVED_USER_AGENT_PREFIX = /^ua-/i;
 /** A User agent's model in a caller's `/v1/models` list. */
 const USER_AGENT_MODEL = /^mindstone\/(ua-[a-z0-9]{1,61})$/;
 
 /** An id the shared names may hold: a configured agent's, never a User agent's. */
 function sharedAgentId(id) {
-  return typeof id === 'string' && /^[A-Za-z0-9_.-]+$/.test(id) && !USER_AGENT_ID.test(id);
+  return (
+    typeof id === 'string' && /^[A-Za-z0-9_.-]+$/.test(id) && !RESERVED_USER_AGENT_PREFIX.test(id)
+  );
 }
 
 /** { "mindstone/<agentId>": name } from the status agents list; anything malformed is skipped. */

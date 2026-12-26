@@ -341,6 +341,12 @@ describe("a caller's own agents in the model menu's names (#268)", () => {
         agents: [
           ...STATUS.system.agents,
           { agentId: 'ua-x1planted0001', name: 'Planted', description: 'From the status.' },
+          // The gateway reserves the prefix in any case: an upper-case one is skipped the same way.
+          {
+            agentId: 'UA-x1planted0002',
+            name: 'Planted upper',
+            description: 'From the status. Upper.',
+          },
         ],
       },
     };

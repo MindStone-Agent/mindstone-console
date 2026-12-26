@@ -26,6 +26,8 @@ import {
   SESSION_KEY,
   isSafeRedirect,
   getPostLoginRedirect,
+  withoutChatSettings,
+  recordSignedInAccount,
   clearComposerDraftStorage,
   clearRetainedFileDeletions,
   openFileDeletionRetention,
@@ -95,8 +97,8 @@ const AuthContextProvider = ({
 
   const setUserContext = useMemo(
     () =>
-      debounce((userContext: TUserContext) => {
-        const { token, isAuthenticated, user, redirect } = userContext;
+      debounce((userContext: TUserContext & { signIn?: boolean }) => {
+        const { token, isAuthenticated, user, redirect, signIn = false } = userContext;
         setUser(user);
         setToken(token);
         setTokenHeader(token);
@@ -119,14 +121,23 @@ const AuthContextProvider = ({
 
         const searchParams = new URLSearchParams(window.location.search);
         const postLoginRedirect = getPostLoginRedirect(searchParams);
+        /** The address the last session left holds its chat's settings (console #268). Unless this is the tab's
+         * last account again, its path is followed without them: another account in this tab, or a sign-in in a
+         * tab with no account remembered, starts with settings of its own. */
+        const account = isAuthenticated
+          ? recordSignedInAccount(user?.id == null ? null : String(user.id))
+          : 'same';
+        const dropsChatSettings = account === 'other' || (account === 'unknown' && signIn);
 
         const logoutRedirect = logoutRedirectRef.current;
         logoutRedirectRef.current = undefined;
 
-        const finalRedirect =
+        const followed =
           logoutRedirect ??
           postLoginRedirect ??
           (redirect && isSafeRedirect(redirect) ? redirect : null);
+        const finalRedirect =
+          followed != null && dropsChatSettings ? withoutChatSettings(followed) : followed;
 
         if (finalRedirect == null) {
           return;
@@ -146,7 +157,7 @@ const AuthContextProvider = ({
         return;
       }
       setError(undefined);
-      setUserContext({ token, isAuthenticated: true, user, redirect: '/c/new' });
+      setUserContext({ token, isAuthenticated: true, user, redirect: '/c/new', signIn: true });
     },
     onError: (error: TResError | unknown) => {
       const resError = error as TResError;
@@ -180,6 +191,8 @@ const AuthContextProvider = ({
         return;
       }
       endSessionClientState();
+      /** Out to a plain sign-in page (console #268): nothing of the open chat's address goes with it. */
+      logoutRedirectRef.current ??= '/login';
       setUserContext({
         token: undefined,
         isAuthenticated: false,
@@ -190,6 +203,7 @@ const AuthContextProvider = ({
     onError: (error) => {
       endSessionClientState();
       doSetError((error as Error).message);
+      logoutRedirectRef.current ??= '/login';
       setUserContext({
         token: undefined,
         isAuthenticated: false,
@@ -242,7 +256,9 @@ const AuthContextProvider = ({
           const fallbackRedirect = isSafeRedirect(currentUrl) ? currentUrl : '/c/new';
           const redirect =
             storedRedirect && isSafeRedirect(storedRedirect) ? storedRedirect : fallbackRedirect;
-          setUserContext({ user, token, isAuthenticated: true, redirect });
+          /** A redirect the sign-in page stored (a sign-in through another site) makes this a sign-in too. */
+          const signIn = storedRedirect != null && isSafeRedirect(storedRedirect);
+          setUserContext({ user, token, isAuthenticated: true, redirect, signIn });
           return;
         }
         console.log('Token is not present. User is not authenticated.');

@@ -10,6 +10,9 @@ import type { TConversation, EndpointSchemaKey } from 'librechat-data-provider';
 import { clearModelForNonEphemeralAgent } from './endpoints';
 import { getLocalStorageItems } from './localStorage';
 
+/** A User agent's model, `mindstone/ua-<id>`, as the gateway forms its id (MindStone-Agent ROUTE_USER_AGENT_ID). */
+const USER_AGENT_MODEL = /^mindstone\/ua-[a-z0-9]{1,61}$/;
+
 const buildDefaultConvo = ({
   models,
   conversation,
@@ -39,7 +42,14 @@ const buildDefaultConvo = ({
   /** A MindStone chat, or a link, that names its agent keeps that agent's model when the list no
    *  longer has it (console #263): the gateway answers it, so the chat never moves to another
    *  agent unsaid. A model remembered from an earlier chat is not kept. */
-  const keepsOwnModel = isMindStoneAgentModel(endpoint, lastConversationSetup?.model);
+  const named = lastConversationSetup?.model ?? '';
+  /** A User agent's model is kept only while the caller's own list holds it (console #268): the
+   *  gateway lists every User agent the caller owns, so one it doesn't list is someone else's, or
+   *  removed, and the chat takes the caller's own default instead. */
+  const isUserAgentModel = USER_AGENT_MODEL.test(named);
+  const keepsOwnModel =
+    isMindStoneAgentModel(endpoint, named) &&
+    (!isUserAgentModel || availableModels.includes(named));
 
   let possibleModels: string[];
 

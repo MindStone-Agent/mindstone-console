@@ -8,6 +8,7 @@ import type {
   TEndpointsConfig,
 } from 'librechat-data-provider';
 import type { useLocalize } from '~/hooks';
+import { MINDSTONE_ENDPOINT, isOwnAgentModel } from '~/hooks/Endpoint/useMindStoneModelNames';
 import SpecIcon from '~/components/Chat/Menus/Endpoints/components/SpecIcon';
 import { Endpoint, SelectedValues } from '~/common';
 import { getSpecAgentAvatarURL } from '~/utils';
@@ -250,6 +251,11 @@ export const getDisplayValue = ({
 
     if (endpoint.modelNames?.[selectedValues.model]) {
       return endpoint.modelNames[selectedValues.model];
+    }
+
+    // The caller's own agent before its name is known, or when the names can't be read: never its raw id.
+    if (endpoint.value === MINDSTONE_ENDPOINT && isOwnAgentModel(selectedValues.model)) {
+      return localize('com_mindstone_picker_your_agent');
     }
 
     return selectedValues.model;

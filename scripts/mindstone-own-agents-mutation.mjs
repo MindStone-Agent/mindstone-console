@@ -2,8 +2,11 @@
 /**
  * Mutation check for a caller's own agents in the Console (console #268): the names route's own-agent names and
  * purposes and its shared-cache rule (api/server/routes/mindstoneModelNames.js), the picker's "Your agents" group
- * and its never-an-id rule (EndpointItem.tsx, useEndpoints.ts with useMindStoneModelNames.ts), and the conversation
- * row's caption, which never names another agent (useMindStoneModelNames.ts, read by Convo.tsx and ConvoLink.tsx).
+ * and its never-an-id rule (EndpointItem.tsx, useEndpoints.ts with useMindStoneModelNames.ts, the header in utils.ts),
+ * the conversation row's caption, which never names another agent (useMindStoneModelNames.ts, read by Convo.tsx and
+ * ConvoLink.tsx), and one account after another in one tab: a User agent's model the caller's list doesn't hold is
+ * never kept (buildDefaultConvo.ts), and nothing the last account's chat left in the address reaches the next
+ * account (redirect.ts, AuthContext.tsx).
  *
  * Each mutant breaks one rule in the real code; a test named for that rule must then fail on an assertion. A mutant
  * counts as killed only when all of this holds:
@@ -38,11 +41,17 @@ const ROUTE = 'api/server/routes/mindstoneModelNames.js';
 const NAMES_HOOK = 'client/src/hooks/Endpoint/useMindStoneModelNames.ts';
 const ENDPOINTS_HOOK = 'client/src/hooks/Endpoint/useEndpoints.ts';
 const ITEM = 'client/src/components/Chat/Menus/Endpoints/components/EndpointItem.tsx';
+const BUILD_CONVO = 'client/src/utils/buildDefaultConvo.ts';
+const REDIRECT = 'client/src/utils/redirect.ts';
+const AUTH = 'client/src/hooks/AuthContext.tsx';
+const PICKER_UTILS = 'client/src/components/Chat/Menus/Endpoints/utils.ts';
 
 const NAMES_SPEC = 'server/routes/__tests__/mindstoneModelNamesOwnAgents.spec.js';
 const PICKER_SPEC =
   'src/components/Chat/Menus/Endpoints/components/__tests__/EndpointItem.ownAgents.spec.tsx';
 const CAPTION_SPEC = 'src/components/Conversations/__tests__/Convo.agentName.spec.tsx';
+const CONVO_SPEC = 'src/utils/__tests__/buildDefaultConvo.removedAgent.spec.ts';
+const SWITCH_SPEC = 'src/hooks/__tests__/AuthContext.accountSwitch.spec.tsx';
 
 const NAMES = "a caller's own agents in the model menu's names (#268)";
 const PICKER = "the caller's own agents in the picker (#268)";
@@ -50,6 +59,11 @@ const CAPTION = "each conversation row's visible agent caption (console #268)";
 const names = (name) => [API, NAMES_SPEC, `${NAMES} ${name}`];
 const picker = (name) => [CLIENT, PICKER_SPEC, `${PICKER} ${name}`];
 const caption = (name) => [CLIENT, CAPTION_SPEC, `${CAPTION} ${name}`];
+const NOT_HELD =
+  "buildDefaultConvo: a User agent's model the caller's list doesn't hold (console #268)";
+const SWITCH = 'one account after another in one tab (console #268)';
+const convo = (name) => [CLIENT, CONVO_SPEC, `${NOT_HELD} ${name}`];
+const account = (name) => [CLIENT, SWITCH_SPEC, `${SWITCH} ${name}`];
 
 const N1 = names("N1 a User's own agents are named, beside the configured agents in their list");
 const N2 = names(
@@ -83,6 +97,25 @@ const P5_ONLY = picker(
   `P5 a list that holds only the caller's own agent opens as the menu, with it under "Your agents"`,
 );
 const CV2 = caption("CV2 no caption for a model the names don't hold: never another agent's name");
+const P5_WINDOW = picker(
+  'P5 before the first names answer, an owner gets the menu, never the one-agent shortcut',
+);
+const P8 = (when) =>
+  picker(
+    `P8 the header with the caller's own agent selected and its name not known reads "Your agent", never its id, ${when}`,
+  );
+const KEEPS = convo(
+  "keepsOwnModel: a ua- model not in the caller's own list is never kept; the chat takes the caller's own default",
+);
+const A1 = account(
+  "A1 an explicit logout lands on a plain /login: nothing of the open chat's address goes with it",
+);
+const A2 = account(
+  "A2 a sign-in as another account than the tab's last follows the address's path, never its chat settings",
+);
+const A4 = account(
+  'A4 a sign-in in a tab with no account remembered follows the path and drops the chat settings',
+);
 
 /** Each mutant: the rule it breaks, its exact edits, and the tests any of which must kill it. */
 const MUTANTS = [
@@ -134,8 +167,8 @@ const MUTANTS = [
     edits: [
       {
         file: ROUTE,
-        find: "  return typeof id === 'string' && /^[A-Za-z0-9_.-]+$/.test(id) && !USER_AGENT_ID.test(id);\n",
-        replace: "  return typeof id === 'string' && /^[A-Za-z0-9_.-]+$/.test(id);\n",
+        find: "    typeof id === 'string' && /^[A-Za-z0-9_.-]+$/.test(id) && !RESERVED_USER_AGENT_PREFIX.test(id)\n",
+        replace: "    typeof id === 'string' && /^[A-Za-z0-9_.-]+$/.test(id)\n",
       },
     ],
     kills: [N5],
@@ -237,6 +270,83 @@ const MUTANTS = [
       },
     ],
     kills: [CV2],
+  },
+  {
+    id: 'MS1',
+    name: "a User agent's model the caller's list doesn't hold kept for a new chat",
+    edits: [
+      {
+        file: BUILD_CONVO,
+        find: '    (!isUserAgentModel || availableModels.includes(named));\n',
+        replace: '    true;\n',
+      },
+    ],
+    kills: [KEEPS],
+  },
+  {
+    id: 'MS2',
+    name: "a sign-in as another account keeps the last one's chat settings (no clear on a user change)",
+    edits: [
+      {
+        file: REDIRECT,
+        find: "    return last === userId ? 'same' : 'other';\n",
+        replace: "    return 'same';\n",
+      },
+    ],
+    kills: [A2],
+  },
+  {
+    id: 'MS3',
+    name: "an explicit logout keeps the open chat's address for the next sign-in",
+    edits: [
+      {
+        file: AUTH,
+        find: "      /** Out to a plain sign-in page (console #268): nothing of the open chat's address goes with it. */\n      logoutRedirectRef.current ??= '/login';\n",
+        replace: '',
+      },
+    ],
+    kills: [A1],
+  },
+  {
+    id: 'MS6',
+    name: 'chat settings kept on a sign-in when the previous account is unknown',
+    edits: [
+      {
+        file: AUTH,
+        find: "        const dropsChatSettings = account === 'other' || (account === 'unknown' && signIn);\n",
+        replace: "        const dropsChatSettings = account === 'other';\n",
+      },
+    ],
+    kills: [A4],
+  },
+  {
+    id: 'MS4',
+    name: "'owns an agent' decided from the names answer again (the one-agent shortcut before it)",
+    edits: [
+      {
+        file: ENDPOINTS_HOOK,
+        find: '          result.ownsAgent = menuModels.some(isOwnAgentModel);\n',
+        replace: '          result.ownsAgent = listed.some(isOwnAgentModel);\n',
+      },
+    ],
+    kills: [P5_WINDOW],
+  },
+  {
+    id: 'MS5',
+    name: "the header shows the caller's own agent by its raw id until it is named",
+    edits: [
+      {
+        file: PICKER_UTILS,
+        find: "      return localize('com_mindstone_picker_your_agent');\n",
+        replace: '      return selectedValues.model;\n',
+      },
+    ],
+    kills: [
+      P8('while the names answer is slow'),
+      P8('when the names read fails'),
+      P8('when the names come back empty (the server could not read the list)'),
+    ],
+    killsAll: true,
   },
 ];
 

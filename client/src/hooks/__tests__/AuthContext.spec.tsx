@@ -15,7 +15,7 @@ import {
   resetChatFilterSessionAtom,
 } from '~/components/Conversations/chatFilters';
 import { AuthContextProvider, useAuthContext } from '../AuthContext';
-import { SESSION_KEY } from '~/utils';
+import { SESSION_KEY, SIGNED_IN_ACCOUNT_KEY } from '~/utils';
 
 const mockNavigate = jest.fn();
 jest.mock('react-router-dom', () => ({
@@ -352,6 +352,8 @@ describe('AuthContextProvider — silentRefresh post-login redirect', () => {
 
   it('navigates to stored sessionStorage redirect after successful token refresh', () => {
     jest.useFakeTimers();
+    // The tab's own account signing in again, so the stored address is followed whole (console #268).
+    sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, '1');
     sessionStorage.setItem(SESSION_KEY, '/c/new?endpoint=bedrock&model=claude-sonnet-4-6');
 
     renderProviderLive();
@@ -401,6 +403,7 @@ describe('AuthContextProvider — silentRefresh post-login redirect', () => {
 
   it('does not re-trigger silentRefresh after successful redirect', () => {
     jest.useFakeTimers();
+    sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, '1');
     sessionStorage.setItem(SESSION_KEY, '/c/abc?endpoint=bedrock');
 
     renderProviderLive();

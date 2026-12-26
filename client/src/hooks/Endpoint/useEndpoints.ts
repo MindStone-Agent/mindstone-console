@@ -22,6 +22,7 @@ import type { Endpoint } from '~/common';
 import useMindStoneModelNames, {
   MINDSTONE_ENDPOINT,
   withMindStoneMenuModels,
+  isOwnAgentModel,
   withoutUnnamedOwnAgents,
   mindStoneMenuDescriptions,
   useMindStoneModelDescriptions,
@@ -217,6 +218,10 @@ export const useEndpoints = ({
         const listed = isMindStone
           ? withoutUnnamedOwnAgents(menuModels, mindStoneModelNames)
           : menuModels;
+        // Whether the caller owns an agent, named yet or not: an owner always gets the menu (console #268).
+        if (isMindStone) {
+          result.ownsAgent = menuModels.some(isOwnAgentModel);
+        }
         result.models = listed.map((model) => ({
           name: model,
           isGlobal: false,

@@ -79,6 +79,9 @@ export default defineConfig({
       // A first run builds MindStone-Agent.
       timeout: 900_000,
       reuseExistingServer: false,
+      // SIGTERM and a wait, so the harness stops its processes and removes the run's runtime folder; without it
+      // the runner kills the process group at once and nothing is cleaned up.
+      gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
       stdout: 'pipe',
       env: {
         ...(process.env as Record<string, string>),
@@ -93,6 +96,8 @@ export default defineConfig({
       url: `${baseURL}/health`,
       timeout: 180_000,
       reuseExistingServer: false,
+      // As above: the memory MongoDB is stopped and its folder removed.
+      gracefulShutdown: { signal: 'SIGTERM', timeout: 10_000 },
       env: {
         ...getLocalE2EEnv(),
         E2E_USE_MEMORY_MONGO: 'true',

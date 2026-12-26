@@ -141,14 +141,21 @@ async function maybeStartMemoryMongo() {
   }
 
   const { MongoMemoryServer } = require('mongodb-memory-server');
+  // The library's own wait is 10 s, which a busy machine can pass while mongod is still starting.
+  const launchTimeout = Number(process.env.E2E_MONGO_LAUNCH_TIMEOUT_MS || 60_000);
+  const started = Date.now();
+  // On stderr, which a Playwright web server shows by default, so a slow start is in the run's log.
+  console.error(`[e2e] Starting memory MongoDB (waiting up to ${launchTimeout} ms)`);
   mongoServer = await MongoMemoryServer.create({
     instance: {
       dbName,
       ip: '127.0.0.1',
+      launchTimeout,
     },
   });
   process.env.MONGO_URI = withDbName(mongoServer.getUri(), dbName);
   writeRuntimeEnv();
+  console.error(`[e2e] Memory MongoDB ready in ${Date.now() - started} ms`);
   console.log(`[e2e] Started memory MongoDB at ${process.env.MONGO_URI}`);
 }
 

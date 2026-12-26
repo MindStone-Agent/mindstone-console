@@ -2,19 +2,32 @@
  * A caller's own agents in the Console, in a real browser against the real gateway (console #268). Each person's
  * agents are made through the Console's user agents router as that person; the gateway decides who owns which.
  *
- *   B2   User one, three agents: the picker's "Your agents" lists each by name with its purpose as its
- *        description, after the agents that aren't theirs, and no raw id anywhere; User two's agent never shows
+ *   B2   User one, three agents: the picker's "Your agents" lists each by name, marked "Yours", with its purpose
+ *        as its description, after the agents that aren't theirs, and no raw id anywhere; User two's agent never
+ *        shows
  *   B3   the Admin, who owns a User agent: it follows the configured agents in "Your agents", by name and purpose;
  *        no one else's names answer or picker holds it, and the Admin's holds no one else's
  *   B7   User one chats with an own agent: the conversation row shows "With <name>" as a visible caption inside the
  *        row, and the reply is labeled with the agent's name
+ *   B7b  the Admin chats with their own agent: the conversation row shows its caption too
  *   B12  User two's agent named and described with markup: the picker and the caption show it as text, and no
  *        script runs
+ *   B13a one tab, User one then User two: User one's chat on a configured agent, with her instructions, never
+ *        reaches User two (sign-in page address, User two's address, storage, first send, saved conversation)
+ *   B13b the same with User one's own agent picked: User two never sees, stores or sends her agent's id
+ *   B13c a new tab opened with User one's sign-in address (her session ran out): User two follows its path, and
+ *        none of her chat's settings reach his address, storage, first send or saved conversation
+ *   B13d the same User signing in again after the session ran out keeps the chat's settings (control)
+ *   B14  the names answer held 3 s: the picker opens as a menu for an owner, the header never shows a raw id,
+ *        and a message sent at once goes to the agent the User picked
  */
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Browser, Page } from '@playwright/test';
 import {
+  PASSWORD,
+  PEOPLE,
   STUB_REPLY,
+  api,
   createAgent,
   login,
   namesFor,
@@ -76,11 +89,13 @@ test('B2: a User with several agents sees each in "Your agents" by name with its
   const menu = await openMindStoneMenu(one);
   const group = menu.getByRole('group', { name: 'Your agents' });
   await expect(group.getByRole('option')).toHaveCount(3);
+  // Each own row carries the "Yours" marker after its name.
   expect(await optionLines(group)).toEqual([
-    ['Research', 'Finds and cites sources.'],
-    ['Drafts', 'Writes first drafts.'],
-    ['Review'],
+    ['Research', 'Yours', 'Finds and cites sources.'],
+    ['Drafts', 'Yours', 'Writes first drafts.'],
+    ['Review', 'Yours'],
   ]);
+  await expect(menu.getByTestId('own-agent-marker')).toHaveCount(3);
   // The agents that aren't theirs come first, by name, outside the group.
   const all = await optionLines(menu);
   expect(all.slice(-3)).toEqual(await optionLines(group));
@@ -107,7 +122,8 @@ test('B3: an Admin who owns a User agent sees it after the configured agents in 
   await expect(group.getByText(ADMIN_AGENT.name, { exact: true })).toBeVisible();
   const rows = await optionLines(group);
   expect(rows.map((lines) => lines[0])).toEqual(['Juniper', 'Threat Analyst', 'Triage']);
-  expect(rows[2]).toEqual(['Triage', 'Sorts the queue.']);
+  expect(rows[2]).toEqual(['Triage', 'Yours', 'Sorts the queue.']);
+  await expect(group.getByTestId('own-agent-marker')).toHaveCount(1);
   const text = await menu.innerText();
   expect(text).not.toMatch(/mindstone\/|ua-/);
   for (const agent of ONE_AGENTS) {
@@ -179,7 +195,7 @@ test("B7: a conversation with a User's own agent shows a visible caption of the 
 test('B12: markup in an agent name and purpose is shown as text in the picker and the caption, and runs nothing', async () => {
   const menu = await openMindStoneMenu(two);
   const group = menu.getByRole('group', { name: 'Your agents' });
-  expect(await optionLines(group)).toEqual([[MARKUP_NAME, MARKUP_PURPOSE]]);
+  expect(await optionLines(group)).toEqual([[MARKUP_NAME, 'Yours', MARKUP_PURPOSE]]);
   expect(await menu.locator('img, script').count()).toBe(0);
   await two.keyboard.press('Escape');
   await chatWith(two, MARKUP_NAME, 'Hello B12');
@@ -195,4 +211,237 @@ test('B12: markup in an agent name and purpose is shown as text in the picker an
     return [page.__x, page.__y];
   };
   expect(await two.evaluate(planted)).toEqual([undefined, undefined]);
+});
+
+test("B7b: an Admin's own agent's conversation shows its caption on the row", async () => {
+  await chatWith(admin, ADMIN_AGENT.name, 'Hello Triage B7b');
+  const caption = admin
+    .getByTestId('convo-agent-name')
+    .filter({ hasText: `With ${ADMIN_AGENT.name}` })
+    .first();
+  await expect(caption).toBeVisible();
+  await expect(caption).toHaveText(`With ${ADMIN_AGENT.name}`);
+  await expect(caption).toHaveAttribute('title', ADMIN_AGENT.name);
+});
+
+/** User one's instructions, as a link sets them (the Console hides the parameters panel). */
+const MARKER = 'B13-ONE-INSTRUCTIONS-7f3a';
+
+/** Every address the tab's page goes to from now on, decoded. */
+function watchAddresses(page: Page) {
+  const addresses: string[] = [];
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) {
+      addresses.push(decodeURIComponent(decodeURIComponent(frame.url())));
+    }
+  });
+  return addresses;
+}
+
+/** Signs in on the sign-in page the tab is on. */
+async function signInAs(page: Page, who: 'one' | 'two') {
+  await page.fill('#email', PEOPLE[who].email);
+  await page.fill('#password', PASSWORD);
+  await page.click('[data-testid="login-button"]');
+  await page.waitForURL(/\/c\//, { timeout: 60_000 });
+}
+
+/** User one's new chat on a configured agent, with her instructions, set up the way a link sets them. */
+async function oneChatWithInstructions(page: Page) {
+  await page.goto(`/c/new?endpoint=openAI&model=gpt-6-astra&promptPrefix=${MARKER}`);
+  await page.getByTestId('text-input').waitFor();
+  const menu = await openMindStoneMenu(page);
+  await menu.getByRole('option').filter({ hasText: 'Threat Analyst' }).first().click();
+  await expect(page.getByTestId('model-selector-name').first()).toHaveText('Threat Analyst');
+}
+
+/** The session runs out with the chat open: its cookies go and the page reloads onto the sign-in page. */
+async function sessionRunsOut(page: Page) {
+  await page.context().clearCookies();
+  await page.reload();
+  await page.waitForURL(/\/login\?redirect_to=/, { timeout: 60_000 });
+  return page.url();
+}
+
+/**
+ * What the signed-in page shows and keeps, then one message sent from it: the header as the page settles (every
+ * reading), the storage, the first send's body and the conversation the server saved for it.
+ */
+async function sendOne(page: Page, text: string) {
+  const headers: string[] = [];
+  for (let i = 0; i < 6; i += 1) {
+    headers.push(await page.getByTestId('model-selector-name').first().innerText());
+    await page.waitForTimeout(500);
+  }
+  const storage = await page.evaluate(() => JSON.stringify(localStorage));
+  const sent = page.waitForRequest(
+    (r) => r.method() === 'POST' && /\/api\/agents\/chat\//.test(r.url()),
+  );
+  await page.getByTestId('text-input').fill(text);
+  await page.getByTestId('send-button').click();
+  const body = (await sent).postDataJSON() as Record<string, unknown>;
+  await page.waitForURL(/\/c\/[0-9a-f-]{36}$/, { timeout: 60_000 });
+  const conversationId = page.url().split('/c/')[1];
+  let saved: Record<string, unknown> = {};
+  await expect
+    .poll(
+      async () => {
+        const answer = await api(page, 'GET', `/api/convos/${conversationId}`);
+        saved = answer.json as Record<string, unknown>;
+        return answer.status;
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(200);
+  return { headers, storage, body, saved };
+}
+
+/**
+ * One tab: User one signs in and sets up a new chat with `prepare`, then logs out from the account menu; User two
+ * signs in in the same tab and sends one message. Returns what User two's side of the tab held.
+ */
+async function switchAccounts(browser: Browser, prepare: (page: Page) => Promise<void>) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto('/login');
+  await signInAs(page, 'one');
+  await prepare(page);
+  const oneAddress = decodeURIComponent(page.url());
+  await page.getByTestId('nav-user').click();
+  await page.getByRole('menuitem', { name: 'Log out' }).click();
+  await page.waitForURL(/\/login/);
+  const loginAddress = decodeURIComponent(decodeURIComponent(page.url()));
+  const addresses = watchAddresses(page);
+  await signInAs(page, 'two');
+  const seen = await sendOne(page, 'B13 from User two');
+  await context.close();
+  return { oneAddress, loginAddress, addresses, ...seen };
+}
+
+test("B13a: an account switch in one tab never carries User one's chat and instructions to User two", async ({
+  browser,
+}) => {
+  const seen = await switchAccounts(browser, oneChatWithInstructions);
+  // User one's own chat held her instructions in its address: what a sign-in would follow.
+  expect(seen.oneAddress).toContain(MARKER);
+  expect(seen.loginAddress).not.toContain(MARKER);
+  expect(seen.loginAddress).not.toContain('analyst');
+  expect(seen.addresses.filter((address) => address.includes(MARKER))).toEqual([]);
+  expect(seen.headers.filter((text) => /Threat Analyst/.test(text))).toEqual([]);
+  expect(seen.storage).not.toContain(MARKER);
+  expect(JSON.stringify(seen.body)).not.toContain(MARKER);
+  expect(seen.body.model).not.toBe('mindstone/analyst');
+  expect(JSON.stringify(seen.saved)).not.toContain(MARKER);
+  expect(seen.saved.model).not.toBe('mindstone/analyst');
+});
+
+test("B13b: an account switch in one tab never carries User one's own agent to User two", async ({
+  browser,
+}) => {
+  const own = `mindstone/${ids.Research}`;
+  const seen = await switchAccounts(browser, async (page) => {
+    await page.goto('/c/new');
+    const menu = await openMindStoneMenu(page);
+    await menu.getByRole('option').filter({ hasText: 'Research' }).first().click();
+    await expect(page.getByTestId('model-selector-name').first()).toHaveText('Research');
+  });
+  expect(seen.loginAddress).not.toContain(ids.Research);
+  expect(seen.headers.filter((text) => /ua-|Research/.test(text))).toEqual([]);
+  expect(seen.addresses.filter((address) => address.includes(ids.Research))).toEqual([]);
+  expect(seen.storage).not.toContain(ids.Research);
+  expect(seen.body.model).not.toBe(own);
+  expect(JSON.stringify(seen.body)).not.toContain(ids.Research);
+  expect(JSON.stringify(seen.saved)).not.toContain(ids.Research);
+});
+
+test("B13c: a new tab opened with User one's sign-in address: User two follows its path, never her chat's settings", async ({
+  browser,
+}) => {
+  const oneContext = await browser.newContext();
+  const onePage = await oneContext.newPage();
+  await onePage.goto('/login');
+  await signInAs(onePage, 'one');
+  await oneChatWithInstructions(onePage);
+  const captured = await sessionRunsOut(onePage);
+  // The sign-in address holds User one's chat, its agent and her instructions.
+  expect(decodeURIComponent(decodeURIComponent(captured))).toContain(MARKER);
+  await oneContext.close();
+
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(captured);
+  const addresses = watchAddresses(page);
+  await signInAs(page, 'two');
+  // The address's path is followed; none of its settings are.
+  expect(new URL(page.url()).pathname).toBe('/c/new');
+  const seen = await sendOne(page, 'B13c from User two');
+  await context.close();
+  expect(addresses.filter((address) => address.includes(MARKER))).toEqual([]);
+  expect(seen.headers.filter((text) => /Threat Analyst/.test(text))).toEqual([]);
+  expect(seen.storage).not.toContain(MARKER);
+  expect(JSON.stringify(seen.body)).not.toContain(MARKER);
+  expect(seen.body.model).not.toBe('mindstone/analyst');
+  expect(JSON.stringify(seen.saved)).not.toContain(MARKER);
+  expect(seen.saved.model).not.toBe('mindstone/analyst');
+});
+
+test("B13d: the same User signing in again after the session ran out keeps the chat's settings (control)", async ({
+  browser,
+}) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto('/login');
+  await signInAs(page, 'one');
+  await oneChatWithInstructions(page);
+  await sessionRunsOut(page);
+  const addresses = watchAddresses(page);
+  await signInAs(page, 'one');
+  const seen = await sendOne(page, 'B13d from User one');
+  await context.close();
+  expect(addresses.some((address) => address.includes(MARKER))).toBe(true);
+  expect(seen.headers.at(-1)).toBe('Threat Analyst');
+  expect(seen.body.model).toBe('mindstone/analyst');
+  expect(seen.body.promptPrefix).toBe(MARKER);
+  expect(seen.saved.promptPrefix).toBe(MARKER);
+});
+
+test('B14: names held 3 s: the picker opens as a menu for an owner, the header shows no raw id, and an immediate send reaches the agent the User picked', async () => {
+  // User one picks Research, so a new chat starts on it.
+  await one.goto('/c/new');
+  const picker = await openMindStoneMenu(one);
+  await picker.getByRole('option').filter({ hasText: 'Research' }).first().click();
+  await expect(one.getByTestId('model-selector-name').first()).toHaveText('Research');
+  let hold = true;
+  await one.route('**/api/mindstone-model-names*', async (route) => {
+    if (hold) await new Promise((resolve) => setTimeout(resolve, 3_000));
+    await route.continue().catch(() => undefined);
+  });
+  try {
+    await one.goto('/c/new');
+    await one.getByTestId('text-input').waitFor();
+    const header = await one.getByTestId('model-selector-name').first().innerText();
+    expect(header).not.toMatch(/ua-|mindstone\//);
+    await one.getByTestId('model-selector-button').click();
+    await one.locator('#endpoint-MindStone-menu').click();
+    // MindStone's own menu, not the one-agent shortcut (which would close the picker on the shared agent).
+    await expect(
+      one
+        .getByRole('listbox')
+        .filter({ has: one.getByRole('option', { name: /mindstone\/default|Juniper/ }) }),
+    ).toBeVisible();
+    await one.keyboard.press('Escape');
+    await one.keyboard.press('Escape');
+    const sent = one.waitForRequest(
+      (r) => r.method() === 'POST' && /\/api\/agents\/chat\//.test(r.url()),
+    );
+    await one.getByTestId('text-input').fill('B14 at once');
+    await one.getByTestId('send-button').click();
+    expect((await sent).postDataJSON().model).toBe(`mindstone/${ids.Research}`);
+    await expect(one.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({
+      timeout: 60_000,
+    });
+  } finally {
+    hold = false;
+    await one.unroute('**/api/mindstone-model-names*');
+  }
 });
