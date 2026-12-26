@@ -97,6 +97,7 @@ const staticCache = require('./utils/staticCache');
 const optionalJwtAuth = require('./middleware/optionalJwtAuth');
 const noIndex = require('./middleware/noIndex');
 const routes = require('./routes');
+const { mountMindStoneRoutes } = require('./routes/mindstoneMounts');
 const agentEventMethods = require('~/models');
 
 /** Route admin file-config MIME patterns through a linear-time engine (ReDoS-safe) on upload. */
@@ -684,7 +685,8 @@ if (cluster.isMaster) {
     app.use('/api/roles', routes.roles);
     app.use('/api/agents', routes.agents);
     app.use('/api/banner', routes.banner);
-    app.use('/api/mindstone', routes.mindstone);
+    /** A User's own agents (#267) ahead of the Admin pages, whose role check would take the path. */
+    mountMindStoneRoutes(app, routes);
     app.use('/api/memories', routes.memories);
     app.use('/api/schedules', rejectScheduleWritesUntilReady, routes.schedules);
     app.use('/api/permissions', routes.accessPermissions);
