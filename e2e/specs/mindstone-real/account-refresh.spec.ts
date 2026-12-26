@@ -719,7 +719,7 @@ test.describe('the default token life', () => {
           true,
         );
       } else {
-        // The in-page navigation ran while the load was held, and the load was not cancelled.
+        // The in-page navigation ran while the load was held, and the load was not canceled.
         expect(
           pendingVisits.filter((v) =>
             kind === 'router navigate' ? /^\/c\/[0-9a-f-]{36}$/.test(v) : v.startsWith('/login'),
