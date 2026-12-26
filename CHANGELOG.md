@@ -6,9 +6,23 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+Needs **MindStone-Agent** with #491 (Teams links); with an older gateway, the Teams card stays hidden and the Users page shows no links.
+
+### What's new for you
+- **Link your Teams account in Settings, Account, Microsoft Teams.** With Users' agents on, get a one-time code, send it to the MindStone bot in a Teams 1:1 chat, and your 1:1 chats go to the agent you choose there (your first agent by default; an Admin's default is the install's agent). Group chats and channels are unchanged. You can unlink there.
+- **The Users page shows which accounts are linked to Teams**, and an Admin can revoke a link.
+
 ### Added
 - **A route for a User's own agents, `/api/mindstone/agents`** (console #267), for every signed-in user, forwarding to the gateway's `/user/agents` routes (MindStone-Agent #391): the list, the options, a create, and a change or removal of one agent. No page uses it yet (#268). Each request goes as the session's own user id and real role, signed in request scope; a User is never sent as `admin`, and identity headers, a query or a body field from the browser change nothing. An agent id must pass the gateway's own check (`^ua-[a-z0-9]{1,61}$`), and anything else gets the gateway's own not-found answer, the same bytes as an unknown id or another user's. `If-Match` comes from `?ifMatch=` only; every answer carries `Cache-Control: private, no-store`; the per-user limit (10 a second, shared with usage, plan and model names) applies. The gateway's 4xx answers pass through, except a 401 or a refusal of the signed identity, which is a 502: the browser never refreshes its session and sends a create again. A 5xx is a generic 502, except `503 no_models` and `503 busy`, shown as sent; a timeout is a 504, and a removal waits up to 45 seconds. The agent approvals routes are not forwarded yet. The router is mounted ahead of the Admin pages' `/api/mindstone` through `routes/mindstoneMounts.js`, in `index.js` and `experimental.js`.
   - `mindstoneUserAgents.spec.js` pins each rule on the wire against a stub gateway; `scripts/mindstone-user-agents-mutation.mjs` breaks each one and checks the test named for it fails. `npm run test:mindstone-user-agents-real` (opt-in, with `E2E_MSA_DIR`) runs the router against the gateway built from source, for the not-found bytes and a 64-character id.
+
+### Changed
+- Disabling an account, and Stop running work, also remove its Teams link on the gateway; when that can't be confirmed, the Disable says so and Stop running work tries again. Deleting an account (by an Admin, by its owner, or with `config/delete-user.js`) removes the link first, deletes nothing when that can't be confirmed, and checks once more after the deletion. An account enabled again links again with a new code.
+- **While Teams replies wait for approval, people who linked Teams are told their messages go to the shared agent.** Their Teams card says so, and the Admin's Teams settings and the status panel say what the policy does to linked people.
+- `config/delete-user.js` removes the Teams link after every question is answered. Without the gateway's settings it deletes nothing, unless `--no-gateway` says this Console has no gateway.
+- Changing an account's role tells the gateway, so a linked Teams account's default agent follows the new role.
+- The Teams card names the Teams account that linked, and says so when the agent chosen for Teams is no longer available.
+- **Reset your Teams conversation's classification level from the Teams card.** With data classification on, the card offers **Reset the classification level**, with a confirm step, for the agent your Teams chat uses (not while Teams replies wait for approval, when the shared agent answers). The chat then continues in a fresh session, so its earlier messages aren't sent to the model as chat history; recall can still bring earlier messages back, and it isn't checked against classification levels yet. It goes through `/api/mindstone-teams/agents/<id>/classification/reset` to the gateway.
 
 ## [0.2.14-beta] - 2026-12-25
 
