@@ -61,7 +61,6 @@ const MENTION_SPEC = 'src/components/Chat/Menus/Endpoints/__tests__/mindstoneNam
 const FAVORITE_SPEC = 'src/components/Nav/Favorites/tests/FavoriteItem.spec.tsx';
 const CONVO_SPEC = 'src/utils/__tests__/buildDefaultConvo.removedAgent.spec.ts';
 const SWITCH_SPEC = 'src/hooks/__tests__/AuthContext.accountSwitch.spec.tsx';
-const FILES = 'client/src/utils/files.ts';
 const JOTAI_UTILS = 'client/src/store/jotai-utils.ts';
 const WRITES_SPEC = 'src/utils/__tests__/localStorageWrites.spec.ts';
 const MCP_PIN_SPEC = 'src/store/__tests__/mcpPinned.storage.spec.ts';
@@ -176,9 +175,6 @@ const A25 = account(
 const A26 = account(
   "A26 a logout, then a form sign-in as another account in the same tab, drops the tab's own session work",
 );
-const A28B = account(
-  'A28b a tab whose saves are refused still remembers, in memory, the pastes it sent',
-);
 const A30 = account('A30 the owner written over none clears the saved data first');
 const A31 = account(
   'A31 a sign-in in this tab as another account, whose own favorites read fails, saves only its own favorite',
@@ -218,6 +214,17 @@ const TS5 = [
   PASTE_EDIT_SPEC,
   "usePastedTextEdit TS5 a detached restored paste's server record gets no deletion request once this tab's save was refused",
 ];
+const TS2 = [
+  CLIENT,
+  NEW_CHAT_SPEC,
+  'useNewChat TS2 a tab whose saves are refused retries no retained or pending deletion',
+];
+const A32 = account(
+  'A32 a logout, then a form sign-in as another account in the same tab: the MCP pin and server choices read his own',
+);
+const A33 = account(
+  'A33 her logout, then her own sign-in by the form in the same tab and a reload, keep the mark of a paste she sent and its pending discard',
+);
 const A27 = account(
   'A27 a form sign-in writes its account as the owner of the saved data (regression pin)',
 );
@@ -721,19 +728,6 @@ const MUTANTS = [
     kills: [A27],
   },
   {
-    id: 'MS27',
-    name: "a sent paste's mark dropped from memory when its save is refused",
-    edits: [
-      {
-        file: FILES,
-        find: '    if (saveLocalStorageItem(SUBMITTED_PASTES_STORAGE_KEY, JSON.stringify(bounded))) {\n      submittedPastesCache = null;\n      return;\n    }\n',
-        replace:
-          '    saveLocalStorageItem(SUBMITTED_PASTES_STORAGE_KEY, JSON.stringify(bounded));\n    submittedPastesCache = null;\n    return;\n',
-      },
-    ],
-    kills: [A28B],
-  },
-  {
     id: 'MS28',
     name: 'the owner written over none with no clear (only another owner clears)',
     edits: [
@@ -843,6 +837,57 @@ const MUTANTS = [
       },
     ],
     kills: [TS5],
+  },
+  {
+    id: 'MS37',
+    name: 'the retry of retained and pending deletions runs in a tab whose saves are refused',
+    edits: [
+      {
+        file: NEW_CHAT,
+        find: '    if (!deferredDeletionsAllowed()) {\n      return;\n    }\n    /** Another mounted instance',
+        replace: '    /** Another mounted instance',
+      },
+    ],
+    kills: [TS2],
+  },
+  {
+    id: 'MS38',
+    name: 'the sent-paste marks cleared with the session again',
+    edits: [
+      {
+        file: LOCAL_STORAGE,
+        find: '  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),\n',
+        replace:
+          "  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER) || key === 'librechat-submitted-paste-file-ids',\n",
+      },
+    ],
+    kills: [A33],
+  },
+  {
+    id: 'MS39',
+    name: 'the MCP pin left out of the storage atoms an account change resets',
+    edits: [
+      {
+        file: JOTAI_UTILS,
+        find: '  storageAtomSlots.add(slotAtom as unknown as PrimitiveAtom<Slot<unknown>>);\n',
+        replace:
+          "  if (key !== 'PIN_MCP_') storageAtomSlots.add(slotAtom as unknown as PrimitiveAtom<Slot<unknown>>);\n",
+      },
+    ],
+    kills: [A32],
+  },
+  {
+    id: 'MS40',
+    name: 'the MCP server choices left out of the storage atoms an account change resets',
+    edits: [
+      {
+        file: JOTAI_UTILS,
+        find: '  storageAtomSlots.add(slotAtom as unknown as PrimitiveAtom<Slot<unknown>>);\n',
+        replace:
+          "  if (!key.startsWith('LAST_MCP_')) storageAtomSlots.add(slotAtom as unknown as PrimitiveAtom<Slot<unknown>>);\n",
+      },
+    ],
+    kills: [A32],
   },
   {
     id: 'MB1',

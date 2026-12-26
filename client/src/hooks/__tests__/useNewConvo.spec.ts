@@ -116,8 +116,15 @@ jest.mock('~/store', () => ({
 }));
 
 import { LocalStorageKeys } from 'librechat-data-provider';
-import { saveLocalStorageItem, setStorageTabAccount } from '~/utils/localStorage';
+import {
+  saveLocalStorageItem,
+  setStorageTabAccount,
+  resetStorageGuardForTests,
+} from '~/utils/localStorage';
 import useNewConvo, { clearInheritedAgentWorkspace } from '../useNewConvo';
+
+/** Each row starts the save guard over, as a new page does (console #268). */
+afterEach(() => resetStorageGuardForTests());
 
 describe('clearInheritedAgentWorkspace', () => {
   const workspaceBinding = [{ environmentId: 'machine-a', workspaceId: 'project-a' }];
@@ -232,7 +239,6 @@ describe('useNewConvo reset cleanup', () => {
   });
 });
 
-/** Last in this file: once refused, a page's saves stay refused for the rest of it, as in the app. */
 describe('useNewConvo reset cleanup in a tab whose saves are refused (console #268)', () => {
   it("TS3 the new conversation's discard sends no deletion request once this tab's save was refused", () => {
     jest.clearAllMocks();

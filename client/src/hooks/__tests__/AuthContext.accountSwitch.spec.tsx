@@ -44,12 +44,18 @@
  *   A26 a logout, then a form sign-in as another account in the same tab, drops the tab's own session work, and it
  *       stays gone after the new account's page load
  *   A27 a form sign-in writes its account as the owner of the saved data (a regression pin)
- *   A28 the file ids of the account's sent pastes are its saved data: cleared on a page load as another account and
- *       on the first load after this update, and a tab saves none while another account owns the saved data
- *   A29 the same for each tab's presence record, which names the files attached in that tab
- *   A28b a tab whose saves are refused still remembers, in memory, the pastes it sent
+ *   A28 the file ids of sent pastes are kept: they stay through a page load as another account and through the first
+ *       load after this update, and a tab whose other saves are refused still saves them
+ *   A29 each tab's presence record, which names the files attached in that tab, is the account's saved data: cleared
+ *       on a page load as another account and on the first load after this update, and a tab saves none while
+ *       another account owns the saved data
+ *   A28b a tab whose other saves are refused writes the mark of a paste it sent, and reads it back
  *   A30 the owner written over none clears the saved data first
  *   A31 a sign-in in this tab as another account, whose own favorites read fails, saves only its own favorite
+ *   A32 a logout, then a form sign-in as another account in the same tab: the MCP pin and server choices read the
+ *       new account's own
+ *   A33 her logout, then her own sign-in by the form in the same tab and a reload, keep the mark of a paste she sent
+ *       and its pending discard
  *   TS0 a signed-in tab makes no deletion on its own once a save of its per-user data is refused, for the rest of the
  *       page; a signed-out tab's refused save doesn't stop them
  *
@@ -99,12 +105,17 @@ import {
   PER_USER_SESSION_STORAGE_KEYS,
   SESSION_STORAGE_KEYS_NOT_PER_USER,
 } from '~/utils/tabSessionStorage';
+import {
+  clearLocalStorage,
+  saveLocalStorageItem,
+  resetStorageGuardForTests,
+} from '~/utils/localStorage';
 import { AuthContextProvider, useAuthContext } from '../AuthContext';
+import { mcpPinnedAtom, mcpValuesAtomFamily } from '~/store/mcp';
 import useLocalStorageAlt from '~/hooks/useLocalStorageAlt';
 import authAnswers from './fixtures/authAnswers.json';
 import { favoritesAtom } from '~/store/favorites';
 import useFavorites from '~/hooks/useFavorites';
-import { mcpPinnedAtom } from '~/store/mcp';
 import store from '~/store';
 
 const mockNavigate = jest.fn();
@@ -286,6 +297,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetStorageGuardForTests();
   jest.useRealTimers();
   sessionStorage.clear();
   localStorage.clear();
@@ -956,13 +968,49 @@ describe('one account after another in one tab (console #268)', () => {
     view.unmount();
   }
 
-  it("A28 the file ids of the account's sent pastes are its saved data, cleared and guarded with it", async () => {
-    // The key as the paste code keeps it, and as the code's per-user keys name it.
+  it('A28 the file ids of sent pastes are kept through the clears, and saved by a tab whose other saves are refused', async () => {
+    // The key as the paste code keeps it, on the list of keys the clears keep.
     const key = 'librechat-submitted-paste-file-ids';
     expect(LocalStorageKeys.SUBMITTED_PASTES ?? key).toBe(key);
-    await ownersRulesClear(key, 'her-paste', JSON.stringify({ 'her-paste': 1 }), () =>
-      markPasteSubmitted('her-paste'),
-    );
+    expect(KEPT_KEYS).toContain(key);
+    const value = JSON.stringify({ 'her-paste': 1 });
+    // A page load as another account than the saved data's owner: the clear runs and keeps it.
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    localStorage.setItem(key, value);
+    leaveOnesStorage();
+    window.history.replaceState({}, '', '/c/new');
+    let view = renderProvider(true, <FirstSignedIn />);
+    await refreshAs('user-two');
+    expect([
+      'owner',
+      mockClearCalls,
+      localStorage.getItem(key),
+      localStorage.getItem(DRAFT_KEY),
+    ]).toEqual(['owner', 1, value, null]);
+    view.unmount();
+    // The first load after this update: saved data with no owner written is cleared once, and this is kept.
+    sessionStorage.clear();
+    localStorage.clear();
+    mockRefreshMutate.mockClear();
+    mockClearCalls = 0;
+    localStorage.setItem(key, value);
+    leaveOnesStorage();
+    view = renderProvider(true, <FirstSignedIn />);
+    await refreshAs('user-one');
+    expect([
+      'upgrade',
+      mockClearCalls,
+      localStorage.getItem(key),
+      localStorage.getItem(DRAFT_KEY),
+    ]).toEqual(['upgrade', 1, value, null]);
+    // The tab, signed in as User one, once User two owns the saved data: a draft is refused, a sent mark is saved.
+    localStorage.setItem(OWNER_KEY, 'user-two');
+    expect(saveLocalStorageItem(DRAFT_KEY, 'x')).toBe(false);
+    act(() => {
+      markPasteSubmitted('her-second-paste');
+    });
+    expect(localStorage.getItem(key)).toContain('her-second-paste');
+    view.unmount();
   });
 
   it("A29 each tab's presence record, naming the files attached in it, is the account's saved data, cleared and guarded with it", async () => {
@@ -976,13 +1024,13 @@ describe('one account after another in one tab (console #268)', () => {
     );
   });
 
-  it('A28b a tab whose saves are refused still remembers, in memory, the pastes it sent', () => {
+  it('A28b a tab whose other saves are refused writes the mark of a paste it sent, and reads it back', () => {
     setStorageTabAccount({ id: 'user-one' });
     localStorage.setItem(OWNER_KEY, 'user-two');
+    expect(saveLocalStorageItem(DRAFT_KEY, 'x')).toBe(false);
     markPasteSubmitted('her-sent-paste');
-    expect(localStorage.getItem(LocalStorageKeys.SUBMITTED_PASTES)).toBeNull();
+    expect(localStorage.getItem(LocalStorageKeys.SUBMITTED_PASTES)).toContain('her-sent-paste');
     expect(isPasteSubmitted('her-sent-paste')).toBe(true);
-    setStorageTabAccount(undefined);
   });
 
   it('A30 the owner written over none clears the saved data first', () => {
@@ -1021,6 +1069,56 @@ describe('one account after another in one tab (console #268)', () => {
     });
     expect(mockUpdateFavorites).toHaveBeenCalledTimes(1);
     expect(mockUpdateFavorites).toHaveBeenCalledWith([{ spec: 'his-spec' }]);
+  });
+
+  it('A32 a logout, then a form sign-in as another account in the same tab: the MCP pin and server choices read his own', async () => {
+    sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    window.history.replaceState({}, '', '/c/new');
+    renderProvider(true);
+    await refreshAs('user-one');
+    // Her pin (off) and her server choice, in this tab's memory.
+    act(() => {
+      getDefaultStore().set(mcpPinnedAtom, false);
+      getDefaultStore().set(mcpValuesAtomFamily(null), ['her-server']);
+    });
+    act(() => {
+      mockLogout.onSuccess(authAnswers.logout);
+    });
+    settle();
+    signIn('user-two');
+    expect(getDefaultStore().get(mcpPinnedAtom)).toBe(true);
+    expect(getDefaultStore().get(mcpValuesAtomFamily(null))).toEqual([]);
+  });
+
+  it('A33 her logout, then her own sign-in by the form in the same tab and a reload, keep the mark of a paste she sent and its pending discard', async () => {
+    sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    window.history.replaceState({}, '', '/c/new');
+    const view = renderProvider(true);
+    await refreshAs('user-one');
+    // A paste she sent, and a discard of it still waiting for its record.
+    storePendingDiscardIds(0, ['sent-paste']);
+    markPasteSubmitted('sent-paste');
+    // The logout mutation's own clear, the logout, then the form sign-in's clear and her sign-in.
+    clearLocalStorage();
+    act(() => {
+      mockLogout.onSuccess(authAnswers.logout);
+    });
+    settle();
+    clearLocalStorage();
+    signIn('user-one');
+    const kept = (when: string) => {
+      expect([when, loadPendingDiscardIds(0)]).toEqual([when, ['sent-paste']]);
+      expect([when, isPasteSubmitted('sent-paste')]).toEqual([when, true]);
+    };
+    kept('after her sign-in');
+    // Her reload in the same tab: a page load as the same account, so no clear runs.
+    view.unmount();
+    mockRefreshMutate.mockClear();
+    renderProvider(true);
+    await refreshAs('user-one');
+    kept('after her reload');
   });
 
   it('TS0 a signed-in tab makes no deletion on its own once a save of its per-user data is refused, for the rest of the page', () => {

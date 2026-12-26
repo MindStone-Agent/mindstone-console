@@ -4318,7 +4318,8 @@ export enum LocalStorageKeys {
 }
 
 /**
- * The `LocalStorageKeys` that hold nothing of one account's own, each with the reason. They stay
+ * The `LocalStorageKeys` that hold nothing of one account's own, each with the reason: a kept key
+ * holds no account's content and steers no action, or is read only to prevent a deletion. They stay
  * when a session's client state is cleared (signing out, or an open tab loading fresh for the
  * account now signed in). Every other `LocalStorageKeys` value, and every key that starts with one,
  * is cleared then, so a key added to the enum is cleared too unless it is listed here.
@@ -4332,6 +4333,8 @@ export const LOCAL_STORAGE_KEYS_NOT_PER_USER: Partial<Record<LocalStorageKeys, s
   [LocalStorageKeys.ENABLE_USER_MSG_MARKDOWN]:
     'a display preference of this browser, like the theme',
   [LocalStorageKeys.AUTO_EXPAND_TOOLS]: 'a display preference of this browser, like the theme',
+  [LocalStorageKeys.SUBMITTED_PASTES]:
+    'the file ids of sent pastes, read only by readSubmittedPastes (client/src/utils/files.ts:741), which only ever stops a cleanup from deleting a sent paste; a second reader that did anything else would break this rule',
 };
 
 export enum ForkOptions {

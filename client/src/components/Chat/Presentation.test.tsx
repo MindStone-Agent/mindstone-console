@@ -5,7 +5,11 @@ import { LocalStorageKeys } from 'librechat-data-provider';
 import { fireEvent, render, screen } from '@testing-library/react';
 import type { TConversation } from 'librechat-data-provider';
 import type { Artifact } from '~/common';
-import { saveLocalStorageItem, setStorageTabAccount } from '~/utils/localStorage';
+import {
+  saveLocalStorageItem,
+  setStorageTabAccount,
+  resetStorageGuardForTests,
+} from '~/utils/localStorage';
 import { activeSubagentPanel } from '~/components/Chat/Subagents/state';
 import { ChatSurfaceHarness } from 'test/harness';
 import Presentation from './Presentation';
@@ -144,6 +148,9 @@ const SelectAgentConversation = () => {
   );
 };
 
+/** Each row starts the save guard over, as a new page does (console #268). */
+afterEach(() => resetStorageGuardForTests());
+
 describe('Presentation Artifact loading', () => {
   it('loads the Artifact panel bundle only when the panel is opened', async () => {
     const testGlobal = globalThis as typeof globalThis & {
@@ -208,7 +215,6 @@ describe('Presentation Artifact loading', () => {
   });
 });
 
-/** Last in this file: once refused, a page's saves stay refused for the rest of it, as in the app. */
 describe('Presentation in a tab whose saves are refused (console #268)', () => {
   it("TS4 the temporary files recorded for deletion get no deletion request at load once this tab's save was refused", () => {
     mockDeleteFiles.mockClear();

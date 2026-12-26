@@ -175,7 +175,11 @@ jest.mock('librechat-data-provider', () => ({
 }));
 
 import { LocalStorageKeys } from 'librechat-data-provider';
-import { saveLocalStorageItem, setStorageTabAccount } from '~/utils/localStorage';
+import {
+  saveLocalStorageItem,
+  setStorageTabAccount,
+  resetStorageGuardForTests,
+} from '~/utils/localStorage';
 import usePastedTextEdit from '../usePastedTextEdit';
 
 const pastedFile = (overrides: Partial<ExtendedFile> = {}): ExtendedFile => ({
@@ -187,6 +191,9 @@ const pastedFile = (overrides: Partial<ExtendedFile> = {}): ExtendedFile => ({
   file: new File(['the original paste'], 'pasted-text.txt', { type: 'text/plain' }),
   ...overrides,
 });
+
+/** Each row starts the save guard over, as a new page does (console #268). */
+afterEach(() => resetStorageGuardForTests());
 
 describe('usePastedTextEdit', () => {
   let capturedLifecycle: UploadLifecycleCallbacks | undefined;
@@ -1131,7 +1138,6 @@ describe('usePastedTextEdit', () => {
     );
   });
 
-  /** Last in this file: once refused, a page's saves stay refused for the rest of it, as in the app. */
   it("TS5 a detached restored paste's server record gets no deletion request once this tab's save was refused", async () => {
     mockState.draftsById = {
       'conversation-a:0:idle': { fileIds: [], pendingPastes: {}, pastedTextIds: ['pasted-file'] },

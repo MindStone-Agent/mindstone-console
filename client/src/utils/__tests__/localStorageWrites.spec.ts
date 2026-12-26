@@ -224,6 +224,8 @@ describe('the client writes localStorage only through the guarded helper (consol
       'Object.assign(localStorage, { a: 1 });',
       "window['localStorage'].setItem('textDraft_new', 'x');",
       "const store = globalThis['localStorage'];",
+      "globalThis.localStorage.setItem('textDraft_new', 'x');",
+      "self.localStorage.setItem('textDraft_new', 'x');",
       'Storage.prototype.setItem = () => undefined;',
       "Storage.prototype.setItem.call(window.localStorage, 'textDraft_new', 'x');",
       'window.Storage.prototype.setItem = () => undefined;',

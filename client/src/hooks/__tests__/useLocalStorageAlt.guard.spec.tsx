@@ -6,6 +6,7 @@
  */
 import { renderHook, act } from '@testing-library/react';
 import { LocalStorageKeys } from 'librechat-data-provider';
+import { resetStorageGuardForTests } from '~/utils/localStorage';
 import useLocalStorageAlt from '../useLocalStorageAlt';
 import { ownTabStorage } from 'test/storageOwner';
 
@@ -23,6 +24,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetStorageGuardForTests();
   window.removeEventListener('storage', onStorage);
   localStorage.clear();
 });

@@ -67,6 +67,12 @@ let storageTabAccount = '';
  * another account or none. Nothing unsets it; a reload starts a new page. */
 let savesRefused = false;
 
+/** Starts the guard over as a new page does (console #268); for tests, whose page outlives one row. */
+export function resetStorageGuardForTests(): void {
+  storageTabAccount = '';
+  savesRefused = false;
+}
+
 /** Records a refused save of this tab's per-user data, when the tab is signed in. */
 function noteRefusedSave(): void {
   if (storageTabAccount !== '') {

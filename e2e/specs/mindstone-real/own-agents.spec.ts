@@ -40,6 +40,8 @@
  *        loading or after they arrive
  *   B13n User one's logout, then User two's sign-in by the form in the same tab: none of her favorites shows in
  *        his sidebar at any time, while his favorites load or after
+ *   B13o User one's logout, then her own sign-in by the form in the same tab and a reload: no deletion goes out for
+ *        a paste she sent whose discard was still waiting (her files list stood in by the test)
  *   B13f a signed-in caller's link naming someone else's own agent never keeps it, for the Admin and for a User
  *   B14  the names answer held 3 s: the picker opens as a menu for an owner, the header never shows a raw id,
  *        and a message sent at once goes to the agent the User picked
@@ -954,6 +956,85 @@ test("B13n: User one's logout, then User two's sign-in by the form in the same t
   } finally {
     await context.close();
     await api(one, 'POST', '/api/user/settings/favorites', { favorites: [] });
+  }
+});
+
+test("B13o: User one's logout, then her own sign-in by the form in the same tab and a reload: no deletion goes out for a paste she sent", async ({
+  browser,
+}) => {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    const fileId = crypto.randomUUID();
+    const deletes: string[] = [];
+    // Her files list, answered by the test: this harness doesn't keep an upload.
+    await page.route('**/api/files**', async (route) => {
+      const request = route.request();
+      if (request.method() === 'DELETE') {
+        deletes.push(request.postData() ?? '');
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ message: 'ok' }),
+        });
+        return;
+      }
+      if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/files') {
+        const now = new Date().toISOString();
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify([
+            {
+              file_id: fileId,
+              filename: 'pasted-text.txt',
+              filepath: `/uploads/u/${fileId}__pasted-text.txt`,
+              source: 'local',
+              type: 'text/plain',
+              bytes: 12,
+              embedded: false,
+              object: 'file',
+              usage: 1,
+              createdAt: now,
+              updatedAt: now,
+            },
+          ]),
+        });
+        return;
+      }
+      await route.continue();
+    });
+    await page.goto('/login');
+    await signInAs(page, 'one');
+    await page.goto('/c/new');
+    await page.getByTestId('text-input').waitFor();
+    // A paste she sent, and this tab's discard of it, still waiting for its record.
+    await page.evaluate((id) => {
+      localStorage.setItem(
+        'librechat-submitted-paste-file-ids',
+        JSON.stringify({ [id]: Date.now() }),
+      );
+      sessionStorage.setItem('librechat-pending-file-discards', JSON.stringify({ '0': [id] }));
+    }, fileId);
+    // Her logout from the account menu, then her own sign-in by the form in the same tab.
+    await page.getByTestId('nav-user').click();
+    await page.getByRole('menuitem', { name: 'Log out' }).click();
+    await page.waitForURL(/\/login/);
+    await signInAs(page, 'one');
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(6_000);
+    expect(deletes).toEqual([]);
+    // Her reload in the same tab: the discard is read again, and the mark still spares the paste.
+    await page.reload();
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(8_000);
+    expect(deletes).toEqual([]);
+    expect(
+      await page.evaluate(() => localStorage.getItem('librechat-submitted-paste-file-ids')),
+    ).toContain(fileId);
+    expect((await session(page)).id).toBe((await session(one)).id);
+  } finally {
+    await context.close();
   }
 });
 
