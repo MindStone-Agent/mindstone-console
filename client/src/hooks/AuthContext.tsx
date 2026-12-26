@@ -350,9 +350,16 @@ const AuthContextProvider = ({
         } finally {
           /** localStorage outlives the load and the in-memory state does not, so it is cleared
            * here too, before the load, even when the step above failed part way. */
-          clearLocalStorage();
-          endSessionClientState();
-          window.location.assign(href);
+          try {
+            clearLocalStorage();
+            endSessionClientState();
+          } catch (error) {
+            /** Storage that throws on access is off for the fresh load too, so it has nothing to
+             * read; the tab still loads. */
+            console.error('Clearing stored client state before the fresh load failed:', error);
+          } finally {
+            window.location.assign(href);
+          }
         }
       })();
     };

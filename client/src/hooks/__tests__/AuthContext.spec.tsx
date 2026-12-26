@@ -810,4 +810,49 @@ describe('AuthContextProvider: the session answers for another account', () => {
     expect(assign.mock.calls).toEqual([['/c/new']]);
     expect(leftAtLoad).toEqual([[]]);
   });
+
+  it('when localStorage throws on access, the tab still loads the new chat page and nothing is sent', async () => {
+    const assign = jest.fn();
+    Object.defineProperty(window, 'location', {
+      value: { ...savedLocation, assign },
+      writable: true,
+      configurable: true,
+    });
+    const fetchSpy = jest.spyOn(globalThis, 'fetch');
+    const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    mockClearStates.mockImplementationOnce(() => Promise.resolve());
+    renderProvider();
+    const storageDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    const sentBefore = fetchSpy.mock.calls.length;
+
+    try {
+      Object.defineProperty(window, 'localStorage', {
+        configurable: true,
+        get: () => {
+          throw new Error('storage is off');
+        },
+      });
+      await act(async () => {
+        window.dispatchEvent(
+          new CustomEvent(ACCOUNT_CHANGE_RELOAD_EVENT, {
+            detail: { href: '/c/new' },
+            cancelable: true,
+          }),
+        );
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+    } finally {
+      if (storageDescriptor) {
+        Object.defineProperty(window, 'localStorage', storageDescriptor);
+      } else {
+        delete (window as unknown as Record<string, unknown>).localStorage;
+      }
+      consoleError.mockRestore();
+    }
+
+    expect(assign.mock.calls).toEqual([['/c/new']]);
+    expect(fetchSpy.mock.calls.length).toBe(sentBefore);
+    fetchSpy.mockRestore();
+  });
 });

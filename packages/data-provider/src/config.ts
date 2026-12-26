@@ -4310,10 +4310,11 @@ export enum LocalStorageKeys {
 }
 
 /**
- * The `LocalStorageKeys` that hold nothing of one account's own, each with the reason. They stay
- * when a session's client state is cleared (signing out, or an open tab loading fresh for the
- * account now signed in). Every other `LocalStorageKeys` value, and every key that starts with one,
- * is cleared then, so a key added to the enum is cleared too unless it is listed here.
+ * The `LocalStorageKeys` that stay when a session's client state is cleared (signing out, or an
+ * open tab loading fresh for the account now signed in). A key stays only if it holds no account's
+ * content and steers no action: which agent, model or endpoint gets a message, or which files or
+ * tools are used. Every other `LocalStorageKeys` value, and every key that starts with one, is
+ * cleared then, so a key added to the enum is cleared too unless it is listed here with its reason.
  */
 export const LOCAL_STORAGE_KEYS_NOT_PER_USER: Partial<Record<LocalStorageKeys, string>> = {
   [LocalStorageKeys.APP_TITLE]:
