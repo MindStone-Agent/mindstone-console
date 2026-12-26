@@ -28,6 +28,17 @@
  *                                                         lets the next removal finish
  *     POST /__control/config   { multiUser }              merges into the gateway's multiUser config (read per
  *                                                         request)
+ *     POST /__control/latency  { ms }                     the hold on each model request from now on (0 to 60000);
+ *                                                         no `ms` puts back E2E_REAL_MODEL_LATENCY_MS
+ *     POST /__control/model-fail { on }                   while on, each model request answers 500, so the turn
+ *                                                         ends in an error
+ *     POST /__control/counts   { mark? }                  { gatewayChat, modelCalls, sideEffects }: the Console's
+ *                                                         chat requests to the gateway (through the counting
+ *                                                         proxy, E2E_REAL_PROXY_PORT), the model requests, and
+ *                                                         the lines the tool model's `bash` call wrote for `mark`
+ *   With E2E_REAL_TOOL_MODEL=1 the gateway runs Pi's `bash` built-in for the Console's turns
+ *   (routing.pi.gatewayBuiltinTools), and a user message holding `E2E-TOOL-<mark>` gets one `bash` call that
+ *   appends a line to <runtime>/side-<mark>.txt; its tool result gets the stub's reply. Off by default.
  *     GET  /__control/info                                { msaHead, gateway, runtime }
  *     GET  /__health                                      200 once the gateway answers its /health
  *   Each control answers 200 with JSON, or 400 for a body it can't use. Controls change only this run's runtime
@@ -67,7 +78,14 @@ const ADMIN_TOKEN = need('E2E_REAL_ADMIN_TOKEN');
 const CONSOLE_PUBLIC_KEY = need('E2E_REAL_CONSOLE_PUBLIC_KEY');
 const STUB_REPLY = process.env.E2E_REAL_STUB_REPLY || 'Stub model reply.';
 const MAX_AGENTS = Number(process.env.E2E_REAL_MAX_AGENTS || 3);
-const MODEL_LATENCY_MS = Number(process.env.E2E_REAL_MODEL_LATENCY_MS || 1500);
+const DEFAULT_MODEL_LATENCY_MS = Number(process.env.E2E_REAL_MODEL_LATENCY_MS || 1500);
+/** The hold on each model request; `POST /__control/latency` changes it for the rows that follow. */
+let modelLatencyMs = DEFAULT_MODEL_LATENCY_MS;
+const TOOL_MODEL = process.env.E2E_REAL_TOOL_MODEL === '1';
+const PROXY_PORT = Number(process.env.E2E_REAL_PROXY_PORT || 0);
+/** While on, each model request answers 500 (`POST /__control/model-fail`). */
+let modelFail = false;
+const counts = { gatewayChat: 0, modelCalls: 0 };
 
 const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'mindstone-real-e2e-'));
 const pauseFile = path.join(runtime, 'turn-pause');
@@ -233,7 +251,12 @@ async function prepareRuntime() {
     defaultAgentId: 'default',
     defaultModel: 'stub/chat',
     availableModels: ['stub/chat', 'stub/other'],
-    pi: { agentDir: path.join(runtime, 'pi-agent'), noSkills: true, noContextFiles: true },
+    pi: {
+      agentDir: path.join(runtime, 'pi-agent'),
+      noSkills: true,
+      noContextFiles: true,
+      ...(TOOL_MODEL && { gatewayBuiltinTools: ['bash'] }),
+    },
   };
   config.agents = {
     ...(config.agents ?? {}),
@@ -376,6 +399,38 @@ const controls = {
     writeConfig(config);
     return [200, { ok: true, multiUser: config.multiUser }];
   },
+  'POST /__control/model-fail': ({ on }) => {
+    if (typeof on !== 'boolean') {
+      return [400, { error: 'on must be true or false' }];
+    }
+    modelFail = on;
+    return [200, { ok: true, on }];
+  },
+  'POST /__control/counts': ({ mark }) => {
+    if (mark !== undefined && (typeof mark !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(mark))) {
+      return [400, { error: 'mark must be letters, digits and dashes' }];
+    }
+    let sideEffects = 0;
+    if (mark !== undefined) {
+      try {
+        sideEffects = fs
+          .readFileSync(path.join(runtime, `side-${mark}.txt`), 'utf8')
+          .split('\n')
+          .filter(Boolean).length;
+      } catch {
+        sideEffects = 0;
+      }
+    }
+    return [200, { ...counts, sideEffects }];
+  },
+  'POST /__control/latency': ({ ms }) => {
+    const value = ms === undefined ? DEFAULT_MODEL_LATENCY_MS : ms;
+    if (!Number.isInteger(value) || value < 0 || value > 60_000) {
+      return [400, { error: 'ms must be a whole number of milliseconds from 0 to 60000' }];
+    }
+    modelLatencyMs = value;
+    return [200, { ok: true, ms: modelLatencyMs }];
+  },
   'GET /__control/info': () => [
     200,
     {
@@ -390,8 +445,132 @@ const controls = {
   'GET /__health': () => [200, { ok: true }],
 };
 
-/** A model request to the stub, sent on after MODEL_LATENCY_MS; its answer is passed back as the stub gives it. */
+/** The text of a chat-completions message, whichever form its content takes. */
+const messageText = (message) => {
+  if (typeof message?.content === 'string') {
+    return message.content;
+  }
+  return Array.isArray(message?.content)
+    ? message.content.map((part) => part?.text ?? '').join(' ')
+    : '';
+};
+
+/**
+ * With E2E_REAL_TOOL_MODEL=1, a model request whose last message is a user message holding `E2E-TOOL-<mark>`
+ * gets one `bash` call that appends a line to <runtime>/side-<mark>.txt. Answers true when it answered.
+ */
+function answerWithToolCall(body, res) {
+  const messages = Array.isArray(body.messages) ? body.messages : [];
+  const last = messages[messages.length - 1];
+  const mark =
+    last?.role === 'user' ? messageText(last).match(/E2E-TOOL-([A-Za-z0-9-]{1,64})/) : null;
+  if (!TOOL_MODEL || !mark) {
+    return false;
+  }
+  const call = {
+    id: `call-${mark[1]}`,
+    type: 'function',
+    function: {
+      name: 'bash',
+      arguments: JSON.stringify({
+        command: `echo ran >> ${path.join(runtime, `side-${mark[1]}.txt`)}`,
+      }),
+    },
+  };
+  const base = { id: 'tool-model', created: 1, model: body.model };
+  if (body.stream) {
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    const chunks = [
+      {
+        ...base,
+        object: 'chat.completion.chunk',
+        choices: [
+          {
+            index: 0,
+            delta: { role: 'assistant', tool_calls: [{ index: 0, ...call }] },
+            finish_reason: null,
+          },
+        ],
+      },
+      {
+        ...base,
+        object: 'chat.completion.chunk',
+        choices: [{ index: 0, delta: {}, finish_reason: 'tool_calls' }],
+      },
+    ];
+    for (const chunk of chunks) {
+      res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+    }
+    res.end('data: [DONE]\n\n');
+  } else {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        ...base,
+        object: 'chat.completion',
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: null, tool_calls: [call] },
+            finish_reason: 'tool_calls',
+          },
+        ],
+      }),
+    );
+  }
+  return true;
+}
+
+/** A model request to the stub, sent on after the model hold; its answer is passed back as the stub gives it. */
 function forwardToStub(req, res) {
+  if (req.method === 'POST' && /\/chat\/completions/.test(req.url ?? '')) {
+    counts.modelCalls += 1;
+    if (modelFail) {
+      req.resume();
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'the model stub was told to fail' } }));
+      return;
+    }
+    if (TOOL_MODEL) {
+      const chunks = [];
+      req.on('data', (chunk) => chunks.push(chunk));
+      req.on('end', () => {
+        const raw = Buffer.concat(chunks);
+        let body = {};
+        try {
+          body = JSON.parse(raw.toString('utf8'));
+        } catch {
+          body = {};
+        }
+        setTimeout(() => {
+          if (answerWithToolCall(body, res)) {
+            return;
+          }
+          const upstream = http.request(
+            {
+              host: '127.0.0.1',
+              port: STUB_PORT,
+              path: req.url,
+              method: req.method,
+              headers: { ...req.headers, 'content-length': String(raw.length) },
+            },
+            (answer) => {
+              res.writeHead(answer.statusCode ?? 502, answer.headers);
+              answer.pipe(res);
+            },
+          );
+          upstream.on('error', (error) => {
+            if (!res.headersSent) {
+              res.writeHead(502, { 'content-type': 'text/plain' });
+            }
+            res.end(`the model stub did not answer: ${error.message}`);
+          });
+          upstream.end(raw);
+        }, modelLatencyMs);
+      });
+      return;
+    }
+  }
   const forward = () => {
     const upstream = http.request(
       {
@@ -415,10 +594,56 @@ function forwardToStub(req, res) {
     req.pipe(upstream);
   };
   if (req.method === 'POST') {
-    setTimeout(forward, MODEL_LATENCY_MS);
+    setTimeout(forward, modelLatencyMs);
   } else {
     forward();
   }
+}
+
+/**
+ * With E2E_REAL_PROXY_PORT, a pass-through proxy in front of the gateway that counts the Console's chat requests
+ * (`POST .../chat/completions`). A config points the Console's MINDSTONE_GATEWAY_URL at it.
+ */
+function startProxy() {
+  if (!PROXY_PORT) {
+    return Promise.resolve();
+  }
+  const proxy = http.createServer((req, res) => {
+    if (req.method === 'POST' && /\/chat\/completions/.test(req.url ?? '')) {
+      counts.gatewayChat += 1;
+    }
+    const upstream = http.request(
+      {
+        host: '127.0.0.1',
+        port: GATEWAY_PORT,
+        path: req.url,
+        method: req.method,
+        headers: req.headers,
+      },
+      (answer) => {
+        res.writeHead(answer.statusCode ?? 502, answer.headers);
+        answer.on('error', () => res.destroy());
+        answer.pipe(res);
+      },
+    );
+    upstream.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(502, { 'content-type': 'text/plain' });
+      }
+      res.end('the gateway did not answer');
+    });
+    // The Console closing its side (a restart, a Stop) ends the gateway request too, and never stops the harness.
+    req.on('error', () => upstream.destroy());
+    res.on('error', () => upstream.destroy());
+    res.on('close', () => {
+      if (!res.writableFinished) {
+        upstream.destroy();
+      }
+    });
+    req.pipe(upstream);
+  });
+  proxy.on('clientError', (_error, socket) => socket.destroy());
+  return new Promise((resolve) => proxy.listen(PROXY_PORT, '127.0.0.1', resolve));
 }
 
 function startControl() {
@@ -449,7 +674,7 @@ function startControl() {
 }
 
 (async () => {
-  for (const port of [GATEWAY_PORT, STUB_PORT, CONTROL_PORT]) {
+  for (const port of [GATEWAY_PORT, STUB_PORT, CONTROL_PORT, ...(PROXY_PORT ? [PROXY_PORT] : [])]) {
     if (await portTaken(port)) {
       throw new Error(`port ${port} is in use; set MINDSTONE_SMOKE_PORT_BASE to a free range`);
     }
@@ -460,6 +685,7 @@ function startControl() {
   await prepareRuntime();
   await startGateway();
   await startControl();
+  await startProxy();
   log(`gateway on ${GATEWAY_PORT}, controls on ${CONTROL_PORT}, runtime ${runtime}`);
 })().catch((error) => {
   console.error(`[e2e real gateway] ${error?.stack ?? error}`);

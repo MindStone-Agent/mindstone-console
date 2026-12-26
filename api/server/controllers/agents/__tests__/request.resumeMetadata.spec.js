@@ -2262,6 +2262,131 @@ describe('ResumableAgentController resume metadata', () => {
     expect(retryStreamId).toBe(firstStreamId);
   });
 
+  describe('a first message that was already started (console #288)', () => {
+    const CLIENT_REQUEST_ID = '7c1d6b0e-2f4b-4a51-9b5e-3d2f8e1a6c90';
+    const makeFirstMessageReq = (body = {}) => ({
+      user: { id: 'user-123' },
+      body: {
+        text: 'Run the check.',
+        messageId: 'user-msg',
+        clientRequestId: CLIENT_REQUEST_ID,
+        conversationId: 'new',
+        endpointOption: { endpoint: 'agents', modelOptions: { model: 'gpt-4.1' } },
+        ...body,
+      },
+      config: {},
+    });
+    const initializeClient = () =>
+      jest.fn().mockRejectedValue(new Error('stop after the start decision'));
+    /** The id the controller derives for this request's new conversation. */
+    const derivedConversationId = async () => {
+      mockGetConvo.mockResolvedValueOnce(null);
+      mockGenerationJobManager.claimGeneration.mockImplementationOnce(
+        async (_userId, _requestId, streamId, conversationId) =>
+          wonGenerationClaim({ streamId, conversationId }),
+      );
+      await AgentController(
+        makeFirstMessageReq(),
+        createResumableResponse(),
+        jest.fn(),
+        initializeClient(),
+        null,
+      );
+      const id = mockGenerationJobManager.claimGeneration.mock.calls[0][3];
+      jest.clearAllMocks();
+      mockCheckAndIncrementPendingRequest.mockResolvedValue({ allowed: true });
+      mockGenerationJobManager.getJob.mockResolvedValue(undefined);
+      return id;
+    };
+
+    it('answers a re-sent first message whose conversation is saved and has no job as settled, and starts nothing', async () => {
+      const conversationId = await derivedConversationId();
+      mockGetConvo.mockImplementation(async (_user, id) => ({ conversationId: id }));
+      const res = createResumableResponse();
+
+      await AgentController(makeFirstMessageReq(), res, jest.fn(), initializeClient(), null);
+
+      expect(mockGetConvo).toHaveBeenCalledWith('user-123', conversationId);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ streamId: conversationId, conversationId, status: 'resumed' }),
+      );
+      expect(mockGenerationJobManager.claimGeneration).not.toHaveBeenCalled();
+      expect(mockGenerationJobManager.createJob).not.toHaveBeenCalled();
+    });
+
+    it('starts a first message whose conversation is not saved', async () => {
+      await derivedConversationId();
+      mockGetConvo.mockResolvedValue(null);
+      mockGenerationJobManager.claimGeneration.mockImplementation(
+        async (_userId, _requestId, streamId, conversationId) =>
+          wonGenerationClaim({ streamId, conversationId }),
+      );
+
+      await AgentController(
+        makeFirstMessageReq(),
+        createResumableResponse(),
+        jest.fn(),
+        initializeClient(),
+        null,
+      );
+
+      expect(mockGenerationJobManager.claimGeneration).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves a saved first message whose job is still live to the claim', async () => {
+      await derivedConversationId();
+      mockGetConvo.mockImplementation(async (_user, id) => ({ conversationId: id }));
+      mockGenerationJobManager.getJob.mockResolvedValue({ createdAt: 1000, status: 'running' });
+      mockGenerationJobManager.claimGeneration.mockImplementation(
+        async (_userId, _requestId, streamId, conversationId) =>
+          wonGenerationClaim({ streamId, conversationId }),
+      );
+
+      await AgentController(
+        makeFirstMessageReq(),
+        createResumableResponse(),
+        jest.fn(),
+        initializeClient(),
+        null,
+      );
+
+      expect(mockGenerationJobManager.claimGeneration).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses the start with 503 when the saved-conversation lookup fails, and never reads it as not saved', async () => {
+      await derivedConversationId();
+      mockGetConvo.mockRejectedValue(new Error('Error getting single conversation'));
+      const res = createResumableResponse();
+
+      await AgentController(makeFirstMessageReq(), res, jest.fn(), initializeClient(), null);
+
+      expect(res.status).toHaveBeenCalledWith(503);
+      expect(res.set).toHaveBeenCalledWith('Retry-After', '1');
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SERVER_NOT_READY' }));
+      expect(mockGenerationJobManager.claimGeneration).not.toHaveBeenCalled();
+      expect(mockGenerationJobManager.createJob).not.toHaveBeenCalled();
+    });
+
+    it('does not check a message sent to an existing conversation', async () => {
+      mockGetConvo.mockImplementation(async (_user, id) => ({ conversationId: id }));
+      mockGenerationJobManager.claimGeneration.mockImplementation(
+        async (_userId, _requestId, streamId, conversationId) =>
+          wonGenerationClaim({ streamId, conversationId }),
+      );
+
+      await AgentController(
+        makeFirstMessageReq({ conversationId: 'conversation-123', parentMessageId: 'parent-1' }),
+        createResumableResponse(),
+        jest.fn(),
+        initializeClient(),
+        null,
+      );
+
+      expect(mockGenerationJobManager.claimGeneration).toHaveBeenCalledTimes(1);
+      expect(mockGenerationJobManager.claimGeneration.mock.calls[0][3]).toBe('conversation-123');
+    });
+  });
+
   it('resumes a matching live generation when its fixed claim lease was reacquired', async () => {
     const reacquired = wonGenerationClaim({
       streamId: 'conversation-123',

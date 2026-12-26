@@ -1143,6 +1143,61 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
     }
   }
 
+  /** A first message whose conversation is already saved was already started (console #288).
+   * A new conversation's id comes from this request's clientRequestId (above), and its first
+   * start saves that conversation before the model runs. The claim below is held in memory
+   * without Redis, so after a restart a re-sent first message would otherwise start a second
+   * turn and run its tools again. MongoDB survives the restart: answer such a start as settled,
+   * and start nothing. A lookup that fails refuses the start (the client retries); it is never
+   * read as "not saved". Scheduled fires, compactions and event-trigger turns have their own ids
+   * and are left to their own checks. */
+  const isDerivedNewConversation =
+    isNewConvo &&
+    scheduledNewConversationId == null &&
+    !isCompaction &&
+    req._isAgentTrigger !== true &&
+    req._agentEventBindingParentConversationId == null &&
+    typeof clientRequestId === 'string' &&
+    clientRequestId.length > 0;
+  if (isDerivedNewConversation) {
+    let savedConversation;
+    try {
+      savedConversation = await getConvo(userId, conversationId);
+    } catch (err) {
+      logger.error(
+        '[ResumableAgentController] Could not check whether this first message was already started; asking the client to retry',
+        err,
+      );
+      res.set('Retry-After', '1');
+      startupTelemetry?.end('rejected');
+      return sendGenerationJson(
+        res,
+        503,
+        {
+          code: 'SERVER_NOT_READY',
+          error: 'The conversation could not be checked. Please retry shortly.',
+        },
+        generationProtocolVersion,
+      );
+    }
+    /** A live job for it means this process still owns the turn: the claim below attaches a
+     * retry to it ("resumed"). Only a saved conversation with no job left is settled here; a job
+     * lookup that fails leaves the answer to the claim. */
+    if (savedConversation?.conversationId === conversationId) {
+      const jobUnknown = Symbol('job unknown');
+      const liveJob = await GenerationJobManager.getJob(streamId).catch(() => jobUnknown);
+      if (liveJob === undefined) {
+        return sendSettledGeneration(
+          res,
+          streamId,
+          conversationId,
+          startupTelemetry,
+          generationProtocolVersion,
+        );
+      }
+    }
+  }
+
   // Idempotency: a lost/reset start-generation response makes the client re-POST the
   // identical payload, which would otherwise start a second fully-billed generation.
   // Claim the submission's clientRequestId before creating the job so a retry attaches
