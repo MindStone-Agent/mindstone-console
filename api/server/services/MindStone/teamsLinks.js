@@ -12,18 +12,17 @@
  * both routes with Users' agents off too), or the gateway is from before #491 and has no Teams links (its
  * JSON 404). Anything else is false, and the caller treats the change as not finished.
  *
- * refreshTeamsLinkRole tells the gateway an account's new role after an Admin changes it, so the link's
- * default agent follows (best effort: the role only picks a default, never access).
+ * refreshTeamsLinkRole tells the gateway an account's new role after an Admin changes it. The link's role
+ * picks its default agent, and it gates approval cards in Teams too (MindStone-Agent #786): a Teams sender
+ * decides an approval card only while their link's role is admin AND they are on the Console's signed
+ * Admin list (teamsAdmins.js). So a role change away from Admin must be confirmed, by the same rule as a
+ * revoke, or the link revoked (routes/mindstoneUsers.js PATCH).
  */
 const { logger } = require('@librechat/data-schemas');
 const { gatewayBase, gatewayRequest } = require('./gateway');
 
 const TIMEOUT_MS = 15_000;
 
-/**
- * @param {{ targetId: string, targetRole?: string, admin?: { id: string, role: string } }} input
- * @returns {Promise<boolean>}
- */
 /** Whether this process can reach a gateway (its address and both credentials are set). */
 function teamsGatewayConfigured() {
   return Boolean(
@@ -31,6 +30,19 @@ function teamsGatewayConfigured() {
   );
 }
 
+/**
+ * Whether the gateway confirmed a revoke or a role refresh: a 200, or its JSON 404 (no link, or a gateway
+ * from before #491). A 404 that isn't JSON is likely a gateway URL pointing at another server.
+ */
+function confirmedByGateway(response) {
+  if (response.status === 200) return true;
+  return response.status === 404 && /json/i.test(response.headers.get('content-type') ?? '');
+}
+
+/**
+ * @param {{ targetId: string, targetRole?: string, admin?: { id: string, role: string } }} input
+ * @returns {Promise<boolean>}
+ */
 async function revokeTeamsLink({ targetId, targetRole, admin }) {
   // No gateway configured: the Console has no gateway that could hold a link.
   if (!teamsGatewayConfigured()) {
@@ -53,10 +65,7 @@ async function revokeTeamsLink({ targetId, targetRole, admin }) {
           admin: true,
           signal: AbortSignal.timeout(TIMEOUT_MS),
         });
-    if (response.status === 200) return true;
-    // The gateway's 404 is JSON. Anything else is likely a gateway URL pointing at another server.
-    if (response.status === 404 && /json/i.test(response.headers.get('content-type') ?? ''))
-      return true;
+    if (confirmedByGateway(response)) return true;
     logger.error(`[mindstone] Teams link: the gateway answered ${response.status} to the revoke`);
     return false;
   } catch (error) {
@@ -68,7 +77,10 @@ async function revokeTeamsLink({ targetId, targetRole, admin }) {
   }
 }
 
-/** After a role change: the gateway keeps the link's role at the role the Console signs (GET refreshes it). */
+/**
+ * After a role change: the gateway keeps the link's role at the role the Console signs (GET refreshes it).
+ * True only when the gateway confirmed it, as for a revoke.
+ */
 async function refreshTeamsLinkRole({ targetId, role }) {
   if (!teamsGatewayConfigured()) return true;
   try {
@@ -79,7 +91,11 @@ async function refreshTeamsLinkRole({ targetId, role }) {
       admin: true,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    return response.status === 200 || response.status === 404;
+    if (confirmedByGateway(response)) return true;
+    logger.warn(
+      `[mindstone] Teams link: the gateway answered ${response.status} to the role refresh`,
+    );
+    return false;
   } catch (error) {
     logger.warn(
       '[mindstone] Teams link: the role refresh could not reach the gateway',

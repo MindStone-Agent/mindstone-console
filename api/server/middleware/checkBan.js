@@ -170,4 +170,39 @@ const checkBan = async (req, res, next = () => {}) => {
   }
 };
 
+/**
+ * MindStone-Agent #786: whether checkBan would refuse this account by its user id, read without changing
+ * anything (no cache write, no cleanup of an expired ban). The same stores and the same order as
+ * checkBan: bans off means nobody is banned, then the ban cache, then the ban log and its expiry. An IP
+ * ban isn't an account's, so it isn't read here. The Teams Admin list (services/MindStone/teamsAdmins.js)
+ * leaves out anyone this says is banned.
+ *
+ * @param {string} userId
+ * @returns {Promise<boolean>}
+ */
+const isUserBanned = async (userId) => {
+  if (!isEnabled(process.env.BAN_VIOLATIONS)) {
+    return false;
+  }
+  const id = String(userId);
+  const userKey = getBanCacheKey('user', id, isEnabled(process.env.USE_REDIS));
+  if (userKey && (await banCache.get(userKey))) {
+    return true;
+  }
+  const banLogs = getLogStores(ViolationTypes.BAN);
+  if (banLogs.opts.ttl <= 0) {
+    return false;
+  }
+  const banData = await banLogs.get(id);
+  if (!banData) {
+    return false;
+  }
+  const expiresAt = Number(banData.expiresAt);
+  if (!banData.expiresAt || isNaN(expiresAt)) {
+    return true;
+  }
+  return expiresAt - Date.now() > 0;
+};
+
 module.exports = checkBan;
+module.exports.isUserBanned = isUserBanned;

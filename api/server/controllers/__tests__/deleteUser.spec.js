@@ -169,6 +169,12 @@ jest.mock('~/server/services/MindStone/teamsLinks', () => ({
   revokeTeamsLink: (...args) => mockRevokeTeamsLink(...args),
 }));
 
+// MindStone-Agent #786: the Teams Admin list is pushed once a self-delete has begun.
+const mockRequestTeamsAdminsPush = jest.fn(async () => 'pushed');
+jest.mock('~/server/services/MindStone/teamsAdmins', () => ({
+  requestTeamsAdminsPush: (...args) => mockRequestTeamsAdminsPush(...args),
+}));
+
 jest.mock('~/server/services/Endpoints/agents/subagentThreadStore', () => ({
   cancelAndDrainForOwner: (...args) => mockCancelAndDrainSubagentThreads(...args),
 }));
@@ -256,6 +262,19 @@ describe("deleteUserController - the person's Teams link (MindStone-Agent #491)"
     expect(mockRevokeTeamsLink.mock.invocationCallOrder[1]).toBeGreaterThan(
       mockDeleteUserById.mock.invocationCallOrder[0],
     );
+  });
+
+  it('pushes the Teams Admin list once the deletion has run, finished or not (MindStone-Agent #786)', async () => {
+    const req = { user: { id: 'user1', _id: 'user1', email: 'a@b.com', role: 'ADMIN' }, body: {} };
+    mockGetUserById.mockResolvedValue({ _id: 'user1', twoFactorEnabled: false });
+    await deleteUserController(req, createRes());
+    expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(1);
+    expect(mockRequestTeamsAdminsPush.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockDeleteUserById.mock.invocationCallOrder[0],
+    );
+    mockRevokeTeamsLink.mockResolvedValueOnce(false);
+    await deleteUserController(req, createRes());
+    expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(1);
   });
 
   it('an unlink the gateway does not confirm deletes nothing and records nothing', async () => {

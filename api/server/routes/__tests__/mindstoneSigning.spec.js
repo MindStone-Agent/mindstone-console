@@ -307,6 +307,50 @@ describe('gatewayRequest (the one way to the gateway)', () => {
   });
 });
 
+/**
+ * MindStone-Agent #786: the gateway takes a Teams Admin list only when signed as the Console's own id,
+ * mindstone-console. The Console signs as it only in its own calls (mindstoneModelNames.js readNames and
+ * teamsAdmins.js pushTeamsAdmins, each with `system: true`); a person's request never carries it.
+ */
+describe("the Console's own identity is never a person's (MindStone-Agent #786)", () => {
+  const { gatewayRequest, CONSOLE_IDENTITY } = require('~/server/services/MindStone/gateway');
+
+  it.each(['mindstone-console', 'MindStone-Console'])(
+    'a person-scoped request as %s is refused and never sent',
+    async (userId) => {
+      await expect(
+        gatewayRequest({
+          path: '/admin/teams/admins',
+          method: 'POST',
+          identity: { userId, role: 'admin' },
+          admin: true,
+          contentType: 'application/json',
+          body: '{"purpose":"mindstone.teams.admins.v1","sequence":1,"issuedAt":"x","admins":[]}',
+        }),
+      ).rejects.toThrow(/reserved/);
+      expect(seen).toEqual([]);
+    },
+  );
+
+  it('a signed-in session whose id is that literal reaches the gateway with nothing', async () => {
+    const res = await get('/api/mindstone-plan/conversations/c-1', 'mindstone-console');
+    expect(res.status).toBeGreaterThanOrEqual(500);
+    expect(seen).toEqual([]);
+  });
+
+  it('the Console itself, with system: true, is signed as it, request scope', async () => {
+    await gatewayRequest({
+      path: '/admin/status',
+      identity: CONSOLE_IDENTITY,
+      system: true,
+      admin: true,
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].headers['x-mindstone-user-id']).toBe('mindstone-console');
+    expectSignedAsReceived(seen[0]);
+  });
+});
+
 describe('a gateway refusal of the signature', () => {
   it.each([
     ['the admin proxy', '/api/mindstone/admin/status', 'admin'],

@@ -73,6 +73,20 @@ describe('Experimental server configuration', () => {
     ).toHaveLength(1);
   });
 
+  it('starts the Teams Admin list sender once, after the seed and before it listens (MindStone-Agent #786)', () => {
+    const seedIndex = source.indexOf('await runAsSystem(seedDatabase);');
+    const senderIndex = source.indexOf('startTeamsAdminsSender();');
+    const listenIndex = source.indexOf('const server = app.listen');
+
+    expect(source).toContain(
+      "const { startTeamsAdminsSender } = require('./services/MindStone/teamsAdmins');",
+    );
+    expect(seedIndex).toBeGreaterThan(-1);
+    expect(senderIndex).toBeGreaterThan(seedIndex);
+    expect(listenIndex).toBeGreaterThan(senderIndex);
+    expect(source.match(/startTeamsAdminsSender\(\);/g)).toHaveLength(1);
+  });
+
   it('never arms the full schedule engine in a clustered worker', () => {
     // The clustered entrypoint runs erasure-only maintenance: arming the engine here
     // would claim/fire/absence-reconcile runs whose peer generations it cannot see.

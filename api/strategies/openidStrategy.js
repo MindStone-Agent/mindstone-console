@@ -30,6 +30,8 @@ const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { resizeAvatar } = require('~/server/services/Files/images/avatar');
 const { findUser, createUser, updateUser, findRolesByNames } = require('~/models');
 const { getAppConfig } = require('~/server/services/Config');
+const { revokeTeamsLink } = require('~/server/services/MindStone/teamsLinks');
+const { requestTeamsAdminsPush } = require('~/server/services/MindStone/teamsAdmins');
 const getLogStores = require('~/cache/getLogStores');
 
 /**
@@ -558,6 +560,39 @@ async function applyOpenIdRoleSync({
  * @param {boolean} existingUsersOnly - If true, only existing users will be processed
  * @returns {Promise<Object>} The authenticated user object with tokenset
  */
+/**
+ * MindStone-Agent #786: after a sign-in saved an Admin's demotion (the admin role gone from the token, or
+ * role sync moving them), the account's Teams link is revoked as the account itself and the Teams Admin
+ * list is pushed at once. The push is what closes it on the gateway (the person is no longer on the
+ * list), and the gateway drops a list that isn't refreshed within 3 minutes in any case. Both are best
+ * effort and never awaited: a sign-in never waits on, or fails for, the gateway.
+ *
+ * @param {{ userId: string, role: string }} account
+ * @returns {Promise<unknown>} settled when both have finished (for tests; never rejects)
+ */
+function endTeamsAdminAfterDemotion({ userId, role }) {
+  const revoke = Promise.resolve()
+    .then(() => revokeTeamsLink({ targetId: userId, targetRole: role }))
+    .then((confirmed) => {
+      if (!confirmed) {
+        logger.warn(
+          '[openidStrategy] the Teams link revoke after an Admin demotion was not confirmed; the Admin list push removes the person from Teams approvals',
+        );
+      }
+    });
+  const push = Promise.resolve().then(() => requestTeamsAdminsPush());
+  return Promise.allSettled([revoke, push]).then((results) => {
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        logger.error(
+          '[openidStrategy] the Teams clean-up after an Admin demotion failed',
+          result.reason?.message ?? result.reason,
+        );
+      }
+    }
+  });
+}
+
 async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
   const claims = tokenset.claims ? tokenset.claims() : tokenset;
   const userinfo = {
@@ -590,6 +625,8 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
   });
   let user = result.user;
   const error = result.error;
+  /** The role the account had before this sign-in (MindStone-Agent #786): a move away from Admin ends its Teams Admin standing. */
+  const roleBeforeSignIn = user?.role;
 
   if (error) {
     throw new Error(ErrorTypes.AUTH_FAILED);
@@ -812,7 +849,12 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
     }
   }
 
+  const roleSaved = user.role;
+  const savedUserId = user._id?.toString();
   user = await updateUser(user._id, user);
+  if (roleBeforeSignIn === SystemRoles.ADMIN && roleSaved !== SystemRoles.ADMIN && savedUserId) {
+    endTeamsAdminAfterDemotion({ userId: savedUserId, role: String(roleSaved ?? '') });
+  }
 
   logger.info(
     `[openidStrategy] login success openidId: ${user.openidId} | email: ${user.email} | username: ${user.username} `,
