@@ -68,6 +68,12 @@ const MCP_PIN_SPEC = 'src/store/__tests__/mcpPinned.storage.spec.ts';
 const FAVORITES_SPEC = 'src/store/__tests__/favorites.storage.spec.ts';
 const NEW_CHAT = 'client/src/hooks/Chat/useNewChat.ts';
 const NEW_CHAT_SPEC = 'src/hooks/Chat/__tests__/useNewChat.spec.ts';
+const NEW_CONVO = 'client/src/hooks/useNewConvo.ts';
+const NEW_CONVO_SPEC = 'src/hooks/__tests__/useNewConvo.spec.ts';
+const PRESENTATION = 'client/src/components/Chat/Presentation.tsx';
+const PRESENTATION_SPEC = 'src/components/Chat/Presentation.test.tsx';
+const PASTE_EDIT = 'client/src/hooks/Files/usePastedTextEdit.ts';
+const PASTE_EDIT_SPEC = 'src/hooks/Files/__tests__/usePastedTextEdit.spec.tsx';
 
 const NAMES = "a caller's own agents in the model menu's names (#268)";
 const PICKER = "the caller's own agents in the picker (#268)";
@@ -196,6 +202,21 @@ const TS1 = [
   CLIENT,
   NEW_CHAT_SPEC,
   "useNewChat TS1 a tab whose saves are refused deletes no paste on New Chat, though its account's other tab sent it",
+];
+const TS3 = [
+  CLIENT,
+  NEW_CONVO_SPEC,
+  "useNewConvo reset cleanup in a tab whose saves are refused (console #268) TS3 the new conversation's discard sends no deletion request once this tab's save was refused",
+];
+const TS4 = [
+  CLIENT,
+  PRESENTATION_SPEC,
+  "Presentation in a tab whose saves are refused (console #268) TS4 the temporary files recorded for deletion get no deletion request at load once this tab's save was refused",
+];
+const TS5 = [
+  CLIENT,
+  PASTE_EDIT_SPEC,
+  "usePastedTextEdit TS5 a detached restored paste's server record gets no deletion request once this tab's save was refused",
 ];
 const A27 = account(
   'A27 a form sign-in writes its account as the owner of the saved data (regression pin)',
@@ -786,6 +807,42 @@ const MUTANTS = [
       },
     ],
     kills: [TS1],
+  },
+  {
+    id: 'MS34',
+    name: "the new conversation's discard deletes from a tab whose saves are refused",
+    edits: [
+      {
+        file: NEW_CONVO,
+        find: '          if (deletableFiles.length > 0 && deferredDeletionsAllowed()) {\n',
+        replace: '          if (deletableFiles.length > 0) {\n',
+      },
+    ],
+    kills: [TS3],
+  },
+  {
+    id: 'MS35',
+    name: 'the temporary files are deleted at load from a tab whose saves are refused',
+    edits: [
+      {
+        file: PRESENTATION,
+        find: '    if (files.length === 0 || !deferredDeletionsAllowed()) {\n',
+        replace: '    if (files.length === 0) {\n',
+      },
+    ],
+    kills: [TS4],
+  },
+  {
+    id: 'MS36',
+    name: "a detached paste's server record is deleted from a tab whose saves are refused",
+    edits: [
+      {
+        file: PASTE_EDIT,
+        find: '      if (draftOwned && deferredDeletionsAllowed()) {\n',
+        replace: '      if (draftOwned) {\n',
+      },
+    ],
+    kills: [TS5],
   },
   {
     id: 'MB1',

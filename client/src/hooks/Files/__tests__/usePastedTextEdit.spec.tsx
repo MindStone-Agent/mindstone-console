@@ -174,6 +174,8 @@ jest.mock('librechat-data-provider', () => ({
   isAssistantsEndpoint: () => false,
 }));
 
+import { LocalStorageKeys } from 'librechat-data-provider';
+import { saveLocalStorageItem, setStorageTabAccount } from '~/utils/localStorage';
 import usePastedTextEdit from '../usePastedTextEdit';
 
 const pastedFile = (overrides: Partial<ExtendedFile> = {}): ExtendedFile => ({
@@ -1127,5 +1129,38 @@ describe('usePastedTextEdit', () => {
     expect(mockShowToast).toHaveBeenCalledWith(
       expect.objectContaining({ message: 'com_ui_pasted_text_unavailable' }),
     );
+  });
+
+  /** Last in this file: once refused, a page's saves stay refused for the rest of it, as in the app. */
+  it("TS5 a detached restored paste's server record gets no deletion request once this tab's save was refused", async () => {
+    mockState.draftsById = {
+      'conversation-a:0:idle': { fileIds: [], pendingPastes: {}, pastedTextIds: ['pasted-file'] },
+    };
+    // Signed in as User one while User two owns the browser's saved data: this tab's save is refused.
+    setStorageTabAccount({ id: 'user-one' });
+    localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, 'user-two');
+    expect(saveLocalStorageItem(`${LocalStorageKeys.TEXT_DRAFT}new`, 'x')).toBe(false);
+    const editor = renderEditor();
+    const restored = pastedFile({
+      attached: true,
+      filepath: '/uploads/user123/pasted-text.txt',
+      source: FileSources.local,
+    });
+
+    await act(async () => {
+      await editor.result.current.openEditor(restored);
+    });
+    await act(async () => {
+      await editor.result.current.saveEdit('corrected');
+    });
+    await act(async () => {
+      capturedLifecycle?.onSuccess?.('replacement-file');
+    });
+
+    // The chip comes off as the person asked; no deletion of the server record goes out.
+    expect(mockDeleteFile).toHaveBeenCalledTimes(1);
+    expect(mockDeleteFiles).not.toHaveBeenCalled();
+    setStorageTabAccount(undefined);
+    localStorage.clear();
   });
 });
