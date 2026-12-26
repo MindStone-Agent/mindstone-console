@@ -236,6 +236,42 @@ describe('the Admin list (MindStone-Agent #786)', () => {
     }
   });
 
+  it('leaves out an Admin waiting to change a temporary password, as the approve route refuses them', async () => {
+    await mongoose.models.User.updateOne({ _id: admins.b }, { $set: { mustChangePassword: true } });
+    expect(await sender.listTeamsAdmins()).toEqual([admins.a]);
+    await mongoose.models.User.updateOne(
+      { _id: admins.b },
+      { $set: { mustChangePassword: false } },
+    );
+    expect(await sender.listTeamsAdmins()).toEqual([admins.a, admins.b].sort());
+  });
+
+  it('under strict tenant isolation, leaves out an Admin with no tenant, as the request would be refused', async () => {
+    const saved = process.env.TENANT_ISOLATION_STRICT;
+    process.env.TENANT_ISOLATION_STRICT = 'true';
+    try {
+      expect(await sender.listTeamsAdmins()).toEqual([]);
+    } finally {
+      if (saved === undefined) delete process.env.TENANT_ISOLATION_STRICT;
+      else process.env.TENANT_ISOLATION_STRICT = saved;
+    }
+    expect(await sender.listTeamsAdmins()).toEqual([admins.a, admins.b].sort());
+  });
+
+  it('mayDecideApprovals refuses the reserved system tenant', async () => {
+    const deciders = require('../approvalDeciders');
+    const { SYSTEM_TENANT_ID, runAsSystem } = require('@librechat/data-schemas');
+    expect(
+      await runAsSystem(() =>
+        deciders.mayDecideApprovals({
+          id: admins.a,
+          role: SystemRoles.ADMIN,
+          tenantId: SYSTEM_TENANT_ID,
+        }),
+      ),
+    ).toBe(false);
+  });
+
   it('mayDecideApprovals needs the Admin role too: every capability granted directly is not enough', async () => {
     const deciders = require('../approvalDeciders');
     const { SystemCapabilities, runAsSystem } = require('@librechat/data-schemas');

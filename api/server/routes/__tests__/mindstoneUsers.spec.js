@@ -859,6 +859,8 @@ describe('Users routes (console #160)', () => {
     expect(await bcrypt.compare(PASSWORD, stored.password)).toBe(false);
     expect(stored.mustChangePassword).toBe(true);
     expect(await mongoose.models.Session.countDocuments({ user: userId })).toBe(0);
+    // MindStone-Agent #786: the Teams Admin list is sent after the reset is saved.
+    expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(1);
     const [entry] = await auditDocs();
     expect(entry.action).toBe('user.password_reset');
     expect(JSON.stringify(entry)).not.toContain(res.body.temporaryPassword);

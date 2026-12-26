@@ -87,7 +87,7 @@ async function listTeamsAdmins() {
       disabledAt: null,
       agentTriggerDeletionStartedAt: null,
     })
-      .select('_id role tenantId idOnTheSource')
+      .select('_id role tenantId idOnTheSource mustChangePassword')
       .read('primary')
       .readConcern('majority')
       .lean(),
@@ -103,6 +103,7 @@ async function listTeamsAdmins() {
       role: user.role,
       tenantId: user.tenantId,
       idOnTheSource: user.idOnTheSource ?? null,
+      mustChangePassword: user.mustChangePassword === true,
     };
     // The approve route's own check (approvalDeciders.js), in the account's tenant as its request would be.
     const mayDecide = await inAccountTenant(user.tenantId, () =>

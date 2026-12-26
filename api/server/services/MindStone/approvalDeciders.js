@@ -6,23 +6,30 @@
  * - the Teams Admin list (teamsAdmins.js listTeamsAdmins), which lets a Teams approval card decide for
  *   exactly the same people.
  *
- * Yes only for an account with the Admin role (isMindStoneAdmin) holding `access:admin` in its own tenant
- * and `manage:configs` as a platform account (`platformOnly`: an account in a tenant counts only with the
- * capability granted to it directly, never by a role's grant). The caller sets the tenant context, as a
- * request of the account's own would.
+ * Yes only for an account that the Approvals page's own request would let through:
+ * - not waiting to change a temporary password (requireJwtAuth refuses every admin request until then);
+ * - not in the reserved system tenant, and with a tenant when TENANT_ISOLATION_STRICT is on
+ *   (tenantContextMiddleware refuses both);
+ * - with the Admin role (isMindStoneAdmin);
+ * - holding `access:admin` in its own tenant and `manage:configs` as a platform account (`platformOnly`:
+ *   an account in a tenant counts only with the capability granted to it directly, never by a role's).
+ * The caller sets the tenant context, as a request of the account's own would.
  */
-const { logger, SystemCapabilities } = require('@librechat/data-schemas');
+const { logger, SystemCapabilities, SYSTEM_TENANT_ID } = require('@librechat/data-schemas');
 const { isMindStoneAdmin } = require('./admin');
 
 /**
  * Whether `user` may decide approvals. Never throws for a no; a capability check that fails throws, and the
  * callers refuse on it.
  *
- * @param {{ id: string, role?: string, tenantId?: string, idOnTheSource?: string | null }} user
+ * @param {{ id: string, role?: string, tenantId?: string, idOnTheSource?: string | null, mustChangePassword?: boolean }} user
  * @returns {Promise<boolean>}
  */
 async function mayDecideApprovals(user) {
   if (!user?.id || !isMindStoneAdmin(user)) return false;
+  if (user.mustChangePassword === true) return false;
+  if (user.tenantId && user.tenantId === SYSTEM_TENANT_ID) return false;
+  if (!user.tenantId && process.env.TENANT_ISOLATION_STRICT === 'true') return false;
   // Loaded on first use: this module is required by the list's sender, which the CLI scripts load too.
   const { hasCapability } = require('~/server/middleware/roles/capabilities');
   if ((await hasCapability(user, SystemCapabilities.ACCESS_ADMIN)) !== true) return false;

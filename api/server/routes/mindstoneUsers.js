@@ -383,6 +383,9 @@ router.post('/:id/reset-password', requireManage, async (req, res) => {
       mustChangePassword: true,
     });
     await users.revokeSessions(target._id);
+    // MindStone-Agent #786: an account waiting to change its password can't decide approvals, in the
+    // Console or in Teams, until it does.
+    requestTeamsAdminsPush();
     return res.json({ temporaryPassword: password });
   } catch (error) {
     logger.error('[mindstone-users] reset failed', error?.message);
