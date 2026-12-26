@@ -43,10 +43,18 @@ export function storageOwnerDiffers(
   }
 }
 
-/** Writes `user` as the owner of the per-user data in localStorage (console #268). */
+/**
+ * Writes `user` as the owner of the per-user data in localStorage (console #268), the only writer of the owner. The
+ * owner is written only over itself: when it names another account, or none, the per-user data is cleared first, in
+ * the same task, so data another tab saved meanwhile never stays under this account.
+ */
 export function recordStorageOwner(user: { id?: unknown; _id?: unknown } | null | undefined): void {
   try {
-    localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, accountIdOf(user));
+    const id = accountIdOf(user);
+    if (localStorage.getItem(LocalStorageKeys.STORAGE_OWNER) !== id) {
+      clearLocalStorage();
+    }
+    localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, id);
   } catch {
     // Storage that can't be written holds no per-user data either.
   }
@@ -83,6 +91,10 @@ export function storageOwnedByThisTab(): boolean {
  * wrote; throws what `setItem` throws.
  */
 export function saveLocalStorageItem(key: string, value: string): boolean {
+  if (key === LocalStorageKeys.STORAGE_OWNER) {
+    // Written only by `recordStorageOwner`, which clears first when it changes.
+    return false;
+  }
   if (isPerUserStorageKey(key) && !storageOwnedByThisTab()) {
     return false;
   }

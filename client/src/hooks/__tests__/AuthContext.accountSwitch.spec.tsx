@@ -40,6 +40,13 @@
  *   A23 the same reload keeps the new account's own draft and chat setup, saved in localStorage from its own tab
  *   A24 a page load as the tab's last account still clears localStorage when its owner is another account
  *       (a regression pin: before the marker was limited to sessionStorage, either check cleared this case)
+ *   A25 a form sign-in whose answer arrives after another tab saved its account's data meanwhile starts without it
+ *   A26 a logout, then a form sign-in as another account in the same tab, drops the tab's own session work, and it
+ *       stays gone after the new account's page load
+ *   A27 a form sign-in writes its account as the owner of the saved data (a regression pin)
+ *   A28 the file ids of the account's sent pastes are its saved data: cleared on a page load as another account and
+ *       on the first load after this update, and a tab saves none while another account owns the saved data
+ *   A29 the same for each tab's presence record, which names the files attached in that tab
  *
  * The chat settings include `prompt`, `q` and `submit`: A2, A4, A5, A8 and A11 check them too, and A3 and A9 keep them.
  * A8 also checks that the signed-in user reads with its id.
@@ -65,7 +72,13 @@ import {
   SESSION_KEY,
   setTimestamp,
   setFilesDraft,
+  markPasteSubmitted,
+  markPastedTextFile,
+  publishTabAttachmentIds,
   retainFileDeletion,
+  loadPendingDiscardIds,
+  storePendingDiscardIds,
+  isPastedTextFileMarked,
   withoutChatSettings,
   SIGNED_IN_ACCOUNT_KEY,
   storeEndpointSettings,
@@ -552,7 +565,7 @@ describe('one account after another in one tab (console #268)', () => {
     mockClearStandIn = () => Promise.reject(new Error('clear failed'));
     const logged = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     window.history.replaceState({}, '', '/c/new');
-    renderProvider(true, <FirstSignedIn />);
+    const view = renderProvider(true, <FirstSignedIn />);
     await refreshAs('user-two');
     expect(mockClearCalls).toBe(1);
     expect(typeof firstRender()).toBe('string');
@@ -560,6 +573,29 @@ describe('one account after another in one tab (console #268)', () => {
       expect([text, firstRender()?.includes(text)]).toEqual([text, false]);
     }
     expect(localStorage.getItem(OWNER_KEY)).toBe('user-two');
+    // The same failed clear while a sign-out to another site begins: the sign-in stops before the owner is written,
+    // so only the clear's own `finally` leaves her chat setup gone.
+    view.unmount();
+    sessionStorage.clear();
+    localStorage.clear();
+    mockRefreshMutate.mockClear();
+    firstSignedIn = undefined;
+    sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    leaveOnesStorage();
+    const replaced = jest.spyOn(window.location, 'replace').mockImplementation(() => undefined);
+    mockClearStandIn = () => {
+      mockLogout.onSuccess({ ...authAnswers.logout, redirect: 'https://idp.example.com/logout' });
+      return Promise.reject(new Error('clear failed'));
+    };
+    renderProvider(true, <FirstSignedIn />);
+    await refreshAs('user-two');
+    expect(replaced).toHaveBeenCalledWith('https://idp.example.com/logout');
+    expect(firstRender()).toBeUndefined();
+    for (const text of ['analyst', MARKER]) {
+      expect([text, storageText().includes(text)]).toEqual([text, false]);
+    }
+    replaced.mockRestore();
     logged.mockRestore();
   });
 
@@ -696,6 +732,9 @@ describe('one account after another in one tab (console #268)', () => {
       source: FileSources.local,
     });
     expect(takeRetainedFileDeletions().map((record) => record.file_id)).toEqual(['file-one']);
+    // A paste of hers, marked in the tab's memory as well as its session.
+    markPastedTextFile('her-paste');
+    expect(isPastedTextFileMarked('her-paste')).toBe(true);
     // Every other per-user key of the tab's session, and every kept one, with a value of its own.
     const perUserKeys = Object.keys(PER_USER_SESSION_STORAGE_KEYS).filter(
       (key) => key !== 'librechat-retained-file-deletions',
@@ -714,6 +753,7 @@ describe('one account after another in one tab (console #268)', () => {
     // The owner is his, so localStorage isn't cleared.
     expect(mockClearCalls).toBe(0);
     expect(takeRetainedFileDeletions()).toEqual([]);
+    expect(isPastedTextFileMarked('her-paste')).toBe(false);
     expect(JSON.stringify(Object.entries(sessionStorage))).not.toContain('file-one');
     for (const key of perUserKeys) {
       expect([key, sessionStorage.getItem(`${key}x`)]).toEqual([key, null]);
@@ -760,5 +800,136 @@ describe('one account after another in one tab (console #268)', () => {
     }
     expect(mockClearCalls).toBe(1);
     expect(localStorage.getItem(OWNER_KEY)).toBe('user-two');
+  });
+
+  it('A25 a form sign-in whose answer arrives after another tab saved its account data meanwhile starts without it', async () => {
+    window.history.replaceState({}, '', '/login');
+    renderProvider(true, <FirstSignedIn />);
+    // The sign-in's own clear ran when it was sent; a page load as User one in another tab then wrote her owner and
+    // her chat setup before the answer arrived.
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    leaveOnesStorage();
+    act(() => {
+      mockLogin.onSuccess(answerFor('login', 'user-two'));
+    });
+    settle();
+    expect(typeof firstRender()).toBe('string');
+    for (const text of [ONE_DRAFT, 'analyst', MARKER]) {
+      expect([text, firstRender()?.includes(text)]).toEqual([text, false]);
+    }
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-two');
+  });
+
+  it("A26 a logout, then a form sign-in as another account in the same tab, drops the tab's own session work", async () => {
+    // User one signed in in this tab, with her session work: every listed per-user key, a pending discard, a paste
+    // mark and the setup banner dismissed. The kept keys have values of their own.
+    sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    const perUserKeys = Object.keys(PER_USER_SESSION_STORAGE_KEYS);
+    const keptKeys = Object.keys(SESSION_STORAGE_KEYS_NOT_PER_USER).filter(
+      (key) => key !== SIGNED_IN_ACCOUNT_KEY,
+    );
+    for (const key of [...perUserKeys, ...keptKeys]) sessionStorage.setItem(`${key}x`, 'one');
+    storePendingDiscardIds(0, ['her-file']);
+    markPastedTextFile('her-paste');
+    sessionStorage.setItem('mindstone:setup-banner-dismissed', '1');
+    window.history.replaceState({}, '', '/c/new');
+    const view = renderProvider(true);
+    await refreshAs('user-one');
+    expect(loadPendingDiscardIds(0)).toEqual(['her-file']);
+    // Her logout, then his sign-in by the form in the same tab.
+    act(() => {
+      mockLogout.onSuccess(authAnswers.logout);
+    });
+    settle();
+    signIn('user-two');
+    const herWorkGone = (when: string) => {
+      for (const key of perUserKeys) {
+        expect([when, key, sessionStorage.getItem(`${key}x`)]).toEqual([when, key, null]);
+      }
+      for (const key of keptKeys) {
+        expect([when, key, sessionStorage.getItem(`${key}x`)]).toEqual([when, key, 'one']);
+      }
+      expect([when, loadPendingDiscardIds(0)]).toEqual([when, []]);
+      expect([when, isPastedTextFileMarked('her-paste')]).toEqual([when, false]);
+      expect([when, sessionStorage.getItem('mindstone:setup-banner-dismissed')]).toEqual([
+        when,
+        null,
+      ]);
+    };
+    herWorkGone('after his sign-in');
+    expect(sessionStorage.getItem(SIGNED_IN_ACCOUNT_KEY)).toBe('user-two');
+    // His page load in the same tab.
+    view.unmount();
+    mockRefreshMutate.mockClear();
+    renderProvider(true);
+    await refreshAs('user-two');
+    herWorkGone('after his page load');
+  });
+
+  it('A27 a form sign-in writes its account as the owner of the saved data (regression pin)', () => {
+    window.history.replaceState({}, '', '/login');
+    renderProvider(true);
+    signIn('user-one');
+    expect(localStorage.getItem(OWNER_KEY)).toBe('user-one');
+  });
+
+  /** One of the account's own keys, holding `text`: cleared by the owner's rules, and never saved by a tab whose
+   * account isn't the owner (`save` makes the page's own save of it). */
+  async function ownersRulesClear(key: string, text: string, value: string, save: () => void) {
+    // A page load as another account than the saved data's owner.
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    localStorage.setItem(key, value);
+    window.history.replaceState({}, '', '/c/new');
+    let view = renderProvider(true, <FirstSignedIn />);
+    await refreshAs('user-two');
+    expect(['owner', typeof firstRender(), firstRender()?.includes(text)]).toEqual([
+      'owner',
+      'string',
+      false,
+    ]);
+    view.unmount();
+    // The first load after this update: saved data with no owner written.
+    sessionStorage.clear();
+    localStorage.clear();
+    mockRefreshMutate.mockClear();
+    mockClearCalls = 0;
+    firstSignedIn = undefined;
+    localStorage.setItem(key, value);
+    view = renderProvider(true, <FirstSignedIn />);
+    await refreshAs('user-one');
+    expect(['upgrade', mockClearCalls, firstRender()?.includes(text)]).toEqual([
+      'upgrade',
+      1,
+      false,
+    ]);
+    // The tab, signed in as User one, once User two owns the saved data.
+    localStorage.clear();
+    localStorage.setItem(OWNER_KEY, 'user-two');
+    act(() => {
+      save();
+    });
+    expect(['saved', storageText().includes(text)]).toEqual(['saved', false]);
+    view.unmount();
+  }
+
+  it("A28 the file ids of the account's sent pastes are its saved data, cleared and guarded with it", async () => {
+    // The key as the paste code keeps it, and as the code's per-user keys name it.
+    const key = 'librechat-submitted-paste-file-ids';
+    expect(LocalStorageKeys.SUBMITTED_PASTES ?? key).toBe(key);
+    await ownersRulesClear(key, 'her-paste', JSON.stringify({ 'her-paste': 1 }), () =>
+      markPasteSubmitted('her-paste'),
+    );
+  });
+
+  it("A29 each tab's presence record, naming the files attached in it, is the account's saved data, cleared and guarded with it", async () => {
+    const prefix = 'librechat-live-tab:';
+    expect(LocalStorageKeys.TAB_PRESENCE_ ?? prefix).toBe(prefix);
+    await ownersRulesClear(
+      `${prefix}her-tab`,
+      'her-file',
+      JSON.stringify({ seenAt: Date.now(), attachments: [{ id: 'her-file', index: 0 }] }),
+      () => publishTabAttachmentIds(0, ['her-file']),
+    );
   });
 });

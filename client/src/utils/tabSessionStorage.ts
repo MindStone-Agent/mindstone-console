@@ -21,6 +21,8 @@ export const SESSION_STORAGE_KEYS_NOT_PER_USER: Readonly<Record<string, string>>
   'mindstone:setup-done': "whether the server's setup is done, the same for every account",
   'lc-rum-queue':
     "this page load's own timing samples, queued before the app starts and sent at startup",
+  'lc-asset-recovery-at':
+    'when this tab last reloaded to recover stale app files, a once-a-minute guard (client/index.html)',
 };
 
 /** Whether `key` is one of the per-user sessionStorage keys, or starts with one. */

@@ -18,10 +18,13 @@ import {
 const SRC = join(__dirname, '..', '..');
 /** The lists and their clear, which read every key. */
 const LIST_MODULE = 'utils/tabSessionStorage.ts';
-const LISTED = [
-  ...Object.keys(PER_USER_SESSION_STORAGE_KEYS),
-  ...Object.keys(SESSION_STORAGE_KEYS_NOT_PER_USER),
-];
+/** Per-user keys are cleared by prefix, so a key that starts with one is that key's; a kept key is kept only as
+ * itself, so a new key that merely starts with one has to be listed. */
+const PER_USER = Object.keys(PER_USER_SESSION_STORAGE_KEYS);
+const KEPT = Object.keys(SESSION_STORAGE_KEYS_NOT_PER_USER);
+/** What the check does not follow, stated with its result. */
+const SCOPE =
+  'client/src, tests aside; client/index.html is not scanned; not followed: a reassigned let, a shadowed const, a key passed to a helper in another file, an alias of an alias';
 const KEY_METHODS = new Set(['getItem', 'setItem', 'removeItem']);
 
 type Sources = Map<string, ts.SourceFile>;
@@ -211,7 +214,9 @@ function isTest(node: ts.Node): boolean {
   ].includes(parent.operatorToken.kind);
 }
 
-const isListed = (key: Key): boolean => LISTED.some((listed) => key.text.startsWith(listed));
+const isListed = (key: Key): boolean =>
+  PER_USER.some((listed) => key.text.startsWith(listed)) ||
+  KEPT.some((listed) => !key.prefix && key.text === listed);
 
 /** Whether `node` is a reference to sessionStorage itself (not a property named so, nor a declaration). */
 function isSessionStorage(node: ts.Node, aliases: Set<string>): boolean {
@@ -298,11 +303,7 @@ describe('every sessionStorage key is on the per-user list or the kept list (con
       }),
     );
     expect(existsSync(join(SRC, LIST_MODULE))).toBe(true);
-    // The check's scope is client/src; packages/client is not checked.
-    expect({ scope: 'client/src, tests aside', found: unlistedKeys(sources) }).toEqual({
-      scope: 'client/src, tests aside',
-      found: [],
-    });
+    expect({ scope: SCOPE, found: unlistedKeys(sources) }).toEqual({ scope: SCOPE, found: [] });
   });
 
   it("S2 the check finds an unlisted key, a key it can't follow, a write through an alias and any other use", () => {
@@ -326,6 +327,9 @@ describe('every sessionStorage key is on the per-user list or the kept list (con
       "let s; s = window.sessionStorage; s.setItem('her-key', '1');",
       'const store = sessionStorage; doSomething(sessionStorage);',
       'Object.assign(sessionStorage, { a: 1 });',
+      "sessionStorage.setItem('mindstone:setup-done-x', '1');",
+      "sessionStorage.setItem('signed_in_account:x', '1');",
+      "const PREFIX = 'lc-rum-queue'; sessionStorage.setItem(`${PREFIX}${id}`, '1');",
     ];
     for (const text of failing) {
       expect([text, check(text).length > 0]).toEqual([text, true]);

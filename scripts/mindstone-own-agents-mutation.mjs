@@ -132,9 +132,6 @@ const A10 = account("A10 a refreshed session's user reads with its id, as a sign
 const A11 = account(
   'A11 an account id that is empty or missing is never the same account as another: the path is followed and the settings drop',
 );
-const A12 = account(
-  "A12 a page load as another account than the tab's last, or with no account id, starts without the last account's chat setup and drafts",
-);
 const A15 = account(
   'A15 saved data with no owner written is cleared once before the first signed-in render, and the owner is written',
 );
@@ -155,6 +152,18 @@ const A23 = account(
 );
 const A24 = account(
   "A24 a page load as the tab's last account still clears localStorage when its owner is another account (regression pin)",
+);
+const A17 = account(
+  "A17 a clear that fails still leaves none of the last account's chat setup and drafts at the sign-in",
+);
+const A25 = account(
+  'A25 a form sign-in whose answer arrives after another tab saved its account data meanwhile starts without it',
+);
+const A26 = account(
+  "A26 a logout, then a form sign-in as another account in the same tab, drops the tab's own session work",
+);
+const A27 = account(
+  'A27 a form sign-in writes its account as the owner of the saved data (regression pin)',
 );
 const A20 = account(
   'A20 a tab signed in as one account saves none of them once the saved data has no owner (signed out elsewhere)',
@@ -479,7 +488,7 @@ const MUTANTS = [
         replace: '',
       },
     ],
-    kills: [A12],
+    kills: [A16, A17],
   },
   {
     id: 'MS12',
@@ -574,22 +583,86 @@ const MUTANTS = [
       {
         file: AUTH,
         find: '          const clears = storageOwnerDiffers(user);\n',
-        replace: '          const clears = isOtherTabAccount(user) || storageOwnerDiffers(user);\n',
+        replace:
+          "          const clears = (sessionStorage.getItem('signed_in_account') ?? accountIdOf(user)) !== accountIdOf(user) || storageOwnerDiffers(user);\n",
       },
     ],
     kills: [A23],
   },
   {
     id: 'MS20',
-    name: "a page load as another account than the tab's last keeps the tab's own session work",
+    name: "a page load as another account than the tab's last skips the tab's account-change handler",
     edits: [
       {
         file: AUTH,
-        find: '          if (isOtherTabAccount(user)) {\n            endTabSession();\n          }\n',
+        find: '        const finalRedirect = changed ? tabAccountChanged(followed) : followed;\n',
+        replace:
+          '        const finalRedirect = changed && signIn ? tabAccountChanged(followed) : followed;\n',
+      },
+    ],
+    kills: [A22],
+  },
+  {
+    id: 'MS23',
+    name: "a sign-in in this tab as another account than its last skips the tab's account-change handler",
+    edits: [
+      {
+        file: AUTH,
+        find: '        const finalRedirect = changed ? tabAccountChanged(followed) : followed;\n',
+        replace:
+          '        const finalRedirect = changed && !signIn ? tabAccountChanged(followed) : followed;\n',
+      },
+    ],
+    kills: [A26],
+  },
+  {
+    id: 'MS21',
+    name: "a page load's failed clear leaves the saved data when the sign-in stops during it (the finally dropped)",
+    edits: [
+      {
+        file: AUTH,
+        find: '            } finally {\n              clearLocalStorage();\n            }\n',
+        replace: '            }\n',
+      },
+    ],
+    kills: [A17],
+  },
+  {
+    id: 'MS22',
+    name: 'the owner written over another account, or none, with no clear',
+    edits: [
+      {
+        file: LOCAL_STORAGE,
+        find: '    if (localStorage.getItem(LocalStorageKeys.STORAGE_OWNER) !== id) {\n      clearLocalStorage();\n    }\n',
+        replace: '',
+      },
+    ],
+    kills: [A25],
+  },
+  {
+    id: 'MS25',
+    name: "the tab's in-memory paste marks kept when its account changes",
+    edits: [
+      {
+        file: AUTH,
+        find: '  forgetTabFileState();\n',
         replace: '',
       },
     ],
     kills: [A22],
+  },
+  {
+    id: 'MS26',
+    name: 'a form sign-in writes no owner of the saved data',
+    edits: [
+      {
+        file: AUTH,
+        find: '       * request was out, so `recordStorageOwner` clears again unless the owner is already this account. */\n      recordStorageOwner(user);\n',
+        replace:
+          '       * request was out, so `recordStorageOwner` clears again unless the owner is already this account. */\n',
+      },
+    ],
+    kills: [A27],
   },
   {
     id: 'MB1',

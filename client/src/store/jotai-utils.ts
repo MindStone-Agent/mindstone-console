@@ -110,12 +110,15 @@ export function createTabIsolatedStorage<Value>(): SyncStorage<Value> {
  *
  * @param key - localStorage key
  * @param defaultValue - default value if no saved value exists
+ * @param options.getOnInit - read the storage when the atom is made (the default), or only when it is first used
  * @returns Jotai atom with localStorage persistence, isolated per tab
  */
-export function createTabIsolatedAtom<T>(key: string, defaultValue: T) {
-  return atomWithStorage<T>(key, defaultValue, createTabIsolatedStorage<T>(), {
-    getOnInit: true,
-  });
+export function createTabIsolatedAtom<T>(
+  key: string,
+  defaultValue: T,
+  { getOnInit = true }: { getOnInit?: boolean } = {},
+) {
+  return atomWithStorage<T>(key, defaultValue, createTabIsolatedStorage<T>(), { getOnInit });
 }
 
 /**

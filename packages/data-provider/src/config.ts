@@ -4307,6 +4307,12 @@ export enum LocalStorageKeys {
   PIN_WEB_SEARCH_ = 'PIN_WEB_SEARCH_',
   /** Pin state for Code Interpreter per conversation ID */
   PIN_CODE_INTERPRETER_ = 'PIN_CODE_INTERPRETER_',
+  /** Key for the user's favorite models and agents */
+  FAVORITES = 'favorites',
+  /** The file ids of pastes sent on a message, kept so a cleanup never deletes a sent paste */
+  SUBMITTED_PASTES = 'librechat-submitted-paste-file-ids',
+  /** Prefix for each open tab's presence record, with the ids of the files attached in it */
+  TAB_PRESENCE_ = 'librechat-live-tab:',
   /** The account the per-user keys here belong to, for every tab of the site */
   STORAGE_OWNER = 'storageOwner',
 }

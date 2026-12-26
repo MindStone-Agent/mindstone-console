@@ -34,6 +34,10 @@
  *   B13k a tab left open as User one keeps saving after User two signs in by the form in another tab of the
  *        browser; a new tab then opened as User two holds neither her draft nor her model, in its box, header,
  *        storage, first send or saved conversation
+ *   B13l User two's sign-in by the form is held on its way while User one's tab loads her chat in Threat Analyst:
+ *        his chat starts on his own default, in its header, storage, first send and saved conversation
+ *   B13m User one's saved favorites never show in User two's sidebar in a new tab, while his favorites are still
+ *        loading or after they arrive
  *   B13f a signed-in caller's link naming someone else's own agent never keeps it, for the Admin and for a User
  *   B14  the names answer held 3 s: the picker opens as a menu for an owner, the header never shows a raw id,
  *        and a message sent at once goes to the agent the User picked
@@ -765,6 +769,127 @@ test('B13k: a tab left open as User one keeps saving after User two signs in by 
   // The new tab was User two's.
   expect((await session(tab)).id).toBe((await session(two)).id);
   await context.close();
+});
+
+test("B13l: User two's sign-in by the form is held while User one's tab loads her chat in Threat Analyst: his chat starts on his own default", async ({
+  browser,
+}) => {
+  const sends: string[] = [];
+  const context = await watchedContext(browser, sends);
+  const hers = await context.newPage();
+  await hers.goto('/login');
+  await signInAs(hers, 'one');
+  await hers.getByTestId('text-input').waitFor();
+  // Another tab shows the sign-in form, while her session stays with her tab.
+  const herCookies = await context.cookies();
+  await context.clearCookies();
+  const his = await context.newPage();
+  await his.goto('/login');
+  await his.locator('#email').waitFor();
+  await context.addCookies(herCookies);
+  // His sign-in by the form, held on its way.
+  let release = () => undefined as void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await his.route('**/api/auth/login', async (route) => {
+    await held;
+    await route.continue();
+  });
+  await his.fill('#email', PEOPLE.two.email);
+  await his.fill('#password', PASSWORD);
+  await his.click('[data-testid="login-button"]');
+  // Meanwhile her tab loads her chat in Threat Analyst, with her instructions, and keeps its setup.
+  await hers.goto(
+    `/c/new?endpoint=MindStone&model=${encodeURIComponent('mindstone/analyst')}&promptPrefix=${MARKER}`,
+  );
+  await hers.getByTestId('text-input').waitFor();
+  await expect
+    .poll(() => hers.evaluate(() => JSON.stringify(localStorage)), { timeout: 20_000 })
+    .toContain(MARKER);
+  release();
+  await his.waitForURL(/\/c\//, { timeout: 60_000 });
+  await his.getByTestId('text-input').waitFor();
+  await his.waitForTimeout(3_000);
+  expect(sends).toEqual([]);
+  const seen = await sendOne(his, 'B13l from User two');
+  expect(seen.body.text).toBe('B13l from User two');
+  expect(seen.headers.filter((header) => /Threat Analyst/.test(header))).toEqual([]);
+  expect(seen.body.model).not.toBe('mindstone/analyst');
+  expect(JSON.stringify(seen.body)).not.toContain(MARKER);
+  expect(seen.storage).not.toContain(MARKER);
+  expect(seen.saved.model).not.toBe('mindstone/analyst');
+  expect((await session(his)).id).toBe((await session(two)).id);
+  await context.close();
+});
+
+test("B13m: User one's saved favorites never show in User two's sidebar, while his favorites load or after", async ({
+  browser,
+}) => {
+  const favorite = { model: 'mindstone/analyst', endpoint: 'MindStone' };
+  const set = await api(one, 'POST', '/api/user/settings/favorites', { favorites: [favorite] });
+  expect(set.status).toBe(200);
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto('/login');
+    await signInAs(page, 'one');
+    await page.goto('/c/new');
+    await page.getByTestId('text-input').waitFor();
+    // Her favorite shows in her sidebar, and her tab keeps it.
+    await expect(
+      page.getByTestId('favorite-item').filter({ hasText: 'Threat Analyst' }).first(),
+    ).toBeVisible({ timeout: 30_000 });
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem('favorites') ?? ''))
+      .toContain('mindstone/analyst');
+    // User two signs in in the same browser, as another tab does; her tab closes.
+    const signedIn = await context.request.post('/api/auth/login', {
+      data: { email: PEOPLE.two.email, password: PASSWORD },
+    });
+    expect(signedIn.status()).toBe(200);
+    await page.close();
+    const tab = await context.newPage();
+    // Every favorite item the tab ever shows, from its first paint.
+    await tab.addInitScript(() => {
+      const seen: string[] = [];
+      (window as unknown as { __favoritesSeen: string[] }).__favoritesSeen = seen;
+      new MutationObserver(() => {
+        document.querySelectorAll('[data-testid="favorite-item"]').forEach((item) => {
+          const text = (item as HTMLElement).innerText || item.textContent || '';
+          if (!seen.includes(text)) seen.push(text);
+        });
+      }).observe(document, { childList: true, subtree: true, characterData: true });
+    });
+    // His favorites held, so the sidebar shows what the tab had before his arrive.
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await tab.route('**/api/user/settings/favorites', async (route) => {
+      if (route.request().method() === 'GET') await held;
+      await route.continue().catch(() => undefined);
+    });
+    const favoritesSeen = () =>
+      tab.evaluate(() => (window as unknown as { __favoritesSeen: string[] }).__favoritesSeen);
+    await tab.goto('/c/new');
+    await tab.getByTestId('text-input').waitFor();
+    await tab.waitForTimeout(3_000);
+    expect((await favoritesSeen()).filter((text) => /Threat Analyst/.test(text))).toEqual([]);
+    expect(await tab.evaluate(() => localStorage.getItem('favorites') ?? '')).not.toContain(
+      'mindstone/analyst',
+    );
+    release();
+    await tab.waitForTimeout(3_000);
+    expect((await favoritesSeen()).filter((text) => /Threat Analyst/.test(text))).toEqual([]);
+    expect(
+      await tab.getByTestId('favorite-item').filter({ hasText: 'Threat Analyst' }).count(),
+    ).toBe(0);
+    expect((await session(tab)).id).toBe((await session(two)).id);
+  } finally {
+    await context.close();
+    await api(one, 'POST', '/api/user/settings/favorites', { favorites: [] });
+  }
 });
 
 test("B13f: a signed-in caller's link naming someone else's own agent never keeps it", async () => {
