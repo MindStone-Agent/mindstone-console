@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { v4 } from 'uuid';
 import { SSE } from 'sse.js';
 import { useStore } from 'jotai';
-import { applyMindStoneReplyStatusEvent, clearMindStoneReplyStatus } from './mindstoneReplyStatus';
+import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSetRecoilState, useRecoilCallback } from 'recoil';
 import {
@@ -86,6 +86,7 @@ import useEventHandlers, {
   buildCreatedInitialResponse,
   keepLocalCodeApprovalMode,
 } from './useEventHandlers';
+import { applyMindStoneReplyStatusEvent, clearMindStoneReplyStatus } from './mindstoneReplyStatus';
 import { pendingApprovalActionFamily } from '~/components/Chat/approval/state';
 import useSteerConvert from '~/hooks/Chat/useSteerConvert';
 import { useAuthContext } from '~/hooks/AuthContext';
@@ -794,6 +795,7 @@ export default function useResumableSSE(
 ) {
   const jotaiStore = useStore();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const setActiveRunId = useSetRecoilState(store.activeRunFamily(runIndex));
 
   const { token, isAuthenticated } = useAuthContext();
@@ -3090,6 +3092,9 @@ export default function useResumableSSE(
               }
               const fetched = await queryClient.fetchQuery<TMessage[]>({
                 queryKey: messageQueryKey,
+                // A new chat's key has no reader yet (the page is still on /c/new), so it has no
+                // fetch function of its own: without this one the read rejects and nothing is shown.
+                queryFn: () => dataService.getMessagesByConvoId(convoId),
               });
               if (!isCurrentSubscription()) {
                 return;
@@ -3254,22 +3259,91 @@ export default function useResumableSSE(
           removeActiveJob(currentStreamId);
           clearAttachedGenerationCreatedAt();
           clearPendingApprovalForTerminal(recoveryConvoId);
+          let newChatMissing = false;
           if (
             !createdStreamIdsRef.current.has(currentStreamId) &&
             optimisticStreamIdsRef.current.has(currentStreamId)
           ) {
-            if (isResume) {
-              // A resumed subscribe attaches to an already-adopted stream (e.g. a deduped
-              // start request). A 404 means the job is gone — but the conversation may be
-              // persisted (the original completed and was cleaned up) or may never have
-              // existed (the winner died before persisting). Don't guess: reconcile against
-              // the server so a real conversation stays and a phantom is dropped.
-              invalidateConversationLists(queryClient);
-              queryClient.invalidateQueries({ queryKey: [QueryKeys.pinnedConversations] });
-            } else {
-              // Fresh optimistic stream that never started: prune immediately.
-              removeConvoFromAllQueries(queryClient, currentStreamId);
+            // Both fresh and resumed subscriptions can miss every event of a fast turn
+            // (console #282; upstream LibreChat 7b2362d7a). A missing job proves neither that
+            // the conversation was saved nor that it failed, so ask the server.
+            //
+            // The id looked up is only ever `currentStreamId`: the id this turn's own start
+            // answer gave (request.js sets streamId === conversationId). Never take it from a
+            // conversation list or "the newest" conversation. A newest-on-the-server lookup
+            // would pick the right chat by luck in a single tab, so no browser row can catch
+            // it; this line is the defense.
+            const newChatId = currentStreamId;
+            const stillOnThisNewChat = () =>
+              window.location.pathname === `/c/${Constants.NEW_CONVO}` ||
+              window.location.pathname === `/c/${newChatId}`;
+            try {
+              const persisted = await dataService.getConversationById(newChatId);
+              if (!isCurrentSubscription()) {
+                return;
+              }
+              if (persisted?.conversationId === newChatId) {
+                queryClient.setQueryData([QueryKeys.conversation, newChatId], persisted);
+                upsertConvoInAllQueries(queryClient, persisted);
+                if (!isAddedRequest) {
+                  setConversation?.((current) => {
+                    if (
+                      current?.conversationId != null &&
+                      current.conversationId !== Constants.NEW_CONVO &&
+                      current.conversationId !== newChatId
+                    ) {
+                      return current;
+                    }
+                    return keepLocalCodeApprovalMode(
+                      { ...current, ...persisted },
+                      current,
+                      current?.conversationId,
+                    );
+                  });
+                  if (persistedMessages) {
+                    queryClient.setQueryData<TMessage[]>(
+                      [QueryKeys.messages, newChatId],
+                      persistedMessages,
+                    );
+                  }
+                  // The address bar already says /c/<id> (replaceNewConversationUrl), but the
+                  // router still says /c/new, and the page reads its messages by the router's id.
+                  if (stillOnThisNewChat()) {
+                    navigate(`/c/${newChatId}${window.location.search}`, { replace: true });
+                  }
+                }
+              }
+            } catch (error) {
+              if (!isCurrentSubscription()) {
+                return;
+              }
+              if (toStartGenerationError(error)?.response?.status === 404) {
+                // The turn saved no conversation: drop the optimistic one and go back to a new
+                // chat, as the settled start does, so the address never names a missing chat.
+                newChatMissing = true;
+                removeConvoFromAllQueries(queryClient, newChatId);
+                queryClient.removeQueries({ queryKey: [QueryKeys.conversation, newChatId] });
+                queryClient.removeQueries({ queryKey: [QueryKeys.messages, newChatId] });
+                if (!isAddedRequest && stillOnThisNewChat()) {
+                  // The optimistic turn is kept under the new-chat key too: an empty new chat.
+                  queryClient.setQueryData<TMessage[]>(
+                    [QueryKeys.messages, Constants.NEW_CONVO],
+                    [],
+                  );
+                  newConversation?.({
+                    template: { conversationId: String(Constants.NEW_CONVO) },
+                  });
+                }
+              }
+              // Any other failure can't prove the chat is missing: keep it, and let the
+              // list refresh below (or a reload) settle it.
             }
+            // An inconclusive read must not turn a saved chat into a phantom.
+            invalidateConversationLists(queryClient);
+            queryClient.invalidateQueries({ queryKey: [QueryKeys.pinnedConversations] });
+          }
+          if (persistedMessages && !isAddedRequest && !newChatMissing) {
+            setMessages(persistedMessages);
           }
           subscriptionRetired = true;
           setIsSubmitting(false);
@@ -3866,6 +3940,10 @@ export default function useResumableSSE(
       setSubmission,
       updateActiveGenerationCreatedAt,
       jotaiStore,
+      isAddedRequest,
+      setConversation,
+      newConversation,
+      navigate,
     ],
   );
 

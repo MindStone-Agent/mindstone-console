@@ -28,6 +28,8 @@
  *                                                         lets the next removal finish
  *     POST /__control/config   { multiUser }              merges into the gateway's multiUser config (read per
  *                                                         request)
+ *     POST /__control/latency  { ms }                     the hold on each model request from now on (0 to 60000);
+ *                                                         no `ms` puts back E2E_REAL_MODEL_LATENCY_MS
  *     GET  /__control/info                                { msaHead, gateway, runtime }
  *     GET  /__health                                      200 once the gateway answers its /health
  *   Each control answers 200 with JSON, or 400 for a body it can't use. Controls change only this run's runtime
@@ -67,7 +69,9 @@ const ADMIN_TOKEN = need('E2E_REAL_ADMIN_TOKEN');
 const CONSOLE_PUBLIC_KEY = need('E2E_REAL_CONSOLE_PUBLIC_KEY');
 const STUB_REPLY = process.env.E2E_REAL_STUB_REPLY || 'Stub model reply.';
 const MAX_AGENTS = Number(process.env.E2E_REAL_MAX_AGENTS || 3);
-const MODEL_LATENCY_MS = Number(process.env.E2E_REAL_MODEL_LATENCY_MS || 1500);
+const DEFAULT_MODEL_LATENCY_MS = Number(process.env.E2E_REAL_MODEL_LATENCY_MS || 1500);
+/** The hold on each model request; `POST /__control/latency` changes it for the rows that follow. */
+let modelLatencyMs = DEFAULT_MODEL_LATENCY_MS;
 
 const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'mindstone-real-e2e-'));
 const pauseFile = path.join(runtime, 'turn-pause');
@@ -376,6 +380,14 @@ const controls = {
     writeConfig(config);
     return [200, { ok: true, multiUser: config.multiUser }];
   },
+  'POST /__control/latency': ({ ms }) => {
+    const value = ms === undefined ? DEFAULT_MODEL_LATENCY_MS : ms;
+    if (!Number.isInteger(value) || value < 0 || value > 60_000) {
+      return [400, { error: 'ms must be a whole number of milliseconds from 0 to 60000' }];
+    }
+    modelLatencyMs = value;
+    return [200, { ok: true, ms: modelLatencyMs }];
+  },
   'GET /__control/info': () => [
     200,
     {
@@ -390,7 +402,7 @@ const controls = {
   'GET /__health': () => [200, { ok: true }],
 };
 
-/** A model request to the stub, sent on after MODEL_LATENCY_MS; its answer is passed back as the stub gives it. */
+/** A model request to the stub, sent on after the model hold; its answer is passed back as the stub gives it. */
 function forwardToStub(req, res) {
   const forward = () => {
     const upstream = http.request(
@@ -415,7 +427,7 @@ function forwardToStub(req, res) {
     req.pipe(upstream);
   };
   if (req.method === 'POST') {
-    setTimeout(forward, MODEL_LATENCY_MS);
+    setTimeout(forward, modelLatencyMs);
   } else {
     forward();
   }
