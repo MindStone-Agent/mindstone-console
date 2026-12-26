@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Mutation check for the stop rule: only a generation's owner (the same user, in the same tenant) may
- * stop it, on every stop route, and a stop for anyone else's generation gets the same answer as a stop
- * for one that doesn't exist. Each mutant breaks one part in the real code; a test named for it must
+ * Mutation check for the generation rule: only a generation's owner (the same user, in the same tenant)
+ * can stop it, or learn it exists, on any route that names an existing generation. Every such route
+ * reads the generation through one door and answers anyone else's exactly as a missing one; chat start,
+ * which creates a generation, answers an id it can't start on with its conversation-access refusal. Each mutant breaks one part in the real code; a test named for it must
  * then fail on an assertion. A mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
  * - it parses (`node --check` for a .js file, a TypeScript transpile for a .ts file);
@@ -31,22 +32,20 @@ const require = createRequire(import.meta.url);
 const ts = require('typescript');
 
 const RULE = 'packages/api/src/user/generations.ts';
+const STEERING = 'packages/api/src/agents/steering/request.ts';
 const MIDDLEWARE = 'api/server/middleware/abortMiddleware.js';
 const AGENTS = 'api/server/routes/agents/index.js';
+const CHAT = 'api/server/routes/agents/chat.js';
 const RESUME = 'api/server/controllers/agents/resume.js';
+const CHAT_START = 'api/server/controllers/agents/request.js';
+const MESSAGES = 'api/server/middleware/messageValidation.js';
 
-const ASSISTANTS_SPEC = {
-  cwd: join(ROOT, 'api'),
-  spec: 'server/routes/assistants/stopOwner.spec.js',
-};
-const AGENTS_SPEC = {
-  cwd: join(ROOT, 'api'),
-  spec: 'server/routes/agents/__tests__/abort.spec.js',
-};
-const RESUME_SPEC = {
-  cwd: join(ROOT, 'api'),
-  spec: 'server/controllers/agents/__tests__/resume.spec.js',
-};
+const apiSpec = (spec) => ({ cwd: join(ROOT, 'api'), spec });
+const ASSISTANTS_SPEC = apiSpec('server/routes/assistants/stopOwner.spec.js');
+const DOOR_SPEC = apiSpec('server/routes/agents/__tests__/generationOwner.spec.js');
+const ROUTER_SPEC = apiSpec('server/routes/agents/__tests__/chatStartOwner.spec.js');
+const CONTEXT_SPEC = apiSpec('server/routes/agents/__tests__/resumeContextOwner.spec.js');
+const MESSAGES_SPEC = apiSpec('server/routes/__tests__/messages-get-real-validation.spec.js');
 const UNIT_SPEC = {
   cwd: join(ROOT, 'packages/api'),
   spec: 'src/user/generations.spec.ts',
@@ -60,9 +59,12 @@ const OTHER_USER_ROW =
   "B's stop of A's generation answers as a missing id, stops nothing and leaves A's reply untouched";
 const OTHER_TENANT_ROW =
   "a stop from A's user id in another tenant answers as a missing id and stops nothing";
-const AGENTS_AUTH = 'Agent Abort Endpoint POST /chat/abort Authorization';
-const STALE_RUN =
-  'ResumeAgentController (POST /agents/chat/resume) scheduled occurrence lifecycle only the owner stops a stale scheduled run';
+/** A row of generationOwner.spec.js, for another user. */
+const doorRow = (row) => `a route naming A's generation, called by another user ${row}`;
+const CHAT_START_ROW = (path) =>
+  `chat start, POST /api/agents${path} B starting on the id of A's live first turn gets exactly the conversation-access refusal`;
+const RESUME_ROW = (row) => `resume through the router ${row}`;
+const CONTEXT = "resume context comes only from the caller's own paused generation";
 const UNIT = 'abortOwnedGeneration';
 
 /** Whether a file is in packages/api, whose build the api workspace's specs load. */
@@ -80,12 +82,13 @@ function buildApi() {
 
 /** Each mutant: one exact replacement, the spec that must kill it, and the tests (full names) any of which must. */
 const MUTANTS = [
+  // The stop rule itself (packages/api), used by the assistants stop routes and by every door.
   {
     id: 'O1',
-    name: 'the owner check is removed from the stop rule the assistants stop routes use',
+    name: 'the owner check is removed from the shared rule',
     file: RULE,
-    find: '    !job ||\n    job.metadata?.userId !== user.id ||\n    (tenantId != null && tenantId !== user.tenantId)\n',
-    replace: '    !job\n',
+    find: '  if (!isOwnedBy(job.metadata, user)) {',
+    replace: '  if (false) {',
     run: ASSISTANTS_SPEC,
     kills: [assistantsRow('v1', OTHER_USER_ROW), assistantsRow('v2', OTHER_USER_ROW)],
   },
@@ -100,70 +103,12 @@ const MUTANTS = [
   },
   {
     id: 'O3',
-    name: 'the tenant part of the stop rule is removed',
+    name: 'the tenant part of the shared rule is removed',
     file: RULE,
-    find: '    (tenantId != null && tenantId !== user.tenantId)\n',
-    replace: '    false\n',
+    find: '  return record.tenantId == null || record.tenantId === user.tenantId;',
+    replace: '  return true;',
     run: ASSISTANTS_SPEC,
     kills: [assistantsRow('v1', OTHER_TENANT_ROW), assistantsRow('v2', OTHER_TENANT_ROW)],
-  },
-  {
-    id: 'O4',
-    name: 'the owner check is removed from the agents stop route',
-    file: AGENTS,
-    find: '      if (job.metadata?.userId !== userId) {\n        logger.warn(',
-    replace: '      if (false) {\n        logger.warn(',
-    run: AGENTS_SPEC,
-    kills: [
-      `${AGENTS_AUTH} a stop for another user's generation answers exactly as a missing id, and stops and returns nothing`,
-    ],
-  },
-  {
-    id: 'O5',
-    name: "the agents stop route answers another user's generation with its old 403 again",
-    file: AGENTS,
-    find: 'by user ${userId}`,\n        );\n        return sendAbortJobNotFound(res, jobStreamId, requestProtocolVersion);',
-    replace:
-      "by user ${userId}`,\n        );\n        return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);",
-    run: AGENTS_SPEC,
-    kills: [
-      `${AGENTS_AUTH} a stop for another user's generation answers exactly as a missing id, and stops and returns nothing`,
-    ],
-  },
-  {
-    id: 'O6',
-    name: "the agents stop route answers another tenant's generation with its old 403 again",
-    file: AGENTS,
-    find: '      if (hasTenantMismatch(job, req.user)) {\n        return sendAbortJobNotFound(res, jobStreamId, requestProtocolVersion);',
-    replace:
-      "      if (hasTenantMismatch(job, req.user)) {\n        return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);",
-    run: AGENTS_SPEC,
-    kills: [
-      `${AGENTS_AUTH} a stop for the same user id's generation in another tenant answers exactly as a missing id, and stops and returns nothing`,
-    ],
-  },
-  {
-    id: 'O7',
-    name: "the owner check is removed before resume's stop of a stale scheduled run",
-    file: RESUME,
-    find: '  if (job.metadata?.userId !== userId) {\n    return sendNoPausedGeneration(res, generationProtocolVersion);',
-    replace: '  if (false) {\n    return sendNoPausedGeneration(res, generationProtocolVersion);',
-    run: RESUME_SPEC,
-    kills: [
-      `${STALE_RUN} a resume of another user's stale scheduled run answers exactly as a missing id and stops nothing`,
-    ],
-  },
-  {
-    id: 'O8',
-    name: "resume answers another user's generation with its old 403 again",
-    file: RESUME,
-    find: '  if (job.metadata?.userId !== userId) {\n    return sendNoPausedGeneration(res, generationProtocolVersion);',
-    replace:
-      "  if (job.metadata?.userId !== userId) {\n    return sendGenerationJson(res, 403, { error: 'Unauthorized' }, generationProtocolVersion);",
-    run: RESUME_SPEC,
-    kills: [
-      `${STALE_RUN} a resume of another user's stale scheduled run answers exactly as a missing id and stops nothing`,
-    ],
   },
   {
     id: 'O9',
@@ -176,6 +121,210 @@ const MUTANTS = [
       `${UNIT} with the real job manager does not stop a replacement generation that started after the owner check read the run`,
       `${UNIT} stops the caller's own run, fenced to the epoch it read`,
     ],
+  },
+  // The door skipped, route by route.
+  {
+    id: 'D1',
+    name: 'GET /chat/stream/:id reads the generation without the door',
+    file: AGENTS,
+    find: '  const job = await ownedGenerationOrMissing(req, streamId);',
+    replace: '  const job = await GenerationJobManager.getJob(streamId);',
+    run: DOOR_SPEC,
+    kills: [doorRow('GET /chat/stream/:id answers as a missing stream and attaches nothing')],
+  },
+  {
+    id: 'D2',
+    name: 'GET /chat/status/:id reads the generation without the door',
+    file: AGENTS,
+    find: '  let job = await ownedGenerationOrMissing(req, conversationId);',
+    replace: '  let job = await GenerationJobManager.getJob(conversationId);',
+    run: DOOR_SPEC,
+    kills: [doorRow('GET /chat/status/:id answers as no generation and reads none of its content')],
+  },
+  {
+    id: 'D3',
+    name: 'POST /chat/abort reads the generation without the door',
+    file: AGENTS,
+    find: '    let job = jobStreamId ? await ownedGenerationOrMissing(req, jobStreamId) : null;',
+    replace: '    let job = jobStreamId ? await GenerationJobManager.getJob(jobStreamId) : null;',
+    run: DOOR_SPEC,
+    kills: [doorRow('POST /chat/abort answers as a missing job and stops nothing')],
+  },
+  {
+    id: 'D4',
+    name: "POST /chat/abort's 'new' placeholder lookup takes a listed run without the door",
+    file: AGENTS,
+    find: '        const activeJob = await ownedGenerationOrMissing(req, activeJobId);',
+    replace: '        const activeJob = await GenerationJobManager.getJob(activeJobId);',
+    run: DOOR_SPEC,
+    kills: [
+      doorRow(
+        "POST /chat/abort for the 'new' placeholder never resolves to A's generation or names it",
+      ),
+    ],
+  },
+  {
+    id: 'D5',
+    name: 'POST /chat/steer reads the generation without the door',
+    file: STEERING,
+    find: "receipt, so this route answers both exactly as it answers a missing run. */\n  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);\n  if (protocol.value === 2 && typeof clientSteerId === 'string') {",
+    replace:
+      "receipt, so this route answers both exactly as it answers a missing run. */\n  const job = await GenerationJobManager.getJob(streamId);\n  if (protocol.value === 2 && typeof clientSteerId === 'string') {",
+    run: DOOR_SPEC,
+    kills: [
+      doorRow('POST /chat/steer answers as no active run and queues nothing'),
+      doorRow('POST /chat/steer with an interrupt answers as no active run and queues nothing'),
+      doorRow('POST /chat/steer/deliver answers as no active run and queues nothing'),
+    ],
+  },
+  {
+    id: 'D6',
+    name: 'POST /chat/steer/cancel reads the generation without the door',
+    file: STEERING,
+    find: '  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);\n  let sawReceipt = false;',
+    replace:
+      '  const job = await GenerationJobManager.getJob(streamId);\n  let sawReceipt = false;',
+    run: DOOR_SPEC,
+    kills: [
+      doorRow("POST /chat/steer/cancel answers as no steer removed and leaves A's steer queued"),
+    ],
+  },
+  {
+    id: 'D7',
+    name: 'POST /chat/steer/arm reads the generation without the door',
+    file: STEERING,
+    find: 'the same `armed: false`. */\n  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);',
+    replace:
+      'the same `armed: false`. */\n  const job = await GenerationJobManager.getJob(streamId);',
+    run: DOOR_SPEC,
+    kills: [doorRow("POST /chat/steer/arm answers as not armed and leaves A's steer unarmed")],
+  },
+  {
+    id: 'D8',
+    name: 'the resume context is applied from any job (resume reads without the door)',
+    file: CHAT,
+    find: '      const job = await ownedGenerationOrMissing(req, streamId);',
+    replace:
+      "      const job = await require('@librechat/api').GenerationJobManager.getJob(streamId);",
+    run: CONTEXT_SPEC,
+    kills: [
+      `${CONTEXT} A conversation exists: no job vs A paused job with an ephemeral custom label`,
+      `${CONTEXT} A conversation exists: no job vs A paused job on a private agent`,
+      `${CONTEXT} No conversation row (job only): no job vs A paused job on a private agent`,
+    ],
+  },
+  {
+    id: 'D9',
+    name: 'the resume controller reads the generation without the door (stale scheduled-run stop)',
+    file: RESUME,
+    find: '  const job = await ownedGenerationOrMissing(req, streamId);',
+    replace: '  const job = await GenerationJobManager.getJob(streamId);',
+    run: ROUTER_SPEC,
+    kills: [
+      RESUME_ROW(
+        "B's resume of A's stale scheduled run answers as a missing one and stops nothing",
+      ),
+    ],
+  },
+  {
+    id: 'D10',
+    name: 'the messages routes read a live generation without the door',
+    file: MESSAGES,
+    find: 'ownedGenerationOrMissing({ user }, conversationId)',
+    replace: "require('@librechat/api').GenerationJobManager.getJob(conversationId)",
+    run: MESSAGES_SPEC,
+    kills: [
+      "GET /api/messages/:conversationId with real validation middleware a conversation with no saved row whose live generation is someone else's reads as a missing conversation for another user, and reads no messages",
+    ],
+  },
+  // A state check moved ahead of the owner check: the epoch answer would tell B a run is there.
+  {
+    id: 'E1',
+    name: "GET /chat/stream/:id checks the epoch of someone else's generation before the door",
+    file: AGENTS,
+    find: '  const job = await ownedGenerationOrMissing(req, streamId);',
+    replace:
+      "  const raw = await GenerationJobManager.getJob(streamId);\n  if (raw && expectedGenerationCreatedAt != null && raw.createdAt !== expectedGenerationCreatedAt) {\n    return sendGenerationJson(res, 409, { code: 'GENERATION_REPLACED' }, requestProtocolVersion);\n  }\n  const job = await ownedGenerationOrMissing(req, streamId);",
+    run: DOOR_SPEC,
+    kills: [doorRow('GET /chat/stream/:id with a stale epoch still answers as a missing stream')],
+  },
+  {
+    id: 'E2',
+    name: "POST /chat/steer checks the epoch of someone else's generation before the door",
+    file: STEERING,
+    find: "receipt, so this route answers both exactly as it answers a missing run. */\n  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);\n  if (protocol.value === 2 && typeof clientSteerId === 'string') {",
+    replace:
+      "receipt, so this route answers both exactly as it answers a missing run. */\n  const raw = await GenerationJobManager.getJob(streamId);\n  if (raw && expectedGeneration.value != null && raw.createdAt !== expectedGeneration.value) {\n    return { status: 409, body: { code: 'RUN_REPLACED' } };\n  }\n  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);\n  if (protocol.value === 2 && typeof clientSteerId === 'string') {",
+    run: DOOR_SPEC,
+    kills: [doorRow('POST /chat/steer with a stale epoch still answers as no active run')],
+  },
+  {
+    id: 'E3',
+    name: "resume checks the epoch of someone else's generation before the door",
+    file: RESUME,
+    find: '  const job = await ownedGenerationOrMissing(req, streamId);',
+    replace:
+      "  const raw = await GenerationJobManager.getJob(streamId);\n  if (raw && generationCreatedAt != null && raw.createdAt !== generationCreatedAt) {\n    return sendGenerationJson(res, 409, { code: 'RUN_REPLACED' }, generationProtocolVersion);\n  }\n  const job = await ownedGenerationOrMissing(req, streamId);",
+    run: ROUTER_SPEC,
+    kills: [RESUME_ROW("B's resume with a stale epoch of A's run still answers as a missing one")],
+  },
+  // The old answers restored.
+  {
+    id: 'R1',
+    name: "POST /chat/abort answers someone else's generation with its old 403 again",
+    file: AGENTS,
+    find: '    let job = jobStreamId ? await ownedGenerationOrMissing(req, jobStreamId) : null;',
+    replace:
+      "    let job = jobStreamId ? await GenerationJobManager.getJob(jobStreamId) : null;\n    if (job && job.metadata?.userId !== userId) {\n      return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);\n    }",
+    run: DOOR_SPEC,
+    kills: [doorRow('POST /chat/abort answers as a missing job and stops nothing')],
+  },
+  {
+    id: 'R2',
+    name: "resume answers someone else's generation with its old 403 again",
+    file: RESUME,
+    find: '  const job = await ownedGenerationOrMissing(req, streamId);',
+    replace:
+      "  const job = await GenerationJobManager.getJob(streamId);\n  if (job && job.metadata?.userId !== userId) {\n    return sendGenerationJson(res, 403, { error: 'Unauthorized' }, generationProtocolVersion);\n  }",
+    run: ROUTER_SPEC,
+    kills: [
+      RESUME_ROW(
+        "B's resume of A's stale scheduled run answers as a missing one and stops nothing",
+      ),
+    ],
+  },
+  // The resume context check, part by part (the shared rule, read on the resume route).
+  {
+    id: 'F2',
+    name: 'the user part of the rule is removed (resume context)',
+    file: RULE,
+    find: "  if (typeof user.id !== 'string' || user.id.length === 0 || record.userId !== user.id) {",
+    replace: "  if (typeof user.id !== 'string' || user.id.length === 0) {",
+    run: CONTEXT_SPEC,
+    kills: [
+      `${CONTEXT} A conversation exists: no job vs A paused job with an ephemeral custom label`,
+      `${CONTEXT} A conversation exists: no job vs A paused job on a private agent`,
+      `${CONTEXT} No conversation row (job only): no job vs A paused job on a private agent`,
+    ],
+  },
+  {
+    id: 'F3',
+    name: 'the tenant part of the rule is removed (resume context)',
+    file: RULE,
+    find: '  return record.tenantId == null || record.tenantId === user.tenantId;',
+    replace: '  return true;',
+    run: CONTEXT_SPEC,
+    kills: [`${CONTEXT} same user id in another tenant: answered as no job`],
+  },
+  // Chat start: the store's owner refusal passed through as is.
+  {
+    id: 'C1',
+    name: "chat start passes the store's owner-mismatch error through as is",
+    file: CHAT_START,
+    find: "        } else if (error?.code === 'GENERATION_OWNER_MISMATCH') {",
+    replace: "        } else if (error?.code === 'GENERATION_OWNER_MISMATCH_UNMAPPED') {",
+    run: ROUTER_SPEC,
+    kills: [CHAT_START_ROW('/chat'), CHAT_START_ROW('/chat/agents')],
   },
 ];
 

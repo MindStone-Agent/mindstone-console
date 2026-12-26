@@ -1,5 +1,5 @@
 import type { OwnedGenerationControl } from './generations';
-import { abortOwnedGeneration } from './generations';
+import { abortOwnedGeneration, getOwnedGeneration, isOwnedBy } from './generations';
 
 /** Suppress winston Console transport output (survives jest.resetModules) */
 jest.spyOn(console, 'log').mockImplementation();
@@ -36,6 +36,48 @@ class FakeJobManager {
 }
 
 const control = (manager: FakeJobManager) => manager as unknown as OwnedGenerationControl;
+
+describe('isOwnedBy', () => {
+  it.each([
+    ['the same user, no tenant on either', { userId: 'u1' }, { id: 'u1' }, true],
+    [
+      'the same user and tenant',
+      { userId: 'u1', tenantId: 't1' },
+      { id: 'u1', tenantId: 't1' },
+      true,
+    ],
+    ['a record from before tenants', { userId: 'u1' }, { id: 'u1', tenantId: 't1' }, true],
+    ['another user', { userId: 'u2' }, { id: 'u1' }, false],
+    [
+      'the same user in another tenant',
+      { userId: 'u1', tenantId: 't1' },
+      { id: 'u1', tenantId: 't2' },
+      false,
+    ],
+    [
+      'a tenant record for a caller with none',
+      { userId: 'u1', tenantId: 't1' },
+      { id: 'u1' },
+      false,
+    ],
+    ['a record with no owner', {}, { id: 'u1' }, false],
+    ['a caller with no id', { userId: '' }, { id: '' }, false],
+    ['no record', undefined, { id: 'u1' }, false],
+  ])('%s', (_case, record, user, owned) => {
+    expect(isOwnedBy(record, user)).toBe(owned);
+  });
+});
+
+describe('getOwnedGeneration', () => {
+  it("returns the caller's own generation and reads someone else's as missing", async () => {
+    const manager = new FakeJobManager();
+    await expect(getOwnedGeneration('s1', { id: 'u1' }, manager)).resolves.toMatchObject({
+      createdAt: 7,
+    });
+    await expect(getOwnedGeneration('s2', { id: 'u1' }, manager)).resolves.toBeUndefined();
+    await expect(getOwnedGeneration('missing', { id: 'u1' }, manager)).resolves.toBeUndefined();
+  });
+});
 
 describe('abortOwnedGeneration', () => {
   it("stops the caller's own run, fenced to the epoch it read", async () => {

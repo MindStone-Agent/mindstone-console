@@ -99,7 +99,7 @@ describe('SSE stream tenant isolation', () => {
   });
 
   describe('GET /chat/stream/:streamId', () => {
-    it('returns 403 when a user from a different tenant accesses a stream', async () => {
+    it('answers a user from a different tenant exactly as a missing stream', async () => {
       mockUserId = 'user-456';
       mockTenantId = 'tenant-b';
 
@@ -109,8 +109,19 @@ describe('SSE stream tenant isolation', () => {
       });
 
       const res = await request(app).get('/agents/chat/stream/stream-123');
-      expect(res.status).toBe(403);
-      expect(res.body.error).toBe('Unauthorized');
+      mockGenerationJobManager.getJob.mockResolvedValue(null);
+      const missing = await request(app).get('/agents/chat/stream/stream-123');
+      expect({
+        status: res.status,
+        body: res.body,
+        protocol: res.headers['x-librechat-generation-protocol'],
+      }).toEqual({
+        status: missing.status,
+        body: missing.body,
+        protocol: missing.headers['x-librechat-generation-protocol'],
+      });
+      expect(res.status).toBe(404);
+      expect(mockGenerationJobManager.subscribe).not.toHaveBeenCalled();
     });
 
     it('returns 404 when stream does not exist', async () => {
@@ -218,7 +229,18 @@ describe('SSE stream tenant isolation', () => {
 
       const res = await request(app).get('/agents/chat/stream/stream-123');
 
-      expect(res.status).toBe(403);
+      mockGenerationJobManager.getJob.mockResolvedValue(null);
+      const missing = await request(app).get('/agents/chat/stream/stream-123');
+      expect({
+        status: res.status,
+        body: res.body,
+        protocol: res.headers['x-librechat-generation-protocol'],
+      }).toEqual({
+        status: missing.status,
+        body: missing.body,
+        protocol: missing.headers['x-librechat-generation-protocol'],
+      });
+      expect(res.status).toBe(404);
       expect(mockGenerationJobManager.subscribe).not.toHaveBeenCalled();
     });
 
@@ -421,7 +443,7 @@ describe('SSE stream tenant isolation', () => {
       expect(subscription.activate).not.toHaveBeenCalled();
     });
 
-    it('returns 403 when job has tenantId but user has no tenantId', async () => {
+    it('answers a job with a tenant, for a user with none, exactly as a missing stream', async () => {
       mockUserId = 'user-123';
       mockTenantId = undefined;
 
@@ -431,7 +453,18 @@ describe('SSE stream tenant isolation', () => {
       });
 
       const res = await request(app).get('/agents/chat/stream/stream-123');
-      expect(res.status).toBe(403);
+      mockGenerationJobManager.getJob.mockResolvedValue(null);
+      const missing = await request(app).get('/agents/chat/stream/stream-123');
+      expect({
+        status: res.status,
+        body: res.body,
+        protocol: res.headers['x-librechat-generation-protocol'],
+      }).toEqual({
+        status: missing.status,
+        body: missing.body,
+        protocol: missing.headers['x-librechat-generation-protocol'],
+      });
+      expect(res.status).toBe(404);
     });
   });
 
@@ -477,7 +510,7 @@ describe('SSE stream tenant isolation', () => {
       });
     });
 
-    it('returns 403 when tenant does not match', async () => {
+    it('answers a tenant mismatch exactly as no generation', async () => {
       mockUserId = 'user-123';
       mockTenantId = 'tenant-b';
 
@@ -487,8 +520,20 @@ describe('SSE stream tenant isolation', () => {
       });
 
       const res = await request(app).get('/agents/chat/status/conv-123');
-      expect(res.status).toBe(403);
-      expect(res.body.error).toBe('Unauthorized');
+      mockGenerationJobManager.getJob.mockReset();
+      mockGenerationJobManager.getJob.mockResolvedValue(null);
+      const missing = await request(app).get('/agents/chat/status/conv-123');
+      expect({
+        status: res.status,
+        body: res.body,
+        protocol: res.headers['x-librechat-generation-protocol'],
+      }).toEqual({
+        status: missing.status,
+        body: missing.body,
+        protocol: missing.headers['x-librechat-generation-protocol'],
+      });
+      expect(res.body.active).toBe(false);
+      expect(mockGenerationJobManager.getResumeState).not.toHaveBeenCalled();
     });
 
     it('returns status when tenant matches', async () => {
@@ -550,7 +595,8 @@ describe('SSE stream tenant isolation', () => {
 
       const res = await request(app).get('/agents/chat/status/conv-123');
 
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ active: false, generationProtocolVersion: 1 });
       expect(res.text).not.toContain('replacement secret');
     });
 
@@ -651,7 +697,19 @@ describe('SSE stream tenant isolation', () => {
 
       const res = await request(app).get('/agents/chat/status/conv-123');
 
-      expect(res.status).toBe(403);
+      mockGenerationJobManager.getJob.mockReset();
+      mockGenerationJobManager.getJob.mockResolvedValue(null);
+      const missing = await request(app).get('/agents/chat/status/conv-123');
+      expect({
+        status: res.status,
+        body: res.body,
+        protocol: res.headers['x-librechat-generation-protocol'],
+      }).toEqual({
+        status: missing.status,
+        body: missing.body,
+        protocol: missing.headers['x-librechat-generation-protocol'],
+      });
+      expect(res.body.active).toBe(false);
       expect(mockGenerationJobManager.getResumeState).not.toHaveBeenCalled();
     });
   });

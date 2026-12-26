@@ -3570,6 +3570,13 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
               generationProtocolVersion,
             );
           }
+        } else if (error?.code === 'GENERATION_OWNER_MISMATCH') {
+          /** Chat start creates a generation; it can't start on an id whose live generation
+           * (or parked recovery state) belongs to someone else. It answers that id with its
+           * conversation-access refusal, the same one an id of someone else's saved conversation
+           * gets, with nothing of that generation in it. */
+          const { refuseConvoAccess } = require('~/server/middleware/validate/convoAccess');
+          await refuseConvoAccess(req, res);
         } else if (error?.code === 'RECOVERY_PAYLOAD_MISMATCH') {
           sendGenerationJson(
             res,

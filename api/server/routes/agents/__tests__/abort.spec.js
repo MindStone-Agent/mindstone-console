@@ -201,7 +201,7 @@ describe('Agent Abort Endpoint', () => {
           .send({ conversationId: 'test-stream-123' });
 
         expect(mockLogger.warn).toHaveBeenCalledWith(
-          expect.stringContaining('Unauthorized abort attempt'),
+          expect.stringContaining('Refused generation test-stream-123 for user test-user-123'),
         );
       });
 

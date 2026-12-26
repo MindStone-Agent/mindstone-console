@@ -154,6 +154,20 @@ describe('assistants stop routes: only the generation owner can stop it', () => 
       expect((await GenerationJobManager.getJob(conversationId)).status).toBe('running');
     });
 
+    it('a refused stop is logged on the server, naming the generation and the caller', async () => {
+      const { logger } = require('@librechat/data-schemas');
+      const conversationId = `convo-logged-${version}`;
+      await startGeneration(conversationId, 'user-a');
+      logger.warn.mockClear();
+
+      const other = await sendStop(app, version, 'user-b', conversationId);
+
+      expect(other.status).toBe(204);
+      expect(logger.warn).toHaveBeenCalledWith(
+        `[getOwnedGeneration] Refused generation ${conversationId} for user user-b: not its owner`,
+      );
+    });
+
     it('the owner can still stop their own generation and gets its reply', async () => {
       const conversationId = `convo-own-${version}`;
       await startGeneration(conversationId, 'user-a', 'tenant-a');

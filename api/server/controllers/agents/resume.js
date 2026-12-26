@@ -49,6 +49,7 @@ const {
   collectReachableAgents,
 } = require('@librechat/api');
 const { disposeClient } = require('~/server/cleanup');
+const { ownedGenerationOrMissing } = require('~/server/middleware/validate/ownedGeneration');
 const { decryptMetadata } = require('~/server/services/ActionService');
 const { checkPermission } = require('~/server/services/PermissionService');
 const {
@@ -343,11 +344,6 @@ async function persistRePauseProgress({ req, client, job, streamId, conversation
   if (!savedResponseMessage) {
     throw new Error('Re-pause response progress could not be persisted');
   }
-}
-
-/** Untenanted jobs (pre-multi-tenancy) remain accessible if the userId check passes. */
-function hasTenantMismatch(job, user) {
-  return job.metadata?.tenantId != null && job.metadata.tenantId !== user.tenantId;
 }
 
 /**
@@ -725,18 +721,11 @@ const ResumeAgentController = async (req, res, next, initializeClient, addTitle)
     );
   }
 
-  const job = await GenerationJobManager.getJob(streamId);
+  /** Every persisted generation is owner-scoped. Another user's or tenant's generation, or
+   * one with no recorded owner, reads as a missing one: before its action is read or
+   * resolved, and before a stale scheduled run is stopped below. */
+  const job = await ownedGenerationOrMissing(req, streamId);
   if (!job) {
-    return sendNoPausedGeneration(res, generationProtocolVersion);
-  }
-  // Every persisted generation is owner-scoped. A missing/corrupt owner is
-  // not a legacy wildcard: fail closed before reading or resolving its action,
-  // and before a stale scheduled run is stopped below. Another user's or tenant's
-  // generation answers exactly as a missing one.
-  if (job.metadata?.userId !== userId) {
-    return sendNoPausedGeneration(res, generationProtocolVersion);
-  }
-  if (hasTenantMismatch(job, req.user)) {
     return sendNoPausedGeneration(res, generationProtocolVersion);
   }
   generationProtocolVersion = negotiateExistingGenerationProtocol(req, job);
