@@ -1,9 +1,8 @@
 /**
- * The time step of the last accepted authenticator code (console #317) never leaves the server.
- * The schema keeps it out of every read that does not name it, and the server never names it in a
- * read, so no answer that carries an account carries it: password and two-factor sign-in, refresh,
- * GET /api/user, the admin account reads and every two-factor route. Each row has a code accepted
- * first, so the step is stored, and checks the raw answer text.
+ * The time step of the last accepted authenticator code (console #317) is not selected by default,
+ * and no answer that returns an account includes it. Each row has a code accepted first, so the step
+ * is stored, and then checks the raw text of the answers: two-factor and password sign-in, refresh,
+ * GET /api/user, the admin account reads and the two-factor routes.
  *
  * Runs the real auth, user, admin sign-in and Users routers, the real controllers, models, password
  * strategy and capability checks (with the seeded roles) on an in-memory MongoDB. The JWT check is
@@ -86,7 +85,7 @@ const codeAt = (secret, offset = 0) => generateTOTP(secret, Date.now() + offset 
 const PASSWORD = 'Typed-pass-123';
 const FIELD = 'totpLastStep';
 
-describe('the stored step of the last accepted code never leaves the server', () => {
+describe('the stored step of the last accepted code is absent from every answer that returns an account', () => {
   let mongoServer;
   let app;
   let User;
@@ -165,9 +164,11 @@ describe('the stored step of the last accepted code never leaves the server', ()
   };
 
   it('F1a: the two-factor sign-in answer does not carry the step', async () => {
-    const { signInAnswer } = await withStep();
-    expect(signInAnswer.body.user).toEqual(expect.objectContaining({ email: expect.any(String) }));
-    expectAbsent(signInAnswer);
+    const { id, secret } = await withStep();
+    /** A second sign-in reads the account with a step already stored. */
+    const answer = await signIn(id, await codeAt(secret, 0));
+    expect(answer.body.user).toEqual(expect.objectContaining({ email: expect.any(String) }));
+    expectAbsent(answer);
   });
 
   it('F1b: a password sign-in answer does not carry the step, with two-factor on or after it is turned off', async () => {
@@ -199,6 +200,7 @@ describe('the stored step of the last accepted code never leaves the server', ()
   });
 
   it('F1d: GET /api/user does not carry the step', async () => {
+    /** This answer can't carry the field whatever the schema says: it is built from a list of fields. */
     const { id } = await withStep();
     const answer = await request(app).get('/api/user').set(as(id));
     expect(answer.body.email).toEqual(expect.any(String));
@@ -231,6 +233,7 @@ describe('the stored step of the last accepted code never leaves the server', ()
   });
 
   it('F1f: no two-factor route answer carries the step', async () => {
+    /** These answers can't carry the field whatever the schema says: none of them returns an account. */
     const { id, secret } = await withStep();
     const enable = await request(app)
       .post('/api/auth/2fa/enable')

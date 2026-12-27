@@ -13,8 +13,8 @@
  *   no e-mail is refused; an account that signs in elsewhere is never given a password by a reset;
  * - console #317: an authenticator code is accepted once, on every route that checks one. Its time
  *   step is recorded in the same atomic write that accepts it, only when later than the last one for
- *   the same secret; a second use gets the route's wrong-code answer; the stored step never leaves
- *   the server.
+ *   the same secret; a second use gets the route's wrong-code answer; the stored step is not
+ *   selected by default, and no answer that returns an account includes it.
  * Each mutant breaks one part in the real code; a row named for it must then fail on an assertion. A
  * mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -178,7 +178,8 @@ const B1 = (route) =>
   );
 const K1 = (shape) =>
   ONCE(`K1: a sign-in with a ${shape} secret gets the wrong-code answer, not a server error`);
-const FIELD = (row) => `the stored step of the last accepted code never leaves the server ${row}`;
+const FIELD = (row) =>
+  `the stored step of the last accepted code is absent from every answer that returns an account ${row}`;
 const F1 = [
   FIELD('F1a: the two-factor sign-in answer does not carry the step'),
   FIELD(

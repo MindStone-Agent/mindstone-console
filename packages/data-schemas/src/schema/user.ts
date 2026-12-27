@@ -103,7 +103,10 @@ const userSchema: Schema<IUser> = new Schema<IUser>(
       type: String,
       select: false,
     },
-    /** The time step of the last authenticator code accepted for `totpSecret`. Never leaves the server. */
+    /**
+     * The time step of the last authenticator code accepted for `totpSecret`. It is not selected by
+     * default, and no answer that returns an account includes it.
+     */
     totpLastStep: {
       type: Number,
       select: false,
