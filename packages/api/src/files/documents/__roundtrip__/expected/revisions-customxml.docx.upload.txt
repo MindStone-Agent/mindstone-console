@@ -1,0 +1,7 @@
+{
+  "filename": "revisions-customxml.docx",
+  "bytes": 183,
+  "filepath": "document_parser",
+  "text": "Round trip fixture\n\nPlain paragraph with <b>angle</b> text & an ampersand.\n\nText inside a customXml block.\n\nInline customXml run.\n\nMoved run (moveTo).\n\n\n\nunquoted field link\n\nA1\n\nB1\n\n",
+  "images": []
+}

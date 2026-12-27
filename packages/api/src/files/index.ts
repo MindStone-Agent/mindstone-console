@@ -25,3 +25,5 @@ export * from './sweep';
 export * from './usage';
 export * from './validation';
 export * from './text';
+export { SpreadsheetBusyError } from './upload/errors';
+export { SpreadsheetLimitError } from './documents/workbook';

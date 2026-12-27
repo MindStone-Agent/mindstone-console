@@ -329,7 +329,7 @@ Without it, OpenID JWT request burst caching can serve a stale `req.user` until 
 | `npm run frontend:dev` | Start frontend dev server with HMR (port 3090, requires backend running) |
 | `npm run build:data-provider` | Rebuild `packages/data-provider` after changes |
 
-- Node.js: v24.16.0
+- Node.js: v24.24.0
 - Database: MongoDB
 - Backend runs on `http://localhost:3080/`; frontend dev server on `http://localhost:3090/`
 

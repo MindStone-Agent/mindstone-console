@@ -26,6 +26,9 @@ const {
   normalizeExpiresIn,
   createOpenIDSessionIdentity,
   resolveAppConfigForUser,
+  issuePasswordReset,
+  commitPasswordReset,
+  PASSWORD_RESET_REQUEST_MESSAGE,
 } = require('@librechat/api');
 const {
   findUser,
@@ -48,7 +51,13 @@ const {
   findSessionByRotatedRefreshToken,
 } = require('~/models');
 const { registerSchema } = require('~/strategies/validators');
-const { isDisabled, AccountDisabledError } = require('~/server/services/MindStone/accountState');
+const {
+  isDisabled,
+  AccountDisabledError,
+  AccountBannedError,
+  isAccountBannedError,
+} = require('~/server/services/MindStone/accountState');
+const accountIsBanned = require('~/cache/accountBan');
 const { getAppConfig } = require('~/server/services/Config');
 const { sendEmail } = require('~/server/utils');
 
@@ -490,6 +499,10 @@ const registerUser = async (user, additionalData = {}) => {
  */
 const requestPasswordReset = async (req) => {
   const { email } = req.body;
+  /** An e-mail in a request is one string; an array or an object would name other accounts. */
+  if (typeof email !== 'string') {
+    return { message: PASSWORD_RESET_REQUEST_MESSAGE };
+  }
 
   const baseConfig = await getAppConfig({ baseOnly: true });
   if (!isEmailDomainAllowed(email, baseConfig?.registration?.allowedDomains)) {
@@ -502,7 +515,7 @@ const requestPasswordReset = async (req) => {
     return error;
   }
 
-  const user = await findUser({ email }, 'email _id role tenantId');
+  const user = await findUser({ email }, 'email _id role tenantId provider');
   let appConfig = baseConfig;
   if (user?.tenantId) {
     try {
@@ -517,89 +530,62 @@ const requestPasswordReset = async (req) => {
       `[requestPasswordReset] Tenant config blocked domain [Email: ${email}] [IP: ${req.ip}]`,
     );
     return {
-      message: 'If an account with that email exists, a password reset link has been sent to it.',
+      message: PASSWORD_RESET_REQUEST_MESSAGE,
     };
   }
-  const emailEnabled = checkEmailConfig();
-
-  logger.warn(`[requestPasswordReset] [Password reset request initiated] [Email: ${email}]`);
-
-  if (!user) {
-    logger.warn(`[requestPasswordReset] [No user found] [Email: ${email}] [IP: ${req.ip}]`);
-    return {
-      message: 'If an account with that email exists, a password reset link has been sent to it.',
-    };
-  }
-
-  await Promise.all([
-    deleteTokens({ userId: user._id, type: AuthTokenTypes.PASSWORD_RESET }),
-    deleteTokens({ userId: user._id, email: null, identifier: null, type: null }),
-  ]);
-
-  const [resetToken, hash] = createTokenHash();
-
-  await createToken({
-    userId: user._id,
-    type: AuthTokenTypes.PASSWORD_RESET,
-    token: hash,
-    createdAt: Date.now(),
-    expiresIn: 900,
-  });
-
-  const link = `${domains.client}/reset-password?token=${resetToken}&userId=${user._id}`;
-
-  if (emailEnabled) {
-    await sendEmail({
-      email: user.email,
-      subject: 'Password Reset Request',
-      payload: {
-        appName: process.env.APP_TITLE || 'LibreChat',
-        name: user.name || user.username || user.email,
-        link: link,
-        year: new Date().getFullYear(),
-      },
-      template: 'requestPasswordReset.handlebars',
-    });
-    logger.info(
-      `[requestPasswordReset] Link emailed. [Email: ${email}] [ID: ${user._id}] [IP: ${req.ip}]`,
-    );
-  } else {
-    logger.info(
-      `[requestPasswordReset] Link issued. [Email: ${email}] [ID: ${user._id}] [IP: ${req.ip}]`,
-    );
-    return { link };
-  }
-
-  return {
-    message: 'If an account with that email exists, a password reset link has been sent to it.',
-  };
+  return issuePasswordReset(
+    { deleteTokens, createToken, createTokenHash, sendEmail },
+    {
+      user,
+      emailEnabled: checkEmailConfig(),
+      clientUrl: domains.client,
+      appName: process.env.APP_TITLE || 'LibreChat',
+    },
+  );
 };
 
+/** A user id in a request is one 24-hex string; an array or an object would match other accounts. */
+const OBJECT_ID_STRING = /^[a-f\d]{24}$/i;
+
 /**
- * Reset Password
+ * Reset Password. The link must belong to the account it names: its token stores the e-mail the
+ * account had when it was issued, the account signs in with a password stored here, and nothing
+ * has changed the account's e-mail or password since. The write is conditioned on what was read,
+ * so a change committed in between makes it refuse. Every refusal gets the same answer.
  *
- * @param {*} userId
- * @param {String} token
- * @param {String} password
- * @returns
+ * @param {string} userId
+ * @param {string} token
+ * @param {string} password
+ * @returns {Promise<Error | { message: string }>}
  */
 const resetPassword = async (userId, token, password) => {
-  const passwordResetToken = await findPasswordResetToken(userId);
+  if (
+    typeof userId !== 'string' ||
+    !OBJECT_ID_STRING.test(userId) ||
+    typeof token !== 'string' ||
+    typeof password !== 'string'
+  ) {
+    return new Error('Invalid or expired password reset token');
+  }
+  const outcome = await commitPasswordReset(
+    {
+      findResetToken: findPasswordResetToken,
+      getUserById,
+      compareToken: (candidate, storedHash) => bcrypt.compareSync(candidate, storedHash),
+      hashPassword: (newPassword) => bcrypt.hashSync(newPassword, 10),
+      /** MindStone Console #160: a password the person chose themselves clears a temporary one. */
+      updateUser: (id, update, expectedState) =>
+        updateUser(id, { ...update, mustChangePassword: false }, expectedState),
+    },
+    { userId, token, password },
+  );
 
-  if (!passwordResetToken) {
+  if (!outcome.ok) {
     return new Error('Invalid or expired password reset token');
   }
 
-  const isValid = bcrypt.compareSync(token, passwordResetToken.token);
-
-  if (!isValid) {
-    return new Error('Invalid or expired password reset token');
-  }
-
-  const hash = bcrypt.hashSync(password, 10);
-  /** MindStone Console #160: a password the person chose themselves clears a temporary one, and
-   *  every session from before the reset ends, as an Admin's reset does. */
-  const user = await updateUser(userId, { password: hash, mustChangePassword: false });
+  const { user, resetToken } = outcome;
+  /** MindStone Console #160: every session from before the reset ends, as an Admin's reset does. */
   await deleteAllUserSessions({ userId });
 
   if (checkEmailConfig()) {
@@ -615,8 +601,8 @@ const resetPassword = async (userId, token, password) => {
     });
   }
 
-  await deleteTokens(getPasswordResetTokenDeleteQuery(passwordResetToken));
-  logger.info(`[resetPassword] Password reset successful. [Email: ${user.email}]`);
+  await deleteTokens(getPasswordResetTokenDeleteQuery(resetToken));
+  logger.info(`[resetPassword] Password reset successful. [User ID: ${userId}]`);
   return { message: 'Password reset was successful' };
 };
 
@@ -837,10 +823,15 @@ const setAuthTokens = async (userId, res, _session = null, req = null) => {
     let refreshTokenExpires;
     const expiresIn = math(process.env.REFRESH_TOKEN_EXPIRY, DEFAULT_REFRESH_TOKEN_EXPIRY);
 
-    /** MindStone Console #160: read first, so a disabled account never gets a session. */
-    const user = await getUserById(userId);
+    /** MindStone Console #160 and #316: read first, so a disabled or banned account never gets a
+     *  session. This is the door every local session goes through; a disabled account keeps its
+     *  own refusal, a banned one is refused as missing by the caller. */
+    const [user, banned] = await Promise.all([getUserById(userId), accountIsBanned(userId)]);
     if (isDisabled(user)) {
       throw new AccountDisabledError();
+    }
+    if (banned) {
+      throw new AccountBannedError();
     }
 
     if (session && session._id && session.expiration != null) {
@@ -867,7 +858,7 @@ const setAuthTokens = async (userId, res, _session = null, req = null) => {
 
     return token;
   } catch (error) {
-    if (!(error instanceof AccountDisabledError)) {
+    if (!(error instanceof AccountDisabledError) && !isAccountBannedError(error)) {
       logger.error('[setAuthTokens] Error in setting authentication tokens:', error);
     }
     throw error;
