@@ -25,8 +25,8 @@ const AGENT_CHAT_PATH = '/api/agents/chat';
 const AGENT_CHAT_POST_CONTROL_ROUTES = new Set(['abort', 'steer']);
 
 /**
- * @returns {string} Cache key for a ban: its subject's kind and id, so an IP and an account never
- * share a key (`ban_cache:` in front under Redis)
+ * @returns {string} Cache key for a ban: its subject's kind and id, so an IP's key and an account's
+ * key differ (`ban_cache:` in front under Redis)
  */
 const getBanCacheKey = (prefix, value, useRedis) => {
   if (!value) {

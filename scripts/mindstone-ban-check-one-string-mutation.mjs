@@ -6,7 +6,7 @@
  * - an address with no account does the same ban-store reads as an address with one, made together in
  *   the same way, and what it reads under the id no account has bans no one;
  * - each ban is cached only under its own key: a ban found by the e-mail never under the caller's IP,
- *   an IP's ban never under the account, an IP and an account never under one key, and entries
+ *   an IP's ban never under the account, an IP's key and an account's key differ, and entries
  *   written before this rule are not read.
  * Each mutant breaks one part in the real code; a row named for it must then fail on an assertion. A
  * mutant counts as killed only when all of this holds:
@@ -131,7 +131,7 @@ const MUTANTS = [
   },
   {
     id: 'M9',
-    name: 'an IP and an account never share a cache key: the subject prefix is dropped',
+    name: "an IP's cache key and an account's differ: the subject prefix is dropped",
     find: ': `${prefix}:${value}`;',
     replace: ': value;',
     spec: UNIT_SPEC,
