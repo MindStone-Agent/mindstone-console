@@ -52,17 +52,20 @@ describe.each([false, true])('principal storage with transactions: %s', (transac
         },
       },
     ];
-    await expect(storage.persistPermissionPrincipals(changes)).rejects.toThrow(
-      'A permission change never creates a principal',
-    );
-    await expect(
-      storage.persistPermissionPrincipals([
+    const outcome = (batch: PermissionPrincipalChange[]) =>
+      storage.persistPermissionPrincipals(batch).then(
+        () => 'written',
+        (error: Error) => error.message,
+      );
+    expect(await outcome(changes)).toBe('A permission change never creates a principal');
+    expect(
+      await outcome([
         {
           kind: 'group',
           data: { name: 'New', source: 'entra', idOnTheSource: 'new', memberIds: ['new-member'] },
         },
       ]),
-    ).rejects.toThrow('A permission change never creates a principal');
+    ).toBe('A permission change never creates a principal');
     expect(await mongoose.models.User.countDocuments()).toBe(0);
     expect(await mongoose.models.Group.countDocuments()).toBe(1);
     expect(
