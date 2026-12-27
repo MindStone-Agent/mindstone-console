@@ -41,6 +41,12 @@ jest.mock('~/server/middleware', () => ({
   canAccessMCPServerResource: () => (_req, _res, next) => next(),
 }));
 
+/**
+ * The route's own ban read (console #333) is taken out here, so MC0-MC2 keep pinning the
+ * in-request refresh door beneath it. `providerTokens.accountBan.spec.js` pins the route's read.
+ */
+jest.mock('~/server/middleware/refuseBannedAccount', () => (_req, _res, next) => next());
+
 jest.mock('~/models', () => ({
   ...jest.requireActual('~/models'),
   getRoleByName: jest.fn().mockResolvedValue({ permissions: { MCP_SERVERS: { USE: true } } }),

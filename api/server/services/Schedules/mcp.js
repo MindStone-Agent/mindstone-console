@@ -1,4 +1,4 @@
-const { createScheduleMCPPreflight } = require('@librechat/api');
+const { createScheduleMCPPreflight, createRefreshUserLookup } = require('@librechat/api');
 const { CacheKeys } = require('librechat-data-provider');
 const { getMCPManager, getMCPServersRegistry, getFlowStateManager } = require('~/config');
 const { getAppConfig } = require('~/server/services/Config/app');
@@ -7,6 +7,7 @@ const { getGraphApiToken } = require('~/server/services/GraphTokenService');
 const { exchangeOboToken } = require('~/server/services/OboTokenService');
 const { createOboTrustChecker } = require('~/server/services/OboPolicyService');
 const { getLogStores } = require('~/cache');
+const accountIsBanned = require('~/cache/accountBan');
 const methods = require('~/models');
 
 /**
@@ -23,7 +24,14 @@ function createMCPPreflight(options = {}) {
     resolveAgentGraphAccess: methods.resolveAgentGraphAccess,
     getAgentGraphNodes: methods.getAgentGraphNodes,
     getModelsConfig: (user) => getModelsConfig({ user }),
-    getUser: (id) => methods.findUser({ _id: id }),
+    /**
+     * Console #333: a banned owner reads as missing, so the preflight stops before any connect,
+     * stored-token refresh or on-behalf-of exchange.
+     */
+    getUser: createRefreshUserLookup({
+      getUserById: (id) => methods.findUser({ _id: id }),
+      isBanned: accountIsBanned,
+    }),
     getAppConfig,
     ensureConfigServers: (config, limit) =>
       getMCPServersRegistry().ensureConfigServers(config, limit),
