@@ -27,7 +27,7 @@ const {
 const { loginController } = require('~/server/controllers/auth/LoginController');
 const { hasCapability, requireCapability } = require('~/server/middleware/roles/capabilities');
 const { createOAuthHandler } = require('~/server/controllers/auth/oauth');
-const { isDisabled } = require('~/server/services/MindStone/accountState');
+const { isDisabled, isAccountBannedError } = require('~/server/services/MindStone/accountState');
 const {
   findBalanceByUser,
   findUsers,
@@ -252,6 +252,8 @@ router.get('/oauth/openid', requireOpenIdConfig, async (req, res, next) => {
   })(req, res, next);
 });
 
+const openidAdminFailureRedirect = `${getAdminPanelUrl()}/auth/openid/callback?error=auth_failed&error_description=Authentication+failed`;
+
 router.get(
   '/oauth/openid/callback',
   (req, res, next) => {
@@ -260,10 +262,24 @@ router.get(
   },
   requireOpenIdConfig,
   passport.authenticate('openidAdmin', {
-    failureRedirect: `${getAdminPanelUrl()}/auth/openid/callback?error=auth_failed&error_description=Authentication+failed`,
+    failureRedirect: openidAdminFailureRedirect,
     failureMessage: true,
     session: false,
   }),
+  /**
+   * Console #333: the sign-in refused a banned account before its on-behalf-of exchanges. It gets
+   * the answer this route gives when the provider refuses the sign-in, which also records the
+   * failure in the session.
+   */
+  (err, req, res, next) => {
+    if (!isAccountBannedError(err) || res.headersSent) {
+      return next(err);
+    }
+    if (req.session) {
+      req.session.messages = [...(req.session.messages ?? []), 'Authentication failed'];
+    }
+    return res.redirect(openidAdminFailureRedirect);
+  },
   tenantContextMiddleware,
   retrievePkceChallenge('openid'),
   requireAdminAccess,
