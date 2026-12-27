@@ -268,12 +268,18 @@ router.get(
   }),
   /**
    * Console #333: the sign-in refused a banned account before its on-behalf-of exchanges. It gets
-   * the answer this route gives when the provider refuses the sign-in.
+   * the answer this route gives when the provider refuses the sign-in, which also records the
+   * failure in the session.
    */
-  (err, req, res, next) =>
-    isAccountBannedError(err) && !res.headersSent
-      ? res.redirect(openidAdminFailureRedirect)
-      : next(err),
+  (err, req, res, next) => {
+    if (!isAccountBannedError(err) || res.headersSent) {
+      return next(err);
+    }
+    if (req.session) {
+      req.session.messages = [...(req.session.messages ?? []), 'Authentication failed'];
+    }
+    return res.redirect(openidAdminFailureRedirect);
+  },
   tenantContextMiddleware,
   retrievePkceChallenge('openid'),
   requireAdminAccess,

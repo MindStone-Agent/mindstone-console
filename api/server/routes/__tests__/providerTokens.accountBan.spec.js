@@ -209,6 +209,7 @@ const {
   generateOAuthCsrfToken,
   encryptSensitiveValue,
   initializeCloudFront,
+  getCloudFrontConfig,
 } = require('@librechat/api');
 const { getOpenIdConfig } = require('~/strategies/openidStrategy');
 const { getLogStores } = require('~/cache');
@@ -414,6 +415,10 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  /** CloudFront's configuration can't be unset once made: only the last row may turn it on. */
+  if (getCloudFrontConfig() !== null) {
+    throw new Error('CloudFront is on: a row runs after the one that turns it on');
+  }
   process.env.BAN_VIOLATIONS = 'true';
   provider.length = 0;
   mockActionCalls.length = 0;
@@ -722,7 +727,8 @@ describe('GET /api/actions/:action_id/oauth/callback (console #333)', () => {
 });
 
 /**
- * Last in this file: CloudFront's configuration stays set once it is made, so no row runs after it.
+ * Last in this file: CloudFront's configuration stays set once it is made, so no row runs after it
+ * (the file's `beforeEach` fails any row that does).
  * The sign-in check sets CloudFront's signed cookies on a signed-in request before the ban read.
  */
 describe('the refused answer with CloudFront signed cookies on (console #333)', () => {

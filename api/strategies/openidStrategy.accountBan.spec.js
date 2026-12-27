@@ -13,6 +13,8 @@
  * - The passport strategy is a stand-in that hands the strategy's real verify step the provider's
  *   token set, as `openid-client/passport` does once the code is exchanged, or that fails the sign-in
  *   as a provider's refusal does.
+ * - The session is a plain-object stand-in, except in SA2, which mounts `express-session` as
+ *   `configureOpenId` does.
  * - Microsoft Graph's group read is a stub (`undici`'s fetch) that records its calls.
  * - The account lookup (`findUser`) is the real one, wrapped to count its calls.
  */
@@ -29,7 +31,9 @@ const jwt = require('jsonwebtoken');
 const passport = require('passport');
 const request = require('supertest');
 const mongoose = require('mongoose');
+const session = require('express-session');
 const { MongoMemoryServer } = require('mongodb-memory-server');
+const { DEFAULT_SESSION_EXPIRY } = require('@librechat/data-schemas');
 const { ViolationTypes, CacheKeys } = require('librechat-data-provider');
 
 /** The token set the provider returns for the next sign-in, or `refused` for a provider refusal. */
@@ -85,7 +89,7 @@ jest.mock('~/models', () => {
 });
 
 const openIdClient = require('openid-client');
-const { getAdminPanelUrl } = require('@librechat/api');
+const { getAdminPanelUrl, shouldUseSecureCookie } = require('@librechat/api');
 const { getLogStores } = require('~/cache');
 const { setupOpenId } = require('~/strategies/openidStrategy');
 const { findUser, seedSystemGrants } = require('~/models');
@@ -263,6 +267,30 @@ describe('OpenID sign-in on-behalf-of exchanges (console #333)', () => {
     expect(grants()).toEqual(['user.read', 'https://graph.microsoft.com/User.Read']);
     expect(findUser.mock.calls.length).toBe(lookupsWithout);
   });
+
+  it('SI4: a banned account the ID token does not name, named by the userinfo answer, gets no group exchange, and no session', async () => {
+    const user = await User.create({
+      email: 'sso-userinfo-banned@example.com',
+      name: 'sso-userinfo-banned',
+      username: 'sso-userinfo-banned',
+      provider: 'openid',
+      emailVerified: true,
+      role: 'USER',
+    });
+    await ban(user._id.toString());
+    const tokenset = tokensetFor('sso-userinfo-sub');
+    const { email: _email, ...claims } = tokenset.claims();
+    tokenset.claims = () => claims;
+    mockSignIn.tokenset = tokenset;
+    openIdClient.fetchUserInfo = jest.fn(async () => ({
+      email: 'sso-userinfo-banned@example.com',
+    }));
+    const res = await request(app).get('/oauth/openid/callback').query({ code: 'c', state: 's' });
+    expectProviderFailurePage(res);
+    expect(grants()).toEqual(['user.read']);
+    expect(openIdClient.fetchUserInfo).toHaveBeenCalledTimes(1);
+    expect(mockGraph).toEqual([]);
+  });
 });
 
 describe("the admin panel's OpenID sign-in (console #333)", () => {
@@ -283,6 +311,11 @@ describe("the admin panel's OpenID sign-in (console #333)", () => {
     expect(mockGraph).toHaveLength(1);
   });
 
+  /**
+   * The session here is the plain-object stand-in the shared app mounts, so this row compares the
+   * answers without a session cookie; SA2 compares them with the session middleware production
+   * mounts.
+   */
   it('SA1: a banned admin gets no exchange, and the answer the admin sign-in gives when the provider refuses it', async () => {
     await seedSystemGrants();
     const userId = await openIDAccount('admin-banned', 'ADMIN');
@@ -299,5 +332,69 @@ describe("the admin panel's OpenID sign-in (console #333)", () => {
     expect(openIdClient.fetchUserInfo).not.toHaveBeenCalled();
     expect(mockGraph).toEqual([]);
     expect(await exchanged('admin-banned')).toEqual([undefined, undefined]);
+  });
+
+  /**
+   * The session middleware as `configureOpenId` mounts it (`express-session` on the OpenID session
+   * store, then `passport.session()`), in front of the real admin router, with a route that starts a
+   * session the way an earlier request in the browser would.
+   */
+  const sessionApp = () => {
+    const withSession = express();
+    withSession.use(passport.initialize());
+    withSession.use(
+      session({
+        secret: 'openid-session-secret',
+        resave: false,
+        saveUninitialized: false,
+        store: getLogStores(CacheKeys.OPENID_SESSION),
+        cookie: { maxAge: DEFAULT_SESSION_EXPIRY, secure: shouldUseSecureCookie() },
+      }),
+    );
+    withSession.use(passport.session());
+    withSession.get('/seed', (req, res) => {
+      req.session.seeded = true;
+      res.sendStatus(204);
+    });
+    withSession.use('/api/admin', require('~/server/routes/admin/auth'));
+    return withSession;
+  };
+
+  /** The whole answer, with the session cookie's expiry (the clock) masked. */
+  const sessionAnswerOf = (res) => ({
+    ...answerOf(res),
+    cookies: res.headers['set-cookie']?.map((cookie) =>
+      cookie.replace(/Expires=[^;]+/, 'Expires=*'),
+    ),
+  });
+
+  it('SA2: with the session middleware production mounts, a banned admin gets the answer the provider refusal gets, session cookie included', async () => {
+    await seedSystemGrants();
+    const userId = await openIDAccount('admin-banned-session', 'ADMIN');
+    const withSession = sessionApp();
+    const seeded = await request(withSession).get('/seed');
+    const sessionCookie = seeded.headers['set-cookie'][0].split(';')[0];
+    expect(sessionCookie).toMatch(/^connect\.sid=/);
+    const adminCallback = () => {
+      mockSignIn.tokenset = tokensetFor('admin-banned-session');
+      return request(withSession)
+        .get('/api/admin/oauth/openid/callback')
+        .query({ code: 'c', state: 's' })
+        .set('Cookie', sessionCookie);
+    };
+
+    mockSignIn.refused = true;
+    const providerRefused = await adminCallback();
+    mockSignIn.refused = false;
+    expect(providerRefused.status).toBe(302);
+    expect(providerRefused.headers.location).toBe(adminFailure());
+    expect(providerRefused.headers['set-cookie']).toHaveLength(1);
+
+    await ban(userId);
+    const res = await adminCallback();
+    expect(sessionAnswerOf(res)).toEqual(sessionAnswerOf(providerRefused));
+    expect(grants()).toEqual([]);
+    expect(openIdClient.fetchUserInfo).not.toHaveBeenCalled();
+    expect(mockGraph).toEqual([]);
   });
 });
