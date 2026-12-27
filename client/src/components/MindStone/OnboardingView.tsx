@@ -15,7 +15,6 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request } from 'librechat-data-provider';
-import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import type { EnterpriseKind, EnterpriseRegistered, ProviderTest } from './EnterpriseEndpointForm';
 import type { TranslationKeys } from '~/hooks';
@@ -23,8 +22,8 @@ import type { ChangeableStep } from './steps';
 import type { StatusSteps } from './steps';
 import EnterpriseEndpointForm, { TestResult, testProvider } from './EnterpriseEndpointForm';
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
+import { useClearSetupChat, useSetupChatLists } from './setupChatReady';
 import TeamsConnector, { type TeamsStatusRow } from './TeamsConnector';
-import { useSetupChatLists, waitForSetupChat } from './setupChatReady';
 import { changeableStep, linkableStep, returnPage } from './steps';
 import { setupHelloState } from './setupHello';
 import { useLocalize } from '~/hooks';
@@ -225,7 +224,7 @@ function errorText(error: unknown): string | undefined {
 export default function MindStoneOnboardingView() {
   const localize = useLocalize();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const clearChat = useClearSetupChat();
   // The chat's lists, so the first chat opens ready to send.
   useSetupChatLists();
   const [searchParams] = useSearchParams();
@@ -833,16 +832,12 @@ export default function MindStoneOnboardingView() {
    */
   const startChat = async () => {
     if (!(await turnOffAccess()) && permissions?.advancedSettings !== false) return;
-    // Busy until the chat's lists are in (setupChatReady), they fail, or 5 seconds pass: then the chat
-    // opens ready to send. The chat page sends the first hello itself, once, when it's ready, so the
-    // agent answers first; otherwise the hello is in the message box. It comes from this navigation's
-    // state (hooks/Input/useSetupHello), never from the address: a link only fills the box.
-    setBusy(true);
-    try {
-      await waitForSetupChat(queryClient);
-    } finally {
-      setBusy(false);
-    }
+    // The chat opens at once, as a new chat (the chat page's own conversation is cleared first). If its
+    // lists are in by then (setupChatReady), the chat page sends the first hello itself, once, so the
+    // agent answers first; if they aren't, or they failed, the hello is in the message box for the
+    // person to send. It comes from this navigation's state (hooks/Input/useSetupHello), never from the
+    // address: a link only fills the box.
+    clearChat();
     navigate('/c/new', { state: setupHelloState() });
   };
 
@@ -1709,7 +1704,6 @@ export default function MindStoneOnboardingView() {
                 type="button"
                 className={primary}
                 disabled={!status.onboarded || busy}
-                aria-busy={busy}
                 onClick={() => void startChat()}
               >
                 {localize('com_mindstone_onb_start_chat')}

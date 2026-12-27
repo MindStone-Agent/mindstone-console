@@ -23,13 +23,10 @@ jest.mock('librechat-data-provider', () => ({
 }));
 const mockLocalize = (key: string, values?: Record<string, string>) =>
   values ? `${key} ${Object.values(values).join(' ')}` : key;
-/** Setup's Start a chat waits for the chat's lists; not under test here. */
+/** The chat's lists and the chat page's conversation, for Start a chat; not under test here. */
 jest.mock('../setupChatReady', () => ({
   useSetupChatLists: () => undefined,
-  waitForSetupChat: () => Promise.resolve(),
-}));
-jest.mock('@tanstack/react-query', () => ({
-  useQueryClient: () => ({}),
+  useClearSetupChat: () => () => undefined,
 }));
 jest.mock('~/hooks', () => ({
   useLocalize: () => mockLocalize,

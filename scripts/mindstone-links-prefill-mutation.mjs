@@ -51,6 +51,7 @@ const SETUP_VIEW = 'client/src/components/MindStone/OnboardingView.tsx';
 const HOOK_SPEC = 'src/hooks/Input/useQueryParams.spec.ts';
 const SETTINGS_SPEC = 'src/utils/createChatSearchParams.spec.ts';
 const HELLO_SPEC = 'src/hooks/Input/useSetupHello.spec.tsx';
+const READY_SPEC = 'src/components/MindStone/__tests__/setupChatReady.spec.ts';
 const BROWSER_SPEC = 'e2e/specs/mindstone-real/links-prefill.spec.ts';
 
 const PREFILL =
@@ -64,6 +65,12 @@ const settings = (name) => [
 const ONCE =
   "useSetupHello: setup's Start a chat sends its first hello once, from navigation state only";
 const hello = (name) => [CLIENT, HELLO_SPEC, `${ONCE} ${name}`];
+/** A row of the ready check's spec. */
+const ready = (name) => [
+  CLIENT,
+  READY_SPEC,
+  `setupChatReady: every list the chat route waits for is loaded ${name}`,
+];
 /** The `it.each` address rows, by address. */
 const address = (path) => hello(`an address with no navigation state never sends: ${path}`);
 /** A browser test, by the start of its title. */
@@ -188,9 +195,23 @@ const GUARD_ON_PATH_EDITS = [
   },
   { file: HELLO_STATE, find: '  takenFrom = entryKey;\n', replace: '  takenFrom = pathname;\n' },
 ];
-/** Setup's Start a chat opens the chat without waiting for its lists. */
-const NO_WAIT_EDITS = [
-  { file: SETUP_VIEW, find: '      await waitForSetupChat(queryClient);\n', replace: '' },
+/** Setup's Start a chat leaves the chat page's own conversation as it was. */
+const NO_CLEAR_CHAT_EDITS = [{ file: SETUP_VIEW, find: '    clearChat();\n', replace: '' }];
+/** The models query's placeholder (`initial`) counts as loaded. */
+const PLACEHOLDER_EDITS = [
+  {
+    file: HELLO_READY,
+    find: '  if (!startupConfig || !endpoints || !models || models.initial != null || userRole == null) {\n',
+    replace: '  if (!startupConfig || !endpoints || !models || userRole == null) {\n',
+  },
+];
+/** The flag isn't required: every chat route on a new chat takes a hello. */
+const ANY_STATE_EDITS = [
+  {
+    file: HELLO_STATE,
+    find: '  if (!holdsSetupHello(state) || takenFrom === entryKey) {\n',
+    replace: '  if (takenFrom === entryKey) {\n',
+  },
 ];
 /** The flag never taken off the history entry. */
 const NO_CLEAR_EDITS = [{ file: HELLO_STATE, find: TAKE_CLEAR, replace: '' }];
@@ -373,6 +394,20 @@ const MUTANTS = [
     killsAll: true,
   },
   {
+    id: 'M17',
+    name: 'the chat counts as ready whatever is loaded',
+    edits: ALWAYS_READY_EDITS,
+    kills: [ready('is not ready without models'), ready('is not ready without startupConfig')],
+    killsAll: true,
+  },
+  {
+    id: 'M18',
+    name: "the models query's placeholder counts as loaded",
+    edits: PLACEHOLDER_EDITS,
+    kills: [ready("is not ready while the models are still the query's placeholder (initial)")],
+    killsAll: true,
+  },
+  {
     id: 'B3',
     name: 'browser: setup hello read from the address',
     build: 'build:client',
@@ -389,24 +424,21 @@ const MUTANTS = [
     killsAll: true,
   },
   {
-    id: 'B10',
-    name: 'browser: the chat counts as ready whatever is loaded',
+    id: 'B6',
+    name: 'browser: setup hello taken on every new chat, with or without the flag',
     build: 'build:client',
-    edits: ALWAYS_READY_EDITS,
-    kills: [browser('S7:')],
+    edits: ANY_STATE_EDITS,
+    kills: [browser('L1:'), browser('L3:')],
     killsAll: true,
   },
   {
-    id: 'B11',
-    name: "browser: setup's Start a chat opens the chat without waiting for its lists",
+    id: 'B12',
+    name: "browser: setup's Start a chat leaves the chat page's own conversation as it was",
     build: 'build:client',
-    edits: NO_WAIT_EDITS,
-    kills: [browser('S7:')],
+    edits: NO_CLEAR_CHAT_EDITS,
+    kills: [browser('S13:')],
     killsAll: true,
   },
-  // No browser mutant for the flag not required (M11's edit): a reload starts with the chat's lists not loaded,
-  // so the take only fills the box, and Forward lands on the conversation, where the form doesn't send. M11
-  // covers it in jest.
   // No browser mutants for the flag left on the history entry or cleared only after the send: in a browser, the
   // new chat's own navigation (`navigate(path, { replace: true })` in client/src/hooks/useNewConvo.ts) replaces
   // setup's entry with empty state about 20 ms after the push, before the next entry is pushed, so these can't be

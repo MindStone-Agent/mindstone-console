@@ -22,16 +22,19 @@
  * address), once:
  *   S1  Start a chat: the address carries no prompt or submit, the hello goes out once, and the reply is shown
  *   S2  a reload once the reply is shown sends nothing more: the conversation's address, then setup's own entry
- *   S3  a reload while the reply is still coming sends nothing more
+ *       (a regression row)
+ *   S3  a reload while the reply is still coming sends nothing more (a regression row)
  *   S4  Back to setup and Forward again once the reply is shown send nothing more (a regression row)
  *   S5  Back to setup and Forward again while the reply is still coming send nothing more (a regression row)
  *   S6  the chat's lists not loaded by Start a chat: the hello is in the box, nothing is sent; Send sends it
- *   S7  the lists slow, under the button's wait: Start a chat waits, then the hello goes out once
- *   S8  the lists failing: Start a chat goes on, the hello is in the box, and nothing is sent
+ *   S8  the lists failing: the chat opens, the hello is in the box, and nothing is sent
  *   S9  the lists not loaded, then the person's own New chat: nothing is sent
  *   S10 the lists not loaded, then an agent picked once the chat is up: nothing is sent
  *   S11 the lists not loaded, then a new chat opened by an in-app address (as the schedule panel's
  *       "open agent" does): nothing is sent
+ *   S13 from a conversation, setup opened in-app, Start a chat: a new chat opens and the hello goes out once
+ *
+ * In S6 and S9 to S11 the chat's lists come in a set time after the Start a chat click (`LISTS_AFTER_CLICK_MS`).
  *   C1  a typed message and a Send click send it
  *   C2  the shipped librechat.yaml sets interface.autoSubmitFromUrl to false
  */
@@ -316,18 +319,8 @@ async function storedTurns(page: Page, text: string) {
 }
 
 /** Signs the Admin in and runs setup's last steps (memory skipped, no connector, About you saved) to Finish. */
-async function toFinish(browser: Browser, lists?: { holdMs?: number; fail?: boolean }) {
-  const page = await login(browser, 'admin');
-  await hostSettingTrue(page.context());
-  expect(await pageReadsTrue(page), 'the page reads the host setting as true').toBe(true);
-  // A new chat opens on the last agent chosen. This harness also offers other endpoints, so the Admin chooses
-  // MindStone's default agent once first, as an install that offers only MindStone has it.
-  await page.goto('/c/new?endpoint=MindStone&model=mindstone/default');
-  await expect(page.getByTestId('model-selector-button')).toContainText('Juniper');
-  // Lists held or failing from the setup page on: the chat's lists aren't loaded when Start a chat is clicked.
-  if (lists?.holdMs) await holdLists(page.context(), lists.holdMs);
-  if (lists?.fail) await failLists(page.context());
-  await page.goto('/mindstone/onboarding?step=memory');
+/** Runs setup's last steps (memory skipped, no connector, About you saved) to Finish; returns Start a chat. */
+async function throughSetup(page: Page) {
   const access = page.getByRole('heading', { name: 'Turn on setup access' });
   const skipMemory = page.getByTestId('ms-onb-memory-skip');
   await expect(access.or(skipMemory)).toBeVisible();
@@ -343,7 +336,26 @@ async function toFinish(browser: Browser, lists?: { holdMs?: number; fail?: bool
   await expect(page.getByRole('heading', { name: 'MindStone is set up' })).toBeVisible();
   const startChat = page.getByRole('button', { name: 'Start a chat', exact: true });
   await expect(startChat).toBeEnabled();
-  return { page, startChat, before: await storedTurns(page, HELLO) };
+  return startChat;
+}
+
+/**
+ * Signs the Admin in and opens setup at its last steps, then to Finish. `lists.gated`: the chat's list requests
+ * wait from setup's first load until the row calls `openLists`. `lists.fail`: they fail.
+ */
+async function toFinish(browser: Browser, lists?: { gated?: boolean; fail?: boolean }) {
+  const page = await login(browser, 'admin');
+  await hostSettingTrue(page.context());
+  expect(await pageReadsTrue(page), 'the page reads the host setting as true').toBe(true);
+  // A new chat opens on the last agent chosen. This harness also offers other endpoints, so the Admin chooses
+  // MindStone's default agent once first, as an install that offers only MindStone has it.
+  await page.goto('/c/new?endpoint=MindStone&model=mindstone/default');
+  await expect(page.getByTestId('model-selector-button')).toContainText('Juniper');
+  const openLists = lists?.gated ? await gateLists(page.context()) : () => undefined;
+  if (lists?.fail) await failLists(page.context());
+  await page.goto('/mindstone/onboarding?step=memory');
+  const startChat = await throughSetup(page);
+  return { page, startChat, openLists, before: await storedTurns(page, HELLO) };
 }
 
 /** Clicks Start a chat and waits for the hello to go out once; the address it opened carries no message. */
@@ -420,6 +432,8 @@ async function nothingMore(page: Page, sends: { list: Send[] }, from: number, wh
  * moves on to an entry of its own (`useNewConvo`), which becomes the conversation's address. These rows open
  * setup's entry again as a new page (a reload of it, or Forward from setup) as well as the conversation's.
  */
+// A regression row: no build of this page was found that makes it fail, the flag not required included (it
+// fills a link's box instead: L1, L3). A reload starts with the chat's lists not loaded, so the take only fills the box.
 test("S2: a reload after setup's hello sends nothing more: the conversation's address, then setup's own entry", async ({
   browser,
 }) => {
@@ -446,6 +460,8 @@ test("S2: a reload after setup's hello sends nothing more: the conversation's ad
   await page.context().close();
 });
 
+// A regression row: no build of this page was found that makes it fail, the flag not required included (it
+// fills a link's box instead: L1, L3). A reload starts with the chat's lists not loaded, so the take only fills the box.
 test("S3: a reload while setup's hello is still being answered sends nothing more", async ({
   browser,
 }) => {
@@ -573,19 +589,32 @@ test("S5: Back to setup and Forward again while setup's hello is still being ans
 
 /** The chat's lists (models and endpoints). */
 const LISTS = /\/api\/(models|endpoints)/;
-/** Each list request answers only after `ms`. */
-async function holdLists(context: BrowserContext, ms: number) {
+/** The list requests wait until the returned function is called. */
+async function gateLists(context: BrowserContext) {
+  let open: () => void = () => undefined;
+  const opened = new Promise<void>((resolve) => {
+    open = resolve;
+  });
   await context.route(LISTS, async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, ms));
+    await opened;
     await route.continue().catch(() => undefined);
   });
+  return () => open();
 }
 /** Each list request fails. */
 async function failLists(context: BrowserContext) {
   await context.route(LISTS, (route) => route.abort());
 }
-/** Past the button's 5 s wait. */
-const PAST_THE_WAIT_MS = 7_000;
+/** When the chat's lists come in, counted from the Start a chat click. */
+const LISTS_AFTER_CLICK_MS = 3_000;
+/** Clicks Start a chat and lets the chat's lists in `LISTS_AFTER_CLICK_MS` after the click. */
+async function clickWithListsLater(
+  startChat: ReturnType<Page['getByRole']>,
+  openLists: () => void,
+) {
+  await startChat.click();
+  setTimeout(openLists, LISTS_AFTER_CLICK_MS);
+}
 
 /** An in-app navigation with no state, as the app's own links make. */
 async function goInApp(page: Page, to: string) {
@@ -597,17 +626,17 @@ async function goInApp(page: Page, to: string) {
 
 /** Waits until the chat page's lists have arrived and the page has settled, then requires no hello sent. */
 async function noHelloSent(page: Page, sends: { list: Send[] }, what: string) {
-  await page.waitForTimeout(PAST_THE_WAIT_MS + WAIT_MS);
+  await page.waitForTimeout(LISTS_AFTER_CLICK_MS + WAIT_MS);
   expect(texts(helloSends(sends.list)), `setup's hello went out on its own (${what})`).toEqual([]);
 }
 
 test('S6: the lists not loaded by Start a chat: the hello is in the box and nothing is sent; Send sends it', async ({
   browser,
 }) => {
-  const { page, startChat } = await toFinish(browser, { holdMs: PAST_THE_WAIT_MS });
+  const { page, startChat, openLists } = await toFinish(browser, { gated: true });
   const sends = watchSends(page, Date.now());
   try {
-    await startChat.click();
+    await clickWithListsLater(startChat, openLists);
     await page.waitForURL(/\/c\//, { timeout: 20_000 });
     await expect(box(page)).toHaveValue(HELLO, { timeout: 30_000 });
     await page.waitForTimeout(WAIT_MS);
@@ -621,29 +650,7 @@ test('S6: the lists not loaded by Start a chat: the hello is in the box and noth
   await page.context().close();
 });
 
-test('S7: the lists slow, under the wait: Start a chat waits for them, then the hello goes out once', async ({
-  browser,
-}) => {
-  const { page, startChat, before } = await toFinish(browser, { holdMs: 3_000 });
-  const sends = watchSends(page, Date.now());
-  try {
-    await startChat.click();
-    // The button waits for the lists: still on setup a second later.
-    await page.waitForTimeout(1_000);
-    expect(new URL(page.url()).pathname, 'Start a chat waited for the lists').toMatch(
-      /\/mindstone\/onboarding/,
-    );
-    await page.waitForURL(/\/c\//, { timeout: 20_000 });
-    await expect.poll(() => helloSends(sends.list).length, { timeout: 20_000 }).toBe(1);
-    await replyShown(page);
-    await sentOnce(page, sends, before, 1);
-  } finally {
-    sends.stop();
-  }
-  await page.context().close();
-});
-
-test('S8: the lists failing: Start a chat goes on, the hello is in the box, and nothing is sent', async ({
+test('S8: the lists failing: the chat opens, the hello is in the box, and nothing is sent', async ({
   browser,
 }) => {
   const { page, startChat } = await toFinish(browser, { fail: true });
@@ -666,10 +673,10 @@ test('S8: the lists failing: Start a chat goes on, the hello is in the box, and 
 test("S9: the lists not loaded, then the person's own New chat: nothing is sent", async ({
   browser,
 }) => {
-  const { page, startChat } = await toFinish(browser, { holdMs: PAST_THE_WAIT_MS });
+  const { page, startChat, openLists } = await toFinish(browser, { gated: true });
   const sends = watchSends(page, Date.now());
   try {
-    await startChat.click();
+    await clickWithListsLater(startChat, openLists);
     await page.waitForURL(/\/c\//, { timeout: 20_000 });
     await page.getByTestId('new-chat-button').click();
     await noHelloSent(page, sends, 'New chat');
@@ -682,10 +689,10 @@ test("S9: the lists not loaded, then the person's own New chat: nothing is sent"
 test('S10: the lists not loaded, then an agent picked once the chat is up: nothing is sent', async ({
   browser,
 }) => {
-  const { page, startChat } = await toFinish(browser, { holdMs: PAST_THE_WAIT_MS });
+  const { page, startChat, openLists } = await toFinish(browser, { gated: true });
   const sends = watchSends(page, Date.now());
   try {
-    await startChat.click();
+    await clickWithListsLater(startChat, openLists);
     await page.waitForURL(/\/c\//, { timeout: 20_000 });
     const menu = await openMindStoneMenu(page);
     await menu.getByRole('option', { name: /Threat Analyst/ }).click();
@@ -700,14 +707,42 @@ test('S10: the lists not loaded, then an agent picked once the chat is up: nothi
 test('S11: the lists not loaded, then a new chat opened by an in-app address: nothing is sent', async ({
   browser,
 }) => {
-  const { page, startChat } = await toFinish(browser, { holdMs: PAST_THE_WAIT_MS });
+  const { page, startChat, openLists } = await toFinish(browser, { gated: true });
   const sends = watchSends(page, Date.now());
   try {
-    await startChat.click();
+    await clickWithListsLater(startChat, openLists);
     await page.waitForURL(/\/c\//, { timeout: 20_000 });
     // What the schedule panel's "open agent" does: navigate('/c/new?agent_id=...').
     await goInApp(page, '/c/new?agent_id=analyst');
     await noHelloSent(page, sends, 'an in-app address');
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+test('S13: from a conversation, setup opened in-app, Start a chat: a new chat opens and the hello goes out once', async ({
+  browser,
+}) => {
+  const page = await login(browser, 'admin');
+  await hostSettingTrue(page.context());
+  await page.goto('/c/new?endpoint=MindStone&model=mindstone/default');
+  await expect(page.getByTestId('model-selector-button')).toContainText('Juniper');
+  // A conversation of the Admin's own, open in the chat page.
+  const first = `S13-FIRST-${run}`;
+  await box(page).fill(first);
+  await page.getByTestId('send-button').click();
+  const earlier = new URL(await replyShown(page)).pathname;
+  // Setup opened in-app, as Your setup's Change links open it.
+  await goInApp(page, '/mindstone/onboarding?step=memory');
+  const startChat = await throughSetup(page);
+  const before = await storedTurns(page, HELLO);
+  const sends = watchSends(page, Date.now());
+  try {
+    await startTheChat(page, startChat, sends);
+    const chat = new URL(await replyShown(page)).pathname;
+    expect(chat, 'a new chat opened, not the earlier conversation').not.toBe(earlier);
+    await sentOnce(page, sends, before, 1);
   } finally {
     sends.stop();
   }
