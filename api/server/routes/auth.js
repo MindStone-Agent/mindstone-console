@@ -21,6 +21,7 @@ const { loginController } = require('~/server/controllers/auth/LoginController')
 const { findBalanceByUser, upsertBalanceFields } = require('~/models');
 const { getAppConfig } = require('~/server/services/Config');
 const middleware = require('~/server/middleware');
+const refuseBannedAccount = require('~/server/middleware/refuseBannedAccount');
 
 const setBalanceConfig = createSetBalanceConfig({
   getAppConfig,
@@ -108,6 +109,7 @@ router.post(
   regenerateBackupCodes,
 );
 
-router.get('/graph-token', middleware.requireJwtAuth, graphTokenController);
+/** Console #333: a banned account gets no Graph token, cached or fresh. */
+router.get('/graph-token', middleware.requireJwtAuth, refuseBannedAccount, graphTokenController);
 
 module.exports = router;
