@@ -46,7 +46,12 @@ export function createUserMethods(
     disableTTL?: boolean,
     returnUser?: boolean,
   ) => Promise<mongoose.Types.ObjectId | Partial<IUser>>;
-  updateUser: (userId: string, updateData: Partial<IUser>) => Promise<IUser | null>;
+  updateUser: (
+    userId: string,
+    updateData: Partial<IUser>,
+    expectedState?: FilterQuery<IUser>,
+  ) => Promise<IUser | null>;
+  consumeBackupCode: (userId: string, codeHash: string) => Promise<boolean>;
   claimSamlIdentity: (
     userId: string,
     samlId: string,
@@ -293,18 +298,48 @@ export function createUserMethods(
   /**
    * Update a user with new data without overwriting existing properties.
    */
-  async function updateUser(userId: string, updateData: Partial<IUser>): Promise<IUser | null> {
+  /**
+   * Updates a user by id. With `expectedState`, the write applies only while the account still
+   * matches it (a compare-and-set), and resolves to null when it no longer does.
+   */
+  async function updateUser(
+    userId: string,
+    updateData: Partial<IUser>,
+    expectedState?: FilterQuery<IUser>,
+  ): Promise<IUser | null> {
     const User = mongoose.models.User;
     const updateOperation = {
       $set: updateData,
       $unset: { expiresAt: '' }, // Remove the expiresAt field to prevent TTL
     };
-    const updated = await User.findByIdAndUpdate(userId, updateOperation, {
-      new: true,
-      runValidators: true,
-    }).lean<IUser>();
+    const options = { new: true, runValidators: true };
+    if (expectedState) {
+      const updated = await User.findOneAndUpdate(
+        { ...expectedState, _id: userId },
+        updateOperation,
+        options,
+      ).lean<IUser>();
+      if (updated) {
+        await invalidateAuthUserDocCache(userId);
+      }
+      return updated;
+    }
+    const updated = await User.findByIdAndUpdate(userId, updateOperation, options).lean<IUser>();
     await invalidateAuthUserDocCache(userId);
     return updated;
+  }
+
+  /** Only the request that atomically consumes an unused recovery code may authenticate. */
+  async function consumeBackupCode(userId: string, codeHash: string): Promise<boolean> {
+    const result = await mongoose.models.User.updateOne(
+      { _id: userId, backupCodes: { $elemMatch: { codeHash, used: false } } },
+      { $set: { 'backupCodes.$.used': true, 'backupCodes.$.usedAt': new Date() } },
+    );
+    if (result.modifiedCount !== 1) {
+      return false;
+    }
+    await invalidateAuthUserDocCache(userId);
+    return true;
   }
 
   /** Atomically updates a SAML user only when the incoming identity can claim the document. */
@@ -873,6 +908,7 @@ export function createUserMethods(
     countUsers,
     createUser,
     updateUser,
+    consumeBackupCode,
     claimSamlIdentity,
     acceptTerms,
     searchUsers,
