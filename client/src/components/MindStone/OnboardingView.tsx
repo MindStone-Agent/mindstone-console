@@ -225,7 +225,7 @@ export default function MindStoneOnboardingView() {
   const localize = useLocalize();
   const navigate = useNavigate();
   const clearChat = useClearSetupChat();
-  // Start a chat goes on only while this page is open and the person hasn't gone anywhere since the click.
+  // Start a chat goes on only while this page is open and still at the address it was clicked on.
   const location = useLocation();
   const currentLocation = useRef(location.key);
   currentLocation.current = location.key;
@@ -844,8 +844,8 @@ export default function MindStoneOnboardingView() {
   const startChat = async () => {
     const clickedAt = currentLocation.current;
     if (!(await turnOffAccess()) && permissions?.advancedSettings !== false) return;
-    // Turning access off waits for the gateway. If the person left setup meanwhile, or went to another
-    // address, Start a chat stops here: no chat is opened and no hello is sent.
+    // Turning access off waits for the gateway. If the person left setup meanwhile, or setup is no longer at
+    // the address it was clicked on, Start a chat stops here: no chat is opened and no hello is sent.
     if (!onSetup.current || currentLocation.current !== clickedAt) return;
     // Then the chat opens, as a new chat (the chat page's own conversation is cleared first). If its
     // lists are in by then (setupChatReady), the chat page sends the first hello itself, once, so the
