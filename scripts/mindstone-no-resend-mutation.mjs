@@ -3,6 +3,8 @@
  * Mutation check for a finished turn that is never sent again (console #288):
  * - client/src/hooks/SSE/useResumableSSE.ts clears a finished turn's submission (a normal finish, an error, a 404),
  *   and a chat view that mounts again on a submission it started re-attaches to its stream instead of re-sending;
+ *   M-reopen turns every one of those clears and the re-attach off at once, and the reopen row (R1 to R5) must
+ *   catch the resend;
  * - the retry ceiling reads a new chat's saved reply back (the port of upstream LibreChat 582662635, #18531);
  * - api/server/controllers/agents/request.js answers a first message whose conversation is already saved as
  *   settled, refuses the start (503) when either of its lookups fails, and gives chat start's access refusal when
@@ -269,6 +271,23 @@ const MUTANTS = [
       ),
       browser('B1:'),
     ],
+    killsAll: true,
+  },
+  {
+    id: 'M-reopen',
+    name: 'a finished turn is resent when its chat view mounts again (no submission is cleared, re-attach off)',
+    build: 'build:client',
+    edits: [
+      {
+        file: HOOK,
+        find:
+          '    setSubmission((current) => (current === owned ? null : current));\n' +
+          '  }, [setSubmission]);\n',
+        replace: '    void owned;\n  }, [setSubmission]);\n',
+      },
+      REATTACH_OFF,
+    ],
+    kills: [browser('R1:'), browser('R2:'), browser('R3:'), browser('R4:'), browser('R5:')],
     killsAll: true,
   },
   {

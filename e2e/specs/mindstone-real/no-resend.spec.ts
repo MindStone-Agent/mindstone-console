@@ -24,6 +24,18 @@
  *       is over), then Back and Forward: nothing is sent
  *   D2  a first message whose derived conversation is held by another user (put there in MongoDB, which today's
  *       id derivation never produces): chat start's access refusal, nothing starts, the other user's chat untouched
+ *
+ * The reopen row: a turn that runs a tool, an in-app move to Settings, and a way back to the conversation. Its
+ * window opens at the move to Settings and closes at a probe message typed after the return: every chat request
+ * in the window other than the probe's own would be a resend. A window that missed its events fails: the probe's
+ * request must be seen and started once, and its reply saved, before anything is counted. No row waits on a clock.
+ * Each one checks: no chat request in the window, no gateway chat request but the probe's, the tool's line count
+ * unchanged, and the saved messages unchanged but for the probe and its reply.
+ *   R1  in-app Back
+ *   R2  an in-app move to the conversation's address (pushState)
+ *   R3  Back, Forward, then Back
+ *   R4  a Console restart without Redis, then Back
+ *   R5  a follow-up that runs the tool, a Console restart without Redis, then Back
  */
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
@@ -703,5 +715,230 @@ test("D2: a first message whose derived conversation is another user's gets chat
   } finally {
     await client.close();
   }
+  await tab.context().close();
+});
+
+type Saved = { messageId: string; parentMessageId?: string; user: boolean; text?: string };
+
+/** A conversation's saved messages, read through the Console's API as the page's user. */
+async function savedMessages(tab: Page, id: string): Promise<Saved[]> {
+  const { token } = await session(tab);
+  const response = await tab.request.get(`/api/messages/${id}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  expect(response.status()).toBe(200);
+  const list = (await response.json()) as Array<{
+    messageId: string;
+    parentMessageId?: string;
+    isCreatedByUser?: boolean;
+    text?: string;
+  }>;
+  return list.map((m) => ({
+    messageId: m.messageId,
+    parentMessageId: m.parentMessageId,
+    user: m.isCreatedByUser === true,
+    text: m.text,
+  }));
+}
+
+/** Waits until the user message `text` has a saved reply; returns the conversation's saved messages. */
+async function replySaved(tab: Page, id: string, text: string) {
+  let saved: Saved[] = [];
+  await expect
+    .poll(
+      async () => {
+        saved = await savedMessages(tab, id);
+        const asked = saved.find((m) => m.user && m.text === text);
+        return asked != null && saved.some((m) => !m.user && m.parentMessageId === asked.messageId);
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+  return saved;
+}
+
+/** Each saved message once, as "u:<id>" or "a:<id>", in a fixed order. */
+const savedIds = (saved: Saved[]) => saved.map((m) => `${m.user ? 'u' : 'a'}:${m.messageId}`).sort();
+
+/** A turn that runs the tool for `mark`: started once, the tool ran once, its reply saved, the page idle. */
+async function toolTurn(tab: Page, posts: Post[], mark: string) {
+  const text = `E2E-TOOL-${mark}`;
+  await send(tab, text);
+  await startedOnce(posts, text);
+  await tab.waitForURL(/\/c\/[0-9a-f-]{36}/);
+  const id = conversationIdOf(tab);
+  await expect.poll(async () => (await counts(mark)).sideEffects, { timeout: 30_000 }).toBe(1);
+  await replySaved(tab, id, text);
+  await expect(tab.getByTestId('send-button')).toBeVisible({ timeout: 30_000 });
+  return id;
+}
+
+/** An in-app move (the router hears the popstate), with no reload. */
+async function moveInApp(tab: Page, to: string) {
+  await tab.evaluate((dest) => {
+    window.history.pushState({}, '', dest);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, to);
+}
+
+/** On Settings, with the chat view gone. */
+async function onSettings(tab: Page) {
+  await tab.waitForURL(/\/mindstone$/);
+  await expect(tab.getByTestId('text-input')).toHaveCount(0);
+}
+
+/** Back on the conversation, with the chat view mounted again and its reply shown. */
+async function onConversation(tab: Page, id: string) {
+  await tab.waitForURL(new RegExp(`/c/${id}$`));
+  await expect(tab.getByTestId('text-input')).toBeVisible();
+  await replyShown(tab);
+}
+
+type Reopen = 'back' | 'pushState' | 'backForwardBack';
+
+/**
+ * Leaves the conversation in-app for Settings, returns to it by `how`, then sends the probe that closes the window.
+ * Checks the window: no chat request but the probe's, no gateway chat request but the probe's, the tool's line
+ * count unchanged, and the saved messages unchanged but for the probe and its reply.
+ */
+async function reopenSendsNothing(
+  tab: Page,
+  posts: Post[],
+  id: string,
+  mark: string,
+  how: Reopen,
+  row: string,
+) {
+  const before = await counts(mark);
+  const savedBefore = await savedMessages(tab, id);
+  const postsBefore = posts.length;
+
+  await moveInApp(tab, '/mindstone');
+  await onSettings(tab);
+  if (how === 'pushState') {
+    await moveInApp(tab, `/c/${id}`);
+  } else {
+    await tab.goBack();
+  }
+  await onConversation(tab, id);
+  if (how === 'backForwardBack') {
+    await tab.goForward();
+    await onSettings(tab);
+    await tab.goBack();
+    await onConversation(tab, id);
+  }
+
+  // The probe closes the window: it is sent only once the page is idle on the conversation again.
+  await expect(tab.getByTestId('send-button')).toBeVisible({ timeout: 60_000 });
+  const atProbe = await counts(mark);
+  const savedAtProbe = await savedMessages(tab, id);
+  const probe = `${row}-PROBE-${run}`;
+  await send(tab, probe);
+  const probePost = await startedOnce(posts, probe);
+  expect(probePost.conversationId).toBe(id);
+  const savedAfter = await replySaved(tab, id, probe);
+  const after = await counts(mark);
+
+  const inWindow = posts
+    .slice(postsBefore)
+    .filter((p) => p.body.text !== probe)
+    .map((p) => ({
+      text: p.body.text,
+      parentMessageId: p.body.parentMessageId,
+      answer: p.answer,
+    }));
+  const known = new Set(savedBefore.map((m) => m.messageId));
+  const added = savedAfter.filter((m) => !known.has(m.messageId));
+  console.log(
+    `[reopen] ${row} ${how}: posts=${inWindow.length} ${JSON.stringify(inWindow)} ` +
+      `gwChat ${before.gatewayChat}->${atProbe.gatewayChat}->${after.gatewayChat} ` +
+      `model ${before.modelCalls}->${atProbe.modelCalls}->${after.modelCalls} ` +
+      `tool ${before.sideEffects}->${atProbe.sideEffects}->${after.sideEffects} ` +
+      `saved ${savedBefore.length}->${savedAtProbe.length}->${savedAfter.length} ` +
+      `added ${JSON.stringify(added.map((m) => `${m.user ? 'u' : 'a'}:${m.text?.slice(0, 40)}`))}`,
+  );
+
+  expect(inWindow).toEqual([]);
+  expect(atProbe.gatewayChat).toBe(before.gatewayChat);
+  expect(after.gatewayChat).toBe(before.gatewayChat + 1);
+  expect(atProbe.sideEffects).toBe(before.sideEffects);
+  expect(after.sideEffects).toBe(before.sideEffects);
+  expect(savedIds(savedAtProbe)).toEqual(savedIds(savedBefore));
+  // Added since the leave: the probe and its reply, and nothing else.
+  const addedAsked = added.filter((m) => m.user);
+  expect(addedAsked.map((m) => m.text)).toEqual([probe]);
+  expect(added.filter((m) => !m.user).map((m) => m.parentMessageId)).toEqual([
+    addedAsked[0].messageId,
+  ]);
+}
+
+test('R1: a tool turn, then in-app to Settings and Back: nothing is sent again', async ({
+  browser,
+}) => {
+  const mark = `r1${run}`;
+  const tab = await login(browser, 'admin');
+  const posts = watchPosts(tab);
+  await openChatFromSetup(tab);
+  const id = await toolTurn(tab, posts, mark);
+  await reopenSendsNothing(tab, posts, id, mark, 'back', 'R1');
+  await tab.context().close();
+});
+
+test("R2: a tool turn, then in-app to Settings and an in-app move to the conversation's address: nothing is sent again", async ({
+  browser,
+}) => {
+  const mark = `r2${run}`;
+  const tab = await login(browser, 'admin');
+  const posts = watchPosts(tab);
+  await openChatFromSetup(tab);
+  const id = await toolTurn(tab, posts, mark);
+  await reopenSendsNothing(tab, posts, id, mark, 'pushState', 'R2');
+  await tab.context().close();
+});
+
+test('R3: a tool turn, then in-app to Settings, Back, Forward and Back: nothing is sent again', async ({
+  browser,
+}) => {
+  const mark = `r3${run}`;
+  const tab = await login(browser, 'admin');
+  const posts = watchPosts(tab);
+  await openChatFromSetup(tab);
+  const id = await toolTurn(tab, posts, mark);
+  await reopenSendsNothing(tab, posts, id, mark, 'backForwardBack', 'R3');
+  await tab.context().close();
+});
+
+test('R4: a tool turn, a Console restart without Redis, then in-app to Settings and Back: nothing is sent again', async ({
+  browser,
+}) => {
+  const mark = `r4${run}`;
+  const tab = await login(browser, 'admin');
+  const posts = watchPosts(tab);
+  await openChatFromSetup(tab);
+  const id = await toolTurn(tab, posts, mark);
+  await restartConsole();
+  await reopenSendsNothing(tab, posts, id, mark, 'back', 'R4');
+  await tab.context().close();
+});
+
+test('R5: a follow-up that runs the tool, a Console restart without Redis, then in-app to Settings and Back: nothing is sent again', async ({
+  browser,
+}) => {
+  const mark = `r5${run}`;
+  const tab = await login(browser, 'admin');
+  const posts = watchPosts(tab);
+  await openChatFromSetup(tab);
+  const first = `R5-FIRST-${run}`;
+  await send(tab, first);
+  await startedOnce(posts, first);
+  await tab.waitForURL(/\/c\/[0-9a-f-]{36}/);
+  const id = conversationIdOf(tab);
+  await replySaved(tab, id, first);
+  await expect(tab.getByTestId('send-button')).toBeVisible({ timeout: 30_000 });
+  expect(await toolTurn(tab, posts, mark)).toBe(id);
+  const followUp = sentWith(posts, `E2E-TOOL-${mark}`)[0];
+  expect(followUp.body.parentMessageId).not.toBe(Constants.NO_PARENT);
+  await restartConsole();
+  await reopenSendsNothing(tab, posts, id, mark, 'back', 'R5');
   await tab.context().close();
 });
