@@ -81,9 +81,11 @@ type AuthRecoveryState = {
 };
 
 /**
- * Dispatched on window (cancelable, `detail.href`) when a refresh answers for an account other
- * than the one this tab's token was for. The app clears its client state, then loads `href`; it
- * calls `preventDefault()` to say it will. With nothing listening, the request layer loads `href`.
+ * Dispatched on window (cancelable, `detail.href`, `detail.account`) when a refresh answers for an
+ * account other than the one this tab's token was for. `account` is the account now signed in, as
+ * the client's saved-data owner names it: the refresh answer's user id, else the new token's `id`,
+ * else empty (unknown). The app clears its client state, then loads `href`; it calls
+ * `preventDefault()` to say it will. With nothing listening, the request layer loads `href`.
  */
 export const ACCOUNT_CHANGE_RELOAD_EVENT = 'mindstone:account-change-reload';
 
@@ -243,7 +245,7 @@ const isAuthRecoveryEndpoint = (url?: string) =>
 const isFreshLoadPending = () => getAuthRecoveryState().freshLoadStarted === true;
 
 /** Starts the tab's fresh load at a new chat, once (see ACCOUNT_CHANGE_RELOAD_EVENT). */
-const loadFreshForAccountChange = () => {
+const loadFreshForAccountChange = (account: string) => {
   const state = getAuthRecoveryState();
   if (state.freshLoadStarted === true) {
     return;
@@ -251,7 +253,7 @@ const loadFreshForAccountChange = () => {
   state.freshLoadStarted = true;
   const href = `${endpoints.apiBaseUrl()}/c/new`;
   const event = new CustomEvent(ACCOUNT_CHANGE_RELOAD_EVENT, {
-    detail: { href },
+    detail: { href, account },
     cancelable: true,
   });
   if (window.dispatchEvent(event)) {
@@ -277,12 +279,32 @@ const refreshTokenForTab = async (retry?: boolean): Promise<string | null> => {
   if (before != null) {
     const account = accountIdOfToken(before);
     if (account === '' || account !== accountIdOfToken(token)) {
-      loadFreshForAccountChange();
+      loadFreshForAccountChange(ownerIdOfRefresh(response?.user, token));
       return null;
     }
   }
   dispatchTokenUpdatedEvent(token);
   return token;
+};
+
+/**
+ * The account a refresh answer is for, as the client's saved-data owner names it (`String` of the
+ * user's `id` or `_id`): from the answer's user when it has one, else from the token's own `id` or
+ * `_id`, else empty, which matches no owner. An OpenID token's `sub` is not an app account id.
+ */
+const ownerIdOfRefresh = (user: unknown, token: string): string => {
+  const ownerId = (value: unknown): string =>
+    (typeof value === 'string' && value !== '') ||
+    (typeof value === 'number' && Number.isFinite(value))
+      ? String(value)
+      : '';
+  const answered = user != null && typeof user === 'object' ? (user as JwtPayload) : null;
+  const fromUser = ownerId(answered?.id ?? answered?._id);
+  if (fromUser !== '') {
+    return fromUser;
+  }
+  const payload = decodeJwtPayload(token);
+  return ownerId(payload?.id ?? payload?._id);
 };
 
 const startAuthRecovery = (retryRefresh?: boolean) => {

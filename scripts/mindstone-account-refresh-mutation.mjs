@@ -32,6 +32,15 @@ const SSE_SPEC = 'src/hooks/SSE/__tests__/useSSE.spec.ts';
 const AUTH_SPEC = 'src/hooks/__tests__/AuthContext.spec.tsx';
 const OTHER = 'a refresh that answers for another account';
 const LOCAL_STORAGE = 'client/src/utils/localStorage.ts';
+const AUTH = 'client/src/hooks/AuthContext.tsx';
+const STORE_UTILS = 'client/src/store/utils.ts';
+const SETTINGS = 'client/src/store/settings.ts';
+const DOOR_SPEC = 'src/utils/__tests__/localStorageDoor.spec.ts';
+const SWITCH_SPEC = 'src/hooks/__tests__/AuthContext.accountSwitch.spec.tsx';
+/** The describe of the account-change rows in AuthContext.spec.tsx. */
+const OTHER_ROWS = 'AuthContextProvider: the session answers for another account';
+const OWNED = `${OTHER_ROWS} with the saved data owned by the account now signed in, the old page keeps it and its late write is refused`;
+const UNOWNED_CLEARS = `${OTHER_ROWS} when the owner names another account, the stored state is cleared before the load`;
 const LOCAL_STORAGE_SPEC = 'src/utils/__tests__/localStorage.test.ts';
 const READS = 'reads the account as a text or number id, else an OpenID `sub` under its `iss`:';
 const LATE =
@@ -41,15 +50,21 @@ const AUTH_CLEAR_BLOCK = [
   '        try {',
   '          /** Every value this awaits is local state today; anything async that joins it needs a',
   '           * time bound, or the tab stays latched with nothing sent until it is reloaded. */',
-  '          await clearStates();',
+  '          await clearStates(undefined, { storage: false });',
   '        } catch (error) {',
   "          console.error('Clearing client state before the fresh load failed:', error);",
   '        } finally {',
-  '          /** localStorage outlives the load and the in-memory state does not, so it is cleared',
-  '           * here too, before the load, even when the step above failed part way. */',
+  '          /** localStorage outlives the load and the in-memory state does not. When the saved data',
+  "           * already belongs to the account now signed in, it is that account's, its other tabs' work",
+  '           * among it, and stays; otherwise it is cleared here, before the load, even when the step',
+  '           * above failed part way. The owner is read here, in the task that clears. */',
   '          try {',
-  '            clearLocalStorage();',
-  '            endSessionClientState();',
+  '            if (storageOwnedBy(account)) {',
+  '              endSessionMemoryState();',
+  '            } else {',
+  '              clearLocalStorage();',
+  '              endSessionClientState();',
+  '            }',
   '          } catch (error) {',
   '            /** Storage that throws on access is off for the fresh load too, so it has nothing to',
   '             * read; the tab still loads. */',
@@ -165,9 +180,9 @@ const MUTANTS = [
     id: 'M3',
     name: 'a reload on a same-user refresh',
     file: REQUEST,
-    find: '      loadFreshForAccountChange();\n      return null;\n    }\n  }',
+    find: '      loadFreshForAccountChange(ownerIdOfRefresh(response?.user, token));\n      return null;\n    }\n  }',
     replace:
-      '      loadFreshForAccountChange();\n      return null;\n    }\n    loadFreshForAccountChange();\n    return null;\n  }',
+      "      loadFreshForAccountChange(ownerIdOfRefresh(response?.user, token));\n      return null;\n    }\n    loadFreshForAccountChange('');\n    return null;\n  }",
     kills: [
       [
         DP,
@@ -190,7 +205,8 @@ const MUTANTS = [
         'AuthContextProvider: the session answers for another account clears the client state as a sign-out does, waits for it, then loads the new chat page',
       ],
     ],
-    // No browser row: the clear as the page is left (M16) also removes the keys in the browser.
+    // Read while the old page is held, before any `pagehide`.
+    browser: { title: 'unowned:' },
   },
   {
     id: 'M5',
@@ -278,13 +294,17 @@ const MUTANTS = [
     find: AUTH_CLEAR_BLOCK,
     replace: [
       '        try {',
-      '          await clearStates();',
+      '          await clearStates(undefined, { storage: false });',
       '        } catch (error) {',
       "          console.error('Clearing client state before the fresh load failed:', error);",
       '          return;',
       '        }',
-      '        clearLocalStorage();',
-      '        endSessionClientState();',
+      '        if (storageOwnedBy(account)) {',
+      '          endSessionMemoryState();',
+      '        } else {',
+      '          clearLocalStorage();',
+      '          endSessionClientState();',
+      '        }',
       '        forgetLoginTarget();',
       '        window.location.assign(href);',
     ].join('\n'),
@@ -303,13 +323,17 @@ const MUTANTS = [
     find: AUTH_CLEAR_BLOCK,
     replace: [
       '        try {',
-      '          await clearStates();',
+      '          await clearStates(undefined, { storage: false });',
       '        } catch (error) {',
       "          console.error('Clearing client state before the fresh load failed:', error);",
       '        } finally {',
       '          try {',
-      '            clearLocalStorage();',
-      '            endSessionClientState();',
+      '            if (storageOwnedBy(account)) {',
+      '              endSessionMemoryState();',
+      '            } else {',
+      '              clearLocalStorage();',
+      '              endSessionClientState();',
+      '            }',
       '            forgetLoginTarget();',
       '            window.location.assign(href);',
       '          } catch (error) {',
@@ -362,20 +386,15 @@ const MUTANTS = [
   },
   {
     id: 'M16',
-    name: 'what the page writes after the clear outlives the fresh load',
-    file: 'client/src/hooks/AuthContext.tsx',
-    find: '  forgetLoginTarget();\n  try {\n    clearLocalStorage();\n  } catch {',
-    replace: '  forgetLoginTarget();\n  try {\n    void clearLocalStorage;\n  } catch {',
+    name: 'the clear as the page is left removed',
+    file: AUTH,
+    find: "    if (!storageOwnedBy(freshLoadAccount ?? '')) {\n      clearLocalStorage();\n    }",
+    replace: '    void freshLoadAccount;',
     kills: [
       [
         'client',
         AUTH_SPEC,
-        'AuthContextProvider: the session answers for another account the fresh load starts without the sent-paste ledger',
-      ],
-      [
-        'client',
-        AUTH_SPEC,
-        "AuthContextProvider: the session answers for another account the fresh load starts without a tab's live record",
+        `${OTHER_ROWS} when another tab of hers records her as the owner again during the load, the late write is gone as the page is left`,
       ],
     ],
   },
@@ -394,6 +413,223 @@ const MUTANTS = [
       ],
     ],
     browser: { title: 'pending load: a history back' },
+  },
+  {
+    id: 'I1',
+    name: "the first clear runs even when the saved data is the new account's",
+    file: AUTH,
+    find: '            if (storageOwnedBy(account)) {\n              endSessionMemoryState();',
+    replace: '            if (false) {\n              endSessionMemoryState();',
+    kills: [['client', AUTH_SPEC, OWNED]],
+    browser: { title: 'owned:' },
+  },
+  {
+    id: 'I1b',
+    name: 'the in-memory clear clears localStorage too',
+    file: AUTH,
+    find: '          await clearStates(undefined, { storage: false });',
+    replace: '          await clearStates();',
+    kills: [['client', AUTH_SPEC, OWNED]],
+    browser: { title: 'owned:' },
+  },
+  {
+    id: 'I2',
+    name: "the owner check inverted: cleared only when the saved data is the new account's",
+    file: AUTH,
+    find: '            if (storageOwnedBy(account)) {\n              endSessionMemoryState();',
+    replace: '            if (!storageOwnedBy(account)) {\n              endSessionMemoryState();',
+    kills: [
+      ['client', AUTH_SPEC, OWNED],
+      ['client', AUTH_SPEC, UNOWNED_CLEARS],
+    ],
+  },
+  {
+    id: 'I3',
+    name: 'the owner read when the change arrives, not when the clear runs',
+    edits: [
+      {
+        file: AUTH,
+        find: "      const account = typeof detail?.account === 'string' ? detail.account : '';",
+        replace:
+          "      const account = typeof detail?.account === 'string' ? detail.account : '';\n      const ownedAtChange = storageOwnedBy(account);",
+      },
+      {
+        file: AUTH,
+        find: '            if (storageOwnedBy(account)) {\n              endSessionMemoryState();',
+        replace: '            if (ownedAtChange) {\n              endSessionMemoryState();',
+      },
+    ],
+    kills: [
+      [
+        'client',
+        AUTH_SPEC,
+        `${OTHER_ROWS} the owner is read when the clear runs, not when the change arrives`,
+      ],
+    ],
+  },
+  {
+    id: 'I4',
+    name: "the clear as the page is left runs even when the saved data is the new account's",
+    file: AUTH,
+    find: "    if (!storageOwnedBy(freshLoadAccount ?? '')) {",
+    replace: '    if (true) {',
+    kills: [['client', AUTH_SPEC, OWNED]],
+    browser: { title: 'owned:' },
+  },
+  {
+    id: 'I6',
+    name: 'the page left keeps a sign-in target saved after the load started',
+    file: AUTH,
+    find: 'const leaveForFreshLoad = (): void => {\n  forgetLoginTarget();',
+    replace: 'const leaveForFreshLoad = (): void => {',
+    kills: [
+      [
+        'client',
+        AUTH_SPEC,
+        `${OTHER_ROWS} a sign-out during the pending load: the fresh load lands on the new chat page`,
+      ],
+    ],
+    browser: { title: 'sign-out:' },
+  },
+  {
+    id: 'I7',
+    name: 'a storage atom written under a key on no list (an unlisted key through a helper)',
+    file: SETTINGS,
+    find: '  engineTTS: atomWithLocalStorage(LocalStorageKeys.ENGINE_TTS,',
+    replace: "  engineTTS: atomWithLocalStorage('engineTTS-unlisted' as never,",
+    kills: [
+      [
+        'client',
+        DOOR_SPEC,
+        'the write helper D3 every storage atom the client makes is under a listed key',
+      ],
+    ],
+  },
+  {
+    id: 'I8',
+    name: 'the write helper writes a key on no list',
+    file: LOCAL_STORAGE,
+    find: '  if (!isListedStorageKey(key)) {',
+    replace: '  if (false) {',
+    kills: [
+      [
+        'client',
+        DOOR_SPEC,
+        'the write helper D1 a key on no list is not written by any path, and each path logs it once as an unlisted key',
+      ],
+    ],
+  },
+  {
+    id: 'I9',
+    name: "a family left out of the write helper's check (the tab presence records)",
+    file: LOCAL_STORAGE,
+    find: '  ...LOCAL_STORAGE_KEY_FAMILIES,\n',
+    replace:
+      '  ...LOCAL_STORAGE_KEY_FAMILIES.filter((family) => family !== LocalStorageKeys.TAB_PRESENCE_),\n',
+    kills: [
+      [
+        'client',
+        DOOR_SPEC,
+        'the write helper D2 a key in each family, and a kept library key, is written',
+      ],
+    ],
+  },
+  {
+    id: 'I9b',
+    name: "the kept library family left out of the write helper's check",
+    file: LOCAL_STORAGE,
+    find: '  ...Object.keys(KEPT_LOCAL_STORAGE_KEY_FAMILIES),\n',
+    replace: '',
+    kills: [
+      [
+        'client',
+        DOOR_SPEC,
+        'the write helper D2 a key in each family, and a kept library key, is written',
+      ],
+    ],
+    browser: { title: 'side panel:' },
+  },
+  {
+    id: 'I10',
+    name: 'the write helper takes any key that starts with an enum value',
+    file: LOCAL_STORAGE,
+    find: '  LISTED_STORAGE_KEYS.has(key) ||',
+    replace: '  [...LISTED_STORAGE_KEYS].some((listed) => key.startsWith(listed)) ||',
+    kills: [
+      [
+        'client',
+        DOOR_SPEC,
+        'the write helper D1 a key on no list is not written by any path, and each path logs it once as an unlisted key',
+      ],
+    ],
+  },
+  {
+    id: 'I11',
+    name: 'the favorites kept through the clears',
+    file: LOCAL_STORAGE,
+    find: '  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),\n);',
+    replace:
+      '  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER) && key !== LocalStorageKeys.FAVORITES,\n);',
+    kills: [['client', DOOR_SPEC, 'the key lists L1 the keys are per-user or kept as ruled']],
+  },
+  {
+    id: 'I12',
+    name: 'the stored state cleared as any page is left, with no account change',
+    file: AUTH,
+    find: 'const AuthContextProvider = ({\n  authConfig,\n  children,',
+    replace:
+      "if (typeof window !== 'undefined') {\n  window.addEventListener('pagehide', () => clearLocalStorage());\n}\n\nconst AuthContextProvider = ({\n  authConfig,\n  children,",
+    kills: [
+      [
+        'client',
+        AUTH_SPEC,
+        'AuthContextProvider: a page left with no account change keeps the per-account state',
+      ],
+    ],
+    browser: { title: 'reload:' },
+  },
+  {
+    id: 'I14',
+    name: 'one speech setting left out of the in-memory reset',
+    file: STORE_UTILS,
+    find: '  return storageAtoms.filter(({ key }) => isPerUserStorageKey(key)).map(({ atom }) => atom);',
+    replace:
+      "  return storageAtoms\n    .filter(({ key }) => isPerUserStorageKey(key) && key !== 'voice')\n    .map(({ atom }) => atom);",
+    kills: [
+      [
+        'client',
+        SWITCH_SPEC,
+        'one account after another in one tab (console #268) A34 a logout, then a form sign-in as another account in the same tab: the speech settings in memory are his defaults',
+      ],
+    ],
+  },
+  {
+    id: 'I15',
+    name: 'a reset writes the default into storage',
+    file: STORE_UTILS,
+    find: '          if (isReset) {\n            return;\n          }',
+    replace: '          void isReset;',
+    kills: [
+      [
+        'client',
+        SWITCH_SPEC,
+        'one account after another in one tab (console #268) A34 a logout, then a form sign-in as another account in the same tab: the speech settings in memory are his defaults',
+      ],
+    ],
+  },
+  {
+    id: 'I16',
+    name: 'going back starts the load before the client state is cleared',
+    file: AUTH,
+    find: '        if (loadIssued) {',
+    replace: '        if (true) {',
+    kills: [
+      [
+        'client',
+        AUTH_SPEC,
+        `${OTHER_ROWS} going back in history while the client state is still clearing does not start the load early`,
+      ],
+    ],
   },
 ];
 
@@ -549,18 +785,30 @@ if (problems) process.exit(1);
 console.log('ok control: every named test passes on the unmutated code');
 
 for (const mutant of selected) {
-  const path = join(ROOT, mutant.file);
-  const original = readFileSync(path, 'utf8');
-  const count = original.split(mutant.find).length - 1;
-  if (count !== 1) {
-    problems += 1;
-    console.log(
-      `FAIL ${mutant.id} ${mutant.name}: its text is found ${count} times in ${mutant.file}`,
-    );
+  /** One edit, or several (`edits`), each of text found exactly once, applied in order. */
+  const edits = mutant.edits ?? [{ file: mutant.file, find: mutant.find, replace: mutant.replace }];
+  const originals = new Map();
+  let applied = true;
+  for (const edit of edits) {
+    const path = join(ROOT, edit.file);
+    if (!originals.has(path)) originals.set(path, readFileSync(path, 'utf8'));
+    const current = readFileSync(path, 'utf8');
+    const count = current.split(edit.find).length - 1;
+    if (count !== 1) {
+      problems += 1;
+      console.log(
+        `FAIL ${mutant.id} ${mutant.name}: its text is found ${count} times in ${edit.file}`,
+      );
+      applied = false;
+      break;
+    }
+    writeFileSync(path, current.replace(edit.find, edit.replace));
+  }
+  if (!applied) {
+    for (const [path, text] of originals) writeFileSync(path, text);
     rows.push([mutant.id, mutant.name, 'NOT APPLIED']);
     continue;
   }
-  writeFileSync(path, original.replace(mutant.find, mutant.replace));
   let verdict = 'SURVIVED';
   try {
     const killedBy = [];
@@ -600,7 +848,7 @@ for (const mutant of selected) {
     verdict = 'INVALID';
     console.log(`FAIL ${mutant.id} ${mutant.name}: ${error.message.split('\n')[0]} (not a kill)`);
   } finally {
-    writeFileSync(path, original);
+    for (const [path, text] of originals) writeFileSync(path, text);
   }
   rows.push([mutant.id, mutant.name, verdict]);
 }

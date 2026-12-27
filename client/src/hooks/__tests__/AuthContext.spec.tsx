@@ -15,6 +15,12 @@ import {
   chatSortAtom,
   resetChatFilterSessionAtom,
 } from '~/components/Conversations/chatFilters';
+import {
+  saveLocalStorageItem,
+  setStorageTabAccount,
+  resetStorageGuardForTests,
+  resetRefusedWriteLogForTests,
+} from '~/utils/localStorage';
 import { SESSION_KEY, SIGNED_IN_ACCOUNT_KEY, persistRedirectToSession } from '~/utils';
 import { AuthContextProvider, useAuthContext } from '../AuthContext';
 
@@ -155,6 +161,19 @@ function renderOptionalProvider() {
     </QueryClientProvider>,
   );
 }
+
+/** Ahead of every row that dispatches an account change: those leave their listener on window. */
+describe('AuthContextProvider: a page left with no account change', () => {
+  it('keeps the per-account state', () => {
+    localStorage.setItem('textDraft_new', 'kept draft');
+    localStorage.setItem('lastConversationSetup_0', '{}');
+    renderProvider();
+    window.dispatchEvent(new Event('pagehide'));
+    expect(localStorage.getItem('textDraft_new')).toBe('kept draft');
+    expect(localStorage.getItem('lastConversationSetup_0')).toBe('{}');
+    localStorage.clear();
+  });
+});
 
 describe('AuthContextProvider — test mode', () => {
   beforeEach(() => {
@@ -747,6 +766,14 @@ describe('AuthContextProvider — custom role detection and fetching', () => {
 
 describe('AuthContextProvider: the session answers for another account', () => {
   const savedLocation = window.location;
+  /** A browser with nothing saved: data an earlier describe left would make the page's startup clear defer its
+   * first sign-in past the row's timers. */
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    resetStorageGuardForTests();
+    resetRefusedWriteLogForTests();
+  });
   afterEach(() => {
     Object.defineProperty(window, 'location', {
       value: savedLocation,
@@ -777,11 +804,12 @@ describe('AuthContextProvider: the session answers for another account', () => {
     };
   };
 
-  const dispatchAccountChange = async () => {
+  /** `account`: the account now signed in, as the request layer names it from the refresh answer. */
+  const dispatchAccountChange = async (account?: string) => {
     await act(async () => {
       window.dispatchEvent(
         new CustomEvent(ACCOUNT_CHANGE_RELOAD_EVENT, {
-          detail: { href: '/c/new' },
+          detail: { href: '/c/new', ...(account != null ? { account } : {}) },
           cancelable: true,
         }),
       );
@@ -812,6 +840,25 @@ describe('AuthContextProvider: the session answers for another account', () => {
     bootAs({ id: 'two' }, 'tok-two');
     return mockNavigate.mock.calls.map(([to]) => to as string);
   };
+
+  /** First in this describe: the rows after it leave their listeners on window. */
+  it('going back in history while the client state is still clearing does not start the load early', async () => {
+    const assign = jest.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    renderProvider();
+    await dispatchAccountChange();
+    /** The clear is still pending here (this describe's default `clearStates` mock). */
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    const early = assign.mock.calls.length;
+    await act(async () => {
+      mockClearStatesDone?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const calls = assign.mock.calls.map(([to]) => to);
+    assign.mockRestore();
+    expect(early).toBe(0);
+    expect(calls).toEqual(['/c/new']);
+  });
 
   it('a 401 on the user query during the pending load: the fresh load lands on the new chat page', async () => {
     jest.useFakeTimers();
@@ -861,28 +908,123 @@ describe('AuthContextProvider: the session answers for another account', () => {
     expect([...targets]).toEqual(['/c/new']);
   });
 
-  it.each([
-    ['the sent-paste ledger', 'librechat-submitted-paste-file-ids', '{"file-one":1}'],
-    [
-      "a tab's live record",
-      'librechat-live-tab:tab-one',
-      '{"seenAt":1,"attachments":{"0":["file-one"]}}',
-    ],
-  ])('the fresh load starts without %s', async (_what, key, value) => {
-    const leftAtLoad: Array<string | null> = [];
-    const assign = jest
-      .spyOn(window.location, 'assign')
-      .mockImplementation(() => void leftAtLoad.push(localStorage.getItem(key)));
-    mockClearStates.mockImplementation(() => Promise.resolve());
-    localStorage.setItem(key, value);
+  /** Renders the old page signed in as her, with the browser's saved data owned by `owner` (none for null). */
+  const herPage = (owner: string | null) => {
+    if (owner != null) {
+      localStorage.setItem('storageOwner', owner);
+    }
+    setStorageTabAccount({ id: 'one' });
     renderProvider();
-    await dispatchAccountChange();
-    /** Written again by this page after the clear, before the next page replaces it. */
-    localStorage.setItem(key, value);
+  };
+
+  /** What localStorage holds when the next page is asked for. */
+  const atLoad = () => {
+    const seen: Array<Record<string, string | null>> = [];
+    const assign = jest.spyOn(window.location, 'assign').mockImplementation(() => {
+      seen.push(
+        Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)])),
+      );
+    });
+    return { seen, assign };
+  };
+
+  it('the fresh load keeps the sent-paste ledger, which only ever stops a deletion', async () => {
+    const { seen, assign } = atLoad();
+    mockClearStates.mockImplementation(() => Promise.resolve());
+    localStorage.setItem('librechat-submitted-paste-file-ids', '{"file-one":1}');
+    herPage('one');
+    await dispatchAccountChange('two');
     window.dispatchEvent(new Event('pagehide'));
     assign.mockRestore();
-    expect(leftAtLoad).toEqual([null]);
-    expect(localStorage.getItem(key)).toBeNull();
+    expect(seen.map((s) => s['librechat-submitted-paste-file-ids'])).toEqual(['{"file-one":1}']);
+    expect(localStorage.getItem('librechat-submitted-paste-file-ids')).toBe('{"file-one":1}');
+  });
+
+  it('with the saved data owned by the account now signed in, the old page keeps it and its late write is refused', async () => {
+    const { seen, assign } = atLoad();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockClearStates.mockImplementation(() => Promise.resolve());
+    /** His other tab's draft and live record, saved under his ownership. */
+    localStorage.setItem('textDraft_his-chat', 'HIS-DRAFT');
+    localStorage.setItem('librechat-live-tab:tab-his', '{"seenAt":1}');
+    herPage('two');
+    await dispatchAccountChange('two');
+    /** Her page's heartbeat, after the change, before the next page replaces it. */
+    const wrote = saveLocalStorageItem('librechat-live-tab:tab-one', '{"seenAt":2}');
+    window.dispatchEvent(new Event('pagehide'));
+    assign.mockRestore();
+    const refused = warn.mock.calls.map(([line]) => String(line));
+    warn.mockRestore();
+    expect(mockClearStates).toHaveBeenCalledWith(undefined, { storage: false });
+    expect(seen.map((s) => s['textDraft_his-chat'])).toEqual(['HIS-DRAFT']);
+    expect(wrote).toBe(false);
+    expect(refused).toContain(
+      'localStorage write refused [owner guard]: librechat-live-tab:tab-one',
+    );
+    expect(localStorage.getItem('librechat-live-tab:tab-one')).toBeNull();
+    expect(localStorage.getItem('textDraft_his-chat')).toBe('HIS-DRAFT');
+    expect(localStorage.getItem('librechat-live-tab:tab-his')).toBe('{"seenAt":1}');
+  });
+
+  it.each([
+    ['names another account', 'one', 'two'],
+    ['names no one', null, 'two'],
+    ['names him but the answer named no account', 'two', ''],
+    ['names him but the event carries no account', 'two', undefined],
+  ])(
+    'when the owner %s, the stored state is cleared before the load',
+    async (_what, owner, account) => {
+      const { seen, assign } = atLoad();
+      mockClearStates.mockImplementation(() => Promise.resolve());
+      localStorage.setItem('textDraft_her-chat', 'HER-DRAFT');
+      herPage(owner);
+      await dispatchAccountChange(account);
+      assign.mockRestore();
+      expect(seen.map((s) => s['textDraft_her-chat'] ?? null)).toEqual([null]);
+    },
+  );
+
+  it('the owner is read when the clear runs, not when the change arrives', async () => {
+    const { seen, assign } = atLoad();
+    localStorage.setItem('textDraft_her-chat', 'HER-DRAFT');
+    herPage('two');
+    /** He signs out in another tab while this one clears its memory: the owner is removed. */
+    mockClearStates.mockImplementation(() => {
+      localStorage.removeItem('storageOwner');
+      return Promise.resolve();
+    });
+    await dispatchAccountChange('two');
+    assign.mockRestore();
+    expect(seen.map((s) => s['textDraft_her-chat'] ?? null)).toEqual([null]);
+  });
+
+  it('with the saved data still hers, the clear removes its owner, so the late write of the old page is refused', async () => {
+    const { assign } = atLoad();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mockClearStates.mockImplementation(() => Promise.resolve());
+    herPage('one');
+    await dispatchAccountChange('two');
+    const wrote = saveLocalStorageItem('librechat-live-tab:tab-one', '{"seenAt":2}');
+    assign.mockRestore();
+    warn.mockRestore();
+    expect(localStorage.getItem('storageOwner')).toBeNull();
+    expect(wrote).toBe(false);
+    expect(localStorage.getItem('librechat-live-tab:tab-one')).toBeNull();
+  });
+
+  it('when another tab of hers records her as the owner again during the load, the late write is gone as the page is left', async () => {
+    const { assign } = atLoad();
+    mockClearStates.mockImplementation(() => Promise.resolve());
+    herPage('one');
+    await dispatchAccountChange('two');
+    /** Her other tab's page load, begun before the change, finishes and writes her as the owner. */
+    localStorage.setItem('storageOwner', 'one');
+    const wrote = saveLocalStorageItem('librechat-live-tab:tab-one', '{"seenAt":2}');
+    expect(localStorage.getItem('librechat-live-tab:tab-one')).toBe('{"seenAt":2}');
+    window.dispatchEvent(new Event('pagehide'));
+    assign.mockRestore();
+    expect(wrote).toBe(true);
+    expect(localStorage.getItem('librechat-live-tab:tab-one')).toBeNull();
   });
 
   it('a sign-out during the pending load: the fresh load lands on the new chat page', async () => {

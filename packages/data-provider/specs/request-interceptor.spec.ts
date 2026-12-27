@@ -1075,6 +1075,43 @@ describe('a refresh that answers for another account', () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
+  /** The account the change event names: what the app compares with the owner of the saved data. */
+  async function accountNamed(refreshAnswer: Record<string, unknown>) {
+    setTokenHeader(ONE);
+    trackLocation();
+    const named: unknown[] = [];
+    const handler = (event: Event) => {
+      event.preventDefault();
+      named.push((event as CustomEvent<{ account?: unknown }>).detail.account);
+    };
+    window.addEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, handler);
+    mockAdapter.mockImplementation((config: RetryableAdapterConfig) => {
+      if (config.url?.includes('/api/auth/refresh') === true) {
+        return createAdapterResponse(config, refreshAnswer);
+      }
+      return create401Error(config);
+    });
+    await Promise.allSettled([axios.get('/api/messages')]);
+    window.removeEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, handler);
+    return named;
+  }
+
+  it("the change names the account by the refresh answer's user when it has one", async () => {
+    const named = await accountNamed({ token: TWO, user: { _id: 'user-two-from-answer' } });
+    expect(named).toEqual(['user-two-from-answer']);
+  });
+
+  it("the change names the account by the new token's id when the answer has no user", async () => {
+    const named = await accountNamed({ token: TWO });
+    expect(named).toEqual(['user-two']);
+  });
+
+  it('the change names no account when neither the answer nor the token has an account id', async () => {
+    const provider = jwtOf({ sub: 'subject-two', iss: 'https://issuer.example' });
+    const named = await accountNamed({ token: provider, user: { name: 'no id' } });
+    expect(named).toEqual(['']);
+  });
+
   it('a request sent before the change that answers 401 after it does not send the tab to sign-in: axios', async () => {
     setTokenHeader(ONE);
     const { assign, hrefWrites } = trackLocation();

@@ -298,11 +298,21 @@ async function armPendingAction(page: Page, action: PendingAction, delayMs = 500
             }, 300);
           } else if (what === 'router navigate') {
             press(visible('[data-testid="convo-item"] a') ?? visible('[data-testid="convo-item"]'));
-          } else if (what === 'history back') {
-            window.history.back();
-          } else if (what === 'history go -1') {
-            // What the router's `navigate(-1)` calls, as the skill form's Cancel does.
-            window.history.go(-1);
+          } else if (what === 'history back' || what === 'history go -1') {
+            /** Marked in this tab's sessionStorage, which the fresh page inherits, once going back ran. */
+            window.addEventListener(
+              'popstate',
+              () => sessionStorage.setItem('e2e-went-back', '1'),
+              {
+                once: true,
+              },
+            );
+            if (what === 'history back') {
+              window.history.back();
+            } else {
+              // What the router's `navigate(-1)` calls, as the skill form's Cancel does.
+              window.history.go(-1);
+            }
           } else {
             window.history.pushState({}, '', '/register');
             window.dispatchEvent(new PopStateEvent('popstate'));
@@ -311,6 +321,24 @@ async function armPendingAction(page: Page, action: PendingAction, delayMs = 500
       }, 5);
     },
     [action, delayMs] as const,
+  );
+}
+
+/** The write helper's refusals the page logs (`localStorage write refused [bucket]: key`). */
+function watchRefusals(page: Page) {
+  const refused: string[] = [];
+  page.on('console', (message) => {
+    if (message.text().startsWith('localStorage write refused')) {
+      refused.push(message.text());
+    }
+  });
+  return refused;
+}
+
+/** Every localStorage key and value of the page's document. */
+async function storageOf(page: Page) {
+  return page.evaluate(() =>
+    Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k) ?? ''])),
   );
 }
 
@@ -671,7 +699,7 @@ test.describe('the default token life', () => {
     'Navigate element',
     'timer in the auth-redirect hook',
   ] as const) {
-    test(`pending load: a ${kind} while the fresh load is on its way does not cancel it`, async ({
+    test(`pending load: a ${kind} while the fresh load is on its way still ends on a new chat`, async ({
       browser,
     }, testInfo) => {
       const context = await browser.newContext();
@@ -714,7 +742,8 @@ test.describe('the default token life', () => {
       expect(fresh.state.started).toBe(true);
       if (kind === 'Navigate element') {
         // The page is moved to `/register` with a `popstate`, which also starts the held load
-        // again; either the element navigated or a second load was started.
+        // again, so this case shows only that the tab still ends on a new chat; the router navigate
+        // case shows a same-document navigation leaves the load alone.
         expect(pendingVisits.some((v) => v.startsWith('/login')) || fresh.state.documents > 1).toBe(
           true,
         );
@@ -775,9 +804,12 @@ test.describe('the default token life', () => {
       );
 
       expect(fresh.state.started).toBe(true);
-      // Going back ran while the load was held (where it lands depends on what the page did first).
-      expect(pendingVisits.length).toBeGreaterThan(0);
       await loadedFresh(page, seen, from);
+      // Going back ran while the load was held, and if it canceled the load, a second one started.
+      expect(await page.evaluate(() => sessionStorage.getItem('e2e-went-back'))).toBe('1');
+      if (fresh.state.failed) {
+        expect(fresh.state.documents).toBeGreaterThan(1);
+      }
       await context.close();
     });
   }
@@ -843,7 +875,8 @@ test.describe('the default token life', () => {
     // are written). The mark is a JSON string, so the app can still parse a key it reads.
     await page.evaluate((keys) => {
       const mark = JSON.stringify('STORAGE-ONE-MARK');
-      for (const key of keys) {
+      // The owner key is written only by the app; a mark there would turn its guard on this tab.
+      for (const key of keys.filter((k) => k !== 'storageOwner')) {
         localStorage.setItem(key, localStorage.getItem(key) ?? mark);
         localStorage.setItem(`${key}row`, mark);
       }
@@ -883,6 +916,161 @@ test.describe('the default token life', () => {
     expect(first.body).toContain('STORAGE-TWO-TEXT');
     expect(holds(first.body, 'STORAGE-ONE-PREFIX')).toBe(false);
     expect(holds(first.body, 'STORAGE-ONE-DRAFT')).toBe(false);
+    await context.close();
+  });
+  test("owned: his other tab's chat setup, draft and live record, saved while this tab's fresh load is on its way, survive it", async ({
+    browser,
+  }, testInfo) => {
+    const context = await browser.newContext();
+    const seen = record(context);
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      (window as unknown as { __storageAtLoad?: string }).__storageAtLoad = JSON.stringify(
+        Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)])),
+      );
+    });
+    await signInForm(page, 'one');
+    await page.goto('/c/new');
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(2_000);
+    await page.getByTestId('text-input').fill('OWNED-ONE-DRAFT');
+    await page.waitForTimeout(3_000);
+    const herTab = await page.evaluate(() => sessionStorage.getItem('librechat-tab-session') ?? '');
+    expect(herTab).not.toBe('');
+    await markDocument(page);
+
+    // He signs in through the app in a second tab, so the saved data is his from here.
+    const his = await context.newPage();
+    await signInForm(his, 'two');
+    const from = seen.length;
+    const fresh = await holdFreshDocument(page);
+    await startChange(page);
+    await fresh.waitStarted();
+    // While her tab's fresh load is held, his tab saves a chat setup, a draft and its live record.
+    await his.goto(
+      '/c/new?endpoint=MindStone&model=mindstone/analyst&promptPrefix=OWNED-TWO-PREFIX',
+    );
+    await his.getByTestId('text-input').waitFor();
+    await his.waitForTimeout(2_000);
+    await his.getByTestId('text-input').fill('OWNED-TWO-DRAFT');
+    await his.waitForTimeout(3_000);
+    const hisTab = await his.evaluate(() => sessionStorage.getItem('librechat-tab-session') ?? '');
+    const pick = (stored: Record<string, string>) => ({
+      setup: Object.entries(stored).some(
+        ([k, v]) => k.startsWith('lastConversationSetup') && holds(v, 'OWNED-TWO-PREFIX'),
+      ),
+      draft: Object.entries(stored).some(
+        ([k, v]) => k.startsWith('textDraft_') && holds(v, 'OWNED-TWO-DRAFT'),
+      ),
+      live: `librechat-live-tab:${hisTab}` in stored,
+    });
+    const during = pick(await storageOf(his));
+    fresh.release();
+    await loadedFresh(page, seen, from);
+    await page.waitForTimeout(2_000);
+    const after = pick(await storageOf(his));
+    const atLoad = JSON.parse(
+      await page.evaluate(
+        () => (window as unknown as { __storageAtLoad?: string }).__storageAtLoad ?? '{}',
+      ),
+    ) as Record<string, string>;
+    await attach(testInfo, seen);
+
+    expect(during).toEqual({ setup: true, draft: true, live: true });
+    expect(after).toEqual({ setup: true, draft: true, live: true });
+    // Nothing her old page wrote is there when the fresh page starts.
+    expect(holds(JSON.stringify(atLoad), 'OWNED-ONE-DRAFT')).toBe(false);
+    expect(`librechat-live-tab:${herTab}` in atLoad).toBe(false);
+    expect(atLoad.storageOwner).toBe(ids.two);
+    await context.close();
+  });
+
+  test('unowned: with the saved data still hers, the clear before the fresh load runs before the page is left', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext();
+    const seen = record(context);
+    const page = await context.newPage();
+    await signInForm(page, 'one');
+    await page.goto('/c/new');
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(2_000);
+    await page.getByTestId('text-input').fill('UNOWNED-ONE-DRAFT');
+    await page.waitForTimeout(3_000);
+    const before = await storageOf(page);
+    expect(Object.values(before).some((v) => holds(v, 'UNOWNED-ONE-DRAFT'))).toBe(true);
+    expect(before.storageOwner).toBe(ids.one);
+    await markDocument(page);
+
+    // The cookie is his, and no page of this browser recorded him as the owner.
+    await twoSignsInHere(context);
+    const from = seen.length;
+    const fresh = await holdFreshDocument(page);
+    await startChange(page);
+    await fresh.waitStarted();
+    await pause(2_000);
+    // Read while the old page is still live: no `pagehide` has run yet.
+    const reader = await context.newPage();
+    await reader.goto('/health');
+    const during = await storageOf(reader);
+    await reader.close();
+    fresh.release();
+    await loadedFresh(page, seen, from);
+
+    expect(Object.values(during).some((v) => holds(v, 'UNOWNED-ONE-DRAFT'))).toBe(false);
+    expect(Object.keys(during).filter((k) => k.startsWith('textDraft_'))).toEqual([]);
+    expect('storageOwner' in during).toBe(false);
+    await context.close();
+  });
+
+  test('reload: with no account change, a reload keeps the draft, and no write is refused', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const refused = watchRefusals(page);
+    await signInForm(page, 'one');
+    await page.goto('/c/new');
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(2_000);
+    await page.getByTestId('text-input').fill('RELOAD-ONE-DRAFT');
+    await page.waitForTimeout(3_000);
+    await page.reload();
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(2_000);
+    const drafts = await page.evaluate(() =>
+      Object.keys(localStorage).filter((k) => k.startsWith('textDraft_')),
+    );
+    expect(drafts.length).toBeGreaterThan(0);
+    await expect(page.getByTestId('text-input')).toHaveValue(/RELOAD-ONE-DRAFT/);
+    expect(refused).toEqual([]);
+    await context.close();
+  });
+
+  test('side panel: its layout is saved through the write helper and is still there after a reload', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const refused = watchRefusals(page);
+    await signInForm(page, 'one');
+    await page.goto('/c/new');
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(2_000);
+    const layoutKeys = async () =>
+      Object.entries(await storageOf(page)).filter(([k]) =>
+        k.startsWith('react-resizable-panels:side-panel-layout'),
+      );
+    const saved = await layoutKeys();
+    expect(saved.length).toBeGreaterThan(0);
+    expect(Object.keys(JSON.parse(saved[0][1]) as Record<string, number>)).toContain(
+      'messages-view',
+    );
+    await page.reload();
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(2_000);
+    expect(await layoutKeys()).toEqual(saved);
+    expect(refused).toEqual([]);
     await context.close();
   });
 });
