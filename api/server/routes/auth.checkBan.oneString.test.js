@@ -494,9 +494,15 @@ describe('the ban check names an account only by one string e-mail', () => {
       const ip = '203.0.113.24';
       const { Keyv } = jest.requireActual('keyv');
       const oldCache = new Keyv({ store: keyvMongo, namespace: ViolationTypes.BAN, ttl: 0 });
-      await oldCache.set(ip, banRecord(), 3600000);
-      await oldCache.set(accountId, banRecord(), 3600000);
-      expect(await oldCache.get(ip)).toBeTruthy();
+      // Under every key shape: as written before (raw), and the keys the check reads now, so only
+      // the namespace keeps them out.
+      const keys = [ip, accountId, `ip:${ip}`, `user:${accountId}`];
+      for (const key of keys) {
+        await oldCache.set(key, banRecord(), 3600000);
+      }
+      for (const key of keys) {
+        expect(await oldCache.get(key)).toBeTruthy();
+      }
 
       const signedIn = await getSignedIn('/api/permissions/agent/roles', {}, ip);
       const reset = await post('/api/auth/requestPasswordReset', { json: NOBODY }, {}, ip);
