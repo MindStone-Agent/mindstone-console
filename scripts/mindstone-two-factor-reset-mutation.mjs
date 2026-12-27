@@ -1,0 +1,685 @@
+#!/usr/bin/env node
+/**
+ * Mutation check for console #302's rules:
+ * - a new two-factor secret is 160 bits; backup codes are 128-bit, each stored with its own salt; a
+ *   code admits one request; current secrets and 8-character codes keep verifying until replaced;
+ *   the regenerate answer carries only the new codes;
+ * - signed-in two-factor management (enable, verify, confirm, disable, regenerate, and the code check
+ *   on deleting one's own account) shares one budget per user, and successes count;
+ * - a reset link is only sent by e-mail and never returned; with no e-mail both reset routes refuse;
+ *   the pages' e-mail flag is the server's own test;
+ * - a reset link is bound to the account's e-mail, and a reset writes only to that account, only
+ *   while its e-mail and last credential change are what the link was issued against; a link with
+ *   no e-mail is refused; an account that signs in elsewhere is never given a password by a reset.
+ * Each mutant breaks one part in the real code; a row named for it must then fail on an assertion. A
+ * mutant counts as killed only when all of this holds:
+ * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
+ * - it parses (`node --check` for a .js file, a TypeScript transpile for a .ts or .tsx file);
+ * - one of its named rows fails with an assertion (jest's matcher result), in a suite that ran; a suite
+ *   that failed to run, or a test that died on an error, is NOT a kill;
+ * - the same named rows pass on the unmutated code (the control run, done first).
+ * The api workspace's specs load @librechat/api and @librechat/data-schemas from their builds, so the
+ * harness rebuilds the package a mutant is in (with the mutant in) when an api spec must kill it, and
+ * again once the file is restored. Every file is restored after its mutant, and also when the run
+ * stops early: on SIGINT (Ctrl-C) or SIGTERM, on a thrown error, or on any other exit.
+ *
+ *   node scripts/mindstone-two-factor-reset-mutation.mjs              # every mutant
+ *   node scripts/mindstone-two-factor-reset-mutation.mjs --only T1    # mutants with these ids (or names containing them)
+ * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
+ */
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+const ts = require('typescript');
+
+const RECOVERY = 'packages/api/src/auth/recovery.ts';
+const USER_METHODS = 'packages/data-schemas/src/methods/user.ts';
+const CONTROLLER = 'api/server/controllers/TwoFactorController.js';
+const AUTH_ROUTES = 'api/server/routes/auth.js';
+const USER_ROUTES = 'api/server/routes/user.js';
+const LIMITER = 'packages/api/src/middleware/twoFactor.ts';
+const GATE = 'api/server/middleware/validatePasswordReset.js';
+const CONFIG = 'api/server/routes/config.js';
+const RESET_REQUEST = 'packages/api/src/auth/resetRequest.ts';
+const RESET_COMMIT = 'packages/api/src/auth/passwordReset.ts';
+const AUTH_SERVICE = 'api/server/services/AuthService.js';
+const CHANGE_PASSWORD = 'api/server/services/MindStone/changePassword.js';
+const ADMIN_USERS = 'api/server/routes/mindstoneUsers.js';
+const CODE_INPUT = 'client/src/components/Auth/BackupCodeInput.tsx';
+const RESET_PAGE = 'client/src/components/Auth/RequestPasswordReset.tsx';
+
+const apiSpec = (spec) => ({ cwd: join(ROOT, 'api'), spec });
+const clientSpec = (spec) => ({
+  cwd: join(ROOT, 'client'),
+  spec,
+  args: ['--ci', '--coverage=false'],
+});
+const RECOVERY_SPEC = apiSpec('server/routes/auth.twoFactor.recovery.test.js');
+const LIMIT_SPEC = apiSpec('server/routes/auth.twoFactor.limit.test.js');
+const DELIVERY_SPEC = apiSpec('server/routes/auth.passwordReset.delivery.test.js');
+const BINDING_SPEC = apiSpec('server/routes/auth.passwordReset.binding.test.js');
+const CONFIG_SPEC = apiSpec('server/routes/__tests__/config.spec.js');
+const CODE_INPUT_SPEC = clientSpec('src/components/Auth/__tests__/BackupCodeInput.spec.tsx');
+const RESET_PAGE_SPEC = clientSpec('src/components/Auth/__tests__/RequestPasswordReset.spec.tsx');
+
+const R1 = (row) => `two-factor credentials through the real auth router ${row}`;
+const R1A = R1('R1a: a new secret is 160 bits, and the stored one is that secret');
+const R1B = R1(
+  'R1b: new backup codes are 128-bit, each stored with its own salt, and sign in once',
+);
+const R1C = R1('R1c: regenerated codes are 128-bit and salted, and sign in');
+const R1F = R1('R1f: the regenerate answer carries the new codes once, and nothing stored');
+const R1D = R1('R1d: a current secret and current 8-character codes keep working until replaced');
+const R1E = R1('R1e: one backup code admits one of two sign-ins sent at once');
+const R2 = (row) => `signed-in two-factor management is limited per user ${row}`;
+const R2A = (route) =>
+  R2(
+    `R2a: ${route} refuses the request after the budget, even with a correct code, and changes nothing`,
+  );
+const R2B = R2('R2b: the routes share one budget per user, and another user keeps theirs');
+const R2C = R2('R2c: a setup completes within the budget, and its successful requests count');
+const R3 = (row) => `a password-reset link only goes by e-mail ${row}`;
+const R3A = R3(
+  'R3a: with no e-mail configured both reset routes are refused, the same for every account',
+);
+const R3B = R3(
+  'R3b: with e-mail configured the link goes only by e-mail, and the answer is the generic one',
+);
+const R3C = R3('R3c: a failed send leaves no usable link, and the answer is still the generic one');
+const R3D = R3(
+  'R3d: the reset service mints and returns nothing without e-mail, even past the gate',
+);
+const CFG = (row) => `GET /api/config: e-mail and password reset (console #302) ${row}`;
+const R3E = CFG('R3e: with no e-mail configured, e-mail and password reset are both off');
+const R3F = CFG('R3f: Mailgun counts as e-mail configured, the same as the server decides');
+const R3G = CFG('R3g: SMTP without a username and password counts as e-mail configured');
+const R4 = (row) => `a reset link is bound to its account ${row}`;
+const R4A = R4("R4a: a fresh link stores the account's e-mail, and redeems");
+const R4B = R4("R4b: a link is refused once the account's e-mail has changed");
+const R4C = R4('R4c: a link is refused once the person has changed their own password');
+const R4C2 = R4("R4c': a link is refused once an Admin has reset the password");
+const R4D = R4('R4d: a credential change committed between the reset read and its write wins');
+const R4E1 = R4('R4e: a typed link with no e-mail is refused');
+const R4E2 = R4('R4e: an untyped link with no e-mail is refused');
+const R4F = R4(
+  'R4f: an account that signs in through an identity provider is never given a password',
+);
+const R4G = R4('R4g: a reset writes only to its account and records the credential change');
+const R4H = R4('R4h: an account an Admin creates starts with its credential change recorded');
+const CODE = (row) => `backup-code form validation ${row}`;
+const PAGE = (row) => `RequestPasswordReset ${row}`;
+
+/** Whether a file is in a package whose build the api workspace's specs load, and its build script. */
+function buildFor(path) {
+  const rel = relative(ROOT, path);
+  if (rel.startsWith('packages/api/')) return 'build:api';
+  if (rel.startsWith('packages/data-schemas/')) return 'build:data-schemas';
+  return null;
+}
+
+/** Builds a package the api workspace loads (it reads @librechat/api and data-schemas from their dist). */
+function build(script) {
+  const result = spawnSync('npm', ['run', script], { cwd: ROOT, encoding: 'utf8' });
+  if (result.status !== 0) {
+    throw new Error(`npm run ${script} failed: ${(result.stderr || result.stdout).slice(-400)}`);
+  }
+}
+function buildApi() {
+  build('build:data-schemas');
+  build('build:api');
+}
+
+const route2fa = (path, controller) => ({
+  find: `router.post('${path}', middleware.requireJwtAuth, twoFactorManagementLimiter, ${controller});`,
+  replace: `router.post('${path}', middleware.requireJwtAuth, ${controller});`,
+});
+
+/** Each mutant: one exact replacement, the spec that must kill it, and the rows (full names) any of which must. */
+const MUTANTS = [
+  // Rule 1: secrets, backup codes, one code one request, current credentials keep working.
+  {
+    id: 'T1',
+    name: 'a new secret is 80 bits again',
+    file: RECOVERY,
+    find: 'for (const byte of randomBytes(20)) {',
+    replace: 'for (const byte of randomBytes(10)) {',
+    run: RECOVERY_SPEC,
+    kills: [R1A],
+  },
+  {
+    id: 'T2',
+    name: 'a backup code is 32 bits again',
+    file: RECOVERY,
+    find: "const code = randomBytes(16).toString('hex');",
+    replace: "const code = randomBytes(4).toString('hex');",
+    run: RECOVERY_SPEC,
+    kills: [R1B, R1C],
+  },
+  {
+    id: 'T3',
+    name: 'a backup code is stored as an unsalted digest',
+    file: RECOVERY,
+    find: 'codeHash: `sha256:${salt}:${digest(code, salt)}`,',
+    replace: 'codeHash: digest(code),',
+    run: RECOVERY_SPEC,
+    kills: [R1B, R1C],
+  },
+  {
+    id: 'T4',
+    name: 'every backup code shares one salt',
+    file: RECOVERY,
+    find: "const salt = randomBytes(16).toString('hex');",
+    replace: "const salt = 'a'.repeat(32);",
+    run: RECOVERY_SPEC,
+    kills: [R1B],
+  },
+  {
+    id: 'T5',
+    name: 'a current unsalted backup code no longer verifies',
+    file: RECOVERY,
+    find: 'const legacy = /^[a-f0-9]{64}$/.test(storedHash);',
+    replace: 'const legacy = false;',
+    run: RECOVERY_SPEC,
+    kills: [R1D],
+  },
+  {
+    id: 'T6',
+    name: 'an 8-character backup code is no longer accepted as input',
+    file: RECOVERY,
+    find: 'if (!/^(?:[a-f0-9]{8}|[a-f0-9]{32})$/.test(code)) {',
+    replace: 'if (!/^[a-f0-9]{32}$/.test(code)) {',
+    run: RECOVERY_SPEC,
+    kills: [R1D],
+  },
+  {
+    id: 'T7',
+    name: 'a used backup code can be consumed again',
+    file: USER_METHODS,
+    find: '{ _id: userId, backupCodes: { $elemMatch: { codeHash, used: false } } },',
+    replace: "{ _id: userId, 'backupCodes.codeHash': codeHash },",
+    run: RECOVERY_SPEC,
+    kills: [R1E],
+  },
+  {
+    id: 'T8',
+    name: 'the regenerate answer carries the stored digests and salts again',
+    file: CONTROLLER,
+    find: 'return res.status(200).json({ backupCodes: plainCodes });',
+    replace:
+      'return res.status(200).json({ backupCodes: plainCodes, backupCodesHash: codeObjects });',
+    run: RECOVERY_SPEC,
+    kills: [R1F],
+  },
+  {
+    id: 'T9',
+    name: 'the backup-code input takes only 8 characters',
+    file: CODE_INPUT,
+    find: '/^(?:[a-f0-9]{8}|[a-f0-9]{32})$/.test(code.trim())',
+    replace: '/^[a-f0-9]{8}$/.test(code.trim())',
+    run: CODE_INPUT_SPEC,
+    kills: [
+      CODE('allows disabling 2FA with either backup-code format: 0123456789abcdef0123456789abcdef'),
+      CODE('accepts legacy and current codes: 0123456789abcdef0123456789abcdef'),
+    ],
+  },
+  // Rule 2: one per-user budget across the signed-in two-factor checks.
+  {
+    id: 'L1',
+    name: 'enable is not limited',
+    file: AUTH_ROUTES,
+    ...route2fa('/2fa/enable', 'enable2FA'),
+    run: LIMIT_SPEC,
+    kills: [R2A('POST /api/auth/2fa/enable (re-enroll)')],
+  },
+  {
+    id: 'L2',
+    name: 'verify is not limited',
+    file: AUTH_ROUTES,
+    ...route2fa('/2fa/verify', 'verify2FA'),
+    run: LIMIT_SPEC,
+    kills: [R2A('POST /api/auth/2fa/verify'), R2B],
+  },
+  {
+    id: 'L3',
+    name: 'confirm is not limited',
+    file: AUTH_ROUTES,
+    ...route2fa('/2fa/confirm', 'confirm2FA'),
+    run: LIMIT_SPEC,
+    kills: [R2A('POST /api/auth/2fa/confirm')],
+  },
+  {
+    id: 'L4',
+    name: 'disable is not limited',
+    file: AUTH_ROUTES,
+    ...route2fa('/2fa/disable', 'disable2FA'),
+    run: LIMIT_SPEC,
+    kills: [R2A('POST /api/auth/2fa/disable'), R2C],
+  },
+  {
+    id: 'L5',
+    name: 'regenerate is not limited',
+    file: AUTH_ROUTES,
+    find: `  middleware.requireJwtAuth,
+  twoFactorManagementLimiter,
+  regenerateBackupCodes,`,
+    replace: `  middleware.requireJwtAuth,
+  regenerateBackupCodes,`,
+    run: LIMIT_SPEC,
+    kills: [R2A('POST /api/auth/2fa/backup/regenerate')],
+  },
+  {
+    id: 'L6',
+    name: "deleting one's own account is not limited",
+    file: USER_ROUTES,
+    find: `  twoFactorManagementLimiter,
+  deleteUserController,`,
+    replace: '  deleteUserController,',
+    run: LIMIT_SPEC,
+    kills: [R2A('DELETE /api/user/delete'), R2B],
+  },
+  {
+    id: 'L7',
+    name: 'each route keeps its own budget',
+    file: LIMITER,
+    find: 'return JSON.stringify([user?.tenantId ?? null, user?.id ?? user?._id?.toString()]);',
+    replace:
+      'return JSON.stringify([req.path, user?.tenantId ?? null, user?.id ?? user?._id?.toString()]);',
+    run: LIMIT_SPEC,
+    kills: [R2B],
+  },
+  {
+    id: 'L8',
+    name: 'successful requests do not count',
+    file: LIMITER,
+    find: '    legacyHeaders: false,\n',
+    replace: '    legacyHeaders: false,\n    skipSuccessfulRequests: true,\n',
+    run: LIMIT_SPEC,
+    kills: [R2C],
+  },
+  // Rule 3: a link only by e-mail; no e-mail, no reset.
+  {
+    id: 'E1',
+    name: 'the reset routes run without e-mail',
+    file: GATE,
+    find: 'if (isEnabled(process.env.ALLOW_PASSWORD_RESET) && checkEmailConfig()) {',
+    replace: 'if (isEnabled(process.env.ALLOW_PASSWORD_RESET)) {',
+    run: DELIVERY_SPEC,
+    kills: [R3A],
+  },
+  {
+    id: 'E2',
+    name: 'the pages offer password reset without e-mail',
+    file: CONFIG,
+    find: 'passwordResetEnabled: isEnabled(process.env.ALLOW_PASSWORD_RESET) && emailEnabled,',
+    replace: 'passwordResetEnabled: isEnabled(process.env.ALLOW_PASSWORD_RESET),',
+    run: CONFIG_SPEC,
+    kills: [R3E],
+  },
+  {
+    id: 'E3',
+    name: "the pages' e-mail flag is the old SMTP-with-login test",
+    file: CONFIG,
+    find: 'const emailEnabled = checkEmailConfig();',
+    replace:
+      'const emailEnabled = (!!process.env.EMAIL_SERVICE || !!process.env.EMAIL_HOST) && !!process.env.EMAIL_USERNAME && !!process.env.EMAIL_PASSWORD && !!process.env.EMAIL_FROM;',
+    run: CONFIG_SPEC,
+    kills: [R3F, R3G],
+  },
+  {
+    id: 'E4',
+    name: 'the answer carries the link',
+    file: RESET_REQUEST,
+    find: '  logger.info(`[requestPasswordReset] Link emailed. [User ID: ${user._id}]`);\n  return { message: PASSWORD_RESET_REQUEST_MESSAGE };',
+    replace:
+      '  logger.info(`[requestPasswordReset] Link emailed. [User ID: ${user._id}]`);\n  return { message: PASSWORD_RESET_REQUEST_MESSAGE, link: `${clientUrl}/reset-password?token=${resetToken}&userId=${user._id}` } as { message: string };',
+    run: DELIVERY_SPEC,
+    kills: [R3B],
+  },
+  {
+    id: 'E5',
+    name: 'an undelivered link is kept',
+    file: RESET_REQUEST,
+    find: "await deps.deleteTokens({ userId: user._id, type: 'password_reset', token: hash });",
+    replace: 'void hash;',
+    run: DELIVERY_SPEC,
+    kills: [R3C],
+  },
+  {
+    id: 'E6',
+    name: 'the service mints a link without e-mail',
+    file: RESET_REQUEST,
+    find: 'if (!emailEnabled || !user) {',
+    replace: 'if (!user) {',
+    run: DELIVERY_SPEC,
+    kills: [R3D],
+  },
+  {
+    id: 'E7',
+    name: 'the reset page offers the form without e-mail',
+    file: RESET_PAGE,
+    find: 'if (!startupConfig.emailEnabled) {',
+    replace: 'if (startupConfig.emailEnabled === null) {',
+    run: RESET_PAGE_SPEC,
+    kills: [
+      PAGE('offers administrator recovery without accepting an address when email is disabled'),
+    ],
+  },
+  // Rule 4: a link bound to its account's e-mail and last credential change; local accounts only.
+  {
+    id: 'B1',
+    name: "a fresh link does not store the account's e-mail",
+    file: RESET_REQUEST,
+    find: '    email: user.email.toLowerCase(),\n',
+    replace: '',
+    run: BINDING_SPEC,
+    kills: [R4A],
+  },
+  {
+    id: 'B2',
+    name: "the link is not checked against the account's e-mail",
+    file: RESET_COMMIT,
+    find: 'if (!account || !resetTokenBindsToAccount(resetToken, account)) {',
+    replace: 'if (!account) {',
+    run: BINDING_SPEC,
+    kills: [R4B],
+  },
+  {
+    id: 'B3',
+    name: 'a link with no e-mail is accepted',
+    file: RESET_COMMIT,
+    find: "  if (typeof resetToken.email !== 'string' || resetToken.email === '') {\n    return false;\n  }",
+    replace:
+      "  if (typeof resetToken.email !== 'string' || resetToken.email === '') {\n    return true;\n  }",
+    run: BINDING_SPEC,
+    kills: [R4E1, R4E2],
+  },
+  {
+    id: 'B4',
+    name: 'a link issued before the last credential change is accepted',
+    file: RESET_COMMIT,
+    find: 'if (!isLocalAccount(account) || isResetTokenSpent(resetToken, account)) {',
+    replace: 'if (!isLocalAccount(account)) {',
+    run: BINDING_SPEC,
+    kills: [R4C, R4C2, R4G],
+  },
+  {
+    id: 'B5',
+    name: 'an account that signs in elsewhere can be given a password',
+    file: RESET_COMMIT,
+    find: 'if (!isLocalAccount(account) || isResetTokenSpent(resetToken, account)) {',
+    replace: 'if (isResetTokenSpent(resetToken, account)) {',
+    run: BINDING_SPEC,
+    kills: [R4F],
+  },
+  {
+    id: 'B6',
+    name: 'the reset does not record its credential change',
+    file: RESET_COMMIT,
+    find: '      credentialsChangedAt: deps.now?.() ?? new Date(),\n',
+    replace: '',
+    run: BINDING_SPEC,
+    kills: [R4G],
+  },
+  {
+    id: 'B7',
+    name: 'the reset write is not conditioned on what it read',
+    file: AUTH_SERVICE,
+    find: 'updateUser(id, { ...update, mustChangePassword: false }, expectedState),',
+    replace: 'updateUser(id, { ...update, mustChangePassword: false }),',
+    run: BINDING_SPEC,
+    kills: [R4D],
+  },
+  {
+    id: 'B8',
+    name: 'updateUser ignores the expected state',
+    file: USER_METHODS,
+    find: '    if (expectedState) {\n',
+    replace: '    if (expectedState && process.env.NEVER_SET_302) {\n',
+    run: BINDING_SPEC,
+    kills: [R4D],
+  },
+  {
+    id: 'B9',
+    name: 'a self change does not record its credential change',
+    file: CHANGE_PASSWORD,
+    find: '      mustChangePassword: false,\n      credentialsChangedAt: new Date(),\n',
+    replace: '      mustChangePassword: false,\n',
+    run: BINDING_SPEC,
+    kills: [R4C],
+  },
+  {
+    id: 'B10',
+    name: "an Admin's reset does not record its credential change",
+    file: ADMIN_USERS,
+    find: '      mustChangePassword: true,\n      credentialsChangedAt: new Date(),\n    });',
+    replace: '      mustChangePassword: true,\n    });',
+    run: BINDING_SPEC,
+    kills: [R4C2, R4D],
+  },
+  {
+    id: 'B11',
+    name: 'an Admin-created account does not record its credential change',
+    file: ADMIN_USERS,
+    find: '          mustChangePassword: true,\n          credentialsChangedAt: new Date(),\n',
+    replace: '          mustChangePassword: true,\n',
+    run: BINDING_SPEC,
+    kills: [R4H],
+  },
+];
+
+const args = process.argv.slice(2);
+let only;
+for (let i = 0; i < args.length; i += 1) {
+  const arg = args[i];
+  if (arg.startsWith('--only=')) {
+    only = arg.slice('--only='.length);
+  } else if (arg === '--only' && args[i + 1] !== undefined && !args[i + 1].startsWith('--')) {
+    only = args[i + 1];
+    i += 1;
+  } else {
+    console.log(
+      `FAIL usage: node scripts/mindstone-two-factor-reset-mutation.mjs [--only <ids>] (got ${JSON.stringify(arg)})`,
+    );
+    process.exit(2);
+  }
+}
+const wanted = only === undefined ? undefined : only.split(',').filter(Boolean);
+if (wanted && wanted.length === 0) {
+  console.log('FAIL --only names no mutant');
+  process.exit(1);
+}
+const selected = wanted
+  ? MUTANTS.filter((m) => wanted.some((w) => m.id === w || m.name.includes(w)))
+  : MUTANTS;
+if (selected.length === 0) {
+  console.log(`FAIL no mutant matches --only ${JSON.stringify(only)}`);
+  process.exit(1);
+}
+
+const scratch = mkdtempSync(join(tmpdir(), 'mindstone-two-factor-reset-mutation-'));
+
+/** Each file mutated and not yet restored, with its original text. */
+const mutated = new Map();
+
+/** Writes every mutated file back; a file that can't be written is named, with the command that restores it. */
+function restoreAll() {
+  let rebuild = false;
+  for (const [path, original] of mutated) {
+    try {
+      writeFileSync(path, original);
+      mutated.delete(path);
+      rebuild ||= buildFor(path) != null;
+    } catch (error) {
+      console.log(
+        `FAIL could not restore ${path} (${error.message}); run: git checkout -- ${path}`,
+      );
+    }
+  }
+  if (rebuild) buildApi();
+}
+
+/** Stops the run at once: every file restored, the scratch folder removed, exit 130 (SIGINT) or 143 (SIGTERM). */
+function stop(signal) {
+  restoreAll();
+  rmSync(scratch, { recursive: true, force: true });
+  console.log(`\nstopped by ${signal}: every mutated file restored`);
+  process.exit(signal === 'SIGINT' ? 130 : 143);
+}
+
+// A thrown error, or any exit not through stop(), still restores (the exit handler runs synchronously).
+process.on('exit', restoreAll);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop(signal));
+
+/** Lets a signal that arrived while a spec ran be handled before the next step. */
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+/** Throws when a .ts or .tsx file does not parse as TypeScript. */
+function checkParses(path) {
+  const result = ts.transpileModule(readFileSync(path, 'utf8'), {
+    fileName: path,
+    reportDiagnostics: true,
+    compilerOptions: {
+      jsx: ts.JsxEmit.ReactJSX,
+      target: ts.ScriptTarget.ES2020,
+      module: ts.ModuleKind.ESNext,
+    },
+  });
+  const errors = (result.diagnostics ?? []).filter(
+    (d) => d.category === ts.DiagnosticCategory.Error,
+  );
+  if (errors.length) {
+    throw new Error(ts.flattenDiagnosticMessageText(errors[0].messageText, ' '));
+  }
+}
+
+/** Runs one spec ({ cwd, spec, args }); returns { name -> { status, assertion } } and whether the suite ran. */
+function runSpec({ cwd, spec, args = [] }, names) {
+  const out = join(scratch, `jest-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
+  const run = spawnSync(
+    'npx',
+    ['jest', spec, ...args, '--json', `--outputFile=${out}`, '--silent'],
+    {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, CI: '1' },
+    },
+  );
+  // A Ctrl-C reaches jest too (the whole process group): stop here rather than read its death as a result.
+  if (run.signal === 'SIGINT' || run.signal === 'SIGTERM') stop(run.signal);
+  let report;
+  try {
+    report = JSON.parse(readFileSync(out, 'utf8'));
+  } catch {
+    return { ran: false, results: {} };
+  }
+  const suite = report.testResults[0];
+  const ran =
+    Boolean(suite) &&
+    !/Test suite failed to run/.test(suite.message ?? '') &&
+    report.numRuntimeErrorTestSuites === 0;
+  const results = {};
+  for (const name of names) {
+    const found = suite?.assertionResults?.find((r) => r.fullName === name);
+    results[name] = found
+      ? {
+          status: found.status,
+          assertion: (found.failureDetails ?? []).some((d) => d && d.matcherResult),
+        }
+      : { status: 'missing', assertion: false };
+  }
+  return { ran, results };
+}
+
+let problems = 0;
+const rows = [];
+
+console.log('-- build @librechat/data-schemas and @librechat/api from the unmutated source');
+buildApi();
+console.log('-- control run (unmutated)');
+for (const run of [...new Set(selected.map((m) => m.run))]) {
+  const controlNames = [...new Set(selected.filter((m) => m.run === run).flatMap((m) => m.kills))];
+  const control = runSpec(run, controlNames);
+  await tick();
+  for (const name of controlNames) {
+    if (!control.ran || control.results[name].status !== 'passed') {
+      problems += 1;
+      console.log(
+        `FAIL control: "${name}" is ${control.ran ? control.results[name].status : 'not run'} on the unmutated code`,
+      );
+    }
+  }
+}
+if (problems) {
+  rmSync(scratch, { recursive: true, force: true });
+  process.exit(1);
+}
+console.log('ok control: every named test passes on the unmutated code');
+
+for (const mutant of selected) {
+  const path = join(ROOT, mutant.file);
+  const original = readFileSync(path, 'utf8');
+  const count = original.split(mutant.find).length - 1;
+  if (count !== 1) {
+    problems += 1;
+    console.log(
+      `FAIL ${mutant.id} ${mutant.name}: its text is found ${count} times in ${mutant.file}`,
+    );
+    rows.push([mutant.id, mutant.name, 'NOT APPLIED']);
+    continue;
+  }
+  mutated.set(path, original);
+  writeFileSync(path, original.replace(mutant.find, mutant.replace));
+  let verdict = 'SURVIVED';
+  try {
+    if (path.endsWith('.js')) execFileSync(process.execPath, ['--check', path], { stdio: 'pipe' });
+    if (/\.tsx?$/.test(path)) checkParses(path);
+    // The api workspace reads @librechat/api and data-schemas from their builds: rebuild with the mutant in.
+    if (buildFor(path) && mutant.run.cwd === join(ROOT, 'api')) buildApi();
+    const { ran, results } = runSpec(mutant.run, mutant.kills);
+    const killedBy = [];
+    if (!ran) {
+      console.log(`   ${mutant.id}: ${mutant.run.spec} did not run (crash, not a kill)`);
+    }
+    for (const name of ran ? mutant.kills : []) {
+      const result = results[name];
+      if (result.status === 'failed' && result.assertion) killedBy.push(`"${name}"`);
+      else if (result.status === 'failed')
+        console.log(
+          `   ${mutant.id}: "${name}" failed without an assertion (an error, not a kill)`,
+        );
+    }
+    if (killedBy.length) {
+      verdict = 'KILLED';
+      console.log(`ok ${mutant.id} ${mutant.name}: killed by ${killedBy.join('; ')}`);
+    } else {
+      problems += 1;
+      console.log(`FAIL ${mutant.id} ${mutant.name}: survived`);
+    }
+  } catch (error) {
+    problems += 1;
+    verdict = 'INVALID';
+    console.log(`FAIL ${mutant.id} ${mutant.name}: ${error.message.split('\n')[0]} (not a kill)`);
+  } finally {
+    writeFileSync(path, original);
+    mutated.delete(path);
+    if (buildFor(path) && mutant.run.cwd === join(ROOT, 'api')) buildApi();
+  }
+  rows.push([mutant.id, mutant.name, verdict]);
+  await tick();
+}
+
+rmSync(scratch, { recursive: true, force: true });
+console.log('\n| Mutant | What it changes | Result |\n|---|---|---|');
+for (const [id, name, verdict] of rows) console.log(`| ${id} | ${name} | ${verdict} |`);
+console.log(
+  problems
+    ? `\nmutation check: ${problems} problem(s)`
+    : `\nmutation check: all ${rows.length} mutants killed`,
+);
+process.exit(problems ? 1 : 0);
