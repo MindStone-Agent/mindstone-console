@@ -945,6 +945,9 @@ describe('requestPasswordReset', () => {
 });
 
 describe('resetPassword', () => {
+  /** A password reset names its account by one 24-hex id. */
+  const RESET_USER_ID = '6b3086ec2f1d4a0b9c8e7f61';
+
   beforeEach(() => {
     jest.clearAllMocks();
     checkEmailConfig.mockReturnValue(false);
@@ -959,23 +962,23 @@ describe('resetPassword', () => {
       if (query.type === null && query.email === null && query.identifier === null) {
         return null;
       }
-      return { token: verificationHash, userId: 'user-reset', email: 'user@example.com' };
+      return { token: verificationHash, userId: RESET_USER_ID, email: 'user@example.com' };
     });
     updateUser.mockResolvedValue({ email: 'user@example.com' });
 
-    const result = await resetPassword('user-reset', 'verification-token', 'new-password');
+    const result = await resetPassword(RESET_USER_ID, 'verification-token', 'new-password');
 
     expect(result).toBeInstanceOf(Error);
     expect(findToken).toHaveBeenCalledWith(
       {
-        userId: 'user-reset',
+        userId: RESET_USER_ID,
         type: 'password_reset',
       },
       { sort: { createdAt: -1 } },
     );
     expect(findToken).toHaveBeenCalledWith(
       {
-        userId: 'user-reset',
+        userId: RESET_USER_ID,
         email: null,
         identifier: null,
         type: null,
@@ -990,17 +993,17 @@ describe('resetPassword', () => {
     const resetHash = bcrypt.hashSync('reset-token', 10);
     findToken.mockResolvedValue({
       token: resetHash,
-      userId: 'user-reset',
+      userId: RESET_USER_ID,
       type: 'password_reset',
     });
     updateUser.mockResolvedValue({ email: 'user@example.com' });
 
-    const result = await resetPassword('user-reset', 'reset-token', 'new-password');
+    const result = await resetPassword(RESET_USER_ID, 'reset-token', 'new-password');
 
     expect(result).toEqual({ message: 'Password reset was successful' });
     expect(findToken).toHaveBeenCalledWith(
       {
-        userId: 'user-reset',
+        userId: RESET_USER_ID,
         type: 'password_reset',
       },
       { sort: { createdAt: -1 } },
@@ -1013,16 +1016,20 @@ describe('resetPassword', () => {
 
   it('clears a temporary password and ends every session from before the reset (MindStone Console #160)', async () => {
     const resetHash = bcrypt.hashSync('reset-token', 10);
-    findToken.mockResolvedValue({ token: resetHash, userId: 'user-reset', type: 'password_reset' });
+    findToken.mockResolvedValue({
+      token: resetHash,
+      userId: RESET_USER_ID,
+      type: 'password_reset',
+    });
     updateUser.mockResolvedValue({ email: 'user@example.com' });
 
-    await resetPassword('user-reset', 'reset-token', 'new-password');
+    await resetPassword(RESET_USER_ID, 'reset-token', 'new-password');
 
     expect(updateUser).toHaveBeenCalledWith(
-      'user-reset',
+      RESET_USER_ID,
       expect.objectContaining({ mustChangePassword: false }),
     );
-    expect(deleteAllUserSessions).toHaveBeenCalledWith({ userId: 'user-reset' });
+    expect(deleteAllUserSessions).toHaveBeenCalledWith({ userId: RESET_USER_ID });
   });
 
   it('should accept legacy reset tokens without affecting verification-shaped tokens', async () => {
@@ -1034,26 +1041,26 @@ describe('resetPassword', () => {
       if (query.type === null && query.email === null && query.identifier === null) {
         return {
           token: legacyResetHash,
-          userId: 'user-reset',
+          userId: RESET_USER_ID,
         };
       }
       return null;
     });
     updateUser.mockResolvedValue({ email: 'user@example.com' });
 
-    const result = await resetPassword('user-reset', 'legacy-reset-token', 'new-password');
+    const result = await resetPassword(RESET_USER_ID, 'legacy-reset-token', 'new-password');
 
     expect(result).toEqual({ message: 'Password reset was successful' });
     expect(findToken).toHaveBeenCalledWith(
       {
-        userId: 'user-reset',
+        userId: RESET_USER_ID,
         type: 'password_reset',
       },
       { sort: { createdAt: -1 } },
     );
     expect(findToken).toHaveBeenCalledWith(
       {
-        userId: 'user-reset',
+        userId: RESET_USER_ID,
         email: null,
         identifier: null,
         type: null,
