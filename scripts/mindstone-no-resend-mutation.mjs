@@ -5,7 +5,8 @@
  *   and a chat view that mounts again on a submission it started re-attaches to its stream instead of re-sending;
  * - the retry ceiling reads a new chat's saved reply back (the port of upstream LibreChat 582662635, #18531);
  * - api/server/controllers/agents/request.js answers a first message whose conversation is already saved as
- *   settled, and refuses the start (503) when that lookup fails.
+ *   settled, refuses the start (503) when that lookup fails, and gives chat start's access refusal when the
+ *   derived conversation is another user's.
  *
  * Each mutant puts back one thing the change took out (or removes one clear that was already there), and its named
  * tests must then fail on an assertion. A mutant counts as killed only when all of this holds:
@@ -124,11 +125,10 @@ const MUTANTS = [
   },
   {
     id: 'M2',
-    name: 'a turn that ends in a server-sent error keeps the submission',
-    edits: [ERROR_CLEAR],
-    // No real-gateway row reaches a server-sent error event on demand: a failed model call ends through the normal
-    // finish (E1 shows that path). The jest row covers this one.
-    kills: [hook('clears the submission when the turn ends in an error')],
+    name: 'a turn that ends in a server-sent error keeps the submission (re-attach off)',
+    build: 'build:client',
+    edits: [ERROR_CLEAR, REATTACH_OFF],
+    kills: [hook('clears the submission when the turn ends in an error'), browser('E2:')],
     killsAll: true,
   },
   {
@@ -264,6 +264,25 @@ const MUTANTS = [
         'answers a re-sent first message whose conversation is saved and has no job as settled, and starts nothing',
       ),
       browser('A1:'),
+    ],
+    killsAll: true,
+  },
+  {
+    id: 'M11',
+    name: "the saved-conversation lookup unscoped: another user's conversation under the derived id is settled",
+    edits: [
+      {
+        file: CONTROLLER,
+        find: '      savedConversation = await getConvo(userId, conversationId);\n',
+        replace:
+          "      savedConversation = await searchConversation(conversationId, 'conversationId user');\n",
+      },
+    ],
+    kills: [
+      controller(
+        'refuses a first message whose derived conversation belongs to another user, and starts nothing',
+      ),
+      browser('D2:'),
     ],
     killsAll: true,
   },

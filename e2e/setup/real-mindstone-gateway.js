@@ -148,7 +148,11 @@ function stopAll() {
 }
 process.on('exit', stopAll);
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.on(signal, () => process.exit(signal === 'SIGINT' ? 130 : 143));
+  process.on(signal, () => {
+    // A stopped harness leaves a trace: which signal, and which process sent the run here.
+    log(`stopping on ${signal} (pid ${process.pid}, parent ${process.ppid})`);
+    process.exit(signal === 'SIGINT' ? 130 : 143);
+  });
 }
 
 function buildMsa() {

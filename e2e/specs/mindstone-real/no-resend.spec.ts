@@ -20,10 +20,15 @@
  *   E1  a follow-up whose model call fails (the gateway's error is the reply), then Back and Forward: nothing
  *       is sent. The turn ends through the normal finish; a server-sent error event is covered by the jest rows
  *   N4  a first turn whose stream answers 404 (the job already finished), then Back and Forward: nothing is sent
+ *   E2  a follow-up whose stream answers with a server-sent error event (the page's route answers it once the job
+ *       is over), then Back and Forward: nothing is sent
+ *   D2  a first message whose derived conversation is held by another user (put there in MongoDB, which today's
+ *       id derivation never produces): chat start's access refusal, nothing starts, the other user's chat untouched
  */
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import path from 'node:path';
+import { v5 as uuidv5 } from 'uuid';
 import { Constants } from 'librechat-data-provider';
 import { expect, test } from '@playwright/test';
 import type { Page, Request, Route } from '@playwright/test';
@@ -39,6 +44,8 @@ const ROOT = path.resolve(__dirname, '../../..');
 const BASE = process.env.E2E_BASE_URL as string;
 const CHAT = /\/api\/agents\/chat\/MindStone$/;
 const DB_NAME = 'MindStoneRemount';
+/** The namespace the Console derives a new conversation's id with (api/server/controllers/agents/request.js). */
+const NEW_CONVERSATION_NAMESPACE = 'd7f2518c-94b8-4fe8-97ad-2d4bdb2c9f43';
 const LINK = '/c/new?endpoint=MindStone&model=mindstone/analyst';
 const run = Date.now().toString(36);
 
@@ -582,4 +589,119 @@ test('N4: a first turn whose stream answers 404, then Back and Forward: nothing 
   } finally {
     await control('POST', '/__control/latency', {});
   }
+});
+
+/** Waits, inside a route, until the server says the job for this stream request is over. */
+async function untilJobOver(tab: Page, request: Request) {
+  const id = new URL(request.url()).pathname.split('/').pop() as string;
+  const { token } = await session(tab);
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const status = await tab.request.get(`/api/agents/chat/status/${id}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const json = await status.json().catch(() => ({}));
+    if (status.status() === 200 && json.active === false) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+test('E2: a follow-up whose stream answers with a server-sent error event, then Back and Forward: nothing is sent', async ({
+  browser,
+}) => {
+  const tab = await login(browser, 'admin');
+  const posts = watchPosts(tab);
+  await openChatFromSetup(tab);
+  await send(tab, `E2-FIRST-${run}`);
+  await replyShown(tab);
+  await tab.waitForURL(/\/c\/[0-9a-f-]{36}/);
+  let armed = true;
+  // The follow-up's stream request gets a server-sent error event, once its job is over.
+  await tab.route('**/api/agents/chat/stream/**', async (route: Route, request: Request) => {
+    if (!armed) {
+      await route.continue();
+      return;
+    }
+    armed = false;
+    await untilJobOver(tab, request);
+    await route.fulfill({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' },
+      body: `event: error\ndata: ${JSON.stringify({ text: `E2-FORCED-ERROR-${run}` })}\n\n`,
+    });
+  });
+  await send(tab, `E2-NEXT-${run}`);
+  await startedOnce(posts, `E2-NEXT-${run}`);
+  // The page shows the error card for the turn.
+  await expect(tab.getByRole('alert').last()).toBeVisible({ timeout: 30_000 });
+  await expect(tab.getByTestId('send-button')).toBeVisible({ timeout: 30_000 });
+  await tab.waitForTimeout(2000);
+  const gateway = (await counts()).gatewayChat;
+
+  const after = await backThenForward(tab, posts, `E2-FIRST-${run}`);
+  expect(after).toEqual([]);
+  expect((await counts()).gatewayChat).toBe(gateway);
+  await tab.context().close();
+});
+
+test("D2: a first message whose derived conversation is another user's gets chat start's access refusal, and nothing starts", async ({
+  browser,
+}) => {
+  const holder = await login(browser, 'admin');
+  const holderId = (await session(holder)).id;
+  await holder.context().close();
+
+  const tab = await login(browser, 'two');
+  const posts = watchPosts(tab);
+  await tab.goto(LINK);
+  await expect(tab.getByTestId('text-input')).toBeVisible({ timeout: 30_000 });
+  await send(tab, `D2-TEMPLATE-${run}`);
+  await replyShown(tab);
+  const template = await startedOnce(posts, `D2-TEMPLATE-${run}`);
+  const { id: callerId, token } = await session(tab);
+  const clientRequestId = `d2-${run}-request`;
+  const conversationId = uuidv5(`${callerId}:${clientRequestId}`, NEW_CONVERSATION_NAMESPACE);
+
+  // Another user's conversation under the id this request derives.
+  const { MongoClient } = await import('mongodb');
+  const client = await MongoClient.connect(mongo?.getUri() as string);
+  try {
+    const conversations = client.db(DB_NAME).collection('conversations');
+    await conversations.insertOne({
+      conversationId,
+      user: holderId,
+      title: `D2-HELD-${run}`,
+      endpoint: 'MindStone',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const before = JSON.stringify(await conversations.findOne({ conversationId, user: holderId }));
+    const countsBefore = await counts();
+
+    const answer = await sendAgain(tab, token, template, {
+      ...template.body,
+      text: `D2-REFUSED-${run}`,
+      clientRequestId,
+      messageId: `d2-${run}-message`,
+    });
+    const text = await answer.text();
+    expect(text).toContain('User not authorized for this conversation');
+    expect(text).not.toContain('"status":"settled"');
+    expect(text).not.toContain('"status":"started"');
+    expect(text).not.toContain(`D2-HELD-${run}`);
+
+    await tab.waitForTimeout(4000);
+    const countsAfter = await counts();
+    expect(countsAfter.gatewayChat).toBe(countsBefore.gatewayChat);
+    expect(countsAfter.modelCalls).toBe(countsBefore.modelCalls);
+    expect(JSON.stringify(await conversations.findOne({ conversationId, user: holderId }))).toBe(
+      before,
+    );
+    expect(await conversations.findOne({ conversationId, user: callerId })).toBeNull();
+  } finally {
+    await client.close();
+  }
+  await tab.context().close();
 });

@@ -53,13 +53,15 @@ const {
   getMCPRequestContext,
   cleanupMCPRequestContextForReq,
 } = require('~/server/services/MCPRequestContext');
-const { logViolation } = require('~/cache');
+const { logViolation, getLogStores } = require('~/cache');
+const denyRequest = require('~/server/middleware/denyRequest');
 const { recordScheduleOutcome, isScheduleLive } = require('~/server/services/Schedules');
 const {
   saveMessage,
   saveConvo,
   getMessages,
   getConvo,
+  searchConversation,
   getAgentEventActorSnapshot,
   commitAgentEventActorState,
   storeAgentEventActorSuspension,
@@ -1179,6 +1181,49 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         },
         generationProtocolVersion,
       );
+    }
+    if (savedConversation == null) {
+      /** Not this user's: whose is it? The id is derived from the caller's own user id, so another
+       * user can't hold it today; this is here in case that derivation ever changes. Someone
+       * else's conversation gets the same refusal chat start's access check gives
+       * (middleware/validate/convoAccess.js), and nothing starts. */
+      let holder;
+      try {
+        holder = await searchConversation(conversationId, 'conversationId user');
+      } catch (err) {
+        logger.error(
+          '[ResumableAgentController] Could not check who holds this first message conversation; asking the client to retry',
+          err,
+        );
+        res.set('Retry-After', '1');
+        startupTelemetry?.end('rejected');
+        return sendGenerationJson(
+          res,
+          503,
+          {
+            code: 'SERVER_NOT_READY',
+            error: 'The conversation could not be checked. Please retry shortly.',
+          },
+          generationProtocolVersion,
+        );
+      }
+      if (holder != null && holder.user !== userId) {
+        const errorMessage = {
+          type: ViolationTypes.CONVO_ACCESS,
+          error: 'User not authorized for this conversation',
+        };
+        startupTelemetry?.end('rejected');
+        if (getLogStores(ViolationTypes.CONVO_ACCESS)) {
+          await logViolation(
+            req,
+            res,
+            ViolationTypes.CONVO_ACCESS,
+            errorMessage,
+            process.env.CONVO_ACCESS_VIOLATION_SCORE ?? 0,
+          );
+        }
+        return await denyRequest(req, res, errorMessage);
+      }
     }
     /** A live job for it means this process still owns the turn: the claim below attaches a
      * retry to it ("resumed"). Only a saved conversation with no job left is settled here; a job
