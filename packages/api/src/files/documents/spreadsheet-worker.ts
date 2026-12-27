@@ -1,9 +1,17 @@
+import { Socket } from 'node:net';
 import { read, utils, SSF } from 'xlsx';
 import { readFile, stat } from 'node:fs/promises';
+import type { SpreadsheetReply } from './reply-frame';
 import { workbookToText, SPREADSHEET_LIMITS, SpreadsheetLimitError } from './workbook';
 import { assertSafeZipSize, ZipBombError } from './zipSafety';
+import { encodeReply } from './reply-frame';
 
-export type SpreadsheetReply = { ok: true; text: string } | { ok: false; limited: boolean };
+/** Writes the one reply frame to the socket pair at fd 3, and then has nothing left to do. */
+function send(reply: SpreadsheetReply): void {
+  const channel = new Socket({ fd: 3, readable: false, writable: true });
+  channel.on('error', () => process.exit(1));
+  channel.end(encodeReply(reply));
+}
 
 async function run(filePath: string): Promise<void> {
   let reply: SpreadsheetReply;
@@ -51,7 +59,7 @@ async function run(filePath: string): Promise<void> {
       limited: error instanceof SpreadsheetLimitError || error instanceof ZipBombError,
     };
   }
-  process.send?.(reply, () => process.disconnect());
+  send(reply);
 }
 
 void run(process.argv[2]);
