@@ -151,8 +151,17 @@ describe.each([
     const subscribe = jest.spyOn(GenerationJobManager, 'subscribe');
     const subscribeWithResume = jest.spyOn(GenerationJobManager, 'subscribeWithResume');
 
-    const other = answerOf(await call('get', `/chat/stream/${id}`, caller));
-    const missing = await missingAnswer('get', (m) => `/chat/stream/${m}`, caller);
+    /** A stream that attached would never end: bound it, so that reads as a wrong answer. */
+    const bounded = (path) =>
+      call('get', path, caller)
+        .timeout({ deadline: 5000 })
+        .catch((error) => ({
+          status: 'attached (no answer in 5 s)',
+          headers: {},
+          text: error.message,
+        }));
+    const other = answerOf(await bounded(`/chat/stream/${id}`));
+    const missing = answerOf(await bounded(`/chat/stream/${nextId('nothing-here')}`));
 
     expect(other).toEqual(missing);
     expect(other.status).toBe(404);
@@ -308,6 +317,48 @@ describe.each([
     const queue = await GenerationJobManager.steering.peek(id);
     expect(queue.map((item) => item.steerId)).toEqual([steerId]);
     expect((await GenerationJobManager.getJob(id)).createdAt).toBe(job.createdAt);
+  });
+
+  it.each([
+    ['POST /chat/abort', '/chat/abort', (c) => ({ conversationId: c, generationCreatedAt: 1 })],
+    [
+      'POST /chat/steer/cancel',
+      '/chat/steer/cancel',
+      (c) => ({ conversationId: c, steerId: 's', generationCreatedAt: 1 }),
+    ],
+    [
+      'POST /chat/steer/arm',
+      '/chat/steer/arm',
+      (c) => ({ conversationId: c, steerId: 's', generationCreatedAt: 1 }),
+    ],
+  ])('%s with a stale epoch still answers as a missing one', async (_name, path, body) => {
+    const { id } = await startGeneration('epoch', {
+      generationProtocolVersion: 2,
+      preemptCapable: true,
+    });
+    const other = answerOf(await call('post', path, caller, body(id)));
+    const missing = await missingAnswer('post', () => path, caller, body);
+    expect({ ...other, body: other.body.replace(id, '<id>') }).toEqual({
+      ...missing,
+      body: missing.body.replace(/nothing-here-\d+/, '<id>'),
+    });
+  });
+
+  it('POST /chat/steer on a finished v2 generation, from a v2 client, answers as no active run', async () => {
+    const { id, job } = await startGeneration('steer-done-v2', { generationProtocolVersion: 2 });
+    await GenerationJobManager.completeJob(id, undefined, job.createdAt);
+    const v2 = (body) => {
+      let req = request(app).post('/api/agents/chat/steer').set('x-test-user', caller.user);
+      if (caller.tenant) {
+        req = req.set('x-test-tenant', caller.tenant);
+      }
+      return req.set('x-librechat-generation-protocol', '2').send(body);
+    };
+    const other = answerOf(await v2({ conversationId: id, text: 'from someone else' }));
+    const missing = answerOf(
+      await v2({ conversationId: nextId('nothing-here'), text: 'from someone else' }),
+    );
+    expect(other).toEqual(missing);
   });
 
   it("POST /chat/steer/arm answers as not armed and leaves A's steer unarmed", async () => {

@@ -34,8 +34,11 @@ export function isOwnedBy(
   return record.tenantId == null || record.tenantId === user.tenantId;
 }
 
+/** Anything carrying a generation's owner fields in its metadata. */
+type OwnerCarrying = { metadata?: GenerationOwnerFields | null };
+
 /** The slice of the generation job manager needed to read one generation by its id. */
-export interface GenerationReader<T extends OwnedJob = OwnedJob> {
+export interface GenerationReader<T extends OwnerCarrying = OwnedJob> {
   getJob: (streamId: string) => Promise<T | null | undefined>;
 }
 
@@ -44,7 +47,7 @@ export interface GenerationReader<T extends OwnedJob = OwnedJob> {
  * another tenant's, or one with no recorded owner) comes back exactly as a missing one, so every
  * route that names a generation reads it through here first and answers both the same way.
  */
-export async function getOwnedGeneration<T extends OwnedJob>(
+export async function getOwnedGeneration<T extends OwnerCarrying>(
   streamId: string,
   user: GenerationCaller | null | undefined,
   control: GenerationReader<T>,

@@ -39,6 +39,7 @@ const CHAT = 'api/server/routes/agents/chat.js';
 const RESUME = 'api/server/controllers/agents/resume.js';
 const CHAT_START = 'api/server/controllers/agents/request.js';
 const MESSAGES = 'api/server/middleware/messageValidation.js';
+const CODE_MOVE = 'packages/api/src/code/http.ts';
 
 const apiSpec = (spec) => ({ cwd: join(ROOT, 'api'), spec });
 const ASSISTANTS_SPEC = apiSpec('server/routes/assistants/stopOwner.spec.js');
@@ -46,6 +47,9 @@ const DOOR_SPEC = apiSpec('server/routes/agents/__tests__/generationOwner.spec.j
 const ROUTER_SPEC = apiSpec('server/routes/agents/__tests__/chatStartOwner.spec.js');
 const CONTEXT_SPEC = apiSpec('server/routes/agents/__tests__/resumeContextOwner.spec.js');
 const MESSAGES_SPEC = apiSpec('server/routes/__tests__/messages-get-real-validation.spec.js');
+const CODE_MOVE_SPEC = apiSpec('server/routes/__tests__/codeEnvironmentMoveOwner.spec.js');
+const CODE_MOVE_ROW =
+  "the code-environment move: only the caller's own generation holds it a running generation of another user at the id answers exactly as no generation";
 const UNIT_SPEC = {
   cwd: join(ROOT, 'packages/api'),
   spec: 'src/user/generations.spec.ts',
@@ -130,7 +134,10 @@ const MUTANTS = [
     find: '  const job = await ownedGenerationOrMissing(req, streamId);',
     replace: '  const job = await GenerationJobManager.getJob(streamId);',
     run: DOOR_SPEC,
-    kills: [doorRow('GET /chat/stream/:id answers as a missing stream and attaches nothing')],
+    kills: [
+      doorRow('GET /chat/stream/:id answers as a missing stream and attaches nothing'),
+      doorRow('GET /chat/stream/:id with a stale epoch still answers as a missing stream'),
+    ],
   },
   {
     id: 'D2',
@@ -237,6 +244,15 @@ const MUTANTS = [
       "GET /api/messages/:conversationId with real validation middleware a conversation with no saved row whose live generation is someone else's reads as a missing conversation for another user, and reads no messages",
     ],
   },
+  {
+    id: 'D11',
+    name: 'the code-environment move reads the generation without the door',
+    file: CODE_MOVE,
+    find: 'getOwnedGeneration(conversationId, { id: userId, tenantId }, generations),',
+    replace: 'generations.getJob(conversationId),',
+    run: CODE_MOVE_SPEC,
+    kills: [CODE_MOVE_ROW],
+  },
   // A state check moved ahead of the owner check: the epoch answer would tell B a run is there.
   {
     id: 'E1',
@@ -315,6 +331,50 @@ const MUTANTS = [
     replace: '  return true;',
     run: CONTEXT_SPEC,
     kills: [`${CONTEXT} same user id in another tenant: answered as no job`],
+  },
+  {
+    id: 'E4',
+    name: "POST /chat/abort checks the epoch of someone else's generation before the door",
+    file: AGENTS,
+    find: '    let job = jobStreamId ? await ownedGenerationOrMissing(req, jobStreamId) : null;',
+    replace:
+      "    const raw = jobStreamId ? await GenerationJobManager.getJob(jobStreamId) : null;\n    if (raw && generationCreatedAt != null && raw.createdAt !== generationCreatedAt) {\n      return sendGenerationJson(res, 409, { code: 'RUN_REPLACED' }, requestProtocolVersion);\n    }\n    let job = jobStreamId ? await ownedGenerationOrMissing(req, jobStreamId) : null;",
+    run: DOOR_SPEC,
+    kills: [doorRow('POST /chat/abort with a stale epoch still answers as a missing one')],
+  },
+  {
+    id: 'E5',
+    name: "POST /chat/steer answers someone else's finished generation before the door",
+    file: STEERING,
+    find: "receipt, so this route answers both exactly as it answers a missing run. */\n  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);\n  if (protocol.value === 2 && typeof clientSteerId === 'string') {",
+    replace:
+      "receipt, so this route answers both exactly as it answers a missing run. */\n  const raw = await GenerationJobManager.getJob(streamId);\n  if (raw && (raw.status === 'complete' || raw.status === 'error' || raw.status === 'aborted')) {\n    capProtocolToJob(protocol, raw);\n    return { status: 404, body: { code: 'NO_ACTIVE_RUN' } };\n  }\n  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);\n  if (protocol.value === 2 && typeof clientSteerId === 'string') {",
+    run: DOOR_SPEC,
+    kills: [
+      doorRow(
+        'POST /chat/steer on a finished v2 generation, from a v2 client, answers as no active run',
+      ),
+    ],
+  },
+  {
+    id: 'E6',
+    name: "POST /chat/steer/cancel checks the epoch of someone else's generation before the door",
+    file: STEERING,
+    find: '  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);\n  let sawReceipt = false;',
+    replace:
+      "  const raw = await GenerationJobManager.getJob(streamId);\n  if (raw && expectedGeneration.value != null && raw.createdAt !== expectedGeneration.value) {\n    return { status: 409, body: { code: 'RUN_REPLACED' } };\n  }\n  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);\n  let sawReceipt = false;",
+    run: DOOR_SPEC,
+    kills: [doorRow('POST /chat/steer/cancel with a stale epoch still answers as a missing one')],
+  },
+  {
+    id: 'E7',
+    name: "POST /chat/steer/arm checks the epoch of someone else's generation before the door",
+    file: STEERING,
+    find: 'the same `armed: false`. */\n  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);',
+    replace:
+      "the same `armed: false`. */\n  const raw = await GenerationJobManager.getJob(streamId);\n  if (raw && expectedGeneration.value != null && raw.createdAt !== expectedGeneration.value) {\n    capProtocolToJob(protocol, raw);\n    return { status: 409, body: { code: 'RUN_REPLACED' } };\n  }\n  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);",
+    run: DOOR_SPEC,
+    kills: [doorRow('POST /chat/steer/arm with a stale epoch still answers as a missing one')],
   },
   // Chat start: the store's owner refusal passed through as is.
   {
