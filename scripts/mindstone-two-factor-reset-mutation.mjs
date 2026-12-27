@@ -53,6 +53,9 @@ const CHANGE_PASSWORD = 'api/server/services/MindStone/changePassword.js';
 const ADMIN_USERS = 'api/server/routes/mindstoneUsers.js';
 const CODE_INPUT = 'client/src/components/Auth/BackupCodeInput.tsx';
 const RESET_PAGE = 'client/src/components/Auth/RequestPasswordReset.tsx';
+const LOCAL_STRATEGY = 'api/strategies/localStrategy.js';
+const PASSWORD = 'packages/api/src/auth/password.ts';
+const RESET_SCRIPT = 'config/reset-password.js';
 
 const apiSpec = (spec) => ({ cwd: join(ROOT, 'api'), spec });
 const clientSpec = (spec) => ({
@@ -64,6 +67,7 @@ const RECOVERY_SPEC = apiSpec('server/routes/auth.twoFactor.recovery.test.js');
 const LIMIT_SPEC = apiSpec('server/routes/auth.twoFactor.limit.test.js');
 const DELIVERY_SPEC = apiSpec('server/routes/auth.passwordReset.delivery.test.js');
 const BINDING_SPEC = apiSpec('server/routes/auth.passwordReset.binding.test.js');
+const LOCAL_SPEC = apiSpec('server/routes/auth.localPassword.test.js');
 const CONFIG_SPEC = apiSpec('server/routes/__tests__/config.spec.js');
 const CODE_INPUT_SPEC = clientSpec('src/components/Auth/__tests__/BackupCodeInput.spec.tsx');
 const RESET_PAGE_SPEC = clientSpec('src/components/Auth/__tests__/RequestPasswordReset.spec.tsx');
@@ -77,6 +81,7 @@ const R1C = R1('R1c: regenerated codes are 128-bit and salted, and sign in');
 const R1F = R1('R1f: the regenerate answer carries the new codes once, and nothing stored');
 const R1D = R1('R1d: a current secret and current 8-character codes keep working until replaced');
 const R1E = R1('R1e: one backup code admits one of two sign-ins sent at once');
+const R1G = R1('R1g: a backup code used to re-enroll is spent, and signs in no more');
 const R2 = (row) => `signed-in two-factor management is limited per user ${row}`;
 const R2A = (route) =>
   R2(
@@ -95,6 +100,9 @@ const R3C = R3('R3c: a failed send leaves no usable link, and the answer is stil
 const R3D = R3(
   'R3d: the reset service mints and returns nothing without e-mail, even past the gate',
 );
+const R3I = R3('R3i: an account that signs in through an identity provider is sent no link');
+const R3J = (shape) =>
+  R3(`R3j: an e-mail given as ${shape} gets the unknown-address answer and sends nothing`);
 const CFG = (row) => `GET /api/config: e-mail and password reset (console #302) ${row}`;
 const R3E = CFG('R3e: with no e-mail configured, e-mail and password reset are both off');
 const R3F = CFG('R3f: Mailgun counts as e-mail configured, the same as the server decides');
@@ -112,6 +120,16 @@ const R4F = R4(
 );
 const R4G = R4('R4g: a reset writes only to its account and records the credential change');
 const R4H = R4('R4h: an account an Admin creates starts with its credential change recorded');
+const R4I = R4("R4i: a link is refused once the operator's reset script has set the password");
+const R4J = R4(
+  "R4j: the operator's reset script refuses an account that signs in with single sign-on",
+);
+const R5 = (row) => `a password signs in only an account that signs in with a password ${row}`;
+const R5A = (provider) =>
+  R5(`R5a: a ${provider} account holding a password gets the answer an unknown e-mail gets`);
+const R5B = R5(
+  'R5b: an account that signs in with single sign-on then signs in only with single sign-on',
+);
 const CODE = (row) => `backup-code form validation ${row}`;
 const PAGE = (row) => `RequestPasswordReset ${row}`;
 
@@ -145,7 +163,7 @@ const MUTANTS = [
   // Rule 1: secrets, backup codes, one code one request, current credentials keep working.
   {
     id: 'T1',
-    name: 'a new secret is 80 bits again',
+    name: 'a new secret is under 128 bits',
     file: RECOVERY,
     find: 'for (const byte of randomBytes(20)) {',
     replace: 'for (const byte of randomBytes(10)) {',
@@ -154,7 +172,7 @@ const MUTANTS = [
   },
   {
     id: 'T2',
-    name: 'a backup code is 32 bits again',
+    name: 'a new backup code is under 128 bits',
     file: RECOVERY,
     find: "const code = randomBytes(16).toString('hex');",
     replace: "const code = randomBytes(4).toString('hex');",
@@ -181,7 +199,7 @@ const MUTANTS = [
   },
   {
     id: 'T5',
-    name: 'a current unsalted backup code no longer verifies',
+    name: 'a current unsalted backup code does not verify',
     file: RECOVERY,
     find: 'const legacy = /^[a-f0-9]{64}$/.test(storedHash);',
     replace: 'const legacy = false;',
@@ -190,7 +208,7 @@ const MUTANTS = [
   },
   {
     id: 'T6',
-    name: 'an 8-character backup code is no longer accepted as input',
+    name: 'an 8-character backup code is not accepted as input',
     file: RECOVERY,
     find: 'if (!/^(?:[a-f0-9]{8}|[a-f0-9]{32})$/.test(code)) {',
     replace: 'if (!/^[a-f0-9]{32}$/.test(code)) {',
@@ -199,7 +217,7 @@ const MUTANTS = [
   },
   {
     id: 'T7',
-    name: 'a used backup code can be consumed again',
+    name: 'a used backup code can be consumed a second time',
     file: USER_METHODS,
     find: '{ _id: userId, backupCodes: { $elemMatch: { codeHash, used: false } } },',
     replace: "{ _id: userId, 'backupCodes.codeHash': codeHash },",
@@ -226,7 +244,7 @@ const MUTANTS = [
   },
   {
     id: 'T8',
-    name: 'the regenerate answer carries the stored digests and salts again',
+    name: 'the regenerate answer carries the stored digests and salts',
     file: CONTROLLER,
     find: 'return res.status(200).json({ backupCodes: plainCodes });',
     replace:
@@ -341,7 +359,7 @@ const MUTANTS = [
   },
   {
     id: 'E3',
-    name: "the pages' e-mail flag is the old SMTP-with-login test",
+    name: "the pages' e-mail flag requires an SMTP username and password",
     file: CONFIG,
     find: 'const emailEnabled = checkEmailConfig();',
     replace:
@@ -372,8 +390,8 @@ const MUTANTS = [
     id: 'E6',
     name: 'the service mints a link without e-mail',
     file: RESET_REQUEST,
-    find: 'if (!emailEnabled || !user) {',
-    replace: 'if (!user) {',
+    find: 'if (!emailEnabled || !user || !isLocalAccount(user)) {',
+    replace: 'if (!user || !isLocalAccount(user)) {',
     run: DELIVERY_SPEC,
     kills: [R3D],
   },
@@ -488,6 +506,89 @@ const MUTANTS = [
     replace: '          mustChangePassword: true,\n',
     run: BINDING_SPEC,
     kills: [R4H],
+  },
+  {
+    id: 'T10',
+    name: 'a backup code used to re-enroll is not spent',
+    file: CONTROLLER,
+    find: 'const result = await verifyOTPOrBackupCode({ user: existingUser, token, backupCode });',
+    replace:
+      'const result = await verifyOTPOrBackupCode({ user: existingUser, token, backupCode, persistBackupUse: false });',
+    run: RECOVERY_SPEC,
+    kills: [R1G],
+  },
+  {
+    id: 'E8',
+    name: 'an account that signs in elsewhere is sent a reset link',
+    file: RESET_REQUEST,
+    find: 'if (!emailEnabled || !user || !isLocalAccount(user)) {',
+    replace: 'if (!emailEnabled || !user) {',
+    run: DELIVERY_SPEC,
+    kills: [R3I],
+  },
+  {
+    id: 'E9',
+    name: 'the reset request reads the account without its provider',
+    file: AUTH_SERVICE,
+    find: "const user = await findUser({ email }, 'email _id role tenantId provider');",
+    replace: "const user = await findUser({ email }, 'email _id role tenantId');",
+    run: DELIVERY_SPEC,
+    kills: [R3I],
+  },
+  {
+    id: 'E10',
+    name: "the reset request's e-mail need not be one string",
+    file: AUTH_SERVICE,
+    find: "  if (typeof email !== 'string') {\n    return { message: PASSWORD_RESET_REQUEST_MESSAGE };\n  }\n",
+    replace: '',
+    run: DELIVERY_SPEC,
+    kills: [R3J('an array of addresses'), R3J('an operator object'), R3J('an object')],
+  },
+  {
+    id: 'B12',
+    name: "the operator's reset script does not record its credential change",
+    file: RESET_SCRIPT,
+    find: '      credentialsChangedAt: new Date(),\n',
+    replace: '',
+    run: BINDING_SPEC,
+    kills: [R4I],
+  },
+  {
+    id: 'B13',
+    name: "the operator's reset script sets a password on a single sign-on account",
+    file: RESET_SCRIPT,
+    find: '  if (!isLocalAccount(user)) {',
+    replace: '  if (false && !isLocalAccount(user)) {',
+    run: BINDING_SPEC,
+    kills: [R4J],
+  },
+  // A password signs in only an account that signs in with a password.
+  {
+    id: 'S1',
+    name: 'local sign-in accepts any account holding a password',
+    file: LOCAL_STRATEGY,
+    find: 'if (!hasLocalPassword(user)) {',
+    replace: 'if (!user.password) {',
+    run: LOCAL_SPEC,
+    kills: [R5A('openid'), R5A('saml'), R5A('google'), R5A('ldap'), R5B],
+  },
+  {
+    id: 'S2',
+    name: 'a stored password counts as local whatever the provider',
+    file: PASSWORD,
+    find: 'return !!user.password && isLocalAccount(user);',
+    replace: 'return !!user.password;',
+    run: LOCAL_SPEC,
+    kills: [R5A('openid'), R5B],
+  },
+  {
+    id: 'S3',
+    name: 'every provider counts as local',
+    file: PASSWORD,
+    find: "return !user.provider || user.provider === 'local';",
+    replace: 'return true;',
+    run: LOCAL_SPEC,
+    kills: [R5A('openid'), R5A('ldap'), R5B],
   },
 ];
 
