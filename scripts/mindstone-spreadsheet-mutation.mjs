@@ -554,7 +554,10 @@ function runSpec({ cwd, spec }, names) {
   const run = spawnSync(
     'npx',
     ['jest', spec, '--ci', '--coverage=false', '--json', `--outputFile=${out}`, '--silent'],
-    { cwd, encoding: 'utf8', env: { ...process.env, CI: '1' } },
+    /* Results come from the JSON report. jest's own output is not read: a failing row can print
+     * megabytes (the text a mutant let through), and a captured stream over spawnSync's buffer
+     * would stop jest with SIGTERM. */
+    { cwd, stdio: 'ignore', env: { ...process.env, CI: '1' } },
   );
   if (run.signal === 'SIGINT' || run.signal === 'SIGTERM') stop(run.signal);
   let report;
