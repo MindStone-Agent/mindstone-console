@@ -15,7 +15,7 @@ module.exports = [
   {
     dir: 'packages/api/src/stream/',
     reason:
-      "The generation job manager and its job stores' own internals: these files implement the reads every door is built on, and take ids from their callers, never from a request. Every runtime name the directory exports is pinned in the static row's stream exports, read with the TypeScript parser in every export form.",
+      "The generation job manager and its job stores' own internals: these files implement the reads every door is built on, and take ids from their callers, never from a request. Every runtime name the directory exports is pinned in the static row's stream exports, read with the TypeScript parser in every ES module export form (CommonJS `module.exports` and `exports.x` aren't read).",
   },
   {
     file: 'packages/api/src/user/generations.ts',

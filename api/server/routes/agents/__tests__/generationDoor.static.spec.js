@@ -15,7 +15,8 @@
  *    a caller, or it is a by-id entry point whose call sites outside the directory are counted. The
  *    exports are read with the TypeScript parser, from `.ts` and `.js` files at any depth: exported
  *    declarations (`const`, `let`, `var`, `function`, `class`, `enum`, `namespace`), export lists,
- *    default exports, and renamed or namespace re-exports.
+ *    default exports, and renamed or namespace re-exports. CommonJS `module.exports` and `exports.x`
+ *    aren't read.
  * 3. Every route registered in the route files below is classified (door, create, fixed, or names
  *    no generation, with a reason), in the registration forms it can read; each door handler opens
  *    the door before it touches the job manager by id; chat start keeps its fixed answer.
