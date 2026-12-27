@@ -50,7 +50,12 @@ describe('a spreadsheet over a bound, through the real upload route', () => {
 
   beforeEach(async () => {
     userId = new mongoose.Types.ObjectId();
-    await mongoose.models.User.create({ _id: userId, username: 'u', email: 'u@test.com' });
+    // One account per test: the users collection keeps a unique e-mail index.
+    await mongoose.models.User.create({
+      _id: userId,
+      username: `u-${userId}`,
+      email: `u-${userId}@test.com`,
+    });
   });
 
   const workbookOf = (rows) => {
