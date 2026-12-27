@@ -122,7 +122,8 @@ if (operation === 'garbage') {
   // A header with the wrong magic, a length within the bound, and that many bytes of text.
   pipe().end(Buffer.concat([header(0, 5, 'MSR0'), Buffer.from('hello')]));
 } else if (operation === 'status-unknown') {
-  pipe().end(frame(7, Buffer.from('not a status')));
+  // An unknown status with no payload, so only the status check can refuse it.
+  pipe().end(header(7, 0));
 } else if (operation === 'failed-with-text') {
   pipe().end(frame(1, Buffer.from('not a failure')));
 } else if (operation === 'limited-with-text') {
