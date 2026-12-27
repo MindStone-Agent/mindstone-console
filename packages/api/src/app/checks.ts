@@ -94,11 +94,10 @@ function checkPasswordReset() {
       `❗❗❗
 
       Password reset is enabled with \`ALLOW_PASSWORD_RESET\` but email service is not configured.
-      
-      This setup is insecure as password reset links will be issued with a recognized email.
-      
-      Please configure email service for secure password reset functionality.
-      
+
+      A reset link is only ever sent by email, so password reset stays off until email is configured.
+      An Admin can still reset a password from the Users page.
+
       https://www.librechat.ai/docs/configuration/authentication/email
 
       ❗❗❗`,
