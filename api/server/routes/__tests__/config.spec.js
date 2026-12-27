@@ -1024,3 +1024,59 @@ describe('GET /api/config', () => {
     });
   });
 });
+
+describe('GET /api/config: e-mail and password reset (console #302)', () => {
+  const EMAIL_VARS = [
+    'EMAIL_SERVICE',
+    'EMAIL_HOST',
+    'EMAIL_FROM',
+    'EMAIL_USERNAME',
+    'EMAIL_PASSWORD',
+    'MAILGUN_API_KEY',
+    'MAILGUN_DOMAIN',
+  ];
+  const clear = () => EMAIL_VARS.forEach((name) => delete process.env[name]);
+  const read = async (env) => {
+    clear();
+    Object.assign(process.env, env);
+    mockGetAppConfig.mockResolvedValue(baseAppConfig);
+    const { body } = await request(createApp(null)).get('/api/config');
+    return { emailEnabled: body.emailEnabled, passwordResetEnabled: body.passwordResetEnabled };
+  };
+
+  afterEach(clear);
+
+  it('R3e: with no e-mail configured, e-mail and password reset are both off', async () => {
+    expect(await read({ ALLOW_PASSWORD_RESET: 'true' })).toEqual({
+      emailEnabled: false,
+      passwordResetEnabled: false,
+    });
+  });
+
+  it('R3f: Mailgun counts as e-mail configured, the same as the server decides', async () => {
+    expect(
+      await read({
+        ALLOW_PASSWORD_RESET: 'true',
+        MAILGUN_API_KEY: 'key',
+        MAILGUN_DOMAIN: 'mg.example.com',
+        EMAIL_FROM: 'console@example.com',
+      }),
+    ).toEqual({ emailEnabled: true, passwordResetEnabled: true });
+  });
+
+  it('R3g: SMTP without a username and password counts as e-mail configured', async () => {
+    expect(
+      await read({
+        ALLOW_PASSWORD_RESET: 'true',
+        EMAIL_HOST: 'smtp.example.com',
+        EMAIL_FROM: 'console@example.com',
+      }),
+    ).toEqual({ emailEnabled: true, passwordResetEnabled: true });
+  });
+
+  it('R3h: password reset stays off unless ALLOW_PASSWORD_RESET is on, e-mail or not', async () => {
+    expect(
+      await read({ EMAIL_HOST: 'smtp.example.com', EMAIL_FROM: 'console@example.com' }),
+    ).toEqual({ emailEnabled: true, passwordResetEnabled: false });
+  });
+});

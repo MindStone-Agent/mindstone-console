@@ -83,6 +83,42 @@ describe('uploadEventStream', () => {
     });
   });
 
+  it('keeps the server error code of a streamed spreadsheet refusal', async () => {
+    authenticatedFetch.mockResolvedValue(
+      new Response(
+        createStream(
+          'event:error\n',
+          'data:{"error":"SPREADSHEET_BUSY","message":"Spreadsheet processing is busy; retry later.","retryable":true,"retry_after":1,"code":503,"temp_file_id":"temporary-id","display_to_user":true}\n\n',
+        ),
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      ),
+    );
+
+    await expect(uploadEventStream('/api/files', createFormData())).rejects.toMatchObject({
+      code: 503,
+      response: {
+        data: {
+          error: 'SPREADSHEET_BUSY',
+          message: 'Spreadsheet processing is busy; retry later.',
+        },
+      },
+    });
+  });
+
+  it('keeps the server error code of a pre-stream spreadsheet refusal', async () => {
+    authenticatedFetch.mockResolvedValue(
+      new Response(
+        '{"error":"SPREADSHEET_BUSY","message":"Spreadsheet processing is busy; retry later.","retryable":true,"retry_after":1}',
+        { status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '1' } },
+      ),
+    );
+
+    await expect(uploadEventStream('/api/files', createFormData())).rejects.toMatchObject({
+      code: 503,
+      response: { data: { error: 'SPREADSHEET_BUSY' } },
+    });
+  });
+
   it('maps pre-stream HTTP failures to the existing upload error shape', async () => {
     authenticatedFetch.mockResolvedValue(
       new Response('{"message":"File is too large"}', {

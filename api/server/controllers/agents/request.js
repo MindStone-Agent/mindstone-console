@@ -1350,23 +1350,18 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         );
       }
       if (liveJob) {
-        generationProtocolVersion = negotiateExistingGenerationProtocol(req, liveJob);
         if (!liveJobBelongsToRequester(liveJob, req.user)) {
-          logger.error(
+          /** Someone else's generation holds the id this duplicate names: chat start can't
+           * start on it, so it gives the same conversation-access refusal as the first start,
+           * before that generation is used for anything. */
+          logger.warn(
             '[ResumableAgentController] Existing idempotency claim resolved to a foreign generation',
           );
-          res.set('Retry-After', '1');
           startupTelemetry?.end('deduplicated');
-          return sendGenerationJson(
-            res,
-            503,
-            {
-              code: 'SERVER_NOT_READY',
-              error: 'Generation ownership could not be confirmed. Please retry shortly.',
-            },
-            generationProtocolVersion,
-          );
+          const { refuseConvoAccess } = require('~/server/middleware/validate/convoAccess');
+          return refuseConvoAccess(req, res);
         }
+        generationProtocolVersion = negotiateExistingGenerationProtocol(req, liveJob);
         const liveClientRequestId = liveJob.metadata?.idempotencyClientRequestId;
         const startedAt = claim.existing.startedAt;
         if (liveJob.metadata?.terminalPersistencePending === true) {
@@ -3570,6 +3565,13 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
               generationProtocolVersion,
             );
           }
+        } else if (error?.code === 'GENERATION_OWNER_MISMATCH') {
+          /** Chat start creates a generation; it can't start on an id whose live generation
+           * (or parked recovery state) belongs to someone else. It answers that id with its
+           * conversation-access refusal, the same one an id of someone else's saved conversation
+           * gets, with nothing of that generation in it. */
+          const { refuseConvoAccess } = require('~/server/middleware/validate/convoAccess');
+          await refuseConvoAccess(req, res);
         } else if (error?.code === 'RECOVERY_PAYLOAD_MISMATCH') {
           sendGenerationJson(
             res,

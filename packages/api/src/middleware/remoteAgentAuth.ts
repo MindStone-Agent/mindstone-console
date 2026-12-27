@@ -25,6 +25,11 @@ export interface RemoteAgentAuthDeps {
   updateUser: UserMethods['updateUser'];
   isPrincipalActive: (userId: string) => Promise<boolean>;
   getAppConfig: (options?: GetAppConfigOptions) => Promise<AppConfig>;
+  /**
+   * Whether the account is banned now (console #316). A banned account's provider token is
+   * answered as a rejected one (401 Unauthorized).
+   */
+  isAccountBanned?: (userId: string) => Promise<boolean>;
 }
 
 type OidcConfig = NonNullable<
@@ -375,6 +380,7 @@ export function createRemoteAgentAuth({
   updateUser,
   isPrincipalActive,
   getAppConfig,
+  isAccountBanned,
 }: RemoteAgentAuthDeps): RequestHandler {
   /**
    * Annotated as `express.Request` (and helpers below take the same type)
@@ -507,6 +513,17 @@ export function createRemoteAgentAuth({
           error: 'Account deletion is in progress',
           code: 'ACCOUNT_DELETION_IN_PROGRESS',
         });
+        return;
+      }
+
+      /** Console #316: a banned account is answered as a rejected provider token is. */
+      const bannedUserId = userResolution.user.id ?? userResolution.user._id?.toString();
+      if (
+        isAccountBanned &&
+        bannedUserId != null &&
+        (await isAccountBanned(String(bannedUserId)))
+      ) {
+        res.status(401).json({ error: 'Unauthorized' });
         return;
       }
 

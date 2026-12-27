@@ -1,6 +1,7 @@
 const express = require('express');
 const {
   isEnabled,
+  checkEmailConfig,
   isLangfuseConnectionAvailable,
   isLangfuseFanoutEnabled,
   getBalanceConfig,
@@ -33,7 +34,6 @@ const withServedBrandAssets = createBrandAssetFilter({
 });
 const emailLoginEnabled =
   process.env.ALLOW_EMAIL_LOGIN === undefined || isEnabled(process.env.ALLOW_EMAIL_LOGIN);
-const passwordResetEnabled = isEnabled(process.env.ALLOW_PASSWORD_RESET);
 
 const sharedLinksEnabled =
   process.env.ALLOW_SHARED_LINKS === undefined || isEnabled(process.env.ALLOW_SHARED_LINKS);
@@ -77,6 +77,7 @@ function buildPreLoginPayload() {
     !!process.env.SAML_SESSION_SECRET;
 
   const ldap = getLdapConfig();
+  const emailEnabled = checkEmailConfig();
 
   /** @type {Partial<TStartupConfig>} */
   const payload = {
@@ -102,12 +103,9 @@ function buildPreLoginPayload() {
     /** MindStone Console #160: no sign-up page; Admins create accounts. */
     registrationEnabled: false,
     socialLoginEnabled: isEnabled(process.env.ALLOW_SOCIAL_LOGIN),
-    emailEnabled:
-      (!!process.env.EMAIL_SERVICE || !!process.env.EMAIL_HOST) &&
-      !!process.env.EMAIL_USERNAME &&
-      !!process.env.EMAIL_PASSWORD &&
-      !!process.env.EMAIL_FROM,
-    passwordResetEnabled,
+    /** The server's own test for e-mail, so the pages and the reset routes always agree. */
+    emailEnabled,
+    passwordResetEnabled: isEnabled(process.env.ALLOW_PASSWORD_RESET) && emailEnabled,
   };
 
   // Runtime brand colors, logo and favicon: pre-login, so the sign-in page is branded too
