@@ -14,10 +14,10 @@
  *   - the browser spec (e2e/specs/mindstone-real/fast-turn.spec.ts, against the real gateway): a failed `expect`
  *     whose stack passes through the spec outside its `beforeAll`, so a setup failure is no kill;
  * - the same named tests pass on the unmutated code (the control run, done first).
- * The browser tests of one run go in one Playwright run (`--grep`). Every mutant here has a browser test, so each
- * rebuilds the client (`npm run build:client`) before its run, and again after its file is restored. Every file is
- * restored after its mutant, and also when the run stops early (SIGINT, SIGTERM, a thrown error, any exit); a client
- * left built from a mutant is named.
+ * The browser tests of one run go in one Playwright run (`--grep`). A mutant with a browser test rebuilds the client
+ * (`npm run build:client`) before its run, and again after its file is restored. Every file is restored after its
+ * mutant, and also when the run stops early (SIGINT, SIGTERM, a thrown error, any exit); a client left built from a
+ * mutant is named.
  *
  * The browser layer runs Playwright with e2e/playwright.config.mindstone-real.ts and this process's environment:
  * E2E_MSA_DIR (a built MindStone-Agent checkout), MINDSTONE_SMOKE_PORT_BASE. Build the tree first
@@ -25,7 +25,7 @@
  *
  *   node scripts/mindstone-new-chat-404-mutation.mjs                # every mutant
  *   node scripts/mindstone-new-chat-404-mutation.mjs --only M1      # mutants with these ids (or names containing them)
- *   node scripts/mindstone-new-chat-404-mutation.mjs --jest-only    # the jest layer alone (none here: all build)
+ *   node scripts/mindstone-new-chat-404-mutation.mjs --jest-only    # the jest layer alone (M6 and M7)
  * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
  */
 import { spawnSync } from 'node:child_process';

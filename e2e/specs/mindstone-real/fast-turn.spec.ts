@@ -395,8 +395,14 @@ test('A3: Back to an older chat while a fast new chat is looked up: a message ty
     }
     await expect.poll(() => pathname(tab), { timeout: 15_000 }).toBe(`/c/${olderId}`);
     expect(lookupHeld).toBe(true);
+    const lookupAnswered = tab.waitForResponse(
+      (r) =>
+        r.request().method() === 'GET' && new URL(r.url()).pathname === `/api/convos/${newerId}`,
+      { timeout: 15_000 },
+    );
     release();
-    await tab.waitForTimeout(3000);
+    expect((await lookupAnswered).status()).toBe(200);
+    await tab.waitForTimeout(1000);
     await control('POST', '/__control/latency', {});
     await tab.unroute(STREAM);
 
