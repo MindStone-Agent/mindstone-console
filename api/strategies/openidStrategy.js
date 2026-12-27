@@ -577,21 +577,25 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
     ...claims,
   };
 
+  /** Console #333: the lookup of the account the ID token names, and what it found. */
+  let named;
   if (tokenset.access_token) {
     if (isEnabled(process.env.OPENID_ON_BEHALF_FLOW_FOR_USERINFO_REQUIRED)) {
       /**
        * Console #333: the userinfo exchange runs before the account is resolved, so the account
        * the ID token names is read first, and a banned one gets no exchange.
        */
-      const named = await findOpenIDUser({
-        findUser,
+      const namedLookup = {
         email: getOpenIdEmail(claims),
         openidId: claims.sub,
         openidIssuer: getOpenIdIssuer(claims, openidConfig),
         idOnTheSource: claims.oid,
-        strategyName: 'openidStrategy',
-      });
-      await refuseBannedSignIn(named.user);
+      };
+      named = {
+        lookup: namedLookup,
+        found: await findOpenIDUser({ findUser, ...namedLookup, strategyName: 'openidStrategy' }),
+      };
+      await refuseBannedSignIn(named.found.user);
     }
     const providerUserinfo = await getUserInfo(openidConfig, tokenset.access_token, claims.sub);
     Object.assign(userinfo, providerUserinfo);
@@ -608,14 +612,17 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
     throw new Error('Email domain not allowed');
   }
 
-  const result = await findOpenIDUser({
-    findUser,
-    email: email,
+  const lookup = {
+    email,
     openidId: claims.sub || userinfo.sub,
     openidIssuer,
     idOnTheSource: claims.oid || userinfo.oid,
-    strategyName: 'openidStrategy',
-  });
+  };
+  /** Console #333: a lookup the sign-in already ran, with the same inputs, is not run again. */
+  const result =
+    named && Object.keys(lookup).every((key) => lookup[key] === named.lookup[key])
+      ? named.found
+      : await findOpenIDUser({ findUser, ...lookup, strategyName: 'openidStrategy' });
   let user = result.user;
   const error = result.error;
 

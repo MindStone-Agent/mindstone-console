@@ -2,15 +2,19 @@
  * OpenID sign-in's on-behalf-of exchanges and the account's ban (console #333). Sign-in exchanges
  * the provider's token for a userinfo token and, under group overage, for a Graph token. A banned
  * account gets neither exchange and no session, with the answer #316's sign-in door gives it (the
- * provider-failure page). An ordinary account is exchanged and signed in.
+ * provider-failure page); on the admin panel's sign-in, with the answer that sign-in gives when the
+ * provider refuses it. An ordinary account is exchanged and signed in.
  *
- * Runs the real `/oauth` router (`GET /oauth/openid/callback`), the real callback authenticator,
- * the real OpenID strategy's sign-in (`setupOpenId`), the real OAuth handler and session
- * publication, and the real models and ban store on an in-memory MongoDB.
+ * Runs the real `/oauth` router (`GET /oauth/openid/callback`) and the real admin router
+ * (`GET /api/admin/oauth/openid/callback`), the real callback authenticator, the real OpenID
+ * strategies' sign-in (`setupOpenId`), the real OAuth handler and session publication, and the real
+ * models and ban store on an in-memory MongoDB.
  * - The identity provider is `openid-client` (a recording mock of its grant and userinfo).
  * - The passport strategy is a stand-in that hands the strategy's real verify step the provider's
- *   token set, as `openid-client/passport` does once the code is exchanged.
+ *   token set, as `openid-client/passport` does once the code is exchanged, or that fails the sign-in
+ *   as a provider's refusal does.
  * - Microsoft Graph's group read is a stub (`undici`'s fetch) that records its calls.
+ * - The account lookup (`findUser`) is the real one, wrapped to count its calls.
  */
 process.env.CREDS_KEY = 'f'.repeat(64);
 process.env.CREDS_IV = 'e'.repeat(32);
@@ -28,8 +32,8 @@ const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const { ViolationTypes, CacheKeys } = require('librechat-data-provider');
 
-/** The token set the provider returns for the next sign-in. */
-const mockSignIn = { tokenset: null };
+/** The token set the provider returns for the next sign-in, or `refused` for a provider refusal. */
+const mockSignIn = { tokenset: null, refused: false };
 /** Every Graph request: the group read under overage. */
 const mockGraph = [];
 
@@ -45,6 +49,9 @@ jest.mock('openid-client/passport', () => {
       return new URLSearchParams();
     }
     authenticate() {
+      if (mockSignIn.refused) {
+        return this.fail({ message: 'access_denied' });
+      }
       this.verify(mockSignIn.tokenset, (err, user, info) => {
         if (err) {
           return this.error(err);
@@ -72,9 +79,16 @@ jest.mock('~/server/services/Config', () => ({
   getAppConfig: jest.fn().mockResolvedValue({ fileStrategy: 'local', balance: { enabled: false } }),
 }));
 
+jest.mock('~/models', () => {
+  const actual = jest.requireActual('~/models');
+  return { ...actual, findUser: jest.fn((...args) => actual.findUser(...args)) };
+});
+
 const openIdClient = require('openid-client');
+const { getAdminPanelUrl } = require('@librechat/api');
 const { getLogStores } = require('~/cache');
 const { setupOpenId } = require('~/strategies/openidStrategy');
+const { findUser, seedSystemGrants } = require('~/models');
 const { User } = require('~/db/models');
 
 const ISSUER = process.env.OPENID_ISSUER;
@@ -90,7 +104,7 @@ const ban = (userId) =>
     expiresAt: Date.now() + 60 * 60 * 1000,
   });
 
-const openIDAccount = async (sub) => {
+const openIDAccount = async (sub, role = 'USER') => {
   const user = await User.create({
     email: `${sub}@example.com`,
     name: sub,
@@ -99,7 +113,7 @@ const openIDAccount = async (sub) => {
     openidId: sub,
     openidIssuer: ISSUER,
     emailVerified: true,
-    role: 'USER',
+    role,
   });
   return user._id.toString();
 };
@@ -127,6 +141,19 @@ const signIn = (sub) => {
   mockSignIn.tokenset = tokensetFor(sub);
   return request(app).get('/oauth/openid/callback').query({ code: 'c', state: 's' });
 };
+
+const adminSignIn = (sub) => {
+  mockSignIn.tokenset = tokensetFor(sub);
+  return request(app).get('/api/admin/oauth/openid/callback').query({ code: 'c', state: 's' });
+};
+
+/** The whole answer a sign-in gives, as the browser sees it. */
+const answerOf = (res) => ({
+  status: res.status,
+  location: res.headers.location,
+  body: res.text,
+  cookies: res.headers['set-cookie'],
+});
 
 const grants = () => openIdClient.genericGrantRequest.mock.calls.map((call) => call[2].scope);
 const exchanged = (sub) =>
@@ -157,6 +184,7 @@ beforeAll(async () => {
   });
   app.use(passport.initialize());
   app.use('/oauth', require('~/server/routes/oauth'));
+  app.use('/api/admin', require('~/server/routes/admin/auth'));
 });
 
 afterAll(async () => {
@@ -175,7 +203,9 @@ afterAll(async () => {
 beforeEach(async () => {
   process.env.BAN_VIOLATIONS = 'true';
   process.env.OPENID_ON_BEHALF_FLOW_FOR_USERINFO_REQUIRED = 'true';
+  mockSignIn.refused = false;
   mockGraph.length = 0;
+  findUser.mockClear();
   openIdClient.genericGrantRequest = jest.fn(async (_config, _grant, params) => ({
     access_token: `at-obo-${params.scope}`,
     expires_in: 3600,
@@ -216,5 +246,58 @@ describe('OpenID sign-in on-behalf-of exchanges (console #333)', () => {
     expect(grants()).toEqual([]);
     expect(mockGraph).toEqual([]);
     expect(await exchanged('sso-banned-groups')).toEqual([undefined, undefined]);
+  });
+
+  it('SI3: with the userinfo exchange on, an ordinary sign-in looks its account up as often as without it', async () => {
+    await openIDAccount('sso-once');
+    delete process.env.OPENID_ON_BEHALF_FLOW_FOR_USERINFO_REQUIRED;
+    expect((await signIn('sso-once')).headers.location).toBe('http://client.example');
+    const lookupsWithout = findUser.mock.calls.length;
+    expect(lookupsWithout).toBeGreaterThan(0);
+
+    findUser.mockClear();
+    openIdClient.genericGrantRequest.mockClear();
+    await getLogStores(CacheKeys.OPENID_EXCHANGED_TOKENS).clear?.();
+    process.env.OPENID_ON_BEHALF_FLOW_FOR_USERINFO_REQUIRED = 'true';
+    expect((await signIn('sso-once')).headers.location).toBe('http://client.example');
+    expect(grants()).toEqual(['user.read', 'https://graph.microsoft.com/User.Read']);
+    expect(findUser.mock.calls.length).toBe(lookupsWithout);
+  });
+});
+
+describe("the admin panel's OpenID sign-in (console #333)", () => {
+  const adminFailure = () =>
+    `${getAdminPanelUrl()}/auth/openid/callback?error=auth_failed&error_description=Authentication+failed`;
+
+  it('SA0: an ordinary admin is exchanged for userinfo and for its groups, and signed in to the admin panel', async () => {
+    await seedSystemGrants();
+    await openIDAccount('admin-ok', 'ADMIN');
+    const res = await adminSignIn('admin-ok');
+    expect(res.status).toBe(302);
+    const callback = new URL(res.headers.location);
+    expect(`${callback.origin}${callback.pathname}`).toBe(
+      `${getAdminPanelUrl()}/auth/openid/callback`,
+    );
+    expect(callback.searchParams.get('code')).toMatch(/^[a-f0-9]{64}$/);
+    expect(grants()).toEqual(['user.read', 'https://graph.microsoft.com/User.Read']);
+    expect(mockGraph).toHaveLength(1);
+  });
+
+  it('SA1: a banned admin gets no exchange, and the answer the admin sign-in gives when the provider refuses it', async () => {
+    await seedSystemGrants();
+    const userId = await openIDAccount('admin-banned', 'ADMIN');
+    mockSignIn.refused = true;
+    const providerRefused = await adminSignIn('admin-banned');
+    mockSignIn.refused = false;
+    expect(providerRefused.status).toBe(302);
+    expect(providerRefused.headers.location).toBe(adminFailure());
+
+    await ban(userId);
+    const res = await adminSignIn('admin-banned');
+    expect(answerOf(res)).toEqual(answerOf(providerRefused));
+    expect(grants()).toEqual([]);
+    expect(openIdClient.fetchUserInfo).not.toHaveBeenCalled();
+    expect(mockGraph).toEqual([]);
+    expect(await exchanged('admin-banned')).toEqual([undefined, undefined]);
   });
 });

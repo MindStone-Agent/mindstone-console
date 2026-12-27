@@ -10,7 +10,8 @@
  * - The identity provider is `openid-client`'s grant (a recording mock).
  * - The MCP server's authorization server and the action's token endpoint are a stub HTTP server on
  *   127.0.0.1 that records each request.
- * - Sign-in is the real `requireJwtAuth` with the JWT strategy for R-bytes. The OpenID rows need
+ * - Sign-in is the real `requireJwtAuth` with the JWT strategy for R-bytes and R-cookies (which
+ *   also runs the real CloudFront signed-cookie refresh). The OpenID rows need
  *   provider tokens on the account and a session, so their sign-in is a stand-in that names the
  *   account, as #316's MCP rows do; each of their refusals asserts the bytes R-bytes pins.
  * - The MCP connection on reinitialize is a stub that runs the real on-behalf-of exchange or the
@@ -22,6 +23,7 @@ process.env.DOMAIN_CLIENT = 'http://client.example';
 process.env.DOMAIN_SERVER = 'http://server.example';
 
 const http = require('node:http');
+const crypto = require('node:crypto');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const passport = require('passport');
@@ -206,6 +208,7 @@ const {
   OAUTH_CSRF_COOKIE,
   generateOAuthCsrfToken,
   encryptSensitiveValue,
+  initializeCloudFront,
 } = require('@librechat/api');
 const { getOpenIdConfig } = require('~/strategies/openidStrategy');
 const { getLogStores } = require('~/cache');
@@ -715,5 +718,73 @@ describe('GET /api/actions/:action_id/oauth/callback (console #333)', () => {
     expect(actionTokenCalls()).toEqual([]);
     expect(await storedTokens(userId)).toBe(0);
     expect((await mockFlows.getFlowState(identifier, 'oauth')).status).toBe('FAILED');
+  });
+});
+
+/**
+ * Last in this file: CloudFront's configuration stays set once it is made, so no row runs after it.
+ * The sign-in check sets CloudFront's signed cookies on a signed-in request before the ban read.
+ */
+describe('the refused answer with CloudFront signed cookies on (console #333)', () => {
+  const cloudFrontEnv = {
+    AWS_REGION: 'us-east-1',
+    AWS_BUCKET_NAME: 'ban-bucket',
+    CLOUDFRONT_KEY_PAIR_ID: 'K-BAN',
+  };
+
+  afterAll(() => {
+    for (const key of [...Object.keys(cloudFrontEnv), 'CLOUDFRONT_PRIVATE_KEY']) {
+      delete process.env[key];
+    }
+  });
+
+  /** Every header but `Date`, which is the clock. */
+  const headersOf = (res) => {
+    const { date: _date, ...headers } = res.headers;
+    return headers;
+  };
+
+  it('R-cookies: a banned account is answered as a token whose account no longer exists, headers included', async () => {
+    const { privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
+    });
+    Object.assign(process.env, cloudFrontEnv, { CLOUDFRONT_PRIVATE_KEY: privateKey });
+    expect(
+      initializeCloudFront({
+        domain: 'https://cdn.example.com',
+        imageSigning: 'cookies',
+        cookieDomain: '.example.com',
+      }),
+    ).toBe(true);
+    mockAuth.real = true;
+    const ordinary = await localAccount('cookies-ok@example.com');
+    const banned = await localAccount('cookies-banned@example.com');
+    await ban(banned.userId);
+    const gone = await localAccount('cookies-gone@example.com');
+    await User.deleteOne({ _id: gone.user._id });
+
+    const signed = await request(app)
+      .get('/api/mcp/tools')
+      .set('Authorization', `Bearer ${ordinary.token}`);
+    expect(signed.status).toBe(200);
+    expect(signed.headers['set-cookie']).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^CloudFront-Key-Pair-Id=K-BAN;/)]),
+    );
+
+    for (const path of ['/api/auth/graph-token?scopes=x', '/api/mcp/tools']) {
+      const refused = await request(app).get(path).set('Authorization', `Bearer ${banned.token}`);
+      const unknown = await request(app).get(path).set('Authorization', `Bearer ${gone.token}`);
+      expect(answer(unknown)).toEqual({
+        status: 401,
+        body: UNAUTHORIZED,
+        contentType: 'application/json; charset=utf-8',
+      });
+      expect(unknown.headers['set-cookie']).toBeUndefined();
+      expect(answer(refused)).toEqual(answer(unknown));
+      expect(headersOf(refused)).toEqual(headersOf(unknown));
+    }
+    expect(mockCalls.tools).toBe(1);
   });
 });

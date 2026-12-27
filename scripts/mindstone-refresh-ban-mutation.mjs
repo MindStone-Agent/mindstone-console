@@ -57,6 +57,7 @@ const ACTION_ROUTES = 'api/server/routes/actions.js';
 const REFUSE = 'api/server/middleware/refuseBannedAccount.js';
 const SCHEDULE_WIRING = 'api/server/services/Schedules/mcp.js';
 const OPENID_STRATEGY = 'api/strategies/openidStrategy.js';
+const OPENID_CALLBACK = 'packages/api/src/oauth/callback.ts';
 
 const apiSpec = (spec) => ({ cwd: join(ROOT, 'api'), spec });
 const LOCAL = apiSpec('server/routes/auth.accountBan.test.js');
@@ -520,7 +521,7 @@ const MUTANTS = [
     id: 'MP-SI-pre',
     name: 'OpenID sign-in runs the userinfo exchange before reading the ban',
     file: OPENID_STRATEGY,
-    find: 'await refuseBannedSignIn(named.user);',
+    find: 'await refuseBannedSignIn(named.found.user);',
     replace: '',
     run: SIGN_IN,
     kills: ['SI1'],
@@ -542,6 +543,42 @@ const MUTANTS = [
     replace: 'if (false) {',
     run: SIGN_IN,
     kills: ['SI1', 'SI2'],
+  },
+  {
+    id: 'MP-SI-answer',
+    name: 'a banned OpenID sign-in is answered as a server error',
+    file: OPENID_CALLBACK,
+    find: 'if (err instanceof AccountBannedError) {',
+    replace: 'if (false) {',
+    run: SIGN_IN,
+    kills: ['SI1', 'SI2'],
+  },
+  {
+    id: 'MP-SI-once',
+    name: 'OpenID sign-in looks the account up again with the same inputs',
+    file: OPENID_STRATEGY,
+    find: 'named && Object.keys(lookup).every((key) => lookup[key] === named.lookup[key])',
+    replace: 'false',
+    run: SIGN_IN,
+    kills: ['SI3'],
+  },
+  {
+    id: 'MP-SA',
+    name: 'a banned admin panel OpenID sign-in is answered as a server error',
+    file: ADMIN,
+    find: 'isAccountBannedError(err) && !res.headersSent',
+    replace: 'false',
+    run: SIGN_IN,
+    kills: ['SA1'],
+  },
+  {
+    id: 'MP-M-cookie',
+    name: 'the route ban read answers with the cookies set before it',
+    file: REFUSE,
+    find: "      res.removeHeader('Set-Cookie');\n",
+    replace: '',
+    run: PROVIDER,
+    kills: ['R-cookies'],
   },
 ];
 
