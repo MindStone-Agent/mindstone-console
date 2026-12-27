@@ -400,12 +400,54 @@ describe('C3 a refusal waits for its compare, and the stand-in is made once (con
 
   for (const [route, path] of ROUTES) {
     it(`C3 ${route}: no refusal is answered before its compare finishes; no hash is made per request`, async () => {
-      /** The stand-in is made on first use; this request makes it, if no row before did. */
-      await signIn(path, { email: NOBODY, password: WRONG });
+      /**
+       * The call profile of bcryptjs across the refusals, by spies on every hashing function the
+       * product can use. The stand-in is made on first use, once per process. By this row an earlier
+       * row has usually made it, and when this row runs alone the warm-up request below makes it, so
+       * the warm-up is in view: it may create the stand-in at most once (one hash or hashSync, with
+       * genSalt and genSaltSync at most once each). The loop after it must create nothing, whichever
+       * case this is. The loop is not run from a fresh module registry; the warm-up window plus the
+       * zero-creation loop together bound creations at one per process.
+       */
       const realCompare = bcrypt.compare;
       const hash = jest.spyOn(bcrypt, 'hash');
+      const hashFns = ['hashSync', 'genSalt', 'genSaltSync', 'compareSync'].map((name) => [
+        name,
+        jest.spyOn(bcrypt, name),
+      ]);
+      const hashFn = (name) => hashFns.find(([key]) => key === name)[1];
+      /** Every hash a compare was given, in order; a compare's own hash call uses its first 29 characters. */
+      const compared = [];
       let compare;
       let release;
+      try {
+        compare = jest.spyOn(bcrypt, 'compare').mockImplementation((...args) => {
+          compared.push(args[1]);
+          return realCompare(...args);
+        });
+        await signIn(path, { email: NOBODY, password: WRONG });
+        compare.mockRestore();
+        /** A hash call inside a compare carries a callback and the first 29 characters of the compared hash. */
+        const insideCompare = (args) =>
+          typeof args[2] === 'function' &&
+          compared.some((stored) => args[1] === stored.slice(0, 29));
+        const creations =
+          hash.mock.calls.filter((args) => !insideCompare(args)).length +
+          hashFn('hashSync').mock.calls.length;
+        expect(creations).toBeLessThanOrEqual(1);
+        expect(hashFn('genSalt').mock.calls.length).toBeLessThanOrEqual(1);
+        expect(hashFn('genSaltSync').mock.calls.length).toBeLessThanOrEqual(1);
+        expect(hashFn('compareSync')).not.toHaveBeenCalled();
+        hash.mockClear();
+        hashFns.forEach(([, spy]) => spy.mockClear());
+        compared.length = 0;
+      } catch (error) {
+        compare?.mockRestore();
+        hash.mockRestore();
+        hashFns.forEach(([, spy]) => spy.mockRestore());
+        throw error;
+      }
+      let compares = 0;
       /** Every hash a refusal with no stored hash compares with: one stand-in, made once. */
       const standIns = [];
       try {
@@ -420,6 +462,8 @@ describe('C3 a refusal waits for its compare, and the stand-in is made once (con
           let started = 0;
           compare = jest.spyOn(bcrypt, 'compare').mockImplementation(async (...args) => {
             started += 1;
+            compares += 1;
+            compared.push(args[1]);
             if (body.email !== ACCOUNT) {
               standIns.push(args[1]);
             }
@@ -442,16 +486,29 @@ describe('C3 a refusal waits for its compare, and the stand-in is made once (con
           expect(answer(await pending)).toEqual(REFUSED);
           compare.mockRestore();
         }
-        /** bcryptjs's compare calls hash with the stored salt; a new hash is made with a cost. */
-        expect(hash.mock.calls.filter(([, salt]) => typeof salt === 'number')).toEqual([]);
-        /** A stand-in made per request, in any form, has a new salt, so its hash would differ. */
+        /**
+         * The profile across the three refusals: exactly one compare each, and every refusal with no
+         * stored hash compares with the same stand-in hash. No stand-in is created here, and nothing
+         * else hashes or makes a salt: the only hash calls are the three inside the compares, each
+         * with a callback and the first 29 characters of the hash that compare was given (bcryptjs's
+         * compare calls hash that way), and hashSync, genSalt, genSaltSync and compareSync are not
+         * called at all.
+         */
+        expect(compares).toBe(3);
         expect(standIns).toHaveLength(2);
         expect(new Set(standIns).size).toBe(1);
+        expect(hash.mock.calls.map((args) => [typeof args[2], args[1]])).toEqual(
+          compared.map((stored) => ['function', stored.slice(0, 29)]),
+        );
+        expect(
+          hashFns.filter(([, spy]) => spy.mock.calls.length > 0).map(([name]) => name),
+        ).toEqual([]);
       } finally {
         /** A held compare is let go even when a check fails, so no request is left open. */
         release?.();
         compare?.mockRestore();
         hash.mockRestore();
+        hashFns.forEach(([, spy]) => spy.mockRestore());
       }
     });
   }

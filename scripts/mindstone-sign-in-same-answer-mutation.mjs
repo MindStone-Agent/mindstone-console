@@ -240,6 +240,56 @@ const MUTANTS = [
     kills: both('C3'),
   },
   {
+    id: 'W1',
+    name: 'a refusal rehashes the same stand-in value with a kept salt, so no other hash call is made per request',
+    edits: [
+      {
+        file: STRATEGY,
+        find: 'let standInHash;\n',
+        replace:
+          "let standInHash;\nlet keptSalt;\nconst KEPT_VALUE = randomBytes(32).toString('base64');\n",
+      },
+      {
+        file: STRATEGY,
+        find: `  standInHash ??= bcrypt\n    ${STAND_IN}`,
+        replace:
+          '  keptSalt ??= bcrypt.genSaltSync(PASSWORD_HASH_ROUNDS);\n  standInHash = bcrypt\n    .hash(KEPT_VALUE, keptSalt)',
+      },
+    ],
+    kills: both('C3'),
+  },
+  {
+    id: 'W2',
+    name: 'a refusal rehashes the same stand-in value with hashSync, so only the one compare hashes per refusal',
+    edits: [
+      {
+        file: STRATEGY,
+        find: 'let standInHash;\n',
+        replace:
+          "let standInHash;\nlet keptSalt;\nconst KEPT_VALUE = randomBytes(32).toString('base64');\n",
+      },
+      {
+        file: STRATEGY,
+        find: `  standInHash ??= bcrypt\n    ${STAND_IN}`,
+        replace:
+          '  keptSalt ??= bcrypt.genSaltSync(PASSWORD_HASH_ROUNDS);\n  standInHash = Promise.resolve(bcrypt.hashSync(KEPT_VALUE, keptSalt))',
+      },
+    ],
+    kills: both('C3'),
+  },
+  {
+    id: 'W3',
+    name: 'a refusal hashes a throwaway value besides the one compare, so nothing else hashes per refusal',
+    edits: [
+      {
+        file: STRATEGY,
+        find: `  standInHash ??= bcrypt\n    ${STAND_IN}`,
+        replace: `  bcrypt.hashSync(randomBytes(32).toString('base64'), PASSWORD_HASH_ROUNDS);\n  standInHash ??= bcrypt\n    ${STAND_IN}`,
+      },
+    ],
+    kills: both('C3'),
+  },
+  {
     id: 'M8e',
     name: 'the stand-in hash is made on every refusal with hashSync, not once per process',
     edits: [
