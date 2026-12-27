@@ -6,7 +6,11 @@ import type {
   PermissionPrincipalData,
 } from '@librechat/data-schemas';
 import type { TPrincipal, TGraphPerson, TGraphGroup } from 'librechat-data-provider';
-import { PRINCIPAL_PREPARATION_FAILED, DIRECTORY_VERIFICATION_UNAVAILABLE } from './codes';
+import {
+  PRINCIPAL_NOT_FOUND,
+  PRINCIPAL_PREPARATION_FAILED,
+  DIRECTORY_VERIFICATION_UNAVAILABLE,
+} from './codes';
 import { mapWithConcurrency, createConcurrencyLimiter } from '~/utils/promise';
 import { getSafeErrorMetadata } from '~/utils/errors';
 import { runDirectoryOperation } from './directory';
@@ -32,19 +36,10 @@ export interface DirectoryPrincipalUser {
   id: string;
 }
 
-export interface DirectoryPrincipalUserData {
-  name?: string;
-  email: string;
-  emailVerified: false;
-  provider: 'openid';
-  idOnTheSource: string;
-}
-
 export interface DirectoryPrincipalUserMethods {
   resolvePrincipal: (principal: DirectoryPrincipal) => Promise<TPrincipal | null>;
   findUserBySourceId: (idOnTheSource: string) => Promise<DirectoryPrincipalUser | null>;
   findUserByEmail: (email: string) => Promise<DirectoryPrincipalUser | null>;
-  createUser: (user: DirectoryPrincipalUserData) => Promise<string>;
 }
 
 type DirectoryPrincipal = Pick<TPrincipal, 'type' | 'idOnTheSource'>;
@@ -168,14 +163,37 @@ export const ensureDirectoryPrincipalUser = async (
     return userByEmail.id;
   }
 
-  return methods.createUser({
-    name: resolved.name,
-    email: resolved.email.toLowerCase(),
-    emailVerified: false,
-    provider: 'openid',
-    idOnTheSource: resolved.idOnTheSource,
-  });
+  /** Accounts are made by an Admin; a permission change never creates one. */
+  throw new InvalidPrincipalError('Directory user has no account');
 };
+
+/**
+ * A permission change named a principal that doesn't exist: an unknown or malformed id, a role
+ * that isn't defined, a directory principal the directory doesn't confirm (or that has no account
+ * or stored group), or a directory principal while the integration is off. The whole change is
+ * refused before anything is written, with one answer per principal type, the same whichever of
+ * those it was.
+ */
+const PRINCIPAL_NOUNS: Record<string, string> = {
+  [PrincipalType.USER]: 'User',
+  [PrincipalType.GROUP]: 'Group',
+  [PrincipalType.ROLE]: 'Role',
+};
+
+export class PrincipalNotFoundError extends Error {
+  readonly code: string = PRINCIPAL_NOT_FOUND;
+  readonly statusCode: number = 400;
+  readonly principalType: string;
+
+  constructor(principalType: string) {
+    const type =
+      principalType === PrincipalType.GROUP || principalType === PrincipalType.ROLE
+        ? principalType
+        : PrincipalType.USER;
+    super(`${PRINCIPAL_NOUNS[type]} principal not found`);
+    this.principalType = type;
+  }
+}
 
 export class PrincipalPreparationError extends Error {
   readonly code: string = PRINCIPAL_PREPARATION_FAILED;
@@ -292,7 +310,17 @@ export async function preparePermissionPrincipals(
   const plans = new Map<string, Promise<PrincipalPlan | null>>();
   const read = async (principal: PermissionPrincipal): Promise<PrincipalPlan> => {
     if (principal.type === PrincipalType.PUBLIC) return { id: null };
-    if (principal.type === PrincipalType.ROLE) return { id: principal.id };
+    if (principal.type === PrincipalType.ROLE) {
+      /** A role principal is the role's name; it must name a role that exists. */
+      const name = principal.id;
+      if (typeof name !== 'string' || name.trim().length === 0) {
+        throw new InvalidPrincipalError('Invalid role principal');
+      }
+      if (!(await methods.findPermissionRole({ name }))) {
+        throw new InvalidPrincipalError('Role principal not found');
+      }
+      return { id: name };
+    }
     if (principal.type !== PrincipalType.USER && principal.type !== PrincipalType.GROUP) {
       throw new InvalidPrincipalError('Unsupported principal type');
     }
@@ -333,20 +361,9 @@ export async function preparePermissionPrincipals(
       const stored =
         (await methods.findPermissionUser({ idOnTheSource: resolved.idOnTheSource })) ??
         (await methods.findPermissionUser({ email: resolved.email }));
-      return stored
-        ? { id: stored.id }
-        : {
-            change: {
-              kind: 'user',
-              data: {
-                name: resolved.name,
-                email: resolved.email,
-                idOnTheSource: resolved.idOnTheSource,
-                provider: 'openid',
-                emailVerified: false,
-              },
-            },
-          };
+      /** Accounts are made by an Admin; a permission change never creates one. */
+      if (!stored) throw new InvalidPrincipalError('Directory user has no account');
+      return { id: stored.id };
     }
     const memberIds = await getDirectoryGroupMembers(resolved, authContext, directoryMethods);
     const stored =
@@ -354,22 +371,19 @@ export async function preparePermissionPrincipals(
         idOnTheSource: resolved.idOnTheSource,
         source: 'entra',
       })) ?? (resolved.email ? await methods.findPermissionGroup({ email: resolved.email }) : null);
+    /** Sharing never creates a group. A stored group may be bound to the directory's id, from the
+     *  directory's own record, never from the caller's fields. */
+    if (!stored) throw new InvalidPrincipalError('Directory group is not stored');
     const data: PermissionPrincipalData = {
       memberIds,
-      ...(!stored && {
-        name: resolved.name,
+      ...(!stored.idOnTheSource && {
         source: 'entra' as const,
         idOnTheSource: resolved.idOnTheSource,
       }),
-      ...(stored &&
-        !stored.idOnTheSource && {
-          source: 'entra' as const,
-          idOnTheSource: resolved.idOnTheSource,
-        }),
       ...(resolved.email && { email: resolved.email }),
       ...(resolved.description && { description: resolved.description }),
     };
-    return { id: stored?.id, change: { kind: 'group', id: stored?.id, data } };
+    return { id: stored.id, change: { kind: 'group', id: stored.id, data } };
   };
   try {
     const staged = await runDirectoryOperation(controller.signal, () =>
@@ -393,6 +407,10 @@ export async function preparePermissionPrincipals(
     );
     controller.signal.throwIfAborted();
     clearTimeout(deadline);
+    const missing = staged.find(({ plan }) => plan == null);
+    if (missing) {
+      throw new PrincipalNotFoundError(missing.principal.type);
+    }
     const changes: PermissionPrincipalChange[] = [];
     const indices = new Map<PrincipalPlan, number>();
     const identities = new Map<string, number>();
@@ -417,7 +435,9 @@ export async function preparePermissionPrincipals(
     );
   } catch (error) {
     controller.abort(new DirectoryVerificationError());
-    if (error instanceof DirectoryVerificationError) throw error;
+    if (error instanceof DirectoryVerificationError || error instanceof PrincipalNotFoundError) {
+      throw error;
+    }
     methods.logger.error('Error preparing permission principals', getSafeErrorMetadata(error));
     throw new PrincipalPreparationError();
   } finally {
@@ -447,13 +467,7 @@ export function createPrincipalService(methods: PermissionPrincipalMethods): {
     auth: DirectoryAuthContext | null = null,
   ) => {
     const [prepared] = await prepare([principal], auth);
-    if (!prepared)
-      throw new InvalidPrincipalError(
-        principal.type === PrincipalType.GROUP
-          ? 'Group principal not found'
-          : 'User principal not found',
-      );
-    return prepared.id ?? null;
+    return prepared?.id ?? null;
   };
   return { prepare, ensureUser: ensure, ensureGroup: ensure };
 }

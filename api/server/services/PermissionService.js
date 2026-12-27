@@ -302,6 +302,7 @@ const getAvailableRoles = async ({ resourceType }) => {
 const principalService = createPrincipalService({
   findPermissionUser: (...args) => db.findPermissionUser(...args),
   findPermissionGroup: (...args) => db.findPermissionGroup(...args),
+  findPermissionRole: (...args) => db.findPermissionRole(...args),
   persistPermissionPrincipals: (...args) => db.persistPermissionPrincipals(...args),
   createClient: createGraphClient,
   retryOptions: [new RetryHandlerOptions(0, 0)],

@@ -34,7 +34,6 @@ const createMethods = () => ({
   resolvePrincipal: jest.fn().mockResolvedValue(principal),
   findUserBySourceId: jest.fn().mockResolvedValue(null),
   findUserByEmail: jest.fn().mockResolvedValue(null),
-  createUser: jest.fn().mockResolvedValue('created-user'),
 });
 
 describe('ensureDirectoryPrincipalUser', () => {
@@ -45,7 +44,6 @@ describe('ensureDirectoryPrincipalUser', () => {
     await expect(ensureDirectoryPrincipalUser(principal, methods)).resolves.toBe('source-user');
     expect(methods.resolvePrincipal).toHaveBeenCalledWith(principal);
     expect(methods.findUserByEmail).not.toHaveBeenCalled();
-    expect(methods.createUser).not.toHaveBeenCalled();
   });
 
   it('returns an existing user by canonical email without linking its identity', async () => {
@@ -54,22 +52,17 @@ describe('ensureDirectoryPrincipalUser', () => {
 
     await expect(ensureDirectoryPrincipalUser(principal, methods)).resolves.toBe('email-user');
     expect(methods.findUserByEmail).toHaveBeenCalledWith('directory-user@example.com');
-    expect(methods.createUser).not.toHaveBeenCalled();
   });
 
-  it('ignores submitted identity metadata when creating a directory placeholder', async () => {
+  it('refuses a directory user with no account, looking up only the trusted email', async () => {
     const methods = createMethods();
     const forged = { ...principal, name: 'Forged', email: 'victim@example.com' };
 
-    await expect(ensureDirectoryPrincipalUser(forged, methods)).resolves.toBe('created-user');
+    await expect(ensureDirectoryPrincipalUser(forged, methods)).rejects.toThrow(
+      'Directory user has no account',
+    );
     expect(methods.findUserByEmail).toHaveBeenCalledWith('directory-user@example.com');
-    expect(methods.createUser).toHaveBeenCalledWith({
-      name: principal.name,
-      email: 'directory-user@example.com',
-      emailVerified: false,
-      provider: 'openid',
-      idOnTheSource: principal.idOnTheSource,
-    });
+    expect(methods.findUserByEmail).not.toHaveBeenCalledWith('victim@example.com');
   });
 
   it.each([null, { ...principal, email: undefined }, { ...principal, type: PrincipalType.GROUP }])(
@@ -83,7 +76,6 @@ describe('ensureDirectoryPrincipalUser', () => {
       );
       expect(methods.findUserBySourceId).not.toHaveBeenCalled();
       expect(methods.findUserByEmail).not.toHaveBeenCalled();
-      expect(methods.createUser).not.toHaveBeenCalled();
     },
   );
 
@@ -95,7 +87,6 @@ describe('ensureDirectoryPrincipalUser', () => {
     );
     expect(methods.findUserBySourceId).not.toHaveBeenCalled();
     expect(methods.findUserByEmail).not.toHaveBeenCalled();
-    expect(methods.createUser).not.toHaveBeenCalled();
   });
 });
 
@@ -274,17 +265,24 @@ describe('preparePermissionPrincipals', () => {
     retryOptions: [],
     findPermissionUser: jest.fn().mockResolvedValue(null),
     findPermissionGroup: jest.fn().mockResolvedValue(null),
+    findPermissionRole: jest.fn().mockResolvedValue(null),
     persistPermissionPrincipals: jest
       .fn()
       .mockImplementation(async (changes) => changes.map(() => 'user-id')),
     includeOwners: false,
     logger: { error: jest.fn() },
   });
+  /** A stored account for every directory identity: sharing binds to accounts, never makes one. */
+  const withStoredUsers = (deps: ReturnType<typeof createDeps>) =>
+    deps.findPermissionUser.mockImplementation(async (query: { idOnTheSource?: string }) =>
+      query.idOnTheSource ? { id: 'user-id' } : null,
+    );
   const external = (id: string) => ({ ...principal, source: 'entra' as const, idOnTheSource: id });
   const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
 
   it('bounds parallel lookups, reuses one client, and verifies all identities before persistence', async () => {
     const deps = createDeps();
+    withStoredUsers(deps);
     const releases: Array<() => void> = [];
     let active = 0;
     let peak = 0;
@@ -328,13 +326,19 @@ describe('preparePermissionPrincipals', () => {
 
   it('deduplicates reads and persistence for repeated external identities', async () => {
     const deps = createDeps();
+    withStoredUsers(deps);
     const get = jest
       .fn()
       .mockResolvedValue({ id: 'a', displayName: 'Trusted', mail: 'a@example.com' });
     deps.createClient.mockResolvedValue({ api: () => graphRequest(() => ({ get })) });
-    await preparePermissionPrincipals([external('a'), external('a')], authContext, deps);
+    await expect(
+      preparePermissionPrincipals([external('a'), external('a')], authContext, deps),
+    ).resolves.toEqual([
+      { ...external('a'), id: 'user-id' },
+      { ...external('a'), id: 'user-id' },
+    ]);
     expect(get).toHaveBeenCalledTimes(1);
-    expect(deps.persistPermissionPrincipals.mock.calls[0][0]).toHaveLength(1);
+    expect(deps.persistPermissionPrincipals).toHaveBeenCalledWith([]);
   });
 
   it.each(['client', 'lookup'])(
@@ -381,12 +385,66 @@ describe('preparePermissionPrincipals', () => {
     },
   );
 
-  it('omits confirmed absent principals without writes', async () => {
+  it('refuses the whole change for a confirmed absent principal, before any write', async () => {
+    const deps = createDeps();
+    deps.findPermissionGroup.mockResolvedValue({ id: '507f1f77bcf86cd799439012' });
+    await expect(
+      preparePermissionPrincipals(
+        [
+          { ...principal, type: PrincipalType.GROUP, id: '507f1f77bcf86cd799439012' },
+          { ...principal, id: '507f1f77bcf86cd799439011' },
+        ],
+        null,
+        deps,
+      ),
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'PRINCIPAL_NOT_FOUND',
+      principalType: PrincipalType.USER,
+    });
+    expect(deps.persistPermissionPrincipals).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an unknown role', 'NO_SUCH_ROLE'],
+    ['a non-string role', { $ne: null }],
+    ['an empty role', ' '],
+  ])('refuses %s, before any write', async (_label, id) => {
     const deps = createDeps();
     await expect(
-      preparePermissionPrincipals([{ ...principal, id: '507f1f77bcf86cd799439011' }], null, deps),
-    ).resolves.toEqual([]);
-    expect(deps.persistPermissionPrincipals).toHaveBeenCalledWith([]);
+      preparePermissionPrincipals(
+        [{ type: PrincipalType.ROLE, id: id as unknown as string }],
+        null,
+        deps,
+      ),
+    ).rejects.toMatchObject({ code: 'PRINCIPAL_NOT_FOUND', principalType: PrincipalType.ROLE });
+    expect(deps.persistPermissionPrincipals).not.toHaveBeenCalled();
+  });
+
+  it('accepts a role that exists, by name', async () => {
+    const deps = createDeps();
+    deps.findPermissionRole.mockResolvedValue({ name: 'EDITORS' });
+    await expect(
+      preparePermissionPrincipals([{ type: PrincipalType.ROLE, id: 'EDITORS' }], null, deps),
+    ).resolves.toEqual([{ type: PrincipalType.ROLE, id: 'EDITORS' }]);
+    expect(deps.findPermissionRole).toHaveBeenCalledWith({ name: 'EDITORS' });
+  });
+
+  it('refuses a directory user or group the directory confirms but the Console does not store', async () => {
+    for (const type of [PrincipalType.USER, PrincipalType.GROUP]) {
+      const deps = createDeps();
+      deps.createClient.mockResolvedValue({
+        api: () =>
+          graphRequest(() => ({
+            get: async () => ({ id: 'a', displayName: 'Trusted', mail: 'a@example.com' }),
+            top: () => ({ get: async () => ({ value: [] }) }),
+          })),
+      });
+      await expect(
+        preparePermissionPrincipals([{ ...external('a'), type }], authContext, deps),
+      ).rejects.toMatchObject({ code: 'PRINCIPAL_NOT_FOUND', principalType: type });
+      expect(deps.persistPermissionPrincipals).not.toHaveBeenCalled();
+    }
   });
 
   it.each([1, 2])(
@@ -448,6 +506,7 @@ describe('directory preparation deadline', () => {
     includeOwners: true,
     findPermissionUser: jest.fn().mockResolvedValue(null),
     findPermissionGroup: jest.fn().mockResolvedValue(null),
+    findPermissionRole: jest.fn().mockResolvedValue(null),
     persistPermissionPrincipals: jest.fn().mockResolvedValue([]),
     logger: { error: jest.fn() },
   });
@@ -544,6 +603,7 @@ describe('directory preparation deadline', () => {
 
   it('clears the deadline after successful reads without timing out persistence', async () => {
     const deps = createDeps();
+    deps.findPermissionUser.mockResolvedValue({ id: 'stored' });
     deps.createClient.mockResolvedValue({
       api: () =>
         graphRequest(() => ({
@@ -552,11 +612,11 @@ describe('directory preparation deadline', () => {
     });
     deps.persistPermissionPrincipals.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
-      return ['created'];
+      return [];
     });
     const work = preparePermissionPrincipals([identities[0]], auth, deps, config);
     await jest.advanceTimersByTimeAsync(60);
-    await expect(work).resolves.toMatchObject([{ id: 'created' }]);
+    await expect(work).resolves.toMatchObject([{ id: 'stored' }]);
     expect(jest.getTimerCount()).toBe(0);
   });
 });
@@ -736,6 +796,7 @@ describe('real Graph SDK verification adapter', () => {
       includeOwners: false,
       findPermissionUser: jest.fn(),
       findPermissionGroup: jest.fn(),
+      findPermissionRole: jest.fn(),
       persistPermissionPrincipals: jest.fn(),
       logger: { error: jest.fn() },
     };

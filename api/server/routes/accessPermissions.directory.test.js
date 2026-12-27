@@ -58,6 +58,19 @@ const forged = {
   accessRoleId: AccessRoleIds.SHARED_LINK_VIEWER,
 };
 
+/** The one answer for a permission change naming a principal that doesn't exist, per type. */
+const NOUNS = {
+  [PrincipalType.USER]: 'User',
+  [PrincipalType.GROUP]: 'Group',
+  [PrincipalType.ROLE]: 'Role',
+};
+const notFound = (principalType = PrincipalType.USER) => ({
+  error: 'Failed to update permissions',
+  details: `${NOUNS[principalType]} principal not found`,
+  code: 'PRINCIPAL_NOT_FOUND',
+  principalType,
+});
+
 describe('Shared-link directory principal provisioning', () => {
   let mongoServer;
   let app;
@@ -202,8 +215,8 @@ describe('Shared-link directory principal provisioning', () => {
         { ...forged, idOnTheSource: { $ne: null } },
       ];
       const response = await update(probes, unavailable === 'missing token' ? null : undefined);
-      expect(response.status).toBe(200);
-      expect(response.body.results.principals).toEqual([]);
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual(notFound());
       expect(JSON.stringify(response.body)).not.toContain(existing._id.toString());
       expect(JSON.stringify(response.body)).not.toContain(existing.name);
       expect(await User.countDocuments()).toBe(2);
@@ -215,13 +228,13 @@ describe('Shared-link directory principal provisioning', () => {
 
   it.each([
     [403, 502],
-    [404, 200],
+    [404, 400],
   ])('fails closed without disclosure on Graph status %i', async (statusCode, status) => {
     const existing = await User.create({ email: forged.email, name: 'Private User' });
     graphGet.mockRejectedValue(Object.assign(new Error('Private upstream detail'), { statusCode }));
     const response = await update([forged]);
     expect(response.status).toBe(status);
-    if (status === 200) expect(response.body.results.principals).toEqual([]);
+    if (status === 400) expect(response.body).toEqual(notFound());
     else expect(response.body.code).toBe('DIRECTORY_VERIFICATION_UNAVAILABLE');
     expect(JSON.stringify(response.body)).not.toContain(existing._id.toString());
     expect(JSON.stringify(response.body)).not.toContain('Private upstream detail');
@@ -242,6 +255,7 @@ describe('Shared-link directory principal provisioning', () => {
   });
 
   it('preserves sharing when People resolves an organizational user after users is denied', async () => {
+    const stored = await User.create({ email: 'trusted@example.com', name: 'Stored' });
     graphGet.mockRejectedValueOnce(
       Object.assign(new Error('Missing User.Read.All'), { statusCode: 403 }),
     );
@@ -254,7 +268,8 @@ describe('Shared-link directory principal provisioning', () => {
     const response = await update([forged]);
     expect(response.status).toBe(200);
     expect(response.body.results.principals).toHaveLength(1);
-    expect(await User.findOne({ email: 'trusted@example.com' })).not.toBeNull();
+    expect(response.body.results.principals[0].id).toBe(stored._id.toString());
+    expect(await User.countDocuments()).toBe(2);
   });
 
   it.each(['client', 'identity', 'members', 'owners', 'later page'])(
@@ -339,14 +354,14 @@ describe('Shared-link directory principal provisioning', () => {
   it('does not provision or disclose a user for a nonexistent source ID', async () => {
     const existing = await User.create({ email: forged.email, name: 'Private User' });
     const response = await update([forged]);
-    expect(response.status).toBe(200);
-    expect(response.body.results.principals).toEqual([]);
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual(notFound());
     expect(JSON.stringify(response.body)).not.toContain(existing._id.toString());
     expect(await User.countDocuments()).toBe(2);
     expect(await AclEntry.countDocuments()).toBe(1);
   });
 
-  it('creates a directory placeholder from canonical metadata, not a forged existing-user email', async () => {
+  it('creates no account for a directory user without one, and never binds the forged email', async () => {
     const existing = await User.create({
       email: forged.email,
       name: 'Private User',
@@ -358,19 +373,13 @@ describe('Shared-link directory principal provisioning', () => {
       mail: 'Trusted@Example.com',
     });
     const response = await update([forged]);
-    expect(response.status).toBe(200);
-    expect(response.body.results.principals).toHaveLength(1);
-    const created = await User.findOne({ idOnTheSource: sourceId }).lean();
-    expect(created).toMatchObject({
-      name: 'Trusted Name',
-      email: 'trusted@example.com',
-      provider: 'openid',
-      emailVerified: false,
-    });
-    expect(response.body.results.principals[0].id).toBe(created._id.toString());
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual(notFound());
+    expect(await User.findOne({ idOnTheSource: sourceId }).lean()).toBeNull();
+    expect(await User.countDocuments()).toBe(2);
     expect(JSON.stringify(response.body)).not.toContain(existing._id.toString());
     expect((await User.findById(existing._id).lean()).idOnTheSource).toBeUndefined();
-    expect(await AclEntry.countDocuments()).toBe(2);
+    expect(await AclEntry.countDocuments()).toBe(1);
   });
 
   it('shares with an existing user by canonical email without changing its authentication identity', async () => {
@@ -393,7 +402,7 @@ describe('Shared-link directory principal provisioning', () => {
     expect(await User.countDocuments()).toBe(2);
   });
 
-  it('creates external groups using trusted Graph metadata and members', async () => {
+  it('creates no group from sharing, even one the directory confirms', async () => {
     graphGet.mockResolvedValue({
       id: sourceId,
       displayName: 'Trusted Group',
@@ -403,16 +412,38 @@ describe('Shared-link directory principal provisioning', () => {
     const response = await update([
       { ...forged, type: PrincipalType.GROUP, description: 'Forged description' },
     ]);
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual(notFound(PrincipalType.GROUP));
+    expect(await Group.countDocuments()).toBe(0);
+    expect(await AclEntry.countDocuments()).toBe(1);
+  });
+
+  it('binds a stored local group to the directory id from the directory record, with the integration on', async () => {
+    const stored = await Group.create({ name: 'Local Group', email: 'group@example.com' });
+    graphGet.mockResolvedValue({
+      id: sourceId,
+      displayName: 'Trusted Group',
+      mail: 'Group@Example.com',
+      description: 'Trusted description',
+    });
+    const response = await update([
+      {
+        ...forged,
+        type: PrincipalType.GROUP,
+        email: 'forged@example.com',
+        description: 'Forged description',
+      },
+    ]);
     expect(response.status).toBe(200);
-    const group = await Group.findOne({ idOnTheSource: sourceId }).lean();
-    expect(group).toMatchObject({
-      name: 'Trusted Group',
+    expect(response.body.results.principals[0].id).toBe(stored._id.toString());
+    expect(await Group.findById(stored._id).lean()).toMatchObject({
+      source: 'entra',
+      idOnTheSource: sourceId,
       email: 'group@example.com',
       description: 'Trusted description',
       memberIds: ['trusted-member'],
     });
-    expect(response.body.results.principals[0].id).toBe(group._id.toString());
-    expect(await User.countDocuments()).toBe(1);
+    expect(await Group.countDocuments()).toBe(1);
   });
 
   it('refreshes persisted Entra membership from its stored ID before sharing a new link', async () => {
@@ -506,8 +537,8 @@ describe('Shared-link directory principal provisioning', () => {
     'rejects a nonexistent or malformed local Entra group ID without provisioning: %j',
     async (id) => {
       const response = await update([{ ...forged, type: PrincipalType.GROUP, id }]);
-      expect(response.status).toBe(200);
-      expect(response.body.results.principals).toEqual([]);
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual(notFound(PrincipalType.GROUP));
       expect(await Group.countDocuments()).toBe(0);
       expect(await AclEntry.countDocuments()).toBe(1);
       expect(createGraphClient).not.toHaveBeenCalled();
@@ -542,8 +573,8 @@ describe('Shared-link directory principal provisioning', () => {
     const response = await update([
       { ...forged, type: PrincipalType.GROUP, id: group._id.toString() },
     ]);
-    expect(response.status).toBe(200);
-    expect(response.body.results.principals).toEqual([]);
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual(notFound(PrincipalType.GROUP));
     expect(JSON.stringify(response.body)).not.toContain(group.name);
     expect(await AclEntry.countDocuments({ resourceId })).toBe(1);
     expect(createGraphClient).not.toHaveBeenCalled();
@@ -802,5 +833,273 @@ describe('Shared-link directory principal provisioning', () => {
     expect(revoked.status).toBe(200);
     expect(await AclEntry.countDocuments()).toBe(3);
     expect(createGraphClient).not.toHaveBeenCalled();
+  });
+
+  describe('Console rules: a permission change acts only on principals that already exist', () => {
+    const viewerFor = (resourceType) =>
+      resourceType === ResourceType.AGENT
+        ? AccessRoleIds.AGENT_VIEWER
+        : AccessRoleIds.SHARED_LINK_VIEWER;
+    const asAgentOwner = () =>
+      grantPermission({
+        principalType: PrincipalType.USER,
+        principalId: owner._id,
+        resourceType: ResourceType.AGENT,
+        resourceId,
+        accessRoleId: AccessRoleIds.AGENT_OWNER,
+        grantedBy: owner._id,
+      });
+    const directoryOff = () => {
+      process.env.USE_ENTRA_ID_FOR_PEOPLE_SEARCH = 'false';
+    };
+    const counts = async () => ({
+      users: await User.countDocuments(),
+      groups: await Group.countDocuments(),
+      acl: await AclEntry.countDocuments(),
+    });
+    /** The answer to a change naming an ObjectId no user has: the one every unknown user gets. */
+    const unknownLocalAnswer = async (resourceType) =>
+      update(
+        [
+          {
+            type: PrincipalType.USER,
+            id: new mongoose.Types.ObjectId().toString(),
+            accessRoleId: viewerFor(resourceType),
+          },
+        ],
+        undefined,
+        {},
+        resourceType,
+      );
+
+    describe.each([ResourceType.SHARED_LINK, ResourceType.AGENT])('on a %s', (resourceType) => {
+      beforeEach(async () => {
+        if (resourceType === ResourceType.AGENT) await asAgentOwner();
+      });
+
+      it('1a a directory principal with the directory off creates nothing, and answers exactly as an unknown local id', async () => {
+        directoryOff();
+        const before = await counts();
+        const response = await update(
+          [
+            {
+              ...forged,
+              idOnTheSource: 'never-seen-source-id',
+              email: 'new@example.com',
+              accessRoleId: viewerFor(resourceType),
+            },
+          ],
+          undefined,
+          {},
+          resourceType,
+        );
+        const unknown = await unknownLocalAnswer(resourceType);
+        expect(response.status).toBe(400);
+        expect(response.body).toEqual(notFound());
+        expect(response.text).toBe(unknown.text);
+        expect(response.status).toBe(unknown.status);
+        expect(await counts()).toEqual(before);
+        expect(createGraphClient).not.toHaveBeenCalled();
+      });
+
+      it('1b a forged e-mail of an existing user binds nothing and reveals nothing', async () => {
+        directoryOff();
+        const existing = await User.create({
+          name: 'Private Existing User',
+          email: 'private@example.com',
+          provider: 'local',
+        });
+        const before = await counts();
+        const response = await update(
+          [{ ...forged, email: existing.email, accessRoleId: viewerFor(resourceType) }],
+          undefined,
+          {},
+          resourceType,
+        );
+        const unknown = await unknownLocalAnswer(resourceType);
+        expect(response.text).toBe(unknown.text);
+        expect(response.text).not.toContain(existing._id.toString());
+        expect(response.text).not.toContain(existing.name);
+        expect(await AclEntry.countDocuments({ principalId: existing._id })).toBe(0);
+        expect(await counts()).toEqual(before);
+      });
+
+      it('1e an operator, array or malformed id reaches no query and answers as an unknown id', async () => {
+        const existing = await User.create({ email: 'someone@example.com', name: 'Someone' });
+        const before = await counts();
+        const unknown = await unknownLocalAnswer(resourceType);
+        for (const id of [
+          { $ne: null },
+          { $gt: '' },
+          { $exists: true },
+          [existing._id.toString()],
+          12345,
+          'not-an-object-id',
+          `${existing._id.toString()} `,
+        ]) {
+          const findOne = jest.spyOn(User, 'findOne');
+          const response = await update(
+            [{ type: PrincipalType.USER, id, accessRoleId: viewerFor(resourceType) }],
+            undefined,
+            {},
+            resourceType,
+          );
+          expect(response.text).toBe(unknown.text);
+          /** The submitted value never reaches a user query (other reads, such as the caller's, may run). */
+          expect(findOne.mock.calls.map(([query]) => query?._id)).not.toContainEqual(id);
+          findOne.mockRestore();
+        }
+        expect(await AclEntry.countDocuments({ principalId: existing._id })).toBe(0);
+        expect(await counts()).toEqual(before);
+      });
+
+      it('1e the same id check applies to a group id', async () => {
+        const group = await Group.create({ name: 'Stored Group' });
+        const response = await update(
+          [{ type: PrincipalType.GROUP, id: { $ne: null }, accessRoleId: viewerFor(resourceType) }],
+          undefined,
+          {},
+          resourceType,
+        );
+        expect(response.status).toBe(400);
+        expect(response.body).toEqual(notFound(PrincipalType.GROUP));
+        expect(await AclEntry.countDocuments({ principalId: group._id })).toBe(0);
+      });
+
+      it('1g an existing local user still gets the grant', async () => {
+        const local = await User.create({ email: 'local@example.com', name: 'Local User' });
+        const response = await update(
+          [
+            {
+              type: PrincipalType.USER,
+              id: local._id.toString(),
+              accessRoleId: viewerFor(resourceType),
+            },
+          ],
+          undefined,
+          {},
+          resourceType,
+        );
+        expect(response.status).toBe(200);
+        expect(response.body.results.principals).toEqual([
+          expect.objectContaining({ id: local._id.toString(), type: PrincipalType.USER }),
+        ]);
+        expect(
+          await AclEntry.countDocuments({ principalId: local._id, resourceType, resourceId }),
+        ).toBe(1);
+      });
+    });
+
+    it('1b′ with the directory on, the grant goes to the account the directory names, never the forged e-mail', async () => {
+      const forgedTarget = await User.create({ email: forged.email, name: 'Forged Target' });
+      const trusted = await User.create({ email: 'trusted@example.com', name: 'Trusted User' });
+      graphGet.mockResolvedValue({
+        id: sourceId,
+        displayName: 'Trusted',
+        mail: 'Trusted@Example.com',
+      });
+      const response = await update([forged]);
+      expect(response.status).toBe(200);
+      expect(response.body.results.principals[0].id).toBe(trusted._id.toString());
+      expect(await AclEntry.countDocuments({ principalId: forgedTarget._id })).toBe(0);
+      expect(await AclEntry.countDocuments({ principalId: trusted._id })).toBe(1);
+      const unchanged = await User.findById(trusted._id).lean();
+      expect(unchanged.idOnTheSource).toBeUndefined();
+    });
+
+    it('1 a directory person without a Console account is refused with the unknown-principal answer, and creates nothing', async () => {
+      graphGet.mockResolvedValue({
+        id: sourceId,
+        displayName: 'Trusted',
+        mail: 'nobody@example.com',
+      });
+      const before = await counts();
+      const response = await update([forged]);
+      const unknown = await unknownLocalAnswer(ResourceType.SHARED_LINK);
+      expect(response.status).toBe(400);
+      expect(response.text).toBe(unknown.text);
+      expect(await counts()).toEqual(before);
+    });
+
+    it('1f′ with the directory off, a directory group carrying a stored group e-mail rebinds and changes nothing', async () => {
+      directoryOff();
+      const stored = await Group.create({
+        name: 'Local Group',
+        email: 'group@example.com',
+        description: 'Local description',
+        memberIds: ['local-member'],
+      });
+      const before = await Group.findById(stored._id).lean();
+      const response = await update([
+        {
+          ...forged,
+          type: PrincipalType.GROUP,
+          email: 'group@example.com',
+          description: 'Forged description',
+        },
+      ]);
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual(notFound(PrincipalType.GROUP));
+      expect(await Group.findById(stored._id).lean()).toEqual(before);
+      expect(await Group.countDocuments()).toBe(1);
+    });
+
+    it('3 an unknown role is refused; a role that exists still works', async () => {
+      const before = await counts();
+      const refused = await update([
+        {
+          type: PrincipalType.ROLE,
+          id: 'NO_SUCH_ROLE',
+          accessRoleId: AccessRoleIds.SHARED_LINK_VIEWER,
+        },
+      ]);
+      expect(refused.status).toBe(400);
+      expect(refused.body).toEqual(notFound(PrincipalType.ROLE));
+      expect(await counts()).toEqual(before);
+      const granted = await update([
+        {
+          type: PrincipalType.ROLE,
+          id: SystemRoles.USER,
+          accessRoleId: AccessRoleIds.SHARED_LINK_VIEWER,
+        },
+      ]);
+      expect(granted.status).toBe(200);
+      expect(await AclEntry.countDocuments({ principalType: PrincipalType.ROLE })).toBe(1);
+    });
+
+    it('8 with the directory off, a directory principal naming a linked account by its source id is refused', async () => {
+      directoryOff();
+      const linked = await User.create({
+        email: 'linked@example.com',
+        provider: 'openid',
+        idOnTheSource: 'linked-source-id',
+      });
+      const response = await update([{ ...forged, idOnTheSource: 'linked-source-id' }]);
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual(notFound());
+      expect(await AclEntry.countDocuments({ principalId: linked._id })).toBe(0);
+    });
+
+    it('the whole change is refused when any principal is unknown: nothing is granted', async () => {
+      const local = await User.create({ email: 'local@example.com', name: 'Local User' });
+      const response = await update(
+        [
+          {
+            type: PrincipalType.USER,
+            id: local._id.toString(),
+            accessRoleId: AccessRoleIds.SHARED_LINK_VIEWER,
+          },
+          {
+            type: PrincipalType.USER,
+            id: new mongoose.Types.ObjectId().toString(),
+            accessRoleId: AccessRoleIds.SHARED_LINK_VIEWER,
+          },
+        ],
+        undefined,
+        { public: true, publicAccessRoleId: AccessRoleIds.SHARED_LINK_VIEWER },
+      );
+      expect(response.status).toBe(400);
+      expect(await AclEntry.countDocuments()).toBe(1);
+    });
   });
 });

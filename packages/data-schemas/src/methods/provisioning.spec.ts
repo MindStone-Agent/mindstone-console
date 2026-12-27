@@ -32,7 +32,7 @@ describe.each([false, true])('principal storage with transactions: %s', (transac
     await Promise.all([mongoose.models.User.deleteMany({}), mongoose.models.Group.deleteMany({})]);
   });
 
-  it('rolls back earlier membership and account writes when a later insert fails', async () => {
+  it('never creates a principal: a change without an id rolls back the batch and writes nothing', async () => {
     const group = await mongoose.models.Group.create({
       name: 'Stored',
       source: 'entra',
@@ -51,13 +51,18 @@ describe.each([false, true])('principal storage with transactions: %s', (transac
           emailVerified: false,
         },
       },
-      {
-        kind: 'group',
-        data: { name: 'New', source: 'entra', idOnTheSource: 'new', memberIds: ['new-member'] },
-      },
     ];
-    jest.spyOn(mongoose.models.Group, 'create').mockRejectedValueOnce(new Error('Write failure'));
-    await expect(storage.persistPermissionPrincipals(changes)).rejects.toThrow('Write failure');
+    await expect(storage.persistPermissionPrincipals(changes)).rejects.toThrow(
+      'A permission change never creates a principal',
+    );
+    await expect(
+      storage.persistPermissionPrincipals([
+        {
+          kind: 'group',
+          data: { name: 'New', source: 'entra', idOnTheSource: 'new', memberIds: ['new-member'] },
+        },
+      ]),
+    ).rejects.toThrow('A permission change never creates a principal');
     expect(await mongoose.models.User.countDocuments()).toBe(0);
     expect(await mongoose.models.Group.countDocuments()).toBe(1);
     expect(
@@ -69,44 +74,55 @@ describe.each([false, true])('principal storage with transactions: %s', (transac
   });
 
   it('persists the entire staged batch in input order and invalidates affected members', async () => {
-    const group = await mongoose.models.Group.create({ name: 'Stored', memberIds: ['old'] });
+    const first = await mongoose.models.Group.create({ name: 'First', memberIds: ['old'] });
+    const second = await mongoose.models.Group.create({ name: 'Second', memberIds: ['other'] });
     const ids = await storage.persistPermissionPrincipals([
-      {
-        kind: 'user',
-        data: { email: 'new@example.com', provider: 'openid', emailVerified: false },
-      },
-      { kind: 'group', id: group._id.toString(), data: { memberIds: [] } },
+      { kind: 'group', id: second._id.toString(), data: { memberIds: ['next'] } },
+      { kind: 'group', id: first._id.toString(), data: { memberIds: [] } },
     ]);
-    expect(ids[1]).toBe(group._id.toString());
-    expect((await mongoose.models.User.findById(ids[0]).lean<{ email: string }>())?.email).toBe(
-      'new@example.com',
-    );
+    expect(ids).toEqual([second._id.toString(), first._id.toString()]);
     expect(
-      (await mongoose.models.Group.findById(group._id).lean<{ memberIds: string[] }>())?.memberIds,
+      (await mongoose.models.Group.findById(first._id).lean<{ memberIds: string[] }>())?.memberIds,
     ).toEqual([]);
-    expect(invalidate).toHaveBeenCalledWith(['old']);
+    expect(
+      (await mongoose.models.Group.findById(second._id).lean<{ memberIds: string[] }>())?.memberIds,
+    ).toEqual(['next']);
+    expect(invalidate).toHaveBeenCalledWith(expect.arrayContaining(['old', 'other', 'next']));
   });
+
   it('does not roll back a concurrent writer over its newer group state', async () => {
     if (transactions) return;
     const group = await mongoose.models.Group.create({ name: 'Stored', memberIds: ['old'] });
-    jest.spyOn(mongoose.models.User, 'create').mockImplementationOnce(async () => {
+    const user = await mongoose.models.User.create({ email: 'stored@example.com' });
+    jest.spyOn(mongoose.models.User, 'updateOne').mockImplementationOnce((async () => {
       await mongoose.models.Group.updateOne(
         { _id: group._id },
         { $set: { memberIds: ['concurrent'], updatedAt: new Date(Date.now() + 1000) } },
       );
       throw new Error('Later write failed');
-    });
+    }) as never);
     await expect(
       storage.persistPermissionPrincipals([
         { kind: 'group', id: group._id.toString(), data: { memberIds: ['attempted'] } },
-        {
-          kind: 'user',
-          data: { email: 'new@example.com', provider: 'openid', emailVerified: false },
-        },
+        { kind: 'user', id: user._id.toString(), data: { email: 'stored@example.com' } },
       ]),
     ).rejects.toThrow('Principal rollback failed');
     expect(
       (await mongoose.models.Group.findById(group._id).lean<{ memberIds: string[] }>())?.memberIds,
     ).toEqual(['concurrent']);
+  });
+
+  it('finds a role principal only by an existing role name', async () => {
+    await mongoose.models.Role.deleteMany({});
+    await mongoose.models.Role.create({ name: 'EDITORS' });
+    await expect(storage.findPermissionRole({ name: 'USER' })).resolves.toEqual({ name: 'USER' });
+    await expect(storage.findPermissionRole({ name: 'ADMIN' })).resolves.toEqual({ name: 'ADMIN' });
+    await expect(storage.findPermissionRole({ name: 'EDITORS' })).resolves.toEqual({
+      name: 'EDITORS',
+    });
+    await expect(storage.findPermissionRole({ name: 'NO_SUCH_ROLE' })).resolves.toBeNull();
+    await expect(
+      storage.findPermissionRole({ name: { $ne: null } as unknown as string }),
+    ).resolves.toBeNull();
   });
 });

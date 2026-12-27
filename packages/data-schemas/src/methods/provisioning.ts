@@ -1,3 +1,4 @@
+import { SystemRoles } from 'librechat-data-provider';
 import type { ClientSession, Model, Types } from 'mongoose';
 import { getTransactionSupport } from '~/utils/transactions';
 import { runAfterTransaction } from './userGroup';
@@ -41,8 +42,13 @@ export interface PermissionPrincipalStorage {
   findPermissionGroup: (
     query: PermissionPrincipalQuery,
   ) => Promise<PermissionPrincipalRecord | null>;
+  /** A role principal's name, if a role by that name exists (the system roles always do). */
+  findPermissionRole: (query: { name: string }) => Promise<{ name: string } | null>;
+  /** Updates stored principals only: a permission change never creates a user or a group. */
   persistPermissionPrincipals: (changes: PermissionPrincipalChange[]) => Promise<string[]>;
 }
+
+const SYSTEM_ROLE_NAMES = new Set<string>(Object.values(SystemRoles));
 
 interface StoredPrincipal extends PermissionPrincipalData {
   _id: Types.ObjectId;
@@ -84,6 +90,13 @@ export function createPermissionPrincipalMethods(
         .findOne(queryFor(query))
         .lean<StoredPrincipal>(),
     );
+  }
+
+  async function findPermissionRole({ name }: { name: string }) {
+    if (typeof name !== 'string' || name.length === 0) return null;
+    if (SYSTEM_ROLE_NAMES.has(name)) return { name };
+    const role = await mongoose.models.Role.findOne({ name }, { name: 1 }).lean<{ name: string }>();
+    return role ? { name: role.name } : null;
   }
 
   async function persistPermissionPrincipals(
@@ -153,17 +166,8 @@ export function createPermissionPrincipalMethods(
           if (result.matchedCount !== 1) throw new Error('Principal changed during preparation');
           ids.push(change.id);
         } else {
-          const id = new mongoose.Types.ObjectId();
-          const createdAt = new Date();
-          // Register before the write so an acknowledged-late insert is compensated too.
-          undo.push(async () => {
-            await model.deleteOne({ _id: id, ...change.data, createdAt, updatedAt: createdAt });
-          });
-          await model.create([{ _id: id, ...change.data, createdAt, updatedAt: createdAt }], {
-            session,
-            timestamps: false,
-          });
-          ids.push(id.toString());
+          /** Accounts are made by an Admin, and sharing never creates a group. */
+          throw new Error('A permission change never creates a principal');
         }
       }
       if (changedMembers.size)
@@ -190,5 +194,10 @@ export function createPermissionPrincipalMethods(
       await session?.endSession();
     }
   }
-  return { findPermissionUser, findPermissionGroup, persistPermissionPrincipals };
+  return {
+    findPermissionUser,
+    findPermissionGroup,
+    findPermissionRole,
+    persistPermissionPrincipals,
+  };
 }
