@@ -31,16 +31,28 @@ jest.mock('../../mcp/oauth/resourceHint', () => ({
   probeResourceMetadataHint: jest.fn().mockResolvedValue(null),
 }));
 
+/**
+ * The SSRF check on each OAuth URL resolves its hostname. A real resolver can take longer
+ * than the pre-configured discovery timeout, and the flow then falls back to configured
+ * defaults, so these tests answer every lookup at once with a public address.
+ */
+jest.mock('node:dns/promises', () => ({
+  ...jest.requireActual('node:dns/promises'),
+  lookup: jest.fn(),
+}));
+
 import {
   startAuthorization,
   discoverAuthorizationServerMetadata,
   discoverOAuthProtectedResourceMetadata,
   registerClient,
   exchangeAuthorization,
+  extractWWWAuthenticateParams,
 } from '@modelcontextprotocol/sdk/client/auth.js';
 import { MCPTokenStorage } from '../../mcp/oauth/tokens';
 import { probeResourceMetadataHint } from '../../mcp/oauth/resourceHint';
 import { FlowStateManager } from '../../flow/manager';
+import { lookup } from 'node:dns/promises';
 
 const mockStartAuthorization = startAuthorization as jest.MockedFunction<typeof startAuthorization>;
 const mockDiscoverAuthorizationServerMetadata =
@@ -62,6 +74,11 @@ const mockGetClientInfoAndMetadata =
 const mockProbeResourceMetadataHint = probeResourceMetadataHint as jest.MockedFunction<
   typeof probeResourceMetadataHint
 >;
+const mockExtractWWWAuthenticateParams = extractWWWAuthenticateParams as jest.MockedFunction<
+  typeof extractWWWAuthenticateParams
+>;
+const mockLookup = lookup as unknown as jest.Mock;
+const PUBLIC_TEST_ADDRESS = { address: '203.0.113.10', family: 4 };
 
 describe('MCPOAuthHandler - Configurable OAuth Metadata', () => {
   const mockServerName = 'test-server';
@@ -69,7 +86,17 @@ describe('MCPOAuthHandler - Configurable OAuth Metadata', () => {
   const mockUserId = 'user-123';
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    /**
+     * Reset, not just clear: `clearAllMocks` keeps `*Once` answers a test queued but never
+     * used, and the next test's flow would read them before its own. Resetting drops them,
+     * so the defaults the module factories gave are set again here.
+     */
+    jest.resetAllMocks();
+    mockExtractWWWAuthenticateParams.mockReturnValue({});
+    mockProbeResourceMetadataHint.mockResolvedValue(null);
+    mockLookup.mockImplementation(async (_hostname: string, options?: { all?: boolean }) =>
+      options?.all ? [PUBLIC_TEST_ADDRESS] : PUBLIC_TEST_ADDRESS,
+    );
     process.env.DOMAIN_SERVER = 'http://localhost:3080';
 
     // Mock startAuthorization to return a successful response
@@ -195,6 +222,34 @@ describe('MCPOAuthHandler - Configurable OAuth Metadata', () => {
           }),
         }),
       );
+    });
+
+    it('checks OAuth hosts through the test resolver, never a real one', async () => {
+      mockDiscoverOAuthProtectedResourceMetadata.mockResolvedValueOnce({
+        resource: mockServerUrl,
+        authorization_servers: ['https://auth.example.com'],
+      });
+      mockDiscoverAuthorizationServerMetadata.mockResolvedValueOnce({
+        issuer: 'https://auth.example.com',
+        authorization_endpoint: baseConfig.authorization_url,
+        token_endpoint: baseConfig.token_url,
+        token_endpoint_auth_methods_supported: ['client_secret_post'],
+        response_types_supported: ['code'],
+      } as AuthorizationServerMetadata);
+
+      const result = await MCPOAuthHandler.initiateOAuthFlow(
+        mockServerName,
+        mockServerUrl,
+        mockUserId,
+        {},
+        baseConfig,
+      );
+
+      expect(mockLookup).toHaveBeenCalledWith('auth.example.com', { all: true });
+      for (const { value } of mockLookup.mock.results) {
+        await expect(value).resolves.toEqual([PUBLIC_TEST_ADDRESS]);
+      }
+      expect(result.authorizationUrl).toContain('resource=https%3A%2F%2Fexample.com%2Fmcp');
     });
 
     it('should preserve resource discovery while preferring an explicit exchange method', async () => {
@@ -567,6 +622,73 @@ describe('MCPOAuthHandler - Configurable OAuth Metadata', () => {
           }),
         }),
       );
+    });
+
+    describe('queued discovery answers stay with the test that queued them', () => {
+      /** Runs first and leaves both answers queued: the flow stops before any discovery. */
+      it('leaves its discovery answers unused when the flow stops before discovery', async () => {
+        mockDiscoverOAuthProtectedResourceMetadata.mockRejectedValueOnce(
+          new Error('Queued and never used'),
+        );
+        mockDiscoverAuthorizationServerMetadata.mockResolvedValueOnce({
+          issuer: 'https://auth.example.com',
+          authorization_endpoint: baseConfig.authorization_url,
+          token_endpoint: 'https://untrusted.example.com/oauth/token',
+          token_endpoint_auth_methods_supported: ['client_secret_basic'],
+          response_types_supported: ['code'],
+        } as AuthorizationServerMetadata);
+
+        await expect(
+          MCPOAuthHandler.initiateOAuthFlow(
+            mockServerName,
+            mockServerUrl,
+            mockUserId,
+            {},
+            {
+              client_secret: 'configured-client-secret',
+            },
+          ),
+        ).rejects.toThrow(/client_secret requires oauth\.client_id/);
+
+        expect(mockDiscoverOAuthProtectedResourceMetadata).not.toHaveBeenCalled();
+        expect(mockDiscoverAuthorizationServerMetadata).not.toHaveBeenCalled();
+      });
+
+      /** Runs straight after the test above, on the same flow as the origin discovery test. */
+      it('discovers capabilities from its own answer after a test left answers queued', async () => {
+        const ownMetadata = {
+          issuer: 'https://auth.example.com',
+          authorization_endpoint: baseConfig.authorization_url,
+          token_endpoint: baseConfig.token_url,
+          token_endpoint_auth_methods_supported: ['client_secret_post'],
+          response_types_supported: ['code'],
+        } as AuthorizationServerMetadata;
+        mockDiscoverOAuthProtectedResourceMetadata.mockRejectedValueOnce(
+          new Error('No resource metadata'),
+        );
+        mockDiscoverAuthorizationServerMetadata.mockResolvedValueOnce(ownMetadata);
+
+        await MCPOAuthHandler.initiateOAuthFlow(
+          mockServerName,
+          mockServerUrl,
+          mockUserId,
+          {},
+          baseConfig,
+        );
+
+        expect(mockDiscoverAuthorizationServerMetadata).toHaveBeenCalledTimes(1);
+        await expect(mockDiscoverAuthorizationServerMetadata.mock.results[0]?.value).resolves.toBe(
+          ownMetadata,
+        );
+        expect(mockStartAuthorization).toHaveBeenCalledWith(
+          mockServerUrl,
+          expect.objectContaining({
+            clientInformation: expect.objectContaining({
+              token_endpoint_auth_method: 'client_secret_post',
+            }),
+          }),
+        );
+      });
     });
   });
 
@@ -1697,6 +1819,10 @@ describe('MCPOAuthHandler - Configurable OAuth Metadata', () => {
     });
 
     it('passes headers to auto-discovery operations', async () => {
+      mockRegisterClient.mockImplementationOnce(async (_, options) => {
+        await options.fetchFn?.('http://example.com/register', {});
+        return { client_id: 'test', redirect_uris: [], logo_uri: undefined, tos_uri: undefined };
+      });
       mockDiscoverOAuthProtectedResourceMetadata.mockImplementation(async (_, __, fetchFn) => {
         await fetchFn?.('http://example.com/.well-known/oauth-protected-resource', {});
         return {
