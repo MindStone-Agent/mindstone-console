@@ -1,12 +1,14 @@
 import os from 'node:os';
 import path from 'node:path';
-import { fork } from 'node:child_process';
+import { TextDecoder } from 'node:util';
+import { spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { spreadsheetParsingSchema } from 'librechat-data-provider';
 import type { SpreadsheetParsing } from 'librechat-data-provider';
 import type { ChildProcess } from 'node:child_process';
-import type { SpreadsheetReply } from './spreadsheet-worker';
+import type { Readable } from 'node:stream';
+import { REPLY_HEADER_BYTES, REPLY_MAGIC, REPLY_STATUS } from './reply-frame';
 import { SPREADSHEET_LIMITS, SpreadsheetLimitError } from './workbook';
 import { SpreadsheetBusyError } from '../upload/errors';
 
@@ -16,6 +18,46 @@ import { SpreadsheetBusyError } from '../upload/errors';
  * exit without a reply stays a processing failure.
  */
 const HEAP_EXHAUSTED_SIGNALS: ReadonlySet<NodeJS.Signals> = new Set(['SIGABRT', 'SIGTRAP']);
+
+/** Process groups are POSIX. Elsewhere the reader is stopped by its own pid alone. */
+const GROUPS = process.platform !== 'win32';
+
+/**
+ * The payload length a reply header announces, or `undefined` for a header the reader never sends:
+ * the wrong magic, an unknown status, a failure that carries text, or a payload over the text
+ * bound. It is decided from the 9 header bytes alone, before anything is allocated for the payload.
+ */
+function announcedLength(header: Buffer): number | undefined {
+  const status = header[4];
+  const length = header.readUInt32BE(5);
+  if (!header.subarray(0, REPLY_MAGIC.length).equals(REPLY_MAGIC)) return undefined;
+  if (
+    status !== REPLY_STATUS.text &&
+    status !== REPLY_STATUS.failed &&
+    status !== REPLY_STATUS.limited
+  ) {
+    return undefined;
+  }
+  if (status !== REPLY_STATUS.text && length !== 0) return undefined;
+  if (length > SPREADSHEET_LIMITS.outputBytes) return undefined;
+  return length;
+}
+
+/**
+ * Stops the reader and every process still in its group. A process that left the group (with
+ * `setsid`) is out of reach here. Once the reader is reaped, its group id names a group only while
+ * a process is left in it, and Linux does not hand that id to a new process until the group is gone.
+ */
+function stop(worker: ChildProcess): void {
+  if (GROUPS && worker.pid != null) {
+    try {
+      process.kill(-worker.pid, 'SIGKILL');
+    } catch {
+      /* Nothing is left in the group. */
+    }
+  }
+  worker.kill('SIGKILL');
+}
 
 /** No queue or in-process fallback: read() shares neither the API heap nor its event loop. */
 export function createSpreadsheetParser(
@@ -37,39 +79,48 @@ export function createSpreadsheetParser(
       try {
         // Each reader starts in an empty directory of its own, removed once the reader has exited.
         directory = await mkdtemp(path.join(os.tmpdir(), 'spreadsheet-reader-'));
-        worker = fork(workerPath, [filePath], {
-          cwd: directory,
-          // Worker-thread resourceLimits are overridden by the parent's V8 flags.
-          execArgv: [
+        worker = spawn(
+          process.execPath,
+          [
+            // Worker-thread resourceLimits are overridden by the parent's V8 flags.
             `--max-old-space-size=${SPREADSHEET_LIMITS.heapMb}`,
             '--max-semi-space-size=8',
             '--stack-size=1024',
+            workerPath,
+            filePath,
           ],
-          env: {},
-          serialization: 'advanced',
-          stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-        });
+          {
+            cwd: directory,
+            env: {},
+            // The reader leads a process group of its own, so a stop reaches what it starts.
+            detached: GROUPS,
+            // No IPC channel: the reply is one frame on a plain pipe at fd 3 (`reply-frame.ts`).
+            stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
+          },
+        );
       } catch {
         throw new Error('Spreadsheet processing failed.');
       }
       return await new Promise<string>((resolve, reject) => {
         let settled = false;
-        /* `exit` comes once the reader itself is reaped. `close` also waits for every process
-         * holding the reader's IPC channel, which a descendant could keep open past the deadline,
-         * so it is only the fallback for a reader that never started (no `exit` is emitted then). */
+        let signal: NodeJS.Signals | null = null;
+        /* `exit` comes once the reader itself is reaped. `close` also waits for the reply pipe to
+         * close, so it is only the fallback for a reader that never started (no `exit` is emitted
+         * then). */
         const exited = new Promise<void>((done) => {
           worker.once('exit', () => done());
           worker.once('close', () => done());
         });
+        const channel = worker.stdio[3] as Readable | null | undefined;
         const finish = async (error?: Error, text?: string): Promise<void> => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
           // Kill even synchronous parser stalls. Hold admission until the process is reaped.
-          worker.kill('SIGKILL');
+          stop(worker);
+          // A process that left the reader's group may still hold the pipe: close this end of it.
+          channel?.destroy();
           await exited;
-          // A descendant may still hold the channel: close this end of it.
-          if (worker.connected) worker.disconnect();
           if (error) reject(error);
           else resolve(text ?? '');
         };
@@ -82,38 +133,74 @@ export function createSpreadsheetParser(
           },
           Math.max(0, deadline - performance.now()),
         );
+        const heapExhausted = (): boolean => signal != null && HEAP_EXHAUSTED_SIGNALS.has(signal);
         worker.on('error', failed);
-        worker.once('close', (_code: number | null, signal: NodeJS.Signals | null) => {
-          if (signal != null && HEAP_EXHAUSTED_SIGNALS.has(signal)) {
-            void finish(new SpreadsheetLimitError());
-          } else {
-            failed();
-          }
+        worker.once('exit', (_code: number | null, exitSignal: NodeJS.Signals | null) => {
+          signal = exitSignal;
+          if (heapExhausted()) void finish(new SpreadsheetLimitError());
         });
-        worker.once('message', (message: unknown) => {
-          // Only the reader's own reply shape is read; anything else is a processing failure.
-          if (message == null || typeof message !== 'object') {
-            failed();
-            return;
-          }
-          const reply = message as SpreadsheetReply;
+        if (channel == null) {
+          failed();
+          return;
+        }
+
+        /* The reply frame. The header is copied into its own 9 bytes; the payload buffer is
+         * allocated only once the header is known to be one the reader sends, at exactly the
+         * announced length, and nothing past that length is ever copied. */
+        const header = Buffer.alloc(REPLY_HEADER_BYTES);
+        let headerBytes = 0;
+        let payload: Buffer | undefined;
+        let payloadBytes = 0;
+        let framed = false;
+        const complete = (frame: Buffer): void => {
+          // The first complete frame is the reply. Everything after it is dropped unread.
+          framed = true;
+          channel.destroy();
           if (performance.now() >= deadline) {
             void finish(new SpreadsheetLimitError());
-          } else if (!reply.ok) {
-            void finish(
-              reply.limited
-                ? new SpreadsheetLimitError()
-                : new Error('Spreadsheet processing failed.'),
-            );
-          } else if (
-            typeof reply.text !== 'string' ||
-            reply.text.length > SPREADSHEET_LIMITS.outputBytes ||
-            Buffer.byteLength(reply.text, 'utf8') > SPREADSHEET_LIMITS.outputBytes
-          ) {
+          } else if (header[4] === REPLY_STATUS.limited) {
             void finish(new SpreadsheetLimitError());
+          } else if (header[4] === REPLY_STATUS.failed) {
+            failed();
           } else {
-            void finish(undefined, reply.text);
+            let text: string;
+            try {
+              text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(frame);
+            } catch {
+              failed();
+              return;
+            }
+            void finish(undefined, text);
           }
+        };
+        const ended = (): void => {
+          if (settled || framed) return;
+          // Ended without a whole frame: once the reader has exited, its signal says which answer.
+          void exited.then(() => {
+            if (heapExhausted()) void finish(new SpreadsheetLimitError());
+            else failed();
+          });
+        };
+        channel.on('error', ended);
+        channel.once('end', ended);
+        channel.once('close', ended);
+        channel.on('data', (chunk: Buffer) => {
+          if (settled || framed) return;
+          let offset = 0;
+          if (payload === undefined) {
+            offset = chunk.copy(header, headerBytes, 0, REPLY_HEADER_BYTES - headerBytes);
+            headerBytes += offset;
+            if (headerBytes < REPLY_HEADER_BYTES) return;
+            const length = announcedLength(header);
+            if (length === undefined) {
+              failed();
+              return;
+            }
+            payload = Buffer.allocUnsafe(length);
+          }
+          const copied = chunk.copy(payload, payloadBytes, offset);
+          payloadBytes += copied;
+          if (payloadBytes === payload.length) complete(payload);
         });
       });
     } finally {

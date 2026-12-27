@@ -4,27 +4,38 @@ import { tmpdir } from 'node:os';
 import { read, utils, write } from 'xlsx';
 import { performance } from 'node:perf_hooks';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, readlinkSync, realpathSync } from 'node:fs';
 import { spreadsheetParsingSchema } from 'librechat-data-provider';
 import { mkdtemp, readFile, realpath, writeFile, rm } from 'node:fs/promises';
+import { appendFileSync, existsSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import type { SpreadsheetParsing } from 'librechat-data-provider';
+import type { ChildProcess } from 'node:child_process';
+import type { Readable } from 'node:stream';
 import type { ServerRequest } from '~/types';
 import { SpreadsheetBusyError } from '../upload/errors';
 import { createSpreadsheetParser } from './spreadsheet';
 import { SPREADSHEET_LIMITS } from './workbook';
+import { encodeReply } from './reply-frame';
 import { parseDocument } from './crud';
 
 const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 /**
- * Whether a process is the holder a `descendant:` fixture child started for this row: its command
- * carries the fixture's marker, its working directory is the row's directory, and its parent is
- * that fixture child, or no spreadsheet process at all once that child has been killed.
+ * Whether a process is the one a `descendant:` (or `group-descendant...:`) fixture child started for
+ * this row: its command carries one of the fixture's markers, its working directory is the row's
+ * directory, and its parent is that fixture child, or no spreadsheet process at all once that child
+ * has been killed.
  */
 function isRowDescendant(pid: number, rowDirectory: string): boolean {
   try {
     const ps = (args: string[]): string => execFileSync('ps', args, { encoding: 'utf8' }).trim();
     const [ppid, ...command] = ps(['-o', 'ppid=,command=', '-p', String(pid)]).split(/\s+/);
-    if (!command.join(' ').includes('spreadsheet-descendant-holder')) return false;
+    const marker = command.join(' ');
+    if (
+      !marker.includes('spreadsheet-descendant-holder') &&
+      !marker.includes('spreadsheet-group-descendant')
+    ) {
+      return false;
+    }
     let parent = '';
     try {
       parent = ps(['-o', 'command=', '-p', ppid]);
@@ -46,28 +57,55 @@ function isRowDescendant(pid: number, rowDirectory: string): boolean {
   }
 }
 
-/**
- * Waits for the row's holder to leave (it leaves when the channel closes, or after 10 s), then
- * removes the row's directory. The holder is stopped here only if it is still there after that,
- * and only when `isRowDescendant` says it is the row's own.
- */
-async function removeDescendant(rowDirectory: string): Promise<void> {
+/** Whether a process exists and is not a zombie (a zombie has stopped; it only waits to be reaped). */
+function isLive(pid: number | undefined): boolean {
+  if (pid == null) return false;
+  try {
+    process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+  try {
+    const state =
+      process.platform === 'linux'
+        ? (() => {
+            const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+            return stat.slice(stat.lastIndexOf(')') + 2, stat.lastIndexOf(')') + 3);
+          })()
+        : execFileSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' }).trim();
+    return !state.startsWith('Z');
+  } catch {
+    return false;
+  }
+}
+
+/** Waits up to `ms` for a process to stop; true once it has. */
+async function stopsWithin(pid: number | undefined, ms: number): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (isLive(pid) && Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  return !isLive(pid);
+}
+
+/** The pid a `descendant:` or `group-descendant...:` fixture child recorded in the row's directory. */
+async function descendantPid(rowDirectory: string): Promise<number | undefined> {
   const pidFile = path.join(rowDirectory, 'descendant.pid');
   const pid = existsSync(pidFile) ? Number(await readFile(pidFile, 'utf8')) : NaN;
-  if (Number.isSafeInteger(pid) && pid > 0) {
-    const alive = (): boolean => {
-      try {
-        process.kill(pid, 0);
-        return true;
-      } catch {
-        return false;
-      }
-    };
-    const until = Date.now() + 12_000;
-    while (alive() && Date.now() < until) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+}
+
+/**
+ * Waits for the row's descendant to leave (each leaves on its own within 10 s, and the holder also
+ * when the pipe closes), then removes the row's directory. The descendant is stopped here only if
+ * it is still there after that, and only when `isRowDescendant` says it is the row's own.
+ */
+async function removeDescendant(rowDirectory: string): Promise<void> {
+  const pid = await descendantPid(rowDirectory);
+  if (pid !== undefined) {
+    if (!(await stopsWithin(pid, 12_000)) && isRowDescendant(pid, rowDirectory)) {
+      process.kill(pid, 'SIGKILL');
     }
-    if (alive() && isRowDescendant(pid, rowDirectory)) process.kill(pid, 'SIGKILL');
   }
   await rm(rowDirectory, { recursive: true, force: true });
 }
@@ -435,11 +473,13 @@ describe('spreadsheet process lifecycle', () => {
     }
   });
 
-  it('refuses a reply over 8 MiB of text from the parser process, by length and by UTF-8 bytes', async () => {
+  it('reads a reply of 8 MiB of text, and a frame over 8 MiB, by length or by UTF-8 bytes, is a processing failure', async () => {
     const parser = createSpreadsheetParser(fixture);
     await expect(parser('output-at')).resolves.toHaveLength(SPREADSHEET_LIMITS.outputBytes);
-    await expect(parser('output-over')).rejects.toMatchObject({ code: 'SPREADSHEET_LIMIT' });
-    await expect(parser('output-over-utf8')).rejects.toMatchObject({ code: 'SPREADSHEET_LIMIT' });
+    /* Only a reader that misbehaves sends such a frame: the real reader sends text over the bound
+     * as the limit answer (see the row on the reader's encoder). */
+    await expect(parser('output-over')).rejects.toThrow(/^Spreadsheet processing failed\.$/);
+    await expect(parser('output-over-utf8')).rejects.toThrow(/^Spreadsheet processing failed\.$/);
   });
 
   it('gives the child no secret from the parent environment', async () => {
@@ -455,41 +495,9 @@ describe('spreadsheet process lifecycle', () => {
     }
   });
 
-  it('ends the request with the processing failure when a reply is not an object', async () => {
-    /* Each child's events are delivered through a wrapper that records anything a listener throws,
-     * which would otherwise be thrown in the API process, so the row can assert on it. */
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const childProcess = require('node:child_process') as typeof import('node:child_process');
-    const realFork = childProcess.fork;
-    const thrown: string[] = [];
-    const fork = jest.spyOn(childProcess, 'fork').mockImplementation(((
-      ...args: Parameters<typeof realFork>
-    ) => {
-      const child = realFork(...args);
-      const emit = child.emit.bind(child);
-      child.emit = ((event: string, ...rest: unknown[]) => {
-        try {
-          return emit(event, ...rest);
-        } catch (error) {
-          thrown.push(String(error));
-          return true;
-        }
-      }) as typeof child.emit;
-      return child;
-    }) as typeof realFork);
-    try {
-      const parser = createSpreadsheetParser(fixture);
-      for (const operation of ['reply-null', 'reply-number', 'reply-string']) {
-        await expect(parser(operation)).rejects.toThrow(/^Spreadsheet processing failed\.$/);
-      }
-      await expect(parser('normal')).resolves.toBe('recovered');
-    } finally {
-      fork.mockRestore();
-    }
-    expect(thrown).toEqual([]);
-  });
-
-  it('answers at the deadline and frees its place while a descendant holds the channel', async () => {
+  it('answers at the deadline and frees its place while a process that left its group holds the pipe', async () => {
+    /* The holder calls setsid, so the group stop can't reach it (a stated residual on installs
+     * without a reader identity of its own). It leaves once the server closes its end of the pipe. */
     const rowDirectory = await mkdtemp(path.join(tmpdir(), 'spreadsheet-descendant-'));
     const timeoutMs = 500;
     const parser = createSpreadsheetParser(fixture);
@@ -514,6 +522,11 @@ describe('spreadsheet process lifecycle', () => {
       });
       expect(performance.now() - started).toBeLessThan(timeoutMs + 1500);
       await expect(parser('normal', { maxConcurrent: 1 })).resolves.toBe('recovered');
+      const holder = await descendantPid(rowDirectory);
+      expect({
+        recorded: holder !== undefined,
+        leftOncePipeClosed: await stopsWithin(holder, 2000),
+      }).toEqual({ recorded: true, leftOncePipeClosed: true });
     } finally {
       clearTimeout(watchdog);
       await removeDescendant(rowDirectory);
@@ -570,7 +583,7 @@ describe('spreadsheet process lifecycle', () => {
 
   it('sanitizes startup failures without consuming capacity', async () => {
     const startup = jest
-      .spyOn(jest.requireActual<typeof import('node:child_process')>('node:child_process'), 'fork')
+      .spyOn(jest.requireActual<typeof import('node:child_process')>('node:child_process'), 'spawn')
       .mockImplementationOnce(() => {
         throw new Error('PRIVATE-STARTUP');
       });
@@ -578,5 +591,400 @@ describe('spreadsheet process lifecycle', () => {
     await expect(parser('normal')).rejects.toThrow(/^Spreadsheet processing failed\.$/);
     startup.mockRestore();
     await expect(parser('normal')).resolves.toBe('recovered');
+  });
+});
+
+describe("the reader's reply channel, through the real parseDocument", () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const childProcess = require('node:child_process') as typeof import('node:child_process');
+  const fixture = path.join(__dirname, '__fixtures__', 'spreadsheet-worker.cjs');
+  const FAILED = { error: 'Spreadsheet processing failed.', code: undefined };
+  const LIMITED = {
+    error: 'Spreadsheet exceeds the safe processing limits.',
+    code: 'SPREADSHEET_LIMIT',
+  };
+  /** The most a reply frame can be: the text bound plus the 9-byte header. */
+  const CAP = SPREADSHEET_LIMITS.outputBytes + 9;
+  /** The server holds the payload buffer (at most the cap) and then the decoded text (at most the
+   * cap again), plus one pipe chunk in flight; 16 MiB is the margin for everything else. */
+  const MEMORY_BOUND = 2 * CAP + 16 * 1024 * 1024;
+
+  let directory: string;
+  let input: string;
+  beforeAll(async () => {
+    directory = await mkdtemp(path.join(tmpdir(), 'spreadsheet-channel-'));
+    input = path.join(directory, 'input.xlsx');
+    await writeFile(input, 'x');
+  });
+  afterAll(async () => {
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  type Hostile = {
+    readers: ChildProcess[];
+    thrown: string[];
+    peakRss: number;
+    restore: () => void;
+  };
+
+  const isReader = (file: unknown): boolean =>
+    typeof file === 'string' &&
+    file.endsWith(path.join('files', 'documents', 'spreadsheet-worker.cjs')) &&
+    file !== fixture;
+
+  /**
+   * The real parseDocument starts the real reader; this keeps that start, option for option, and
+   * swaps only the reader's script and its file for the hostile fixture and the next operation
+   * (the last one repeats). Each event the server's own listeners handle, on the reader and on its
+   * pipe, is delivered through a wrapper that records anything a listener throws, which would
+   * otherwise be thrown in the server process. The server's RSS is sampled every 5 ms and after
+   * each chunk it reads.
+   */
+  function hostileReaders(...operations: string[]): Hostile {
+    const realSpawn = childProcess.spawn;
+    const realFork = childProcess.fork;
+    const state: Hostile = { readers: [], thrown: [], peakRss: 0, restore: () => undefined };
+    let next = 0;
+    const operation = (): string => operations[Math.min(next++, operations.length - 1)];
+    const sample = (): void => {
+      state.peakRss = Math.max(state.peakRss, process.memoryUsage.rss());
+    };
+    const guard = (emitter: NodeJS.EventEmitter | null | undefined): void => {
+      if (!emitter) return;
+      const emit = emitter.emit.bind(emitter);
+      emitter.emit = ((event: string | symbol, ...rest: unknown[]) => {
+        try {
+          return emit(event, ...rest);
+        } catch (error) {
+          state.thrown.push(String(error));
+          return true;
+        } finally {
+          if (event === 'data') sample();
+        }
+      }) as typeof emitter.emit;
+    };
+    const watch = (child: ChildProcess): ChildProcess => {
+      state.readers.push(child);
+      guard(child);
+      guard(child.stdio[3] as Readable | null | undefined);
+      return child;
+    };
+    const spawnSpy = jest.spyOn(childProcess, 'spawn').mockImplementation(((
+      command: string,
+      args: readonly string[],
+      options: import('node:child_process').SpawnOptions,
+    ) => {
+      const at = args.findIndex(isReader);
+      if (at === -1) return realSpawn(command, args, options);
+      return watch(realSpawn(command, [...args.slice(0, at), fixture, operation()], options));
+    }) as unknown as typeof childProcess.spawn);
+    /* The earlier design started the reader with fork, over Node's IPC channel. The same swap
+     * applies there, so these rows also run against that design. */
+    const forkSpy = jest
+      .spyOn(childProcess, 'fork')
+      .mockImplementation(((
+        modulePath: string,
+        args: readonly string[],
+        options: import('node:child_process').ForkOptions,
+      ) =>
+        isReader(modulePath)
+          ? watch(realFork(fixture, [operation()], options))
+          : realFork(modulePath, args, options)) as unknown as typeof childProcess.fork);
+    const sampler = setInterval(sample, 5);
+    state.restore = () => {
+      clearInterval(sampler);
+      spawnSpy.mockRestore();
+      forkSpy.mockRestore();
+    };
+    return state;
+  }
+
+  type Outcome = { text: string } | { error: string; code: string | undefined };
+
+  async function read(configured?: Partial<SpreadsheetParsing>): Promise<Outcome> {
+    const req = configured
+      ? ({ config: { spreadsheetParsing: configured } } as Pick<ServerRequest, 'config'>)
+      : undefined;
+    const file = {
+      path: input,
+      originalname: 'input.xlsx',
+      mimetype: mime,
+      size: 1,
+    } as Express.Multer.File;
+    return parseDocument({ file, req }).then(
+      ({ text }) => ({ text }),
+      (error: Error & { code?: string }) => ({ error: error.message, code: error.code }),
+    );
+  }
+
+  /** Records a measurement for the PR when SPREADSHEET_MEMORY_REPORT names a file. */
+  function report(row: string, values: Record<string, number>): void {
+    const target = process.env.SPREADSHEET_MEMORY_REPORT;
+    if (target) appendFileSync(target, `${JSON.stringify({ row, ...values })}\n`);
+  }
+
+  /** The outcome, or a note if none came within `ms`. */
+  async function within(pending: Promise<Outcome>, ms: number): Promise<Outcome | string> {
+    let watchdog: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        pending,
+        new Promise<string>((resolve) => {
+          watchdog = setTimeout(() => resolve(`no answer within ${ms} ms`), ms);
+        }),
+      ]);
+    } finally {
+      clearTimeout(watchdog);
+    }
+  }
+
+  it('a malformed frame gets the processing error, nothing is thrown in the server, and the next read is admitted', async () => {
+    const hostile = hostileReaders('garbage', 'normal');
+    try {
+      const first = await read({ maxConcurrent: 1 });
+      const next = await read({ maxConcurrent: 1 });
+      expect({
+        first,
+        next,
+        thrown: hostile.thrown,
+        readerStopped: !isLive(hostile.readers[0]?.pid),
+      }).toEqual({ first: FAILED, next: { text: 'recovered' }, thrown: [], readerStopped: true });
+    } finally {
+      hostile.restore();
+    }
+  });
+
+  it('a header with the wrong magic gets the processing error, whatever follows it', async () => {
+    const hostile = hostileReaders('wrong-magic');
+    try {
+      expect({ outcome: await read(), thrown: hostile.thrown }).toEqual({
+        outcome: FAILED,
+        thrown: [],
+      });
+    } finally {
+      hostile.restore();
+    }
+  });
+
+  it('a header the reader never sends gets the processing error: an unknown status, or a failure or limit answer that carries text', async () => {
+    const hostile = hostileReaders(
+      'status-unknown',
+      'failed-with-text',
+      'limited-with-text',
+      'limited',
+      'normal',
+    );
+    try {
+      const outcomes = [await read(), await read(), await read(), await read(), await read()];
+      expect({ outcomes, thrown: hostile.thrown }).toEqual({
+        outcomes: [FAILED, FAILED, FAILED, LIMITED, { text: 'recovered' }],
+        thrown: [],
+      });
+    } finally {
+      hostile.restore();
+    }
+  });
+
+  it('text that is not UTF-8 gets the processing error', async () => {
+    const hostile = hostileReaders('bad-utf8');
+    try {
+      expect({ outcome: await read(), thrown: hostile.thrown }).toEqual({
+        outcome: FAILED,
+        thrown: [],
+      });
+    } finally {
+      hostile.restore();
+    }
+  });
+
+  it('a pipe that ends inside a frame gets the processing error at once, not the deadline', async () => {
+    const hostile = hostileReaders('half-frame');
+    try {
+      const started = performance.now();
+      const outcome = await read({ timeoutMs: 3000 });
+      expect({ outcome, beforeDeadline: performance.now() - started < 2000 }).toEqual({
+        outcome: FAILED,
+        beforeDeadline: true,
+      });
+    } finally {
+      hostile.restore();
+    }
+  });
+
+  it('a frame announced one byte over the text bound gets the processing error, with the reader stopped', async () => {
+    const hostile = hostileReaders('over-cap');
+    try {
+      const outcome = await read();
+      expect({
+        outcome,
+        readerStopped: !isLive(hostile.readers[0]?.pid),
+        thrown: hostile.thrown,
+      }).toEqual({ outcome: FAILED, readerStopped: true, thrown: [] });
+    } finally {
+      hostile.restore();
+    }
+  });
+
+  it("a reader that announces about 2 GiB and streams it gets the processing error within 1 s, the reader stopped and the server's memory within 2 x the cap + 16 MiB", async () => {
+    const hostile = hostileReaders('flood');
+    try {
+      const baseline = process.memoryUsage.rss();
+      hostile.peakRss = baseline;
+      const started = performance.now();
+      const outcome = await read({ timeoutMs: 3000 });
+      const elapsed = performance.now() - started;
+      const growth = hostile.peakRss - baseline;
+      report('flood', { growth, elapsed, bound: MEMORY_BOUND });
+      expect({
+        outcome,
+        within1s: elapsed < 1000,
+        withinMemoryBound: growth <= MEMORY_BOUND,
+        readerStopped: !isLive(hostile.readers[0]?.pid),
+        thrown: hostile.thrown,
+      }).toEqual({
+        outcome: FAILED,
+        within1s: true,
+        withinMemoryBound: true,
+        readerStopped: true,
+        thrown: [],
+      });
+    } finally {
+      hostile.restore();
+    }
+  });
+
+  it('a whole 10-byte frame is the reply, while bytes keep streaming after it in the same write or in later ones', async () => {
+    const hostile = hostileReaders('stream-same-write', 'stream-later-writes');
+    try {
+      const baseline = process.memoryUsage.rss();
+      hostile.peakRss = baseline;
+      const same = await read({ timeoutMs: 3000 });
+      const later = await read({ timeoutMs: 3000 });
+      const growth = hostile.peakRss - baseline;
+      report('stream-after-frame', { growth, bound: MEMORY_BOUND });
+      expect({
+        same,
+        later,
+        readersStopped: hostile.readers.map((reader) => !isLive(reader.pid)),
+        withinMemoryBound: growth <= MEMORY_BOUND,
+      }).toEqual({
+        same: { text: 'ten bytes!' },
+        later: { text: 'ten bytes!' },
+        readersStopped: [true, true],
+        withinMemoryBound: true,
+      });
+    } finally {
+      hostile.restore();
+    }
+  });
+
+  it('a second frame is ignored, in the same write as the first or in a later one', async () => {
+    const hostile = hostileReaders('second-frame-same-write', 'second-frame-later-write');
+    try {
+      expect([await read(), await read()]).toEqual([{ text: 'first' }, { text: 'first' }]);
+    } finally {
+      hostile.restore();
+    }
+  });
+
+  it('a reader that answers and stays alive is stopped when the request settles', async () => {
+    const hostile = hostileReaders('answer-and-stay');
+    try {
+      const outcome = await within(read({ timeoutMs: 3000 }), 2000);
+      expect({ outcome, readerStopped: !isLive(hostile.readers[0]?.pid) }).toEqual({
+        outcome: { text: 'answered' },
+        readerStopped: true,
+      });
+    } finally {
+      hostile.restore();
+    }
+  });
+
+  it('a full 8 MiB reply reads byte for byte, in one-byte text and in multi-byte text that starts with a byte order mark', async () => {
+    const hostile = hostileReaders('output-at', 'output-at-utf8');
+    try {
+      const baseline = process.memoryUsage.rss();
+      hostile.peakRss = baseline;
+      const ascii = await read();
+      const growth = hostile.peakRss - baseline;
+      const multibyte = await read();
+      report('full-reply', { growth, bound: MEMORY_BOUND });
+      const text = (outcome: Outcome): string => ('text' in outcome ? outcome.text : '');
+      const expectedMultibyte = '﻿x' + 'é'.repeat(SPREADSHEET_LIMITS.outputBytes / 2 - 2);
+      expect({
+        ascii: text(ascii) === 'x'.repeat(SPREADSHEET_LIMITS.outputBytes),
+        multibyte: text(multibyte) === expectedMultibyte,
+        multibyteBytes: Buffer.byteLength(text(multibyte), 'utf8'),
+        withinMemoryBound: growth <= MEMORY_BOUND,
+      }).toEqual({
+        ascii: true,
+        multibyte: true,
+        multibyteBytes: SPREADSHEET_LIMITS.outputBytes,
+        withinMemoryBound: true,
+      });
+    } finally {
+      hostile.restore();
+    }
+  });
+
+  it("the real reader's encoder sends text over the bound as the limit answer, which gets 413 SPREADSHEET_LIMIT", async () => {
+    const over = path.join(directory, 'over.frame');
+    const at = path.join(directory, 'at.frame');
+    await writeFile(
+      over,
+      encodeReply({ ok: true, text: 'é'.repeat(SPREADSHEET_LIMITS.outputBytes / 2 + 1) }),
+    );
+    await writeFile(
+      at,
+      encodeReply({ ok: true, text: 'é'.repeat(SPREADSHEET_LIMITS.outputBytes / 2) }),
+    );
+    const hostile = hostileReaders(`frame-file:${over}`, `frame-file:${at}`);
+    try {
+      const overBound = await read();
+      const atBound = await read();
+      expect({
+        overBound,
+        atBound: 'text' in atBound ? atBound.text.length : atBound,
+      }).toEqual({ overBound: LIMITED, atBound: SPREADSHEET_LIMITS.outputBytes / 2 });
+    } finally {
+      hostile.restore();
+    }
+  });
+
+  it('a process the reader starts in its group is stopped with it', async () => {
+    const rowDirectory = await mkdtemp(path.join(tmpdir(), 'spreadsheet-group-'));
+    const hostile = hostileReaders(`group-descendant:${rowDirectory}`);
+    try {
+      const outcome = await read();
+      const descendant = await descendantPid(rowDirectory);
+      expect({
+        outcome,
+        recorded: descendant !== undefined,
+        stopped: await stopsWithin(descendant, 1000),
+      }).toEqual({ outcome: { text: 'answered' }, recorded: true, stopped: true });
+    } finally {
+      hostile.restore();
+      await removeDescendant(rowDirectory);
+    }
+  });
+
+  it('the deadline stops a reader that never answers and the busy process it started in its group, and frees its place', async () => {
+    const rowDirectory = await mkdtemp(path.join(tmpdir(), 'spreadsheet-group-'));
+    const hostile = hostileReaders(`group-descendant-busy:${rowDirectory}`, 'normal');
+    try {
+      const outcome = await within(read({ maxConcurrent: 1, timeoutMs: 500 }), 2000);
+      const descendant = await descendantPid(rowDirectory);
+      const stopped = await stopsWithin(descendant, 1000);
+      const next = await read({ maxConcurrent: 1 });
+      expect({ outcome, recorded: descendant !== undefined, stopped, next }).toEqual({
+        outcome: LIMITED,
+        recorded: true,
+        stopped: true,
+        next: { text: 'recovered' },
+      });
+    } finally {
+      hostile.restore();
+      await removeDescendant(rowDirectory);
+    }
   });
 });
