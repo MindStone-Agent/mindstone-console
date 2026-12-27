@@ -1,20 +1,27 @@
 /* eslint jest/expect-expect: ["warn", { "assertFunctionNames": ["expect", "expectProblem"] }] */
 /**
  * Static check: only a generation's owner can stop it, or learn it exists, on any route that names
- * an existing generation. It holds the code to that in three ways:
+ * an existing generation. It is a check that fails on a new read through the job manager's methods
+ * or the stream module's exports:
  *
- * 1. Every read of a generation by id anywhere in `api/` and `packages/api/src` (outside tests)
- *    goes through the door (`ownedGenerationOrMissing` / `getOwnedGeneration` /
- *    `abortOwnedGeneration`), or is listed in `api/test/generationReadAllowlist.js` with the same
- *    count and a reason. A read is any by-id `getJob`, `getJobStore().getJob`, `abortJob`,
- *    `getResumeState`, `getCleanupJob`, a stream subscription, a destructured or re-bound one, or a
- *    computed access to the job manager.
- * 2. Every route registered in the route files below is classified (door, create, or names no
- *    generation, with a reason), in any registration form; each door handler opens the door before
- *    it touches the job manager by id; chat start keeps its fixed answer.
- * 3. Every route file that reaches the job manager is one of those route files or a fixed rule.
+ * 1. Its vocabulary is derived from the job manager's own sources: every method of
+ *    `GenerationJobManager`, its job stores, the event transport and the steering and approval
+ *    lifecycles whose first parameter is an id. Any call of one of those methods (or bracket,
+ *    `Reflect`, destructured or re-bound access to them) on the job manager, a job store or the
+ *    event transport, anywhere in `api/` and `packages/api/src` outside tests, must go through the
+ *    door (`ownedGenerationOrMissing` / `getOwnedGeneration` / `abortOwnedGeneration`) or be listed
+ *    in `api/test/generationReadAllowlist.js` with the same count and its reason.
+ * 2. Every runtime name exported from `packages/api/src/stream/` is classified: it takes no id from
+ *    a caller, or it is a by-id entry point whose call sites outside the directory are counted.
+ * 3. Every route registered in the route files below is classified (door, create, fixed, or names
+ *    no generation, with a reason), in the registration forms it can read; each door handler opens
+ *    the door before it touches the job manager by id; chat start keeps its fixed answer.
+ * 4. Every route file that reaches the job manager is one of those route files.
  *
- * The checker is run against edited sources first, to show it fails on each form it must catch.
+ * Limit: a dependency passed in as a function (for example `getJobStatus`, wired into schedules) and
+ * reused by a new caller is not a new read this check sees.
+ *
+ * The checker is run against edited sources first, to show it fails on the forms below.
  */
 const fs = require('fs');
 const path = require('path');
@@ -28,17 +35,207 @@ const NOT_CODE =
   /(^|\/)(node_modules|dist|coverage|__tests__|__mocks__|__test-utils__|test|tests|specs?|e2e)(\/|$)|\.(spec|test)\.[jt]sx?$|\.d\.ts$/;
 const SCANNED_ROOTS = ['api', 'packages/api/src'];
 
-/** One by-id read of a generation, in any of the forms it can take. */
-const READS = [
-  /\.\s*getJob\s*\(/,
-  /\.\s*abortJob\s*\(/,
-  /\.\s*getResumeState\s*\(/,
-  /\.\s*getCleanupJob\s*\(/,
-  /\bGenerationJobManager\s*\.\s*(subscribe|subscribeWithResume)\s*\(/,
-  /\{[^{}]*\b(getJob|abortJob|getResumeState|getCleanupJob)\b[^{}]*\}\s*=/,
-  /\b(getJob|abortJob|getResumeState)\s*\.\s*(call|apply|bind)\s*\(/,
-  /\bGenerationJobManager\s*\[/,
+/** The job manager's own sources: their methods whose first parameter is an id are the vocabulary. */
+const BY_ID_SOURCES = [
+  'packages/api/src/stream/GenerationJobManager.ts',
+  'packages/api/src/stream/interfaces/IJobStore.ts',
+  'packages/api/src/stream/SteeringLifecycle.ts',
+  'packages/api/src/stream/ApprovalLifecycle.ts',
 ];
+const BY_ID_SIGNATURE =
+  /^\s*(?:public\s+|private\s+|protected\s+|static\s+|async\s+|readonly\s+)*([A-Za-z_]\w*)\s*\??\s*\(\s*(streamId|conversationId|jobId|runId|id)\s*[:?,)]/gm;
+/** Names a file gives the job manager, a job store or the event transport, by their types. */
+const HANDLE_TYPE =
+  /\b(?:this\.)?([A-Za-z_]\w*)\s*\??\s*:\s*(?:typeof\s+GenerationJobManager\b|[\w.<>, |]*\b(?:GenerationJobManagerClass|GenerationReader|OwnedGenerationControl|CodeEnvironmentGenerationDeps|IJobStore\w*|IEventTransport)\b)/g;
+/** Names a file gives them by value: an alias, a property set to it, or a stream-services result. */
+const HANDLE_VALUE = [
+  /\b(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:await\s+)?GenerationJobManager(?:\s*\.\s*getJobStore\s*\(\s*\))?\s*[;\n]/g,
+  /\b([A-Za-z_]\w*)\s*:\s*GenerationJobManager\b\s*[,}\n]/g,
+  /\{[^{}]*\b(eventTransport|jobStore)\b[^{}]*\}\s*=\s*(?:await\s+)?createStreamServices\s*\(/g,
+];
+const NOT_A_METHOD = ['constructor', 'if', 'for', 'while', 'switch', 'catch', 'function'];
+
+/** Blanks comments, keeping line breaks and string contents, so a comment never hides a call. */
+function stripComments(text) {
+  let out = '';
+  for (let i = 0, quote = null; i < text.length; i++) {
+    const c = text[i];
+    if (quote) {
+      out += c;
+      if (c === '\\') {
+        out += text[++i] ?? '';
+        continue;
+      }
+      if (c === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (c === '"' || c === "'" || c === '`') {
+      quote = c;
+      out += c;
+      continue;
+    }
+    if (c === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') {
+        i++;
+      }
+      out += '\n';
+      continue;
+    }
+    if (c === '/' && text[i + 1] === '*') {
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) {
+        out += text[i] === '\n' ? '\n' : ' ';
+        i++;
+      }
+      i++;
+      out += '  ';
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+/** The by-id method names, read from the job manager's own sources. */
+function byIdMethodNames(sources) {
+  const names = new Set();
+  for (const file of BY_ID_SOURCES) {
+    for (const match of (sources[file] ?? '').matchAll(BY_ID_SIGNATURE)) {
+      names.add(match[1]);
+    }
+  }
+  for (const word of NOT_A_METHOD) {
+    names.delete(word);
+  }
+  return names;
+}
+
+/** The patterns for one file: its handles on the job manager, with every by-id method name. */
+function byIdPatterns(names, code) {
+  const handles = new Set(['GenerationJobManager']);
+  for (const match of code.matchAll(HANDLE_TYPE)) {
+    handles.add(match[1]);
+  }
+  for (const pattern of HANDLE_VALUE) {
+    for (const match of code.matchAll(pattern)) {
+      handles.add(match[1]);
+    }
+  }
+  const H = `(?:${[...handles].join('|')})`;
+  const N = `(?:${[...names].join('|')})`;
+  const PART = `(?:\\s*\\??\\.\\s*(?:steering|approvals|getJobStore\\s*\\(\\s*\\)))*`;
+  return [
+    new RegExp(`\\b${H}${PART}\\s*\\??\\.\\s*${N}\\s*(?:\\?\\.\\s*)?\\(`, 'g'),
+    new RegExp(`\\b${H}${PART}\\s*(?:\\?\\.\\s*)?\\[`, 'g'),
+    new RegExp(`\\bReflect\\s*\\.\\s*\\w+\\s*\\(\\s*${H}\\b`, 'g'),
+    new RegExp(`\\{[^{}]*\\b${N}\\b[^{}]*\\}\\s*=\\s*(?:await\\s+)?${H}\\b`, 'g'),
+    new RegExp(`\\b${N}\\s*\\.\\s*(?:call|apply|bind)\\s*\\(`, 'g'),
+  ];
+}
+
+/**
+ * The runtime names `packages/api/src/stream/` exports. Each takes no id from a caller (`none`, with
+ * why), or is a by-id entry point (`byId`, with why) whose references outside the directory are
+ * counted (`sites`), so a new caller fails until it is reviewed.
+ */
+const NO_ID = 'takes no generation id from a caller';
+const STREAM_EXPORTS = {
+  hasPersistableAbortContent: { none: `content filter; ${NO_ID}` },
+  filterPersistableAbortContent: { none: `content filter; ${NO_ID}` },
+  PENDING_ACTION_EXPIRED_CODE: { none: 'a constant' },
+  PendingActionExpiredError: { none: 'an error class' },
+  pausePersistenceActionId: { none: `derives a key from an action id; ${NO_ID}` },
+  ApprovalLifecycle: {
+    byId: 'reached through GenerationJobManager.approvals, which the vocabulary scans',
+    sites: 0,
+  },
+  DEFAULT_CHECKPOINT_TTL_SECONDS: { none: 'a constant' },
+  checkpointOwnerNamespacePrefix: { none: `derives a namespace from a user id; ${NO_ID}` },
+  createCheckpointNamespace: { none: `derives a namespace from a user id; ${NO_ID}` },
+  isCleanupSafeCheckpointNamespace: { none: `a namespace predicate; ${NO_ID}` },
+  checkpointNamespaceBelongsToOwner: { none: `a namespace owner predicate; ${NO_ID}` },
+  createStreamServices: {
+    byId: 'builds a job store and event transport; the names a file gives its results are scanned as handles',
+    sites: 2,
+  },
+  getGenerationElapsedMs: { none: `reads a job the caller already holds; ${NO_ID}` },
+  TERMINAL_PUBLICATION_RECONNECT_ERROR: { none: 'a constant' },
+  GENERATION_RECOVERY_FAILED_ERROR: { none: 'a constant' },
+  GenerationJobManager: {
+    byId: 'the job manager itself; every by-id method on it is scanned',
+    sites: null,
+  },
+  InMemoryEventTransport: {
+    byId: 'an event transport; its instances are typed IEventTransport and scanned as handles',
+    sites: 2,
+  },
+  PARKED_STEERS_TTL_MS: { none: 'a constant' },
+  InMemoryJobStore: {
+    byId: 'a job store; its instances are typed IJobStore and scanned as handles',
+    sites: 0,
+  },
+  RedisEventTransport: {
+    byId: 'an event transport; its instances are typed IEventTransport and scanned as handles',
+    sites: 2,
+  },
+  RedisJobStore: {
+    byId: 'a job store; its instances are typed IJobStore and scanned as handles',
+    sites: 0,
+  },
+  toWireRunSteps: { none: `a payload formatter; ${NO_ID}` },
+  PAUSE_PERSISTENCE_TIMEOUT_MS: { none: 'a constant' },
+  PAUSE_PERSISTENCE_TIMEOUT_ERROR: { none: 'a constant' },
+  PROVIDER_DRAIN_TIMEOUT_MS: { none: 'a constant' },
+  JobCreationSupersededError: { none: 'an error class' },
+  GenerationOwnerMismatchError: { none: 'an error class' },
+  JobPredecessorMismatchError: { none: 'an error class' },
+  isPendingActionExpired: { none: `a predicate on an action the caller holds; ${NO_ID}` },
+  isPendingActionStale: { none: `a predicate on an action the caller holds; ${NO_ID}` },
+  STEER_QUEUE_MAX_DEPTH: { none: 'a constant' },
+  STEER_ENQUEUE_NOT_RUNNING: { none: 'a constant' },
+  STEER_ENQUEUE_QUEUE_FULL: { none: 'a constant' },
+  STEER_ENQUEUE_RECEIPT_FULL: { none: 'a constant' },
+  JobStatusTransitionDeadlineError: { none: 'an error class' },
+  isStopConfirmed: { none: `a predicate on an abort result; ${NO_ID}` },
+  GenerationPublicationFencedError: { none: 'an error class' },
+  registerChunkPublicationCapability: {
+    none: `registers a transport capability at startup; ${NO_ID}`,
+  },
+  emitChunkWithReceipt: { byId: 'emits a chunk to a stream id on a transport', sites: 0 },
+  emitObservedChunk: {
+    byId: "emits a chunk to a stream id on a transport: the subagent activity stream's own task",
+    sites: 2,
+  },
+  MAX_COALESCED_EVENTS: { none: 'a constant' },
+  MAX_COALESCED_BYTES: { none: 'a constant' },
+  resolveCoalesceWindowMs: { none: `a timing setting; ${NO_ID}` },
+  REDIS_EVENT_REORDER_TIMEOUT_MS: { none: 'a constant' },
+  REDIS_ABORT_ACK_TIMEOUT_MS: { none: 'a constant' },
+  REDIS_ABORT_TERMINAL_GRACE_MS: { none: 'a constant' },
+  REDIS_REPLACEMENT_HANDOFF_MAX_WAIT_MS: { none: 'a constant' },
+  JOB_STORE_V2_REQUIRED_METHODS: { none: 'a constant' },
+  getMissingJobStoreV2Methods: { none: `a store capability probe; ${NO_ID}` },
+  assertJobStoreV2: { none: `a store capability assertion; ${NO_ID}` },
+  sanitizeJobMetadata: { none: `a metadata filter; ${NO_ID}` },
+  waitForGenerationPersistence: {
+    byId: "waits on a generation by id through a reader it is given: conversation delete and account deletion, on the caller's own owner-filtered jobs",
+    sites: 4,
+  },
+  toPendingSteer: { none: `a steer formatter; ${NO_ID}` },
+  synthesizeAppliedSteerEvents: { none: `builds events from content the caller holds; ${NO_ID}` },
+  SteeringLifecycle: {
+    byId: 'reached through GenerationJobManager.steering, which the vocabulary scans',
+    sites: 0,
+  },
+  RecoveredSteerPayloadMismatchError: { none: 'an error class' },
+  canonicalRecoveryFileIds: { none: `a file id formatter; ${NO_ID}` },
+  buildRecoveredSteerPayload: { none: `a payload builder; ${NO_ID}` },
+  isRecoveredSteerPayload: { none: `a payload predicate; ${NO_ID}` },
+  recoveredSteerPayloadMatches: { none: `a payload comparison; ${NO_ID}` },
+};
+const STREAM_MODULE_FILE = /^packages\/api\/src\/stream\/[^/]+(\/[^/]+)?\.ts$/;
 
 const API_DOOR = /\bownedGenerationOrMissing\(/;
 const PACKAGE_DOOR = /\b(getOwnedGeneration|abortOwnedGeneration)\(/;
@@ -56,7 +253,11 @@ const ROUTE_FILES = [
   'api/server/routes/assistants/chatV1.js',
   'api/server/routes/assistants/chatV2.js',
   'api/server/routes/code-environments.js',
+  'api/server/routes/convos.js',
 ];
+
+const CONVOS = 'api/server/routes/convos.js';
+const OWN_CONVOS = "the caller's own saved conversations, read by user id; no generation is read";
 
 const NO_JOB_REGISTRY = 'the code-environment registry; no generation is read';
 
@@ -106,6 +307,29 @@ const ROUTES = {
   'api/server/routes/code-environments.js PATCH /conversations/:conversationId/decision': {
     door: 'code-move',
   },
+  [`${CONVOS} GET /`]: { none: OWN_CONVOS },
+  /** A subagent task id is a generation id: both gate on the caller's own threads first. */
+  [`${CONVOS} GET /:parentConversationId/subagents/:threadId/tasks/:taskId/activity`]: {
+    fixed: 'subagent-activity',
+  },
+  [`${CONVOS} POST /:parentConversationId/subagents/:threadId/control`]: {
+    fixed: 'subagent-control',
+  },
+  [`${CONVOS} GET /:parentConversationId/subagents`]: { none: OWN_CONVOS },
+  [`${CONVOS} GET /:parentConversationId/subagents/:threadId`]: { none: OWN_CONVOS },
+  [`${CONVOS} GET /:conversationId`]: { none: OWN_CONVOS },
+  [`${CONVOS} GET /gen_title/:conversationId`]: {
+    none: 'a title cache keyed by the caller; no generation is read',
+  },
+  [`${CONVOS} DELETE /`]: { fixed: 'conversation-delete' },
+  [`${CONVOS} DELETE /all`]: { fixed: 'conversation-delete' },
+  [`${CONVOS} POST /archive`]: { none: OWN_CONVOS },
+  [`${CONVOS} POST /archive/all`]: { none: OWN_CONVOS },
+  [`${CONVOS} POST /pin`]: { none: OWN_CONVOS },
+  [`${CONVOS} POST /update`]: { none: OWN_CONVOS },
+  [`${CONVOS} POST /import`]: { none: OWN_CONVOS },
+  [`${CONVOS} POST /fork`]: { none: OWN_CONVOS },
+  [`${CONVOS} POST /duplicate`]: { none: OWN_CONVOS },
 };
 
 /**
@@ -176,21 +400,68 @@ const FIXED = {
     file: 'api/server/routes/convos.js',
     must: [/job == null \|\| job\.metadata\?\.userId !== userId/, /jobTenantId !== tenantId/],
   },
+  /** The activity stream subscribes only after the caller's own threads and the task lease match. */
+  'subagent-activity': {
+    file: 'packages/api/src/agents/subagentActivity.ts',
+    must: [
+      /getSubagentThreadForParent\([\s\S]*?lease\?\.taskId === taskId[\s\S]*?if \(!authorized\) \{\s*notFound\(res\);[\s\S]*?stream\.subscribe\(threadId, taskId/,
+    ],
+  },
+  /** Control reads the task message user-scoped, after the caller's own threads, before the control. */
+  'subagent-control': {
+    file: 'packages/api/src/agents/control.ts',
+    must: [
+      /getSubagentThreadForParent\([\s\S]*?parentConversationId !== parentConversationId[\s\S]*?messageId: `\$\{body\.taskId\}:user`[\s\S]*?deps\.store\.controlTask\(scopeId, body\.taskId/,
+    ],
+  },
 };
 
 /** A route file reaches the job manager when it names it or hands it to a handler factory. */
 const REACHES_JOB_MANAGER = /\bGenerationJobManager\b|\bgenerations\s*:\s*GenerationJobManager\b/;
 
-const isComment = (line) => /^\s*(\/\/|\/?\*)/.test(line);
+/** The scan of one source text for one vocabulary, kept so repeated checks of a file are quick. */
+const scanned = new Map();
 
-/** Every by-id read of a generation in a file, by trimmed source line, with its count. */
-function readsIn(text) {
-  const reads = new Map();
-  for (const line of text.split('\n')) {
-    if (isComment(line) || !READS.some((pattern) => pattern.test(line))) {
-      continue;
+/** Every by-id call in a file, keyed by the trimmed source line where it starts, with its count. */
+function readsIn(text, names) {
+  const key = `${[...names].join(',')}\u0000${text}`;
+  if (!scanned.has(key)) {
+    scanned.set(key, scanReads(text, names));
+  }
+  return scanned.get(key);
+}
+
+function scanReads(text, names) {
+  const code = stripComments(text);
+  const lines = text.split('\n');
+  const starts = [0];
+  for (let i = 0; i < code.length; i++) {
+    if (code[i] === '\n') {
+      starts.push(i + 1);
     }
-    const key = line.trim();
+  }
+  const lineOf = (index) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= index) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo;
+  };
+  const hit = new Set();
+  for (const pattern of byIdPatterns(names, code)) {
+    for (const match of code.matchAll(pattern)) {
+      hit.add(lineOf(match.index));
+    }
+  }
+  const reads = new Map();
+  for (const n of hit) {
+    const key = lines[n].trim();
     reads.set(key, (reads.get(key) ?? 0) + 1);
   }
   return reads;
@@ -207,7 +478,7 @@ function sliceHandler(text, start) {
   return start + (end < 0 ? rest : rest.slice(0, end));
 }
 
-/** Every route a file registers, in any form; a form the check can't read is reported as such. */
+/** Every route a file registers, in the forms it can read; any other form is reported as such. */
 function routesIn(file, text) {
   const found = [];
   const pattern = /\brouter\s*\.\s*(get|post|put|patch|delete|all)\(\s*(['"`])([^'"`]+)\2/g;
@@ -231,7 +502,8 @@ function routesIn(file, text) {
 function checkDoor(sources, allowlist = ALLOWLIST) {
   const problems = [];
 
-  /** 1. Every by-id read is behind the door or listed. */
+  /** 1. Every by-id call is behind the door or listed. */
+  const names = byIdMethodNames(sources);
   const listedDirs = allowlist.filter((entry) => entry.dir != null).map((entry) => entry.dir);
   const listed = new Map();
   for (const entry of allowlist.filter((item) => item.file != null)) {
@@ -248,12 +520,12 @@ function checkDoor(sources, allowlist = ALLOWLIST) {
     if (NOT_CODE.test(file) || listedDirs.some((dir) => file.startsWith(dir))) {
       continue;
     }
-    const found = readsIn(text);
+    const found = readsIn(text, names);
     const allowed = listed.get(file) ?? new Map();
     for (const [line, count] of found) {
       const allowedCount = allowed.get(line) ?? 0;
       if (count > allowedCount) {
-        problems.push(`unlisted generation read in ${file}: ${line}`);
+        problems.push(`unlisted generation call in ${file}: ${line}`);
       }
     }
     for (const [line, count] of allowed) {
@@ -268,7 +540,47 @@ function checkDoor(sources, allowlist = ALLOWLIST) {
     }
   }
 
-  /** 2. Every route is classified; every door opens first; chat start keeps its answer. */
+  /** 2. Every runtime export of the stream module is classified; by-id ones keep their callers. */
+  const exported = new Set();
+  for (const [file, text] of Object.entries(sources)) {
+    if (!STREAM_MODULE_FILE.test(file) || NOT_CODE.test(file)) {
+      continue;
+    }
+    for (const match of text.matchAll(
+      /^export (?:async )?(?:const|function|class|let) ([A-Za-z_]\w*)/gm,
+    )) {
+      exported.add(match[1]);
+    }
+  }
+  for (const name of exported) {
+    if (STREAM_EXPORTS[name] == null) {
+      problems.push(`unclassified stream export: ${name}`);
+    }
+  }
+  for (const [name, entry] of Object.entries(STREAM_EXPORTS)) {
+    if (!exported.has(name)) {
+      problems.push(`classified stream export no longer exported: ${name}`);
+      continue;
+    }
+    if (entry.byId == null || entry.sites == null) {
+      continue;
+    }
+    const reference = new RegExp(`\\b${name}\\b`, 'g');
+    let sites = 0;
+    for (const [file, text] of Object.entries(sources)) {
+      if (NOT_CODE.test(file) || file.startsWith('packages/api/src/stream/')) {
+        continue;
+      }
+      sites += (stripComments(text).match(reference) ?? []).length;
+    }
+    if (sites !== entry.sites) {
+      problems.push(
+        `stream export ${name} has ${sites} references outside stream/, not ${entry.sites}`,
+      );
+    }
+  }
+
+  /** 3. Every route is classified; every door opens first; chat start keeps its answer. */
   const registered = ROUTE_FILES.flatMap((file) => routesIn(file, sources[file] ?? ''));
   for (const route of registered) {
     if (ROUTES[route] == null) {
@@ -305,8 +617,10 @@ function checkDoor(sources, allowlist = ALLOWLIST) {
       problems.push(`${name}: reads a generation without the door`);
     }
   }
-  const creates = new Set(Object.values(ROUTES).flatMap((entry) => entry.create ?? []));
-  for (const name of [...creates, 'conversation-delete']) {
+  const fixedRules = new Set(
+    Object.values(ROUTES).flatMap((entry) => [entry.create, entry.fixed].filter(Boolean)),
+  );
+  for (const name of fixedRules) {
     const rule = FIXED[name];
     for (const must of rule.must) {
       if (!must.test(sources[rule.file] ?? '')) {
@@ -315,13 +629,12 @@ function checkDoor(sources, allowlist = ALLOWLIST) {
     }
   }
 
-  /** 3. Every route file that reaches the job manager is classified or a fixed rule. */
-  const fixedFiles = new Set(Object.values(FIXED).map((rule) => rule.file));
+  /** 4. Every route file that reaches the job manager is a classified route file. */
   for (const [file, text] of Object.entries(sources)) {
     if (!file.startsWith('api/server/routes/') || NOT_CODE.test(file)) {
       continue;
     }
-    if (REACHES_JOB_MANAGER.test(text) && !ROUTE_FILES.includes(file) && !fixedFiles.has(file)) {
+    if (REACHES_JOB_MANAGER.test(text) && !ROUTE_FILES.includes(file)) {
       problems.push(`route file reaches the job manager but is not classified: ${file}`);
     }
   }
@@ -418,7 +731,7 @@ describe('the generation door (static)', () => {
     ])('on a new route registered with %s', (_form, edit, pattern) => {
       const sources = edited(IDX, edit);
       expectProblem(sources, pattern);
-      expectProblem(sources, /^unlisted generation read in api\/server\/routes\/agents\/index\.js/);
+      expectProblem(sources, /^unlisted generation call in api\/server\/routes\/agents\/index\.js/);
     });
 
     it('on a re-read through getJobStore().getJob after the door', () => {
@@ -429,7 +742,7 @@ describe('the generation door (static)', () => {
             '  const job = await ownedGenerationOrMissing(req, streamId);\n  const raw = await GenerationJobManager.getJobStore().getJob(streamId);\n  if (raw && !job) return res.status(403).end();',
           ),
         ),
-        /^unlisted generation read in .*index\.js: const raw = await GenerationJobManager\.getJobStore\(\)\.getJob/,
+        /^unlisted generation call in .*index\.js: const raw = await GenerationJobManager\.getJobStore\(\)\.getJob/,
       );
     });
 
@@ -442,9 +755,9 @@ describe('the generation door (static)', () => {
       );
       expectProblem(
         sources,
-        /^unlisted generation read in .*index\.js: const \{ getJob \} = GenerationJobManager;/,
+        /^unlisted generation call in .*index\.js: const \{ getJob \} = GenerationJobManager;/,
       );
-      expectProblem(sources, /^unlisted generation read in .*index\.js: if \(\(await getJob\.call/);
+      expectProblem(sources, /^unlisted generation call in .*index\.js: if \(\(await getJob\.call/);
     });
 
     it('on a direct read in a helper outside any handler (the jobless status answer)', () => {
@@ -455,7 +768,7 @@ describe('the generation door (static)', () => {
             'async function sendJoblessStatus(req, res, conversationId) {\n  if (await GenerationJobManager.getJob(conversationId)) return res.status(403).end();',
           ),
         ),
-        /^unlisted generation read in .*index\.js: if \(await GenerationJobManager\.getJob\(conversationId\)\)/,
+        /^unlisted generation call in .*index\.js: if \(await GenerationJobManager\.getJob\(conversationId\)\)/,
       );
     });
 
@@ -463,7 +776,7 @@ describe('the generation door (static)', () => {
       const file = 'api/server/services/Peek/peek.js';
       expectProblem(
         { ...base, [file]: 'module.exports = (id) => GenerationJobManager.getJob(id);\n' },
-        /^unlisted generation read in api\/server\/services\/Peek\/peek\.js/,
+        /^unlisted generation call in api\/server\/services\/Peek\/peek\.js/,
       );
     });
 
@@ -499,7 +812,7 @@ describe('the generation door (static)', () => {
             'generations.getJob(conversationId),',
           ),
         ),
-        /^code-move: never opens the door|^unlisted generation read in packages\/api\/src\/code\/http\.ts/,
+        /^code-move: never opens the door|^unlisted generation call in packages\/api\/src\/code\/http\.ts/,
       );
     });
 
@@ -516,7 +829,7 @@ describe('the generation door (static)', () => {
       const file = 'api/server/services/Agents/triggers.js';
       expectProblem(
         edited(file, (t) => `${t}\nconst extra = (id) => GenerationJobManager.getJob(id);\n`),
-        /^unlisted generation read in api\/server\/services\/Agents\/triggers\.js/,
+        /^unlisted generation call in api\/server\/services\/Agents\/triggers\.js/,
       );
       expectProblem(
         edited(file, (t) =>
@@ -538,6 +851,135 @@ describe('the generation door (static)', () => {
           ...rest,
         ]),
       ).toEqual([`allowlist entry for ${first.file} has no reason`]);
+    });
+  });
+
+  /** The forms a vocabulary of a few method names missed: each must now fail the check. */
+  describe('the checker fails on each by-id form', () => {
+    const expectProblem = (sources, pattern) =>
+      expect(checkDoor(sources)).toEqual(expect.arrayContaining([expect.stringMatching(pattern)]));
+    const SVC = 'api/server/services/Peek/peek.js';
+    const svc = (body) => ({
+      ...base,
+      [SVC]: `const { GenerationJobManager } = require('@librechat/api');\n${body}\n`,
+    });
+    const CONVOS_FILE = 'api/server/routes/convos.js';
+    const MESSAGES_FILE = 'api/server/routes/messages.js';
+    const forms = {
+      'hasJob (existence)': svc('module.exports = (id) => GenerationJobManager.hasJob(id);'),
+      getJobStatus: svc('module.exports = (id) => GenerationJobManager.getJobStatus(id);'),
+      'getStreamInfo (content)': svc(
+        'module.exports = (id) => GenerationJobManager.getStreamInfo(id);',
+      ),
+      wasSyncSent: svc('module.exports = (id) => GenerationJobManager.wasSyncSent(id);'),
+      'steering.getReceipt': svc(
+        'module.exports = (id, c) => GenerationJobManager.steering.getReceipt(id, c);',
+      ),
+      'getJobStore().hasJob': svc(
+        'module.exports = (id) => GenerationJobManager.getJobStore().hasJob(id);',
+      ),
+      'getJobStore().getSteerReceipt': svc(
+        'module.exports = (id, c) => GenerationJobManager.getJobStore().getSteerReceipt(id, c);',
+      ),
+      'updateMetadata (act)': svc(
+        'module.exports = (id) => GenerationJobManager.updateMetadata(id, { x: 1 });',
+      ),
+      'completeJob (act)': svc('module.exports = (id) => GenerationJobManager.completeJob(id);'),
+      'emitError (act)': svc("module.exports = (id) => GenerationJobManager.emitError(id, 'x');"),
+      'getJobStore().deleteJob (act)': svc(
+        'module.exports = (id) => GenerationJobManager.getJobStore().deleteJob(id);',
+      ),
+      'requestPreempt (act)': svc(
+        'module.exports = (id) => GenerationJobManager.requestPreempt(id);',
+      ),
+      'steering.cancel (act)': svc(
+        "module.exports = (id) => GenerationJobManager.steering.cancel(id, 's');",
+      ),
+      'optional call getJob?.()': svc(
+        'module.exports = (id) => GenerationJobManager.getJob?.(id);',
+      ),
+      'store bracket access': svc(
+        "module.exports = (id) => GenerationJobManager.getJobStore()['getJob'](id);",
+      ),
+      'other receiver bracket': svc(
+        "const m = GenerationJobManager;\nmodule.exports = (id) => m['getJob'](id);",
+      ),
+      'Reflect.apply': svc(
+        'module.exports = (id) => Reflect.apply(GenerationJobManager.getJob, GenerationJobManager, [id]);',
+      ),
+      'Reflect.get': svc(
+        "module.exports = (id) => Reflect.get(GenerationJobManager, 'getJob').call(GenerationJobManager, id);",
+      ),
+      'newline before paren': svc('module.exports = (id) => GenerationJobManager.getJob\n  (id);'),
+      'multi-line destructure': svc(
+        'const {\n  getJob,\n} = GenerationJobManager;\nmodule.exports = (id) => getJob.call(GenerationJobManager, id);',
+      ),
+      'block comment prefix': svc(
+        'module.exports = async (id) => {\n  /* peek */ const job = await GenerationJobManager.getJob(id);\n  return job != null;\n};',
+      ),
+      'leading * continuation': svc(
+        'module.exports = async (id, n) => n\n  * (await GenerationJobManager.getJob(id)).createdAt;',
+      ),
+      'event transport subscribe': svc(
+        "const { createStreamServices } = require('@librechat/api');\nconst { eventTransport } = createStreamServices();\nmodule.exports = (id, on) => eventTransport.subscribe(id, { onChunk: on });",
+      ),
+      'route in convos.js with hasJob': {
+        ...base,
+        [CONVOS_FILE]: `${base[CONVOS_FILE]}\nrouter.get('/:conversationId/live', async (req, res) => res.json({ live: await GenerationJobManager.hasJob(req.params.conversationId) }));\n`,
+      },
+      'route in convos.js with getStreamInfo': {
+        ...base,
+        [CONVOS_FILE]: `${base[CONVOS_FILE]}\nrouter.get('/:conversationId/live', async (req, res) => res.json(await GenerationJobManager.getStreamInfo(req.params.conversationId)));\n`,
+      },
+      'route in messages.js through a service': {
+        ...base,
+        [SVC]:
+          "const { GenerationJobManager } = require('@librechat/api');\nmodule.exports = (id) => GenerationJobManager.getStreamInfo(id);\n",
+        [MESSAGES_FILE]: `${base[MESSAGES_FILE]}\nrouter.get('/:conversationId/peek', async (req, res) => res.json(await require('~/server/services/Peek/peek')(req.params.conversationId)));\n`,
+      },
+      'new wrapper inside the stream/ directory': {
+        ...base,
+        'packages/api/src/stream/peek.ts':
+          "import { GenerationJobManager } from './GenerationJobManager';\nexport const peekGeneration = (id: string) => GenerationJobManager.getJob(id);\n",
+        [SVC]:
+          "const { peekGeneration } = require('@librechat/api');\nmodule.exports = (id) => peekGeneration(id);\n",
+      },
+    };
+
+    it('covers the 27 forms', () => {
+      expect(Object.keys(forms)).toHaveLength(27);
+    });
+
+    it.each(Object.keys(forms))('%s', (name) => {
+      expect(checkDoor(forms[name])).not.toEqual([]);
+    });
+
+    it('a new caller of a counted stream export', () => {
+      expectProblem(
+        svc(
+          "const { waitForGenerationPersistence } = require('@librechat/api');\nmodule.exports = (id, at, read) => waitForGenerationPersistence(id, at, read);",
+        ),
+        /^stream export waitForGenerationPersistence has 6 references outside stream\/, not 4/,
+      );
+    });
+
+    it('a new convos route that reads a generation, unclassified', () => {
+      const sources = {
+        ...base,
+        [CONVOS_FILE]: `${base[CONVOS_FILE]}\nrouter.get('/:conversationId/live', async (req, res) => res.json({ live: await GenerationJobManager.hasJob(req.params.conversationId) }));\n`,
+      };
+      expectProblem(
+        sources,
+        /^unclassified route: api\/server\/routes\/convos\.js GET \/:conversationId\/live/,
+      );
+      expectProblem(sources, /^unlisted generation call in api\/server\/routes\/convos\.js/);
+    });
+
+    it('a new stream export, until it is classified', () => {
+      expectProblem(
+        forms['new wrapper inside the stream/ directory'],
+        /^unclassified stream export: peekGeneration/,
+      );
     });
   });
 });

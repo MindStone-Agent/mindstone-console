@@ -253,6 +253,17 @@ const MUTANTS = [
     run: CODE_MOVE_SPEC,
     kills: [CODE_MOVE_ROW],
   },
+  {
+    id: 'D12',
+    name: 'the code-environment move reads the generation without the door (real job manager)',
+    file: CODE_MOVE,
+    find: 'getOwnedGeneration(conversationId, { id: userId, tenantId }, generations),',
+    replace: 'generations.getJob(conversationId),',
+    run: apiSpec('server/routes/__tests__/codeEnvironmentMoveRealManager.spec.js'),
+    kills: [
+      'the code-environment move with the real job manager a running generation of another user, same tenant at the id answers exactly as no generation',
+    ],
+  },
   // A state check moved ahead of the owner check: the epoch answer would tell B a run is there.
   {
     id: 'E1',
@@ -284,10 +295,10 @@ const MUTANTS = [
     run: ROUTER_SPEC,
     kills: [RESUME_ROW("B's resume with a stale epoch of A's run still answers as a missing one")],
   },
-  // The old answers restored.
+  // Someone else's generation answered with a refusal of the route's own, not its missing answer.
   {
     id: 'R1',
-    name: "POST /chat/abort answers someone else's generation with its old 403 again",
+    name: "POST /chat/abort answers someone else's generation with a refusal of its own",
     file: AGENTS,
     find: '    let job = jobStreamId ? await ownedGenerationOrMissing(req, jobStreamId) : null;',
     replace:
@@ -297,7 +308,7 @@ const MUTANTS = [
   },
   {
     id: 'R2',
-    name: "resume answers someone else's generation with its old 403 again",
+    name: "resume answers someone else's generation with a refusal of its own",
     file: RESUME,
     find: '  const job = await ownedGenerationOrMissing(req, streamId);',
     replace:
@@ -375,6 +386,18 @@ const MUTANTS = [
       "the same `armed: false`. */\n  const raw = await GenerationJobManager.getJob(streamId);\n  if (raw && expectedGeneration.value != null && raw.createdAt !== expectedGeneration.value) {\n    capProtocolToJob(protocol, raw);\n    return { status: 409, body: { code: 'RUN_REPLACED' } };\n  }\n  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);",
     run: DOOR_SPEC,
     kills: [doorRow('POST /chat/steer/arm with a stale epoch still answers as a missing one')],
+  },
+  {
+    id: 'C2',
+    name: "chat start's duplicate path no longer refuses someone else's live generation",
+    file: CHAT_START,
+    find: '        if (!liveJobBelongsToRequester(liveJob, req.user)) {\n          /** Someone else',
+    replace: '        if (false) {\n          /** Someone else',
+    run: ROUTER_SPEC,
+    kills: [
+      `chat start, POST /api/agents/chat a duplicate start, while B's own start at A's live id (v1) holds the claim, gets the same refusal`,
+      `chat start, POST /api/agents/chat a duplicate start, while B's own start at A's live id (v2) holds the claim, gets the same refusal`,
+    ],
   },
   // Chat start: the store's owner refusal passed through as is.
   {

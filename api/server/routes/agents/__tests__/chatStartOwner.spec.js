@@ -235,6 +235,57 @@ describe.each(['/chat', '/chat/agents'])('chat start, POST /api/agents%s', (path
     await expect(GenerationJobManager.steering.peek(id)).resolves.toEqual([]);
     await expectUntouched(id, job);
   });
+
+  it.each([1, 2])(
+    "a duplicate start, while B's own start at A's live id (v%s) holds the claim, gets the same refusal",
+    async (protocol) => {
+      const id = nextId('dup-first-turn');
+      const job = await tenantStorage.run({ tenantId: A.tenant }, async () =>
+        GenerationJobManager.createJob(id, A.user, id, {
+          initialMetadata: protocol === 2 ? { generationProtocolVersion: 2 } : {},
+        }),
+      );
+      GenerationJobManager.setContentParts(id, REPLY, job.createdAt);
+      /** B's first start has claimed the request id and is still on its way to the store's refusal. */
+      await tenantStorage.run({ tenantId: B.tenant }, async () =>
+        GenerationJobManager.claimGeneration(B.user, `r-${id}`, id, id, 2),
+      );
+
+      const duplicate = answerOf(
+        await call('post', path, B, { ...startBody(id), clientRequestId: `r-${id}` }).set(
+          'x-librechat-generation-protocol',
+          '2',
+        ),
+      );
+      const refusal = await conversationAccessRefusal(path, id);
+
+      expect(duplicate).toEqual(refusal);
+      expect(duplicate.body).not.toContain("A's reply");
+      await expectUntouched(id, job);
+    },
+  );
+
+  it("two concurrent starts at A's live id, with one request id, both get the refusal", async () => {
+    const { checkAndIncrementPendingRequest } = require('@librechat/api');
+    /** A store round trip between the claim and createJob, as a shared store gives. */
+    checkAndIncrementPendingRequest.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { allowed: true };
+    });
+    try {
+      const id = nextId('race-first-turn');
+      const job = await startAsFirstTurn(id);
+      const body = { ...startBody(id), clientRequestId: `rr-${id}` };
+
+      const answers = await Promise.all([call('post', path, B, body), call('post', path, B, body)]);
+      const refusal = await conversationAccessRefusal(path, id);
+
+      expect(answers.map(answerOf)).toEqual([refusal, refusal]);
+      await expectUntouched(id, job);
+    } finally {
+      checkAndIncrementPendingRequest.mockImplementation(async () => ({ allowed: true }));
+    }
+  });
 });
 
 describe('resume through the router', () => {
