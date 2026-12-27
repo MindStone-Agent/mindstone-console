@@ -31,6 +31,16 @@ jest.mock('../../mcp/oauth/resourceHint', () => ({
   probeResourceMetadataHint: jest.fn().mockResolvedValue(null),
 }));
 
+/**
+ * The SSRF check on each OAuth URL resolves its hostname. A real resolver can take longer
+ * than the pre-configured discovery timeout, and the flow then falls back to configured
+ * defaults, so these tests answer every lookup at once with a public address.
+ */
+jest.mock('node:dns/promises', () => ({
+  ...jest.requireActual('node:dns/promises'),
+  lookup: jest.fn(),
+}));
+
 import {
   startAuthorization,
   discoverAuthorizationServerMetadata,
@@ -42,6 +52,7 @@ import {
 import { MCPTokenStorage } from '../../mcp/oauth/tokens';
 import { probeResourceMetadataHint } from '../../mcp/oauth/resourceHint';
 import { FlowStateManager } from '../../flow/manager';
+import { lookup } from 'node:dns/promises';
 
 const mockStartAuthorization = startAuthorization as jest.MockedFunction<typeof startAuthorization>;
 const mockDiscoverAuthorizationServerMetadata =
@@ -66,6 +77,8 @@ const mockProbeResourceMetadataHint = probeResourceMetadataHint as jest.MockedFu
 const mockExtractWWWAuthenticateParams = extractWWWAuthenticateParams as jest.MockedFunction<
   typeof extractWWWAuthenticateParams
 >;
+const mockLookup = lookup as unknown as jest.Mock;
+const PUBLIC_TEST_ADDRESS = { address: '203.0.113.10', family: 4 };
 
 describe('MCPOAuthHandler - Configurable OAuth Metadata', () => {
   const mockServerName = 'test-server';
@@ -81,6 +94,9 @@ describe('MCPOAuthHandler - Configurable OAuth Metadata', () => {
     jest.resetAllMocks();
     mockExtractWWWAuthenticateParams.mockReturnValue({});
     mockProbeResourceMetadataHint.mockResolvedValue(null);
+    mockLookup.mockImplementation(async (_hostname: string, options?: { all?: boolean }) =>
+      options?.all ? [PUBLIC_TEST_ADDRESS] : PUBLIC_TEST_ADDRESS,
+    );
     process.env.DOMAIN_SERVER = 'http://localhost:3080';
 
     // Mock startAuthorization to return a successful response
@@ -206,6 +222,34 @@ describe('MCPOAuthHandler - Configurable OAuth Metadata', () => {
           }),
         }),
       );
+    });
+
+    it('checks OAuth hosts through the test resolver, never a real one', async () => {
+      mockDiscoverOAuthProtectedResourceMetadata.mockResolvedValueOnce({
+        resource: mockServerUrl,
+        authorization_servers: ['https://auth.example.com'],
+      });
+      mockDiscoverAuthorizationServerMetadata.mockResolvedValueOnce({
+        issuer: 'https://auth.example.com',
+        authorization_endpoint: baseConfig.authorization_url,
+        token_endpoint: baseConfig.token_url,
+        token_endpoint_auth_methods_supported: ['client_secret_post'],
+        response_types_supported: ['code'],
+      } as AuthorizationServerMetadata);
+
+      const result = await MCPOAuthHandler.initiateOAuthFlow(
+        mockServerName,
+        mockServerUrl,
+        mockUserId,
+        {},
+        baseConfig,
+      );
+
+      expect(mockLookup).toHaveBeenCalledWith('auth.example.com', { all: true });
+      for (const { value } of mockLookup.mock.results) {
+        await expect(value).resolves.toEqual([PUBLIC_TEST_ADDRESS]);
+      }
+      expect(result.authorizationUrl).toContain('resource=https%3A%2F%2Fexample.com%2Fmcp');
     });
 
     it('should preserve resource discovery while preferring an explicit exchange method', async () => {
@@ -595,9 +639,15 @@ describe('MCPOAuthHandler - Configurable OAuth Metadata', () => {
         } as AuthorizationServerMetadata);
 
         await expect(
-          MCPOAuthHandler.initiateOAuthFlow(mockServerName, mockServerUrl, mockUserId, {}, {
-            client_secret: 'configured-client-secret',
-          }),
+          MCPOAuthHandler.initiateOAuthFlow(
+            mockServerName,
+            mockServerUrl,
+            mockUserId,
+            {},
+            {
+              client_secret: 'configured-client-secret',
+            },
+          ),
         ).rejects.toThrow(/client_secret requires oauth\.client_id/);
 
         expect(mockDiscoverOAuthProtectedResourceMetadata).not.toHaveBeenCalled();
