@@ -115,6 +115,8 @@ jest.mock('@librechat/api', () => ({
   },
   storeOpenIdSession: jest.fn(),
 }));
+/** Console #316: the ban read is the minting door's; no account here is banned. */
+jest.mock('~/cache/accountBan', () => jest.fn().mockResolvedValue(false));
 jest.mock('~/models', () => ({
   upsertSession: jest.fn(),
   deleteSession: jest.fn(),
@@ -1264,7 +1266,7 @@ describe('OpenIDSessionRefresh', () => {
 
       const p1 = refreshOpenIDSession(reqA, undefined, user, 'access_token');
       const p2 = refreshOpenIDSession(reqB, undefined, user, 'access_token');
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
 
       // Both calls land before the IdP responds
       expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(1);
@@ -1313,7 +1315,7 @@ describe('OpenIDSessionRefresh', () => {
       const user = makeOpenIdUser();
       const pA = refreshOpenIDSession(reqA, undefined, user, 'access_token');
       const pB = refreshOpenIDSession(reqB, undefined, user, 'access_token');
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
 
       // Two refreshes started, one per session
       expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(2);
@@ -1371,7 +1373,7 @@ describe('OpenIDSessionRefresh', () => {
       const user = makeOpenIdUser();
       const oldRefresh = refreshOpenIDSession(reqOld, undefined, user, 'access_token');
       const currentRefresh = refreshOpenIDSession(reqCurrent, undefined, user, 'access_token');
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
 
       expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(2);
 
@@ -1443,7 +1445,7 @@ describe('OpenIDSessionRefresh', () => {
 
       const leaderPromise = refreshOpenIDSession(leaderReq, undefined, user, 'access_token');
       const joinerPromise = refreshOpenIDSession(joinerReq, undefined, user, 'access_token');
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
 
       // Only the leader hit the IdP; the joiner coalesced onto it.
       expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(1);
@@ -1466,6 +1468,57 @@ describe('OpenIDSessionRefresh', () => {
       expect(joinerReq.session.save).toHaveBeenCalled();
     });
 
+    it("console #316: a joiner whose account is banned after the leader's ban reads gets nothing published", async () => {
+      const accountIsBanned = require('~/cache/accountBan');
+      let reads = 0;
+      /** The leader reads before and after its grant; the third read is the joiner's own. */
+      accountIsBanned.mockImplementation(async () => {
+        reads += 1;
+        return reads >= 3;
+      });
+      try {
+        const expiredExp = Math.floor(Date.now() / 1000) - 60;
+        const makeExpiredSession = (refreshToken) => ({
+          accessToken: makeJwt(expiredExp),
+          idToken: makeJwt(expiredExp),
+          refreshToken,
+        });
+        const leaderReq = buildReq(makeExpiredSession('rt-stale'), 'session-banned-joiner');
+        const joinerReq = buildReq(makeExpiredSession('rt-stale'), 'session-banned-joiner');
+        const user = makeOpenIdUser();
+        let resolveGrant;
+        openIdClient.refreshTokenGrant.mockReturnValueOnce(
+          new Promise((resolve) => {
+            resolveGrant = resolve;
+          }),
+        );
+
+        const leaderPromise = refreshOpenIDSession(leaderReq, undefined, user, 'access_token');
+        const joinerPromise = refreshOpenIDSession(joinerReq, undefined, user, 'access_token');
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(1);
+
+        const refreshedExp = Math.floor(Date.now() / 1000) + 3600;
+        resolveGrant({
+          access_token: makeJwt(refreshedExp),
+          id_token: makeJwt(refreshedExp),
+          refresh_token: 'rt-rotated',
+          expires_in: 3600,
+        });
+        const [leader, joiner] = await Promise.allSettled([leaderPromise, joinerPromise]);
+
+        expect(leader.status).toBe('fulfilled');
+        expect(leader.value.refresh_token).toBe('rt-rotated');
+        expect(joiner.status).toBe('rejected');
+        expect(joiner.reason?.code).toBe('account_banned_internal');
+        expect(joinerReq.session.openidTokens.refreshToken).toBe('rt-stale');
+        expect(joinerReq.session.save).not.toHaveBeenCalled();
+        expect(reads).toBe(3);
+      } finally {
+        accountIsBanned.mockResolvedValue(false);
+      }
+    });
+
     it('checks revocation before an already-current local joiner returns', async () => {
       const expiredExp = Math.floor(Date.now() / 1000) - 60;
       const req = buildReq({
@@ -1481,7 +1534,7 @@ describe('OpenIDSessionRefresh', () => {
       );
       const leaderPromise = refreshOpenIDSession(req, buildRes(), makeOpenIdUser(), 'access_token');
       const joinerPromise = refreshOpenIDSession(req, buildRes(), makeOpenIdUser(), 'access_token');
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
       resolveGrant({
         access_token: makeJwt(Math.floor(Date.now() / 1000) + 3600),
         id_token: makeJwt(Math.floor(Date.now() / 1000) + 3600),
@@ -1533,7 +1586,7 @@ describe('OpenIDSessionRefresh', () => {
         undefined,
         options,
       );
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
       resolveGrant({
         access_token: makeJwt(Math.floor(Date.now() / 1000) + 3600),
         id_token: makeJwt(Math.floor(Date.now() / 1000) + 3600),
@@ -1575,7 +1628,7 @@ describe('OpenIDSessionRefresh', () => {
 
       const leaderPromise = refreshOpenIDSession(leaderReq, leaderRes, user, 'access_token');
       const joinerPromise = refreshOpenIDSession(joinerReq, joinerRes, user, 'access_token');
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
 
       expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(1);
 
@@ -1626,7 +1679,7 @@ describe('OpenIDSessionRefresh', () => {
 
       const leaderPromise = refreshOpenIDSession(leaderReq, undefined, user, 'access_token');
       const joinerPromise = refreshOpenIDSession(joinerReq, undefined, user, 'access_token');
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
 
       expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(1);
 
@@ -1686,7 +1739,7 @@ describe('OpenIDSessionRefresh', () => {
       waitForOpenIDRefreshFlight.mockResolvedValueOnce(sharedTokens);
 
       const leaderPromise = refreshOpenIDSession(leaderReq, undefined, user, 'access_token');
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
       expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(1);
 
       /**
@@ -1858,7 +1911,7 @@ describe('OpenIDSessionRefresh', () => {
         makeOpenIdUser(),
         'access_token',
       );
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
       resolveGrant({
         access_token: makeJwt(Math.floor(Date.now() / 1000) + 3600),
         id_token: makeJwt(Math.floor(Date.now() / 1000) + 3600),
@@ -2247,7 +2300,7 @@ describe('OpenIDSessionRefresh', () => {
           undefined,
           { forceRefresh: true, deferPublication: true },
         );
-        await Promise.resolve();
+        await new Promise((resolve) => setImmediate(resolve));
         const provider = createOpenIDSessionTokenProvider({
           req: mcpReq,
           user: makeOpenIdUser(),
@@ -2258,7 +2311,7 @@ describe('OpenIDSessionRefresh', () => {
           (value) => ({ value }),
           (error) => ({ error }),
         );
-        await Promise.resolve();
+        await new Promise((resolve) => setImmediate(resolve));
         const refreshed = {
           access_token: makeJwt(farFutureExp + 3600),
           id_token: makeJwt(farFutureExp + 3600),
@@ -2350,9 +2403,9 @@ describe('OpenIDSessionRefresh', () => {
         (value) => ({ value }),
         (error) => ({ error }),
       );
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
       const joiner = providerFor(joinerReq)({ forceRefresh: true });
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
       controller.abort(reason);
       finishAcquisition({ acquired: true, ownerId: 'cancelled-owner' });
       await expect(outcome).resolves.toEqual({ error: reason });
@@ -2393,7 +2446,7 @@ describe('OpenIDSessionRefresh', () => {
         tokenPreference: 'access_token',
       });
       const result = provider({ forceRefresh: true, signal: controller.signal });
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
       expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(1);
       controller.abort(new Error('stopped after admission'));
       finishGrant({ access_token: 'new-access', refresh_token: 'rt-settled', expires_in: 3600 });
@@ -2445,7 +2498,7 @@ describe('OpenIDSessionRefresh', () => {
       );
       await publicationStarted;
       const joiner = providerFor(joinerReq)({ forceRefresh: true });
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
       controller.abort(reason);
       await expect(outcome).resolves.toEqual({ error: reason });
       await expect(joiner).resolves.toMatchObject(refreshed);
@@ -2479,9 +2532,9 @@ describe('OpenIDSessionRefresh', () => {
       });
 
       const reuse = provider();
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
       const forced = provider({ forceRefresh: true });
-      await Promise.resolve();
+      await new Promise((resolve) => setImmediate(resolve));
 
       expect(openIdClient.refreshTokenGrant).not.toHaveBeenCalled();
       releaseReuse();

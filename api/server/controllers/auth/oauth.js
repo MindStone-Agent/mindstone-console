@@ -12,7 +12,11 @@ const { sendOpenIDAuthResponse } = require('~/server/services/OpenIDRefreshRecov
 const getLogStores = require('~/cache/getLogStores');
 const { checkBan } = require('~/server/middleware');
 const { generateToken } = require('~/models');
-const { isDisabled, ACCOUNT_DISABLED_CODE } = require('~/server/services/MindStone/accountState');
+const {
+  isDisabled,
+  ACCOUNT_DISABLED_CODE,
+  isAccountBannedError,
+} = require('~/server/services/MindStone/accountState');
 
 const domains = {
   client: process.env.DOMAIN_CLIENT,
@@ -105,6 +109,10 @@ function createOAuthHandler(redirectUri = domains.client) {
       }
       res.redirect(redirectUri);
     } catch (err) {
+      /** MindStone Console #316: banned while signing in reads as a sign-in that found no account. */
+      if (isAccountBannedError(err) && !res.headersSent) {
+        return res.redirect(`${domains.client}/oauth/error`);
+      }
       logger.error('Error in setting authentication tokens:', err);
       next(err);
     }

@@ -1,0 +1,608 @@
+#!/usr/bin/env node
+/**
+ * Mutation check for console #316: a banned account can't refresh its session, and no session or
+ * token is minted for it. Every refresh path reads the ban with the account and answers a banned one
+ * as an unknown session; each minting door (`setAuthTokens`, `sendOpenIDAuthResponse`,
+ * `performIdpRefreshGrant`) reads the ban before it writes; a disabled account keeps its own answer.
+ * Each mutant breaks one part in the real code; a row named for it must then fail on an assertion.
+ * A mutant counts as killed only when all of this holds:
+ * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
+ * - it parses (`node --check` for a .js file, a TypeScript transpile for a .ts file);
+ * - one of its named rows fails with an assertion (jest's matcher result), in a suite that ran; a
+ *   suite that failed to run, or a row that died on an error, is NOT a kill;
+ * - the same named rows pass on the unmutated code (the control run, done first).
+ * Rows are named by their id (the text before the colon in the row's title).
+ * The api workspace's specs load @librechat/api from packages/api/dist, so the harness builds it from
+ * the unmutated source first, rebuilds it with a packages/api mutant in when an api spec must kill
+ * that mutant, and rebuilds it again once the file is restored. Every file is restored after its
+ * mutant, and also when the run stops early: on SIGINT or SIGTERM, on a thrown error, or on exit.
+ *
+ *   node scripts/mindstone-refresh-ban-mutation.mjs              # every mutant
+ *   node scripts/mindstone-refresh-ban-mutation.mjs --only MB1   # mutants with these ids
+ * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
+ */
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const require = createRequire(import.meta.url);
+const ts = require('typescript');
+
+const CONTROLLER = 'api/server/controllers/AuthController.js';
+const SERVICE = 'api/server/services/AuthService.js';
+const LOGIN = 'api/server/controllers/auth/LoginController.js';
+const TWO_FACTOR = 'api/server/controllers/auth/TwoFactorAuthController.js';
+const OAUTH = 'api/server/controllers/auth/oauth.js';
+const PASSWORD = 'api/server/services/MindStone/changePassword.js';
+const ADMIN = 'api/server/routes/admin/auth.js';
+const ACCOUNT_BAN = 'api/cache/accountBan.js';
+const BAN = 'packages/api/src/auth/ban.ts';
+const RECOVERY = 'packages/api/src/auth/openid/recovery.ts';
+const SESSION = 'packages/api/src/auth/openid/session.ts';
+const RECOVERY_WIRING = 'api/server/services/OpenIDRefreshRecovery.js';
+const SESSION_WIRING = 'api/server/services/OpenIDSessionRefresh.js';
+const API_KEYS = 'api/server/routes/apiKeys.js';
+const KEY_AUTH = 'packages/api/src/apiKeys/middleware.ts';
+const KEY_WIRING = 'api/server/routes/agents/middleware.js';
+const REMOTE_AUTH = 'packages/api/src/middleware/remoteAgentAuth.ts';
+
+const apiSpec = (spec) => ({ cwd: join(ROOT, 'api'), spec });
+const LOCAL = apiSpec('server/routes/auth.accountBan.test.js');
+const OPENID = apiSpec('server/routes/auth.accountBan.openid.test.js');
+const MCP = apiSpec('server/routes/__tests__/mcp.accountBan.spec.js');
+const FLIGHT = apiSpec('server/services/OpenIDSessionRefresh.spec.js');
+const KEYS = apiSpec('server/routes/__tests__/apiKeys.accountBan.spec.js');
+const JOINER_ROW =
+  "console #316: a joiner whose account is banned after the leader's ban reads gets nothing published";
+const UNIT = {
+  cwd: join(ROOT, 'packages/api'),
+  spec: 'src/auth/ban.spec.ts',
+  args: ['--ci', '--coverage=false'],
+};
+const REMOTE_UNIT = {
+  cwd: join(ROOT, 'packages/api'),
+  spec: 'src/middleware/remoteAgentAuth.spec.ts',
+  args: ['--ci', '--coverage=false'],
+};
+
+const MUTANTS = [
+  // Every refresh path reads the ban with the account.
+  {
+    id: 'MB1',
+    name: 'local refresh reads the account without its ban',
+    file: CONTROLLER,
+    find: 'const user = await getRefreshUser(payload.id, AUTH_REFRESH_USER_PROJECTION);',
+    replace: 'const user = await getUserById(payload.id, AUTH_REFRESH_USER_PROJECTION);',
+    run: LOCAL,
+    kills: ['B1', 'B1r', 'C1'],
+  },
+  {
+    id: 'MB2',
+    name: 'OpenID session-token reuse reads the account without its ban',
+    file: CONTROLLER,
+    find: 'getRefreshUser(reuseUserId, AUTH_REFRESH_USER_PROJECTION),',
+    replace: 'getUserById(reuseUserId, AUTH_REFRESH_USER_PROJECTION),',
+    run: OPENID,
+    kills: ['B2'],
+  },
+  {
+    id: 'MB3',
+    name: 'the OpenID provider refresh reads the account without its ban',
+    file: CONTROLLER,
+    find: 'getRefreshUser(refreshUserId, AUTH_REFRESH_USER_PROJECTION),',
+    replace: 'getUserById(refreshUserId, AUTH_REFRESH_USER_PROJECTION),',
+    run: OPENID,
+    kills: ['B3'],
+  },
+  {
+    id: 'MB4',
+    name: 'the refresh-token bridge reads the account without its ban',
+    file: CONTROLLER,
+    find: 'getRefreshUser(userId, AUTH_REFRESH_USER_PROJECTION),',
+    replace: 'getUserById(userId, AUTH_REFRESH_USER_PROJECTION),',
+    run: OPENID,
+    kills: ['B4'],
+  },
+  {
+    id: 'MB5',
+    name: 'the refresh lookup returns a banned account',
+    file: BAN,
+    find: 'return banned ? null : user;',
+    replace: 'return user;',
+    run: LOCAL,
+    kills: ['B1'],
+  },
+  {
+    id: 'MB6',
+    name: 'a ban never expires',
+    file: BAN,
+    find: 'return (getBanDeadline(record) ?? 0) > now;',
+    replace: 'return getBanDeadline(record) != null;',
+    run: LOCAL,
+    kills: ['B5'],
+  },
+  {
+    id: 'MB7',
+    name: 'the ban read ignores BAN_VIOLATIONS',
+    file: ACCOUNT_BAN,
+    find: 'isEnabled(process.env.BAN_VIOLATIONS),',
+    replace: 'true,',
+    run: LOCAL,
+    kills: ['B6'],
+  },
+  // The refused answer reads as an unknown session.
+  {
+    id: 'MS1',
+    name: 'a banned or missing local account answers 403 "Invalid refresh token"',
+    file: CONTROLLER,
+    find: "logRefusedRefresh('user not found or banned');\n      return sendUnknownLocalSession(req, res);",
+    replace:
+      "logRefusedRefresh('user not found or banned');\n      return res.status(403).send('Invalid refresh token');",
+    run: LOCAL,
+    kills: ['B1', 'M1'],
+  },
+  {
+    id: 'MS2',
+    name: 'a banned or missing local account is redirected to /login (the old answer)',
+    file: CONTROLLER,
+    find: "logRefusedRefresh('user not found or banned');\n      return sendUnknownLocalSession(req, res);",
+    replace:
+      "logRefusedRefresh('user not found or banned');\n      return res.status(401).redirect('/login');",
+    run: LOCAL,
+    kills: ['B1', 'M1'],
+  },
+  {
+    id: 'MS3',
+    name: "an OpenID refresh banned mid-way answers the disabled account's refusal",
+    file: CONTROLLER,
+    find: "if (isAccountBannedError(error)) {\n        return res.status(403).send('Invalid OpenID refresh token');",
+    replace:
+      'if (isAccountBannedError(error)) {\n        return res.status(403).json(DISABLED_REFUSAL);',
+    run: OPENID,
+    kills: ['B3d'],
+  },
+  // The minting doors read the ban before they write.
+  {
+    id: 'MD-A',
+    name: 'setAuthTokens mints for a banned account',
+    file: SERVICE,
+    find: 'if (banned) {\n      throw new AccountBannedError();',
+    replace: 'if (false) {\n      throw new AccountBannedError();',
+    run: LOCAL,
+    kills: ['L2', 'T2', 'A2', 'W2'],
+  },
+  {
+    id: 'MD-B',
+    name: 'sendOpenIDAuthResponse publishes for a banned account',
+    file: RECOVERY,
+    find: 'if (isAccountBanned && (await isAccountBanned(userId))) {',
+    replace: 'if (false) {',
+    run: OPENID,
+    kills: ['A3'],
+  },
+  {
+    id: 'MD-C-before',
+    name: "the in-request provider refresh asks a banned account's provider",
+    file: SESSION,
+    find: 'again after it (below).\n     */\n    const banUserId = user?._id ?? sessionTokens?.appUserId;\n    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {',
+    replace:
+      'again after it (below).\n     */\n    const banUserId = user?._id ?? sessionTokens?.appUserId;\n    if (false) {',
+    run: OPENID,
+    kills: ['I1'],
+  },
+  {
+    id: 'MD-C-before-mcp',
+    name: "the in-request provider refresh asks a banned account's provider (MCP route)",
+    file: SESSION,
+    find: 'again after it (below).\n     */\n    const banUserId = user?._id ?? sessionTokens?.appUserId;\n    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {',
+    replace:
+      'again after it (below).\n     */\n    const banUserId = user?._id ?? sessionTokens?.appUserId;\n    if (false) {',
+    run: MCP,
+    kills: ['MC1'],
+  },
+  {
+    id: 'MD-C-after',
+    name: 'the in-request provider refresh writes for an account banned during the grant',
+    file: SESSION,
+    find: 'and nothing is returned.\n     */\n    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {',
+    replace: 'and nothing is returned.\n     */\n    if (false) {',
+    run: OPENID,
+    kills: ['I2'],
+  },
+  {
+    id: 'MD-C-after-mcp',
+    name: 'the in-request provider refresh writes for an account banned during the grant (MCP route)',
+    file: SESSION,
+    find: 'and nothing is returned.\n     */\n    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {',
+    replace: 'and nothing is returned.\n     */\n    if (false) {',
+    run: MCP,
+    kills: ['MC2'],
+  },
+  {
+    id: 'MN1',
+    name: 'a flight joiner publishes for an account banned after the leader read',
+    file: SESSION,
+    find: 'if (isAccountBanned && joinerUserId != null && (await isAccountBanned(String(joinerUserId)))) {',
+    replace: 'if (false) {',
+    run: FLIGHT,
+    kills: [JOINER_ROW],
+  },
+  {
+    id: 'MN4',
+    name: 'sign-in issues a two-factor temporary token to a banned account',
+    file: LOGIN,
+    find: 'if (await accountIsBanned(req.user._id)) {',
+    replace: 'if (false) {',
+    run: LOCAL,
+    kills: ['L3'],
+  },
+  {
+    id: 'MN3',
+    name: "two-factor sign-in spends a banned account's backup code",
+    file: TWO_FACTOR,
+    find: 'if (!user || banned || !user.twoFactorEnabled) {',
+    replace: 'if (!user || !user.twoFactorEnabled) {',
+    run: LOCAL,
+    kills: ['T3'],
+  },
+  {
+    id: 'MD-B-wire',
+    name: 'the OpenID publication service is built without the ban read',
+    file: RECOVERY_WIRING,
+    find: '  isAccountBanned: accountIsBanned,\n});',
+    replace: '});',
+    run: OPENID,
+    kills: ['A3'],
+  },
+  {
+    id: 'MD-C-wire',
+    name: 'the in-request refresh service is built without the ban read',
+    file: SESSION_WIRING,
+    find: '  isAccountBanned: accountIsBanned,\n',
+    replace: '',
+    run: OPENID,
+    kills: ['I1', 'I2'],
+  },
+  {
+    id: 'MW1',
+    name: 'a password change reads the account without its ban',
+    file: PASSWORD,
+    find: 'if (!user || banned) {',
+    replace: 'if (!user) {',
+    run: LOCAL,
+    kills: ['W1'],
+  },
+  // A door's refusal reads as missing.
+  {
+    id: 'MA-L',
+    name: "sign-in answers a door's refusal as an error, not as an unknown email",
+    file: LOGIN,
+    find: "if (isAccountBannedError(err)) {\n      return res.status(404).send({ message: 'Email does not exist.' });\n    }",
+    replace: '',
+    run: LOCAL,
+    kills: ['L2'],
+  },
+  {
+    id: 'MA-T',
+    name: "two-factor sign-in answers a door's refusal as an error",
+    file: TWO_FACTOR,
+    find: "if (isAccountBannedError(err)) {\n      return res.status(400).json({ message: '2FA is not enabled for this user' });\n    }",
+    replace: '',
+    run: LOCAL,
+    kills: ['T2'],
+  },
+  {
+    id: 'MA-O',
+    name: "the OAuth callback answers a door's refusal as an error",
+    file: OAUTH,
+    find: 'if (isAccountBannedError(err) && !res.headersSent) {',
+    replace: 'if (false) {',
+    run: LOCAL,
+    kills: ['A2'],
+  },
+  // A disabled account keeps #160's answer on every path (these checks existed; the rows can fail).
+  {
+    id: 'MX1',
+    name: 'local refresh lets a disabled account through',
+    file: CONTROLLER,
+    find: "if (user.disabledAt) {\n      logRefusedRefresh('account disabled');",
+    replace: "if (false) {\n      logRefusedRefresh('account disabled');",
+    run: LOCAL,
+    kills: ['D1'],
+  },
+  {
+    id: 'MX2',
+    name: 'OpenID session-token reuse lets a disabled account through',
+    file: CONTROLLER,
+    find: '                user.disabledAt ||\n',
+    replace: '',
+    run: OPENID,
+    kills: ['D2'],
+  },
+  {
+    id: 'MX3',
+    name: 'the OpenID provider refresh lets a disabled account through',
+    file: CONTROLLER,
+    find: 'if (refreshUser.disabledAt) {',
+    replace: 'if (false) {',
+    run: OPENID,
+    kills: ['D3'],
+  },
+  {
+    id: 'MX4',
+    name: 'the refresh-token bridge lets a disabled account through',
+    file: CONTROLLER,
+    find: 'if (bridgeUser.disabledAt) {',
+    replace: 'if (false) {',
+    run: OPENID,
+    kills: ['D4'],
+  },
+  // The admin panel refresh (already met; no code change).
+  {
+    id: 'MR1',
+    name: 'the admin OpenID refresh skips the ban check on the resolved account',
+    file: ADMIN,
+    find: '        req.user = { id: result.user._id };\n        await middleware.checkBan(req, res, () => {});',
+    replace: '        req.user = { id: result.user._id };',
+    run: LOCAL,
+    kills: ['R1'],
+  },
+  // Agent API keys: making one reads the account's ban; using one reads the owner's ban.
+  {
+    id: 'MK-a',
+    name: 'a banned account makes an agent API key',
+    file: API_KEYS,
+    find: "router.post('/', requireJwtAuth, refuseBannedAccount, checkRemoteAgentsUse, handlers.createApiKey);",
+    replace: "router.post('/', requireJwtAuth, checkRemoteAgentsUse, handlers.createApiKey);",
+    run: KEYS,
+    kills: ['K1'],
+  },
+  {
+    id: 'MK-b',
+    name: "a banned owner's agent API key keeps working",
+    file: KEY_AUTH,
+    find: 'if (banned) {\n        return res.status(401).json(INVALID_API_KEY);',
+    replace: 'if (false) {\n        return res.status(401).json(INVALID_API_KEY);',
+    run: KEYS,
+    kills: ['K3'],
+  },
+  {
+    id: 'MK-b-wire',
+    name: 'the agent API key check is built without the ban read',
+    file: KEY_WIRING,
+    find: "  /** Console #316: a banned owner's key stops working. */\n  isAccountBanned: accountIsBanned,\n",
+    replace: '',
+    run: KEYS,
+    kills: ['K3'],
+  },
+  {
+    id: 'MK-c',
+    name: "a banned account's provider token keeps working on the agent API",
+    file: REMOTE_AUTH,
+    find: 'if (\n        isAccountBanned &&\n        bannedUserId != null &&\n        (await isAccountBanned(String(bannedUserId)))\n      ) {',
+    replace: 'if (false) {',
+    run: REMOTE_UNIT,
+    kills: ['refuses a banned OIDC principal as a rejected token (console #316)'],
+  },
+  {
+    id: 'MX5',
+    name: "a disabled owner's agent API key keeps working",
+    file: KEY_AUTH,
+    find: '      const refusal = accountRefusal(user);\n      if (refusal) {',
+    replace: '      const refusal = accountRefusal(user);\n      if (false) {',
+    run: KEYS,
+    kills: ['K4'],
+  },
+  {
+    id: 'MT2',
+    name: 'the unit rule: a banned account reads as missing',
+    file: BAN,
+    find: 'return banned ? null : user;',
+    replace: 'return user;',
+    run: UNIT,
+    kills: ['reads a banned account as missing'],
+  },
+];
+
+const only = process.argv.includes('--only')
+  ? (process.argv[process.argv.indexOf('--only') + 1] ?? '')
+  : undefined;
+const wanted = only === undefined ? undefined : only.split(',').filter(Boolean);
+if (wanted && wanted.length === 0) {
+  console.log('FAIL --only names no mutant');
+  process.exit(1);
+}
+const selected = wanted ? MUTANTS.filter((m) => wanted.includes(m.id)) : MUTANTS;
+if (selected.length === 0) {
+  console.log(`FAIL no mutant matches --only ${JSON.stringify(only)}`);
+  process.exit(1);
+}
+
+function inPackagesApi(path) {
+  return relative(ROOT, path).startsWith('packages/api/');
+}
+
+function buildApi() {
+  const build = spawnSync('npm', ['run', 'build:api'], { cwd: ROOT, encoding: 'utf8' });
+  if (build.status !== 0) {
+    throw new Error(`npm run build:api failed: ${(build.stderr || build.stdout).slice(-400)}`);
+  }
+}
+
+const scratch = mkdtempSync(join(tmpdir(), 'mindstone-refresh-ban-mutation-'));
+const mutated = new Map();
+
+function restoreAll() {
+  let rebuild = false;
+  for (const [path, original] of mutated) {
+    try {
+      writeFileSync(path, original);
+      mutated.delete(path);
+      rebuild ||= inPackagesApi(path);
+    } catch (error) {
+      console.log(
+        `FAIL could not restore ${path} (${error.message}); run: git checkout -- ${path}`,
+      );
+    }
+  }
+  if (rebuild) buildApi();
+}
+
+function stop(signal) {
+  restoreAll();
+  rmSync(scratch, { recursive: true, force: true });
+  console.log(`\nstopped by ${signal}: every mutated file restored`);
+  process.exit(signal === 'SIGINT' ? 130 : 143);
+}
+
+process.on('exit', restoreAll);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => stop(signal));
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+function checkParses(path) {
+  const result = ts.transpileModule(readFileSync(path, 'utf8'), {
+    fileName: path,
+    reportDiagnostics: true,
+    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.ESNext },
+  });
+  const errors = (result.diagnostics ?? []).filter(
+    (d) => d.category === ts.DiagnosticCategory.Error,
+  );
+  if (errors.length) {
+    throw new Error(ts.flattenDiagnosticMessageText(errors[0].messageText, ' '));
+  }
+}
+
+/** A row is named by its id (its title up to the colon), or by its whole title. */
+const matches = (result, name) => result.title === name || result.title.startsWith(`${name}:`);
+
+function runSpec({ cwd, spec, args = [] }, names) {
+  const out = join(scratch, `jest-${Date.now()}-${Math.random().toString(36).slice(2)}.json`);
+  const run = spawnSync(
+    'npx',
+    ['jest', spec, ...args, '--json', `--outputFile=${out}`, '--silent'],
+    {
+      cwd,
+      encoding: 'utf8',
+      env: { ...process.env, CI: '1' },
+    },
+  );
+  if (run.signal === 'SIGINT' || run.signal === 'SIGTERM') stop(run.signal);
+  let report;
+  try {
+    report = JSON.parse(readFileSync(out, 'utf8'));
+  } catch {
+    return { ran: false, results: {} };
+  }
+  const suite = report.testResults[0];
+  const ran =
+    Boolean(suite) &&
+    !/Test suite failed to run/.test(suite.message ?? '') &&
+    report.numRuntimeErrorTestSuites === 0;
+  const results = {};
+  for (const name of names) {
+    const found = (suite?.assertionResults ?? []).filter((r) => matches(r, name));
+    results[name] =
+      found.length === 1
+        ? {
+            status: found[0].status,
+            assertion: (found[0].failureDetails ?? []).some((d) => d && d.matcherResult),
+          }
+        : { status: found.length ? 'ambiguous' : 'missing', assertion: false };
+  }
+  return { ran, results };
+}
+
+let problems = 0;
+const rows = [];
+
+console.log('-- build @librechat/api from the unmutated source');
+buildApi();
+console.log('-- control run (unmutated)');
+for (const run of [...new Set(selected.map((m) => m.run))]) {
+  const names = [...new Set(selected.filter((m) => m.run === run).flatMap((m) => m.kills))];
+  const control = runSpec(run, names);
+  await tick();
+  for (const name of names) {
+    if (!control.ran || control.results[name].status !== 'passed') {
+      problems += 1;
+      console.log(
+        `FAIL control: "${name}" is ${control.ran ? control.results[name].status : 'not run'} on the unmutated code`,
+      );
+    }
+  }
+}
+if (problems) {
+  rmSync(scratch, { recursive: true, force: true });
+  process.exit(1);
+}
+console.log('ok control: every named row passes on the unmutated code');
+
+for (const mutant of selected) {
+  const path = join(ROOT, mutant.file);
+  const original = readFileSync(path, 'utf8');
+  const count = original.split(mutant.find).length - 1;
+  if (count !== 1) {
+    problems += 1;
+    console.log(
+      `FAIL ${mutant.id} ${mutant.name}: its text is found ${count} times in ${mutant.file}`,
+    );
+    rows.push([mutant.id, mutant.name, 'NOT APPLIED', '']);
+    continue;
+  }
+  mutated.set(path, original);
+  writeFileSync(path, original.replace(mutant.find, mutant.replace));
+  let verdict = 'SURVIVED';
+  let by = '';
+  try {
+    if (path.endsWith('.js')) execFileSync(process.execPath, ['--check', path], { stdio: 'pipe' });
+    if (/\.tsx?$/.test(path)) checkParses(path);
+    if (inPackagesApi(path) && mutant.run.cwd === join(ROOT, 'api')) buildApi();
+    const { ran, results } = runSpec(mutant.run, mutant.kills);
+    const killedBy = [];
+    if (!ran) {
+      console.log(`   ${mutant.id}: ${mutant.run.spec} did not run (crash, not a kill)`);
+    }
+    for (const name of ran ? mutant.kills : []) {
+      const result = results[name];
+      if (result.status === 'failed' && result.assertion) killedBy.push(name);
+      else if (result.status === 'failed')
+        console.log(
+          `   ${mutant.id}: "${name}" failed without an assertion (an error, not a kill)`,
+        );
+    }
+    if (killedBy.length) {
+      verdict = 'KILLED';
+      by = killedBy.join(', ');
+      console.log(`ok ${mutant.id} ${mutant.name}: killed by ${by}`);
+    } else {
+      problems += 1;
+      console.log(`FAIL ${mutant.id} ${mutant.name}: survived`);
+    }
+  } catch (error) {
+    problems += 1;
+    verdict = 'INVALID';
+    console.log(`FAIL ${mutant.id} ${mutant.name}: ${error.message.split('\n')[0]} (not a kill)`);
+  } finally {
+    writeFileSync(path, original);
+    mutated.delete(path);
+    if (inPackagesApi(path) && mutant.run.cwd === join(ROOT, 'api')) buildApi();
+  }
+  rows.push([mutant.id, mutant.name, verdict, by]);
+  await tick();
+}
+
+rmSync(scratch, { recursive: true, force: true });
+console.log('\n| Mutant | What it changes | Result | Killed by |\n|---|---|---|---|');
+for (const [id, name, verdict, by] of rows) console.log(`| ${id} | ${name} | ${verdict} | ${by} |`);
+console.log(
+  problems
+    ? `\nmutation check: ${problems} problem(s)`
+    : `\nmutation check: all ${rows.length} mutants killed`,
+);
+process.exit(problems ? 1 : 0);

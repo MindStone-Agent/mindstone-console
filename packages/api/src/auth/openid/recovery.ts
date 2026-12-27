@@ -24,6 +24,7 @@ import {
   isOpenIDRefreshOwnershipError,
   toOpenIDLogArgument,
 } from './errors';
+import { AccountBannedError } from '../ban';
 
 type FindUser = (...args: Array<string | object | undefined>) => Promise<OpenIDUser | null>;
 
@@ -223,6 +224,12 @@ export interface OpenIDRefreshRecoveryDeps {
     operation: (context: LeaseContext) => Promise<T>;
   }) => Promise<T>;
   bridgeGraceMs: number;
+  /**
+   * Whether the account is banned now (console #316). `sendOpenIDAuthResponse` is the door every
+   * OpenID session publication goes through: a banned account gets nothing published, and the
+   * door throws `AccountBannedError`, which its caller answers as an account it can't find.
+   */
+  isAccountBanned?: (userId: string) => Promise<boolean>;
 }
 
 export function createOpenIDRefreshRecoveryService(
@@ -256,6 +263,7 @@ export function createOpenIDRefreshRecoveryService(
     revokeOpenIDRefreshFlights,
     withOpenIDRefreshFlightLease,
     bridgeGraceMs,
+    isAccountBanned,
   } = deps;
 
   const MAX_LOGOUT_REFRESH_CHAIN_DEPTH = 16;
@@ -688,6 +696,10 @@ export function createOpenIDRefreshRecoveryService(
     discardSessionTokens = false,
   }: SendOpenIDAuthResponseInput): Promise<string | undefined> {
     const userId = user._id.toString();
+    /** Console #316: the ban door, before any flight, bridge, session or cookie is written. */
+    if (isAccountBanned && (await isAccountBanned(userId))) {
+      throw new AccountBannedError();
+    }
     const publicationIdentity = predecessorIdentity ?? {
       userId,
       tenantId: user.tenantId,
