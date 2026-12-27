@@ -9,7 +9,7 @@
  * Console #364 adds CloudFront signed cookies: the sign-in check's cookie step and the cookie
  * refresh route read the ban before they write, and a banned account gets no new cookie.
  * Console #345 puts the agent API key route on the shared ban refusal, and every ban refusal, account
- * and IP, sends no cookie set before it.
+ * and IP, the password change's included, sends no CloudFront cookie set before it.
  * Each mutant breaks one part in the real code; a row named for it must then fail on an assertion.
  * A mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -611,7 +611,7 @@ const MUTANTS = [
     run: CLOUDFRONT,
     kills: ['C9', 'C11'],
   },
-  // Console #345: one shared ban refusal, and no cookie on any ban refusal.
+  // Console #345: one shared ban refusal, and no CloudFront cookie on any ban refusal.
   {
     id: 'MK-copy',
     name: 'the agent API key route refuses a ban through the shared refusal',
@@ -648,6 +648,15 @@ const MUTANTS = [
     replace: 'if (false) {',
     run: CLOUDFRONT,
     kills: ['C4'],
+  },
+  {
+    id: 'MW-cookie',
+    name: "the password change's ban refusal sends no cookie set before it",
+    file: PASSWORD,
+    find: "  res.removeHeader('Set-Cookie');\n  return res.status(404)",
+    replace: '  return res.status(404)',
+    run: CLOUDFRONT,
+    kills: ['C13'],
   },
   // CloudFront signed cookies (console #364).
   {

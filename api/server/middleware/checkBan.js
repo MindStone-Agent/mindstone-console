@@ -69,8 +69,9 @@ const isInteractiveAgentChatRequest = (req) => {
  */
 const banResponse = async (req, res) => {
   /**
-   * Console #345: a ban refusal carries no cookie, so a cookie set earlier on the response (the
-   * sign-in check's CloudFront cookies) is dropped, for an IP ban and an account ban alike.
+   * Console #345: a ban refusal carries no CloudFront cookie, so a cookie set earlier on the
+   * response (the sign-in check's CloudFront cookies) is dropped, for an IP ban and an account ban
+   * alike.
    */
   res.removeHeader('Set-Cookie');
   if (isOAuthNavigation(req)) {

@@ -13,10 +13,11 @@
  * answered.
  * A cookie set on the response before #333's refusal is dropped (C9, below the routers). A banned
  * request with no User-Agent gets no cookie either (C10).
- * Every ban refusal, account and IP, sends no cookie (console #345): an account banned after the
- * cookie step read its ban (C11) and an IP ban on a signed-in route (C12). Where the refusal is the
- * answer the sign-in check gives an account it can't find, its headers equal that answer's (C3, C4,
- * C5, C11).
+ * Every ban refusal, account and IP, sends no CloudFront cookie (console #345): an account banned
+ * after the cookie step read its ban (C11), an IP ban on a signed-in route (C12), and the password
+ * change's refusal of an account banned after the cookie step read its ban (C13). Where the refusal
+ * is the answer the sign-in check gives an account it can't find, its headers equal that answer's
+ * (C3, C4, C5, C11).
  *
  * Runs the real routers, the real sign-in check (`requireJwtAuth` and its JWT strategy), the real
  * CloudFront signed-cookie step with a generated key, the real ban read, `checkBan` and ban store,
@@ -189,6 +190,8 @@ beforeAll(async () => {
   });
   app.use(passport.initialize());
   app.use('/api/auth', require('~/server/routes/auth'));
+  /** Ahead of `/api/user`, as the server mounts it. */
+  app.use('/api/user/password', require('~/server/routes/mindstonePassword'));
   app.use('/api/user', require('~/server/routes/user'));
   app.use('/api/permissions', require('~/server/routes/accessPermissions'));
   app.use('/api/mcp', require('~/server/routes/mcp'));
@@ -325,7 +328,7 @@ describe('a banned account gets no new CloudFront signed cookies (console #364)'
   });
 });
 
-describe('every ban refusal sends no cookie, with CloudFront signed cookies on (console #345)', () => {
+describe('every ban refusal sends no CloudFront cookie, with CloudFront signed cookies on (console #345)', () => {
   it("C11: banned between the cookie step's ban read and the route's, each refusal sends no cookie, with a deleted account's headers where it gives a deleted account's answer", async () => {
     /** The routes whose refusal is the answer the sign-in check gives an account it can't find. */
     const unknownAnswer = ['apiKeys', 'mcp', 'refresh'];
@@ -334,6 +337,14 @@ describe('every ban refusal sends no cookie, with CloudFront signed cookies on (
       const unknown = await call(route, gone.token);
       const banned = await account(`c11-${route}-banned@example.com`);
       await ban(banned.userId);
+      /** The same setup on a route with no ban read of its own: the cookie step does write. */
+      banReads.mockClear();
+      banReads.mockResolvedValueOnce(undefined);
+      const written = await call('user', banned.token);
+      expect({ route, written: written.status }).toEqual({ route, written: 200 });
+      expect(cookiesSet(written)).toEqual(
+        expect.arrayContaining([...SIGNED_COOKIES, SCOPE_COOKIE]),
+      );
       banReads.mockClear();
       /** Only the cookie step's read misses the ban: it lands just after that read. */
       banReads.mockResolvedValueOnce(undefined);
@@ -384,6 +395,25 @@ describe('every ban refusal sends no cookie, with CloudFront signed cookies on (
     expect(banReads.mock.calls[0]).toEqual([ordinary.userId]);
     expect(refused.status).toBe(403);
     expect(refused.body.message).toMatch(/temporarily banned/);
+    expect(refused.headers['set-cookie']).toBeUndefined();
+  });
+
+  it("C13: the password change's ban refusal, banned after the cookie step's ban read, sends its 404 with no cookie", async () => {
+    const banned = await account('c13-banned@example.com');
+    await ban(banned.userId);
+    banReads.mockClear();
+    /** Only the cookie step's read misses the ban: it lands just after that read. */
+    banReads.mockResolvedValueOnce(undefined);
+    const refused = await request(app)
+      .post('/api/user/password')
+      .set('Authorization', `Bearer ${banned.token}`)
+      .set('User-Agent', BROWSER)
+      .send({ currentPassword: 'not-checked-1', newPassword: 'A-new-Passw0rd-for-c13!' });
+    expect(banReads.mock.calls[0]).toEqual([banned.userId]);
+    /** The password change read the ban again, after the cookie step. */
+    expect(banReads.mock.calls.length).toBeGreaterThan(1);
+    expect(refused.status).toBe(404);
+    expect(refused.body).toEqual({ message: 'Account not found.' });
     expect(refused.headers['set-cookie']).toBeUndefined();
   });
 });
