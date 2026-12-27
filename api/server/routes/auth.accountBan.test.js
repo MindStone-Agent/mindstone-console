@@ -80,6 +80,14 @@ jest.mock('~/server/services/twoFactorService', () => {
       }
       return verified;
     },
+    // Sign-in accepts a code (and records its step) through `acceptTOTP`, so the hook wraps it too.
+    acceptTOTP: async (...args) => {
+      const accepted = await actual.acceptTOTP(...args);
+      if (accepted && hooks.banAfterVerify) {
+        await hooks.banAfterVerify();
+      }
+      return accepted;
+    },
   };
 });
 
