@@ -32,4 +32,6 @@ export const DIAGRAM_CASES: Record<string, string> = {
   /** Drawn: ideographic spaces between words, as Japanese text writes them. */
   japaneseLabel:
     'flowchart TD\n  A[\u958b\u59cb\u3000\u51e6\u7406] --> B[\u7d42\u4e86\u3000\u78ba\u8a8d]',
+  /** Drawn: a label mermaid typesets with KaTeX, and plain text beside it. */
+  mathLabel: 'flowchart LR\n  A["$$x^2 + y^2 = z^2$$"] --> B[Pythagoras]',
 };
