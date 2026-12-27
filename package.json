@@ -72,6 +72,7 @@
     "e2e:a11y": "npm run e2e:prepare && playwright test --config=e2e/playwright.config.a11y.ts --headed",
     "e2e:ci": "npm run e2e:prepare && playwright test --config=e2e/playwright.config.ts",
     "e2e:mock": "npm run e2e:prepare && playwright test --config=e2e/playwright.config.mock.ts",
+    "e2e:code-view": "npm run e2e:prepare && playwright test --config=e2e/playwright.config.code-view.ts",
     "e2e:mindstone": "npm run e2e:prepare && playwright test --config=e2e/playwright.config.mindstone.ts",
     "e2e:mindstone-real": "npm run e2e:prepare && playwright test --config=e2e/playwright.config.mindstone-real.ts",
     "e2e:mock:redis": "npm run e2e:prepare && cross-env E2E_STREAM_STORE=redis playwright test --config=e2e/playwright.config.mock.ts",
@@ -233,13 +234,13 @@
     "mdast-util-gfm": {
       "mdast-util-gfm-autolink-literal": "2.0.0"
     },
-    "katex": "^0.16.21",
+    "katex": "^0.16.47",
     "rehype-katex": {
-      "katex": "^0.16.21"
+      "katex": "^0.16.47"
     },
     "remark-math": {
       "micromark-extension-math": {
-        "katex": "^0.16.21"
+        "katex": "^0.16.47"
       }
     },
     "eslint": {
@@ -259,6 +260,9 @@
     "protobufjs": "^7.6.5",
     "gaxios": {
       "uuid": "^11.1.1"
+    },
+    "mermaid": {
+      "uuid": "^14.0.0"
     }
   },
   "nodemonConfig": {

@@ -4,6 +4,8 @@
  * token is minted for it. Every refresh path reads the ban with the account and answers a banned one
  * as an unknown session; each minting door (`setAuthTokens`, `sendOpenIDAuthResponse`,
  * `performIdpRefreshGrant`) reads the ban before it writes; a disabled account keeps its own answer.
+ * Console #333 adds the provider-token exchanges: the graph token, every signed-in /api/mcp route,
+ * the MCP and action OAuth callbacks, the schedules' MCP preflight and OpenID sign-in's exchanges.
  * Each mutant breaks one part in the real code; a row named for it must then fail on an assertion.
  * A mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -49,6 +51,13 @@ const API_KEYS = 'api/server/routes/apiKeys.js';
 const KEY_AUTH = 'packages/api/src/apiKeys/middleware.ts';
 const KEY_WIRING = 'api/server/routes/agents/middleware.js';
 const REMOTE_AUTH = 'packages/api/src/middleware/remoteAgentAuth.ts';
+const AUTH_ROUTES = 'api/server/routes/auth.js';
+const MCP_ROUTES = 'api/server/routes/mcp.js';
+const ACTION_ROUTES = 'api/server/routes/actions.js';
+const REFUSE = 'api/server/middleware/refuseBannedAccount.js';
+const SCHEDULE_WIRING = 'api/server/services/Schedules/mcp.js';
+const OPENID_STRATEGY = 'api/strategies/openidStrategy.js';
+const OPENID_CALLBACK = 'packages/api/src/oauth/callback.ts';
 
 const apiSpec = (spec) => ({ cwd: join(ROOT, 'api'), spec });
 const LOCAL = apiSpec('server/routes/auth.accountBan.test.js');
@@ -56,6 +65,13 @@ const OPENID = apiSpec('server/routes/auth.accountBan.openid.test.js');
 const MCP = apiSpec('server/routes/__tests__/mcp.accountBan.spec.js');
 const FLIGHT = apiSpec('server/services/OpenIDSessionRefresh.spec.js');
 const KEYS = apiSpec('server/routes/__tests__/apiKeys.accountBan.spec.js');
+const PROVIDER = apiSpec('server/routes/__tests__/providerTokens.accountBan.spec.js');
+const SCHEDULE = apiSpec('server/services/Schedules/__tests__/mcp.accountBan.spec.js');
+const SIGN_IN = apiSpec('strategies/openidStrategy.accountBan.spec.js');
+const MCP_READ = {
+  find: 'const requireJwtAuth = [verifyJwt, refuseBannedAccount];',
+  replace: 'const requireJwtAuth = [verifyJwt];',
+};
 const JOINER_ROW =
   "console #316: a joiner whose account is banned after the leader's ban reads gets nothing published";
 const UNIT = {
@@ -405,6 +421,182 @@ const MUTANTS = [
     replace: 'return user;',
     run: UNIT,
     kills: ['reads a banned account as missing'],
+  },
+  // Console #333: a banned account gets no provider token from the Console, cached or fresh.
+  {
+    id: 'MP-G',
+    name: 'the graph-token route skips the ban read',
+    file: AUTH_ROUTES,
+    find: "router.get('/graph-token', middleware.requireJwtAuth, refuseBannedAccount, graphTokenController);",
+    replace: "router.get('/graph-token', middleware.requireJwtAuth, graphTokenController);",
+    run: PROVIDER,
+    kills: ['G1'],
+  },
+  {
+    id: 'MP-R-obo',
+    name: 'the /api/mcp routes skip the ban read (on-behalf-of)',
+    file: MCP_ROUTES,
+    ...MCP_READ,
+    run: PROVIDER,
+    kills: ['O1'],
+  },
+  {
+    id: 'MP-R-initiate',
+    name: 'the /api/mcp routes skip the ban read (OAuth initiate)',
+    file: MCP_ROUTES,
+    ...MCP_READ,
+    run: PROVIDER,
+    kills: ['I1'],
+  },
+  {
+    id: 'MP-R-tokens',
+    name: 'the /api/mcp routes skip the ban read (token answer)',
+    file: MCP_ROUTES,
+    ...MCP_READ,
+    run: PROVIDER,
+    kills: ['T1'],
+  },
+  {
+    id: 'MP-R-refresh',
+    name: 'the /api/mcp routes skip the ban read (stored-token refresh)',
+    file: MCP_ROUTES,
+    ...MCP_READ,
+    run: PROVIDER,
+    kills: ['F1', 'F2'],
+  },
+  {
+    id: 'MP-R-status',
+    name: 'the /api/mcp routes skip the ban read (connection status)',
+    file: MCP_ROUTES,
+    ...MCP_READ,
+    run: PROVIDER,
+    kills: ['ST1'],
+  },
+  {
+    id: 'MP-C',
+    name: "the MCP OAuth callback exchanges a banned account's code",
+    file: MCP_ROUTES,
+    find: "if (flowState.userId !== 'system' && (await accountIsBanned(flowState.userId))) {",
+    replace: 'if (false) {',
+    run: PROVIDER,
+    kills: ['C1'],
+  },
+  {
+    id: 'MP-C-fail',
+    name: 'a refused MCP OAuth callback leaves the flow and its state in place',
+    file: MCP_ROUTES,
+    find: "await MCPOAuthHandler.failFlowAndDeleteStateMapping(\n          flowId,\n          currentFlowState,\n          flowManager,\n          'Authorization refused',\n        );",
+    replace: 'void currentFlowState;',
+    run: PROVIDER,
+    kills: ['C1'],
+  },
+  {
+    id: 'MP-AC',
+    name: "the action OAuth callback exchanges a banned account's code",
+    file: ACTION_ROUTES,
+    find: 'if (await accountIsBanned(decodedState.user)) {',
+    replace: 'if (false) {',
+    run: PROVIDER,
+    kills: ['AC1'],
+  },
+  {
+    id: 'MP-M',
+    name: 'the route ban read lets a banned account through',
+    file: REFUSE,
+    find: 'if (await accountIsBanned(req.user?.id ?? req.user?._id)) {',
+    replace: 'if (false) {',
+    run: PROVIDER,
+    kills: ['G1', 'O1', 'I1', 'T1', 'F1', 'ST1'],
+  },
+  {
+    id: 'MP-S',
+    name: 'the schedules MCP preflight reads the owner without its ban',
+    file: SCHEDULE_WIRING,
+    find: 'getUser: createRefreshUserLookup({\n      getUserById: (id) => methods.findUser({ _id: id }),\n      isBanned: accountIsBanned,\n    }),',
+    replace: 'getUser: (id) => methods.findUser({ _id: id }),',
+    run: SCHEDULE,
+    kills: ['SP1'],
+  },
+  {
+    id: 'MP-SI-pre',
+    name: 'OpenID sign-in runs the userinfo exchange before reading the ban',
+    file: OPENID_STRATEGY,
+    find: 'await refuseBannedSignIn(named.found.user);',
+    replace: '',
+    run: SIGN_IN,
+    kills: ['SI1'],
+  },
+  {
+    id: 'MP-SI-post',
+    name: 'OpenID sign-in runs the group exchange for a banned account',
+    file: OPENID_STRATEGY,
+    find: 'await refuseBannedSignIn(user);',
+    replace: '',
+    run: SIGN_IN,
+    kills: ['SI2'],
+  },
+  {
+    id: 'MP-SI-read',
+    name: 'the OpenID sign-in ban read lets a banned account through',
+    file: OPENID_STRATEGY,
+    find: 'if (user?._id != null && (await accountIsBanned(user._id))) {',
+    replace: 'if (false) {',
+    run: SIGN_IN,
+    kills: ['SI1', 'SI2'],
+  },
+  {
+    id: 'MP-SI-answer',
+    name: 'a banned OpenID sign-in is answered as a server error',
+    file: OPENID_CALLBACK,
+    find: 'if (err instanceof AccountBannedError) {',
+    replace: 'if (false) {',
+    run: SIGN_IN,
+    kills: ['SI1', 'SI2'],
+  },
+  {
+    id: 'MP-SI-once',
+    name: 'OpenID sign-in looks the account up again with the same inputs',
+    file: OPENID_STRATEGY,
+    find: 'named && Object.keys(lookup).every((key) => lookup[key] === named.lookup[key])',
+    replace: 'false',
+    run: SIGN_IN,
+    kills: ['SI3'],
+  },
+  {
+    id: 'MP-SI-rerun',
+    name: 'OpenID sign-in keeps the account it read before the userinfo answer changed the lookup',
+    file: OPENID_STRATEGY,
+    find: 'named && Object.keys(lookup).every((key) => lookup[key] === named.lookup[key])',
+    replace: 'named',
+    run: SIGN_IN,
+    kills: ['SI4'],
+  },
+  {
+    id: 'MP-SA',
+    name: 'a banned admin panel OpenID sign-in is answered as a server error',
+    file: ADMIN,
+    find: 'if (!isAccountBannedError(err) || res.headersSent) {',
+    replace: 'if (true) {',
+    run: SIGN_IN,
+    kills: ['SA1', 'SA2'],
+  },
+  {
+    id: 'MP-SA-session',
+    name: 'a banned admin panel OpenID sign-in does not record the failure in the session',
+    file: ADMIN,
+    find: "      req.session.messages = [...(req.session.messages ?? []), 'Authentication failed'];\n",
+    replace: '',
+    run: SIGN_IN,
+    kills: ['SA2'],
+  },
+  {
+    id: 'MP-M-cookie',
+    name: 'the route ban read answers with the cookies set before it',
+    file: REFUSE,
+    find: "      res.removeHeader('Set-Cookie');\n",
+    replace: '',
+    run: PROVIDER,
+    kills: ['R-cookies'],
   },
 ];
 
