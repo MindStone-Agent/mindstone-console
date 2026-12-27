@@ -281,7 +281,7 @@ function createFrame(scope: string | undefined): DiagramFrame {
       handshaken = true;
       frame.port = port;
       port.onmessage = onPortMessage;
-      import('mermaid/dist/mermaid.min.js?raw')
+      import('virtual:mermaid-frame-source')
         .then(({ default: source }) => {
           if (frame.port === port) {
             port.postMessage({ type: 'load', source });

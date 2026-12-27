@@ -59,6 +59,7 @@ const PARAGRAPHS_REPLY_MARKER = 'E2E_PARAGRAPHS_REPLY';
 const MERMAID_ARTIFACT_REPLY_MARKER = 'E2E_MERMAID_ARTIFACT_REPLY';
 const LARGE_MERMAID_ARTIFACT_REPLY_MARKER = 'E2E_LARGE_MERMAID_ARTIFACT_REPLY';
 const HTML_ARTIFACT_REPLY_MARKER = 'E2E_HTML_ARTIFACT_REPLY';
+const REACT_ARTIFACT_REPLY_MARKER = 'E2E_REACT_ARTIFACT_REPLY';
 const BACKGROUND_DISPATCH_MARKER = 'E2E_BACKGROUND_DISPATCH:';
 const BACKGROUND_COLLECT_MARKER = 'E2E_BACKGROUND_COLLECT:';
 const TOOL_APPROVAL_MARKER = 'E2E_TOOL_APPROVAL:';
@@ -482,6 +483,23 @@ function replyResponses(text) {
   if (text.includes(MERMAID_ARTIFACT_REPLY_MARKER)) {
     return {
       responses: [['```mermaid', 'flowchart LR', 'A[Start] --> B[Finish]', '```'].join('\n')],
+    };
+  }
+
+  if (text.includes(REACT_ARTIFACT_REPLY_MARKER)) {
+    return {
+      responses: [
+        [
+          ':::artifact{identifier="e2e-react" type="application/vnd.react" title="E2E React Artifact"}',
+          '```tsx',
+          'const totals = [1, 2, 3];',
+          'export default function App() {',
+          '  return <p>{totals.length} items</p>;',
+          '}',
+          '```',
+          ':::',
+        ].join('\n'),
+      ],
     };
   }
 

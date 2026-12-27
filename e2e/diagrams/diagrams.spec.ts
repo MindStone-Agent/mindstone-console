@@ -119,6 +119,46 @@ test.describe('the diagram frame', () => {
     expect(await svgOf(page, 'japaneseLabel')).toContain('\u78ba\u8a8d');
   });
 
+  test('typesets a KaTeX label, and shows a diagram with one', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const outside = await recordOutside(context, originOf(baseURL));
+    await openCases(page, ['mathLabel']);
+
+    expect(outside).toEqual([]);
+    await expect(page.locator('section[data-case="mathLabel"] img[src^="blob:"]')).toBeVisible();
+    /* The Console draws inline labels as SVG text (`htmlLabels: false`), so mermaid shows the
+     * label's source there rather than typesetting it. */
+    const shown = await svgOf(page, 'mathLabel');
+    expect(shown).toContain('Pythagoras');
+    expect(shown).toContain('x^2');
+
+    /* With HTML labels, the frame's own mermaid typesets the label with the KaTeX it carries. */
+    const inner = await liveFrame(page, 'plain');
+    const typeset = await inner.evaluate(async () => {
+      const mermaid = (
+        window as unknown as {
+          mermaid: {
+            initialize: (config: object) => void;
+            render: (id: string, text: string) => Promise<{ svg: string }>;
+          };
+        }
+      ).mermaid;
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: 'strict',
+        flowchart: { htmlLabels: true },
+      });
+      return (await mermaid.render('math-check', 'flowchart LR\n  A["$$x^2 + y^2 = z^2$$"] --> B'))
+        .svg;
+    });
+    expect(typeset).toContain('<math');
+    expect(typeset).toMatch(/<msup>\s*<mi>x<\/mi>\s*<mn>2<\/mn>\s*<\/msup>/);
+    expect(typeset).not.toContain('$$');
+  });
+
   test('draws a plain diagram and shows it as an image', async ({ page, context, baseURL }) => {
     const outside = await recordOutside(context, originOf(baseURL));
     await openCases(page, ['plain']);
