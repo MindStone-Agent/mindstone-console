@@ -165,6 +165,7 @@
     "micromark-util-types": "^2.0.0",
     "postcss": "^8.5.18",
     "postcss-preset-env": "^11.2.0",
+    "rolldown": "~1.2.4",
     "tailwindcss": "^3.4.1",
     "typescript": "^5.9.3",
     "vite": "^8.2.2",
