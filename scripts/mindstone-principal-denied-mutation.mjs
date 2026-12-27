@@ -379,6 +379,7 @@ const MUTANTS = [
     run: FILES_SPEC,
     kills: [
       `${FILE_ROWS} a multipart upload naming a $regex that matches the agent answers exactly as a missing agent`,
+      `${FILE_ROWS} an images upload naming a $regex agent_id answers exactly as a missing agent`,
     ],
   },
   {

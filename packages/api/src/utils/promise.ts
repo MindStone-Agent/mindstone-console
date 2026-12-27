@@ -111,7 +111,7 @@ export function createConcurrencyLimiter(
  * Maps `items` through `fn` with at most `concurrency` calls in flight.
  * Results keep input order. The first rejection rejects the whole call, like
  * `Promise.all`, and calls still queued are never started; calls already
- * running are not cancelled.
+ * running are not canceled.
  */
 export function mapWithConcurrency<T, R>(
   items: readonly T[],

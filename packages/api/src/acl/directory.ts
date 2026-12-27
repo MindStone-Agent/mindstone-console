@@ -8,13 +8,13 @@ export async function runDirectoryOperation<T>(
   if (!signal) return operation();
   signal.throwIfAborted();
   let abort: () => void = () => undefined;
-  const cancelled = new Promise<never>((_resolve, reject) => {
+  const canceled = new Promise<never>((_resolve, reject) => {
     abort = () => reject(signal.reason);
     signal.addEventListener('abort', abort, { once: true });
   });
   try {
     const value = await Promise.race([
-      cancelled,
+      canceled,
       Promise.resolve().then(() => {
         signal.throwIfAborted();
         return operation();

@@ -157,7 +157,7 @@ describe('GraphApiService', () => {
       expect(result).toBe(mockGraphClient);
     });
 
-    it('does not exchange or cache a token after a cancelled cache read resolves late', async () => {
+    it('does not exchange or cache a token after a canceled cache read resolves late', async () => {
       const controller = new AbortController();
       let complete;
       mockTokensCache.get.mockImplementationOnce(

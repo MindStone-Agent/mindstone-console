@@ -28,6 +28,7 @@ jest.mock('~/server/services/Files/process', () => ({
   filterFile: jest.fn(),
   processFileUpload: jest.fn(),
   processAgentFileUpload: jest.fn(async ({ res }) => res.status(200).json({ ok: true })),
+  processImageFile: jest.fn(async ({ res }) => res.status(200).json({ ok: true })),
 }));
 jest.mock('~/server/services/Files/strategies', () => ({
   getStrategyFunctions: jest.fn(() => ({})),
@@ -38,6 +39,7 @@ jest.mock('~/cache', () => ({ getLogStores: jest.fn(() => ({ get: jest.fn(), set
 
 const { createMulterInstance } = require('./multer');
 const router = require('./files');
+const imagesRouter = require('./images');
 
 describe('file routes take an agent id only as one string', () => {
   let mongoServer;
@@ -64,6 +66,8 @@ describe('file routes take an agent id only as one string', () => {
     });
     app.post('/files', upload.single('file'));
     app.use('/files', router);
+    app.post('/images', upload.single('file'));
+    app.use('/images', imagesRouter);
   });
 
   afterAll(async () => {
@@ -132,6 +136,22 @@ describe('file routes take an agent id only as one string', () => {
       expect(processAgentFileUpload).not.toHaveBeenCalled();
     },
   );
+
+  it('an images upload naming a $regex agent_id answers exactly as a missing agent', async () => {
+    const imageUpload = (name, value) =>
+      request(app)
+        .post('/images')
+        .field('endpoint', 'agents')
+        .field(name, value)
+        .attach('file', Buffer.from('x'), { filename: 'a.png', contentType: 'image/png' });
+    const missing = await imageUpload('agent_id', 'agent_does_not_exist');
+    const response = await imageUpload('agent_id[$regex]', `^${otherAgent.id.slice(0, 6)}`);
+    expect(missing.status).toBe(404);
+    expect(response.status).toBe(missing.status);
+    expect(response.text).toBe(missing.text);
+    const { processImageFile } = require('~/server/services/Files/process');
+    expect(processImageFile).not.toHaveBeenCalled();
+  });
 
   it('a JSON delete naming the agent id as an array answers as a missing agent and removes nothing', async () => {
     const response = await request(app)

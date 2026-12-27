@@ -13,8 +13,8 @@ describe('directory transport cancellation', () => {
     );
     const rejected = work.catch((error) => error);
     await Promise.resolve();
-    controller.abort(new Error('Directory cancelled'));
-    expect(await rejected).toMatchObject({ message: 'Directory cancelled' });
+    controller.abort(new Error('Directory canceled'));
+    expect(await rejected).toMatchObject({ message: 'Directory canceled' });
     complete('late');
     await Promise.resolve();
   });
@@ -48,7 +48,7 @@ describe('directory transport cancellation', () => {
     expect(observed[1].aborted).toBe(true);
   });
 
-  it('does not send a token request after a cancelled cache lookup resumes', async () => {
+  it('does not send a token request after a canceled cache lookup resumes', async () => {
     const key = Symbol('customFetch');
     const transport = jest.fn(async (_url: string, _options: RequestInit) => new Response('{}'));
     const config = { [key]: transport };
@@ -63,8 +63,8 @@ describe('directory transport cancellation', () => {
       return config[key]('https://issuer.example/token', {});
     });
     const rejected = work.catch((error) => error);
-    controller.abort(new Error('cancelled'));
-    expect(await rejected).toMatchObject({ message: 'cancelled' });
+    controller.abort(new Error('canceled'));
+    expect(await rejected).toMatchObject({ message: 'canceled' });
     complete();
     await new Promise((resolve) => setImmediate(resolve));
     expect(transport).not.toHaveBeenCalled();
