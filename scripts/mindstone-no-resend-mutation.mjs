@@ -5,8 +5,8 @@
  *   and a chat view that mounts again on a submission it started re-attaches to its stream instead of re-sending;
  * - the retry ceiling reads a new chat's saved reply back (the port of upstream LibreChat 582662635, #18531);
  * - api/server/controllers/agents/request.js answers a first message whose conversation is already saved as
- *   settled, refuses the start (503) when that lookup fails, and gives chat start's access refusal when the
- *   derived conversation is another user's.
+ *   settled, refuses the start (503) when either of its lookups fails, and gives chat start's access refusal when
+ *   the derived conversation is another user's (but not when it is the caller's own).
  *
  * Each mutant puts back one thing the change took out (or removes one clear that was already there), and its named
  * tests must then fail on an assertion. A mutant counts as killed only when all of this holds:
@@ -28,7 +28,7 @@
  *
  *   node scripts/mindstone-no-resend-mutation.mjs                # every mutant
  *   node scripts/mindstone-no-resend-mutation.mjs --only M1      # mutants with these ids (or names containing them)
- *   node scripts/mindstone-no-resend-mutation.mjs --jest-only    # the mutants with no browser test (none here)
+ *   node scripts/mindstone-no-resend-mutation.mjs --jest-only    # the server mutants only (no client build)
  * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
  */
 import { spawnSync } from 'node:child_process';
@@ -106,6 +106,28 @@ const REATTACH_OFF = {
   file: HOOK,
   find: '        const recordedStart = recordedStarts.get(submission);\n',
   replace: '        const recordedStart = undefined as RecordedStart | undefined;\n',
+};
+
+/** The first-message check's two lookup catches, each rewritten to read a failure as "nothing there". */
+const SAVED_CATCH_NOT_SAVED = {
+  file: CONTROLLER,
+  find: between(
+    CONTROLLER,
+    '    } catch (err) {\n      logger.error(\n' +
+      "        '[ResumableAgentController] Could not check whether this first message was already started",
+    '        generationProtocolVersion,\n      );\n    }\n',
+  ),
+  replace: '    } catch {\n      savedConversation = null;\n    }\n',
+};
+const HOLDER_CATCH_NOT_HELD = {
+  file: CONTROLLER,
+  find: between(
+    CONTROLLER,
+    '      } catch (err) {\n        logger.error(\n' +
+      "          '[ResumableAgentController] Could not check who holds this first message conversation",
+    '          generationProtocolVersion,\n        );\n      }\n',
+  ),
+  replace: '      } catch {\n        holder = null;\n      }\n',
 };
 
 /** Each mutant: what it puts back (its name), its edits, the tests that must catch it. */
@@ -289,34 +311,54 @@ const MUTANTS = [
   {
     id: 'M9',
     name: 'a failed lookup (saved or holder) is read as "not saved", so the start goes ahead',
-    edits: [
-      {
-        file: CONTROLLER,
-        find: between(
-          CONTROLLER,
-          '    } catch (err) {\n      logger.error(\n' +
-            "        '[ResumableAgentController] Could not check whether this first message was already started",
-          '        generationProtocolVersion,\n      );\n    }\n',
-        ),
-        replace: '    } catch {\n      savedConversation = null;\n    }\n',
-      },
-      {
-        // The holder lookup reads the same collection, so it would refuse the same failure: it goes too.
-        file: CONTROLLER,
-        find: between(
-          CONTROLLER,
-          '      } catch (err) {\n        logger.error(\n' +
-            "          '[ResumableAgentController] Could not check who holds this first message conversation",
-          '          generationProtocolVersion,\n        );\n      }\n',
-        ),
-        replace: '      } catch {\n        holder = null;\n      }\n',
-      },
-    ],
+    // Both catches go: the holder lookup reads the same collection, so it would refuse the same failure.
+    edits: [SAVED_CATCH_NOT_SAVED, HOLDER_CATCH_NOT_HELD],
     kills: [
       controller(
         'refuses the start with 503 when the saved-conversation lookup fails, and never reads it as not saved',
       ),
       browser('D1:'),
+    ],
+    killsAll: true,
+  },
+  // M12 and M13 each take one catch only. The browser's failpoint fails both lookups, so no browser row can tell
+  // them apart: each is killed by the jest row that fails its own lookup alone.
+  {
+    id: 'M12',
+    name: 'a failed holder lookup is read as "held by no one", so the start goes ahead',
+    edits: [HOLDER_CATCH_NOT_HELD],
+    kills: [
+      controller(
+        'refuses the start with 503 when the holder lookup fails, and never reads it as held by no one',
+      ),
+    ],
+    killsAll: true,
+  },
+  {
+    id: 'M13',
+    name: 'a failed saved-conversation lookup is read as "not saved" (the holder lookup still refuses)',
+    edits: [SAVED_CATCH_NOT_SAVED],
+    kills: [
+      controller(
+        'refuses the start with 503 when the saved-conversation lookup fails, and never reads it as not saved',
+      ),
+    ],
+    killsAll: true,
+  },
+  {
+    id: 'M14',
+    name: "the holder check refuses the caller's own conversation (a copy saved between the two lookups)",
+    edits: [
+      {
+        file: CONTROLLER,
+        find: '      if (holder != null && holder.user !== userId) {\n',
+        replace: '      if (holder != null) {\n',
+      },
+    ],
+    kills: [
+      controller(
+        "starts a first message whose derived conversation the holder lookup finds as the caller's own",
+      ),
     ],
     killsAll: true,
   },

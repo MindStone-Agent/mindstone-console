@@ -18,7 +18,7 @@
  *   C1  every stream request fails until the last retry: the new chat's saved reply is shown, and nothing is resent
  *   ST1 Stop while the reply streams, then Back and Forward: nothing is sent
  *   E1  a follow-up whose model call fails (the gateway's error is the reply), then Back and Forward: nothing
- *       is sent. The turn ends through the normal finish; a server-sent error event is covered by the jest rows
+ *       is sent. The turn ends through the normal finish; E2 covers a server-sent error event
  *   N4  a first turn whose stream answers 404 (the job already finished), then Back and Forward: nothing is sent
  *   E2  a follow-up whose stream answers with a server-sent error event (the page's route answers it once the job
  *       is over), then Back and Forward: nothing is sent

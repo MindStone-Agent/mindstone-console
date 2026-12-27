@@ -1183,10 +1183,10 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
       );
     }
     if (savedConversation == null) {
-      /** Not this user's: whose is it? The id is derived from the caller's own user id, so another
-       * user can't hold it today; this is here in case that derivation ever changes. Someone
-       * else's conversation gets the same refusal chat start's access check gives
-       * (middleware/validate/convoAccess.js), and nothing starts. */
+      /** Not this user's: whose is it? The id is derived from the caller's own user id and request id, so
+       * another user holds it only by creating a conversation under that id, which needs both ids in advance
+       * (the page's request id is random). Someone else's conversation gets the same refusal chat start's
+       * access check gives (middleware/validate/convoAccess.js), and nothing starts. */
       let holder;
       try {
         holder = await searchConversation(conversationId, 'conversationId user');
