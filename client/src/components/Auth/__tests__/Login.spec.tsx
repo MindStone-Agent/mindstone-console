@@ -1,7 +1,7 @@
 import * as reactRouter from 'react-router-dom';
 import userEvent from '@testing-library/user-event';
 import type { TStartupConfig } from 'librechat-data-provider';
-import { getByTestId, render, waitFor } from 'test/layout-test-utils';
+import { getByTestId, render, screen, waitFor } from 'test/layout-test-utils';
 import * as endpointQueries from '~/data-provider/Endpoints/queries';
 import * as miscDataProvider from '~/data-provider/Misc/queries';
 import * as authMutations from '~/data-provider/Auth/mutations';
@@ -211,6 +211,34 @@ test('Navigates to / on successful login', async () => {
   await userEvent.click(submitButton);
 
   waitFor(() => expect(window.location.pathname).toBe('/'));
+});
+
+describe('a refused sign-in (console #357)', () => {
+  test.each([
+    [404, "That email and password don't match an account. Check both and try again."],
+    [403, 'Your account has been temporarily banned due to violations of our service.'],
+  ])('a %i shows %p', async (status, text) => {
+    /** The mutation's options, as the auth context passed them: its onError gets the refusal. */
+    const hook: { spy?: jest.SpyInstance } = {};
+    const mutate = jest.fn(() => {
+      const options = hook.spy?.mock.calls.at(-1)?.[0];
+      options?.onError({
+        message: `Request failed with status code ${status}`,
+        response: { status, data: {} },
+      });
+    });
+    hook.spy = setup({
+      // @ts-ignore - we don't need all parameters of the QueryObserverResult
+      useLoginUserReturnValue: { isLoading: false, isError: false, mutate },
+    }).mockUseLoginUser;
+
+    await userEvent.type(screen.getByLabelText(/email/i), 'test@test.com');
+    await userEvent.type(screen.getByLabelText(/password/i), 'password');
+    await userEvent.click(getByTestId(document.body, 'login-button'));
+
+    await waitFor(() => expect(mutate).toHaveBeenCalled());
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
 });
 
 describe('OAuth rejection redirects', () => {

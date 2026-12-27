@@ -158,12 +158,19 @@ function buildGoogleAdminRefreshDeps(sessionExpiry) {
   };
 }
 
+/**
+ * Console #357: sign-in's ban check reads the IP only, not the request's address; the account's
+ * ban is read once its password matches (`localStrategy.js`).
+ */
+const checkSignInBan = (req, res, next) =>
+  middleware.checkBan(req, res, next, { readsAddress: false });
+
 router.post(
   '/login/local',
   middleware.logHeaders,
   middleware.requireSameOrigin,
   middleware.loginLimiter,
-  middleware.checkBan,
+  checkSignInBan,
   middleware.validateEmailLogin,
   middleware.requireLocalAuth,
   tenantContextMiddleware,

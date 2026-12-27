@@ -281,7 +281,7 @@ const MUTANTS = [
     id: 'MA-L',
     name: "sign-in answers a door's refusal as an error, not as an unknown email",
     file: LOGIN,
-    find: "if (isAccountBannedError(err)) {\n      return res.status(404).send({ message: 'Email does not exist.' });\n    }",
+    find: 'if (isAccountBannedError(err)) {\n      return res.status(404).send({ message: SIGN_IN_REFUSED_MESSAGE });\n    }',
     replace: '',
     run: LOCAL,
     kills: ['L2'],

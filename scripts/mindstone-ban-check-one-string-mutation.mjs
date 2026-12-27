@@ -45,13 +45,12 @@ const P = `${SUITE} P what is read under the unused id bans no one: a ban stored
 const L = `${SUITE} L each ban is cached only under its own key`;
 const U_ACTIVE = 'checkBan middleware active ban (positive timeLeft)';
 const U_LOOKUP = 'checkBan middleware user lookup by email';
+/** The routes whose ban check reads the body e-mail (the sign-in routes read none, console #357). */
 const ROUTES = [
-  'POST /api/auth/login',
   'POST /api/auth/register',
   'POST /api/auth/requestPasswordReset',
   'POST /api/auth/resetPassword',
   'POST /api/auth/2fa/verify-temp',
-  'POST /api/admin/login/local',
   'POST /api/admin/oauth/refresh',
 ];
 
@@ -63,11 +62,11 @@ const MUTANTS = [
     find: `    const byEmail = !userId && typeof email === 'string' && email !== '';`,
     replace: `    const byEmail = !userId && Boolean(email);`,
     kills: [
-      `${A} POST /api/auth/login array [banned account]`,
+      `${A} POST /api/auth/resetPassword array [banned account]`,
       `${A} POST /api/auth/register object {a:"b"}`,
       `${A} POST /api/auth/requestPasswordReset number 12345`,
       `${A} POST /api/admin/oauth/refresh form email[]=banned account`,
-      `${A} POST /api/admin/login/local form email[a]=b`,
+      `${A} POST /api/auth/2fa/verify-temp form email[a]=b`,
     ],
   },
   {
@@ -93,7 +92,7 @@ const MUTANTS = [
     }
     if (byEmail) {`,
     kills: [
-      `${B} POST /api/auth/login array [banned account]`,
+      `${B} POST /api/auth/resetPassword array [banned account]`,
       `${B} POST /api/auth/register object {a:"b"}`,
       `${B} POST /api/auth/2fa/verify-temp number 12345`,
       `${B} POST /api/admin/oauth/refresh form email[a]=b`,
