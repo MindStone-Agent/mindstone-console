@@ -28,7 +28,7 @@ const {
   resolveAppConfigForUser,
   issuePasswordReset,
   commitPasswordReset,
-  PASSWORD_RESET_REQUEST_MESSAGE,
+  getSafeErrorMetadata,
 } = require('@librechat/api');
 const {
   findUser,
@@ -76,28 +76,45 @@ const genericVerificationMessage = 'Please check your email to verify your email
 const invalidEmailVerificationMessage = 'Invalid or expired email verification token';
 const OPENID_SESSION_ID_TOKEN_EXPIRY_BUFFER_SECONDS = 30;
 
+/**
+ * The account's latest reset link: a typed one, else an untyped legacy one. Both reads run for
+ * every submission, so a missing link costs the same reads as a found one. A reset link is
+ * accepted only before it expires.
+ */
 const findPasswordResetToken = async (userId) => {
-  const typedToken = await findToken(
-    {
-      userId,
-      type: AuthTokenTypes.PASSWORD_RESET,
-    },
-    latestAuthTokenOptions,
-  );
-
-  if (typedToken) {
-    return typedToken;
+  const [typedToken, legacyToken] = await Promise.all([
+    findToken({ userId, type: AuthTokenTypes.PASSWORD_RESET }, latestAuthTokenOptions),
+    findToken({ userId, email: null, identifier: null, type: null }, latestAuthTokenOptions),
+  ]);
+  const resetToken = typedToken ?? legacyToken;
+  if (!resetToken || !(new Date(resetToken.expiresAt).getTime() > Date.now())) {
+    return null;
   }
+  return resetToken;
+};
 
-  return await findToken(
-    {
-      userId,
-      email: null,
-      identifier: null,
-      type: null,
-    },
-    latestAuthTokenOptions,
-  );
+/**
+ * Reset work started after its answer and not yet settled: a request's lookup, store and e-mail,
+ * and the notice after a reset. Each one settles without rejecting.
+ */
+const pendingResetEmails = new Set();
+
+/** @param {Promise<void>} delivery */
+const trackResetEmail = (delivery) => {
+  pendingResetEmails.add(delivery);
+  const done = () => pendingResetEmails.delete(delivery);
+  delivery.then(done, done);
+};
+
+/**
+ * Resolves once all the reset work started after an answer so far has settled. The answers never
+ * wait for it; tests use this to see what that work left behind.
+ * @returns {Promise<void>}
+ */
+const settlePasswordResetDeliveries = async () => {
+  while (pendingResetEmails.size > 0) {
+    await Promise.allSettled([...pendingResetEmails]);
+  }
 };
 
 const findEmailVerificationToken = async (user) => {
@@ -271,6 +288,15 @@ const createTokenHash = () => {
   const hash = bcrypt.hashSync(token, 10);
   return [token, hash];
 };
+
+/**
+ * A hash at a reset link's own cost that no submitted token matches (its secret is never kept). A
+ * submission with no link is checked against it, so it does the same compare as one with a link.
+ */
+const UNMATCHED_RESET_TOKEN_HASH = bcrypt.hashSync(
+  Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString('hex'),
+  10,
+);
 
 /**
  * Send Verification Email
@@ -483,39 +509,19 @@ const registerUser = async (user, additionalData = {}) => {
 };
 
 /**
- * Request password reset.
+ * The account a reset link goes to, or null. It runs only after the answer (see
+ * `issuePasswordReset`). A tenant's own config is read for a tenant account, and its domain rule
+ * blocks the link, not the work: a blocked account resolves to null, the same as no account.
  *
- * Uses a two-phase domain check: fast-fail with the memory-cached base config
- * (zero DB queries) to block globally denied domains before user lookup, then
- * re-check with tenant-scoped config after user lookup so tenant-specific
- * restrictions are enforced.
- *
- * Phase 1 (base check) returns an Error (HTTP 400) — this intentionally reveals
- * that the domain is globally blocked, but fires before any DB lookup so it
- * cannot confirm user existence. Phase 2 (tenant check) returns the generic
- * success message (HTTP 200) to prevent user-enumeration via status codes.
- *
- * @param {ServerRequest} req
+ * @param {string | null} address
+ * @param {object} baseConfig
+ * @param {string} ip
  */
-const requestPasswordReset = async (req) => {
-  const { email } = req.body;
-  /** An e-mail in a request is one string; an array or an object would name other accounts. */
-  if (typeof email !== 'string') {
-    return { message: PASSWORD_RESET_REQUEST_MESSAGE };
+const findResetRecipient = async (address, baseConfig, ip) => {
+  if (address === null) {
+    return null;
   }
-
-  const baseConfig = await getAppConfig({ baseOnly: true });
-  if (!isEmailDomainAllowed(email, baseConfig?.registration?.allowedDomains)) {
-    logger.warn(
-      `[requestPasswordReset] Blocked - email domain not allowed [Email: ${email}] [IP: ${req.ip}]`,
-    );
-    const error = new Error(ErrorTypes.AUTH_FAILED);
-    error.code = ErrorTypes.AUTH_FAILED;
-    error.message = 'Email domain not allowed';
-    return error;
-  }
-
-  const user = await findUser({ email }, 'email _id role tenantId provider');
+  const user = await findUser({ email: address }, 'email _id role tenantId provider');
   let appConfig = baseConfig;
   if (user?.tenantId) {
     try {
@@ -524,24 +530,78 @@ const requestPasswordReset = async (req) => {
       logger.error('[requestPasswordReset] Failed to resolve tenant config, using base:', err);
     }
   }
-
-  if (!isEmailDomainAllowed(email, appConfig?.registration?.allowedDomains)) {
+  if (!isEmailDomainAllowed(address, appConfig?.registration?.allowedDomains)) {
     logger.warn(
-      `[requestPasswordReset] Tenant config blocked domain [Email: ${email}] [IP: ${req.ip}]`,
+      `[requestPasswordReset] Tenant config blocked domain [Email: ${address}] [IP: ${ip}]`,
     );
-    return {
-      message: PASSWORD_RESET_REQUEST_MESSAGE,
-    };
+    return null;
   }
+  return user;
+};
+
+/**
+ * Request password reset.
+ *
+ * The answer depends only on the request's own input. The memory-cached base config's domain
+ * check (zero DB queries) answers HTTP 400 for a globally denied domain; this reveals that the
+ * domain is blocked, but not whether an account exists. Every other request gets the generic
+ * message after the same work, and everything that depends on the account (the lookup, the
+ * tenant's config and domain rule, the token deletes, the store and the e-mail) runs after it.
+ *
+ * @param {ServerRequest} req
+ */
+const requestPasswordReset = async (req) => {
+  const { email } = req.body;
+  /**
+   * An e-mail in a request is one string; an array or an object would name other accounts. Any
+   * other value names no account: it gets the unknown-address answer, after the same work.
+   */
+  const address = typeof email === 'string' ? email : null;
+
+  const baseConfig = await getAppConfig({ baseOnly: true });
+  if (
+    address !== null &&
+    !isEmailDomainAllowed(address, baseConfig?.registration?.allowedDomains)
+  ) {
+    logger.warn(
+      `[requestPasswordReset] Blocked - email domain not allowed [Email: ${address}] [IP: ${req.ip}]`,
+    );
+    const error = new Error(ErrorTypes.AUTH_FAILED);
+    error.code = ErrorTypes.AUTH_FAILED;
+    error.message = 'Email domain not allowed';
+    return error;
+  }
+
   return issuePasswordReset(
-    { deleteTokens, createToken, createTokenHash, sendEmail },
+    { deleteTokens, createToken, createTokenHash, sendEmail, trackDelivery: trackResetEmail },
     {
-      user,
+      findAccount: () => findResetRecipient(address, baseConfig, req.ip),
       emailEnabled: checkEmailConfig(),
       clientUrl: domains.client,
       appName: process.env.APP_TITLE || 'LibreChat',
     },
   );
+};
+
+/**
+ * Tells the account its password was reset. The send starts before the answer and is not awaited;
+ * a failed send is logged without its content. It never rejects.
+ */
+const sendPasswordChangedNotice = async (user) => {
+  try {
+    await sendEmail({
+      email: user.email,
+      subject: 'Password Reset Successfully',
+      payload: {
+        appName: process.env.APP_TITLE || 'LibreChat',
+        name: user.name || user.username || user.email,
+        year: new Date().getFullYear(),
+      },
+      template: 'passwordReset.handlebars',
+    });
+  } catch (error) {
+    logger.error('[resetPassword] Password changed notice failed', getSafeErrorMetadata(error));
+  }
 };
 
 /** A user id in a request is one 24-hex string; an array or an object would match other accounts. */
@@ -572,6 +632,7 @@ const resetPassword = async (userId, token, password) => {
       findResetToken: findPasswordResetToken,
       getUserById,
       compareToken: (candidate, storedHash) => bcrypt.compareSync(candidate, storedHash),
+      unmatchedTokenHash: UNMATCHED_RESET_TOKEN_HASH,
       hashPassword: (newPassword) => bcrypt.hashSync(newPassword, 10),
       /** MindStone Console #160: a password the person chose themselves clears a temporary one. */
       updateUser: (id, update, expectedState) =>
@@ -589,16 +650,7 @@ const resetPassword = async (userId, token, password) => {
   await deleteAllUserSessions({ userId });
 
   if (checkEmailConfig()) {
-    await sendEmail({
-      email: user.email,
-      subject: 'Password Reset Successfully',
-      payload: {
-        appName: process.env.APP_TITLE || 'LibreChat',
-        name: user.name || user.username || user.email,
-        year: new Date().getFullYear(),
-      },
-      template: 'passwordReset.handlebars',
-    });
+    trackResetEmail(sendPasswordChangedNotice(user));
   }
 
   await deleteTokens(getPasswordResetTokenDeleteQuery(resetToken));
@@ -1151,4 +1203,5 @@ module.exports = {
   setCloudFrontAuthCookies,
   requestPasswordReset,
   resendVerificationEmail,
+  settlePasswordResetDeliveries,
 };
