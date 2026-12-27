@@ -48,7 +48,10 @@ function ipcChannelWriter() {
   };
 }
 
-/** The pipe at fd 3. A write error means the server closed its end: the reader then leaves. */
+/**
+ * The socket pair at fd 3 (Node's `'pipe'`). A write error means the server closed its end: the
+ * reader then leaves.
+ */
 function pipe() {
   if (process.channel) return ipcChannelWriter();
   const socket = new net.Socket({ fd: 3, readable: false, writable: true });
@@ -93,6 +96,12 @@ function stream(socket, first, chunk) {
   if (socket.write(first)) pump();
   else socket.once('drain', pump);
 }
+
+/**
+ * What a descendant runs once its own time is up, just before it exits: it leaves a file in the
+ * row's directory, so the row can tell a descendant that left on its own from one that was stopped.
+ */
+const LEFT_ON_ITS_OWN = "require('node:fs').writeFileSync('left-on-its-own', '');";
 
 /** Starts a process in this reader's group (it does not leave it), recorded in `directory`. */
 function groupDescendant(directory, code) {
@@ -160,6 +169,16 @@ if (operation === 'garbage') {
 } else if (operation === 'second-frame-later-write') {
   const socket = pipe();
   socket.write(frame(0, Buffer.from('first')), () => socket.end(frame(0, Buffer.from('second'))));
+} else if (operation === 'split-header') {
+  // A whole frame whose header is written one byte at a time, each write 20 ms after the last.
+  const socket = pipe();
+  const bytes = frame(0, Buffer.from('split header'));
+  let at = 0;
+  const next = () => {
+    if (at < 9) socket.write(bytes.subarray(at, ++at), () => setTimeout(next, 20));
+    else socket.end(bytes.subarray(9));
+  };
+  next();
 } else if (operation === 'answer-and-stay') {
   // A whole reply, then the reader stays alive.
   if (process.send) process.send({ ok: true, text: 'answered' });
@@ -170,20 +189,24 @@ if (operation === 'garbage') {
   pipe().end(fs.readFileSync(operation.slice('frame-file:'.length)));
 } else if (operation.startsWith('group-descendant:')) {
   // A process in the reader's group, then a whole reply, and the reader stays alive.
-  groupDescendant(operation.slice('group-descendant:'.length), 'setTimeout(() => {}, 10000);');
+  groupDescendant(
+    operation.slice('group-descendant:'.length),
+    `setTimeout(() => { ${LEFT_ON_ITS_OWN} }, 10000);`,
+  );
   reply('answered');
   leaveAfter(20_000);
 } else if (operation.startsWith('group-descendant-busy:')) {
   // A process in the reader's group that keeps a core busy; the reader never answers.
   groupDescendant(
     operation.slice('group-descendant-busy:'.length),
-    'const until = Date.now() + 10000; while (Date.now() < until) {}',
+    `const until = Date.now() + 10000; while (Date.now() < until) {} ${LEFT_ON_ITS_OWN}`,
   );
   leaveAfter(20_000);
 } else if (operation.startsWith('descendant:')) {
   /* Starts a process that leaves this one's group (`detached` calls setsid) and holds the reply
    * pipe, records its pid in the row's directory, then stalls until the parent's deadline. The
-   * holder leaves when the pipe closes, or after 10 s at the latest. */
+   * holder leaves when the pipe closes, or after 10 s at the latest, and then marks that it left
+   * on its own. */
   const directory = operation.slice('descendant:'.length);
   const holder = spawn(
     process.execPath,
@@ -196,7 +219,7 @@ if (operation === 'garbage') {
         "pipe.on('close', leave);",
         "pipe.on('error', leave);",
         'pipe.resume();',
-        'setTimeout(leave, 10000);',
+        `setTimeout(() => { ${LEFT_ON_ITS_OWN} leave(); }, 10000);`,
       ].join(' '),
       'spreadsheet-descendant-holder',
     ],

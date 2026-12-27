@@ -1,8 +1,9 @@
 import { SPREADSHEET_LIMITS } from './workbook';
 
 /**
- * The spreadsheet reader's one reply to the server: a single binary frame on a plain pipe at fd 3,
- * never Node's IPC channel, so nothing in the server parses it but the reader below.
+ * The spreadsheet reader's one reply to the server: a single binary frame on a socket pair at fd 3
+ * (Node's `'pipe'`), not Node's IPC channel, so nothing in the server parses it but the reader
+ * below.
  *
  * | Bytes | Field |
  * |---|---|

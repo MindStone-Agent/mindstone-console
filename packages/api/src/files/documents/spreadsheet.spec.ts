@@ -88,6 +88,21 @@ async function stopsWithin(pid: number | undefined, ms: number): Promise<boolean
   return !isLive(pid);
 }
 
+/**
+ * Whether the row's descendant was gone before its own time was up: stopped with the group, or
+ * (the holder) gone once the pipe closed. Each descendant's own time is 10 s, and it writes
+ * `left-on-its-own` in the row's directory just before it leaves then, so this waits for it to be
+ * gone (12 s at most, past its own time) and then reads that file: the outcome decides, not how
+ * soon it was gone.
+ */
+async function goneBeforeItsOwnTime(
+  pid: number | undefined,
+  rowDirectory: string,
+): Promise<boolean> {
+  await stopsWithin(pid, 12_000);
+  return !isLive(pid) && !existsSync(path.join(rowDirectory, 'left-on-its-own'));
+}
+
 /** The pid a `descendant:` or `group-descendant...:` fixture child recorded in the row's directory. */
 async function descendantPid(rowDirectory: string): Promise<number | undefined> {
   const pidFile = path.join(rowDirectory, 'descendant.pid');
@@ -525,7 +540,7 @@ describe('spreadsheet process lifecycle', () => {
       const holder = await descendantPid(rowDirectory);
       expect({
         recorded: holder !== undefined,
-        leftOncePipeClosed: await stopsWithin(holder, 2000),
+        leftOncePipeClosed: await goneBeforeItsOwnTime(holder, rowDirectory),
       }).toEqual({ recorded: true, leftOncePipeClosed: true });
     } finally {
       clearTimeout(watchdog);
@@ -592,6 +607,58 @@ describe('spreadsheet process lifecycle', () => {
     startup.mockRestore();
     await expect(parser('normal')).resolves.toBe('recovered');
   });
+
+  it('a reader that cannot be started, with no file descriptor left for its pipe, gets the processing error through the real parseDocument, with nothing thrown and no unhandled error event', async () => {
+    /* The real parseDocument runs in a process of its own under a low descriptor limit, with every
+     * descriptor it may open in use, so the spawn can't make the reader's socket pair. */
+    const rowDirectory = await mkdtemp(path.join(tmpdir(), 'spreadsheet-unstartable-'));
+    try {
+      const input = path.join(rowDirectory, 'input.xlsx');
+      await writeFile(input, 'x');
+      const parent = spawn(
+        '/bin/sh',
+        [
+          '-c',
+          'ulimit -n 128 && exec "$0" "$@"',
+          process.execPath,
+          '--no-warnings',
+          path.join(__dirname, '__fixtures__', 'spreadsheet-unstartable.cjs'),
+          input,
+        ],
+        { env: { TMPDIR: rowDirectory }, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] },
+      );
+      let stderr = '';
+      parent.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
+      type Unstartable = {
+        outcome: { text: string } | { error: string };
+        held: number;
+        thrown: string[];
+        unhandledErrorEvents: string[];
+      };
+      const reply = await new Promise<Unstartable | string>((resolve) => {
+        parent.once('message', (message) => resolve(message as Unstartable));
+        parent.once('close', (code, signal) =>
+          resolve(`closed without a reply (${code ?? signal}): ${stderr.slice(-600)}`),
+        );
+      });
+      const sent = typeof reply === 'string' ? undefined : reply;
+      expect({
+        reply: sent ? 'sent' : reply,
+        descriptorsFilled: (sent?.held ?? 0) > 0,
+        outcome: sent?.outcome,
+        thrown: sent?.thrown,
+        unhandledErrorEvents: sent?.unhandledErrorEvents,
+      }).toEqual({
+        reply: 'sent',
+        descriptorsFilled: true,
+        outcome: { error: 'Spreadsheet processing failed.' },
+        thrown: [],
+        unhandledErrorEvents: [],
+      });
+    } finally {
+      await rm(rowDirectory, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("the reader's reply channel, through the real parseDocument", () => {
@@ -605,8 +672,11 @@ describe("the reader's reply channel, through the real parseDocument", () => {
   };
   /** The most a reply frame can be: the text bound plus the 9-byte header. */
   const CAP = SPREADSHEET_LIMITS.outputBytes + 9;
-  /** The server holds the payload buffer (at most the cap) and then the decoded text (at most the
-   * cap again), plus one pipe chunk in flight; 16 MiB is the margin for everything else. */
+  /** What the server's chunk handlers may set aside for a header they refuse: nothing for the
+   * payload, so only their own small buffers, well under 1 MiB. */
+  const REFUSED = 1024 * 1024;
+  /** For the PR's RSS figures only (evidence, not asserted): the payload buffer, the decoded text,
+   * and a 16 MiB margin. */
   const MEMORY_BOUND = 2 * CAP + 16 * 1024 * 1024;
 
   let directory: string;
@@ -624,6 +694,8 @@ describe("the reader's reply channel, through the real parseDocument", () => {
     readers: ChildProcess[];
     thrown: string[];
     peakRss: number;
+    /** Buffer memory the server's chunk handlers set aside, summed over every chunk they read. */
+    setAside: number;
     restore: () => void;
   };
 
@@ -637,13 +709,22 @@ describe("the reader's reply channel, through the real parseDocument", () => {
    * swaps only the reader's script and its file for the hostile fixture and the next operation
    * (the last one repeats). Each event the server's own listeners handle, on the reader and on its
    * pipe, is delivered through a wrapper that records anything a listener throws, which would
-   * otherwise be thrown in the server process. The server's RSS is sampled every 5 ms and after
-   * each chunk it reads.
+   * otherwise be thrown in the server process. Each chunk handler's growth in Buffer memory
+   * (`arrayBuffers`, read right before and right after it) is added to `setAside`: that counts what
+   * the server's code allocates for the reply, which allocator reuse and GC timing can't hide, and
+   * an allocation counts whether or not its pages are ever touched. The server's RSS is also sampled
+   * every 5 ms and after each chunk, for the PR's figures only.
    */
   function hostileReaders(...operations: string[]): Hostile {
     const realSpawn = childProcess.spawn;
     const realFork = childProcess.fork;
-    const state: Hostile = { readers: [], thrown: [], peakRss: 0, restore: () => undefined };
+    const state: Hostile = {
+      readers: [],
+      thrown: [],
+      peakRss: 0,
+      setAside: 0,
+      restore: () => undefined,
+    };
     let next = 0;
     const operation = (): string => operations[Math.min(next++, operations.length - 1)];
     const sample = (): void => {
@@ -653,13 +734,17 @@ describe("the reader's reply channel, through the real parseDocument", () => {
       if (!emitter) return;
       const emit = emitter.emit.bind(emitter);
       emitter.emit = ((event: string | symbol, ...rest: unknown[]) => {
+        const before = event === 'data' ? process.memoryUsage().arrayBuffers : 0;
         try {
           return emit(event, ...rest);
         } catch (error) {
           state.thrown.push(String(error));
           return true;
         } finally {
-          if (event === 'data') sample();
+          if (event === 'data') {
+            state.setAside += Math.max(0, process.memoryUsage().arrayBuffers - before);
+            sample();
+          }
         }
       }) as typeof emitter.emit;
     };
@@ -723,32 +808,26 @@ describe("the reader's reply channel, through the real parseDocument", () => {
     if (target) appendFileSync(target, `${JSON.stringify({ row, ...values })}\n`);
   }
 
-  /** The outcome, or a note if none came within `ms`. */
-  async function within(pending: Promise<Outcome>, ms: number): Promise<Outcome | string> {
-    let watchdog: NodeJS.Timeout | undefined;
-    try {
-      return await Promise.race([
-        pending,
-        new Promise<string>((resolve) => {
-          watchdog = setTimeout(() => resolve(`no answer within ${ms} ms`), ms);
-        }),
-      ]);
-    } finally {
-      clearTimeout(watchdog);
-    }
-  }
-
   it('a malformed frame gets the processing error, nothing is thrown in the server, and the next read is admitted', async () => {
     const hostile = hostileReaders('garbage', 'normal');
     try {
       const first = await read({ maxConcurrent: 1 });
+      const setAside = hostile.setAside;
       const next = await read({ maxConcurrent: 1 });
+      report('malformed', { setAside });
       expect({
         first,
         next,
         thrown: hostile.thrown,
         readerStopped: !isLive(hostile.readers[0]?.pid),
-      }).toEqual({ first: FAILED, next: { text: 'recovered' }, thrown: [], readerStopped: true });
+        nothingSetAside: setAside < REFUSED,
+      }).toEqual({
+        first: FAILED,
+        next: { text: 'recovered' },
+        thrown: [],
+        readerStopped: true,
+        nothingSetAside: true,
+      });
     } finally {
       hostile.restore();
     }
@@ -800,11 +879,11 @@ describe("the reader's reply channel, through the real parseDocument", () => {
   it('a pipe that ends inside a frame gets the processing error at once, not the deadline', async () => {
     const hostile = hostileReaders('half-frame');
     try {
-      const started = performance.now();
-      const outcome = await read({ timeoutMs: 3000 });
-      expect({ outcome, beforeDeadline: performance.now() - started < 2000 }).toEqual({
+      /* The deadline would answer with the limit error instead, so the answer itself shows it came
+       * before the deadline. */
+      expect({ outcome: await read({ timeoutMs: 3000 }), thrown: hostile.thrown }).toEqual({
         outcome: FAILED,
-        beforeDeadline: true,
+        thrown: [],
       });
     } finally {
       hostile.restore();
@@ -815,36 +894,41 @@ describe("the reader's reply channel, through the real parseDocument", () => {
     const hostile = hostileReaders('over-cap');
     try {
       const outcome = await read();
+      report('over-cap', { setAside: hostile.setAside });
       expect({
         outcome,
         readerStopped: !isLive(hostile.readers[0]?.pid),
         thrown: hostile.thrown,
-      }).toEqual({ outcome: FAILED, readerStopped: true, thrown: [] });
+        nothingSetAside: hostile.setAside < REFUSED,
+      }).toEqual({ outcome: FAILED, readerStopped: true, thrown: [], nothingSetAside: true });
     } finally {
       hostile.restore();
     }
   });
 
-  it("a reader that announces about 2 GiB and streams it gets the processing error within 1 s, the reader stopped and the server's memory within 2 x the cap + 16 MiB", async () => {
+  it('a reader that announces about 2 GiB and streams it gets the processing error before the deadline, with the reader stopped and nothing set aside for the payload', async () => {
     const hostile = hostileReaders('flood');
     try {
       const baseline = process.memoryUsage.rss();
       hostile.peakRss = baseline;
       const started = performance.now();
+      /* The deadline would answer with the limit error, so the answer shows it came first. */
       const outcome = await read({ timeoutMs: 3000 });
       const elapsed = performance.now() - started;
-      const growth = hostile.peakRss - baseline;
-      report('flood', { growth, elapsed, bound: MEMORY_BOUND });
+      report('flood', {
+        setAside: hostile.setAside,
+        rssGrowth: hostile.peakRss - baseline,
+        elapsed,
+        rssBound: MEMORY_BOUND,
+      });
       expect({
         outcome,
-        within1s: elapsed < 1000,
-        withinMemoryBound: growth <= MEMORY_BOUND,
+        nothingSetAside: hostile.setAside < REFUSED,
         readerStopped: !isLive(hostile.readers[0]?.pid),
         thrown: hostile.thrown,
       }).toEqual({
         outcome: FAILED,
-        within1s: true,
-        withinMemoryBound: true,
+        nothingSetAside: true,
         readerStopped: true,
         thrown: [],
       });
@@ -860,18 +944,21 @@ describe("the reader's reply channel, through the real parseDocument", () => {
       hostile.peakRss = baseline;
       const same = await read({ timeoutMs: 3000 });
       const later = await read({ timeoutMs: 3000 });
-      const growth = hostile.peakRss - baseline;
-      report('stream-after-frame', { growth, bound: MEMORY_BOUND });
+      report('stream-after-frame', {
+        setAside: hostile.setAside,
+        rssGrowth: hostile.peakRss - baseline,
+        rssBound: MEMORY_BOUND,
+      });
       expect({
         same,
         later,
         readersStopped: hostile.readers.map((reader) => !isLive(reader.pid)),
-        withinMemoryBound: growth <= MEMORY_BOUND,
+        setAsideWithinCap: hostile.setAside <= CAP,
       }).toEqual({
         same: { text: 'ten bytes!' },
         later: { text: 'ten bytes!' },
         readersStopped: [true, true],
-        withinMemoryBound: true,
+        setAsideWithinCap: true,
       });
     } finally {
       hostile.restore();
@@ -887,10 +974,23 @@ describe("the reader's reply channel, through the real parseDocument", () => {
     }
   });
 
+  it('a header written one byte at a time is read as one header', async () => {
+    const hostile = hostileReaders('split-header');
+    try {
+      expect({ outcome: await read(), thrown: hostile.thrown }).toEqual({
+        outcome: { text: 'split header' },
+        thrown: [],
+      });
+    } finally {
+      hostile.restore();
+    }
+  });
+
   it('a reader that answers and stays alive is stopped when the request settles', async () => {
     const hostile = hostileReaders('answer-and-stay');
     try {
-      const outcome = await within(read({ timeoutMs: 3000 }), 2000);
+      /* The deadline would answer with the limit error, so the text shows the frame was the answer. */
+      const outcome = await read({ timeoutMs: 3000 });
       expect({ outcome, readerStopped: !isLive(hostile.readers[0]?.pid) }).toEqual({
         outcome: { text: 'answered' },
         readerStopped: true,
@@ -906,21 +1006,23 @@ describe("the reader's reply channel, through the real parseDocument", () => {
       const baseline = process.memoryUsage.rss();
       hostile.peakRss = baseline;
       const ascii = await read();
-      const growth = hostile.peakRss - baseline;
+      const rssGrowth = hostile.peakRss - baseline;
+      const asciiSetAside = hostile.setAside;
       const multibyte = await read();
-      report('full-reply', { growth, bound: MEMORY_BOUND });
+      const multibyteSetAside = hostile.setAside - asciiSetAside;
+      report('full-reply', { asciiSetAside, multibyteSetAside, rssGrowth, rssBound: MEMORY_BOUND });
       const text = (outcome: Outcome): string => ('text' in outcome ? outcome.text : '');
       const expectedMultibyte = '﻿x' + 'é'.repeat(SPREADSHEET_LIMITS.outputBytes / 2 - 2);
       expect({
         ascii: text(ascii) === 'x'.repeat(SPREADSHEET_LIMITS.outputBytes),
         multibyte: text(multibyte) === expectedMultibyte,
         multibyteBytes: Buffer.byteLength(text(multibyte), 'utf8'),
-        withinMemoryBound: growth <= MEMORY_BOUND,
+        setAsideWithinCap: [asciiSetAside <= CAP, multibyteSetAside <= CAP],
       }).toEqual({
         ascii: true,
         multibyte: true,
         multibyteBytes: SPREADSHEET_LIMITS.outputBytes,
-        withinMemoryBound: true,
+        setAsideWithinCap: [true, true],
       });
     } finally {
       hostile.restore();
@@ -960,7 +1062,7 @@ describe("the reader's reply channel, through the real parseDocument", () => {
       expect({
         outcome,
         recorded: descendant !== undefined,
-        stopped: await stopsWithin(descendant, 1000),
+        stopped: await goneBeforeItsOwnTime(descendant, rowDirectory),
       }).toEqual({ outcome: { text: 'answered' }, recorded: true, stopped: true });
     } finally {
       hostile.restore();
@@ -972,9 +1074,9 @@ describe("the reader's reply channel, through the real parseDocument", () => {
     const rowDirectory = await mkdtemp(path.join(tmpdir(), 'spreadsheet-group-'));
     const hostile = hostileReaders(`group-descendant-busy:${rowDirectory}`, 'normal');
     try {
-      const outcome = await within(read({ maxConcurrent: 1, timeoutMs: 500 }), 2000);
+      const outcome = await read({ maxConcurrent: 1, timeoutMs: 500 });
       const descendant = await descendantPid(rowDirectory);
-      const stopped = await stopsWithin(descendant, 1000);
+      const stopped = await goneBeforeItsOwnTime(descendant, rowDirectory);
       const next = await read({ maxConcurrent: 1 });
       expect({ outcome, recorded: descendant !== undefined, stopped, next }).toEqual({
         outcome: LIMITED,

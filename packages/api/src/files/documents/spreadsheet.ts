@@ -45,11 +45,15 @@ function announcedLength(header: Buffer): number | undefined {
 
 /**
  * Stops the reader and every process still in its group. A process that left the group (with
- * `setsid`) is out of reach here. Once the reader is reaped, its group id names a group only while
- * a process is left in it, and Linux does not hand that id to a new process until the group is gone.
+ * `setsid` or `setpgid`) is out of reach here. Once the reader is reaped, its group id names a
+ * group only while a process is left in it, and Linux does not hand that id to a new process until
+ * the group is gone. Residual: with the group already empty, the group stop reaches another group
+ * only if the pid space wraps and that number is handed to a new group leader in between.
  */
 function stop(worker: ChildProcess): void {
-  if (GROUPS && worker.pid != null) {
+  // A reader that was never started has no pid: there is nothing to stop, and nothing to signal.
+  if (worker.pid == null) return;
+  if (GROUPS) {
     try {
       process.kill(-worker.pid, 'SIGKILL');
     } catch {
@@ -94,7 +98,7 @@ export function createSpreadsheetParser(
             env: {},
             // The reader leads a process group of its own, so a stop reaches what it starts.
             detached: GROUPS,
-            // No IPC channel: the reply is one frame on a plain pipe at fd 3 (`reply-frame.ts`).
+            // No IPC channel: the reply is one frame on a socket pair at fd 3 (`reply-frame.ts`).
             stdio: ['ignore', 'ignore', 'ignore', 'pipe'],
           },
         );
@@ -104,6 +108,8 @@ export function createSpreadsheetParser(
       return await new Promise<string>((resolve, reject) => {
         let settled = false;
         let signal: NodeJS.Signals | null = null;
+        // The reply pipe, read from the reader's stdio once the listeners below are in place.
+        let channel: Readable | null | undefined = null;
         /* `exit` comes once the reader itself is reaped. `close` also waits for the reply pipe to
          * close, so it is only the fallback for a reader that never started (no `exit` is emitted
          * then). */
@@ -111,7 +117,6 @@ export function createSpreadsheetParser(
           worker.once('exit', () => done());
           worker.once('close', () => done());
         });
-        const channel = worker.stdio[3] as Readable | null | undefined;
         const finish = async (error?: Error, text?: string): Promise<void> => {
           if (settled) return;
           settled = true;
@@ -134,11 +139,15 @@ export function createSpreadsheetParser(
           Math.max(0, deadline - performance.now()),
         );
         const heapExhausted = (): boolean => signal != null && HEAP_EXHAUSTED_SIGNALS.has(signal);
+        /* These listeners come before anything reads the reader's stdio. A reader that can't be
+         * started (no file descriptor left for its pipe, for one) has no stdio at all, and its
+         * `error` comes on the next tick. */
         worker.on('error', failed);
         worker.once('exit', (_code: number | null, exitSignal: NodeJS.Signals | null) => {
           signal = exitSignal;
           if (heapExhausted()) void finish(new SpreadsheetLimitError());
         });
+        channel = worker.stdio?.[3] as Readable | null | undefined;
         if (channel == null) {
           failed();
           return;

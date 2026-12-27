@@ -4,12 +4,13 @@
  * (input size, ZIP inflation, sheets, cells, output, heap, time, concurrency) and runs in its own
  * process, with an empty environment, an empty working directory and no share of the server's
  * stdout or stderr, so one file can't hold up the server for everyone. The reader replies with one
- * frame on a plain pipe that the server reads within a fixed cap, and it is stopped together with
- * its process group. Each mutant breaks one bound
+ * frame on a socket pair at fd 3 (Node's `'pipe'`, not its IPC channel) that the server reads
+ * within a fixed cap, and it is stopped together with its process group. Each mutant breaks one bound
  * or one part of the rule in the real code; a test named for it must then fail on an assertion. A
  * mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
- * - it parses (`node --check` for a .js file, a TypeScript transpile for a .ts or .tsx file);
+ * - it parses (`node --check` for a .js, .cjs or .mjs file, a TypeScript transpile for a .ts or
+ *   .tsx file);
  * - one of its named tests fails with an assertion (jest's matcher result, or its message for a
  *   `.rejects` or `.resolves` that settled the other way), in a suite that ran; a
  *   suite that failed to run, or a test that died on an error or a timeout, is NOT a kill;
@@ -23,7 +24,10 @@
  *
  *   node scripts/mindstone-spreadsheet-mutation.mjs              # every mutant
  *   node scripts/mindstone-spreadsheet-mutation.mjs --only B1,S2 # mutants with these ids (or names containing them)
- * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
+ * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed". The list
+ * holds EXPECTED_MUTANTS mutants: any other count fails before anything runs, and a run of every
+ * mutant passes only when that many were applied and killed, so a mutant dropped from the list
+ * can't read as "all killed" either.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -90,7 +94,11 @@ const OVER_CAP = CHANNEL(
   'a frame announced one byte over the text bound gets the processing error, with the reader stopped',
 );
 const FLOOD = CHANNEL(
-  "a reader that announces about 2 GiB and streams it gets the processing error within 1 s, the reader stopped and the server's memory within 2 x the cap + 16 MiB",
+  'a reader that announces about 2 GiB and streams it gets the processing error before the deadline, with the reader stopped and nothing set aside for the payload',
+);
+const SPLIT_HEADER = CHANNEL('a header written one byte at a time is read as one header');
+const UNSTARTABLE = LIFECYCLE(
+  'a reader that cannot be started, with no file descriptor left for its pipe, gets the processing error through the real parseDocument, with nothing thrown and no unhandled error event',
 );
 const STREAM_AFTER = CHANNEL(
   'a whole 10-byte frame is the reply, while bytes keep streaming after it in the same write or in later ones',
@@ -118,6 +126,9 @@ const GOLDEN = (name) => `ordinary spreadsheets keep their text byte for byte ${
 const LOOP = [
   'the server reads a spreadsheet in a reader process of its own answers other requests while the reader is held, then answers with the text it read',
 ];
+
+/** How many mutants the list below holds. Change it only together with the list. */
+const EXPECTED_MUTANTS = 65;
 
 /**
  * Each mutant: one exact replacement (or `edits`, several applied in order), the spec that must kill
@@ -461,7 +472,7 @@ const MUTANTS = [
     run: PARSER_SPEC,
     kills: [LIFECYCLE("writes nothing to the server's stdout or stderr from the reader's")],
   },
-  // The reply: one frame on a plain pipe, read by the server's own bounded reader.
+  // The reply: one frame on a socket pair at fd 3, read by the server's own bounded reader.
   {
     id: 'F1',
     name: 'the reader goes back to fork, replying over Node IPC with advanced serialization',
@@ -488,7 +499,7 @@ const MUTANTS = [
           '            env: {},',
           '            // The reader leads a process group of its own, so a stop reaches what it starts.',
           '            detached: GROUPS,',
-          '            // No IPC channel: the reply is one frame on a plain pipe at fd 3 (`reply-frame.ts`).',
+          '            // No IPC channel: the reply is one frame on a socket pair at fd 3 (`reply-frame.ts`).',
           "            stdio: ['ignore', 'ignore', 'ignore', 'pipe'],",
           '          },',
           '        );',
@@ -573,7 +584,7 @@ const MUTANTS = [
       },
     ],
     run: PARSER_SPEC,
-    kills: [FLOOD],
+    kills: [FLOOD, OVER_CAP],
   },
   {
     id: 'F7',
@@ -626,6 +637,52 @@ const MUTANTS = [
     ].join('\n'),
     run: PARSER_SPEC,
     kills: [SECOND_FRAME, STREAM_AFTER],
+  },
+  {
+    id: 'F11',
+    name: "the reader's stdio is read as if it always exists, so a reader that can't be started throws",
+    file: PARSER,
+    find: '        channel = worker.stdio?.[3] as Readable | null | undefined;',
+    replace: '        channel = worker.stdio[3] as Readable | null | undefined;',
+    run: PARSER_SPEC,
+    kills: [UNSTARTABLE],
+  },
+  {
+    id: 'F12',
+    name: 'the payload is allocated at the announced length before the header is checked',
+    file: PARSER,
+    find: '            const length = announcedLength(header);\n',
+    replace: [
+      '            payload = Buffer.allocUnsafe(header.readUInt32BE(5));',
+      '            const length = announcedLength(header);',
+      '',
+    ].join('\n'),
+    run: PARSER_SPEC,
+    kills: [MALFORMED, OVER_CAP, FLOOD],
+  },
+  {
+    id: 'F13',
+    name: 'each chunk of a header is copied to the start of the header',
+    file: PARSER,
+    find: 'offset = chunk.copy(header, headerBytes, 0, REPLY_HEADER_BYTES - headerBytes);',
+    replace: 'offset = chunk.copy(header, 0, 0, REPLY_HEADER_BYTES - headerBytes);',
+    run: PARSER_SPEC,
+    kills: [SPLIT_HEADER],
+  },
+  {
+    id: 'F14',
+    name: 'a header that arrives in more than one chunk is refused',
+    file: PARSER,
+    find: '            if (headerBytes < REPLY_HEADER_BYTES) return;\n',
+    replace: [
+      '            if (headerBytes < REPLY_HEADER_BYTES) {',
+      '              failed();',
+      '              return;',
+      '            }',
+      '',
+    ].join('\n'),
+    run: PARSER_SPEC,
+    kills: [SPLIT_HEADER],
   },
   {
     id: 'W1',
@@ -854,6 +911,13 @@ const MUTANTS = [
   },
 ];
 
+if (MUTANTS.length !== EXPECTED_MUTANTS) {
+  console.log(
+    `FAIL the list holds ${MUTANTS.length} mutants, and EXPECTED_MUTANTS is ${EXPECTED_MUTANTS}`,
+  );
+  process.exit(1);
+}
+
 const args = process.argv.slice(2);
 let only;
 for (let i = 0; i < args.length; i += 1) {
@@ -1042,7 +1106,9 @@ for (const mutant of selected) {
   writeFileSync(path, text);
   let verdict = 'SURVIVED';
   try {
-    if (path.endsWith('.js')) execFileSync(process.execPath, ['--check', path], { stdio: 'pipe' });
+    if (/\.[cm]?js$/.test(path)) {
+      execFileSync(process.execPath, ['--check', path], { stdio: 'pipe' });
+    }
     if (/\.tsx?$/.test(path)) checkParses(path);
     if (mutant.build) build(mutant.build);
     const { ran, results } = runSpec(mutant.run, mutant.kills);
@@ -1079,9 +1145,17 @@ for (const mutant of selected) {
 rmSync(scratch, { recursive: true, force: true });
 console.log('\n| Mutant | What it changes | Result |\n|---|---|---|');
 for (const [id, name, verdict] of rows) console.log(`| ${id} | ${name} | ${verdict} |`);
-console.log(
-  problems
-    ? `\nmutation check: ${problems} problem(s) in ${rows.length} mutants`
-    : `\nmutation check: all ${rows.length} mutants killed`,
-);
+const killed = rows.filter(([, , verdict]) => verdict === 'KILLED').length;
+if (!wanted && (rows.length !== EXPECTED_MUTANTS || killed !== EXPECTED_MUTANTS)) {
+  problems += 1;
+  console.log(
+    `FAIL ${rows.length} mutants ran and ${killed} were killed, of the ${EXPECTED_MUTANTS} expected`,
+  );
+}
+let summary = `all ${killed} of ${EXPECTED_MUTANTS} mutants killed`;
+if (wanted) summary = `all ${rows.length} selected mutants killed (--only)`;
+if (problems) {
+  summary = `${problems} problem(s); ${killed} of ${rows.length} mutants killed (${EXPECTED_MUTANTS} expected in a full run)`;
+}
+console.log(`\nmutation check: ${summary}`);
 process.exit(problems ? 1 : 0);
