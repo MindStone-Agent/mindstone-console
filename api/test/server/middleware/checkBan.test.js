@@ -307,7 +307,8 @@ describe('checkBan middleware', () => {
     it('caches ban with correct TTL and returns 403', async () => {
       const expiresAt = Date.now() + 3600000;
       const banRecord = { expiresAt, type: 'ban', violation_count: 3 };
-      mockBanLogsGet.mockResolvedValueOnce(banRecord);
+      const userRecord = { expiresAt: expiresAt - 60000, type: 'ban', violation_count: 4 };
+      mockBanLogsGet.mockResolvedValueOnce(banRecord).mockResolvedValueOnce(userRecord);
       const next = jest.fn();
       const req = createReq();
       const res = createRes();
@@ -322,11 +323,30 @@ describe('checkBan middleware', () => {
       const [ipCacheCall, userCacheCall] = mockBanCacheSet.mock.calls;
       expect(ipCacheCall[0]).toBe('192.168.1.1');
       expect(ipCacheCall[1]).toBe(banRecord);
-      expect(ipCacheCall[2]).toBeGreaterThan(0);
+      expect(ipCacheCall[2]).toBeGreaterThan(3540000);
       expect(ipCacheCall[2]).toBeLessThanOrEqual(3600000);
 
       expect(userCacheCall[0]).toBe('user123');
-      expect(userCacheCall[1]).toBe(banRecord);
+      expect(userCacheCall[1]).toBe(userRecord);
+      expect(userCacheCall[2]).toBeLessThanOrEqual(3540000);
+    });
+
+    it("caches an IP's ban only under the IP, never under the account", async () => {
+      const banRecord = { expiresAt: Date.now() + 3600000, type: 'ban' };
+      mockBanLogsGet.mockResolvedValueOnce(banRecord).mockResolvedValueOnce(undefined);
+
+      await checkBan(createReq(), createRes(), jest.fn());
+
+      expect(mockBanCacheSet.mock.calls.map(([key]) => key)).toEqual(['192.168.1.1']);
+    });
+
+    it("caches an account's ban only under the account, never under the caller's IP", async () => {
+      const banRecord = { expiresAt: Date.now() + 3600000, type: 'ban' };
+      mockBanLogsGet.mockResolvedValueOnce(undefined).mockResolvedValueOnce(banRecord);
+
+      await checkBan(createReq(), createRes(), jest.fn());
+
+      expect(mockBanCacheSet.mock.calls.map(([key]) => key)).toEqual(['user123']);
     });
 
     it('caches only IP when no userId is present', async () => {
@@ -430,7 +450,9 @@ describe('checkBan middleware', () => {
 
     it('uses cache-prefixed keys for banCache.set on active ban', async () => {
       const expiresAt = Date.now() + 3600000;
-      mockBanLogsGet.mockResolvedValueOnce({ expiresAt, type: 'ban' });
+      mockBanLogsGet
+        .mockResolvedValueOnce({ expiresAt, type: 'ban' })
+        .mockResolvedValueOnce({ expiresAt, type: 'ban' });
 
       await checkBan(createReq(), createRes(), jest.fn());
 
@@ -540,6 +562,43 @@ describe('checkBan middleware', () => {
       await checkBan(req, createRes(), next);
 
       expect(next).toHaveBeenCalledWith();
+    });
+
+    it('reads the account keys for an address with no account, and a ban there bans nothing', async () => {
+      const req = createReq({ user: null, body: { email: 'unknown@example.com' } });
+      findUser.mockResolvedValueOnce(null);
+      mockBanCacheGet
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce({ expiresAt: Date.now() + 60000 });
+      mockBanLogsGet
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce({ expiresAt: Date.now() + 60000 });
+      const next = jest.fn();
+
+      await checkBan(req, createRes(), next);
+
+      expect(mockBanCacheGet.mock.calls).toEqual([['192.168.1.1'], ['000000000000000000000000']]);
+      expect(mockBanLogsGet.mock.calls).toEqual([['192.168.1.1'], ['000000000000000000000000']]);
+      expect(mockBanCacheSet).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalledWith();
+      expect(req.banned).toBeUndefined();
+    });
+
+    it.each([
+      ['an array', ['test@example.com']],
+      ['an object', { $ne: null }],
+      ['a number', 12345],
+    ])('looks nothing up for %s, and still checks the IP', async (_label, email) => {
+      const req = createReq({ user: null, body: { email } });
+      mockBanLogsGet.mockResolvedValueOnce({ expiresAt: Date.now() + 60000 });
+      const res = createRes();
+
+      await checkBan(req, res, jest.fn());
+
+      expect(findUser).not.toHaveBeenCalled();
+      expect(mockBanCacheGet.mock.calls).toEqual([['192.168.1.1']]);
+      expect(mockBanLogsGet.mock.calls).toEqual([['192.168.1.1']]);
+      expect(res.status).toHaveBeenCalledWith(403);
     });
   });
 

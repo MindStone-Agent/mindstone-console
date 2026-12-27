@@ -129,7 +129,7 @@ const B = 'user-b';
 const BROWSER =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const RETENTION = { isTemporary: true, expiredAt: new Date('2030-01-01T00:00:00.000Z') };
-const banCache = new Keyv({ store: mockBanStore, namespace: ViolationTypes.BAN, ttl: 0 });
+const banCache = new Keyv({ store: mockBanStore, namespace: 'ban-cache-v2', ttl: 0 });
 
 let app;
 let seq = 0;
