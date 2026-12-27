@@ -504,6 +504,13 @@ export const megabyte = 1024 * 1024;
  */
 export const mbToBytes = (mb: number): number => Math.floor(mb * megabyte);
 
+/**
+ * The MB value of a limit in bytes, as it was configured. `mbToBytes` floors to whole
+ * bytes, which is less than a millionth of a MB off, so keeping 5 decimals gives
+ * back any MB setting written with 5 decimals or fewer (0.3, not 0.2999992370605469).
+ */
+export const bytesToMb = (bytes: number): number => Number((bytes / megabyte).toFixed(5));
+
 const defaultSizeLimit = mbToBytes(512);
 const defaultSkillImportSizeLimit = mbToBytes(50);
 const defaultTokenLimit = 100000;

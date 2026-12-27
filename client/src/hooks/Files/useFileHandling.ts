@@ -5,7 +5,7 @@ import { useToastContext } from '@librechat/client';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRecoilValue, useSetRecoilState } from 'recoil';
 import {
-  megabyte,
+  bytesToMb,
   QueryKeys,
   Constants,
   EToolResources,
@@ -193,7 +193,7 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
     if (oversized.length > 0) {
       setError(
         localize('com_error_files_skipped_size', {
-          0: `${(endpointFileConfig.fileSizeLimit ?? 0) / megabyte}`,
+          0: `${bytesToMb(endpointFileConfig.fileSizeLimit ?? 0)}`,
           1: oversized.join(', '),
         }),
       );

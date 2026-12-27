@@ -2,7 +2,9 @@
 /**
  * Mutation check for the behavior that came with the dependency and runtime updates:
  * - upload limits set in MB become whole bytes before multer sees them, and are enforced;
- * - a conversation-import limit set in bytes is floored to whole bytes too;
+ * - a limit in bytes is shown in MB as it was configured (0.3, not 0.2999992370605469);
+ * - a conversation-import limit set in bytes is floored to whole bytes too, and one below a
+ *   whole byte stops startup;
  * - DOMPurify 3.5 can return no fragment: the config HTML text sanitizer then gives '' and
  *   the mermaid sanitizer throws its own error;
  * - the package-lock.json minimum-version check finds a copy below its floor, nested ones too.
@@ -53,6 +55,16 @@ const CONFIG_HTML_SPEC = {
   spec: 'src/utils/__tests__/configHtml.test.ts',
   args: ['--coverage=false'],
 };
+const VALIDATE_FILES_SPEC = {
+  cwd: join(ROOT, 'client'),
+  spec: 'src/utils/__tests__/validateFiles.spec.ts',
+  args: ['--coverage=false'],
+};
+const FILE_HANDLING_SPEC = {
+  cwd: join(ROOT, 'client'),
+  spec: 'src/hooks/Files/__tests__/useFileHandling.test.ts',
+  args: ['--coverage=false'],
+};
 const MERMAID_SPEC = {
   cwd: join(ROOT, 'client'),
   spec: 'src/utils/__tests__/mermaid.test.ts',
@@ -79,7 +91,7 @@ const MUTANTS = [
   },
   {
     id: 'U2',
-    name: 'an MB limit is rounded up instead of floored',
+    name: 'an MB limit is taken up to the next byte instead of floored',
     file: FILE_CONFIG,
     find: 'export const mbToBytes = (mb: number): number => Math.floor(mb * megabyte);',
     replace: 'export const mbToBytes = (mb: number): number => Math.ceil(mb * megabyte);',
@@ -93,12 +105,44 @@ const MUTANTS = [
     id: 'U3',
     name: 'a fractional conversation-import limit in bytes is no longer floored',
     file: IMPORT_LIMIT,
-    find: '  return Math.floor(parsed);',
-    replace: '  return parsed;',
+    find: '  const bytes = Math.floor(parsed);',
+    replace: '  const bytes = parsed;',
     run: IMPORT_SPEC,
     kills: [
       'resolveImportMaxFileSize floors a fractional number of bytes, the only kind of limit multer accepts',
     ],
+  },
+  {
+    id: 'U4',
+    name: 'a limit in bytes is shown in MB as the raw quotient, not the setting',
+    file: FILE_CONFIG,
+    find: 'export const bytesToMb = (bytes: number): number => Number((bytes / megabyte).toFixed(5));',
+    replace: 'export const bytesToMb = (bytes: number): number => bytes / megabyte;',
+    run: VALIDATE_FILES_SPEC,
+    kills: [
+      'validateFiles names a fractional MB file size limit as configured, not as its whole bytes',
+      'validateFiles names a fractional MB total size limit as configured, not as its whole bytes',
+    ],
+  },
+  {
+    id: 'U5',
+    name: 'the skipped-file message shows the MB limit as the raw quotient, not the setting',
+    file: FILE_CONFIG,
+    find: 'export const bytesToMb = (bytes: number): number => Number((bytes / megabyte).toFixed(5));',
+    replace: 'export const bytesToMb = (bytes: number): number => bytes / megabyte;',
+    run: FILE_HANDLING_SPEC,
+    kills: [
+      'useFileHandling endpointOverride names a fractional MB size limit as configured when it skips a file',
+    ],
+  },
+  {
+    id: 'U6',
+    name: 'a conversation-import limit below one byte no longer stops startup',
+    file: IMPORT_LIMIT,
+    find: '  if (bytes < 1) {',
+    replace: '  if (false) {',
+    run: IMPORT_SPEC,
+    kills: ['resolveImportMaxFileSize refuses to start when the value is less than one whole byte'],
   },
   {
     id: 'N1',

@@ -3,7 +3,7 @@
   "version": "0.2.14-beta",
   "librechatVersion": "v0.8.8-rc3",
   "description": "",
-  "packageManager": "npm@11.13.0",
+  "packageManager": "npm@11.21.3",
   "workspaces": [
     "api",
     "client",

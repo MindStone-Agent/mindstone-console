@@ -21,6 +21,13 @@ describe('resolveImportMaxFileSize', () => {
     expect(resolveImportMaxFileSize()).toBe(1048576);
   });
 
+  it('refuses to start when the value is less than one whole byte', () => {
+    process.env.CONVERSATION_IMPORT_MAX_FILE_SIZE_BYTES = '0.5';
+    expect(() => resolveImportMaxFileSize()).toThrow(
+      'CONVERSATION_IMPORT_MAX_FILE_SIZE_BYTES="0.5" is less than one byte',
+    );
+  });
+
   it('floors a fractional number of bytes, the only kind of limit multer accepts', () => {
     process.env.CONVERSATION_IMPORT_MAX_FILE_SIZE_BYTES = '1048576.9';
     expect(resolveImportMaxFileSize()).toBe(1048576);

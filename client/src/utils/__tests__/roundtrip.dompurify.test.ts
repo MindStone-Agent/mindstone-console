@@ -1,7 +1,7 @@
 /* eslint jest/expect-expect: ["warn", { "assertFunctionNames": ["expect", "expectRecorded"] }] */
 /**
  * Round-trip rows for the Console's DOMPurify paths in the browser bundle (run here
- * under jsdom): the SVG icon sanitizer on every real SVG in client/public/assets,
+ * under jsdom): the SVG icon sanitizer on the listed real SVGs in client/public/assets,
  * the mermaid sanitizer on real mermaid output (captured with
  * scripts/roundtrip/capture-mermaid-svg.mjs), and the config HTML sanitizers on a
  * markup corpus. Each row compares the output, byte for byte, with a recorded file
@@ -12,7 +12,7 @@
  * in client, and review the diff of `__roundtrip__/expected/`.
  */
 import { join } from 'node:path';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import {
   CONFIG_HTML_BLOCK_TAGS,
   CONFIG_HTML_CLASS_ATTR,
@@ -27,6 +27,36 @@ import { sanitizeSvg } from '../svg';
 const FIXTURES = join(__dirname, '__roundtrip__');
 const EXPECTED = join(FIXTURES, 'expected');
 const ASSETS = join(__dirname, '..', '..', '..', 'public', 'assets');
+
+/** The asset SVGs these rows read, pinned so a new asset doesn't change a parser row. */
+const ASSET_SVGS = [
+  'azure-ai-search.svg',
+  'bfl-ai.svg',
+  'c.svg',
+  'calculator.svg',
+  'cplusplus.svg',
+  'deepseek.svg',
+  'fortran.svg',
+  'gemini_image_gen.svg',
+  'go.svg',
+  'google-palm.svg',
+  'google-search.svg',
+  'google.svg',
+  'helicone.svg',
+  'huggingface.svg',
+  'langfuse-icon-monochrome.svg',
+  'logo.svg',
+  'nodedotjs.svg',
+  'openai.svg',
+  'php.svg',
+  'python.svg',
+  'qwen.svg',
+  'r.svg',
+  'rust.svg',
+  'stability-ai.svg',
+  'tavily.svg',
+  'tsnode.svg',
+];
 
 /** Compares `actual` with the recorded file `name`, or records it when UPDATE_ROUNDTRIP=1. */
 function expectRecorded(name: string, actual: string): void {
@@ -54,14 +84,10 @@ const corpus = (): string[] => {
 };
 
 describe('DOMPurify round trip', () => {
-  test('every asset SVG sanitizes (sanitizeSvg) to the recorded output', () => {
-    const names = readdirSync(ASSETS)
-      .filter((name) => name.endsWith('.svg'))
-      .sort();
-    expect(names.length).toBeGreaterThanOrEqual(20);
-    const out = names
-      .map((name) => `## ${name}\n${sanitizeSvg(readText(join(ASSETS, name)))}\n`)
-      .join('');
+  test('each listed asset SVG sanitizes (sanitizeSvg) to the recorded output', () => {
+    const out = ASSET_SVGS.map(
+      (name) => `## ${name}\n${sanitizeSvg(readText(join(ASSETS, name)))}\n`,
+    ).join('');
     expectRecorded('assets-svg.out.txt', out);
   });
 
