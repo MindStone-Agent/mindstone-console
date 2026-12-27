@@ -225,6 +225,17 @@ const A32 = account(
 const A33 = account(
   'A33 her logout, then her own sign-in by the form in the same tab and a reload, keep the mark of a paste she sent and its pending discard',
 );
+/** The two rows that keep the sent-paste marks on sign-out and on a fresh load as another account. */
+const LEDGER_KEPT_ON_SIGN_OUT = [
+  CLIENT,
+  'src/data-provider/Auth/__tests__/logout.spec.tsx',
+  'signing out keeps the sent-paste ledger, which only ever stops a cleanup from deleting a sent paste',
+];
+const LEDGER_KEPT_ON_FRESH_LOAD = [
+  CLIENT,
+  'src/hooks/__tests__/AuthContext.spec.tsx',
+  'AuthContextProvider: the session answers for another account the fresh load keeps the sent-paste ledger, which only ever stops a deletion',
+];
 const A27 = account(
   'A27 a form sign-in writes its account as the owner of the saved data (regression pin)',
 );
@@ -861,7 +872,7 @@ const MUTANTS = [
           "  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER) || key === 'librechat-submitted-paste-file-ids',\n",
       },
     ],
-    kills: [A33],
+    kills: [A33, LEDGER_KEPT_ON_SIGN_OUT, LEDGER_KEPT_ON_FRESH_LOAD],
   },
   {
     id: 'MS39',
