@@ -1,5 +1,6 @@
 import { atomFamily } from 'jotai/utils';
 import { atom, getDefaultStore } from 'jotai';
+import { LocalStorageKeys } from 'librechat-data-provider';
 import type { TMessage, TContextUsageEvent } from 'librechat-data-provider';
 import type { BranchTotals, BranchUsage } from '~/utils/tokens';
 import { EMPTY_BRANCH, EMPTY_USAGE } from '~/utils/tokens';
@@ -8,7 +9,7 @@ import { createStorageAtom } from './jotai-utils';
 /** Sticky preference: does the context popover open with the breakdown showing?
  *  The gauge alone is the default; a user who wants the detail sets it once. */
 export const contextBreakdownExpandedAtom = createStorageAtom<boolean>(
-  'contextBreakdownExpanded',
+  LocalStorageKeys.CONTEXT_BREAKDOWN_EXPANDED,
   false,
 );
 

@@ -4369,6 +4369,56 @@ export enum LocalStorageKeys {
   PLAYBACK_RATE = 'playbackRate',
   CACHE_TTS = 'cacheTTS',
   USERNAME_DISPLAY = 'UsernameDisplay',
+  /** Whether the pinned chats section is expanded */
+  PINNED_SECTION_EXPANDED = 'pinnedSectionExpanded',
+  /** Whether the projects section is expanded */
+  PROJECTS_SECTION_EXPANDED = 'projectsSectionExpanded',
+  /** Whether the projects section was toggled by hand */
+  PROJECTS_SECTION_TOGGLED = 'projectsSectionToggled',
+  /** Whether the chat list is expanded */
+  CHATS_EXPANDED = 'chatsExpanded',
+  /** Whether the chat scrolls to new messages */
+  AUTO_SCROLL = 'autoScroll',
+  /** 12 or 24 hour clock */
+  CLOCK_FORMAT = 'clockFormat',
+  /** Text size */
+  FONT_SIZE = 'fontSize',
+  /** The banners dismissed */
+  HIDE_BANNER_HINT = 'hideBannerHint',
+  /** Keyboard shortcuts changed in the settings */
+  CUSTOM_KEYBOARD_SHORTCUTS = 'customKeyboardShortcuts',
+  /** Whether keyboard shortcuts are on */
+  KEYBOARD_SHORTCUTS_ENABLED = 'keyboardShortcutsEnabled',
+  /** Which tool buttons the composer shows, in order */
+  CHAT_BADGES = 'chatBadges',
+  /** Whether choosing a prompt sends it at once */
+  AUTO_SEND_PROMPTS = 'autoSendPrompts',
+  /** Whether a prompt's new version becomes its production version */
+  ALWAYS_MAKE_PROD = 'alwaysMakeProd',
+  /** The prompt editor's view */
+  PROMPTS_EDITOR_MODE = 'promptsEditorMode',
+  /** Whether a reply's thinking is shown */
+  SHOW_THINKING = 'showThinking',
+  /** Whether replies stream smoothly */
+  SMOOTH_STREAMING = 'smoothStreaming',
+  /** Whether the open chat is temporary */
+  IS_TEMPORARY = 'isTemporary',
+  /** Whether a new chat starts as temporary */
+  DEFAULT_TEMPORARY_CHAT = 'defaultTemporaryChat',
+  /** Whether the context breakdown is expanded */
+  CONTEXT_BREAKDOWN_EXPANDED = 'contextBreakdownExpanded',
+  /** First day of the week */
+  WEEK_START = 'weekStart',
+  /** The side panel open last */
+  ACTIVE_PANEL = 'side:active-panel',
+  /** Size of a shared chat's artifacts panel */
+  SHARE_ARTIFACTS_PANEL_SIZE = 'share:artifacts-panel-size',
+  /** Default size of a shared chat's artifacts panel */
+  SHARE_ARTIFACTS_PANEL_SIZE_DEFAULT = 'share:artifacts-panel-size-default',
+  /** The MindStone theme */
+  MS_THEME = 'ms-theme',
+  /** The MindStone theme's light or dark mode */
+  MS_THEME_MODE = 'ms-theme-mode',
 }
 
 const DISPLAY = 'a display preference of this browser, like the theme; it holds no content';
@@ -4435,9 +4485,78 @@ export const LOCAL_STORAGE_KEYS_NOT_PER_USER: Partial<Record<LocalStorageKeys, s
   [LocalStorageKeys.PLAYBACK_RATE]: SPEECH,
   [LocalStorageKeys.CACHE_TTS]: SPEECH,
   [LocalStorageKeys.USERNAME_DISPLAY]: DISPLAY,
+  [LocalStorageKeys.PINNED_SECTION_EXPANDED]: DISPLAY,
+  [LocalStorageKeys.PROJECTS_SECTION_EXPANDED]: DISPLAY,
+  [LocalStorageKeys.PROJECTS_SECTION_TOGGLED]: DISPLAY,
+  [LocalStorageKeys.CHATS_EXPANDED]: DISPLAY,
+  [LocalStorageKeys.AUTO_SCROLL]: DISPLAY,
+  [LocalStorageKeys.CLOCK_FORMAT]: DISPLAY,
+  [LocalStorageKeys.FONT_SIZE]: DISPLAY,
+  [LocalStorageKeys.HIDE_BANNER_HINT]:
+    "which of the app's banners were dismissed; display, with no content",
+  [LocalStorageKeys.CUSTOM_KEYBOARD_SHORTCUTS]: INPUT,
+  [LocalStorageKeys.KEYBOARD_SHORTCUTS_ENABLED]: INPUT,
+  [LocalStorageKeys.CHAT_BADGES]:
+    'which tool buttons the composer shows, and in what order; the tool toggles themselves are cleared, and this holds no content',
+  [LocalStorageKeys.ALWAYS_MAKE_PROD]:
+    "whether a prompt's new version becomes its production version when saved; one account's choice, with no content",
+  [LocalStorageKeys.PROMPTS_EDITOR_MODE]: DISPLAY,
+  [LocalStorageKeys.SHOW_THINKING]: DISPLAY,
+  [LocalStorageKeys.SMOOTH_STREAMING]: DISPLAY,
+  [LocalStorageKeys.CONTEXT_BREAKDOWN_EXPANDED]: DISPLAY,
+  [LocalStorageKeys.WEEK_START]: DISPLAY,
+  [LocalStorageKeys.ACTIVE_PANEL]: DISPLAY,
+  [LocalStorageKeys.SHARE_ARTIFACTS_PANEL_SIZE]: DISPLAY,
+  [LocalStorageKeys.SHARE_ARTIFACTS_PANEL_SIZE_DEFAULT]: DISPLAY,
+  [LocalStorageKeys.MS_THEME]: DISPLAY,
+  [LocalStorageKeys.MS_THEME_MODE]: DISPLAY,
   [LocalStorageKeys.SUBMITTED_PASTES]:
     'the file ids of sent pastes, read only by readSubmittedPastes (client/src/utils/files.ts:741), which only ever stops a cleanup from deleting a sent paste; a second reader that did anything else would break this rule',
 };
+
+/**
+ * The `LocalStorageKeys` the client also writes with text after them: an index, a conversation id, a
+ * tab id, or a `_TIMESTAMP` suffix. A key that starts with one of these is that key's.
+ */
+export const LOCAL_STORAGE_KEY_FAMILIES = [
+  LocalStorageKeys.TEXT_DRAFT,
+  LocalStorageKeys.FILES_DRAFT,
+  LocalStorageKeys.ASST_ID_PREFIX,
+  LocalStorageKeys.AGENT_ID_PREFIX,
+  LocalStorageKeys.LAST_CONVO_SETUP,
+  LocalStorageKeys.LAST_MCP_,
+  LocalStorageKeys.LAST_CODE_TOGGLE_,
+  LocalStorageKeys.LAST_WEB_SEARCH_TOGGLE_,
+  LocalStorageKeys.LAST_FILE_SEARCH_TOGGLE_,
+  LocalStorageKeys.LAST_ARTIFACTS_TOGGLE_,
+  LocalStorageKeys.LAST_SKILLS_TOGGLE_,
+  LocalStorageKeys.LAST_MEMORY_TOGGLE_,
+  LocalStorageKeys.PIN_MCP_,
+  LocalStorageKeys.PIN_WEB_SEARCH_,
+  LocalStorageKeys.PIN_CODE_INTERPRETER_,
+  LocalStorageKeys.TAB_PRESENCE_,
+] as const;
+
+/** A `LocalStorageKeys` value the client writes with text after it. */
+export type LocalStorageKeyFamily = (typeof LOCAL_STORAGE_KEY_FAMILIES)[number];
+
+/**
+ * Key prefixes a library builds its own keys under, written through the client's write helper and
+ * kept when a session's client state is cleared, each with the reason.
+ */
+export const KEPT_LOCAL_STORAGE_KEY_FAMILIES = {
+  'react-resizable-panels:':
+    "the side panel's layout, saved by react-resizable-panels; a display preference, with no content",
+} as const;
+
+/** A key under one of `KEPT_LOCAL_STORAGE_KEY_FAMILIES`. */
+export type KeptLocalStorageKey = `${keyof typeof KEPT_LOCAL_STORAGE_KEY_FAMILIES}${string}`;
+
+/** Every key the client may write to localStorage: a `LocalStorageKeys` value, one of its families, or a kept library key. */
+export type LocalStorageKey =
+  | LocalStorageKeys
+  | `${LocalStorageKeyFamily}${string}`
+  | KeptLocalStorageKey;
 
 export enum ForkOptions {
   /** Key for direct path option */

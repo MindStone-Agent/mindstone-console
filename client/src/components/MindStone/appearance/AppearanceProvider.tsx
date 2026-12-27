@@ -20,6 +20,7 @@ import {
   useState,
 } from 'react';
 import { useTheme } from '@librechat/client';
+import type { LocalStorageKey } from 'librechat-data-provider';
 import type { ReactNode } from 'react';
 import type { Appearance, AppearanceField, ModeChoice, ThemeChoice } from './appearance';
 import {
@@ -69,7 +70,7 @@ const storage = {
       return null;
     }
   },
-  set: (key: string, value: string) => {
+  set: (key: LocalStorageKey, value: string) => {
     try {
       saveLocalStorageItem(key, value);
     } catch {

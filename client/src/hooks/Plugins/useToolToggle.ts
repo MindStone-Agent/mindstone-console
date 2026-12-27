@@ -1,8 +1,8 @@
 import { useState, useRef, useCallback, useMemo, useEffect } from 'react';
 import debounce from 'lodash/debounce';
 import { useRecoilState } from 'recoil';
-import { Constants, LocalStorageKeys } from 'librechat-data-provider';
-import type { VerifyToolAuthResponse } from 'librechat-data-provider';
+import { Constants } from 'librechat-data-provider';
+import type { LocalStorageKeyFamily, VerifyToolAuthResponse } from 'librechat-data-provider';
 import type { UseQueryOptions } from '@tanstack/react-query';
 import { useVerifyAgentToolAuth, useGetStartupConfig } from '~/data-provider';
 import { saveLocalStorageItem } from '~/utils/localStorage';
@@ -16,7 +16,7 @@ interface UseToolToggleOptions {
   conversationId?: string | null;
   storageContextKey?: string;
   toolKey: string;
-  localStorageKey: LocalStorageKeys;
+  localStorageKey: LocalStorageKeyFamily;
   isAuthenticated?: boolean;
   setIsDialogOpen?: (open: boolean) => void;
   /** Options for auth verification */
@@ -54,7 +54,7 @@ export function useToolToggle({
   );
 
   const toolKey = useMemo(() => _toolKey, [_toolKey]);
-  const storageKey = useMemo(() => `${localStorageKey}${key}`, [localStorageKey, key]);
+  const storageKey = useMemo(() => `${localStorageKey}${key}` as const, [localStorageKey, key]);
 
   // The actual current value comes from ephemeralAgent
   const toolValue = useMemo(() => {
@@ -143,7 +143,7 @@ export function useToolToggle({
 
       // Dual-write to environment key for new conversation defaults
       if (storageContextKey) {
-        const envKey = `${localStorageKey}${storageContextKey}`;
+        const envKey = `${localStorageKey}${storageContextKey}` as const;
         saveLocalStorageItem(envKey, JSON.stringify(value));
         setTimestamp(envKey);
       }

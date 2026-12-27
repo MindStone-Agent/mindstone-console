@@ -1,9 +1,12 @@
 import {
   LocalStorageKeys,
+  LOCAL_STORAGE_KEY_FAMILIES,
+  KEPT_LOCAL_STORAGE_KEY_FAMILIES,
   LOCAL_STORAGE_KEYS_NOT_PER_USER,
   TConversation,
   isUUID,
 } from 'librechat-data-provider';
+import type { LocalStorageKey } from 'librechat-data-provider';
 import { accountIdOf } from './redirect';
 
 /** The keys, and key prefixes, one account's own client state is kept under: every
@@ -14,7 +17,7 @@ const PER_USER_STORAGE_KEYS = (Object.values(LocalStorageKeys) as string[]).filt
 );
 
 /** Whether `key` is one of the per-user keys, or starts with one. */
-const isPerUserStorageKey = (key: string): boolean =>
+export const isPerUserStorageKey = (key: string): boolean =>
   PER_USER_STORAGE_KEYS.some((prefix) => key.startsWith(prefix));
 
 /** Whether localStorage holds any account's own client state: a per-user key other than the owner (console #268). */
@@ -57,6 +60,19 @@ export function recordStorageOwner(user: { id?: unknown; _id?: unknown } | null 
     localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, id);
   } catch {
     // Storage that can't be written holds no per-user data either.
+  }
+}
+
+/**
+ * Whether the browser's per-user data already belongs to `account`, an account id as `accountIdOf` writes it: the
+ * owner names it. An empty account, no owner, or storage that can't be read is not owned, so the caller clears.
+ */
+export function storageOwnedBy(account: string): boolean {
+  if (account === '') return false;
+  try {
+    return localStorage.getItem(LocalStorageKeys.STORAGE_OWNER) === account;
+  } catch {
+    return false;
   }
 }
 
@@ -115,29 +131,74 @@ export function storageOwnedByThisTab(): boolean {
   }
 }
 
+/** Every `LocalStorageKeys` value, for the write helper's check. */
+const LISTED_STORAGE_KEYS = new Set<string>(Object.values(LocalStorageKeys));
+
+/** The prefixes a listed key may be written under with text after it: the enum's families and the kept library keys. */
+const LISTED_STORAGE_KEY_PREFIXES: readonly string[] = [
+  ...LOCAL_STORAGE_KEY_FAMILIES,
+  ...Object.keys(KEPT_LOCAL_STORAGE_KEY_FAMILIES),
+];
+
+/** Whether the client may write `key`: a `LocalStorageKeys` value, a key in one of its families, or a kept library key. */
+export const isListedStorageKey = (key: string): boolean =>
+  LISTED_STORAGE_KEYS.has(key) ||
+  LISTED_STORAGE_KEY_PREFIXES.some((prefix) => key.startsWith(prefix));
+
+/** Why a write was refused: a key on no list, or a per-user key while the owner is another account or none. */
+export type RefusedWriteBucket = 'unlisted key' | 'owner guard';
+
+/** The refusals already logged in this page, one line per bucket and key. */
+const refusalsLogged = new Set<string>();
+
+/** Logs a refused write once per bucket and key in this page, under a fixed prefix a journey can count. */
+function logRefusedWrite(bucket: RefusedWriteBucket, key: string): void {
+  const entry = `${bucket}\n${key}`;
+  if (refusalsLogged.has(entry)) {
+    return;
+  }
+  refusalsLogged.add(entry);
+  console.warn(`localStorage write refused [${bucket}]: ${key}`);
+}
+
+/** Forgets which refusals this page logged; for tests, whose page outlives one row. */
+export function resetRefusedWriteLogForTests(): void {
+  refusalsLogged.clear();
+}
+
 /**
- * The one way the client writes localStorage (console #268). A per-user key is written only while this tab owns the
- * browser's per-user data (`storageOwnedByThisTab`); any other key is written as `setItem` writes it. Says whether it
- * wrote; throws what `setItem` throws.
+ * Every localStorage write the client makes, typed or not (console #268). A key on no list is refused and logged, so
+ * a key missing from the lists fails closed. A per-user key is written only while this tab owns the browser's
+ * per-user data (`storageOwnedByThisTab`). Says whether it wrote; throws what `setItem` throws.
  */
-export function saveLocalStorageItem(key: string, value: string): boolean {
+function saveListedItem(key: string, value: string): boolean {
   if (key === LocalStorageKeys.STORAGE_OWNER) {
     // Written only by `recordStorageOwner`, which clears first when it changes.
     return false;
   }
+  if (!isListedStorageKey(key)) {
+    logRefusedWrite('unlisted key', key);
+    return false;
+  }
   if (isPerUserStorageKey(key) && !storageOwnedByThisTab()) {
     noteRefusedSave();
+    logRefusedWrite('owner guard', key);
     return false;
   }
   localStorage.setItem(key, value);
   return true;
 }
 
-/** localStorage for a library that takes a storage object, with its writes through `saveLocalStorageItem`. */
+/** The one way the client writes localStorage (console #268), for a key the lists name (`LocalStorageKey`). */
+export function saveLocalStorageItem(key: LocalStorageKey, value: string): boolean {
+  return saveListedItem(key, value);
+}
+
+/** localStorage for a library that takes a storage object and names its own keys: its writes pass the same checks. */
 export const guardedLocalStorage = {
   getItem: (key: string): string | null => localStorage.getItem(key),
   setItem: (key: string, value: string): void => {
-    saveLocalStorageItem(key, value);
+    saveListedItem(key, value);
   },
   removeItem: (key: string): void => localStorage.removeItem(key),
 };

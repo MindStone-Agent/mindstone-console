@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useMemo, useState, ReactNode } from 'react';
+import { LocalStorageKeys } from 'librechat-data-provider';
 import { saveLocalStorageItem } from '~/utils/localStorage';
 
-const STORAGE_KEY = 'side:active-panel';
+const STORAGE_KEY = LocalStorageKeys.ACTIVE_PANEL;
 export const DEFAULT_PANEL = 'conversations';
 
 function getInitialActivePanel(): string {

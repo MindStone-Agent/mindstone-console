@@ -3,8 +3,8 @@ import { useDrop } from 'react-dnd';
 import { useRecoilValue } from 'recoil';
 import * as Ariakit from '@ariakit/react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Constants, QueryKeys } from 'librechat-data-provider';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { Constants, QueryKeys, LocalStorageKeys } from 'librechat-data-provider';
 import {
   ChevronDown,
   ChevronRight,
@@ -390,9 +390,12 @@ const ProjectsSection = ({ toggleNav, isAuthenticated }: ProjectsSectionProps) =
   const localize = useLocalize();
   const navigate = useNavigate();
   const location = useLocation();
-  const [storedExpanded, setStoredExpanded] = useLocalStorage('projectsSectionExpanded', true);
+  const [storedExpanded, setStoredExpanded] = useLocalStorage(
+    LocalStorageKeys.PROJECTS_SECTION_EXPANDED,
+    true,
+  );
   const [hasToggledSection, setHasToggledSection] = useLocalStorage(
-    'projectsSectionToggled',
+    LocalStorageKeys.PROJECTS_SECTION_TOGGLED,
     false,
   );
   const [isCreateOpen, setIsCreateOpen] = useState(false);

@@ -1,4 +1,5 @@
 import { atom } from 'recoil';
+import { LocalStorageKeys } from 'librechat-data-provider';
 import { atomWithLocalStorage } from '~/store/utils';
 import { PromptsEditorMode } from '~/common';
 
@@ -16,11 +17,11 @@ const staticAtoms = {
 
 // Atoms with localStorage
 const localStorageAtoms = {
-  autoSendPrompts: atomWithLocalStorage('autoSendPrompts', true),
-  alwaysMakeProd: atomWithLocalStorage('alwaysMakeProd', true),
+  autoSendPrompts: atomWithLocalStorage(LocalStorageKeys.AUTO_SEND_PROMPTS, true),
+  alwaysMakeProd: atomWithLocalStorage(LocalStorageKeys.ALWAYS_MAKE_PROD, true),
   // Editor mode
   promptsEditorMode: atomWithLocalStorage<PromptsEditorMode>(
-    'promptsEditorMode',
+    LocalStorageKeys.PROMPTS_EDITOR_MODE,
     PromptsEditorMode.SIMPLE,
   ),
 };

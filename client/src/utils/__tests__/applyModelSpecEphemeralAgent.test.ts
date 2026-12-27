@@ -1,5 +1,5 @@
 import { Constants, LocalStorageKeys } from 'librechat-data-provider';
-import type { TModelSpec, TEphemeralAgent } from 'librechat-data-provider';
+import type { TModelSpec, TEphemeralAgent, LocalStorageKeyFamily } from 'librechat-data-provider';
 import { applyModelSpecEphemeralAgent } from '../endpoints';
 import { setTimestamp } from '../timestamps';
 
@@ -27,8 +27,12 @@ const createModelSpec = (overrides: Partial<TModelSpec> = {}): TModelSpec =>
   }) as TModelSpec;
 
 /** Write a value + fresh timestamp to localStorage (simulates a user toggle) */
-function writeToolToggle(storagePrefix: string, convoId: string, value: unknown): void {
-  const key = `${storagePrefix}${convoId}`;
+function writeToolToggle(
+  storagePrefix: LocalStorageKeyFamily,
+  convoId: string,
+  value: unknown,
+): void {
+  const key = `${storagePrefix}${convoId}` as const;
   localStorage.setItem(key, JSON.stringify(value));
   setTimestamp(key);
 }

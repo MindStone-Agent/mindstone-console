@@ -92,7 +92,7 @@ export function mapEndpoints(endpointsConfig: t.TEndpointsConfig) {
   );
 }
 
-const firstLocalConvoKey = LocalStorageKeys.LAST_CONVO_SETUP + '_0';
+const firstLocalConvoKey = `${LocalStorageKeys.LAST_CONVO_SETUP}_0` as const;
 
 /**
  * Ensures the last selected model stays up to date, as conversation may

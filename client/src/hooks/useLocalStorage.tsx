@@ -6,9 +6,13 @@
  */
 
 import { useEffect, useState } from 'react';
+import type { LocalStorageKey } from 'librechat-data-provider';
 import { saveLocalStorageItem } from '~/utils/localStorage';
 
-export default function useLocalStorage<T>(key: string, defaultValue: T): [T, (value: T) => void] {
+export default function useLocalStorage<T>(
+  key: LocalStorageKey,
+  defaultValue: T,
+): [T, (value: T) => void] {
   const [value, setValue] = useState(defaultValue);
 
   useEffect(() => {

@@ -32,7 +32,6 @@ describe('signing out', () => {
   });
 
   it.each([
-    ['the sent-paste ledger', 'librechat-submitted-paste-file-ids', '{"file-one":1}'],
     [
       "a tab's live record",
       'librechat-live-tab:tab-one',
@@ -50,5 +49,17 @@ describe('signing out', () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(localStorage.getItem(key)).toBeNull();
     expect(localStorage.getItem('unrelated-key')).toBe('keep-me');
+  });
+
+  it('keeps the sent-paste ledger, which only ever stops a cleanup from deleting a sent paste', async () => {
+    localStorage.setItem('librechat-submitted-paste-file-ids', '{"file-one":1}');
+    const { result } = renderHook(() => useLogoutUserMutation(), { wrapper });
+
+    act(() => {
+      result.current.mutate(undefined);
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(localStorage.getItem('librechat-submitted-paste-file-ids')).toBe('{"file-one":1}');
   });
 });
