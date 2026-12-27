@@ -26,12 +26,8 @@ const enable2FA = async (req, res) => {
 
     if (existingUser && existingUser.twoFactorEnabled) {
       const { token, backupCode } = req.body;
-      const result = await verifyOTPOrBackupCode({
-        user: existingUser,
-        token,
-        backupCode,
-        persistBackupUse: false,
-      });
+      /** A backup code used to re-enroll is spent, as it is everywhere else. */
+      const result = await verifyOTPOrBackupCode({ user: existingUser, token, backupCode });
 
       if (!result.verified) {
         const msg = result.message ?? 'TOTP token or backup code is required to re-enroll 2FA';

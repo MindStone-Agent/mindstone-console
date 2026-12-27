@@ -160,7 +160,7 @@ describe('two-factor credentials through the real auth router', () => {
     return { id, secret, codes };
   };
 
-  const enrol = async (id) => {
+  const enroll = async (id) => {
     const enable = await request(app).post('/api/auth/2fa/enable').set(as(id)).send({});
     expect(enable.status).toBe(200);
     const secret = new URL(enable.body.otpauthUrl).searchParams.get('secret');
@@ -184,7 +184,7 @@ describe('two-factor credentials through the real auth router', () => {
 
   it('R1b: new backup codes are 128-bit, each stored with its own salt, and sign in once', async () => {
     const id = await makeUser();
-    const { codes } = await enrol(id);
+    const { codes } = await enroll(id);
     expect(codes).toHaveLength(10);
     codes.forEach((code) => expect(code).toMatch(/^[a-f0-9]{32}$/));
     expect(new Set(codes).size).toBe(10);
@@ -208,7 +208,7 @@ describe('two-factor credentials through the real auth router', () => {
 
   it('R1c: regenerated codes are 128-bit and salted, and sign in', async () => {
     const id = await makeUser();
-    const { secret } = await enrol(id);
+    const { secret } = await enroll(id);
     const response = await request(app)
       .post('/api/auth/2fa/backup/regenerate')
       .set(as(id))
@@ -223,7 +223,7 @@ describe('two-factor credentials through the real auth router', () => {
 
   it('R1f: the regenerate answer carries the new codes once, and nothing stored', async () => {
     const id = await makeUser();
-    const { secret } = await enrol(id);
+    const { secret } = await enroll(id);
     const response = await request(app)
       .post('/api/auth/2fa/backup/regenerate')
       .set(as(id))
@@ -257,7 +257,7 @@ describe('two-factor credentials through the real auth router', () => {
 
   it('R1e: one backup code admits one of two sign-ins sent at once', async () => {
     const id = await makeUser();
-    const { codes } = await enrol(id);
+    const { codes } = await enroll(id);
     let arrived = 0;
     let release;
     const bothRead = new Promise((resolve) => {
@@ -288,5 +288,20 @@ describe('two-factor credentials through the real auth router', () => {
     expect(answers.map((answer) => answer.status).sort()).toEqual([200, 401]);
     const entry = (await stored(id)).backupCodes[0];
     expect(entry.used).toBe(true);
+  });
+  it('R1g: a backup code used to re-enroll is spent, and signs in no more', async () => {
+    const { id, codes } = await makeCurrentUser();
+    const reenroll = await request(app)
+      .post('/api/auth/2fa/enable')
+      .set(as(id))
+      .send({ backupCode: codes[0] });
+    expect(reenroll.status).toBe(200);
+    expect((await stored(id)).backupCodes[0].used).toBe(true);
+    expect(
+      (await request(app).post('/api/auth/2fa/enable').set(as(id)).send({ backupCode: codes[0] }))
+        .status,
+    ).toBe(401);
+    expect((await signIn(id, { backupCode: codes[0] })).status).toBe(401);
+    expect((await signIn(id, { backupCode: codes[1] })).status).toBe(200);
   });
 });

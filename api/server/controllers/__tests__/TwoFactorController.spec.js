@@ -88,7 +88,6 @@ describe('enable2FA', () => {
       user: existingUser,
       token: '123456',
       backupCode: undefined,
-      persistBackupUse: false,
     });
     expect(res.status).toHaveBeenCalledWith(200);
     const updateCall = mockUpdateUser.mock.calls[0][1];
@@ -98,7 +97,7 @@ describe('enable2FA', () => {
     expect(updateCall).not.toHaveProperty('totpSecret');
   });
 
-  it('allows re-enrollment with valid backup code (persistBackupUse: false)', async () => {
+  it('allows re-enrollment with a valid backup code, and spends it', async () => {
     const req = { user: { id: 'user1' }, body: { backupCode: 'backup123' } };
     const res = createRes();
     const existingUser = {
@@ -113,9 +112,11 @@ describe('enable2FA', () => {
 
     await enable2FA(req, res);
 
-    expect(mockVerifyOTPOrBackupCode).toHaveBeenCalledWith(
-      expect.objectContaining({ persistBackupUse: false }),
-    );
+    expect(mockVerifyOTPOrBackupCode).toHaveBeenCalledWith({
+      user: existingUser,
+      token: undefined,
+      backupCode: 'backup123',
+    });
     expect(res.status).toHaveBeenCalledWith(200);
   });
 
