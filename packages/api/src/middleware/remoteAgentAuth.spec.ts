@@ -521,6 +521,21 @@ describe('createRemoteAgentAuth', () => {
       expect(mockNext).not.toHaveBeenCalled();
     });
 
+    it('refuses a banned OIDC principal as a rejected token (console #316)', async () => {
+      setupOidcMocks({ sub: 'sub123', email: 'agent@test.com', exp: 9999999999 });
+      const deps = { ...makeDeps(), isAccountBanned: jest.fn().mockResolvedValue(true) };
+      const req = makeReq({ authorization: `Bearer ${FAKE_TOKEN}` });
+      const { res, status, json } = makeRes();
+
+      await createRemoteAgentAuth(asDeps(deps))(req as Request, res, mockNext);
+
+      expect(deps.isAccountBanned).toHaveBeenCalledWith('uid123');
+      expect(status).toHaveBeenCalledWith(401);
+      expect(json).toHaveBeenCalledWith({ error: 'Unauthorized' });
+      expect(deps.updateUser).not.toHaveBeenCalled();
+      expect(mockNext).not.toHaveBeenCalled();
+    });
+
     it('restores tenant context from the OIDC user before continuing', async () => {
       setupOidcMocks({ sub: 'sub123', email: 'agent@test.com' });
       const deps = makeDeps();
