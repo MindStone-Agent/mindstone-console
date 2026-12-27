@@ -81,9 +81,9 @@ const CONCURRENCY = [1, 3].map((n) =>
 );
 const CSV = (row) => `bounded spreadsheet CSV conversion ${row}`;
 const GOLDEN = (name) => `ordinary spreadsheets keep their text byte for byte ${name}`;
-const LOOP = [1, 2, 3, 4, 5].map(
-  (n) => `the server answers other requests while it reads a spreadsheet run ${n}`,
-);
+const LOOP = [
+  'the server reads a spreadsheet in a reader process of its own answers other requests while the reader is held, then answers with the text it read',
+];
 
 /**
  * Each mutant: one exact replacement, the spec that must kill it, the tests (full names) any of which

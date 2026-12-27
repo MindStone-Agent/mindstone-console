@@ -1,203 +1,153 @@
-import http from 'node:http';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { utils, write } from 'xlsx';
-import { spawn } from 'node:child_process';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import type { AddressInfo } from 'node:net';
-import type { ServerRequest } from '~/types';
-import { parseDocument } from './crud';
+import { execFileSync } from 'node:child_process';
+import { closeSync, constants, openSync } from 'node:fs';
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
+import type http from 'node:http';
+import type { FileHandle } from 'node:fs/promises';
+import type { ChildProcess, ForkOptions } from 'node:child_process';
+import {
+  createDocumentServer,
+  listen,
+  request,
+  sheetRow,
+  writeSheet,
+} from './spreadsheet.loop.helper';
 
 /**
- * The server answers other requests while it reads a spreadsheet. One HTTP server on loopback, in
- * this process, serves POST /extract (the real document parser on a sheet of about 250,000 cells,
- * inside every bound) and GET /ping. A separate process sends /ping every 25 ms, so its timers keep
- * running whatever the server's thread does. The row passes when at least three pings are sent while
- * /extract is open and the slowest of those takes under 150 ms. With the sheet read on the server's
- * own thread, as before, this row's slowest ping took 432 to 480 ms on a developer laptop (the
- * sheet alone held the thread for up to 1.15 s in other runs), so 150 ms is about three times below
- * that, and far above a ping's own 1 to 3 ms. It runs five times.
+ * The server reads a spreadsheet in a reader process of its own, not on its own thread, and its
+ * handlers answer other requests while that reader runs. One HTTP server on loopback, in this
+ * process, serves POST /extract (the real document parser) and GET /ping.
+ *
+ * The row counts and orders events; no clock decides it. The reader is held at a barrier: every
+ * process the parser forks gets one more preload, which opens a named pipe for reading and waits for
+ * its end before the reader's own code runs. The row:
+ * 1. sends POST /extract and waits for whichever comes first, a reader process started for the
+ *    sheet, or the answer. A sheet read on the server's own thread answers first and starts no
+ *    reader, so the row fails there;
+ * 2. opens the pipe for writing, which completes only once the reader holds it open: the reader is
+ *    running, at the barrier, and has not read the sheet;
+ * 3. sends GET /ping three times, one after another. Each must be answered while /extract is still
+ *    open and the reader is still alive;
+ * 4. closes the pipe, which releases the reader, and /extract answers 200 with the sheet's text.
+ * The reader can't pass the barrier before step 4, so steps 2 and 3 can't race it, whatever the
+ * machine's speed or load. The one clock involved is the reader's own deadline (60 s here), which a
+ * held reader comes nowhere near.
+ *
+ * The time bound (the slowest of the pings sent every 25 ms while a 250,000-cell sheet is read stays
+ * under 150 ms) is a gate script run on a dedicated machine, `npm run check:spreadsheet-loop`, not a
+ * CI row.
  *
  * Ports: MINDSTONE_SMOKE_PORT_BASE (default 49000) and up, the next free one in its block of 300.
- * With SPREADSHEET_LOOP_REPORT set to a path, the measurements are written there as JSON.
  */
 
-const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const THRESHOLD_MS = 150;
-const PING_EVERY_MS = 25;
-const MIN_OVERLAPPING_PINGS = 3;
-const RUNS = 5;
+const ROWS = 50;
+const PINGS = 3;
 
-/** The pinger: sends GET /ping every interval until told to stop, then reports each ping. */
-const PINGER = `
-const http = require('node:http');
-const [port, every] = process.argv.slice(1).map(Number);
-const pings = [];
-const pending = new Set();
-const ping = () => {
-  const sentAt = Date.now();
-  const started = performance.now();
-  const done = new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/ping', agent: false }, (res) => {
-      res.resume();
-      res.on('end', () => {
-        pings.push({ sentAt, ms: performance.now() - started });
-        resolve();
-      });
-    });
-    req.on('error', () => resolve());
-  });
-  pending.add(done);
-  done.then(() => pending.delete(done));
-};
-const timer = setInterval(ping, every);
-ping();
-process.send({ ready: true });
-process.on('message', async () => {
-  clearInterval(timer);
-  await Promise.all([...pending]);
-  process.send({ pings }, () => process.disconnect());
-});
-`;
+/* Above the reader's 60 s deadline, so a reader that never reached its barrier ends the row with
+ * the parser's own answer, not jest's timeout. */
+jest.setTimeout(90_000);
 
-type Ping = { sentAt: number; ms: number };
-
-jest.setTimeout(180_000);
-
-async function listen(server: http.Server): Promise<number> {
-  const base = Number(process.env.MINDSTONE_SMOKE_PORT_BASE ?? 49000);
-  for (let port = base; port < base + 300; port++) {
-    const bound = await new Promise<boolean>((resolve, reject) => {
-      const onError = (error: NodeJS.ErrnoException) => {
-        server.off('listening', onListening);
-        if (error.code === 'EADDRINUSE') resolve(false);
-        else reject(error);
-      };
-      const onListening = () => {
-        server.off('error', onError);
-        resolve(true);
-      };
-      server.once('error', onError);
-      server.once('listening', onListening);
-      server.listen(port, '127.0.0.1');
-    });
-    if (bound) return (server.address() as AddressInfo).port;
-  }
-  throw new Error(`No free port from ${base}`);
-}
-
-function extract(port: number): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const req = http.request(
-      { host: '127.0.0.1', port, method: 'POST', path: '/extract', agent: false },
-      (res) => {
-        res.resume();
-        res.on('end', () => resolve(res.statusCode ?? 0));
-      },
-    );
-    req.on('error', reject);
-    req.end();
-  });
-}
-
-/** Starts the pinger and resolves once its first ping is out, with a function that stops it. */
-function startPinger(port: number): Promise<() => Promise<Ping[]>> {
-  const child = spawn(process.execPath, ['-e', PINGER, String(port), String(PING_EVERY_MS)], {
-    env: {},
-    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
-  });
-  return new Promise((resolve, reject) => {
-    child.once('error', reject);
-    child.once('message', () =>
-      resolve(
-        () =>
-          new Promise<Ping[]>((done) => {
-            child.once('message', (reply: { pings: Ping[] }) => done(reply.pings));
-            child.send('stop');
-          }),
-      ),
-    );
-  });
-}
-
-describe('the server answers other requests while it reads a spreadsheet', () => {
+describe('the server reads a spreadsheet in a reader process of its own', () => {
   let directory: string;
   let filePath: string;
+  let barrier: string;
+  let preload: string;
   let server: http.Server;
   let port: number;
-  const runs: Array<{ sent: number; overlapping: number; slowestMs: number; extractMs: number }> =
-    [];
 
   beforeAll(async () => {
     directory = await mkdtemp(path.join(tmpdir(), 'spreadsheet-loop-'));
-    const rows = Array.from({ length: 12_499 }, (_, r) =>
-      Array.from({ length: 20 }, (_, c) => (c % 2 ? r * 20 + c : `v${r}_${c}`.padEnd(8, 'x'))),
-    );
-    const workbook = utils.book_new();
-    utils.book_append_sheet(workbook, utils.aoa_to_sheet(rows), 'Data');
-    filePath = path.join(directory, 'large.xlsx');
-    await writeFile(
-      filePath,
-      write(workbook, { type: 'buffer', bookType: 'xlsx', compression: true }),
-    );
-    server = http.createServer((req, res) => {
-      if (req.url === '/ping') {
-        res.end('pong');
-        return;
-      }
-      if (req.url === '/extract') {
-        parseDocument({
-          file: {
-            path: filePath,
-            originalname: 'large.xlsx',
-            mimetype: XLSX_MIME,
-          } as Express.Multer.File,
-          req: { config: { spreadsheetParsing: { timeoutMs: 60_000 } } } as Pick<
-            ServerRequest,
-            'config'
-          >,
-        }).then(
-          (result) => res.end(String(result.text.length)),
-          (error: Error) => {
-            res.statusCode = 500;
-            res.end(error.message);
-          },
-        );
-        return;
-      }
-      res.statusCode = 404;
-      res.end();
-    });
-    port = await listen(server);
+    filePath = await writeSheet(directory, ROWS);
+    barrier = path.join(directory, 'barrier');
+    execFileSync('mkfifo', [barrier]);
+    preload = path.join(directory, 'barrier.cjs');
+    await writeFile(preload, `require('node:fs').readFileSync(${JSON.stringify(barrier)});\n`);
+    server = createDocumentServer(filePath);
+    const base = Number(process.env.MINDSTONE_SMOKE_PORT_BASE ?? 49000);
+    port = await listen(server, base, base + 299);
   });
 
   afterAll(async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });
-    if (process.env.SPREADSHEET_LOOP_REPORT) {
-      await writeFile(
-        process.env.SPREADSHEET_LOOP_REPORT,
-        JSON.stringify({ port, thresholdMs: THRESHOLD_MS, runs }, null, 2),
-      );
-    }
   });
 
-  it.each(Array.from({ length: RUNS }, (_, i) => i + 1))('run %i', async () => {
-    const stop = await startPinger(port);
-    const startedAt = Date.now();
-    const status = await extract(port);
-    const endedAt = Date.now();
-    const pings = await stop();
-    const overlapping = pings.filter((p) => p.sentAt >= startedAt && p.sentAt <= endedAt);
-    const slowestMs = Math.max(0, ...overlapping.map((p) => p.ms));
-    runs.push({
-      sent: pings.length,
-      overlapping: overlapping.length,
-      slowestMs: Math.round(slowestMs * 10) / 10,
-      extractMs: endedAt - startedAt,
+  it('answers other requests while the reader is held, then answers with the text it read', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const childProcess = require('node:child_process') as typeof import('node:child_process');
+    const realFork = childProcess.fork;
+    const started: Array<{ modulePath: string; args: readonly string[]; child: ChildProcess }> = [];
+    let onStarted: () => void = () => undefined;
+    const readerStarted = new Promise<string>((resolve) => {
+      onStarted = () => resolve('reader started');
     });
-    expect(status).toBe(200);
-    expect(overlapping.length).toBeGreaterThanOrEqual(MIN_OVERLAPPING_PINGS);
-    expect(slowestMs).toBeLessThan(THRESHOLD_MS);
+    const fork = jest.spyOn(childProcess, 'fork').mockImplementation(((
+      modulePath: string,
+      args: readonly string[],
+      options: ForkOptions,
+    ) => {
+      const child = realFork(modulePath, args, {
+        ...options,
+        execArgv: [...(options?.execArgv ?? []), '--require', preload],
+      });
+      started.push({ modulePath, args, child });
+      onStarted();
+      return child;
+    }) as unknown as typeof realFork);
+
+    let answered = false;
+    const extract = request(port, 'POST', '/extract').finally(() => {
+      answered = true;
+    });
+    const answer = extract.then(() => 'answered');
+    let writer: Promise<FileHandle> | undefined;
+    try {
+      // 1. A reader process is started for the sheet before any answer.
+      await expect(Promise.race([readerStarted, answer])).resolves.toBe('reader started');
+      expect(started).toHaveLength(1);
+      const [{ modulePath, args, child }] = started;
+      expect(modulePath).toMatch(/[\\/]files[\\/]documents[\\/]spreadsheet-worker\.cjs$/);
+      expect(args).toEqual([filePath]);
+      expect(child.pid).toEqual(expect.any(Number));
+      expect(child.pid).not.toBe(process.pid);
+
+      // 2. The reader is running and held at the barrier.
+      writer = open(barrier, constants.O_WRONLY);
+      await expect(Promise.race([writer.then(() => 'held'), answer])).resolves.toBe('held');
+
+      // 3. The server's handlers answer while the reader is held.
+      const pings: Array<{ status: number; body: string }> = [];
+      for (let i = 0; i < PINGS; i++) {
+        pings.push(await request(port, 'GET', '/ping'));
+      }
+      expect(pings).toEqual(Array.from({ length: PINGS }, () => ({ status: 200, body: 'pong' })));
+      expect({ answered, exitCode: child.exitCode, signal: child.signalCode }).toEqual({
+        answered: false,
+        exitCode: null,
+        signal: null,
+      });
+
+      // 4. Released, the reader reads the sheet and the server answers with its text.
+      const handle = await writer;
+      writer = undefined;
+      await handle.close();
+      const { status, body } = await extract;
+      expect(status).toBe(200);
+      const { length, head } = JSON.parse(body) as { length: number; head: string };
+      const firstRow = `Data:\n${sheetRow(0).join(',')}\n`;
+      expect(head.slice(0, firstRow.length)).toBe(firstRow);
+      expect(length).toBeGreaterThan(ROWS * 20 * 2);
+    } finally {
+      fork.mockRestore();
+      if (writer) {
+        /* The row stopped with the barrier still up: a reader end opened without waiting lets a
+         * pending open for writing complete, and closing both ends releases the reader. */
+        const reader = openSync(barrier, constants.O_RDONLY | constants.O_NONBLOCK);
+        await (await writer).close();
+        closeSync(reader);
+      }
+      await extract.catch(() => undefined);
+    }
   });
 });
