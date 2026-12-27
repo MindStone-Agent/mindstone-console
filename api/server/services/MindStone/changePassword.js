@@ -11,6 +11,7 @@ const { passwordSchema } = require('~/strategies/validators');
 const { setAuthTokens } = require('~/server/services/AuthService');
 const accountIsBanned = require('~/cache/accountBan');
 const { isAccountBannedError } = require('./accountState');
+const { PASSWORD_HASH_ROUNDS } = require('./passwordHash');
 const { revokeSessions } = require('./users');
 const db = require('~/models');
 
@@ -48,7 +49,7 @@ async function changePasswordController(req, res) {
     if (await bcrypt.compare(newPassword, user.password)) {
       return res.status(400).json({ message: 'Choose a new password, not the current one.' });
     }
-    const hash = await bcrypt.hash(newPassword, await bcrypt.genSalt(10));
+    const hash = await bcrypt.hash(newPassword, await bcrypt.genSalt(PASSWORD_HASH_ROUNDS));
     await db.updateUser(user._id, {
       password: hash,
       mustChangePassword: false,

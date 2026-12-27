@@ -25,6 +25,7 @@ const {
 } = require('@librechat/data-schemas');
 const { requireCapability } = require('~/server/middleware/roles/capabilities');
 const { requireMindStoneAdmin } = require('~/server/services/MindStone/admin');
+const { PASSWORD_HASH_ROUNDS } = require('~/server/services/MindStone/passwordHash');
 const { requireJwtAuth } = require('~/server/middleware');
 const { usernameSchema, passwordSchema, MIN_PASSWORD_LENGTH } = require('~/strategies/validators');
 const {
@@ -205,7 +206,7 @@ router.post('/', requireManage, async (req, res) => {
           ...data,
           provider: 'local',
           emailVerified: true,
-          password: await bcrypt.hash(password, 10),
+          password: await bcrypt.hash(password, PASSWORD_HASH_ROUNDS),
           // A typed password must be changed too, so an Admin never keeps a way into the account.
           mustChangePassword: true,
           credentialsChangedAt: new Date(),
@@ -322,7 +323,7 @@ router.post('/:id/reset-password', requireManage, async (req, res) => {
     });
     const password = users.temporaryPassword();
     await db.updateUser(target._id.toString(), {
-      password: await bcrypt.hash(password, 10),
+      password: await bcrypt.hash(password, PASSWORD_HASH_ROUNDS),
       mustChangePassword: true,
       credentialsChangedAt: new Date(),
     });

@@ -57,6 +57,7 @@ const {
   AccountBannedError,
   isAccountBannedError,
 } = require('~/server/services/MindStone/accountState');
+const { PASSWORD_HASH_ROUNDS } = require('~/server/services/MindStone/passwordHash');
 const accountIsBanned = require('~/cache/accountBan');
 const { getAppConfig } = require('~/server/services/Config');
 const { sendEmail } = require('~/server/utils');
@@ -465,7 +466,7 @@ const registerUser = async (user, additionalData = {}) => {
     // Tenant administrators must be provisioned through a trusted administrative flow.
     const isFirstRegisteredUser = !tenantId && (await countUsers()) === 0;
 
-    const salt = bcrypt.genSaltSync(10);
+    const salt = bcrypt.genSaltSync(PASSWORD_HASH_ROUNDS);
     const newUserData = {
       provider: provider ?? 'local',
       email,
@@ -633,7 +634,7 @@ const resetPassword = async (userId, token, password) => {
       getUserById,
       compareToken: (candidate, storedHash) => bcrypt.compareSync(candidate, storedHash),
       unmatchedTokenHash: UNMATCHED_RESET_TOKEN_HASH,
-      hashPassword: (newPassword) => bcrypt.hashSync(newPassword, 10),
+      hashPassword: (newPassword) => bcrypt.hashSync(newPassword, PASSWORD_HASH_ROUNDS),
       /** MindStone Console #160: a password the person chose themselves clears a temporary one. */
       updateUser: (id, update, expectedState) =>
         updateUser(id, { ...update, mustChangePassword: false }, expectedState),
