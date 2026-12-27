@@ -1,10 +1,5 @@
 const express = require('express');
-const {
-  limiterCache,
-  createSetBalanceConfig,
-  createTwoFactorManagementLimiter,
-  forceRefreshCloudFrontAuthCookies,
-} = require('@librechat/api');
+const { createSetBalanceConfig, forceRefreshCloudFrontAuthCookies } = require('@librechat/api');
 const {
   resetPasswordRequestController,
   resetPasswordController,
@@ -19,6 +14,7 @@ const {
   enable2FA,
   verify2FA,
 } = require('~/server/controllers/TwoFactorController');
+const twoFactorManagementLimiter = require('~/server/middleware/limiters/twoFactorManagementLimiter');
 const { verify2FAWithTempToken } = require('~/server/controllers/auth/TwoFactorAuthController');
 const { logoutController } = require('~/server/controllers/auth/LogoutController');
 const { loginController } = require('~/server/controllers/auth/LoginController');
@@ -33,10 +29,6 @@ const setBalanceConfig = createSetBalanceConfig({
 });
 
 const router = express.Router();
-const twoFactorManagementLimiter = createTwoFactorManagementLimiter({
-  getAppConfig: () => getAppConfig({ baseOnly: true }),
-  store: limiterCache('two_factor_management_user_limiter'),
-});
 const getCloudFrontAuthCookieRefreshResult = (req, res) => {
   const warmedResult = req.cloudFrontAuthCookieRefreshResult;
   if (warmedResult && (warmedResult.attempted || !warmedResult.enabled)) {
