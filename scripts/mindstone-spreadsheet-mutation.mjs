@@ -365,8 +365,11 @@ const MUTANTS = [
     file: WORKBOOK,
     find: '    trimSheetRange(sheet, sheetUtils);',
     replace: '    void trimSheetRange;',
-    run: WORKBOOK_SPEC,
-    kills: [CSV('trims a declared range that outgrows the content before counting traversal')],
+    run: BOUNDS_SPEC,
+    build: 'api',
+    kills: [
+      `${BOUNDS} declared ranges that claim far more cells than they hold reads a sheet whose dimension claims 300,000 cells the same as with its true dimension`,
+    ],
   },
   {
     id: 'L2',

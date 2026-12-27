@@ -81,8 +81,9 @@ describe('spreadsheet bounds, through the real parser process', () => {
 
   describe('cells: 250,000 across the workbook', () => {
     it('reads a sheet of exactly 250,000 cells', async () => {
-      const text = await parse(xlsx(book([['Data', grid(12_500, 20)]])));
-      expect(text.startsWith('Data:\n1,1,1')).toBe(true);
+      await expect(parse(xlsx(book([['Data', grid(12_500, 20)]])))).resolves.toMatch(
+        /^Data:\n1,1,1/,
+      );
     });
 
     it('refuses a sheet of 250,020 cells', async () => {
@@ -108,8 +109,7 @@ describe('spreadsheet bounds, through the real parser process', () => {
       Array.from({ length: count }, (_, i) => [`S${i + 1}`, [['x']]]);
 
     it('reads a workbook of 100 sheets', async () => {
-      const text = await parse(xlsx(book(sheets(100))));
-      expect(text.endsWith('S100:\nx\n')).toBe(true);
+      await expect(parse(xlsx(book(sheets(100))))).resolves.toMatch(/S100:\nx\n$/);
     });
 
     it('refuses a workbook of 101 sheets', async () => {
@@ -192,7 +192,7 @@ describe('spreadsheet bounds, through the real parser process', () => {
             watchdog = setTimeout(() => resolve('still running after 5 s'), 5000);
           }),
         ]);
-        expect(outcome).toMatchObject(LIMIT);
+        expect({ outcome }).toMatchObject({ outcome: LIMIT });
         expect(children).toHaveLength(1);
         expect(children[0].signalCode ?? children[0].exitCode).not.toBeNull();
       } finally {
@@ -226,8 +226,10 @@ describe('spreadsheet bounds, through the real parser process', () => {
           '<dimension ref="A1:AD10000"/><sheetData>',
         ),
       );
-      const inflated = await parse(await archive.generateAsync({ type: 'nodebuffer' }));
-      expect(inflated).toBe(await parse(original));
+      const expected = await parse(original);
+      await expect(parse(await archive.generateAsync({ type: 'nodebuffer' }))).resolves.toBe(
+        expected,
+      );
     });
   });
 });
