@@ -583,7 +583,18 @@ const requestPasswordReset = async (req) => {
  * @param {String} password
  * @returns
  */
+/** A user id in a request is one 24-hex string; an array or an object would match other accounts. */
+const OBJECT_ID_STRING = /^[a-f\d]{24}$/i;
+
 const resetPassword = async (userId, token, password) => {
+  if (
+    typeof userId !== 'string' ||
+    !OBJECT_ID_STRING.test(userId) ||
+    typeof token !== 'string' ||
+    typeof password !== 'string'
+  ) {
+    return new Error('Invalid or expired password reset token');
+  }
   const passwordResetToken = await findPasswordResetToken(userId);
 
   if (!passwordResetToken) {
