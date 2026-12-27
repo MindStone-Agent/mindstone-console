@@ -439,6 +439,34 @@ const MUTANTS = [
     kills: [browser('S13:')],
     killsAll: true,
   },
+  {
+    id: 'B13',
+    name: "browser: setup's Start a chat goes on after setup has closed",
+    build: 'build:client',
+    edits: [
+      {
+        file: SETUP_VIEW,
+        find: '    if (!onSetup.current || currentLocation.current !== clickedAt) return;\n',
+        replace: '    if (currentLocation.current !== clickedAt) return;\n',
+      },
+    ],
+    kills: [browser('S12:'), browser('S12b:'), browser('S12c:')],
+    killsAll: true,
+  },
+  {
+    id: 'B14',
+    name: "browser: setup's Start a chat goes on after the person went to another address",
+    build: 'build:client',
+    edits: [
+      {
+        file: SETUP_VIEW,
+        find: '    if (!onSetup.current || currentLocation.current !== clickedAt) return;\n',
+        replace: '    if (!onSetup.current) return;\n',
+      },
+    ],
+    kills: [browser('S12d:')],
+    killsAll: true,
+  },
   // No browser mutants for the flag left on the history entry or cleared only after the send: in a browser, the
   // new chat's own navigation (`navigate(path, { replace: true })` in client/src/hooks/useNewConvo.ts) replaces
   // setup's entry with empty state about 20 ms after the push, before the next entry is pushed, so these can't be

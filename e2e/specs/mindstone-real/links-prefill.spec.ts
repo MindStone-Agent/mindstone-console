@@ -34,6 +34,12 @@
  *       "open agent" does): nothing is sent
  *   S13 from a conversation, setup opened in-app, Start a chat: a new chat opens and the hello goes out once
  *
+ * Start a chat turns setup access off before it opens the chat. With that request held 3 s, the person leaves:
+ *   S12  by the Finish card's Open settings: they stay on Settings, and nothing is sent
+ *   S12b by another in-app link to Settings: the same
+ *   S12c from a conversation, by opening that earlier conversation again: they stay on it, and nothing is sent
+ *   S12d by an in-app address on setup itself, so setup stays open: they stay there, and nothing is sent
+ *
  * In S6 and S9 to S11 the chat's lists come in a set time after the Start a chat click (`LISTS_AFTER_CLICK_MS`).
  *   C1  a typed message and a Send click send it
  *   C2  the shipped librechat.yaml sets interface.autoSubmitFromUrl to false
@@ -743,6 +749,115 @@ test('S13: from a conversation, setup opened in-app, Start a chat: a new chat op
     const chat = new URL(await replyShown(page)).pathname;
     expect(chat, 'a new chat opened, not the earlier conversation').not.toBe(earlier);
     await sentOnce(page, sends, before, 1);
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+/** Holds Start a chat's request that turns setup access off for 3 s, as a slow gateway would. */
+const TURN_OFF_MS = 3_000;
+async function holdTurnOff(page: Page) {
+  await page.route('**/api/mindstone/admin/permissions/advanced', async (route) => {
+    if (route.request().method() === 'POST') {
+      await new Promise((resolve) => setTimeout(resolve, TURN_OFF_MS));
+    }
+    await route.continue().catch(() => undefined);
+  });
+}
+
+/** Waits past the held turn-off and the chat's own work, then requires the page still at `where` and no hello. */
+async function leftAndStayed(page: Page, sends: { list: Send[] }, where: RegExp, what: string) {
+  await page.waitForTimeout(TURN_OFF_MS + WAIT_MS);
+  expect(
+    texts(helloSends(sends.list)),
+    `setup's hello went out after the person left (${what})`,
+  ).toEqual([]);
+  expect(page.url(), `Start a chat moved the person off the page they chose (${what})`).toMatch(
+    where,
+  );
+}
+
+test('S12: Start a chat turning access off, the person opens Settings from Finish: they stay there, and nothing is sent', async ({
+  browser,
+}) => {
+  const { page, startChat } = await toFinish(browser);
+  await holdTurnOff(page);
+  const sends = watchSends(page, Date.now());
+  try {
+    await startChat.click();
+    await page.waitForTimeout(500);
+    await page.getByRole('link', { name: 'Open settings', exact: true }).click();
+    await expect(page).toHaveURL(/\/mindstone$/);
+    await leftAndStayed(page, sends, /\/mindstone$/, 'Open settings');
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+test('S12b: Start a chat turning access off, the person goes to Settings by another in-app link: they stay there, and nothing is sent', async ({
+  browser,
+}) => {
+  const { page, startChat } = await toFinish(browser);
+  await holdTurnOff(page);
+  const sends = watchSends(page, Date.now());
+  try {
+    await startChat.click();
+    await page.waitForTimeout(500);
+    await goInApp(page, '/mindstone');
+    await expect(page).toHaveURL(/\/mindstone$/);
+    await leftAndStayed(page, sends, /\/mindstone$/, 'an in-app link to Settings');
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+test('S12c: from a conversation, Start a chat turning access off, the person opens that conversation again: they stay on it, and nothing is sent', async ({
+  browser,
+}) => {
+  const page = await login(browser, 'admin');
+  await hostSettingTrue(page.context());
+  await page.goto('/c/new?endpoint=MindStone&model=mindstone/default');
+  await expect(page.getByTestId('model-selector-button')).toContainText('Juniper');
+  await box(page).fill(`S12C-FIRST-${run}`);
+  await page.getByTestId('send-button').click();
+  const earlier = new URL(await replyShown(page)).pathname;
+  await goInApp(page, '/mindstone/onboarding?step=memory');
+  const startChat = await throughSetup(page);
+  await holdTurnOff(page);
+  const sends = watchSends(page, Date.now());
+  try {
+    await startChat.click();
+    await page.waitForTimeout(500);
+    await goInApp(page, earlier);
+    await expect(page).toHaveURL(new RegExp(`${earlier}$`));
+    await leftAndStayed(page, sends, new RegExp(`${earlier}$`), 'the earlier conversation');
+  } finally {
+    sends.stop();
+  }
+  await page.context().close();
+});
+
+test('S12d: Start a chat turning access off, the person opens an address on setup itself: they stay there, and nothing is sent', async ({
+  browser,
+}) => {
+  const { page, startChat } = await toFinish(browser);
+  await holdTurnOff(page);
+  const sends = watchSends(page, Date.now());
+  try {
+    await startChat.click();
+    await page.waitForTimeout(500);
+    // Setup stays open: only its address changes.
+    await goInApp(page, '/mindstone/onboarding?step=about');
+    await expect(page).toHaveURL(/\/mindstone\/onboarding\?step=about$/);
+    await leftAndStayed(
+      page,
+      sends,
+      /\/mindstone\/onboarding\?step=about$/,
+      'an address on setup itself',
+    );
   } finally {
     sends.stop();
   }

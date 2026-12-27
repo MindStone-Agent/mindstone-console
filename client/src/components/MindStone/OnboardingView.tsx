@@ -15,7 +15,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request } from 'librechat-data-provider';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { EnterpriseKind, EnterpriseRegistered, ProviderTest } from './EnterpriseEndpointForm';
 import type { TranslationKeys } from '~/hooks';
 import type { ChangeableStep } from './steps';
@@ -225,6 +225,17 @@ export default function MindStoneOnboardingView() {
   const localize = useLocalize();
   const navigate = useNavigate();
   const clearChat = useClearSetupChat();
+  // Start a chat goes on only while this page is open and the person hasn't gone anywhere since the click.
+  const location = useLocation();
+  const currentLocation = useRef(location.key);
+  currentLocation.current = location.key;
+  const onSetup = useRef(true);
+  useEffect(() => {
+    onSetup.current = true;
+    return () => {
+      onSetup.current = false;
+    };
+  }, []);
   // The chat's lists, so the first chat opens ready to send.
   useSetupChatLists();
   const [searchParams] = useSearchParams();
@@ -831,8 +842,12 @@ export default function MindStoneOnboardingView() {
    * a read-only admin, who can't change them, still gets to the chat.
    */
   const startChat = async () => {
+    const clickedAt = currentLocation.current;
     if (!(await turnOffAccess()) && permissions?.advancedSettings !== false) return;
-    // The chat opens at once, as a new chat (the chat page's own conversation is cleared first). If its
+    // Turning access off waits for the gateway. If the person left setup meanwhile, or went to another
+    // address, Start a chat stops here: no chat is opened and no hello is sent.
+    if (!onSetup.current || currentLocation.current !== clickedAt) return;
+    // Then the chat opens, as a new chat (the chat page's own conversation is cleared first). If its
     // lists are in by then (setupChatReady), the chat page sends the first hello itself, once, so the
     // agent answers first; if they aren't, or they failed, the hello is in the message box for the
     // person to send. It comes from this navigation's state (hooks/Input/useSetupHello), never from the
