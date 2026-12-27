@@ -5,6 +5,7 @@ import { utils, write } from 'xlsx';
 import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
+import type { ServerRequest } from '~/types';
 import { parseDocument } from './crud';
 
 /**
@@ -151,7 +152,10 @@ describe('the server answers other requests while it reads a spreadsheet', () =>
             originalname: 'large.xlsx',
             mimetype: XLSX_MIME,
           } as Express.Multer.File,
-          req: { config: { spreadsheetParsing: { timeoutMs: 60_000 } } },
+          req: { config: { spreadsheetParsing: { timeoutMs: 60_000 } } } as Pick<
+            ServerRequest,
+            'config'
+          >,
         }).then(
           (result) => res.end(String(result.text.length)),
           (error: Error) => {
