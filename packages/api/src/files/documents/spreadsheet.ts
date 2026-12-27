@@ -8,6 +8,13 @@ import type { SpreadsheetReply } from './spreadsheet-worker';
 import { SPREADSHEET_LIMITS, SpreadsheetLimitError } from './workbook';
 import { SpreadsheetBusyError } from '../upload/errors';
 
+/**
+ * V8 aborts the process when an allocation fails at the child's heap ceiling. A file that needs
+ * more than the ceiling is over a bound, so it gets the same answer as any other bound; any other
+ * exit without a reply stays a processing failure.
+ */
+const HEAP_EXHAUSTED_SIGNALS: ReadonlySet<NodeJS.Signals> = new Set(['SIGABRT', 'SIGTRAP']);
+
 /** No queue or in-process fallback: read() shares neither the API heap nor its event loop. */
 export function createSpreadsheetParser(
   workerPath: string,
@@ -62,7 +69,13 @@ export function createSpreadsheetParser(
           Math.max(0, deadline - performance.now()),
         );
         worker.on('error', failed);
-        worker.once('close', failed);
+        worker.once('close', (_code: number | null, signal: NodeJS.Signals | null) => {
+          if (signal != null && HEAP_EXHAUSTED_SIGNALS.has(signal)) {
+            void finish(new SpreadsheetLimitError());
+          } else {
+            failed();
+          }
+        });
         worker.once('message', (reply: SpreadsheetReply) => {
           if (performance.now() >= deadline) {
             void finish(new SpreadsheetLimitError());

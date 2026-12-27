@@ -87,6 +87,8 @@ export type UploadLifecycleCallbacks = {
 };
 
 const noop = () => {};
+/** The server's code for a spreadsheet refused because others are being read (HTTP 503). */
+const SPREADSHEET_BUSY = 'SPREADSHEET_BUSY';
 const uploadErrorCallbacks = new Map<string, UploadLifecycleCallbacks>();
 
 const takeUploadRecovery = (fileId: string): UploadLifecycleCallbacks | undefined => {
@@ -336,6 +338,8 @@ const useFileHandlingCore = (params: UseFileHandling | undefined, fileState: Fil
 
         if (error?.code === 'ERR_CANCELED') {
           errorMessage = 'com_error_files_upload_canceled';
+        } else if (error?.response?.data?.error === SPREADSHEET_BUSY) {
+          errorMessage = 'com_error_files_upload_spreadsheet_busy';
         } else if (error?.response?.data?.message) {
           errorMessage = error.response.data.message;
         }

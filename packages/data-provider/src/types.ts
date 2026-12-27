@@ -300,6 +300,8 @@ export type TError = {
   response?: {
     data?: {
       message?: string;
+      /** A stable error code from the server, such as `SPREADSHEET_BUSY`. */
+      error?: string;
     };
     status?: number;
   };
