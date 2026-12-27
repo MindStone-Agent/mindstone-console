@@ -188,4 +188,39 @@ describe('a password-reset link only goes by e-mail', () => {
     expect(await Token.countDocuments()).toBe(0);
     expect(mockSendEmail).not.toHaveBeenCalled();
   });
+  it('R3i: an account that signs in through an identity provider is sent no link', async () => {
+    withSmtp();
+    const sso = await User.create({
+      email: 'sso@example.com',
+      role: 'USER',
+      provider: 'openid',
+      openidId: 'subject-sso',
+    });
+    const unknown = await ask('nobody@example.com');
+    const answer = await ask('sso@example.com');
+    expect(answer.status).toBe(200);
+    expect(answer.status).toBe(unknown.status);
+    expect(answer.text).toBe(unknown.text);
+    expect(mockSendEmail).not.toHaveBeenCalled();
+    expect(await Token.countDocuments({ userId: sso._id })).toBe(0);
+  });
+
+  it.each([
+    ['an array of addresses', () => ['person@example.com', 'admin@example.com']],
+    ['an operator object', () => ({ $in: ['person@example.com'] })],
+    ['an object', () => ({ address: 'person@example.com' })],
+    ['a number', () => 12345],
+  ])(
+    'R3j: an e-mail given as %s gets the unknown-address answer and sends nothing',
+    async (_label, email) => {
+      withSmtp();
+      await User.create({ email: 'admin@example.com', role: 'ADMIN', provider: 'local' });
+      const unknown = await ask('nobody@example.com');
+      const answer = await ask(email());
+      expect(answer.status).toBe(unknown.status);
+      expect(answer.text).toBe(unknown.text);
+      expect(mockSendEmail).not.toHaveBeenCalled();
+      expect(await Token.countDocuments()).toBe(0);
+    },
+  );
 });

@@ -1,3 +1,5 @@
+import { isLocalAccount } from './password';
+
 /** A stored reset token, in the typed shape or the untyped legacy one. */
 export interface PasswordResetToken {
   token: string;
@@ -56,11 +58,6 @@ export type PasswordResetOutcome =
 
 export const PASSWORD_RESET_ACCOUNT_FIELDS: string =
   'email _id name username provider credentialsChangedAt';
-
-/** Whether the account signs in with a password stored here. Old records have no provider. */
-export function isLocalAccount(user: { provider?: string | null }): boolean {
-  return !user.provider || user.provider === 'local';
-}
 
 /**
  * A link is bound to the e-mail the account had when the link was issued. A link that stores no

@@ -2,7 +2,12 @@ const bcrypt = require('bcryptjs');
 const { logger } = require('@librechat/data-schemas');
 const { errorsToString } = require('librechat-data-provider');
 const { Strategy: PassportLocalStrategy } = require('passport-local');
-const { isEnabled, checkEmailConfig, comparePassword } = require('@librechat/api');
+const {
+  isEnabled,
+  checkEmailConfig,
+  comparePassword,
+  hasLocalPassword,
+} = require('@librechat/api');
 const { findUser, updateUser } = require('~/models');
 const {
   isDisabled,
@@ -35,8 +40,9 @@ async function passportLogin(req, email, password, done) {
       return done(null, false, { message: 'Email does not exist.' });
     }
 
-    if (!user.password) {
-      logError('Passport Local Strategy - User has no password', { email });
+    /** A password signs in only an account that signs in with a password stored here. */
+    if (!hasLocalPassword(user)) {
+      logError('Passport Local Strategy - User has no local password', { email });
       logger.error(`[Login] [Login failed] [Username: ${email}] [Request-IP: ${req.ip}]`);
       return done(null, false, { message: 'Email does not exist.' });
     }

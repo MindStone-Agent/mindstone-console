@@ -1,5 +1,6 @@
 import { logger } from '@librechat/data-schemas';
 import { getSafeErrorMetadata } from '../utils/errors';
+import { isLocalAccount } from './password';
 
 /** An account id as the models hand it over: an ObjectId or its string. */
 type UserDocumentId = string | { toString(): string };
@@ -12,6 +13,7 @@ interface PasswordResetRecipient {
   email: string;
   name?: string;
   username?: string;
+  provider?: string | null;
 }
 
 interface ResetTokenQuery {
@@ -51,13 +53,14 @@ export interface PasswordResetRequestInput {
 /**
  * A reset link is only ever sent by e-mail: the answer is the same generic message for every
  * account, with or without e-mail, and never carries the link or its token, even when delivery
- * fails. The token is bound to the account's e-mail when it is issued.
+ * fails. The token is bound to the account's e-mail when it is issued. An account that signs in
+ * elsewhere is sent no link: a password set here would not be used.
  */
 export async function issuePasswordReset(
   deps: PasswordResetRequestDeps,
   { user, emailEnabled, clientUrl, appName }: PasswordResetRequestInput,
 ): Promise<{ message: string }> {
-  if (!emailEnabled || !user) {
+  if (!emailEnabled || !user || !isLocalAccount(user)) {
     return { message: PASSWORD_RESET_REQUEST_MESSAGE };
   }
 

@@ -493,6 +493,10 @@ const registerUser = async (user, additionalData = {}) => {
  */
 const requestPasswordReset = async (req) => {
   const { email } = req.body;
+  /** An e-mail in a request is one string; an array or an object would name other accounts. */
+  if (typeof email !== 'string') {
+    return { message: PASSWORD_RESET_REQUEST_MESSAGE };
+  }
 
   const baseConfig = await getAppConfig({ baseOnly: true });
   if (!isEmailDomainAllowed(email, baseConfig?.registration?.allowedDomains)) {
@@ -505,7 +509,7 @@ const requestPasswordReset = async (req) => {
     return error;
   }
 
-  const user = await findUser({ email }, 'email _id role tenantId');
+  const user = await findUser({ email }, 'email _id role tenantId provider');
   let appConfig = baseConfig;
   if (user?.tenantId) {
     try {

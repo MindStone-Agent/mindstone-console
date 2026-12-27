@@ -1,10 +1,6 @@
 import type { PasswordResetCommitDeps, PasswordResetToken } from './passwordReset';
-import {
-  isLocalAccount,
-  isResetTokenSpent,
-  commitPasswordReset,
-  resetTokenBindsToAccount,
-} from './passwordReset';
+import { isResetTokenSpent, commitPasswordReset, resetTokenBindsToAccount } from './passwordReset';
+import { isLocalAccount, hasLocalPassword } from './password';
 
 const account = { _id: 'user', email: 'person@example.com', provider: 'local' };
 const issuedAt = new Date('2026-01-01T00:00:00Z');
@@ -78,6 +74,20 @@ describe('isLocalAccount', () => {
     ['saml', false],
   ])('provider %p is local: %p', (provider, expected) => {
     expect(isLocalAccount({ provider })).toBe(expected);
+  });
+});
+
+describe('hasLocalPassword', () => {
+  it.each([
+    [{ password: 'hash', provider: 'local' }, true],
+    [{ password: 'hash' }, true],
+    [{ password: 'hash', provider: null }, true],
+    [{ password: 'hash', provider: 'openid' }, false],
+    [{ password: 'hash', provider: 'ldap' }, false],
+    [{ provider: 'local' }, false],
+    [{ password: '', provider: 'local' }, false],
+  ])('%p has a local password: %p', (user, expected) => {
+    expect(hasLocalPassword(user)).toBe(expected);
   });
 });
 
