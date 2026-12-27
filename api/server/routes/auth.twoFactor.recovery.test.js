@@ -263,15 +263,21 @@ describe('two-factor credentials through the real auth router', () => {
     const bothRead = new Promise((resolve) => {
       release = resolve;
     });
+    /** Both requests read the unused code before either marks it used; the second one's write
+     *  then follows the first's by a few milliseconds, so it can't pass as the same write. */
     mockAccountReadHook = async (result, args) => {
       if (String(args[0]) !== id || !String(args[1]).includes('+backupCodes')) {
         return result;
       }
       arrived += 1;
+      const order = arrived;
       if (arrived >= 2) {
         release();
       }
       await Promise.race([bothRead, new Promise((resolve) => setTimeout(resolve, 3000))]);
+      if (order === 2) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
       return result;
     };
     const answers = await Promise.all([
