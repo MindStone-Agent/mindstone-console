@@ -20,7 +20,12 @@ import { parseDocument } from './crud';
 const MIB = 1024 * 1024;
 const loadParser = async () => (await import('./spreadsheet')).createSpreadsheetParser;
 
-const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const MIME_TYPES = {
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xls: 'application/vnd.ms-excel',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+} as const;
+type Format = keyof typeof MIME_TYPES;
 const LONG_DEADLINE = { config: { spreadsheetParsing: { timeoutMs: 60_000 } } } as Pick<
   ServerRequest,
   'config'
@@ -53,14 +58,30 @@ function xlsx(workbook: WorkBook): Buffer {
   return write(workbook, { type: 'buffer', bookType: 'xlsx', bookSST: true, compression: true });
 }
 
+/** A workbook in .xls or .ods, as SheetJS writes it. */
+function other(workbook: WorkBook, bookType: 'xls' | 'ods'): Buffer {
+  return write(workbook, { type: 'buffer', bookType, compression: bookType === 'ods' });
+}
+
+/** A small .xlsx with extra entries of zeros that inflate to the given sizes. */
+async function inflating(sizes: number[]): Promise<Buffer> {
+  const archive = await JSZip.loadAsync(xlsx(book([['Data', [['x']]]])));
+  sizes.forEach((size, i) => archive.file(`xl/media/pad${i}.bin`, Buffer.alloc(size)));
+  return archive.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+}
+
 let counter = 0;
-async function parse(buffer: Buffer, req = LONG_DEADLINE): Promise<string> {
-  const filePath = path.join(directory, `bounds-${counter++}.xlsx`);
+async function parse(
+  buffer: Buffer,
+  req = LONG_DEADLINE,
+  format: Format = 'xlsx',
+): Promise<string> {
+  const filePath = path.join(directory, `bounds-${counter++}.${format}`);
   await writeFile(filePath, buffer);
   const file = {
     path: filePath,
     originalname: path.basename(filePath),
-    mimetype: XLSX_MIME,
+    mimetype: MIME_TYPES[format],
     size: buffer.length,
   } as Express.Multer.File;
   return (await parseDocument({ file, req })).text;
@@ -210,6 +231,55 @@ describe('spreadsheet bounds, through the real parser process', () => {
       await expect(parse(xlsx(book([['Data', grid(12_500, 20)]])), slow)).rejects.toMatchObject(
         LIMIT,
       );
+    });
+  });
+
+  describe('ZIP inflation: 25 MiB per entry and 100 MiB in all, for .xlsx and .ods', () => {
+    it('reads a workbook with an entry that inflates to exactly 25 MiB', async () => {
+      await expect(parse(await inflating([25 * MIB]))).resolves.toBe('Data:\nx\n');
+    });
+
+    it('refuses a workbook with an entry that inflates past 25 MiB', async () => {
+      await expect(parse(await inflating([25 * MIB + 1]))).rejects.toMatchObject(LIMIT);
+    });
+
+    it('refuses a workbook whose entries inflate past 100 MiB in all', async () => {
+      await expect(
+        parse(await inflating([20 * MIB, 20 * MIB, 20 * MIB, 20 * MIB, 20 * MIB + 1])),
+      ).rejects.toMatchObject(LIMIT);
+    });
+  });
+
+  /* Each format's real limit, measured: an .xlsx reaches the cell bound (above); an .xls runs out of
+   * the reader's 128 MB heap first, between 174,760 and 174,780 number cells; an .ods is refused by
+   * the ZIP check first, once its content inflates past 25 MiB, between 234,760 and 234,780 number
+   * cells. Each pair sits a few percent either side, under the cell bound, so a change to the heap,
+   * the ZIP check or the cell bound shows here. */
+  describe('.xls: the heap of the reader process', () => {
+    it('reads an .xls of 160,000 cells', async () => {
+      await expect(
+        parse(other(book([['Data', grid(8_000, 20)]]), 'xls'), LONG_DEADLINE, 'xls'),
+      ).resolves.toMatch(/^Data:\n1,1,1/);
+    });
+
+    it('refuses an .xls of 190,000 cells', async () => {
+      await expect(
+        parse(other(book([['Data', grid(9_500, 20)]]), 'xls'), LONG_DEADLINE, 'xls'),
+      ).rejects.toMatchObject(LIMIT);
+    });
+  });
+
+  describe('.ods: the ZIP inflation check', () => {
+    it('reads an .ods of 234,000 cells', async () => {
+      await expect(
+        parse(other(book([['Data', grid(11_700, 20)]]), 'ods'), LONG_DEADLINE, 'ods'),
+      ).resolves.toMatch(/^Data:\n1,1,1/);
+    });
+
+    it('refuses an .ods of 236,000 cells', async () => {
+      await expect(
+        parse(other(book([['Data', grid(11_800, 20)]]), 'ods'), LONG_DEADLINE, 'ods'),
+      ).rejects.toMatchObject(LIMIT);
     });
   });
 

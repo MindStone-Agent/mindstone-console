@@ -3,8 +3,10 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { read, utils, write } from 'xlsx';
 import { performance } from 'node:perf_hooks';
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, readlinkSync, realpathSync } from 'node:fs';
 import { spreadsheetParsingSchema } from 'librechat-data-provider';
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, writeFile, rm } from 'node:fs/promises';
 import type { ServerRequest } from '~/types';
 import { SpreadsheetBusyError } from '../upload/errors';
 import { createSpreadsheetParser } from './spreadsheet';
@@ -12,6 +14,63 @@ import { SPREADSHEET_LIMITS } from './workbook';
 import { parseDocument } from './crud';
 
 const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+/**
+ * Whether a process is the holder a `descendant:` fixture child started for this row: its command
+ * carries the fixture's marker, its working directory is the row's directory, and its parent is
+ * that fixture child, or no spreadsheet process at all once that child has been killed.
+ */
+function isRowDescendant(pid: number, rowDirectory: string): boolean {
+  try {
+    const ps = (args: string[]): string => execFileSync('ps', args, { encoding: 'utf8' }).trim();
+    const [ppid, ...command] = ps(['-o', 'ppid=,command=', '-p', String(pid)]).split(/\s+/);
+    if (!command.join(' ').includes('spreadsheet-descendant-holder')) return false;
+    let parent = '';
+    try {
+      parent = ps(['-o', 'command=', '-p', ppid]);
+    } catch {
+      /* The parent is gone. */
+    }
+    const parentIsRowChild = parent.includes(`descendant:${rowDirectory}`);
+    if (!parentIsRowChild && parent.includes('spreadsheet')) return false;
+    const cwd =
+      process.platform === 'linux'
+        ? readlinkSync(`/proc/${pid}/cwd`)
+        : (execFileSync('lsof', ['-a', '-p', String(pid), '-d', 'cwd', '-Fn'], { encoding: 'utf8' })
+            .split('\n')
+            .find((line) => line.startsWith('n'))
+            ?.slice(1) ?? '');
+    return cwd === realpathSync(rowDirectory);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Waits for the row's holder to leave (it leaves when the channel closes, or after 10 s), then
+ * removes the row's directory. The holder is stopped here only if it is still there after that,
+ * and only when `isRowDescendant` says it is the row's own.
+ */
+async function removeDescendant(rowDirectory: string): Promise<void> {
+  const pidFile = path.join(rowDirectory, 'descendant.pid');
+  const pid = existsSync(pidFile) ? Number(await readFile(pidFile, 'utf8')) : NaN;
+  if (Number.isSafeInteger(pid) && pid > 0) {
+    const alive = (): boolean => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const until = Date.now() + 12_000;
+    while (alive() && Date.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    if (alive() && isRowDescendant(pid, rowDirectory)) process.kill(pid, 'SIGKILL');
+  }
+  await rm(rowDirectory, { recursive: true, force: true });
+}
 
 describe('spreadsheet parser regressions', () => {
   let directory: string;
@@ -234,7 +293,11 @@ describe('spreadsheet parser regressions', () => {
 
   it('does not trust upload size metadata in the parser process', async () => {
     const buffer = Buffer.alloc(SPREADSHEET_LIMITS.inputBytes + 1);
-    await expect(parse(buffer, 'oversize.xlsx')).rejects.toThrow('document parser limit');
+    /* With its real size, the file is refused before any process starts, with the limit answer. */
+    await expect(parse(buffer, 'oversize.xlsx')).rejects.toMatchObject({
+      code: 'SPREADSHEET_LIMIT',
+      userErrorStatusCode: 413,
+    });
     const parser = createSpreadsheetParser(
       path.join(
         path.dirname(require.resolve('@librechat/api')),
@@ -390,6 +453,113 @@ describe('spreadsheet process lifecycle', () => {
     } finally {
       delete process.env.SPREADSHEET_CANARY;
     }
+  });
+
+  it('ends the request with the processing failure when a reply is not an object', async () => {
+    /* Each child's events are delivered through a wrapper that records anything a listener throws,
+     * which would otherwise be thrown in the API process, so the row can assert on it. */
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const childProcess = require('node:child_process') as typeof import('node:child_process');
+    const realFork = childProcess.fork;
+    const thrown: string[] = [];
+    const fork = jest.spyOn(childProcess, 'fork').mockImplementation(((
+      ...args: Parameters<typeof realFork>
+    ) => {
+      const child = realFork(...args);
+      const emit = child.emit.bind(child);
+      child.emit = ((event: string, ...rest: unknown[]) => {
+        try {
+          return emit(event, ...rest);
+        } catch (error) {
+          thrown.push(String(error));
+          return true;
+        }
+      }) as typeof child.emit;
+      return child;
+    }) as typeof realFork);
+    try {
+      const parser = createSpreadsheetParser(fixture);
+      for (const operation of ['reply-null', 'reply-number', 'reply-string']) {
+        await expect(parser(operation)).rejects.toThrow(/^Spreadsheet processing failed\.$/);
+      }
+      await expect(parser('normal')).resolves.toBe('recovered');
+    } finally {
+      fork.mockRestore();
+    }
+    expect(thrown).toEqual([]);
+  });
+
+  it('answers at the deadline and frees its place while a descendant holds the channel', async () => {
+    const rowDirectory = await mkdtemp(path.join(tmpdir(), 'spreadsheet-descendant-'));
+    const timeoutMs = 500;
+    const parser = createSpreadsheetParser(fixture);
+    const started = performance.now();
+    const pending = parser(`descendant:${rowDirectory}`, { maxConcurrent: 1, timeoutMs }).then(
+      () => 'answered',
+      (error: unknown) => error,
+    );
+    let watchdog: NodeJS.Timeout | undefined;
+    try {
+      const outcome = await Promise.race([
+        pending,
+        new Promise((resolve) => {
+          watchdog = setTimeout(
+            () => resolve('no answer 1.5 s past the deadline'),
+            timeoutMs + 1500,
+          );
+        }),
+      ]);
+      expect({ outcome }).toMatchObject({
+        outcome: { code: 'SPREADSHEET_LIMIT', userErrorStatusCode: 413 },
+      });
+      expect(performance.now() - started).toBeLessThan(timeoutMs + 1500);
+      await expect(parser('normal', { maxConcurrent: 1 })).resolves.toBe('recovered');
+    } finally {
+      clearTimeout(watchdog);
+      await removeDescendant(rowDirectory);
+      await pending;
+    }
+  });
+
+  it('starts each reader in an empty directory of its own, removed once it has exited', async () => {
+    const parser = createSpreadsheetParser(fixture);
+    const first = JSON.parse(await parser('cwd')) as { cwd: string; entries: string[] };
+    const second = JSON.parse(await parser('cwd')) as { cwd: string; entries: string[] };
+    expect(first.entries).toEqual([]);
+    expect(first.cwd).not.toBe(await realpath(process.cwd()));
+    expect(path.dirname(first.cwd)).toBe(await realpath(tmpdir()));
+    expect(path.basename(first.cwd)).toMatch(/^spreadsheet-reader-/);
+    expect(second.cwd).not.toBe(first.cwd);
+    expect({ first: existsSync(first.cwd), second: existsSync(second.cwd) }).toEqual({
+      first: false,
+      second: false,
+    });
+  });
+
+  it("writes nothing to the server's stdout or stderr from the reader's", async () => {
+    /* The parser runs in a process of its own here, so everything written to its stdout and
+     * stderr can be read. */
+    const parent = spawn(
+      process.execPath,
+      [
+        '--no-warnings',
+        path.join(__dirname, '__fixtures__', 'spreadsheet-parent.cjs'),
+        fixture,
+        'stdio',
+      ],
+      { env: { TMPDIR: tmpdir() }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] },
+    );
+    let stdout = '';
+    let stderr = '';
+    parent.stdout?.on('data', (chunk: Buffer) => (stdout += chunk.toString()));
+    parent.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
+    const reply = new Promise((resolve) => {
+      parent.once('message', resolve);
+      parent.once('close', () => resolve('closed without a reply'));
+    });
+    await new Promise((resolve) => parent.once('close', resolve));
+    await expect(reply).resolves.toEqual({ text: 'wrote' });
+    expect({ stdout, stderr }).toEqual({ stdout: '', stderr: '' });
   });
 
   it('sanitizes asynchronous startup failures and releases admission', async () => {

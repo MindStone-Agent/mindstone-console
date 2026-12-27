@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Mutation check for the spreadsheet rule: reading text from an uploaded spreadsheet is bounded
- * (input size, sheets, cells, output, heap, time, concurrency) and runs in its own process with an
- * empty environment, so one file can't hold up the server for everyone. Each mutant breaks one bound
+ * (input size, ZIP inflation, sheets, cells, output, heap, time, concurrency) and runs in its own
+ * process, with an empty environment, an empty working directory and no share of the server's
+ * stdout or stderr, so one file can't hold up the server for everyone. Each mutant breaks one bound
  * or one part of the rule in the real code; a test named for it must then fail on an assertion. A
  * mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -39,6 +40,7 @@ const SHEET = `${DOCS}/sheet.ts`;
 const WORKER = `${DOCS}/spreadsheet-worker.ts`;
 const PARSER = `${DOCS}/spreadsheet.ts`;
 const CRUD = `${DOCS}/crud.ts`;
+const ZIP_SAFETY = `${DOCS}/zipSafety.ts`;
 const EXTRACT = 'packages/api/src/files/extract.ts';
 const SSE = 'packages/api/src/files/sse.ts';
 const CONFIG = 'packages/data-provider/src/config.ts';
@@ -54,6 +56,7 @@ const LOOP_SPEC = packagesApi(`src/files/documents/spreadsheet.loop.spec.ts`);
 const EXTRACT_SPEC = packagesApi('src/files/extract.spec.ts');
 const SSE_SPEC = packagesApi('src/files/sse.spec.ts');
 const UPLOAD_SPEC = { cwd: join(ROOT, 'packages/data-provider'), spec: 'src/upload.spec.ts' };
+const ROUTE_SPEC = { cwd: join(ROOT, 'api'), spec: 'server/routes/files/files.spreadsheet.test.js' };
 const CLIENT_SPEC = {
   cwd: join(ROOT, 'client'),
   spec: 'src/hooks/Files/__tests__/useFileHandling.test.ts',
@@ -67,6 +70,10 @@ const OUTPUT = (row) =>
   `${BOUNDS} output: 8 MiB of text, counted as the most the CSV can take ${row}`;
 const INPUT = `${BOUNDS} input: 15 MiB, checked in the parser process whatever the upload metadata says passes the size check at exactly 15 MiB and refuses 15 MiB and one byte`;
 const STALL = `${BOUNDS} time: the deadline stops a stalled parser at its deadline, even when it never answers`;
+const ZIP = (row) => `${BOUNDS} ZIP inflation: 25 MiB per entry and 100 MiB in all, for .xlsx and .ods ${row}`;
+const XLS = (row) => `${BOUNDS} .xls: the heap of the reader process ${row}`;
+const ODS = (row) => `${BOUNDS} .ods: the ZIP inflation check ${row}`;
+const ROUTE = (row) => `a spreadsheet over a bound, through the real upload route ${row}`;
 const LIFECYCLE = (row) => `spreadsheet process lifecycle ${row}`;
 const HEAP = LIFECYCLE('enforces its own effective heap ceiling despite inherited Node heap flags');
 const CONCURRENCY = [1, 3].map((n) =>
@@ -232,6 +239,53 @@ const MUTANTS = [
     build: 'api',
     kills: [INPUT],
   },
+  {
+    id: 'I4',
+    name: 'a spreadsheet over 15 MiB, sent with its real size, gets the generic failure',
+    file: CRUD,
+    find: '    if (isSpreadsheetMimeType(file.mimetype)) throw new SpreadsheetLimitError();',
+    replace: '    void SpreadsheetLimitError;',
+    run: ROUTE_SPEC,
+    build: 'api',
+    kills: [
+      ROUTE('answers 413 SPREADSHEET_LIMIT for a file of 15 MiB and one byte, sent with its real size'),
+    ],
+  },
+  // ZIP inflation: 25 MiB per entry, 100 MiB in all.
+  {
+    id: 'Z1',
+    name: 'a ZIP over the inflation check is a processing failure, not the limit answer',
+    file: WORKER,
+    find: '      limited: error instanceof SpreadsheetLimitError || error instanceof ZipBombError,',
+    replace: '      limited: error instanceof SpreadsheetLimitError,',
+    run: BOUNDS_SPEC,
+    build: 'api',
+    kills: [
+      ZIP('refuses a workbook with an entry that inflates past 25 MiB'),
+      ZIP('refuses a workbook whose entries inflate past 100 MiB in all'),
+      ODS('refuses an .ods of 236,000 cells'),
+    ],
+  },
+  {
+    id: 'Z2',
+    name: 'the per-entry inflation cap is raised to 50 MiB',
+    file: ZIP_SAFETY,
+    find: 'const DEFAULT_MAX_ENTRY_BYTES = 25 * megabyte;',
+    replace: 'const DEFAULT_MAX_ENTRY_BYTES = 50 * megabyte;',
+    run: BOUNDS_SPEC,
+    build: 'api',
+    kills: [ZIP('refuses a workbook with an entry that inflates past 25 MiB')],
+  },
+  {
+    id: 'Z3',
+    name: 'the total inflation cap is raised to 200 MiB',
+    file: ZIP_SAFETY,
+    find: 'const DEFAULT_MAX_TOTAL_BYTES = 100 * megabyte;',
+    replace: 'const DEFAULT_MAX_TOTAL_BYTES = 200 * megabyte;',
+    run: BOUNDS_SPEC,
+    build: 'api',
+    kills: [ZIP('refuses a workbook whose entries inflate past 100 MiB in all')],
+  },
   // Time: the deadline.
   {
     id: 'T1',
@@ -310,6 +364,15 @@ const MUTANTS = [
     kills: [HEAP],
   },
   {
+    id: 'H4',
+    name: "the parser process's heap is 4 GB, read through a real .xls",
+    file: PARSER,
+    find: '            `--max-old-space-size=${SPREADSHEET_LIMITS.heapMb}`,',
+    replace: "            '--max-old-space-size=4096',",
+    run: BOUNDS_SPEC,
+    kills: [XLS('refuses an .xls of 190,000 cells')],
+  },
+  {
     id: 'H3',
     name: 'the heap bound is raised to 1024 MB',
     file: WORKBOOK,
@@ -329,6 +392,59 @@ const MUTANTS = [
     kills: [
       LIFECYCLE('gives the child no secret from the parent environment'),
       LIFECYCLE('starts with an empty environment'),
+    ],
+  },
+  // The working directory and the output streams.
+  {
+    id: 'D1',
+    name: "the parser process starts in the server's working directory",
+    file: PARSER,
+    find: '          cwd: directory,\n',
+    replace: '',
+    run: PARSER_SPEC,
+    kills: [
+      LIFECYCLE('starts each reader in an empty directory of its own, removed once it has exited'),
+    ],
+  },
+  {
+    id: 'D2',
+    name: "the parser process's directory is left behind",
+    file: PARSER,
+    find: '      if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);',
+    replace: '      void rm;',
+    run: PARSER_SPEC,
+    kills: [
+      LIFECYCLE('starts each reader in an empty directory of its own, removed once it has exited'),
+    ],
+  },
+  {
+    id: 'D3',
+    name: "the parser process writes to the server's stdout and stderr",
+    file: PARSER,
+    find: "          stdio: ['ignore', 'ignore', 'ignore', 'ipc'],",
+    replace: "          stdio: ['inherit', 'inherit', 'inherit', 'ipc'],",
+    run: PARSER_SPEC,
+    kills: [LIFECYCLE("writes nothing to the server's stdout or stderr from the reader's")],
+  },
+  // Replies and reaping.
+  {
+    id: 'W1',
+    name: 'a reply that is not an object is read as one',
+    file: PARSER,
+    find: "          if (message == null || typeof message !== 'object') {\n            failed();\n            return;\n          }\n",
+    replace: '',
+    run: PARSER_SPEC,
+    kills: [LIFECYCLE('ends the request with the processing failure when a reply is not an object')],
+  },
+  {
+    id: 'W2',
+    name: 'the answer waits for every holder of the channel to close, not for the process to exit',
+    file: PARSER,
+    find: "          worker.once('exit', () => done());\n",
+    replace: '',
+    run: PARSER_SPEC,
+    kills: [
+      LIFECYCLE('answers at the deadline and frees its place while a descendant holds the channel'),
     ],
   },
   // Off the main thread.
