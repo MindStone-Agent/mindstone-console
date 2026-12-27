@@ -18,6 +18,7 @@ import {
   setTokenHeader,
   isSystemRoleName,
   buildLoginRedirectUrl,
+  ACCOUNT_CHANGE_RELOAD_EVENT,
   PASSWORD_CHANGE_REQUIRED_EVENT,
 } from 'librechat-data-provider';
 import type * as t from 'librechat-data-provider';
@@ -88,6 +89,27 @@ const tabAccountChanged = (target: string | null): string | null => {
   openFileDeletionRetention();
   resetStorageAtoms();
   return target == null ? null : withoutChatSettings(target);
+};
+
+/** Removes the sign-in target saved for after sign-in, so a fresh load lands where it was sent. */
+const forgetLoginTarget = (): void => {
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    /** Storage that throws on access holds nothing the fresh load can read either. */
+  }
+};
+
+/** The last moment of a document that is loading fresh for another account. It stays live after the
+ * clear until the next document replaces it, and what it writes in that time (a tab's live record, a
+ * draft, a sign-in target) would outlive the load, so it is removed again here. */
+const leaveForFreshLoad = (): void => {
+  forgetLoginTarget();
+  try {
+    clearLocalStorage();
+  } catch {
+    /** Storage that throws on access holds nothing the fresh load can read either. */
+  }
 };
 
 const AuthContextProvider = ({
@@ -405,6 +427,59 @@ const AuthContextProvider = ({
     return () =>
       window.removeEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordChangeRequired);
   }, [setUser]);
+
+  /** A refresh answered for another account: clear this tab's client state as a sign-out does,
+   * then load the new chat page, so the tab starts fresh as the account now signed in. */
+  useEffect(() => {
+    const onAccountChange = (event: Event) => {
+      const href = (event as CustomEvent<{ href?: string }>).detail?.href;
+      if (!href) {
+        return;
+      }
+      event.preventDefault();
+      /** A sign-in target saved in this tab's sessionStorage outlives the load, and the fresh load
+       * would follow it. This document stays live until the next one replaces it, and a sign-in
+       * page opened in that time saves one, so it is removed just before the load and again as
+       * this document is hidden for the next, with the stored state written since the clear. */
+      window.addEventListener('pagehide', leaveForFreshLoad);
+      /** Going back in this tab's history, or coming back from the back-forward cache, cancels a
+       * load still on its way; once it has started, it starts again. */
+      let loadIssued = false;
+      const loadAgain = () => {
+        if (loadIssued) {
+          window.location.assign(href);
+        }
+      };
+      window.addEventListener('popstate', loadAgain);
+      window.addEventListener('pageshow', loadAgain);
+      void (async () => {
+        try {
+          /** Every value this awaits is local state today; anything async that joins it needs a
+           * time bound, or the tab stays latched with nothing sent until it is reloaded. */
+          await clearStates();
+        } catch (error) {
+          console.error('Clearing client state before the fresh load failed:', error);
+        } finally {
+          /** localStorage outlives the load and the in-memory state does not, so it is cleared
+           * here too, before the load, even when the step above failed part way. */
+          try {
+            clearLocalStorage();
+            endSessionClientState();
+          } catch (error) {
+            /** Storage that throws on access is off for the fresh load too, so it has nothing to
+             * read; the tab still loads. */
+            console.error('Clearing stored client state before the fresh load failed:', error);
+          } finally {
+            forgetLoginTarget();
+            window.location.assign(href);
+            loadIssued = true;
+          }
+        }
+      })();
+    };
+    window.addEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, onAccountChange);
+    return () => window.removeEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, onAccountChange);
+  }, [clearStates]);
 
   useEffect(() => {
     const handleTokenUpdate = (event: CustomEvent<string>) => {

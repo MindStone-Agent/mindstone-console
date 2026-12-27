@@ -1,0 +1,54 @@
+/**
+ * @jest-environment @happy-dom/jest-environment
+ */
+import React from 'react';
+import { RecoilRoot } from 'recoil';
+import { renderHook, act, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useLogoutUserMutation } from '../mutations';
+
+jest.mock('librechat-data-provider', () => {
+  const actual = jest.requireActual('librechat-data-provider');
+  return {
+    ...actual,
+    dataService: { ...actual.dataService, logout: jest.fn(() => Promise.resolve({})) },
+  };
+});
+
+function wrapper({ children }: { children: React.ReactNode }) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return (
+    <QueryClientProvider client={queryClient}>
+      <RecoilRoot>{children}</RecoilRoot>
+    </QueryClientProvider>
+  );
+}
+
+describe('signing out', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it.each([
+    ['the sent-paste ledger', 'librechat-submitted-paste-file-ids', '{"file-one":1}'],
+    [
+      "a tab's live record",
+      'librechat-live-tab:tab-one',
+      '{"seenAt":1,"attachments":{"0":["file-one"]}}',
+    ],
+  ])('clears %s', async (_what, key, value) => {
+    localStorage.setItem(key, value);
+    localStorage.setItem('unrelated-key', 'keep-me');
+    const { result } = renderHook(() => useLogoutUserMutation(), { wrapper });
+
+    act(() => {
+      result.current.mutate(undefined);
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(localStorage.getItem(key)).toBeNull();
+    expect(localStorage.getItem('unrelated-key')).toBe('keep-me');
+  });
+});

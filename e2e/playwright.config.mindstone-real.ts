@@ -70,7 +70,14 @@ export default defineConfig({
     screenshot: 'only-on-failure',
   },
   expect: { timeout: 20_000 },
-  projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  /** Chromium by default. `E2E_REAL_WEBKIT=1` adds WebKit, for a machine that has it installed
+   * (`npx playwright install webkit`); run it with `--project=webkit`. */
+  projects: [
+    { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+    ...(process.env.E2E_REAL_WEBKIT === '1'
+      ? [{ name: 'webkit', use: { ...devices['Desktop Safari'] } }]
+      : []),
+  ],
   webServer: [
     {
       command: `node ${path.resolve(rootPath, 'e2e/setup/real-mindstone-gateway.js')}`,
