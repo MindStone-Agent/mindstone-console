@@ -7,6 +7,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { build } from 'vite';
+import { buildMermaidFrameSource } from '../client/scripts/mermaid-frame-source.mjs';
+import { strayCodeEditorStylesheets } from '../client/scripts/code-editor-stylesheets.mjs';
+import {
+  dompurifyCopies,
+  installedPackage,
+  pinnedDompurifyVersion,
+} from './setup/dompurify-copies.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -136,3 +143,120 @@ test(
     }
   },
 );
+
+/** `major.minor.patch` as numbers; a prerelease suffix is ignored. */
+const versionParts = (version) => version.split('-')[0].split('.').map(Number);
+const compareVersions = (left, right) => {
+  const [a, b] = [versionParts(left), versionParts(right)];
+  for (let index = 0; index < 3; index += 1) {
+    if (a[index] !== b[index]) {
+      return a[index] - b[index];
+    }
+  }
+  return 0;
+};
+
+/** The package a module path belongs to, and the directory holding its `package.json`. */
+function packageOf(file) {
+  const parts = file.replace(/\\/g, '/').split('/node_modules/');
+  if (parts.length < 2) {
+    return null;
+  }
+  const rest = parts.at(-1).split('/');
+  const name = rest[0].startsWith('@') ? `${rest[0]}/${rest[1]}` : rest[0];
+  return { name, dir: `${parts.slice(0, -1).join('/node_modules/')}/node_modules/${name}` };
+}
+
+/**
+ * The versions mermaid's own browser build carries, read from its source map: mermaid is built
+ * from a pnpm workspace, so each bundled file's path names its package and version.
+ */
+async function mermaidShippedVersions() {
+  const mermaidDir = path.join(root, 'node_modules', 'mermaid');
+  const map = JSON.parse(await readFile(path.join(mermaidDir, 'dist/mermaid.min.js.map'), 'utf8'));
+  const shipped = new Map();
+  for (const source of map.sources) {
+    const match = source.match(/\.pnpm\/(@[^+/]+\+[^@/]+|[^@/]+)@(\d[^_/]*)/);
+    if (match) {
+      const name = match[1].replace('+', '/');
+      shipped.set(name, new Set([...(shipped.get(name) ?? []), match[2]]));
+    }
+  }
+  return shipped;
+}
+
+test(
+  "the diagram frame's script carries only the app's pinned DOMPurify, and nothing older than mermaid's own build",
+  { timeout: 120000 },
+  async () => {
+    const { code, modules } = await buildMermaidFrameSource();
+    const pinned = pinnedDompurifyVersion(root);
+
+    const copies = dompurifyCopies(code);
+    assert.ok(copies.length > 0, 'the frame script carries a sanitizer');
+    assert.deepEqual([...new Set(copies)], [pinned]);
+    assert.doesNotMatch(code, /\bimport\s*\(/);
+    assert.match(code, /globalThis\.mermaid\s*=/);
+
+    const shipped = await mermaidShippedVersions();
+    const mermaidPackage = installedPackage('mermaid', path.join(root, 'client'));
+    const bundled = new Map();
+    for (const file of modules) {
+      const owner = packageOf(file);
+      if (owner && owner.name !== 'mermaid') {
+        const { version } = JSON.parse(
+          await readFile(path.join(owner.dir, 'package.json'), 'utf8'),
+        );
+        bundled.set(`${owner.name}@${version}`, { name: owner.name, version });
+      }
+    }
+    assert.ok(bundled.size > 20, 'the frame script is built from mermaid and its dependencies');
+
+    const older = [];
+    for (const { name, version } of bundled.values()) {
+      if (name === 'dompurify') {
+        continue;
+      }
+      const versions = [...(shipped.get(name) ?? [])];
+      if (versions.length === 0) {
+        /* mermaid's build names no version for it (a workspace package of mermaid's own);
+         * the install then satisfies the range mermaid declares, if it declares one. */
+        const range = mermaidPackage.dependencies?.[name];
+        if (range && /^\^\d/.test(range) && compareVersions(version, range.slice(1)) < 0) {
+          older.push(`${name}@${version} < ${range}`);
+        }
+        continue;
+      }
+      const sameMajor = versions.filter((v) => versionParts(v)[0] === versionParts(version)[0]);
+      const floor = (sameMajor.length > 0 ? sameMajor : versions).sort(compareVersions).at(-1);
+      if (compareVersions(version, floor) < 0) {
+        older.push(`${name}@${version} < ${floor}`);
+      }
+    }
+    assert.deepEqual(older, []);
+  },
+);
+
+test("the code editor's stylesheet check names each stylesheet an editor chunk imports from outside its folder", () => {
+  const editorDir = 'assets/code-editor';
+  const chunk = (fileName, css) => ({ fileName, viteMetadata: { importedCss: new Set(css) } });
+  const chunks = [
+    chunk('assets/code-editor/editor.api.a1.js', ['assets/editor.b2.css']),
+    chunk('assets/code-editor/BundledMonacoEditor.c3.js', [
+      'assets/code-editor/BundledMonacoEditor.d4.css',
+      'assets/editor.b2.css',
+    ]),
+    /* A chunk outside the editor's folder may import any stylesheet. */
+    chunk('assets/index.e5.js', ['assets/index.f6.css']),
+    { fileName: 'assets/code-editor/workers.g7.js' },
+  ];
+
+  assert.deepEqual(strayCodeEditorStylesheets(chunks, editorDir), ['assets/editor.b2.css']);
+  assert.deepEqual(
+    strayCodeEditorStylesheets(
+      [chunk('assets/code-editor/editor.api.a1.js', ['assets/code-editor/editor.b2.css'])],
+      editorDir,
+    ),
+    [],
+  );
+});

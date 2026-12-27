@@ -1,6 +1,14 @@
-import React, { useMemo, useState, useEffect, useRef, useCallback, useContext } from 'react';
+import React, {
+  lazy,
+  useMemo,
+  useState,
+  Suspense,
+  useEffect,
+  useRef,
+  useCallback,
+  useContext,
+} from 'react';
 import debounce from 'lodash/debounce';
-import MonacoEditor from '@monaco-editor/react';
 import { ThemeContext, highContrastDarkTheme, highContrastLightTheme } from '@librechat/client';
 import type { Monaco } from '@monaco-editor/react';
 import type { IThemeRGB } from '@librechat/client';
@@ -10,6 +18,9 @@ import { useMutationState, useCodeState } from '~/Providers/EditorContext';
 import { getResponseStatus } from '~/utils/errors';
 import { useArtifactsContext } from '~/Providers';
 import { useEditArtifact } from '~/data-provider';
+
+/** The editor and its workers come from the Console's own build, loaded when the Code view opens. */
+const MonacoEditor = lazy(() => import('./BundledMonacoEditor'));
 
 const LANG_MAP: Record<string, string> = {
   javascript: 'javascript',
@@ -457,39 +468,14 @@ export const ArtifactCodeEditor = function ArtifactCodeEditor({
   /**
    * Disable all validation — this is an artifact viewer/editor, not an IDE.
    * Note: these are global Monaco settings that affect all editor instances on the page.
-   * The `as unknown` cast is required because monaco-editor v0.55 types `.languages.typescript`
-   * as `{ deprecated: true }` while the runtime API is fully functional.
+   * Since monaco-editor 0.55 the TypeScript defaults live on the top-level `typescript`
+   * namespace; the ESM build sets nothing on `languages.typescript`.
    */
   const handleBeforeMount = useCallback((monaco: Monaco) => {
     monaco.editor.defineTheme(HIGH_CONTRAST_LIGHT_EDITOR_THEME, highContrastLightEditorTheme);
     monaco.editor.defineTheme(HIGH_CONTRAST_DARK_EDITOR_THEME, highContrastDarkEditorTheme);
 
-    const { typescriptDefaults, javascriptDefaults, JsxEmit } = monaco.languages
-      .typescript as unknown as {
-      typescriptDefaults: {
-        setDiagnosticsOptions: (o: {
-          noSemanticValidation: boolean;
-          noSyntaxValidation: boolean;
-        }) => void;
-        setCompilerOptions: (o: {
-          allowNonTsExtensions: boolean;
-          allowJs: boolean;
-          jsx: number;
-        }) => void;
-      };
-      javascriptDefaults: {
-        setDiagnosticsOptions: (o: {
-          noSemanticValidation: boolean;
-          noSyntaxValidation: boolean;
-        }) => void;
-        setCompilerOptions: (o: {
-          allowNonTsExtensions: boolean;
-          allowJs: boolean;
-          jsx: number;
-        }) => void;
-      };
-      JsxEmit: { React: number };
-    };
+    const { typescriptDefaults, javascriptDefaults, JsxEmit } = monaco.typescript;
     const diagnosticsOff = { noSemanticValidation: true, noSyntaxValidation: true };
     const compilerBase = { allowNonTsExtensions: true, allowJs: true, jsx: JsxEmit.React };
     typescriptDefaults.setDiagnosticsOptions(diagnosticsOff);
@@ -567,16 +553,18 @@ export const ArtifactCodeEditor = function ArtifactCodeEditor({
 
   return (
     <div className="h-full w-full" style={{ backgroundColor: editorAppearance.background }}>
-      <MonacoEditor
-        height="100%"
-        language={readOnly ? 'plaintext' : language}
-        theme={editorAppearance.theme}
-        defaultValue={artifact.content}
-        onChange={handleChange}
-        beforeMount={handleBeforeMount}
-        onMount={handleMount}
-        options={editorOptions}
-      />
+      <Suspense fallback={null}>
+        <MonacoEditor
+          height="100%"
+          language={readOnly ? 'plaintext' : language}
+          theme={editorAppearance.theme}
+          defaultValue={artifact.content}
+          onChange={handleChange}
+          beforeMount={handleBeforeMount}
+          onMount={handleMount}
+          options={editorOptions}
+        />
+      </Suspense>
     </div>
   );
 };

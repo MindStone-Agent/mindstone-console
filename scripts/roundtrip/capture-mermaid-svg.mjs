@@ -5,8 +5,9 @@
  * to client/src/utils/__tests__/__roundtrip__/. The mermaid round-trip rows
  * (client/src/utils/__tests__/roundtrip.dompurify.test.ts) sanitize these files.
  *
- * The page is about:blank with node_modules/mermaid/dist/mermaid.min.js inlined,
- * so nothing is fetched. The flowchart settings mirror the Console's
+ * The page is about:blank with the diagram frame's own script inlined (the one the
+ * Console builds from mermaid, `client/scripts/mermaid-frame-source.mjs`), so nothing
+ * is fetched. The flowchart settings mirror the Console's
  * (`artifactFlowchartConfig` and `inlineFlowchartConfig` in client/src/utils/mermaid.ts).
  * Mermaid ids are fixed per diagram, so a rerun with the same mermaid version
  * writes the same files. Run it from the repository root:
@@ -17,12 +18,13 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildMermaidFrameSource } from '../../client/scripts/mermaid-frame-source.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUT = join(ROOT, 'client/src/utils/__tests__/__roundtrip__');
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
-const MERMAID = join(ROOT, 'node_modules/mermaid/dist/mermaid.min.js');
+const { code: MERMAID } = await buildMermaidFrameSource();
 
 const base = {
   curve: 'basis',
@@ -79,7 +81,7 @@ const browser = await chromium.launch({ headless: true });
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
   await page.goto('about:blank');
-  await page.addScriptTag({ path: MERMAID });
+  await page.addScriptTag({ content: MERMAID });
   for (const [index, diagram] of DIAGRAMS.entries()) {
     const svg = await page.evaluate(
       async ({ source, flowchart, id }) => {

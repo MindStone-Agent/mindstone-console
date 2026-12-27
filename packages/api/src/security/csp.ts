@@ -183,9 +183,9 @@ function defaultDirectives(
     ['connect-src', ["'self'", 'https:', 'wss:']],
     ['media-src', ["'self'", 'data:', 'blob:']],
     ['frame-src', ["'self'", 'https:', 'blob:', 'data:', 'about:']],
-    /* `data:` is required by Monaco's default CDN loader, which bootstraps its
-     * workers from a data: URL; without it the artifact editor silently drops to
-     * running worker tasks on the UI thread. */
+    /* The app's own workers come from `'self'` (the code editor's, from the build)
+     * or `blob:` (HEIC conversion). Nothing it ships starts a worker from a `data:`
+     * URL, so `data:` is only added when an operator turns `CSP_ALLOW_DATA_WORKERS` on. */
     ['worker-src', allowDataWorkers ? ["'self'", 'blob:', 'data:'] : ["'self'", 'blob:']],
     ['manifest-src', ["'self'"]],
     ['form-action', ["'self'", 'https:']],
@@ -257,7 +257,7 @@ export function buildCspDirectives(
     scriptExtras,
     frameAncestors.length > 0 ? frameAncestors : ["'self'"],
     parseEnvSwitch('CSP_ALLOW_WASM', env.CSP_ALLOW_WASM, true),
-    parseEnvSwitch('CSP_ALLOW_DATA_WORKERS', env.CSP_ALLOW_DATA_WORKERS, true),
+    parseEnvSwitch('CSP_ALLOW_DATA_WORKERS', env.CSP_ALLOW_DATA_WORKERS, false),
     imageSources(env, options.imageUrls ?? []),
   );
 

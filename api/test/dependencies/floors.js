@@ -2,12 +2,15 @@
  * The lowest version of each listed package that any copy in package-lock.json may
  * have. Each is the version the dependency and runtime updates moved to; a lock
  * regenerated later must not bring an older copy back (for example monaco-editor's
- * own pinned dompurify, nested under node_modules/monaco-editor).
+ * own pinned dompurify, nested under node_modules/monaco-editor). KaTeX's floor is
+ * the copy mermaid's own build ships: the diagram frame's script is built from the
+ * install, so no copy may be older than that.
  */
 const FLOORS = {
   axios: '1.22.0',
   dompurify: '3.5.1',
   'follow-redirects': '1.16.3',
+  katex: '0.16.47',
   mammoth: '1.13.1',
   multer: '2.5.0',
   'sanitize-html': '2.18.2',
