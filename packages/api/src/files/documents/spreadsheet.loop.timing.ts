@@ -18,7 +18,26 @@ import { createDocumentServer, listen, request, writeSheet } from './spreadsheet
  *   SPREADSHEET_LOOP_RUNS  how many runs (default 5)
  *   SPREADSHEET_LOOP_PORT  the first port to try (default 0, any free port)
  *   SPREADSHEET_LOOP_PORTS how many ports to try from it (default 10); one in use is never taken
+ *   SPREADSHEET_LOOP_READ_ON_THREAD  "1" reads the sheet on the server's own thread instead, so
+ *                          the script can show its check fails then (`--read-on-thread`)
  */
+
+jest.mock('./spreadsheet', () => {
+  const actual = jest.requireActual<typeof import('./spreadsheet')>('./spreadsheet');
+  if (process.env.SPREADSHEET_LOOP_READ_ON_THREAD !== '1') return actual;
+  const { read, utils, SSF } = jest.requireActual<typeof import('xlsx')>('xlsx');
+  const { workbookToText } = jest.requireActual<typeof import('./workbook')>('./workbook');
+  const { readFileSync } = jest.requireActual<typeof import('node:fs')>('node:fs');
+  return {
+    ...actual,
+    spreadsheetToText: async (file: Express.Multer.File) =>
+      workbookToText(
+        read(readFileSync(file.path), { type: 'buffer', cellNF: true, dense: false }),
+        utils,
+        SSF.format,
+      ),
+  };
+});
 
 const ROWS = 12_499;
 const PING_EVERY_MS = 25;

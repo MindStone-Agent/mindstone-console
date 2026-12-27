@@ -16,12 +16,20 @@
  * The check passes when one of up to 3 attempts passes. With the sheet read on the server's own
  * thread, a run's slowest ping is the whole read, several times the bound.
  *
+ * Margin, measured on a dedicated machine under normal load: attempt medians of 1.4 to 47.5 ms over
+ * 20 runs, so the bound has about 3 times headroom; with the read on the server's thread, attempt
+ * medians of 692.9 ms and more, about 4.6 times over it.
+ *
  * Needs the packages built (npm run build:data-provider && npm run build:data-schemas && npm run
  * build:api). Exits 0 when an attempt passes, 1 when every attempt fails, 2 on bad usage or when no
  * attempt ran.
  *
  *   npm run check:spreadsheet-loop
  *   npm run check:spreadsheet-loop -- --runs 5 --attempts 3
+ *   npm run check:spreadsheet-loop -- --read-on-thread   # must FAIL, exit 1
+ * --read-on-thread reads the sheet on the server's own thread instead of in the reader process,
+ * to show the check fails on that tree: the timing file swaps in an in-process read for that run
+ * only, and no source file changes.
  * MINDSTONE_SMOKE_PORT_BASE, when set, puts the server on base+50, or on the next free port up to
  * base+59; a port in use is never taken from its holder. Unset, it takes any free port.
  */
@@ -37,13 +45,18 @@ const BOUND_MS = 150;
 const MIN_OVERLAPPING_PINGS = 3;
 
 const options = { runs: 5, attempts: 3 };
+let readOnThread = false;
 const args = process.argv.slice(2);
 for (let i = 0; i < args.length; i += 1) {
+  if (args[i] === '--read-on-thread') {
+    readOnThread = true;
+    continue;
+  }
   const name = args[i].replace(/^--/, '');
   const value = Number(args[i + 1]);
   if (!(name in options) || !Number.isInteger(value) || value < 1) {
     console.log(
-      `usage: node scripts/check-spreadsheet-loop.mjs [--runs N] [--attempts N] (got ${JSON.stringify(args[i])})`,
+      `usage: node scripts/check-spreadsheet-loop.mjs [--runs N] [--attempts N] [--read-on-thread] (got ${JSON.stringify(args[i])})`,
     );
     process.exit(2);
   }
@@ -69,6 +82,7 @@ function measure(attempt) {
         SPREADSHEET_LOOP_RUNS: String(options.runs),
         SPREADSHEET_LOOP_PORT: portBase ? String(portBase + 50) : '0',
         SPREADSHEET_LOOP_PORTS: '10',
+        SPREADSHEET_LOOP_READ_ON_THREAD: readOnThread ? '1' : '',
       },
     },
   );
@@ -97,6 +111,11 @@ const median = (values) => {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 };
 
+if (readOnThread) {
+  console.log(
+    "read-on-thread: on; the sheet is read on the server's own thread, so the check must fail",
+  );
+}
 let passed = false;
 let failedRuns = 0;
 for (let attempt = 1; attempt <= options.attempts && !passed; attempt += 1) {

@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { closeSync, constants, openSync } from 'node:fs';
 import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
-import type http from 'node:http';
-import type { FileHandle } from 'node:fs/promises';
 import type { ChildProcess, ForkOptions } from 'node:child_process';
+import type { FileHandle } from 'node:fs/promises';
+import type http from 'node:http';
 import {
   createDocumentServer,
   listen,
@@ -29,14 +29,16 @@ import {
  *    running, at the barrier, and has not read the sheet;
  * 3. sends GET /ping three times, one after another. Each must be answered while /extract is still
  *    open and the reader is still alive;
- * 4. closes the pipe, which releases the reader, and /extract answers 200 with the sheet's text.
+ * 4. closes the pipe, which releases the reader, and /extract answers 200 with the sheet's text;
+ * 5. requires that the server's own process never called the spreadsheet library's read or
+ *    readFile, before, during or after the reader's run.
  * The reader can't pass the barrier before step 4, so steps 2 and 3 can't race it, whatever the
  * machine's speed or load. The one clock involved is the reader's own deadline (60 s here), which a
  * held reader comes nowhere near.
  *
- * The time bound (the slowest of the pings sent every 25 ms while a 250,000-cell sheet is read stays
- * under 150 ms) is a gate script run on a dedicated machine, `npm run check:spreadsheet-loop`, not a
- * CI row.
+ * The time bound (in one of up to 3 attempts, the median over 5 reads of a 249,980-cell sheet of
+ * the slowest ping sent every 25 ms during the read stays under 150 ms) is a gate script run on a
+ * dedicated machine, `npm run check:spreadsheet-loop`, not a CI row.
  *
  * Ports: MINDSTONE_SMOKE_PORT_BASE (default 49000) and up, the next free one in its block of 300.
  */
@@ -77,6 +79,12 @@ describe('the server reads a spreadsheet in a reader process of its own', () => 
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const childProcess = require('node:child_process') as typeof import('node:child_process');
     const realFork = childProcess.fork;
+    /* The same module object the parser's code gets in this process, so a read on the server's
+     * thread through either entry point is counted. */
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const xlsx = require('xlsx') as typeof import('xlsx');
+    const read = jest.spyOn(xlsx, 'read');
+    const readFile = jest.spyOn(xlsx, 'readFile');
     const started: Array<{ modulePath: string; args: readonly string[]; child: ChildProcess }> = [];
     let onStarted: () => void = () => undefined;
     const readerStarted = new Promise<string>((resolve) => {
@@ -138,8 +146,19 @@ describe('the server reads a spreadsheet in a reader process of its own', () => 
       const firstRow = `Data:\n${sheetRow(0).join(',')}\n`;
       expect(head.slice(0, firstRow.length)).toBe(firstRow);
       expect(length).toBeGreaterThan(ROWS * 20 * 2);
+
+      // 5. The server's own process never read the sheet.
+      expect({ read: read.mock.calls.length, readFile: readFile.mock.calls.length }).toEqual({
+        read: 0,
+        readFile: 0,
+      });
     } finally {
       fork.mockRestore();
+      read.mockRestore();
+      readFile.mockRestore();
+      /* No barrier left open: end any reader still held, so a row that stopped before step 2 ends
+       * now instead of at the parser's deadline (a reader that has already exited gets no signal). */
+      if (!writer) for (const { child } of started) child.kill('SIGKILL');
       if (writer) {
         /* The row stopped with the barrier still up: a reader end opened without waiting lets a
          * pending open for writing complete, and closing both ends releases the reader. */

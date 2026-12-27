@@ -465,6 +465,37 @@ const MUTANTS = [
     run: LOOP_SPEC,
     kills: LOOP,
   },
+  {
+    id: 'P2',
+    name: "the sheet is read again on the server's thread after the reader answers",
+    file: PARSER,
+    find: '  return parser(file.path, configured);',
+    replace: [
+      '  return parser(file.path, configured).then(() => {',
+      "    const { read, utils, SSF } = require('xlsx');",
+      "    const { workbookToText } = require('./workbook');",
+      "    const data = require('node:fs').readFileSync(file.path);",
+      "    return workbookToText(read(data, { type: 'buffer', cellNF: true, dense: false }), utils, SSF.format);",
+      '  });',
+    ].join('\n'),
+    run: LOOP_SPEC,
+    kills: LOOP,
+  },
+  {
+    id: 'P3',
+    name: "the sheet is read on the server's thread before the reader runs",
+    file: PARSER,
+    find: '  return parser(file.path, configured);',
+    replace: [
+      "  const { read, utils, SSF } = require('xlsx');",
+      "  const { workbookToText } = require('./workbook');",
+      "  const data = require('node:fs').readFileSync(file.path);",
+      "  void workbookToText(read(data, { type: 'buffer', cellNF: true, dense: false }), utils, SSF.format);",
+      '  return parser(file.path, configured);',
+    ].join('\n'),
+    run: LOOP_SPEC,
+    kills: LOOP,
+  },
   // Declared ranges.
   {
     id: 'R1',
