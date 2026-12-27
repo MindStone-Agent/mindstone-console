@@ -54,7 +54,11 @@ router.post(
   loginController,
 );
 router.post('/refresh', refreshController);
-router.post('/cloudfront/refresh', middleware.requireJwtAuth, (req, res) => {
+/**
+ * MindStone Console #364: a banned account gets no new CloudFront signed cookies here either. It is
+ * answered as the sign-in check answers an account it can't find, before the forced refresh.
+ */
+router.post('/cloudfront/refresh', middleware.requireJwtAuth, refuseBannedAccount, (req, res) => {
   const result = getCloudFrontAuthCookieRefreshResult(req, res);
   if (!result.enabled) {
     return res.sendStatus(404);

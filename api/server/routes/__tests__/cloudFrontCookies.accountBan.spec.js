@@ -1,0 +1,354 @@
+/**
+ * A banned account gets no new CloudFront signed cookies (console #364). With CloudFront signed
+ * cookies on, the sign-in check's cookie step reads the account's ban before it writes, and writes
+ * nothing for a banned account, on every kind of signed-in route:
+ * - a route with no ban read of its own (`/api/user`);
+ * - a route behind `checkBan` (`/api/permissions`);
+ * - a route behind #333's ban refusal (`/api/mcp`);
+ * - the agent API key route's own ban refusal (`/api/api-keys`);
+ * - the cookie refresh route, which refuses a banned account as an account the sign-in check
+ *   can't find (`/api/auth/cloudfront/refresh`).
+ * An ordinary account still gets its cookies on each of them, and the ban is read only when a
+ * cookie write is due. A ban store that fails writes no cookie and the request is still answered.
+ * A cookie set on the response before #333's refusal is dropped (C9, below the routers).
+ *
+ * Runs the real routers, the real sign-in check (`requireJwtAuth` and its JWT strategy), the real
+ * CloudFront signed-cookie step with a generated key, the real ban read, `checkBan` and ban store,
+ * and the real models on an in-memory MongoDB. Stubbed: the app config, the role lookup (it grants
+ * MCP servers and remote agents), and the MCP tools controller (it records each call).
+ *
+ * Its own file: CloudFront's configuration can't be unset once made, and every row here runs with
+ * it on.
+ */
+const crypto = require('node:crypto');
+const express = require('express');
+const passport = require('passport');
+const request = require('supertest');
+const mongoose = require('mongoose');
+const cookieParser = require('cookie-parser');
+const { MongoMemoryServer } = require('mongodb-memory-server');
+const { ViolationTypes } = require('librechat-data-provider');
+
+/** Calls that reach the MCP tools route's work, so a refused row can show it never ran. */
+const mockCalls = { tools: 0 };
+
+jest.mock('~/server/services/Config', () => ({
+  ...jest.requireActual('~/server/services/Config'),
+  getAppConfig: jest.fn().mockResolvedValue({ fileStrategy: 'local', balance: { enabled: false } }),
+}));
+
+jest.mock('~/models', () => ({
+  ...jest.requireActual('~/models'),
+  getRoleByName: jest.fn().mockResolvedValue({
+    permissions: {
+      MCP_SERVERS: { USE: true },
+      REMOTE_AGENTS: { USE: true, CREATE: true, SHARE: true },
+    },
+  }),
+}));
+
+jest.mock('~/server/controllers/mcp', () => ({
+  ...jest.requireActual('~/server/controllers/mcp'),
+  getMCPTools: jest.fn(async (_req, res) => {
+    mockCalls.tools += 1;
+    res.json({ tools: [] });
+  }),
+}));
+
+const { logger } = require('@librechat/data-schemas');
+const { initializeCloudFront, setCloudFrontCookies } = require('@librechat/api');
+const { getLogStores } = require('~/cache');
+const { jwtLogin } = require('~/strategies');
+const { generateToken, listAgentApiKeys } = require('~/models');
+const { User } = require('~/db/models');
+const refuseBannedAccount = require('~/server/middleware/refuseBannedAccount');
+
+const UNAUTHORIZED = JSON.stringify({ message: 'Unauthorized' });
+const SCOPE_COOKIE = 'LibreChat-CloudFront-Scope';
+const SIGNED_COOKIES = ['CloudFront-Key-Pair-Id', 'CloudFront-Policy', 'CloudFront-Signature'];
+const cloudFrontEnv = {
+  AWS_REGION: 'us-east-1',
+  AWS_BUCKET_NAME: 'ban-bucket',
+  CLOUDFRONT_KEY_PAIR_ID: 'K-BAN',
+};
+
+let mongoServer;
+let app;
+let low;
+let banReads;
+
+const banStore = () => getLogStores(ViolationTypes.BAN);
+
+const ban = (userId) =>
+  banStore().set(String(userId), {
+    type: 'concurrent',
+    violation_count: 20,
+    duration: 60 * 60 * 1000,
+    expiresAt: Date.now() + 60 * 60 * 1000,
+  });
+
+const account = async (email) => {
+  const user = await User.create({
+    email,
+    name: email,
+    username: email.split('@')[0],
+    provider: 'local',
+    emailVerified: true,
+    role: 'USER',
+  });
+  return { user, userId: user._id.toString(), token: await generateToken(user) };
+};
+
+/** An account whose token outlives it: the sign-in check can't find it. */
+const deletedAccount = async (email) => {
+  const gone = await account(email);
+  await User.deleteOne({ _id: gone.user._id });
+  return gone;
+};
+
+/** The five signed-in routes, one of each kind. */
+const ROUTES = {
+  user: (r) => r.get('/api/user'),
+  permissions: (r) => r.get('/api/permissions/agent/roles'),
+  mcp: (r) => r.get('/api/mcp/tools'),
+  apiKeys: (r) => r.post('/api/api-keys').send({ name: 'row key' }),
+  refresh: (r) => r.post('/api/auth/cloudfront/refresh'),
+};
+
+/** `/api/permissions` bans a client with no browser user agent (its `uaParser`), so rows send one. */
+const BROWSER =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+const call = (route, token, cookie) => {
+  const req = ROUTES[route](request(app))
+    .set('User-Agent', BROWSER)
+    .set('Authorization', `Bearer ${token}`);
+  return cookie ? req.set('Cookie', cookie) : req;
+};
+
+/** The names of the cookies a response sets with a value (a cleared cookie has none). */
+const cookiesSet = (res) =>
+  (res.headers['set-cookie'] ?? [])
+    .map((cookie) => cookie.split(';')[0])
+    .filter((pair) => pair.split('=')[1])
+    .map((pair) => pair.split('=')[0]);
+
+/** The scope cookie a response sets, as a request's `Cookie` header sends it back. */
+const scopeCookieOf = (res) =>
+  (res.headers['set-cookie'] ?? [])
+    .map((cookie) => cookie.split(';')[0])
+    .find((pair) => pair.startsWith(`${SCOPE_COOKIE}=`) && pair.length > SCOPE_COOKIE.length + 1);
+
+const answer = (res) => ({
+  status: res.status,
+  body: res.text,
+  contentType: res.headers['content-type'],
+});
+
+/** Every header but `Date`, which is the clock. */
+const headersOf = (res) => {
+  const { date: _date, ...headers } = res.headers;
+  return headers;
+};
+
+beforeAll(async () => {
+  mongoServer = await MongoMemoryServer.create({ instance: { args: ['--nounixsocket'] } });
+  await mongoose.connect(mongoServer.getUri());
+  const { privateKey } = crypto.generateKeyPairSync('rsa', {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: 'spki', format: 'pem' },
+    privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
+  });
+  Object.assign(process.env, cloudFrontEnv, { CLOUDFRONT_PRIVATE_KEY: privateKey });
+  const cloudFrontOn = initializeCloudFront({
+    domain: 'https://cdn.example.com',
+    imageSigning: 'cookies',
+    cookieDomain: '.example.com',
+  });
+  if (!cloudFrontOn) {
+    throw new Error('CloudFront signed cookies could not be turned on');
+  }
+  passport.use(jwtLogin());
+  app = express();
+  app.use(express.json());
+  app.use(cookieParser());
+  /** The ban check assigns req.ip, a getter in Express 5. */
+  app.use((req, _res, next) => {
+    Object.defineProperty(req, 'ip', { value: req.ip, writable: true, configurable: true });
+    next();
+  });
+  app.use(passport.initialize());
+  app.use('/api/auth', require('~/server/routes/auth'));
+  app.use('/api/user', require('~/server/routes/user'));
+  app.use('/api/permissions', require('~/server/routes/accessPermissions'));
+  app.use('/api/mcp', require('~/server/routes/mcp'));
+  app.use('/api/api-keys', require('~/server/routes/apiKeys'));
+
+  /** Below the routers: CloudFront cookies set on the response, then #333's ban refusal. */
+  low = express();
+  low.use((req, res, next) => {
+    req.user = { id: req.headers['x-row-user'] };
+    if (!setCloudFrontCookies(res, { userId: req.user.id })) {
+      return next(new Error('no CloudFront cookie was set'));
+    }
+    return next();
+  });
+  low.get('/', refuseBannedAccount, (_req, res) => res.json({ ok: true }));
+});
+
+afterAll(async () => {
+  for (const key of [...Object.keys(cloudFrontEnv), 'CLOUDFRONT_PRIVATE_KEY']) {
+    delete process.env[key];
+  }
+  await mongoose.disconnect();
+  await mongoServer?.stop();
+});
+
+beforeEach(async () => {
+  process.env.BAN_VIOLATIONS = 'true';
+  mockCalls.tools = 0;
+  const names = (await mongoose.connection.db.listCollections().toArray()).map((c) => c.name);
+  await Promise.all(names.map((name) => mongoose.connection.db.collection(name).deleteMany({})));
+  banReads = jest.spyOn(banStore(), 'get');
+});
+
+afterEach(() => {
+  banReads.mockRestore();
+});
+
+describe('a banned account gets no new CloudFront signed cookies (console #364)', () => {
+  it('C1: a route with no ban read of its own answers as today, with no cookie', async () => {
+    const banned = await account('c1-banned@example.com');
+    await ban(banned.userId);
+    const res = await call('user', banned.token);
+    expect(res.status).toBe(200);
+    expect(res.body.email).toBe('c1-banned@example.com');
+    expect(res.headers['set-cookie']).toBeUndefined();
+  });
+
+  it("C2: a route behind checkBan answers with checkBan's 403, with no cookie", async () => {
+    const banned = await account('c2-banned@example.com');
+    await ban(banned.userId);
+    const res = await call('permissions', banned.token);
+    expect(res.status).toBe(403);
+    expect(res.body.message).toMatch(/temporarily banned/);
+    expect(res.headers['set-cookie']).toBeUndefined();
+  });
+
+  it("C3: a route behind #333's refusal answers as an account the sign-in can't find, headers included", async () => {
+    const banned = await account('c3-banned@example.com');
+    await ban(banned.userId);
+    const gone = await deletedAccount('c3-gone@example.com');
+    const refused = await call('mcp', banned.token);
+    const unknown = await call('mcp', gone.token);
+    expect(answer(unknown)).toEqual({
+      status: 401,
+      body: UNAUTHORIZED,
+      contentType: 'application/json; charset=utf-8',
+    });
+    expect(unknown.headers['set-cookie']).toBeUndefined();
+    expect(answer(refused)).toEqual(answer(unknown));
+    expect(headersOf(refused)).toEqual(headersOf(unknown));
+    expect(mockCalls.tools).toBe(0);
+  });
+
+  it("C4: the agent API key route's own refusal answers 401, with no cookie and no key", async () => {
+    const banned = await account('c4-banned@example.com');
+    await ban(banned.userId);
+    const res = await call('apiKeys', banned.token);
+    expect(res.status).toBe(401);
+    expect(res.text).toBe(UNAUTHORIZED);
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect(await listAgentApiKeys(banned.userId)).toEqual([]);
+  });
+
+  it("C5: the cookie refresh route answers as an account the sign-in can't find, with or without a fresh scope cookie", async () => {
+    const banned = await account('c5-banned@example.com');
+    const fresh = scopeCookieOf(await call('user', banned.token));
+    expect(fresh).toEqual(expect.any(String));
+    await ban(banned.userId);
+    const gone = await deletedAccount('c5-gone@example.com');
+    const unknown = await call('refresh', gone.token);
+    expect(answer(unknown)).toEqual({
+      status: 401,
+      body: UNAUTHORIZED,
+      contentType: 'application/json; charset=utf-8',
+    });
+    expect(unknown.headers['set-cookie']).toBeUndefined();
+    for (const cookie of [undefined, fresh]) {
+      const refused = await call('refresh', banned.token, cookie);
+      expect(answer(refused)).toEqual(answer(unknown));
+      expect(headersOf(refused)).toEqual(headersOf(unknown));
+    }
+  });
+});
+
+describe('an ordinary account and the cost of the ban read (console #364)', () => {
+  it('C6: an ordinary account gets its cookies on every kind of signed-in route', async () => {
+    const ordinary = await account('c6-ok@example.com');
+    const expected = { user: 200, permissions: 200, mcp: 200, apiKeys: 201, refresh: 200 };
+    for (const [route, status] of Object.entries(expected)) {
+      const res = await call(route, ordinary.token);
+      expect({ route, status: res.status }).toEqual({ route, status });
+      expect(cookiesSet(res)).toEqual(expect.arrayContaining([...SIGNED_COOKIES, SCOPE_COOKIE]));
+      if (route === 'refresh') {
+        expect(res.body).toEqual({ ok: true, expiresInSec: 1800, refreshAfterSec: 1500 });
+      }
+    }
+    expect(mockCalls.tools).toBe(1);
+  });
+
+  it('C7: the ban is read only when a cookie write is due', async () => {
+    const ordinary = await account('c7-ok@example.com');
+    const fresh = scopeCookieOf(await call('user', ordinary.token));
+    expect(fresh).toEqual(expect.any(String));
+
+    banReads.mockClear();
+    const withFresh = await call('user', ordinary.token, fresh);
+    expect(withFresh.status).toBe(200);
+    expect(withFresh.headers['set-cookie']).toBeUndefined();
+    expect(banReads).not.toHaveBeenCalled();
+
+    const due = await call('user', ordinary.token);
+    expect(due.status).toBe(200);
+    expect(cookiesSet(due)).toEqual(expect.arrayContaining([...SIGNED_COOKIES, SCOPE_COOKIE]));
+    expect(banReads).toHaveBeenCalledTimes(1);
+    expect(banReads).toHaveBeenCalledWith(ordinary.userId);
+  });
+
+  it('C8: when the ban store fails, no cookie is written, the failure is logged by kind and status only, and the request is answered', async () => {
+    const ordinary = await account('c8-ok@example.com');
+    const failure = Object.assign(new Error('ban store down at mongodb://store.example'), {
+      status: 503,
+    });
+    banReads.mockRejectedValue(failure);
+    const res = await call('user', ordinary.token);
+    expect(res.status).toBe(200);
+    expect(res.body.email).toBe('c8-ok@example.com');
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect(banReads).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('ban could not be read'), {
+      error_type: 'Error',
+      status: 503,
+    });
+    const logged = logger.warn.mock.calls.flat();
+    expect(logged).not.toContain(failure);
+    expect(JSON.stringify(logged)).not.toContain('ban store down');
+  });
+});
+
+describe("#333's refusal drops a cookie set before it (console #333, #364)", () => {
+  it('C9: a CloudFront cookie set on the response before the route ban read is dropped for a banned account', async () => {
+    const ordinary = await account('c9-ok@example.com');
+    const kept = await request(low).get('/').set('x-row-user', ordinary.userId);
+    expect(kept.status).toBe(200);
+    expect(cookiesSet(kept)).toEqual(expect.arrayContaining([...SIGNED_COOKIES, SCOPE_COOKIE]));
+
+    const banned = await account('c9-banned@example.com');
+    await ban(banned.userId);
+    const refused = await request(low).get('/').set('x-row-user', banned.userId);
+    expect(refused.status).toBe(401);
+    expect(refused.text).toBe(UNAUTHORIZED);
+    expect(refused.headers['set-cookie']).toBeUndefined();
+  });
+});
