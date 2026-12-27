@@ -92,15 +92,20 @@ const OAUTH_CSRF_COOKIE_PATH = '/api/mcp';
 const getOAuthFlowId = (userId, serverName) =>
   MCPOAuthHandler.generateFlowId(userId, serverName, getTenantId());
 
+/**
+ * Console #342: an MCP OAuth flow's status and tokens are readable only by the account that started
+ * the flow. A `system` user part names no account, so no caller reads it. This is LibreChat #17408's
+ * rule (5a472bfef2, `canAccessMCPOAuthFlow`), ported here as upstream has it.
+ */
 const canAccessOAuthFlow = (flowId, userId) => {
   const parsed = MCPOAuthHandler.parseFlowId(flowId);
-  if (!parsed) {
+  if (!parsed || parsed.userId === 'system') {
     return false;
   }
   if (parsed.tenantId && parsed.tenantId !== getTenantId()) {
     return false;
   }
-  return parsed.userId === userId || parsed.userId === 'system';
+  return parsed.userId === userId;
 };
 
 const checkMCPUsePermissions = generateCheckAccess({
