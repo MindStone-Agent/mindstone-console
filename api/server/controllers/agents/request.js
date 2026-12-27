@@ -53,8 +53,7 @@ const {
   getMCPRequestContext,
   cleanupMCPRequestContextForReq,
 } = require('~/server/services/MCPRequestContext');
-const { logViolation, getLogStores } = require('~/cache');
-const denyRequest = require('~/server/middleware/denyRequest');
+const { logViolation } = require('~/cache');
 const { recordScheduleOutcome, isScheduleLive } = require('~/server/services/Schedules');
 const {
   saveMessage,
@@ -1208,21 +1207,11 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         );
       }
       if (holder != null && holder.user !== userId) {
-        const errorMessage = {
-          type: ViolationTypes.CONVO_ACCESS,
-          error: 'User not authorized for this conversation',
-        };
+        /** Someone else's generation holds this id: the same conversation-access refusal as
+         * every other access refusal, which saves nothing. */
         startupTelemetry?.end('rejected');
-        if (getLogStores(ViolationTypes.CONVO_ACCESS)) {
-          await logViolation(
-            req,
-            res,
-            ViolationTypes.CONVO_ACCESS,
-            errorMessage,
-            process.env.CONVO_ACCESS_VIOLATION_SCORE ?? 0,
-          );
-        }
-        return await denyRequest(req, res, errorMessage);
+        const { refuseConvoAccess } = require('~/server/middleware/validate/convoAccess');
+        return refuseConvoAccess(req, res);
       }
     }
     /** A live job for it means this process still owns the turn: the claim below attaches a

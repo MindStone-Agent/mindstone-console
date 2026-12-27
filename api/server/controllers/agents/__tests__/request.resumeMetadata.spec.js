@@ -2399,10 +2399,9 @@ describe('ResumableAgentController resume metadata', () => {
       await AgentController(makeFirstMessageReq(), res, jest.fn(), initializeClient(), null);
 
       expect(mockSearchConversation).toHaveBeenCalledWith(conversationId, 'conversationId user');
-      expect(mockDenyRequest).toHaveBeenCalledWith(expect.anything(), res, {
-        type: 'convo_access',
-        error: 'User not authorized for this conversation',
-      });
+      /** The same conversation-access refusal as every other access refusal. */
+      expect(mockRefuseConvoAccess).toHaveBeenCalledWith(expect.anything(), res);
+      expect(mockDenyRequest).not.toHaveBeenCalled();
       expect(res.json).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'resumed' }));
       expect(res.json).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'settled' }));
       expect(mockGenerationJobManager.claimGeneration).not.toHaveBeenCalled();
