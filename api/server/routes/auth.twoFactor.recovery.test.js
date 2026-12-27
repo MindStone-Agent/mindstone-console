@@ -99,6 +99,13 @@ const base32Bytes = (text) => {
   return count;
 };
 const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+/**
+ * An authenticator code is accepted once (console #317), so a row that uses two codes mints them
+ * for explicit time steps. Each row starts one second into a step, so it never straddles a boundary.
+ */
+const STEP_MS = 30 * 1000;
+const realNow = Date.now.bind(Date);
+const codeAt = (secret, offset = 0) => generateTOTP(secret, Date.now() + offset * STEP_MS);
 const STRONG_HASH = /^sha256:([a-f0-9]{32}):([a-f0-9]{64})$/;
 
 describe('two-factor credentials through the real auth router', () => {
@@ -116,12 +123,19 @@ describe('two-factor credentials through the real auth router', () => {
     app.use('/api/auth', authRouter);
   });
 
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   afterAll(async () => {
     await mongoose.disconnect();
     await mongoServer?.stop();
   });
 
   beforeEach(async () => {
+    const now = realNow();
+    const shift = (Math.floor(now / STEP_MS) + 1) * STEP_MS + 1000 - now;
+    jest.spyOn(Date, 'now').mockImplementation(() => realNow() + shift);
     mockAccountReadHook = null;
     await Promise.all([User.deleteMany({}), mongoose.models.Session.deleteMany({})]);
   });
@@ -167,7 +181,7 @@ describe('two-factor credentials through the real auth router', () => {
     const confirm = await request(app)
       .post('/api/auth/2fa/confirm')
       .set(as(id))
-      .send({ token: await generateTOTP(secret) });
+      .send({ token: await codeAt(secret, -1) });
     expect(confirm.status).toBe(200);
     return { secret, codes: enable.body.backupCodes };
   };
@@ -212,7 +226,7 @@ describe('two-factor credentials through the real auth router', () => {
     const response = await request(app)
       .post('/api/auth/2fa/backup/regenerate')
       .set(as(id))
-      .send({ token: await generateTOTP(secret) });
+      .send({ token: await codeAt(secret) });
     expect(response.status).toBe(200);
     expect(response.body.backupCodes).toHaveLength(10);
     response.body.backupCodes.forEach((code) => expect(code).toMatch(/^[a-f0-9]{32}$/));
@@ -227,7 +241,7 @@ describe('two-factor credentials through the real auth router', () => {
     const response = await request(app)
       .post('/api/auth/2fa/backup/regenerate')
       .set(as(id))
-      .send({ token: await generateTOTP(secret) });
+      .send({ token: await codeAt(secret) });
     expect(response.status).toBe(200);
     expect(Object.keys(response.body)).toEqual(['backupCodes']);
     const hashes = (await stored(id)).backupCodes.map((entry) => entry.codeHash);
@@ -240,14 +254,14 @@ describe('two-factor credentials through the real auth router', () => {
 
   it('R1d: a current secret and current 8-character codes keep working until replaced', async () => {
     const { id, secret, codes } = await makeCurrentUser();
-    expect((await signIn(id, { token: await generateTOTP(secret) })).status).toBe(200);
+    expect((await signIn(id, { token: await codeAt(secret, -1) })).status).toBe(200);
     expect((await signIn(id, { backupCode: codes[0] })).status).toBe(200);
     expect((await signIn(id, { backupCode: codes[0] })).status).toBe(401);
 
     const regenerate = await request(app)
       .post('/api/auth/2fa/backup/regenerate')
       .set(as(id))
-      .send({ token: await generateTOTP(secret) });
+      .send({ token: await codeAt(secret) });
     expect(regenerate.status).toBe(200);
     regenerate.body.backupCodes.forEach((code) => expect(code).toMatch(/^[a-f0-9]{32}$/));
     (await stored(id)).backupCodes.forEach((entry) => expect(entry.codeHash).toMatch(STRONG_HASH));

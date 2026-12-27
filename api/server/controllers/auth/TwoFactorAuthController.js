@@ -2,7 +2,7 @@ const jwt = require('jsonwebtoken');
 const { logger } = require('@librechat/data-schemas');
 const { ACCOUNT_DISABLED_CODE } = require('~/server/services/MindStone/accountState');
 const {
-  verifyTOTP,
+  acceptTOTP,
   getTOTPSecret,
   verifyBackupCode,
 } = require('~/server/services/twoFactorService');
@@ -32,10 +32,12 @@ const verify2FAWithTempToken = async (req, res) => {
       return res.status(400).json({ message: '2FA is not enabled for this user' });
     }
 
-    const secret = await getTOTPSecret(user.totpSecret);
+    /** A missing or unreadable secret refuses the code with the wrong-code answer. */
+    const secret = await getTOTPSecret(user.totpSecret).catch(() => null);
     let isVerified = false;
     if (token) {
-      isVerified = await verifyTOTP(secret, token);
+      /** A code is accepted once: a replay gets the wrong-code answer. */
+      isVerified = await acceptTOTP({ user, secret, token });
     } else if (backupCode) {
       isVerified = await verifyBackupCode({ user, backupCode });
     }

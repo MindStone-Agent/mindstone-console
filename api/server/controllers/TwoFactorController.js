@@ -3,9 +3,11 @@ const {
   verifyOTPOrBackupCode,
   generateBackupCodes,
   generateTOTPSecret,
+  promoteStagedTOTP,
+  matchesStagedTOTP,
   verifyBackupCode,
   getTOTPSecret,
-  verifyTOTP,
+  acceptTOTP,
 } = require('~/server/services/twoFactorService');
 const { getUserById, updateUser } = require('~/models');
 
@@ -56,6 +58,8 @@ const enable2FA = async (req, res) => {
 
 /**
  * Verify a 2FA code (either TOTP or backup code) during setup.
+ * A code for the live secret is accepted once. A code for a staged secret is only checked here:
+ * the setup flow sends the same code to confirm, which records it.
  */
 const verify2FA = async (req, res) => {
   try {
@@ -72,7 +76,9 @@ const verify2FA = async (req, res) => {
     let isVerified = false;
 
     if (token) {
-      isVerified = await verifyTOTP(secret, token);
+      isVerified = user.pendingTotpSecret
+        ? await matchesStagedTOTP(secret, token)
+        : await acceptTOTP({ user, secret, token });
     } else if (backupCode) {
       isVerified = await verifyBackupCode({ user, backupCode });
     }
@@ -88,7 +94,8 @@ const verify2FA = async (req, res) => {
 };
 
 /**
- * Confirm and enable 2FA after a successful verification.
+ * Confirm and enable 2FA after a successful verification. A confirm that loses a race to promote
+ * the same staged secret gets the wrong-code answer.
  */
 const confirm2FA = async (req, res) => {
   try {
@@ -105,17 +112,23 @@ const confirm2FA = async (req, res) => {
     }
 
     const secret = await getTOTPSecret(secretSource);
-    if (await verifyTOTP(secret, token)) {
-      const update = {
-        totpSecret: user.pendingTotpSecret ?? user.totpSecret,
-        twoFactorEnabled: true,
-        pendingTotpSecret: null,
-        pendingBackupCodes: [],
-      };
-      if (user.pendingBackupCodes?.length) {
-        update.backupCodes = user.pendingBackupCodes;
+    const update = {
+      totpSecret: user.pendingTotpSecret ?? user.totpSecret,
+      twoFactorEnabled: true,
+      pendingTotpSecret: null,
+      pendingBackupCodes: [],
+    };
+    if (user.pendingBackupCodes?.length) {
+      update.backupCodes = user.pendingBackupCodes;
+    }
+    /** A staged secret goes live with the confirming code's step, once; a live secret's code counts once. */
+    const accepted = user.pendingTotpSecret
+      ? await promoteStagedTOTP({ user, secret, token, update })
+      : await acceptTOTP({ user, secret, token });
+    if (accepted) {
+      if (!user.pendingTotpSecret) {
+        await updateUser(userId, update);
       }
-      await updateUser(userId, update);
       return res.status(200).json();
     }
     return res.status(400).json({ message: 'Invalid token.' });

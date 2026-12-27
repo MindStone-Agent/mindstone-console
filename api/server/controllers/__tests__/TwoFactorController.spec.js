@@ -14,9 +14,11 @@ jest.mock('~/server/services/twoFactorService', () => ({
   verifyOTPOrBackupCode: (...args) => mockVerifyOTPOrBackupCode(...args),
   generateBackupCodes: (...args) => mockGenerateBackupCodes(...args),
   generateTOTPSecret: (...args) => mockGenerateTOTPSecret(...args),
+  promoteStagedTOTP: jest.fn(),
+  matchesStagedTOTP: jest.fn(),
   verifyBackupCode: jest.fn(),
   getTOTPSecret: jest.fn(),
-  verifyTOTP: jest.fn(),
+  acceptTOTP: jest.fn(),
 }));
 
 jest.mock('~/models', () => ({
