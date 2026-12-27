@@ -1207,8 +1207,8 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         );
       }
       if (holder != null && holder.user !== userId) {
-        /** Someone else's generation holds this id: the same conversation-access refusal as
-         * every other access refusal, which saves nothing. */
+        /** Another user's saved conversation has this id: the same conversation-access refusal
+         * as every other access refusal, which saves nothing. */
         startupTelemetry?.end('rejected');
         const { refuseConvoAccess } = require('~/server/middleware/validate/convoAccess');
         return refuseConvoAccess(req, res);
