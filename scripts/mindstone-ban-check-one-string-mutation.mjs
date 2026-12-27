@@ -3,16 +3,19 @@
  * Mutation check for console #326's rules:
  * - the ban check looks an account up by the request's e-mail only when it is one string; anything
  *   else names no account, and the IP is still checked;
- * - an address with no account does the same ban-store reads as an address with one;
+ * - an address with no account does the same ban-store reads as an address with one, made together in
+ *   the same way, and what it reads under the id no account has bans no one;
  * - each ban is cached only under its own key: a ban found by the e-mail never under the caller's IP,
- *   an IP's ban never under the account, and entries written before this rule are not read.
+ *   an IP's ban never under the account, an IP and an account never under one key, and entries
+ *   written before this rule are not read.
  * Each mutant breaks one part in the real code; a row named for it must then fail on an assertion. A
  * mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
  * - it parses (`node --check`);
  * - one of its named rows fails with an assertion (jest's matcher result), in a suite that ran; a suite
  *   that failed to run, or a test that died on an error, is NOT a kill;
- * - the same named rows pass on the unmutated code (the control run, done first).
+ * - the same named rows pass on the unmutated code (the control run, done first, once per spec).
+ * The rows are in the route row file, except M9's, which are in the ban check's unit file.
  * The file is restored after each mutant, and also when the run stops early: on SIGINT (Ctrl-C) or
  * SIGTERM, on a thrown error, or on any other exit. At the end the file must be byte for byte what it
  * was at the start, and if git saw it unchanged at the start, git must see it unchanged at the end.
@@ -31,13 +34,17 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 const CHECK_BAN = 'api/server/middleware/checkBan.js';
 const ROWS_SPEC = { cwd: join(ROOT, 'api'), spec: 'server/routes/auth.checkBan.oneString.test.js' };
+const UNIT_SPEC = { cwd: join(ROOT, 'api'), spec: 'test/server/middleware/checkBan.test.js' };
 
 const SUITE = 'the ban check names an account only by one string e-mail';
 const A = `${SUITE} A a non-string e-mail names no account: no lookup by it, no 500, and the answer bans off gives A`;
 const B = `${SUITE} B a non-string e-mail still has its IP checked: a banned IP gets the ban answer B`;
 const C = `${SUITE} C a one-string e-mail is still looked up: a banned account gets the ban answer C`;
 const D = `${SUITE} D an address with no account does the same ban-store reads as an address with one D`;
+const P = `${SUITE} P what is read under the unused id bans no one: a ban stored under it leaves an unknown address as bans off P`;
 const L = `${SUITE} L each ban is cached only under its own key`;
+const U_ACTIVE = 'checkBan middleware active ban (positive timeLeft)';
+const U_LOOKUP = 'checkBan middleware user lookup by email';
 const ROUTES = [
   'POST /api/auth/login',
   'POST /api/auth/register',
@@ -121,6 +128,52 @@ const MUTANTS = [
     find: `namespace: 'ban-cache-v2'`,
     replace: `namespace: ViolationTypes.BAN`,
     kills: [`${L} L3 an entry left in the old cache namespace bans nothing`],
+  },
+  {
+    id: 'M9',
+    name: 'an IP and an account never share a cache key: the subject prefix is dropped',
+    find: ': `${prefix}:${value}`;',
+    replace: ': value;',
+    spec: UNIT_SPEC,
+    kills: [
+      `${U_ACTIVE} caches ban with correct TTL and returns 403`,
+      `${U_ACTIVE} caches an IP's ban only under the IP, never under the account`,
+      `${U_ACTIVE} caches an account's ban only under the account, never under the caller's IP`,
+      `${U_ACTIVE} keys an IP and an account apart in the cache, whatever their text`,
+      `${U_LOOKUP} reads the account keys for an address with no account, and a ban there bans nothing`,
+    ],
+  },
+  {
+    id: 'M10',
+    name: 'what is read under the unused id bans no one: the ban log read under it is kept',
+    find: `    const userBan = userId ? readBan : undefined;`,
+    replace: `    const userBan = readBan;`,
+    kills: ROUTES.map((route) => `${P} ${route}`),
+  },
+  {
+    id: 'M11',
+    name: 'what is read under the unused id bans no one: the cache read under it is kept',
+    find: `    const cachedUserBan = userId ? cachedReadBan : undefined;`,
+    replace: `    const cachedUserBan = cachedReadBan;`,
+    kills: ROUTES.map((route) => `${P} ${route}`),
+  },
+  {
+    id: 'M12',
+    name: 'an address with no account gets the same reads: its cache read under the unused id waits for the IP read',
+    find: `    const [cachedIPBan, cachedReadBan] = await Promise.all([
+      ipKey ? banCache.get(ipKey) : undefined,
+      readKey ? banCache.get(readKey) : undefined,
+    ]);`,
+    replace: `    const ipRead = ipKey ? banCache.get(ipKey) : undefined;
+    const [cachedIPBan, cachedReadBan] = await Promise.all([
+      ipRead,
+      readKey
+        ? userId
+          ? banCache.get(readKey)
+          : Promise.resolve(ipRead).then(() => banCache.get(readKey))
+        : undefined,
+    ]);`,
+    kills: ROUTES.map((route) => `${D} ${route}`),
   },
 ];
 
@@ -231,23 +284,32 @@ function runSpec({ cwd, spec }, names) {
 let problems = 0;
 const rows = [];
 
+const specOf = (mutant) => mutant.spec ?? ROWS_SPEC;
+
 console.log('-- control run (unmutated)');
-const controlNames = [...new Set(selected.flatMap((m) => m.kills))];
-const control = runSpec(ROWS_SPEC, controlNames);
-await tick();
-for (const name of controlNames) {
-  if (!control.ran || control.results[name].status !== 'passed') {
-    problems += 1;
-    console.log(
-      `FAIL control: "${name}" is ${control.ran ? control.results[name].status : 'not run'} on the unmutated code`,
-    );
+let controlCount = 0;
+for (const spec of [ROWS_SPEC, UNIT_SPEC]) {
+  const controlNames = [
+    ...new Set(selected.filter((m) => specOf(m) === spec).flatMap((m) => m.kills)),
+  ];
+  if (controlNames.length === 0) continue;
+  const control = runSpec(spec, controlNames);
+  await tick();
+  for (const name of controlNames) {
+    if (!control.ran || control.results[name].status !== 'passed') {
+      problems += 1;
+      console.log(
+        `FAIL control: ${spec.spec} "${name}" is ${control.ran ? control.results[name].status : 'not run'} on the unmutated code`,
+      );
+    }
   }
+  controlCount += controlNames.length;
 }
 if (problems) {
   rmSync(scratch, { recursive: true, force: true });
   process.exit(1);
 }
-console.log(`ok control: all ${controlNames.length} named tests pass on the unmutated code`);
+console.log(`ok control: all ${controlCount} named tests pass on the unmutated code`);
 
 for (const mutant of selected) {
   const count = original.split(mutant.find).length - 1;
@@ -264,10 +326,10 @@ for (const mutant of selected) {
   let verdict = 'SURVIVED';
   try {
     execFileSync(process.execPath, ['--check', path], { stdio: 'pipe' });
-    const { ran, results } = runSpec(ROWS_SPEC, mutant.kills);
+    const { ran, results } = runSpec(specOf(mutant), mutant.kills);
     const killedBy = [];
     if (!ran) {
-      console.log(`   ${mutant.id}: ${ROWS_SPEC.spec} did not run (crash, not a kill)`);
+      console.log(`   ${mutant.id}: ${specOf(mutant).spec} did not run (crash, not a kill)`);
     }
     for (const name of ran ? mutant.kills : []) {
       const result = results[name];

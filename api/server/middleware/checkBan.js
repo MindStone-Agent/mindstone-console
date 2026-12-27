@@ -9,26 +9,30 @@ const denyRequest = require('./denyRequest');
 const { findUser } = require('~/models');
 
 /**
- * A new namespace drops cache entries written before each ban was cached only under its own key
- * (as upstream LibreChat 36d52bb4a6266ec273c2fb6dc7aeaa380ca16349 does).
+ * Each ban is cached only under its own subject's key (`ip:<ip>` or `user:<id>`), and a new
+ * namespace drops cache entries written before that, as upstream LibreChat
+ * 36d52bb4a6266ec273c2fb6dc7aeaa380ca16349 does. The ban log keeps its raw keys.
  */
 const banCache = new Keyv({ store: keyvMongo, namespace: 'ban-cache-v2', ttl: 0 });
 /**
  * No account has this id. An address with no account reads the account keys under it, so the
- * check does the same reads whether or not the address names an account. Nothing is written
- * under it, and nothing read under it can ban.
+ * check does the same reads whether or not the address names an account. No account's ban is
+ * written under it, and nothing read under it can ban.
  */
 const NO_ACCOUNT_ID = '000000000000000000000000';
 const message = 'Your account has been temporarily banned due to violations of our service.';
 const AGENT_CHAT_PATH = '/api/agents/chat';
 const AGENT_CHAT_POST_CONTROL_ROUTES = new Set(['abort', 'steer']);
 
-/** @returns {string} Cache key for ban lookups, prefixed for Redis or raw for MongoDB */
+/**
+ * @returns {string} Cache key for a ban: its subject's kind and id, so an IP and an account never
+ * share a key (`ban_cache:` in front under Redis)
+ */
 const getBanCacheKey = (prefix, value, useRedis) => {
   if (!value) {
     return '';
   }
-  return useRedis ? `ban_cache:${prefix}:${value}` : value;
+  return useRedis ? `ban_cache:${prefix}:${value}` : `${prefix}:${value}`;
 };
 
 /** Returns whether this request starts or resumes an interactive agent chat turn. */

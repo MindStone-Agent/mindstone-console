@@ -321,12 +321,12 @@ describe('checkBan middleware', () => {
       expect(mockBanCacheSet).toHaveBeenCalledTimes(2);
 
       const [ipCacheCall, userCacheCall] = mockBanCacheSet.mock.calls;
-      expect(ipCacheCall[0]).toBe('192.168.1.1');
+      expect(ipCacheCall[0]).toBe('ip:192.168.1.1');
       expect(ipCacheCall[1]).toBe(banRecord);
       expect(ipCacheCall[2]).toBeGreaterThan(3540000);
       expect(ipCacheCall[2]).toBeLessThanOrEqual(3600000);
 
-      expect(userCacheCall[0]).toBe('user123');
+      expect(userCacheCall[0]).toBe('user:user123');
       expect(userCacheCall[1]).toBe(userRecord);
       expect(userCacheCall[2]).toBeLessThanOrEqual(3540000);
     });
@@ -337,7 +337,7 @@ describe('checkBan middleware', () => {
 
       await checkBan(createReq(), createRes(), jest.fn());
 
-      expect(mockBanCacheSet.mock.calls.map(([key]) => key)).toEqual(['192.168.1.1']);
+      expect(mockBanCacheSet.mock.calls.map(([key]) => key)).toEqual(['ip:192.168.1.1']);
     });
 
     it("caches an account's ban only under the account, never under the caller's IP", async () => {
@@ -346,7 +346,17 @@ describe('checkBan middleware', () => {
 
       await checkBan(createReq(), createRes(), jest.fn());
 
-      expect(mockBanCacheSet.mock.calls.map(([key]) => key)).toEqual(['user123']);
+      expect(mockBanCacheSet.mock.calls.map(([key]) => key)).toEqual(['user:user123']);
+    });
+
+    it('keys an IP and an account apart in the cache, whatever their text', async () => {
+      const banRecord = { expiresAt: Date.now() + 3600000, type: 'ban' };
+      mockBanLogsGet.mockResolvedValueOnce(banRecord).mockResolvedValueOnce(undefined);
+
+      await checkBan(createReq({ ip: 'user123' }), createRes(), jest.fn());
+
+      expect(mockBanCacheGet.mock.calls).toEqual([['ip:user123'], ['user:user123']]);
+      expect(mockBanCacheSet.mock.calls.map(([key]) => key)).toEqual(['ip:user123']);
     });
 
     it('caches only IP when no userId is present', async () => {
@@ -358,7 +368,7 @@ describe('checkBan middleware', () => {
 
       expect(mockBanCacheSet).toHaveBeenCalledTimes(1);
       expect(mockBanCacheSet).toHaveBeenCalledWith(
-        '192.168.1.1',
+        'ip:192.168.1.1',
         expect.any(Object),
         expect.any(Number),
       );
@@ -577,7 +587,10 @@ describe('checkBan middleware', () => {
 
       await checkBan(req, createRes(), next);
 
-      expect(mockBanCacheGet.mock.calls).toEqual([['192.168.1.1'], ['000000000000000000000000']]);
+      expect(mockBanCacheGet.mock.calls).toEqual([
+        ['ip:192.168.1.1'],
+        ['user:000000000000000000000000'],
+      ]);
       expect(mockBanLogsGet.mock.calls).toEqual([['192.168.1.1'], ['000000000000000000000000']]);
       expect(mockBanCacheSet).not.toHaveBeenCalled();
       expect(next).toHaveBeenCalledWith();
@@ -596,7 +609,7 @@ describe('checkBan middleware', () => {
       await checkBan(req, res, jest.fn());
 
       expect(findUser).not.toHaveBeenCalled();
-      expect(mockBanCacheGet.mock.calls).toEqual([['192.168.1.1']]);
+      expect(mockBanCacheGet.mock.calls).toEqual([['ip:192.168.1.1']]);
       expect(mockBanLogsGet.mock.calls).toEqual([['192.168.1.1']]);
       expect(res.status).toHaveBeenCalledWith(403);
     });

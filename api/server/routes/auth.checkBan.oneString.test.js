@@ -4,7 +4,8 @@
  * - An e-mail in a request is used to look an account up only when it is one string. An array, an
  *   object, a number or null names no account: the request gets the answer it gets with bans off,
  *   and the IP is still checked.
- * - An address with no account does the same ban-store reads as an address with an account.
+ * - An address with no account does the same ban-store reads as an address with an account, made
+ *   together in the same way, and what it reads under the id no account has bans no one.
  * - Each ban is cached only under its own key: a ban found by the e-mail is never cached under the
  *   caller's IP, and an IP's ban never under the account.
  *
@@ -61,10 +62,15 @@ jest.mock('keyv', () => {
       this.mockStore = mockBanStores[opts?.namespace];
     }
 
+    /** Records each read, with how many of the check's reads are still in flight when it starts. */
     get(key, ...rest) {
       const rec = mockAls.getStore();
       if (rec && !rec.done && this.mockStore) {
-        rec.reads.push({ store: this.mockStore, key });
+        rec.reads.push({ store: this.mockStore, key, inFlight: rec.inFlight });
+        rec.inFlight += 1;
+        return super.get(key, ...rest).finally(() => {
+          rec.inFlight -= 1;
+        });
       }
       return super.get(key, ...rest);
     }
@@ -87,7 +93,7 @@ jest.mock('~/models', () => {
 jest.mock('~/server/middleware/checkBan', () => {
   const checkBan = jest.requireActual('~/server/middleware/checkBan');
   return (req, res, next = () => {}) => {
-    const rec = { path: req.originalUrl, lookups: [], reads: [], done: false };
+    const rec = { path: req.originalUrl, lookups: [], reads: [], inFlight: 0, done: false };
     mockRecords.push(rec);
     return mockAls.run(rec, () =>
       checkBan(req, res, (err) => {
@@ -112,6 +118,8 @@ const BROWSER =
 const PASSWORD = 'correct horse battery staple 1';
 const BAN_MESSAGE = 'Your account has been temporarily banned due to violations of our service.';
 const ROW_IP = '203.0.113.10';
+/** The id no account has, under which an address with no account reads the account keys. */
+const NO_ACCOUNT_ID = '000000000000000000000000';
 
 const ACCOUNT = 'account@example.com';
 const BANNED = 'banned@example.com';
@@ -285,10 +293,14 @@ const answer = async (send, { bans = true, also = [] } = {}) => {
   }
 };
 
-/** The ban-store reads of one check, by store and subject (the IP, or an account key). */
+/**
+ * The ban-store reads of one check, by store and subject (the IP, or an account key), each with how
+ * many of the check's reads were in flight when it started: reads made together count up from 0.
+ */
 const readKinds = (check) =>
   check.reads.map(
-    ({ store, key }) => `${store}:${String(key).endsWith(ROW_IP) ? 'ip' : 'account'}`,
+    ({ store, key, inFlight }) =>
+      `${store}:${String(key).endsWith(ROW_IP) ? 'ip' : 'account'}@${inFlight}`,
   );
 
 beforeAll(async () => {
@@ -302,8 +314,8 @@ beforeAll(async () => {
   // Inside an assigned range when MINDSTONE_SMOKE_PORT_BASE gives one (the base plus 26); else any free port.
   const portBase = Number(process.env.MINDSTONE_SMOKE_PORT_BASE);
   const port = Number.isInteger(portBase) && portBase > 0 ? portBase + 26 : 0;
-  await new Promise((resolve) => {
-    server = app.listen(port, '127.0.0.1', resolve);
+  await new Promise((resolve, reject) => {
+    server = app.listen(port, '127.0.0.1', (error) => (error ? reject(error) : resolve()));
   });
   base = `http://127.0.0.1:${server.address().port}`;
   accountId = await createUser(ACCOUNT);
@@ -385,14 +397,41 @@ describe('the ban check names an account only by one string e-mail', () => {
         expect(account.checks[0].lookups).toEqual([{ email: ACCOUNT }]);
         expect(nobody.checks[0].lookups).toEqual([{ email: NOBODY }]);
         expect(readKinds(account.checks[0])).toEqual([
-          'cache:ip',
-          'cache:account',
-          'log:ip',
-          'log:account',
+          'cache:ip@0',
+          'cache:account@1',
+          'log:ip@0',
+          'log:account@1',
         ]);
         expect(readKinds(nobody.checks[0])).toEqual(readKinds(account.checks[0]));
         expect(nonString.checks[0].lookups).toEqual([]);
-        expect(readKinds(nonString.checks[0])).toEqual(['cache:ip', 'log:ip']);
+        expect(readKinds(nonString.checks[0])).toEqual(['cache:ip@0', 'log:ip@0']);
+      });
+    }
+  });
+
+  describe('P what is read under the unused id bans no one: a ban stored under it leaves an unknown address as bans off', () => {
+    for (const r of ROUTES) {
+      it(`P ${r.route}`, async () => {
+        const { Keyv } = jest.requireActual('keyv');
+        const cache = new Keyv({ store: keyvMongo, namespace: 'ban-cache-v2', ttl: 0 });
+        const on = await answer(
+          async () => {
+            await cache.set(`user:${NO_ACCOUNT_ID}`, banRecord(), 3600000);
+            expect(await cache.get(`user:${NO_ACCOUNT_ID}`)).toBeTruthy();
+            return post(r.path, { json: NOBODY }, r.extra);
+          },
+          { also: [NO_ACCOUNT_ID] },
+        );
+        const off = await answer(() => post(r.path, { json: NOBODY }, r.extra), { bans: false });
+
+        expect(on.checks[0].lookups).toEqual([{ email: NOBODY }]);
+        expect(on.checks[0].reads.map(({ store, key }) => `${store}:${key}`)).toEqual(
+          expect.arrayContaining([`cache:user:${NO_ACCOUNT_ID}`, `log:${NO_ACCOUNT_ID}`]),
+        );
+        expect({ status: on.status, body: on.body }).toEqual({
+          status: off.status,
+          body: off.body,
+        });
       });
     }
   });

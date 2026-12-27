@@ -235,7 +235,10 @@ beforeEach(async () => {
 const refusals = {
   ban: {
     arm: async () => {
-      await banCache.set(B, { type: ViolationTypes.BAN, expiresAt: Date.now() + 60_000 });
+      await banCache.set(`user:${B}`, {
+        type: ViolationTypes.BAN,
+        expiresAt: Date.now() + 60_000,
+      });
     },
     text: JSON.stringify({ type: ViolationTypes.BAN }),
   },
