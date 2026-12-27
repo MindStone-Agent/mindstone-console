@@ -256,11 +256,12 @@ describe('POST /api/auth/refresh, OpenID (console #316)', () => {
     const userId = await createOpenIDUser('banned-idp');
     await ban(userId);
     const cookie = signedInSession(userId, 'banned-idp');
-    const before = { ...session.openidTokens };
+    const own = session;
+    const before = { ...own.openidTokens };
     const res = await refresh(cookie);
     expect(answer(res)).toEqual(await unknownSessionAnswer());
     expect(openIdClient.refreshTokenGrant).not.toHaveBeenCalled();
-    void before;
+    expect(own.openidTokens).toEqual(before);
   });
 
   it('B3d: banned while the provider answers, an OpenID door refuses: nothing is published', async () => {
@@ -399,7 +400,7 @@ describe('In-request provider refresh (MCP and tools): the minting door (console
     expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(1);
   });
 
-  it('I1: for a banned account nothing is written and no token is returned', async () => {
+  it("I1: a banned account's provider is not asked, nothing is written and no token is returned", async () => {
     const userId = await createOpenIDUser('tool-banned');
     await ban(userId);
     openIdClient.refreshTokenGrant.mockResolvedValue(grantFor('tool-banned'));
@@ -415,6 +416,7 @@ describe('In-request provider refresh (MCP and tools): the minting door (console
     expect(res.cookie).not.toHaveBeenCalled();
     expect(outcome.tokens).toBeUndefined();
     expect(outcome.error?.code).toBe('account_banned_internal');
+    expect(openIdClient.refreshTokenGrant).not.toHaveBeenCalled();
     expect(await mongoose.connection.db.collection('sessions').countDocuments({})).toBe(0);
   });
 

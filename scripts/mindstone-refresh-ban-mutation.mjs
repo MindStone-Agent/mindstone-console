@@ -51,6 +51,12 @@ const apiSpec = (spec) => ({ cwd: join(ROOT, 'api'), spec });
 const LOCAL = apiSpec('server/routes/auth.accountBan.test.js');
 const OPENID = apiSpec('server/routes/auth.accountBan.openid.test.js');
 const STATIC = apiSpec('server/services/__tests__/mintingDoor.static.spec.js');
+const MCP = apiSpec('server/routes/__tests__/mcp.accountBan.spec.js');
+const FLIGHT = apiSpec('server/services/OpenIDSessionRefresh.spec.js');
+const STATIC_ROW =
+  'finds no unlisted use, no unlisted caller of a door-only helper, and every door reading the ban first';
+const JOINER_ROW =
+  "console #316: a joiner whose account is banned after the leader's ban reads gets nothing published";
 const UNIT = {
   cwd: join(ROOT, 'packages/api'),
   spec: 'src/auth/ban.spec.ts',
@@ -173,13 +179,58 @@ const MUTANTS = [
     kills: ['A3'],
   },
   {
-    id: 'MD-C',
-    name: 'the in-request provider refresh writes for a banned account',
+    id: 'MD-C-before',
+    name: "the in-request provider refresh asks a banned account's provider",
     file: SESSION,
-    find: 'if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {',
-    replace: 'if (false) {',
+    find: "again after it (below).\n     */\n    const banUserId = user?._id ?? sessionTokens?.appUserId;\n    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {",
+    replace: "again after it (below).\n     */\n    const banUserId = user?._id ?? sessionTokens?.appUserId;\n    if (false) {",
     run: OPENID,
-    kills: ['I1', 'I2'],
+    kills: ['I1'],
+  },
+  {
+    id: 'MD-C-before-mcp',
+    name: "the in-request provider refresh asks a banned account's provider (MCP route)",
+    file: SESSION,
+    find: "again after it (below).\n     */\n    const banUserId = user?._id ?? sessionTokens?.appUserId;\n    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {",
+    replace: "again after it (below).\n     */\n    const banUserId = user?._id ?? sessionTokens?.appUserId;\n    if (false) {",
+    run: MCP,
+    kills: ['MC1'],
+  },
+  {
+    id: 'MD-C-after',
+    name: 'the in-request provider refresh writes for an account banned during the grant',
+    file: SESSION,
+    find: "and nothing is returned.\n     */\n    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {",
+    replace: "and nothing is returned.\n     */\n    if (false) {",
+    run: OPENID,
+    kills: ['I2'],
+  },
+  {
+    id: 'MD-C-after-mcp',
+    name: 'the in-request provider refresh writes for an account banned during the grant (MCP route)',
+    file: SESSION,
+    find: "and nothing is returned.\n     */\n    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {",
+    replace: "and nothing is returned.\n     */\n    if (false) {",
+    run: MCP,
+    kills: ['MC2'],
+  },
+  {
+    id: 'MN1',
+    name: 'a flight joiner publishes for an account banned after the leader read',
+    file: SESSION,
+    find: 'if (isAccountBanned && joinerUserId != null && (await isAccountBanned(String(joinerUserId)))) {',
+    replace: 'if (false) {',
+    run: FLIGHT,
+    kills: [JOINER_ROW],
+  },
+  {
+    id: 'MN3',
+    name: "two-factor sign-in spends a banned account's backup code",
+    file: TWO_FACTOR,
+    find: 'if (!user || banned || !user.twoFactorEnabled) {',
+    replace: 'if (!user || !user.twoFactorEnabled) {',
+    run: LOCAL,
+    kills: ['T3'],
   },
   {
     id: 'MD-B-wire',
@@ -292,7 +343,27 @@ const MUTANTS = [
     replace:
       "router.get('/graph-token', middleware.requireJwtAuth, graphTokenController);\nrouter.post('/mint', middleware.requireJwtAuth, async (req, res) =>\n  res.send(await require('~/models').generateToken(req.user)),\n);",
     run: STATIC,
-    kills: ['finds no mint outside a door that is not listed with its reason'],
+    kills: [STATIC_ROW],
+  },
+  {
+    id: 'MT3',
+    name: 'a second caller of the local refresh, in a file already listed for it',
+    file: CONTROLLER,
+    find: 'const refreshController = async (req, res) => {',
+    replace:
+      'const refreshShortcut = (args) => refreshLocalSession(args);\nvoid refreshShortcut;\nconst refreshController = async (req, res) => {',
+    run: STATIC,
+    kills: [STATIC_ROW],
+  },
+  {
+    id: 'MT4',
+    name: 'an aliased import of a minting function in a new place',
+    file: ROUTES,
+    find: "const middleware = require('~/server/middleware');",
+    replace:
+      "const middleware = require('~/server/middleware');\nconst { generateToken: issue } = require('~/models');\nvoid issue;",
+    run: STATIC,
+    kills: [STATIC_ROW],
   },
   {
     id: 'MT2',

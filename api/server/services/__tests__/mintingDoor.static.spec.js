@@ -1,25 +1,26 @@
 /* eslint jest/expect-expect: ["warn", { "assertFunctionNames": ["expect", "expectProblem"] }] */
 /**
- * Static check (console #316): every session and every token is minted behind a door that reads the
- * account's ban. It fails on a new caller that mints without one.
+ * Static check (console #316): sessions and tokens are minted behind doors that read the account's
+ * ban. It checks structure, in `api/` and `packages/api/src` outside tests:
  *
- * 1. Its vocabulary is derived from the source. A **primitive** creates a session or signs a token:
- *    `jwt.sign` (or `sign` taken from `jsonwebtoken`), `signPayload`, `new Session(...)`, and a
- *    `Session` write with `upsert: true`. Every named function in `api/`, `packages/api/src` and
- *    `packages/data-schemas/src` (outside tests) whose body calls a primitive is a **minter**, and
- *    its name joins the vocabulary.
- * 2. Every call of a minter in `api/` and `packages/api/src` must be inside a **door** after the
- *    door's ban read, or be listed in `api/test/mintingDoorAllowlist.js` with the same count and its
- *    reason. A call of a door is the door, and is fine anywhere. A primitive called outside any named
- *    function is a mint with no name, and must be listed too.
- * 3. Each door reads the ban before its first mint, and the services that build the OpenID doors
- *    are handed the ban read.
+ * 1. **Imports.** Only the files listed in `api/test/mintingDoorAllowlist.js`, each with its reason,
+ *    may import or use `jsonwebtoken`, the `Session` model, or a minting function. A minting
+ *    function is one of the helpers listed there, or any named function (in those roots or in
+ *    `packages/data-schemas/src`) that signs a token or writes a session itself, found from the
+ *    source. An import counts under its original name, so an alias or a rename doesn't escape it;
+ *    so do a destructuring of that name and a member read on a module (`models.generateToken`).
+ * 2. **Door-only helpers.** A helper whose allowlist reason names its callers (`calledOnlyFrom`)
+ *    fails on a call from any other function.
+ * 3. **Doors.** Each door reads the ban before its first mint, and the two OpenID services are
+ *    handed the ban read.
  *
- * The doors: `setAuthTokens` (every local session), `sendOpenIDAuthResponse` (every OpenID session
- * publication) and `performIdpRefreshGrant` (every in-request provider refresh).
- *
- * Limit: a minter passed in as a function (a dependency) and called under another name is not a
- * call this check sees; the services' dependency names are pinned in (3) instead.
+ * It fails on a new import of a signing or session primitive, or of a function that makes one,
+ * outside the listed files, and on a new caller of a door-only helper. It doesn't follow dynamic
+ * model access (such as `mongoose.models`) or a function passed by value. "A function that makes
+ * one" is a listed helper or a function that signs or writes a session in its own body; a new
+ * function that only calls one of them is followed only once it is added to the list. A new mint
+ * inside a file already listed for that import is not a new import; the doors, their rows and
+ * their mutants cover those files.
  *
  * The checker is run against edited sources first, to show it fails on the forms below.
  */
@@ -33,9 +34,10 @@ const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 
 const NOT_CODE =
   /(^|\/)(node_modules|dist|coverage|__tests__|__mocks__|__test-utils__|test|tests|specs?|e2e)(\/|$)|\.(spec|test)\.[jt]sx?$|\.d\.ts$/;
-const CALL_ROOTS = ['api', 'packages/api/src'];
-const DERIVE_ROOTS = [...CALL_ROOTS, 'packages/data-schemas/src'];
+const CHECK_ROOTS = ['api', 'packages/api/src'];
+const DERIVE_ROOTS = [...CHECK_ROOTS, 'packages/data-schemas/src'];
 
+/** The doors: calling one is going through the door, so their callers are not minters. */
 const DOORS = [
   { file: 'api/server/services/AuthService.js', name: 'setAuthTokens', check: 'accountIsBanned' },
   {
@@ -60,20 +62,18 @@ const WIRING = [
   { file: 'api/server/services/OpenIDSessionRefresh.js', text: 'isAccountBanned: accountIsBanned' },
 ];
 
-function codeFiles(dir, sources, out = []) {
-  if (sources) {
-    return Object.keys(sources).filter(
-      (file) =>
-        file.startsWith(`${dir}/`) && /\.(js|ts|mjs|cjs)$/.test(file) && !NOT_CODE.test(file),
-    );
-  }
+/** The signing library and the session model, by the names a file reaches them with. */
+const JWT_MODULE = 'jsonwebtoken';
+const SESSION_MODEL = 'Session';
+
+function codeFiles(dir, out = []) {
   for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
     const rel = `${dir}/${entry.name}`;
     if (NOT_CODE.test(rel)) {
       continue;
     }
     if (entry.isDirectory()) {
-      codeFiles(rel, undefined, out);
+      codeFiles(rel, out);
     } else if (/\.(js|ts|mjs|cjs)$/.test(entry.name)) {
       out.push(rel);
     }
@@ -90,6 +90,12 @@ const realSources = () => {
   }
   return sources;
 };
+
+const isFunctionNode = (node) =>
+  ts.isFunctionDeclaration(node) ||
+  ts.isFunctionExpression(node) ||
+  ts.isArrowFunction(node) ||
+  ts.isMethodDeclaration(node);
 
 /** The name a function node is known by: its own, or the variable, property or member it is set to. */
 function functionName(node) {
@@ -114,99 +120,269 @@ function functionName(node) {
   return null;
 }
 
-const isFunctionNode = (node) =>
-  ts.isFunctionDeclaration(node) ||
-  ts.isFunctionExpression(node) ||
-  ts.isArrowFunction(node) ||
-  ts.isMethodDeclaration(node);
+const isRequireCall = (node) =>
+  node &&
+  ts.isCallExpression(node) &&
+  ts.isIdentifier(node.expression) &&
+  node.expression.text === 'require' &&
+  node.arguments.length === 1 &&
+  ts.isStringLiteralLike(node.arguments[0]);
 
-function calleeName(expression) {
-  if (ts.isIdentifier(expression)) {
-    return expression.text;
+/** `require(x)`, `await import(x)` or `require(x).y`: the module a value comes from, if any. */
+function moduleOf(node) {
+  let current = node;
+  while (current && (ts.isAwaitExpression(current) || ts.isParenthesizedExpression(current))) {
+    current = current.expression;
   }
-  if (ts.isPropertyAccessExpression(expression)) {
-    return expression.name.text;
+  if (isRequireCall(current)) {
+    return current.arguments[0].text;
   }
   if (
-    ts.isElementAccessExpression(expression) &&
-    ts.isStringLiteral(expression.argumentExpression)
+    current &&
+    ts.isCallExpression(current) &&
+    current.expression.kind === ts.SyntaxKind.ImportKeyword &&
+    ts.isStringLiteralLike(current.arguments[0])
   ) {
-    return expression.argumentExpression.text;
+    return current.arguments[0].text;
   }
   return null;
 }
 
-const receiverText = (expression) =>
-  ts.isPropertyAccessExpression(expression) && ts.isIdentifier(expression.expression)
-    ? expression.expression.text
-    : null;
+const propertyNameText = (name) =>
+  ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : null;
 
-const hasUpsertTrue = (args) =>
-  args.some(
-    (arg) =>
-      ts.isObjectLiteralExpression(arg) &&
-      arg.properties.some(
-        (prop) =>
-          ts.isPropertyAssignment(prop) &&
-          ts.isIdentifier(prop.name) &&
-          prop.name.text === 'upsert' &&
-          prop.initializer.kind === ts.SyntaxKind.TrueKeyword,
-      ),
-  );
-
-/** Whether a call or `new` creates a session or signs a token by itself. */
-function isPrimitive(node, signsByName) {
-  if (ts.isNewExpression(node)) {
-    return ts.isIdentifier(node.expression) && node.expression.text === 'Session';
-  }
-  const name = calleeName(node.expression);
-  if (name === 'signPayload') {
-    return true;
-  }
-  if (name === 'sign') {
-    if (ts.isIdentifier(node.expression)) {
-      return signsByName;
-    }
-    const receiver = receiverText(node.expression);
-    return receiver === 'jwt' || receiver === 'jsonwebtoken';
-  }
-  return receiverText(node.expression) === 'Session' && hasUpsertTrue(node.arguments);
-}
-
-/** Parsed files, by name and text, so the edited-source rows parse only what they change. */
-const parsed = new Map();
-
-/** Every call and `new` in a file, with its enclosing named function (the innermost one). */
-function callsOf(file, text) {
-  const key = `${file}\0${text}`;
-  if (!parsed.has(key)) {
-    parsed.set(key, parseCalls(file, text));
-  }
-  return parsed.get(key);
-}
-
-function parseCalls(file, text) {
+/**
+ * One file read: the names it uses (by original name), its aliases, the calls in it with their
+ * enclosing named function, and whether each call is a primitive.
+ */
+function parseFile(file, text) {
   const kind = file.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JS;
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
-  const signsByName =
-    /\{[^}]*\bsign\b[^}]*\}\s*=\s*require\(\s*['"]jsonwebtoken['"]\s*\)|import\s*\{[^}]*\bsign\b[^}]*\}\s*from\s*['"]jsonwebtoken['"]/.test(
-      text,
+  /** local name -> original name, for destructured and renamed imports */
+  const aliases = new Map();
+  /** local names bound to the signing library */
+  const jwtNames = new Set();
+  /** local names bound to a whole module (`const db = require(x)`, `import * as m`, a default import) */
+  const moduleNames = new Set();
+  /** names the file reaches: the signing library, the session model, and every other name */
+  const uses = new Map();
+  const recordUse = (name, node) => {
+    if (!uses.has(name)) {
+      const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+      uses.set(name, text.split('\n')[line].trim());
+    }
+  };
+
+  const bindPattern = (pattern, moduleName, node) => {
+    for (const element of pattern.elements) {
+      if (!ts.isBindingElement(element)) {
+        continue;
+      }
+      let original = null;
+      if (element.propertyName) {
+        original = propertyNameText(element.propertyName);
+      } else if (ts.isIdentifier(element.name)) {
+        original = element.name.text;
+      }
+      if (!original) {
+        continue;
+      }
+      recordUse(original, node);
+      if (ts.isIdentifier(element.name)) {
+        aliases.set(element.name.text, original);
+        if (moduleName === JWT_MODULE && original === 'default') {
+          jwtNames.add(element.name.text);
+        }
+      }
+    }
+  };
+
+  const prepass = (node) => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteralLike(node.moduleSpecifier)) {
+      const from = node.moduleSpecifier.text;
+      if (from === JWT_MODULE) {
+        recordUse(JWT_MODULE, node);
+      }
+      const clause = node.importClause;
+      if (clause?.name) {
+        moduleNames.add(clause.name.text);
+        if (from === JWT_MODULE) {
+          jwtNames.add(clause.name.text);
+        }
+      }
+      const bindings = clause?.namedBindings;
+      if (bindings && ts.isNamespaceImport(bindings)) {
+        moduleNames.add(bindings.name.text);
+        if (from === JWT_MODULE) {
+          jwtNames.add(bindings.name.text);
+        }
+      }
+      if (bindings && ts.isNamedImports(bindings)) {
+        for (const element of bindings.elements) {
+          const original = (element.propertyName ?? element.name).text;
+          recordUse(original, node);
+          aliases.set(element.name.text, original);
+        }
+      }
+    }
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      const from = moduleOf(node.initializer);
+      if (from != null && ts.isIdentifier(node.name)) {
+        moduleNames.add(node.name.text);
+      }
+      if (from === JWT_MODULE) {
+        recordUse(JWT_MODULE, node);
+        if (ts.isIdentifier(node.name)) {
+          jwtNames.add(node.name.text);
+        }
+      }
+      if (ts.isObjectBindingPattern(node.name)) {
+        bindPattern(node.name, from, node);
+      }
+    }
+    if (isRequireCall(node) && node.arguments[0].text === JWT_MODULE) {
+      recordUse(JWT_MODULE, node);
+    }
+    ts.forEachChild(node, prepass);
+  };
+  prepass(source);
+
+  /** Whether an expression is a module, or reached from one (`db`, `require(x)`, `mongoose.models`). */
+  const fromModule = (expression) => {
+    let current = expression;
+    while (
+      current &&
+      (ts.isPropertyAccessExpression(current) ||
+        ts.isElementAccessExpression(current) ||
+        ts.isNonNullExpression(current) ||
+        ts.isParenthesizedExpression(current))
+    ) {
+      current = current.expression;
+    }
+    return (
+      (current && ts.isIdentifier(current) && moduleNames.has(current.text)) ||
+      moduleOf(current) != null
     );
+  };
+  /** A member of a module, read by name: `models.generateToken`, `require(x)['Session']`. */
+  const memberUses = (node) => {
+    if (ts.isPropertyAccessExpression(node) && fromModule(node.expression)) {
+      recordUse(node.name.text, node);
+    }
+    if (
+      ts.isElementAccessExpression(node) &&
+      ts.isStringLiteralLike(node.argumentExpression) &&
+      fromModule(node.expression)
+    ) {
+      recordUse(node.argumentExpression.text, node);
+    }
+    ts.forEachChild(node, memberUses);
+  };
+  memberUses(source);
+
+  const resolve = (name) => aliases.get(name) ?? name;
+  /** The name a call reaches, through aliases and `.call`/`.apply`/`.bind`. */
+  const calleeOf = (expression) => {
+    let callee = expression;
+    if (
+      ts.isPropertyAccessExpression(callee) &&
+      ['call', 'apply', 'bind'].includes(callee.name.text) &&
+      (ts.isPropertyAccessExpression(callee.expression) || ts.isIdentifier(callee.expression))
+    ) {
+      callee = callee.expression;
+    }
+    if (ts.isIdentifier(callee)) {
+      return { name: resolve(callee.text), receiver: null, bare: true };
+    }
+    if (ts.isPropertyAccessExpression(callee)) {
+      const receiver = ts.isIdentifier(callee.expression) ? callee.expression.text : null;
+      return {
+        name: callee.name.text,
+        receiver,
+        bare: false,
+        moduleMember: fromModule(callee.expression),
+      };
+    }
+    if (ts.isElementAccessExpression(callee) && ts.isStringLiteralLike(callee.argumentExpression)) {
+      return {
+        name: callee.argumentExpression.text,
+        receiver: null,
+        bare: false,
+        moduleMember: fromModule(callee.expression),
+      };
+    }
+    return { name: null };
+  };
+
+  const isSessionReceiver = (expression) =>
+    (ts.isIdentifier(expression) && resolve(expression.text) === SESSION_MODEL) ||
+    (ts.isPropertyAccessExpression(expression) && expression.name.text === SESSION_MODEL);
+
+  const hasUpsertTrue = (args) =>
+    args.some(
+      (arg) =>
+        ts.isObjectLiteralExpression(arg) &&
+        arg.properties.some(
+          (prop) =>
+            ts.isPropertyAssignment(prop) &&
+            propertyNameText(prop.name) === 'upsert' &&
+            prop.initializer.kind === ts.SyntaxKind.TrueKeyword,
+        ),
+    );
+
+  const isPrimitive = (node) => {
+    if (ts.isNewExpression(node)) {
+      return isSessionReceiver(node.expression);
+    }
+    const callee = calleeOf(node.expression);
+    if (callee.name === 'signPayload') {
+      return true;
+    }
+    if (callee.name === 'sign') {
+      if (callee.bare) {
+        return true;
+      }
+      return callee.receiver != null && jwtNames.has(callee.receiver);
+    }
+    if (
+      ts.isPropertyAccessExpression(node.expression) &&
+      isSessionReceiver(node.expression.expression)
+    ) {
+      const method = node.expression.name.text;
+      return ['create', 'insertMany'].includes(method) || hasUpsertTrue(node.arguments);
+    }
+    return false;
+  };
+
+  /** `sign` called bare counts only when it came from the signing library. */
+  const bareSignFromJwt = (node) => {
+    const callee = calleeOf(node.expression);
+    if (callee.name !== 'sign' || !callee.bare || !ts.isIdentifier(node.expression)) {
+      return true;
+    }
+    const local = node.expression.text;
+    return aliases.get(local) === 'sign' && uses.has(JWT_MODULE);
+  };
+
   const calls = [];
   const visit = (node, owners) => {
     let next = owners;
     if (isFunctionNode(node)) {
-      next = [...owners, { name: functionName(node), node }];
+      next = [...owners, functionName(node)];
     }
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-      const owner = [...next].reverse().find((entry) => entry.name);
+      const owner = [...next].reverse().find(Boolean) ?? null;
+      const ownerChain = next.filter(Boolean).join('>') || null;
       const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+      const callee = ts.isNewExpression(node) ? { name: null } : calleeOf(node.expression);
       calls.push({
         file,
-        name: ts.isNewExpression(node) ? null : calleeName(node.expression),
-        primitive: isPrimitive(node, signsByName),
-        owner: owner?.name ?? null,
-        ownerNode: owner?.node ?? null,
+        name: callee.name,
+        /** a bare call, or a call on a module's member: what the minter closure follows */
+        follows: callee.bare === true || callee.moduleMember === true,
+        primitive: isPrimitive(node) && (ts.isNewExpression(node) || bareSignFromJwt(node)),
+        owner,
+        ownerChain,
         pos: node.getStart(source),
         line: text.split('\n')[line].trim(),
       });
@@ -214,32 +390,115 @@ function parseCalls(file, text) {
     ts.forEachChild(node, (child) => visit(child, next));
   };
   visit(source, []);
-  return calls;
+  return { uses, calls };
 }
 
+const parsed = new Map();
+function parseCached(file, text) {
+  const key = `${file}\0${text}`;
+  if (!parsed.has(key)) {
+    parsed.set(key, parseFile(file, text));
+  }
+  return parsed.get(key);
+}
+
+const inRoots = (file, roots) => roots.some((root) => file.startsWith(`${root}/`));
+
 /** Checks the sources; returns the problems (none on a clean tree) and what it derived. */
-function check(sources) {
+function check(sources, allowlist = ALLOWLIST) {
   const problems = [];
   const perFile = {};
   for (const file of Object.keys(sources)) {
-    if (DERIVE_ROOTS.some((root) => file.startsWith(`${root}/`)) && !NOT_CODE.test(file)) {
-      perFile[file] = callsOf(file, sources[file]);
+    if (inRoots(file, DERIVE_ROOTS) && !NOT_CODE.test(file) && /\.(js|ts|mjs|cjs)$/.test(file)) {
+      perFile[file] = parseCached(file, sources[file]);
     }
   }
 
-  const minters = new Set();
-  for (const calls of Object.values(perFile)) {
+  /** Minting functions: the listed helpers, and every named function that signs or writes a session itself. */
+  const minters = new Set(allowlist.helpers);
+  for (const { calls } of Object.values(perFile)) {
     for (const call of calls) {
       if (call.primitive && call.owner && !DOOR_NAMES.has(call.owner)) {
         minters.add(call.owner);
       }
     }
   }
+  for (const door of DOOR_NAMES) {
+    minters.delete(door);
+  }
 
-  /** Doors: present, and reading the ban before their first mint. */
-  const doorChecks = {};
+  /** 1. Imports and uses, by file. */
+  const watched = (name) => name === JWT_MODULE || name === SESSION_MODEL || minters.has(name);
+  const found = {};
+  for (const [file, { uses }] of Object.entries(perFile)) {
+    if (!inRoots(file, CHECK_ROOTS)) {
+      continue;
+    }
+    for (const [name, line] of uses) {
+      if (watched(name)) {
+        found[file] ??= {};
+        found[file][name] = line;
+      }
+    }
+  }
+  const listed = new Map(allowlist.imports.map((group) => [group.file, group]));
+  for (const [file, names] of Object.entries(found)) {
+    for (const [name, line] of Object.entries(names)) {
+      if (!listed.get(file)?.names.includes(name)) {
+        problems.push(`${file}: uses ${name} and isn't listed for it: ${line}`);
+      }
+    }
+  }
+  for (const group of allowlist.imports) {
+    if (!group.reason) {
+      problems.push(`${group.file}: allowlist entry has no reason`);
+    }
+    for (const name of group.names) {
+      if (found[group.file]?.[name] == null) {
+        problems.push(`${group.file}: allowlist lists ${name}, which the file no longer uses`);
+      }
+    }
+  }
+
+  /** 2. Door-only helpers. */
+  for (const [helper, { callers, reason }] of Object.entries(allowlist.calledOnlyFrom)) {
+    if (!reason) {
+      problems.push(`calledOnlyFrom ${helper} has no reason`);
+    }
+    const seen = new Set();
+    for (const [file, { calls }] of Object.entries(perFile)) {
+      if (!inRoots(file, CHECK_ROOTS)) {
+        continue;
+      }
+      for (const call of calls) {
+        if (call.name !== helper) {
+          continue;
+        }
+        /** A caller is named by its function, or by the end of its chain of enclosing functions (`a>b`). */
+        const chain = call.ownerChain ?? '';
+        const match = callers.find((caller) => {
+          const [callerFile, fn] = caller.split('#');
+          return callerFile === file && (chain === fn || chain.endsWith(`>${fn}`));
+        });
+        if (match) {
+          seen.add(match);
+        } else {
+          problems.push(
+            `${file}: calls ${helper} from ${call.ownerChain ?? '(no function)'}, which only ${callers.join(', ')} may call: ${call.line}`,
+          );
+        }
+      }
+    }
+    for (const caller of callers) {
+      if (!seen.has(caller)) {
+        problems.push(`calledOnlyFrom ${helper} lists ${caller}, which no longer calls it`);
+      }
+    }
+  }
+
+  /** 3. Doors and their wiring. */
   for (const door of DOORS) {
-    const calls = (perFile[door.file] ?? []).filter((call) => call.owner === door.name);
+    const calls = (perFile[door.file]?.calls ?? []).filter((call) => call.owner === door.name);
     const checkAt = calls.find((call) => call.name === door.check)?.pos;
     if (calls.length === 0) {
       problems.push(`door ${door.name} is gone from ${door.file}`);
@@ -249,7 +508,6 @@ function check(sources) {
       problems.push(`door ${door.name} (${door.file}) no longer reads the ban (${door.check})`);
       continue;
     }
-    doorChecks[`${door.file}#${door.name}`] = checkAt;
     const early = calls.find(
       (call) => call.pos < checkAt && (call.primitive || minters.has(call.name)),
     );
@@ -259,143 +517,151 @@ function check(sources) {
       );
     }
   }
-
   for (const wire of WIRING) {
     if (!(sources[wire.file] ?? '').includes(wire.text)) {
       problems.push(`${wire.file} no longer hands its door the ban read (${wire.text})`);
     }
   }
-
-  /** Every mint outside a door, counted per file and line. */
-  const found = {};
-  for (const [file, calls] of Object.entries(perFile)) {
-    if (!CALL_ROOTS.some((root) => file.startsWith(`${root}/`))) {
-      continue;
-    }
-    for (const call of calls) {
-      const isMint = (call.primitive && !call.owner) || (call.name && minters.has(call.name));
-      if (!isMint || DOOR_NAMES.has(call.name)) {
-        continue;
-      }
-      if (call.primitive && call.owner && !minters.has(call.name)) {
-        continue;
-      }
-      const door = DOORS.find((d) => d.file === file && d.name === call.owner);
-      if (door && call.pos > doorChecks[`${file}#${door.name}`]) {
-        continue;
-      }
-      found[file] ??= {};
-      found[file][call.line] = (found[file][call.line] ?? 0) + 1;
-    }
-  }
-
-  const listed = Object.fromEntries(ALLOWLIST.map((group) => [group.file, group]));
-  for (const [file, lines] of Object.entries(found)) {
-    for (const [line, count] of Object.entries(lines)) {
-      const allowed = listed[file]?.mints?.[line];
-      if (allowed == null) {
-        problems.push(`${file}: mints without a ban-checked door: ${line}`);
-      } else if (allowed !== count) {
-        problems.push(`${file}: ${line} appears ${count} times, the allowlist says ${allowed}`);
-      }
-    }
-  }
-  for (const group of ALLOWLIST) {
-    if (!group.reason) {
-      problems.push(`${group.file}: allowlist group has no reason`);
-    }
-    for (const line of Object.keys(group.mints)) {
-      if (found[group.file]?.[line] == null) {
-        problems.push(`${group.file}: allowlist entry no longer matches the code: ${line}`);
-      }
-    }
-  }
   return { problems, minters, found };
 }
 
-describe('every session and token is minted behind a ban-checked door (console #316)', () => {
+describe('sessions and tokens are minted behind ban-checked doors (console #316)', () => {
   const sources = realSources();
+  const withFile = (file, text) => ({ ...sources, [file]: text });
   const edited = (file, transform) => ({ ...sources, [file]: transform(sources[file]) });
   const expectProblem = (result, pattern) =>
     expect(result.problems.some((problem) => pattern.test(problem))).toBe(true);
 
-  it('derives the minters from the source', () => {
+  it('derives the minting functions from the source', () => {
     const { minters } = check(sources);
     for (const name of [
       'generateToken',
+      'signPayload',
       'createSession',
       'generateRefreshToken',
       'rotateRefreshToken',
       'upsertSession',
+      'refreshLocalSession',
+      'setOpenIDAuthTokens',
+      'storeOpenIdSession',
+      'storeOpenIDSession',
+      'setOpenIDMarkerCookies',
+      'generate2FATempToken',
       'generateShortLivedToken',
       'generateAgentTriggerToken',
-      'generate2FATempToken',
-      'setOpenIDMarkerCookies',
     ]) {
       expect([...minters]).toContain(name);
     }
   });
 
-  it('finds no mint outside a door that is not listed with its reason', () => {
+  it('finds no unlisted use, no unlisted caller of a door-only helper, and every door reading the ban first', () => {
     expect(check(sources).problems).toEqual([]);
   });
 
   describe('fails on', () => {
-    it('a new route that signs a token for the caller', () => {
-      const file = 'api/server/routes/newMint.js';
-      const result = check({
-        ...sources,
-        [file]: [
-          "const { generateToken } = require('~/models');",
-          "router.post('/token', async (req, res) => res.send(await generateToken(req.user)));",
-        ].join('\n'),
-      });
-      expectProblem(result, /newMint\.js: mints without a ban-checked door: router\.post/);
+    it('an aliased import of generateToken in a new file', () => {
+      const result = check(
+        withFile(
+          'api/server/routes/aliasMint.js',
+          "const { generateToken: mint } = require('~/models');\nmodule.exports = (u) => mint(u);",
+        ),
+      );
+      expectProblem(result, /aliasMint\.js: uses generateToken and isn't listed for it/);
     });
 
-    it('a new caller that makes a session directly', () => {
-      const file = 'api/server/services/AuthService.js';
+    it('a member access of generateToken on the models module', () => {
       const result = check(
-        edited(file, (text) =>
+        withFile(
+          'api/server/routes/memberMint.js',
+          "const models = require('~/models');\nmodule.exports = (u) => models.generateToken.call(null, u);",
+        ),
+      );
+      expectProblem(result, /memberMint\.js: uses generateToken and isn't listed for it/);
+    });
+
+    it('Session.create in a new file', () => {
+      const result = check(
+        withFile(
+          'api/server/services/sessionWrite.js',
+          "const { Session } = require('~/db/models');\nmodule.exports = (user) => Session.create({ user });",
+        ),
+      );
+      expectProblem(result, /sessionWrite\.js: uses Session and isn't listed for it/);
+    });
+
+    it("const JWT = require('jsonwebtoken'); JWT.sign(...)", () => {
+      const result = check(
+        withFile(
+          'api/server/routes/jwtUpper.js',
+          "const JWT = require('jsonwebtoken');\nmodule.exports = (id) => JWT.sign({ id }, 'secret');",
+        ),
+      );
+      expectProblem(result, /jwtUpper\.js: uses jsonwebtoken and isn't listed for it/);
+    });
+
+    it('a renamed destructured sign', () => {
+      const result = check(
+        withFile(
+          'api/server/routes/renamedSign.js',
+          "const { sign: s } = require('jsonwebtoken');\nmodule.exports = (id) => s({ id }, 'secret');",
+        ),
+      );
+      expectProblem(result, /renamedSign\.js: uses jsonwebtoken and isn't listed for it/);
+    });
+
+    it('a renamed signPayload from @librechat/api', () => {
+      const result = check(
+        withFile(
+          'api/server/routes/renamedPayload.js',
+          "const { signPayload: sp } = require('@librechat/api');\nmodule.exports = (p) => sp({ payload: p });",
+        ),
+      );
+      expectProblem(result, /renamedPayload\.js: uses signPayload and isn't listed for it/);
+    });
+
+    it('a new file importing jsonwebtoken', () => {
+      const result = check(
+        withFile(
+          'packages/api/src/auth/newSigner.ts',
+          "import jwt from 'jsonwebtoken';\nexport const x = jwt;",
+        ),
+      );
+      expectProblem(result, /newSigner\.ts: uses jsonwebtoken and isn't listed for it/);
+    });
+
+    it('a second caller of refreshLocalSession, in a file already listed for it', () => {
+      const result = check(
+        edited('api/server/controllers/AuthController.js', (text) =>
           text.replace(
-            'const refreshLocalSession = async',
-            'const makeSessionFor = async (userId) => createSession(userId);\nconst refreshLocalSession = async',
+            'const refreshController = async',
+            'const shortcut = (args) => refreshLocalSession(args);\nconst refreshController = async',
           ),
         ),
       );
       expectProblem(
         result,
-        /AuthService\.js: mints without a ban-checked door: const makeSessionFor/,
+        /AuthController\.js: calls refreshLocalSession from shortcut, which only .* may call/,
       );
     });
 
-    it('a new jwt.sign in a route file, with no function around it', () => {
-      const result = check({
-        ...sources,
-        'api/server/routes/topLevel.js': "const t = jwt.sign({ id: 'x' }, 'secret');",
-      });
-      expectProblem(result, /topLevel\.js: mints without a ban-checked door/);
-    });
-
-    it('a new minter, and a caller of it', () => {
-      const result = check({
-        ...sources,
-        'api/server/services/newMinter.js': [
-          "const jwt = require('jsonwebtoken');",
-          "function mintFor(id) { return jwt.sign({ id }, 'secret'); }",
-          'module.exports = { mintFor };',
-        ].join('\n'),
-        'api/server/routes/usesMinter.js':
-          'router.get("/m", (req, res) => res.send(mintFor(req.user.id)));',
-      });
-      expect([...result.minters]).toContain('mintFor');
-      expectProblem(result, /usesMinter\.js: mints without a ban-checked door/);
+    it('a new caller of setOpenIDAuthTokens', () => {
+      const result = check(
+        edited('packages/api/src/auth/openid/recovery.ts', (text) =>
+          text.replace(
+            '  async function sendOpenIDAuthResponse({',
+            '  function publishDirect(t: never, r: never, s: never) {\n    return setOpenIDAuthTokens(t, r, s, { userId: "x" });\n  }\n\n  async function sendOpenIDAuthResponse({',
+          ),
+        ),
+      );
+      expectProblem(
+        result,
+        /recovery\.ts: calls setOpenIDAuthTokens from .*publishDirect, which only .* may call/,
+      );
     });
 
     it('setAuthTokens without its ban read', () => {
-      const file = 'api/server/services/AuthService.js';
       const result = check(
-        edited(file, (text) =>
+        edited('api/server/services/AuthService.js', (text) =>
           text.replace(
             'Promise.all([getUserById(userId), accountIsBanned(userId)])',
             'Promise.all([getUserById(userId), Promise.resolve(false)])',
@@ -405,46 +671,90 @@ describe('every session and token is minted behind a ban-checked door (console #
       expectProblem(result, /door setAuthTokens .* no longer reads the ban/);
     });
 
-    it('the publication door reading the ban after it mints', () => {
-      const file = 'packages/api/src/auth/openid/recovery.ts';
+    it('the publication door minting before it reads the ban', () => {
       const result = check(
-        edited(file, (text) =>
+        edited('packages/api/src/auth/openid/recovery.ts', (text) =>
           text.replace(
             '    const userId = user._id.toString();\n    /** Console #316',
-            "    const userId = user._id.toString();\n    jwt.sign({ id: userId }, 'early');\n    /** Console #316",
+            "    const userId = user._id.toString();\n    storeOpenIDSession(userId, 'early');\n    /** Console #316",
           ),
         ),
       );
       expectProblem(result, /door sendOpenIDAuthResponse .* mints before it reads the ban/);
     });
 
-    it('the in-request refresh door without its ban read', () => {
-      const file = 'packages/api/src/auth/openid/session.ts';
-      const result = check(
-        edited(file, (text) => text.replace('(await isAccountBanned(String(banUserId)))', 'false')),
-      );
-      expectProblem(result, /door performIdpRefreshGrant .* no longer reads the ban/);
-    });
-
     it('an OpenID service built without the ban read', () => {
-      const file = 'api/server/services/OpenIDRefreshRecovery.js';
       const result = check(
-        edited(file, (text) => text.replace('isAccountBanned: accountIsBanned', '')),
+        edited('api/server/services/OpenIDRefreshRecovery.js', (text) =>
+          text.replace('isAccountBanned: accountIsBanned', ''),
+        ),
       );
       expectProblem(result, /OpenIDRefreshRecovery\.js no longer hands its door the ban read/);
     });
 
-    it('an allowlisted line appearing once more', () => {
-      const file = 'api/server/controllers/auth/oauth.js';
+    it('a stale allowlist entry', () => {
+      const result = check(sources, {
+        ...ALLOWLIST,
+        imports: [
+          ...ALLOWLIST.imports,
+          { file: 'api/server/routes/auth.js', names: ['jsonwebtoken'], reason: 'x' },
+        ],
+      });
+      expectProblem(
+        result,
+        /routes\/auth\.js: allowlist lists jsonwebtoken, which the file no longer uses/,
+      );
+    });
+  });
+
+  describe('does not follow (its stated limits)', () => {
+    it('dynamic model access through mongoose.models', () => {
       const result = check(
-        edited(file, (text) =>
-          text.replace(
-            '        const token = await generateToken(req.user, sessionExpiry);',
-            '        const token = await generateToken(req.user, sessionExpiry);\n        const token = await generateToken(req.user, sessionExpiry);',
-          ),
+        withFile(
+          'api/server/routes/dynamicModel.js',
+          "const mongoose = require('mongoose');\nmodule.exports = (user) => mongoose.models['Sess' + 'ion'].create({ user });",
         ),
       );
-      expectProblem(result, /oauth\.js: .* appears 2 times, the allowlist says 1/);
+      expect(result.problems.filter((problem) => problem.includes('dynamicModel.js'))).toEqual([]);
+    });
+
+    it('a new function that only calls a minting function, until it is added to the list', () => {
+      const result = check({
+        ...edited('api/server/services/AuthService.js', (text) =>
+          text.replace(
+            'const refreshLocalSession = async',
+            'const makeSessionFor = async (userId) => createSession(userId);\nconst refreshLocalSession = async',
+          ),
+        ),
+        'api/server/routes/usesWrapper.js':
+          "const { makeSessionFor } = require('~/server/services/AuthService');\nmodule.exports = makeSessionFor;",
+      });
+      expect([...result.minters]).not.toContain('makeSessionFor');
+      expect(result.problems.filter((problem) => problem.includes('usesWrapper.js'))).toEqual([]);
+      const listed = check(
+        {
+          ...edited('api/server/services/AuthService.js', (text) =>
+            text.replace(
+              'const refreshLocalSession = async',
+              'const makeSessionFor = async (userId) => createSession(userId);\nconst refreshLocalSession = async',
+            ),
+          ),
+          'api/server/routes/usesWrapper.js':
+            "const { makeSessionFor } = require('~/server/services/AuthService');\nmodule.exports = makeSessionFor;",
+        },
+        { ...ALLOWLIST, helpers: [...ALLOWLIST.helpers, 'makeSessionFor'] },
+      );
+      expectProblem(listed, /usesWrapper\.js: uses makeSessionFor and isn't listed for it/);
+    });
+
+    it('a minting function passed by value from a listed file', () => {
+      const result = check(
+        withFile(
+          'api/server/routes/byValue.js',
+          'module.exports = (deps, user) => deps.mint(user);',
+        ),
+      );
+      expect(result.problems.filter((problem) => problem.includes('byValue.js'))).toEqual([]);
     });
   });
 });

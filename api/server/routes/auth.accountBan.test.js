@@ -29,7 +29,7 @@ const { MongoMemoryServer } = require('mongodb-memory-server');
 const { ViolationTypes } = require('librechat-data-provider');
 
 /** Set by a row: write the ban right after the real checkBan lets the request through. */
-const hooks = { banAfterCheckBan: null, banAfterRevoke: null };
+const hooks = { banAfterCheckBan: null, banAfterRevoke: null, banAfterVerify: null };
 
 jest.mock('~/server/services/Config', () => ({
   getAppConfig: jest.fn().mockResolvedValue({ fileStrategy: 'local', balance: { enabled: false } }),
@@ -68,6 +68,21 @@ jest.mock('~/server/services/MindStone/users', () => {
   };
 });
 
+/** The real code check; a row can write the ban right after it passes, before the session. */
+jest.mock('~/server/services/twoFactorService', () => {
+  const actual = jest.requireActual('~/server/services/twoFactorService');
+  return {
+    ...actual,
+    verifyTOTP: async (...args) => {
+      const verified = await actual.verifyTOTP(...args);
+      if (verified && hooks.banAfterVerify) {
+        await hooks.banAfterVerify();
+      }
+      return verified;
+    },
+  };
+});
+
 jest.mock('~/server/middleware/roles/capabilities', () => ({
   ...jest.requireActual('~/server/middleware/roles/capabilities'),
   hasCapability: jest.fn().mockResolvedValue(true),
@@ -83,7 +98,7 @@ const { getOpenIdConfig } = require('~/strategies/openidStrategy');
 const { getLogStores } = require('~/cache');
 const { jwtLogin, passportLogin } = require('~/strategies');
 const { createOAuthHandler } = require('~/server/controllers/auth/oauth');
-const { generateTOTP } = require('~/server/services/twoFactorService');
+const { generateTOTP, generateBackupCodes } = require('~/server/services/twoFactorService');
 const { User, Session } = require('~/db/models');
 
 const BROWSER_UA = 'Mozilla/5.0 (Macintosh) TestBrowser/1.0';
@@ -204,6 +219,7 @@ beforeEach(async () => {
   process.env.BAN_VIOLATIONS = 'true';
   hooks.banAfterCheckBan = null;
   hooks.banAfterRevoke = null;
+  hooks.banAfterVerify = null;
   await Promise.all([
     User.deleteMany({}),
     Session.deleteMany({}),
@@ -341,7 +357,7 @@ describe('POST /api/auth/login: the minting door (console #316)', () => {
 });
 
 describe('POST /api/auth/2fa/verify-temp: the minting door (console #316)', () => {
-  const verify = async (userId) =>
+  const verify = async (userId, code = {}) =>
     request(app)
       .post('/api/auth/2fa/verify-temp')
       .set('User-Agent', BROWSER_UA)
@@ -349,7 +365,7 @@ describe('POST /api/auth/2fa/verify-temp: the minting door (console #316)', () =
         tempToken: jwt.sign({ userId, twoFAPending: true }, process.env.JWT_SECRET, {
           expiresIn: '5m',
         }),
-        token: await generateTOTP(TOTP_SECRET),
+        ...(code.backupCode ? code : { token: await generateTOTP(TOTP_SECRET) }),
       });
   const twoFactorUser = (email) =>
     createUser(email, { twoFactorEnabled: true, totpSecret: TOTP_SECRET, backupCodes: [] });
@@ -369,14 +385,34 @@ describe('POST /api/auth/2fa/verify-temp: the minting door (console #316)', () =
     expect(await sessionCount(userId)).toBe(0);
   });
 
-  it("T2: banned after checkBan, the door refuses: the answer is a missing account's, and no session is made", async () => {
+  it("T2: banned after the code is checked, the door refuses: the answer is a missing account's, and no session is made", async () => {
     const userId = await twoFactorUser('tfa-late@example.com');
-    hooks.banAfterCheckBan = () => ban(userId);
+    hooks.banAfterVerify = () => ban(userId);
     const res = await verify(userId);
-    hooks.banAfterCheckBan = null;
+    hooks.banAfterVerify = null;
     expect(await sessionCount(userId)).toBe(0);
     expect(cookieValue(res, 'refreshToken')).toBeUndefined();
     const missing = await verify(new mongoose.Types.ObjectId().toString());
+    expect(missing.status).toBe(400);
+    expect(answer(res)).toEqual(answer(missing));
+  });
+
+  it("T3: banned after checkBan, a backup code is not spent: it stays unused, and the answer is a missing account's", async () => {
+    const { plainCodes, codeObjects } = await generateBackupCodes(1);
+    const userId = await createUser('tfa-backup@example.com', {
+      twoFactorEnabled: true,
+      totpSecret: TOTP_SECRET,
+      backupCodes: codeObjects,
+    });
+    hooks.banAfterCheckBan = () => ban(userId);
+    const res = await verify(userId, { backupCode: plainCodes[0] });
+    hooks.banAfterCheckBan = null;
+    const stored = await User.findById(userId, '+backupCodes').lean();
+    expect(stored.backupCodes.map((code) => Boolean(code.used))).toEqual([false]);
+    expect(await sessionCount(userId)).toBe(0);
+    const missing = await verify(new mongoose.Types.ObjectId().toString(), {
+      backupCode: plainCodes[0],
+    });
     expect(missing.status).toBe(400);
     expect(answer(res)).toEqual(answer(missing));
   });
@@ -417,9 +453,10 @@ describe('POST /api/user/password: the minting door (console #316)', () => {
     expect(await sessionCount(userId)).toBe(sessions);
   });
 
-  it('W2: banned between the read and the new session, the door refuses: no session is minted', async () => {
+  it('W2: banned during the change, the door refuses the new session after the new password is saved', async () => {
     const userId = await createUser('pw-late@example.com');
     const { token } = await signIn(userId);
+    const hash = await passwordHash(userId);
     hooks.banAfterRevoke = () => ban(userId);
     const res = await changePassword(token);
     hooks.banAfterRevoke = null;
@@ -428,6 +465,8 @@ describe('POST /api/user/password: the minting door (console #316)', () => {
     expect(res.body.token).toBeUndefined();
     expect(cookieValue(res, 'refreshToken')).toBeUndefined();
     expect(await sessionCount(userId)).toBe(0);
+    /** What the text says: the new password is saved and the sessions are ended before the door. */
+    expect(await passwordHash(userId)).not.toBe(hash);
   });
 });
 

@@ -98,8 +98,9 @@ interface OpenIDSessionRefreshDeps {
   OPENID_REFRESH_BRIDGE_GRACE_MS: number;
   /**
    * Whether the account is banned now (console #316). `performIdpRefreshGrant` is the door every
-   * in-request IdP refresh goes through: for a banned account nothing is written to its session,
-   * cookies or durable session, and nothing is returned; the door throws `AccountBannedError`.
+   * in-request IdP refresh goes through: it reads the ban before the grant (a banned account's
+   * provider is not asked) and again after it (nothing is written or returned), and a flight
+   * joiner reads it before it publishes; each throws `AccountBannedError`.
    */
   isAccountBanned?: (userId: string) => Promise<boolean>;
   storeRefreshTokenBridge: (input: RefreshTokenBridgeInput) => Promise<string | null>;
@@ -1045,17 +1046,22 @@ export function createOpenIDSessionRefreshService(
       );
       return null;
     }
+    /**
+     * Console #316: the ban door. Read before the grant, so a banned account's provider is not
+     * asked, and again after it (below).
+     */
+    const banUserId = user?._id ?? sessionTokens?.appUserId;
+    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {
+      throw new AccountBannedError();
+    }
     const config = getOpenIdConfig();
     const refreshParams = buildOpenIDRefreshParams();
     logger.debug('[OpenIDSessionRefresh] Performing inline IdP refresh-token grant');
     const tokenset = await openIdClient.refreshTokenGrant(config, refreshToken, refreshParams);
-
     /**
-     * Console #316: the ban door. Read after the grant, so a ban that lands while the provider
-     * answers is seen, and before anything is written: a banned account's session, cookies,
-     * bridge and durable session are left as they were, and nothing is returned.
+     * And again after it: for a ban that lands while the provider answers, nothing is written to
+     * the account's session, cookies, bridge or durable session, and nothing is returned.
      */
-    const banUserId = user?._id ?? sessionTokens?.appUserId;
     if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {
       throw new AccountBannedError();
     }
@@ -1456,6 +1462,14 @@ export function createOpenIDSessionRefreshService(
     signal?: AbortSignal;
   }): Promise<MarkedOIDCTokens> {
     signal?.throwIfAborted();
+    /**
+     * Console #316: a joiner publishes another request's flight into its own session, so it reads
+     * the ban itself: one that lands after the leader's reads gets nothing published.
+     */
+    const joinerUserId = user?._id ?? req?.session?.openidTokens?.appUserId;
+    if (isAccountBanned && joinerUserId != null && (await isAccountBanned(String(joinerUserId)))) {
+      throw new AccountBannedError();
+    }
     if (resolvedTokens.__deferredPublication) {
       const predecessor =
         getPredecessorRefreshTokenMarker(resolvedTokens) ?? predecessorRefreshToken;

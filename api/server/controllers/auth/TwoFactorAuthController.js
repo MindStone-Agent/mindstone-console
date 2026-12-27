@@ -10,6 +10,7 @@ const {
   verifyBackupCode,
 } = require('~/server/services/twoFactorService');
 const { setAuthTokens } = require('~/server/services/AuthService');
+const accountIsBanned = require('~/cache/accountBan');
 const { getUserById } = require('~/models');
 
 /**
@@ -30,8 +31,12 @@ const verify2FAWithTempToken = async (req, res) => {
       return res.status(401).json({ message: 'Invalid or expired temporary token' });
     }
 
-    const user = await getUserById(payload.userId, '+totpSecret +backupCodes');
-    if (!user || !user.twoFactorEnabled) {
+    /** MindStone Console #316: a banned account reads as missing, before a backup code is spent. */
+    const [user, banned] = await Promise.all([
+      getUserById(payload.userId, '+totpSecret +backupCodes'),
+      accountIsBanned(payload.userId),
+    ]);
+    if (!user || banned || !user.twoFactorEnabled) {
       return res.status(400).json({ message: '2FA is not enabled for this user' });
     }
 
