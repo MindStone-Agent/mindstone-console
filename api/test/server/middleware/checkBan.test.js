@@ -676,9 +676,10 @@ describe('isUserBanned (MindStone-Agent #786)', () => {
   it.each(cases)('%s: the same answer as checkBan', async (_name, setup, banned) => {
     if (setup.env) process.env.BAN_VIOLATIONS = setup.env;
     if (setup.ttl !== undefined) mockBanLogs.opts.ttl = setup.ttl;
-    const answer = (value) => async (key) => (key === USER ? value : undefined);
-    mockBanCacheGet.mockImplementation(answer(setup.cache));
-    mockBanLogsGet.mockImplementation(answer(setup.log));
+    // The ban cache keys an account's ban as `user:<id>` (console #326); the ban log keeps the raw id.
+    const answer = (value, at) => async (key) => (key === at ? value : undefined);
+    mockBanCacheGet.mockImplementation(answer(setup.cache, `user:${USER}`));
+    mockBanLogsGet.mockImplementation(answer(setup.log, USER));
     expect(await isUserBanned(USER)).toBe(banned);
     mockBanCacheSet.mockClear();
     mockBanLogsDelete.mockClear();
