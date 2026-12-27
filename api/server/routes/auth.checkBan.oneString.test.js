@@ -494,8 +494,8 @@ describe('the ban check names an account only by one string e-mail', () => {
       const ip = '203.0.113.24';
       const { Keyv } = jest.requireActual('keyv');
       const oldCache = new Keyv({ store: keyvMongo, namespace: ViolationTypes.BAN, ttl: 0 });
-      // Under every key shape: as written before (raw), and the keys the check reads now, so only
-      // the namespace keeps them out.
+      // Under the MongoDB key shapes: as written before (raw), and the keys the check reads now, so
+      // only the namespace keeps them out. Redis mode uses the same namespace constant.
       const keys = [ip, accountId, `ip:${ip}`, `user:${accountId}`];
       for (const key of keys) {
         await oldCache.set(key, banRecord(), 3600000);
