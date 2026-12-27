@@ -22,6 +22,21 @@ class AccountDisabledError extends Error {
   }
 }
 
+/**
+ * Thrown where a session or token would be minted for a banned account (console #316); its caller
+ * answers as it answers an account it can't find. Never sent. `@librechat/api`'s OpenID doors throw
+ * their own error with the same code, so callers test the code, not the class.
+ */
+const ACCOUNT_BANNED_CODE = 'account_banned_internal';
+class AccountBannedError extends Error {
+  constructor() {
+    super('Account is banned');
+    this.name = 'AccountBannedError';
+    this.code = ACCOUNT_BANNED_CODE;
+  }
+}
+const isAccountBannedError = (error) => error?.code === ACCOUNT_BANNED_CODE;
+
 const isDisabled = (user) => user?.disabledAt != null;
 
 /**
@@ -46,6 +61,9 @@ module.exports = {
   PASSWORD_CHANGE_REQUIRED_CODE,
   PASSWORD_CHANGE_REQUIRED_MESSAGE,
   AccountDisabledError,
+  ACCOUNT_BANNED_CODE,
+  AccountBannedError,
+  isAccountBannedError,
   isDisabled,
   mayUseWithTemporaryPassword,
 };

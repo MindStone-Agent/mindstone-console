@@ -115,9 +115,9 @@ const CONCURRENCY = [1, 3].map((n) =>
 );
 const CSV = (row) => `bounded spreadsheet CSV conversion ${row}`;
 const GOLDEN = (name) => `ordinary spreadsheets keep their text byte for byte ${name}`;
-const LOOP = [1, 2, 3, 4, 5].map(
-  (n) => `the server answers other requests while it reads a spreadsheet run ${n}`,
-);
+const LOOP = [
+  'the server reads a spreadsheet in a reader process of its own answers other requests while the reader is held, then answers with the text it read',
+];
 
 /**
  * Each mutant: one exact replacement (or `edits`, several applied in order), the spec that must kill
@@ -700,6 +700,37 @@ const MUTANTS = [
       '  return Promise.resolve(',
       "    workbookToText(read(data, { type: 'buffer', cellNF: true, dense: false }), utils, SSF.format),",
       '  );',
+    ].join('\n'),
+    run: LOOP_SPEC,
+    kills: LOOP,
+  },
+  {
+    id: 'P2',
+    name: "the sheet is read again on the server's thread after the reader answers",
+    file: PARSER,
+    find: '  return parser(file.path, configured);',
+    replace: [
+      '  return parser(file.path, configured).then(() => {',
+      "    const { read, utils, SSF } = require('xlsx');",
+      "    const { workbookToText } = require('./workbook');",
+      "    const data = require('node:fs').readFileSync(file.path);",
+      "    return workbookToText(read(data, { type: 'buffer', cellNF: true, dense: false }), utils, SSF.format);",
+      '  });',
+    ].join('\n'),
+    run: LOOP_SPEC,
+    kills: LOOP,
+  },
+  {
+    id: 'P3',
+    name: "the sheet is read on the server's thread before the reader runs",
+    file: PARSER,
+    find: '  return parser(file.path, configured);',
+    replace: [
+      "  const { read, utils, SSF } = require('xlsx');",
+      "  const { workbookToText } = require('./workbook');",
+      "  const data = require('node:fs').readFileSync(file.path);",
+      "  void workbookToText(read(data, { type: 'buffer', cellNF: true, dense: false }), utils, SSF.format);",
+      '  return parser(file.path, configured);',
     ].join('\n'),
     run: LOOP_SPEC,
     kills: LOOP,
