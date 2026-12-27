@@ -115,6 +115,8 @@ jest.mock('@librechat/api', () => ({
   },
   storeOpenIdSession: jest.fn(),
 }));
+/** Console #316: the ban read is the minting door's; no account here is banned. */
+jest.mock('~/cache/accountBan', () => jest.fn().mockResolvedValue(false));
 jest.mock('~/models', () => ({
   upsertSession: jest.fn(),
   deleteSession: jest.fn(),

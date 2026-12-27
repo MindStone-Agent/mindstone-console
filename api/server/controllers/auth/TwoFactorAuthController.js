@@ -1,6 +1,9 @@
 const jwt = require('jsonwebtoken');
 const { logger } = require('@librechat/data-schemas');
-const { ACCOUNT_DISABLED_CODE } = require('~/server/services/MindStone/accountState');
+const {
+  ACCOUNT_DISABLED_CODE,
+  isAccountBannedError,
+} = require('~/server/services/MindStone/accountState');
 const {
   verifyTOTP,
   getTOTPSecret,
@@ -57,6 +60,10 @@ const verify2FAWithTempToken = async (req, res) => {
     /** MindStone Console #160: disabled while signing in. */
     if (err?.code === ACCOUNT_DISABLED_CODE) {
       return res.status(403).json({ message: err.message, code: err.code });
+    }
+    /** MindStone Console #316: banned while signing in reads as an account it can't find. */
+    if (isAccountBannedError(err)) {
+      return res.status(400).json({ message: '2FA is not enabled for this user' });
     }
     logger.error('[verify2FAWithTempToken]', err);
     return res.status(500).json({ message: 'Something went wrong' });

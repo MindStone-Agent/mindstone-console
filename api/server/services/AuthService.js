@@ -48,7 +48,13 @@ const {
   findSessionByRotatedRefreshToken,
 } = require('~/models');
 const { registerSchema } = require('~/strategies/validators');
-const { isDisabled, AccountDisabledError } = require('~/server/services/MindStone/accountState');
+const {
+  isDisabled,
+  AccountDisabledError,
+  AccountBannedError,
+  isAccountBannedError,
+} = require('~/server/services/MindStone/accountState');
+const accountIsBanned = require('~/cache/accountBan');
 const { getAppConfig } = require('~/server/services/Config');
 const { sendEmail } = require('~/server/utils');
 
@@ -848,10 +854,15 @@ const setAuthTokens = async (userId, res, _session = null, req = null) => {
     let refreshTokenExpires;
     const expiresIn = math(process.env.REFRESH_TOKEN_EXPIRY, DEFAULT_REFRESH_TOKEN_EXPIRY);
 
-    /** MindStone Console #160: read first, so a disabled account never gets a session. */
-    const user = await getUserById(userId);
+    /** MindStone Console #160 and #316: read first, so a disabled or banned account never gets a
+     *  session. This is the door every local session goes through; a disabled account keeps its
+     *  own refusal, a banned one is refused as missing by the caller. */
+    const [user, banned] = await Promise.all([getUserById(userId), accountIsBanned(userId)]);
     if (isDisabled(user)) {
       throw new AccountDisabledError();
+    }
+    if (banned) {
+      throw new AccountBannedError();
     }
 
     if (session && session._id && session.expiration != null) {
@@ -878,7 +889,7 @@ const setAuthTokens = async (userId, res, _session = null, req = null) => {
 
     return token;
   } catch (error) {
-    if (!(error instanceof AccountDisabledError)) {
+    if (!(error instanceof AccountDisabledError) && !isAccountBannedError(error)) {
       logger.error('[setAuthTokens] Error in setting authentication tokens:', error);
     }
     throw error;

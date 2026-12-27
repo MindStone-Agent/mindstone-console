@@ -30,6 +30,7 @@ import {
   isOpenIDRefreshOwnershipError,
   toOpenIDLogArgument,
 } from './errors';
+import { AccountBannedError } from '../ban';
 
 const PUBLICATION_WAIT_TIMEOUT_MS = 10_000;
 const PUBLICATION_WAIT_INTERVAL_MS = 250;
@@ -95,6 +96,12 @@ interface OpenIDSessionRefreshDeps {
   deleteSession: OpenIdSessionDeps['deleteSession'];
   getOpenIdConfig: () => object;
   OPENID_REFRESH_BRIDGE_GRACE_MS: number;
+  /**
+   * Whether the account is banned now (console #316). `performIdpRefreshGrant` is the door every
+   * in-request IdP refresh goes through: for a banned account nothing is written to its session,
+   * cookies or durable session, and nothing is returned; the door throws `AccountBannedError`.
+   */
+  isAccountBanned?: (userId: string) => Promise<boolean>;
   storeRefreshTokenBridge: (input: RefreshTokenBridgeInput) => Promise<string | null>;
   deleteRefreshTokenBridges: (input: RefreshTokenBridgeDeleteInput) => Promise<object | null>;
   acquireOpenIDRefreshFlight: (args: {
@@ -232,6 +239,7 @@ export function createOpenIDSessionRefreshService(
     deleteSession,
     getOpenIdConfig,
     OPENID_REFRESH_BRIDGE_GRACE_MS,
+    isAccountBanned,
     storeRefreshTokenBridge,
     deleteRefreshTokenBridges,
     acquireOpenIDRefreshFlight,
@@ -1037,11 +1045,20 @@ export function createOpenIDSessionRefreshService(
       );
       return null;
     }
-
     const config = getOpenIdConfig();
     const refreshParams = buildOpenIDRefreshParams();
     logger.debug('[OpenIDSessionRefresh] Performing inline IdP refresh-token grant');
     const tokenset = await openIdClient.refreshTokenGrant(config, refreshToken, refreshParams);
+
+    /**
+     * Console #316: the ban door. Read after the grant, so a ban that lands while the provider
+     * answers is seen, and before anything is written: a banned account's session, cookies,
+     * bridge and durable session are left as they were, and nothing is returned.
+     */
+    const banUserId = user?._id ?? sessionTokens?.appUserId;
+    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {
+      throw new AccountBannedError();
+    }
 
     /**
      * A rotating grant can finish after this worker's Mongo lease was reclaimed. Re-prove

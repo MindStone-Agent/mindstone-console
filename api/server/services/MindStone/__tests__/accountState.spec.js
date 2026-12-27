@@ -12,6 +12,19 @@ describe('accountState (console #160)', () => {
     expect(PASSWORD_CHANGE_REQUIRED_CODE).toBe(ErrorTypes.PASSWORD_CHANGE_REQUIRED);
   });
 
+  it("the OpenID doors in packages/api throw a banned account's error with the code the API tests (console #316)", () => {
+    const { AccountBannedError } = jest.requireActual('@librechat/api');
+    const {
+      ACCOUNT_BANNED_CODE,
+      AccountBannedError: Local,
+      isAccountBannedError,
+    } = require('../accountState');
+    expect(new AccountBannedError().code).toBe(ACCOUNT_BANNED_CODE);
+    expect(isAccountBannedError(new AccountBannedError())).toBe(true);
+    expect(isAccountBannedError(new Local())).toBe(true);
+    expect(isAccountBannedError(new Error('other'))).toBe(false);
+  });
+
   it('the agent-API auth in packages/api refuses with the same codes and words', () => {
     const { accountRefusal } = jest.requireActual('@librechat/api');
     const {
