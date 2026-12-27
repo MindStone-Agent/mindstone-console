@@ -16,5 +16,6 @@ export function resolveImportMaxFileSize(): number {
     );
     return DEFAULT_IMPORT_MAX_FILE_SIZE;
   }
-  return parsed;
+  /* multer accepts only a whole number of bytes, so a fractional value is floored. */
+  return Math.floor(parsed);
 }

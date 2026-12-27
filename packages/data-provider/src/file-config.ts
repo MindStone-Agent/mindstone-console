@@ -498,8 +498,11 @@ export const retrievalMimeTypes = [
 ];
 
 export const megabyte = 1024 * 1024;
-/** Helper function to get megabytes value */
-export const mbToBytes = (mb: number): number => mb * megabyte;
+/**
+ * Converts megabytes to whole bytes. A fractional result is floored: upload limits
+ * reach multer, which accepts only a whole number of bytes (or Infinity).
+ */
+export const mbToBytes = (mb: number): number => Math.floor(mb * megabyte);
 
 const defaultSizeLimit = mbToBytes(512);
 const defaultSkillImportSizeLimit = mbToBytes(50);
