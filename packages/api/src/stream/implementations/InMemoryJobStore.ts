@@ -27,6 +27,7 @@ import type { EarlyBufferOverflowState } from '../../types/earlyBufferRecovery';
 import type { RecoveredSteerPayload } from '~/stream/SteerRecovery';
 import {
   JobStatusTransitionDeadlineError,
+  GenerationOwnerMismatchError,
   JobPredecessorMismatchError,
   STEER_ENQUEUE_NOT_RUNNING,
   STEER_ENQUEUE_QUEUE_FULL,
@@ -320,7 +321,7 @@ export class InMemoryJobStore implements IJobStoreV2 {
           existingJob.userId !== userId ||
           (existingJob.tenantId != null && existingJob.tenantId !== tenantId))
       ) {
-        throw new Error('Generation job owner mismatch');
+        throw new GenerationOwnerMismatchError();
       }
 
       const parked = this.parkedSteers.get(streamId);
@@ -351,7 +352,7 @@ export class InMemoryJobStore implements IJobStoreV2 {
         throw new Error('Generation recovery state is corrupt');
       }
       if (parsed.userId !== userId || (parsed.tenantId != null && parsed.tenantId !== tenantId)) {
-        throw new Error('Generation job owner mismatch');
+        throw new GenerationOwnerMismatchError();
       }
     };
 

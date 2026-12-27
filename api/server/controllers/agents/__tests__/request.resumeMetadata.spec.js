@@ -358,6 +358,13 @@ jest.mock('~/cache', () => ({
   logViolation: jest.fn(),
 }));
 
+/** Chat start's answer for an id it can't start on; its bytes are pinned through the router in
+ * routes/agents/__tests__/chatStartOwner.spec.js. */
+const mockRefuseConvoAccess = jest.fn(async (_req, res) => res.status(403).json({ refused: true }));
+jest.mock('~/server/middleware/validate/convoAccess', () => ({
+  refuseConvoAccess: (...args) => mockRefuseConvoAccess(...args),
+}));
+
 jest.mock('~/models', () => ({
   saveMessage: (...args) => mockSaveMessage(...args),
   saveConvo: (...args) => mockSaveConvo(...args),
@@ -2110,7 +2117,7 @@ describe('ResumableAgentController resume metadata', () => {
       { id: 'user-123', tenantId: 'tenant-a' },
     ],
   ])(
-    'fails closed when a valid idempotency claim resolves to %s',
+    'refuses, as for any id it cannot start on, when a valid idempotency claim resolves to %s',
     async (_name, jobMetadata, requestUser) => {
       mockGenerationJobManager.claimGeneration.mockResolvedValue({
         claimed: false,
@@ -2142,8 +2149,12 @@ describe('ResumableAgentController resume metadata', () => {
 
       await AgentController(req, res, jest.fn(), jest.fn(), null);
 
-      expect(res.status).toHaveBeenCalledWith(503);
-      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'SERVER_NOT_READY' }));
+      expect(mockRefuseConvoAccess).toHaveBeenCalledWith(req, res);
+      expect(res.status).not.toHaveBeenCalledWith(503);
+      expect(res.set).not.toHaveBeenCalledWith(
+        'x-librechat-generation-protocol',
+        expect.anything(),
+      );
       expect(mockGenerationJobManager.createJob).not.toHaveBeenCalled();
       expect(mockCheckAndIncrementPendingRequest).not.toHaveBeenCalled();
     },
