@@ -37,14 +37,27 @@ function countRefreshes(page: Page) {
   return seen;
 }
 
+/**
+ * Each page load may ask once and retry once: the page that was refused, then the sign-in page's
+ * own load. A loop would keep asking, or bounce away from sign-in.
+ */
+const MAX_REFRESHES = 4;
+
 async function expectSignInWithoutLoop(page: Page, refreshes: string[]) {
   await page.waitForURL(/\/login/, { timeout: 15000 });
+  // Settled: no refresh for 1.5 s (the sign-in page's own load may ask once and retry once).
+  for (let last = -1; last !== refreshes.length; ) {
+    last = refreshes.length;
+    await page.waitForTimeout(1500);
+  }
   const settledAt = refreshes.length;
   // Stay a while: a loop would keep refreshing or bounce away from sign-in.
   await page.waitForTimeout(3000);
   await expect(page).toHaveURL(/\/login/);
-  expect(refreshes.length, 'no refresh after landing on sign-in').toBe(settledAt);
-  expect(refreshes.length, 'at most a refresh and its one retry').toBeLessThanOrEqual(2);
+  expect(refreshes.length, 'no refresh once sign-in has settled').toBe(settledAt);
+  expect(refreshes.length, 'at most a refresh and its retry per page load').toBeLessThanOrEqual(
+    MAX_REFRESHES,
+  );
   await expect(page.locator('.toast-root'), 'no error toast').toHaveCount(0);
   await expect(page.getByTestId('login-button')).toBeVisible();
 }
