@@ -231,7 +231,7 @@ const STREAM_EXPORTS = {
   },
   RecoveredSteerPayloadMismatchError: { none: 'an error class' },
   canonicalRecoveryFileIds: { none: `a file id formatter; ${NO_ID}` },
-  buildRecoveredSteerPayload: { none: `a payload builder; ${NO_ID}` },
+  buildRecoveredSteerPayload: { none: `builds a steer payload; ${NO_ID}` },
   isRecoveredSteerPayload: { none: `a payload predicate; ${NO_ID}` },
   recoveredSteerPayloadMatches: { none: `a payload comparison; ${NO_ID}` },
 };

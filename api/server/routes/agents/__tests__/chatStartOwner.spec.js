@@ -267,7 +267,7 @@ describe.each(['/chat', '/chat/agents'])('chat start, POST /api/agents%s', (path
 
   it("two concurrent starts at A's live id, with one request id, both get the refusal", async () => {
     const { checkAndIncrementPendingRequest } = require('@librechat/api');
-    /** A store round trip between the claim and createJob, as a shared store gives. */
+    /** A slow store call between the claim and createJob, as a shared store gives. */
     checkAndIncrementPendingRequest.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       return { allowed: true };
