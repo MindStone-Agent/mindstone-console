@@ -155,6 +155,10 @@ const AA = (path) => ONCE(`A-a: ${path} accepts a fresh code and records its ste
 const AB = (path) =>
   ONCE(`A-b: ${path} refuses the same code again with its wrong-code answer, and changes nothing`);
 const AC = (path) => ONCE(`A-c: ${path} admits one of two requests sent at once with one code`);
+const Z1 = (path) =>
+  ONCE(
+    `Z1: ${path} refuses a code for an earlier step than the stored one with its wrong-code answer, and changes nothing`,
+  );
 const EVERY_AB = Object.values(P).map(AB);
 const X1 = (route) =>
   ONCE(`X1: a code accepted at sign-in is refused at ${route} with its wrong-code answer`);
@@ -874,6 +878,16 @@ const MUTANTS = [
     replace: '',
     run: ONCE_SPEC,
     kills: [K1('missing')],
+  },
+  {
+    id: 'O24',
+    name: 'disable checks its code with its own compare that refuses only the same step',
+    file: CONTROLLER,
+    find: "const result = await verifyOTPOrBackupCode({ user, token, backupCode });\n\n      if (!result.verified) {\n        const msg = result.message ?? 'Either token",
+    replace:
+      "const result = token ? await (async () => { const step = await require('~/server/services/twoFactorService').matchTOTPStep(await getTOTPSecret(user.totpSecret), token); const ok = step !== null && (await updateUser(String(user._id), { totpLastStep: step }, { totpSecret: user.totpSecret, totpLastStep: { $ne: step } })) !== null; return ok ? { verified: true } : { verified: false, status: 401, message: 'Invalid token or backup code' }; })() : await verifyOTPOrBackupCode({ user, token, backupCode });\n\n      if (!result.verified) {\n        const msg = result.message ?? 'Either token",
+    run: ONCE_SPEC,
+    kills: [Z1(P.disable)],
   },
 ];
 

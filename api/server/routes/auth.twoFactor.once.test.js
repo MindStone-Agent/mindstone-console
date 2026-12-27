@@ -351,6 +351,22 @@ describe('an authenticator code is accepted once', () => {
     expect((await signIn(id, { backupCode: admitted[0].body.backupCodes[0] })).status).toBe(200);
   });
 
+  it.each(PATHS)(
+    'Z1: $label refuses a code for an earlier step than the stored one with its wrong-code answer, and changes nothing',
+    async (path) => {
+      const { id, secret } = await path.make();
+      const original = await stored(id);
+      expect((await path.call(id, await codeAt(secret, 0))).status).toBe(path.ok);
+      await path.rearm?.(id, original);
+      const before = await twoFactorState(id);
+      const wrong = await path.call(id, await wrongCode(secret));
+      const earlier = await path.call(id, await codeAt(secret, -1));
+      expect(earlier.status).toBe(wrong.status);
+      expect(earlier.text).toBe(wrong.text);
+      expect(await twoFactorState(id)).toEqual(before);
+    },
+  );
+
   it('D1: a code one step behind is accepted, then the current one, then not the behind one again', async () => {
     const { id, secret } = await enrolled();
     const behind = await codeAt(secret, -1);

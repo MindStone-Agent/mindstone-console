@@ -1,9 +1,9 @@
 /* eslint jest/expect-expect: ["warn", { "assertFunctionNames": ["expect", "expectProblem"] }] */
 /**
- * Static check (console #317): the two setup-only functions are called only by the setup step each
- * belongs to. `matchesStagedTOTP` checks a staged secret's code without recording it, and only
- * setup's verify (`verify2FA`) calls it; `promoteStagedTOTP` makes a staged secret live, and only
- * setup's confirm (`confirm2FA`) calls it, once each.
+ * Static check (console #317): in the four files named below, the two setup-only functions are
+ * called only by the setup step each belongs to. `matchesStagedTOTP` checks a staged secret's code
+ * without recording it, and is called only by setup's verify (`verify2FA`); `promoteStagedTOTP`
+ * makes a staged secret live, and is called only by setup's confirm (`confirm2FA`), once each.
  *
  * It reads the service and the three controllers that check a code, named below. In the service
  * each function may only be declared and exported. In a controller it may only be imported by name
