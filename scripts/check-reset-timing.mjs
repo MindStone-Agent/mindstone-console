@@ -20,7 +20,8 @@
  *
  *   npm run check:reset-timing
  *   npm run check:reset-timing -- --requests 50 --attempts 3
- * MINDSTONE_SMOKE_PORT_BASE, when set, puts the app on base+20 and its database on base+21.
+ * MINDSTONE_SMOKE_PORT_BASE, when set, puts the app on base+20 and its database on base+30, or on
+ * the next free port after each (up to 10); a port in use is never taken from its holder.
  */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -64,7 +65,7 @@ function measure(attempt) {
       RESET_TIMING_WARM: String(options.warm),
       RESET_TIMING_SEED: String(attempt),
       RESET_TIMING_PORT: portBase ? String(portBase + 20) : '0',
-      RESET_TIMING_MONGO_PORT: portBase ? String(portBase + 21) : '',
+      RESET_TIMING_MONGO_PORT: portBase ? String(portBase + 30) : '',
     },
   });
   if (run.signal) {

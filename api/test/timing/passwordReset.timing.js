@@ -16,8 +16,11 @@ const fs = require('fs');
 const N = Number(process.env.RESET_TIMING_N || 30);
 const WARM = Number(process.env.RESET_TIMING_WARM || 5);
 const SEED = Number(process.env.RESET_TIMING_SEED || 1);
+/** The first port to try for the app and for its database; 0 lets the system choose. */
 const PORT = Number(process.env.RESET_TIMING_PORT || 0);
-const MONGO_PORT = Number(process.env.RESET_TIMING_MONGO_PORT || 0) || undefined;
+const MONGO_PORT = Number(process.env.RESET_TIMING_MONGO_PORT || 0);
+/** A port in use moves on to the next one, up to this many, and is never taken from its holder. */
+const PORT_TRIES = 10;
 const OUT = process.env.RESET_TIMING_OUT;
 
 jest.setTimeout(30 * 60 * 1000);
@@ -90,6 +93,41 @@ const summary = (times) => {
   };
 };
 
+/** Listens on PORT, or the next free port after it; resolves to the listening server. */
+async function listen(app) {
+  for (let i = 0; i < (PORT ? PORT_TRIES : 1); i += 1) {
+    const port = PORT ? PORT + i : 0;
+    try {
+      return await new Promise((resolve, reject) => {
+        const candidate = app.listen(port, '127.0.0.1', (error) =>
+          error ? reject(error) : resolve(candidate),
+        );
+        candidate.once('error', reject);
+      });
+    } catch (error) {
+      if (error.code !== 'EADDRINUSE') {
+        throw error;
+      }
+    }
+  }
+  throw new Error(`no free port from ${PORT} to ${PORT + PORT_TRIES - 1}`);
+}
+
+/** Starts the in-memory database on MONGO_PORT, or the next free port after it. */
+async function startDatabase() {
+  let lastError;
+  for (let i = 0; i < (MONGO_PORT ? PORT_TRIES : 1); i += 1) {
+    try {
+      return await MongoMemoryServer.create({
+        instance: { port: MONGO_PORT ? MONGO_PORT + i : undefined, args: ['--nounixsocket'] },
+      });
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
 describe('password-reset answer timing', () => {
   let mongoServer;
   let server;
@@ -102,9 +140,7 @@ describe('password-reset answer timing', () => {
     process.env.ALLOW_PASSWORD_RESET = 'true';
     process.env.EMAIL_HOST = 'smtp.example.com';
     process.env.EMAIL_FROM = 'console@example.com';
-    mongoServer = await MongoMemoryServer.create({
-      instance: { port: MONGO_PORT, args: ['--nounixsocket'] },
-    });
+    mongoServer = await startDatabase();
     await mongoose.connect(mongoServer.getUri());
     Object.assign(mongoose.models, createModels(mongoose));
     User = mongoose.models.User;
@@ -114,10 +150,7 @@ describe('password-reset answer timing', () => {
     const app = express();
     app.use(express.json());
     app.use('/api/auth', authRouter);
-    await new Promise((resolve, reject) => {
-      server = app.listen(PORT, '127.0.0.1', resolve);
-      server.once('error', reject);
-    });
+    server = await listen(app);
     base = `http://127.0.0.1:${server.address().port}`;
   });
 
