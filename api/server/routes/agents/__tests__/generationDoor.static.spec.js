@@ -12,7 +12,10 @@
  *    door (`ownedGenerationOrMissing` / `getOwnedGeneration` / `abortOwnedGeneration`) or be listed
  *    in `api/test/generationReadAllowlist.js` with the same count and its reason.
  * 2. Every runtime name exported from `packages/api/src/stream/` is classified: it takes no id from
- *    a caller, or it is a by-id entry point whose call sites outside the directory are counted.
+ *    a caller, or it is a by-id entry point whose call sites outside the directory are counted. The
+ *    exports are read with the TypeScript parser, from `.ts` and `.js` files at any depth: exported
+ *    declarations (`const`, `let`, `var`, `function`, `class`, `enum`, `namespace`), export lists,
+ *    default exports, and renamed or namespace re-exports.
  * 3. Every route registered in the route files below is classified (door, create, fixed, or names
  *    no generation, with a reason), in the registration forms it can read; each door handler opens
  *    the door before it touches the job manager by id; chat start keeps its fixed answer.
@@ -25,6 +28,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const ts = require('typescript');
 const ALLOWLIST = require('../../../../test/generationReadAllowlist');
 
 const ROOT = path.join(__dirname, '../../../../..');
@@ -167,6 +171,10 @@ const STREAM_EXPORTS = {
     byId: 'the job manager itself; every by-id method on it is scanned',
     sites: null,
   },
+  GenerationJobManagerClass: {
+    byId: "the job manager's class: its instances are typed GenerationJobManagerClass and scanned as handles",
+    sites: 5,
+  },
   InMemoryEventTransport: {
     byId: 'an event transport; its instances are typed IEventTransport and scanned as handles',
     sites: 2,
@@ -235,7 +243,60 @@ const STREAM_EXPORTS = {
   isRecoveredSteerPayload: { none: `a payload predicate; ${NO_ID}` },
   recoveredSteerPayloadMatches: { none: `a payload comparison; ${NO_ID}` },
 };
-const STREAM_MODULE_FILE = /^packages\/api\/src\/stream\/[^/]+(\/[^/]+)?\.ts$/;
+const STREAM_MODULE_FILE = /^packages\/api\/src\/stream\/.+\.[cm]?[jt]s$/;
+
+/**
+ * The runtime names a stream file exports, read with the TypeScript parser: exported declarations,
+ * local export lists, default exports, and renamed or namespace re-exports. A plain re-export of a
+ * name (`export { x } from './y'`, `export * from './y'`) is the source file's export, read there.
+ */
+function streamExportsOf(file, text) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false);
+  const has = (node, kind) => node.modifiers?.some((modifier) => modifier.kind === kind) ?? false;
+  const names = [];
+  for (const statement of source.statements) {
+    if (
+      has(statement, ts.SyntaxKind.ExportKeyword) &&
+      !has(statement, ts.SyntaxKind.DeclareKeyword)
+    ) {
+      if (has(statement, ts.SyntaxKind.DefaultKeyword)) {
+        names.push('default');
+      } else if (ts.isVariableStatement(statement)) {
+        for (const declaration of statement.declarationList.declarations) {
+          names.push(declaration.name.getText(source));
+        }
+      } else if (
+        ts.isFunctionDeclaration(statement) ||
+        ts.isClassDeclaration(statement) ||
+        ts.isEnumDeclaration(statement) ||
+        ts.isModuleDeclaration(statement) ||
+        ts.isImportEqualsDeclaration(statement)
+      ) {
+        if (statement.name) {
+          names.push(statement.name.text);
+        }
+      }
+    }
+    if (ts.isExportAssignment(statement)) {
+      names.push('default');
+    }
+    if (ts.isExportDeclaration(statement) && !statement.isTypeOnly && statement.exportClause) {
+      if (ts.isNamespaceExport(statement.exportClause)) {
+        names.push(statement.exportClause.name.text);
+      } else {
+        for (const element of statement.exportClause.elements) {
+          if (
+            !element.isTypeOnly &&
+            (statement.moduleSpecifier == null || element.propertyName != null)
+          ) {
+            names.push(element.name.text);
+          }
+        }
+      }
+    }
+  }
+  return names;
+}
 
 const API_DOOR = /\bownedGenerationOrMissing\(/;
 const PACKAGE_DOOR = /\b(getOwnedGeneration|abortOwnedGeneration)\(/;
@@ -546,10 +607,8 @@ function checkDoor(sources, allowlist = ALLOWLIST) {
     if (!STREAM_MODULE_FILE.test(file) || NOT_CODE.test(file)) {
       continue;
     }
-    for (const match of text.matchAll(
-      /^export (?:async )?(?:const|function|class|let) ([A-Za-z_]\w*)/gm,
-    )) {
-      exported.add(match[1]);
+    for (const name of streamExportsOf(file, text)) {
+      exported.add(name);
     }
   }
   for (const name of exported) {
@@ -980,6 +1039,95 @@ describe('the generation door (static)', () => {
         forms['new wrapper inside the stream/ directory'],
         /^unclassified stream export: peekGeneration/,
       );
+    });
+  });
+
+  /** The stream module's exports, in every form the parser reads: each new one fails until classified. */
+  describe('the checker fails on a stream export it has not classified', () => {
+    const GJM = "import { GenerationJobManager } from './GenerationJobManager';\n";
+    const ELAPSED = 'packages/api/src/stream/elapsed.ts';
+    const INDEX = 'packages/api/src/stream/index.ts';
+    const exportProblems = (extra) =>
+      checkDoor({ ...base, ...extra }).filter((problem) => /stream export/.test(problem));
+
+    it.each([
+      [
+        'export default function',
+        {
+          'packages/api/src/stream/peek2.ts': `${GJM}export default function (id: string) { return GenerationJobManager.getJob(id); }\n`,
+        },
+        'default',
+      ],
+      [
+        'a local export list, export { x }',
+        {
+          'packages/api/src/stream/peek3.ts': `${GJM}const peekGen = (id: string) => GenerationJobManager.getJob(id);\nexport { peekGen };\n`,
+        },
+        'peekGen',
+      ],
+      [
+        'export var',
+        {
+          'packages/api/src/stream/peek4.ts': `${GJM}export var peekVar = (id: string) => GenerationJobManager.getJob(id);\n`,
+        },
+        'peekVar',
+      ],
+      [
+        'a file three levels deep',
+        {
+          'packages/api/src/stream/internal/deep/peek5.ts':
+            "import { GenerationJobManager } from '../../GenerationJobManager';\nexport const peekDeep = (id: string) => GenerationJobManager.getJob(id);\n",
+        },
+        'peekDeep',
+      ],
+      [
+        'a .js file',
+        {
+          'packages/api/src/stream/peek6.js':
+            "const { GenerationJobManager } = require('./GenerationJobManager');\nexport const peekJs = (id) => GenerationJobManager.getJob(id);\n",
+        },
+        'peekJs',
+      ],
+      [
+        'a renamed re-export, export { x as y } from',
+        {
+          [INDEX]: `${base[INDEX]}\nexport { GenerationJobManager as Jobs } from './GenerationJobManager';\n`,
+        },
+        'Jobs',
+      ],
+      [
+        'export const, added to an existing file',
+        { [ELAPSED]: `${base[ELAPSED]}\nexport const peekAt = 1;\n` },
+        'peekAt',
+      ],
+    ])('%s', (_form, extra, name) => {
+      expect(exportProblems(extra)).toEqual([`unclassified stream export: ${name}`]);
+    });
+
+    it('an export removed, or renamed', () => {
+      expect(
+        exportProblems({
+          [ELAPSED]: base[ELAPSED].replace(
+            /^export (const|function) getGenerationElapsedMs/m,
+            '$1 getGenerationElapsedMs',
+          ),
+        }),
+      ).toEqual(['classified stream export no longer exported: getGenerationElapsedMs']);
+      expect(
+        exportProblems({
+          [ELAPSED]: base[ELAPSED].replace(/\bgetGenerationElapsedMs\b/g, 'getElapsed'),
+        }),
+      ).toEqual([
+        'unclassified stream export: getElapsed',
+        'classified stream export no longer exported: getGenerationElapsedMs',
+      ]);
+    });
+
+    it('pins the class the job manager exports in list form', () => {
+      expect(STREAM_EXPORTS.GenerationJobManagerClass).toEqual(
+        expect.objectContaining({ sites: 5 }),
+      );
+      expect(Object.keys(STREAM_EXPORTS)).toHaveLength(61);
     });
   });
 });

@@ -15,7 +15,7 @@ module.exports = [
   {
     dir: 'packages/api/src/stream/',
     reason:
-      "The generation job manager and its job stores' own internals: these files implement the reads every door is built on, and take ids from their callers, never from a request. What leaves the directory is pinned in the static row's stream exports.",
+      "The generation job manager and its job stores' own internals: these files implement the reads every door is built on, and take ids from their callers, never from a request. Every runtime name the directory exports is pinned in the static row's stream exports, read with the TypeScript parser in every export form.",
   },
   {
     file: 'packages/api/src/user/generations.ts',
@@ -74,7 +74,7 @@ module.exports = [
   {
     file: 'api/server/controllers/agents/request.js',
     reason:
-      "Chat start, the create route (PM ruling): it creates a generation and doesn't name one. Its reads and writes are its own run's: its deduplicated start after the caller's own idempotency claim (keyed by the caller), its new job after createJob, and the run's own events, metadata and completion. An id another owner holds, on the first start or on a duplicate of it, is answered with the conversation-access refusal before that generation is used for anything. Agent-trigger continuations (an internal trigger identity) read their parent generation only to wait until it settles.",
+      "Chat start, the create route: it creates a generation and doesn't name one. Its reads and writes are its own run's: its deduplicated start after the caller's own idempotency claim (keyed by the caller), its new job after createJob, and the run's own events, metadata and completion. An id another owner holds, on the first start or on a duplicate of it, is answered with the conversation-access refusal before that generation is used for anything. Agent-trigger continuations (an internal trigger identity) read their parent generation only to wait until it settles.",
     reads: {
       'const job = await GenerationJobManager.getJob(streamId);': 1,
       'return GenerationJobManager.getJob(streamId);': 1,
@@ -200,7 +200,7 @@ module.exports = [
   {
     file: 'api/server/routes/convos.js',
     reason:
-      "Conversation delete (PM ruling): drains generations of the caller's own conversations; the ids come from the caller's own matched rows and caller-scoped indexes, each job is filtered to the caller's user and tenant before the stop, and the answer says nothing about a job.",
+      "Conversation delete: drains generations of the caller's own conversations; the ids come from the caller's own matched rows and caller-scoped indexes, each job is filtered to the caller's user and tenant before the stop, and the answer says nothing about a job.",
     reads: {
       'return await GenerationJobManager.getCleanupJob(conversationId);': 1,
       'const abortResult = await GenerationJobManager.abortJob(conversationId, {': 1,

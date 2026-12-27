@@ -322,7 +322,7 @@ const MUTANTS = [
   },
   // The resume context check, part by part (the shared rule, read on the resume route).
   {
-    id: 'F2',
+    id: 'U1',
     name: 'the user part of the rule is removed (resume context)',
     file: RULE,
     find: "  if (typeof user.id !== 'string' || user.id.length === 0 || record.userId !== user.id) {",
@@ -335,7 +335,7 @@ const MUTANTS = [
     ],
   },
   {
-    id: 'F3',
+    id: 'T1',
     name: 'the tenant part of the rule is removed (resume context)',
     file: RULE,
     find: '  return record.tenantId == null || record.tenantId === user.tenantId;',
