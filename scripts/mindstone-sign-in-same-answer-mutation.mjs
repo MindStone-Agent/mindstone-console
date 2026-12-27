@@ -4,9 +4,13 @@
  * - local sign-in and the Admin sign-in give one answer to a wrong password, an address with no
  *   account, an account without a password here and a banned account;
  * - the ban check on those two routes reads the IP only, not the address, and the account's ban is
- *   read once the password matches;
+ *   read once the password matches, so a banned account with the right password gets the one answer
+ *   even when it is also disabled or unverified;
+ * - the ban check on the two-factor step and the Admin session refresh reads no address either, so a
+ *   banned account's address gets the answer an unknown address gets there;
  * - every refusal does one password compare, against a stand-in hash at the cost stored passwords are
- *   hashed at, read from the one shared setting;
+ *   hashed at, read from the one shared setting; it is answered only once that compare finishes, and
+ *   the stand-in is made once per process;
  * - the sign-in page shows the new English text for that answer.
  * Each mutant breaks one part in the real code; a row named for it must then fail on an assertion. A
  * mutant counts as killed only when all of this holds:
@@ -16,9 +20,8 @@
  * - one of its named rows fails with an assertion (jest's matcher result), in a suite that ran; a suite
  *   that failed to run, or a test that died on an error, is NOT a kill;
  * - the same named rows pass on the unmutated code (the control run, done first, once per spec).
- * Rows are named by the start of their test title. One mutant, M9, is expected to live: the minting
- * door (console #316) still refuses a banned account, so it is reported and not counted; M9b breaks
- * the door as well and must be killed.
+ * Rows are named by the start of their test title. Every mutant must be killed (a mutant marked
+ * `mayLive` would be reported and not counted; none is).
  * Every file is restored after each mutant, and also when the run stops early: on SIGINT (Ctrl-C) or
  * SIGTERM, on a thrown error, or on any other exit. At the end each file must be byte for byte what it
  * was at the start, and if git saw it unchanged at the start, git must see it unchanged at the end.
@@ -44,6 +47,10 @@ const ENGLISH = 'client/src/locales/en/translation.json';
 const ROWS_SPEC = { cwd: join(ROOT, 'api'), spec: 'server/routes/auth.signInSameAnswer.test.js' };
 const ROUNDS_SPEC = { cwd: join(ROOT, 'api'), spec: 'strategies/localStrategy.rounds.spec.js' };
 const DOOR_SPEC = { cwd: join(ROOT, 'api'), spec: 'server/routes/auth.accountBan.test.js' };
+const BAN_CHECK_SPEC = {
+  cwd: join(ROOT, 'api'),
+  spec: 'server/routes/auth.checkBan.oneString.test.js',
+};
 const PAGE_SPEC = {
   cwd: join(ROOT, 'client'),
   spec: 'src/components/Auth/__tests__/Login.spec.tsx',
@@ -58,6 +65,9 @@ const LOG_FAILED =
 const refusalAfter = (title) =>
   `'Passport Local Strategy - ${title}', ${title === 'Password does not match' ? '{ isMatch }' : '{ email }'});\n      ${LOG_FAILED}\n      return done(null, false, { message: SIGN_IN_REFUSED_MESSAGE });`;
 const STAND_IN = ".hash(randomBytes(32).toString('base64'), PASSWORD_HASH_ROUNDS)";
+/** One strategy branch's stand-in compare, with the log line after it. */
+const standInCompare = (title) =>
+  `      await bcrypt.compare(password, await getStandInHash());\n      logError('Passport Local Strategy - ${title}'`;
 const STRATEGY_BAN_READ =
   "    if (await accountIsBanned(user._id)) {\n      logError('Passport Local Strategy - Account banned'";
 const SIGN_IN_DOOR =
@@ -153,6 +163,18 @@ const MUTANTS = [
     kills: both('C1'),
   },
   {
+    id: 'M6a',
+    name: 'the unknown-address stand-in compare is not awaited',
+    edits: [
+      {
+        file: STRATEGY,
+        find: standInCompare('User Not Found'),
+        replace: standInCompare('User Not Found').replace('await bcrypt', 'void bcrypt'),
+      },
+    ],
+    kills: both('C3'),
+  },
+  {
     id: 'M7',
     name: 'an account without a password here skips the stand-in compare',
     edits: [
@@ -163,6 +185,21 @@ const MUTANTS = [
       },
     ],
     kills: both('C1'),
+  },
+  {
+    id: 'M7a',
+    name: 'the stand-in compare for an account without a password here is not awaited',
+    edits: [
+      {
+        file: STRATEGY,
+        find: standInCompare('User has no local password'),
+        replace: standInCompare('User has no local password').replace(
+          'await bcrypt',
+          'void bcrypt',
+        ),
+      },
+    ],
+    kills: both('C3'),
   },
   {
     id: 'M8',
@@ -182,6 +219,14 @@ const MUTANTS = [
     kills: ['C2 with the cost set to 5'],
   },
   {
+    id: 'M8c',
+    name: 'the stand-in hash is made on every refusal, not once per process',
+    edits: [
+      { file: STRATEGY, find: '  standInHash ??= bcrypt', replace: '  standInHash = bcrypt' },
+    ],
+    kills: both('C3'),
+  },
+  {
     id: 'M9',
     name: "sign-in doesn't read the account's ban once the password matches",
     edits: [
@@ -191,8 +236,7 @@ const MUTANTS = [
         replace: STRATEGY_BAN_READ.replace('await accountIsBanned(user._id)', 'false'),
       },
     ],
-    mayLive: 'the minting door still refuses a banned account with the same answer',
-    kills: both('S4'),
+    kills: [...both('X1'), ...both('X2')],
   },
   {
     id: 'M9b',
@@ -250,6 +294,33 @@ const MUTANTS = [
     ],
     spec: PAGE_SPEC,
     kills: ['a 404 shows'],
+  },
+  {
+    id: 'M12',
+    name: "the two-factor step's ban check reads the address again",
+    edits: [
+      {
+        file: AUTH_ROUTES,
+        find: '  middleware.twoFactorTempLimiter,\n  checkSignInBan,\n  verify2FAWithTempToken,',
+        replace:
+          '  middleware.twoFactorTempLimiter,\n  middleware.checkBan,\n  verify2FAWithTempToken,',
+      },
+    ],
+    spec: BAN_CHECK_SPEC,
+    kills: ['C POST /api/auth/2fa/verify-temp'],
+  },
+  {
+    id: 'M13',
+    name: "the Admin session refresh's ban check reads the address again",
+    edits: [
+      {
+        file: ADMIN_ROUTES,
+        find: "  '/oauth/refresh',\n  middleware.loginLimiter,\n  checkSignInBan,",
+        replace: "  '/oauth/refresh',\n  middleware.loginLimiter,\n  middleware.checkBan,",
+      },
+    ],
+    spec: BAN_CHECK_SPEC,
+    kills: ['C POST /api/admin/oauth/refresh'],
   },
 ];
 
@@ -371,7 +442,7 @@ function runSpec({ cwd, spec }, names) {
 let problems = 0;
 const rows = [];
 const specOf = (mutant) => mutant.spec ?? ROWS_SPEC;
-const SPECS = [ROWS_SPEC, ROUNDS_SPEC, DOOR_SPEC, PAGE_SPEC];
+const SPECS = [ROWS_SPEC, ROUNDS_SPEC, DOOR_SPEC, BAN_CHECK_SPEC, PAGE_SPEC];
 
 console.log('-- control run (unmutated)');
 let controlCount = 0;

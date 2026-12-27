@@ -7,7 +7,10 @@
  *   two-factor account with a wrong password.
  * - The ban check before the password reads the IP only, not the address; the account's ban is read
  *   once the password matches, and sign-in caches no ban under the caller's IP.
- * - Every refusal does one password compare, at the cost stored passwords are hashed at.
+ * - Every refusal does one password compare, at the cost stored passwords are hashed at, and is
+ *   answered only once that compare finishes; the stand-in hash is made once, not per request.
+ * - A banned account with the right password gets the one answer, even when it is also disabled or
+ *   unverified.
  * - A disabled account with the right password keeps its own answer (#160), and the answers that
  *   depend on no account (an IP ban, the validation answers) keep theirs.
  *
@@ -308,6 +311,26 @@ describe.each(ROUTES)('%s: one answer for every refusal (console #357)', (route,
   });
 });
 
+describe.each(ROUTES)('%s: a banned account, right password (console #357)', (route, path) => {
+  const tag = path.includes('admin') ? 'admin' : 'local';
+
+  it(`X1 ${route}: a banned and disabled account with the right password gets the one answer`, async () => {
+    const email = `banned-disabled-${tag}@example.com`;
+    await ban(await createUser(email, { disabledAt: new Date() }));
+    expect(answer(await signIn(path, { email, password: PASSWORD }))).toEqual(REFUSED);
+  });
+
+  it(`X2 ${route}: a banned and unverified account with the right password gets the one answer`, async () => {
+    const control = `unverified-${tag}@example.com`;
+    await createUser(control, { emailVerified: false });
+    const email = `banned-unverified-${tag}@example.com`;
+    await ban(await createUser(email, { emailVerified: false }));
+    /** Not banned, the same account reaches the unverified answer, so the ban is what refuses it. */
+    expect((await signIn(path, { email: control, password: PASSWORD })).status).toBe(422);
+    expect(answer(await signIn(path, { email, password: PASSWORD }))).toEqual(REFUSED);
+  });
+});
+
 describe('C every refusal does one password compare, at the stored hashes cost (console #357)', () => {
   let compare;
   beforeEach(() => {
@@ -368,6 +391,60 @@ describe('C every refusal does one password compare, at the stored hashes cost (
       expect(counts.unknown).toEqual([realCost]);
       expect(counts.sso).toEqual([realCost]);
       expect(counts.ssoWithPassword).toEqual([realCost]);
+    });
+  }
+});
+
+describe('C3 a refusal waits for its compare, and the stand-in is made once (console #357)', () => {
+  const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  for (const [route, path] of ROUTES) {
+    it(`C3 ${route}: no refusal is answered before its compare finishes; no hash is made per request`, async () => {
+      /** The stand-in is made on first use; this request makes it, if no row before did. */
+      await signIn(path, { email: NOBODY, password: WRONG });
+      const realCompare = bcrypt.compare;
+      const hash = jest.spyOn(bcrypt, 'hash');
+      let compare;
+      let release;
+      try {
+        for (const body of [
+          { email: NOBODY, password: WRONG },
+          { email: SSO, password: WRONG },
+          { email: ACCOUNT, password: WRONG },
+        ]) {
+          const gate = new Promise((resolve) => {
+            release = resolve;
+          });
+          let started = 0;
+          compare = jest.spyOn(bcrypt, 'compare').mockImplementation(async (...args) => {
+            started += 1;
+            await gate;
+            return realCompare(...args);
+          });
+          let answered = false;
+          const pending = signIn(path, body).then((res) => {
+            answered = true;
+            return res;
+          });
+          for (let i = 0; i < 200 && started === 0; i += 1) {
+            await settle(5);
+          }
+          expect(started).toBe(1);
+          /** The compare is held: the refusal must not be answered until it is let go. */
+          await settle(150);
+          expect(answered).toBe(false);
+          release();
+          expect(answer(await pending)).toEqual(REFUSED);
+          compare.mockRestore();
+        }
+        /** bcryptjs's compare calls hash with the stored salt; a new hash is made with a cost. */
+        expect(hash.mock.calls.filter(([, salt]) => typeof salt === 'number')).toEqual([]);
+      } finally {
+        /** A held compare is let go even when a check fails, so no request is left open. */
+        release?.();
+        compare?.mockRestore();
+        hash.mockRestore();
+      }
     });
   }
 });
