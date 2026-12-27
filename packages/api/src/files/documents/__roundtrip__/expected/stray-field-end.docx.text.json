@@ -1,1 +1,7 @@
-THREW Cannot read properties of undefined (reading 'type')
+{
+  "filename": "stray-field-end.docx",
+  "bytes": 89,
+  "filepath": "document_parser",
+  "text": "Text before a field end without a field begin.\n\nStray field end follows\n\nText after it.\n\n",
+  "images": []
+}
