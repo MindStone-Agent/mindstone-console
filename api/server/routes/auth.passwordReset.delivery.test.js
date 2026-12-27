@@ -191,6 +191,7 @@ describe('a password-reset link only goes by e-mail', () => {
       ip: '127.0.0.1',
     });
     expect(result).toEqual({ message: GENERIC });
+    await settlePasswordResetDeliveries();
     expect(await Token.countDocuments()).toBe(0);
     expect(mockSendEmail).not.toHaveBeenCalled();
   });
