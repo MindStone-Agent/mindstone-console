@@ -4,6 +4,7 @@ import { megabyte, excelMimeTypes, FileSources } from 'librechat-data-provider';
 import type { SpreadsheetParsing } from 'librechat-data-provider';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import type { MistralOCRUploadResult, ServerRequest } from '~/types';
+import { SpreadsheetLimitError } from './workbook';
 import { spreadsheetToText } from './spreadsheet';
 import { assertSafeZipSize } from './zipSafety';
 
@@ -12,11 +13,15 @@ type FileParseFn = (file: Express.Multer.File) => Promise<string>;
 const DOCUMENT_PARSER_MAX_FILE_SIZE = 15 * megabyte;
 const ODT_MAX_DECOMPRESSED_SIZE = 50 * megabyte;
 
+const isSpreadsheetMimeType = (mimetype: string): boolean =>
+  excelMimeTypes.test(mimetype) || mimetype === 'application/vnd.oasis.opendocument.spreadsheet';
+
 /**
  * Parses an uploaded document and extracts its text content and metadata.
  * Handled types must stay in sync with `documentParserMimeTypes` from data-provider.
  *
  * @throws {Error} if `file.mimetype` is not handled, file exceeds size limit, or no text is found.
+ * @throws {SpreadsheetLimitError} for a spreadsheet over the size limit.
  */
 export async function parseDocument({
   file,
@@ -32,6 +37,8 @@ export async function parseDocument({
 
   const fileSize = file.size ?? (file.path != null ? (await fs.promises.stat(file.path)).size : 0);
   if (fileSize > DOCUMENT_PARSER_MAX_FILE_SIZE) {
+    /* A spreadsheet over the size bound gets the answer every other spreadsheet bound gives. */
+    if (isSpreadsheetMimeType(file.mimetype)) throw new SpreadsheetLimitError();
     const limitMB = DOCUMENT_PARSER_MAX_FILE_SIZE / megabyte;
     const sizeMB = Math.ceil(fileSize / megabyte);
     throw new Error(
@@ -65,10 +72,7 @@ function getParserForMimeType(
   if (mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
     return wordDocToText;
   }
-  if (
-    excelMimeTypes.test(mimetype) ||
-    mimetype === 'application/vnd.oasis.opendocument.spreadsheet'
-  ) {
+  if (isSpreadsheetMimeType(mimetype)) {
     return (file) => spreadsheetToText(file, configured);
   }
   if (mimetype === 'application/vnd.oasis.opendocument.text') {
