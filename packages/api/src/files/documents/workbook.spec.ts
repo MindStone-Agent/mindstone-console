@@ -195,3 +195,19 @@ describe('bounded spreadsheet CSV conversion', () => {
     ).toBe(expected);
   });
 });
+
+describe('shared-string guard', () => {
+  it('refuses one string longer than the remaining output budget before formatting it', () => {
+    const format = jest.spyOn(utils, 'format_cell');
+    const long = 'x'.repeat(SPREADSHEET_LIMITS.outputBytes);
+    const sheet: WorkSheet = { '!ref': 'A1:A1', A1: { t: 's', v: long } };
+    try {
+      expect(() => workbookToText(workbook(sheet), utils, SSF.format)).toThrow(
+        SpreadsheetLimitError,
+      );
+      expect(format).not.toHaveBeenCalled();
+    } finally {
+      format.mockRestore();
+    }
+  });
+});

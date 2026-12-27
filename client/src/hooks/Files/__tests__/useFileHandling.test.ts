@@ -245,6 +245,47 @@ describe('useFileHandling', () => {
     consoleLog.mockRestore();
   });
 
+  it('tells the person to attach a spreadsheet again when the server is busy reading others', async () => {
+    const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const useFileHandling = await loadHook();
+    const { result } = renderHook(() => useFileHandling());
+    await act(async () => {
+      await result.current.handleFiles([
+        new File(['sheet'], 'report.xlsx', {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }),
+      ]);
+    });
+    const body = mockMutate.mock.calls[0][0] as FormData;
+    act(() =>
+      mockUploadOptions.onError?.(
+        {
+          response: {
+            status: 503,
+            data: {
+              error: 'SPREADSHEET_BUSY',
+              message: 'Spreadsheet processing is busy; retry later.',
+              retryable: true,
+              retry_after: 1,
+            },
+          },
+        },
+        body,
+      ),
+    );
+    expect(mockDeleteFileById).toHaveBeenCalledWith(body.get('file_id'));
+    await waitFor(() =>
+      expect(mockShowToast).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'com_error_files_upload_spreadsheet_busy' }),
+      ),
+    );
+    const english = jest.requireActual('~/locales/en/translation.json') as Record<string, string>;
+    expect(english.com_error_files_upload_spreadsheet_busy).toBe(
+      "Other spreadsheets are being read right now, so this one wasn't. Attach the file again in a moment.",
+    );
+    consoleLog.mockRestore();
+  });
+
   describe('endpointOverride', () => {
     it('clears the loading state when file validation throws', async () => {
       const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);

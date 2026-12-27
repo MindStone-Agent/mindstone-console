@@ -350,7 +350,11 @@ describe('spreadsheet process lifecycle', () => {
       const heapLimit = Number(await parser('heap'));
       expect(heapLimit).toBeGreaterThan(SPREADSHEET_LIMITS.heapMb);
       expect(heapLimit).toBeLessThan(200);
-      await expect(parser('allocate')).rejects.toThrow(/^Spreadsheet processing failed\.$/);
+      /* The Console's own rule: a file that exhausts the child's heap is over a bound. */
+      await expect(parser('allocate')).rejects.toMatchObject({
+        code: 'SPREADSHEET_LIMIT',
+        userErrorStatusCode: 413,
+      });
       await expect(parser('normal')).resolves.toBe('recovered');
     } finally {
       if (original === undefined) delete process.env.NODE_OPTIONS;
@@ -365,6 +369,26 @@ describe('spreadsheet process lifecycle', () => {
       expect(names).not.toContain('SPREADSHEET_MARKER');
     } finally {
       delete process.env.SPREADSHEET_MARKER;
+    }
+  });
+
+  it('refuses a reply over 8 MiB of text from the parser process, by length and by UTF-8 bytes', async () => {
+    const parser = createSpreadsheetParser(fixture);
+    await expect(parser('output-at')).resolves.toHaveLength(SPREADSHEET_LIMITS.outputBytes);
+    await expect(parser('output-over')).rejects.toMatchObject({ code: 'SPREADSHEET_LIMIT' });
+    await expect(parser('output-over-utf8')).rejects.toMatchObject({ code: 'SPREADSHEET_LIMIT' });
+  });
+
+  it('gives the child no secret from the parent environment', async () => {
+    process.env.SPREADSHEET_CANARY = 'canary-7f3a9c';
+    try {
+      const parser = createSpreadsheetParser(fixture);
+      await expect(parser('canary')).resolves.toBe('');
+      /* macOS sets one variable of its own on every process start; nothing else is there. */
+      const names = (await parser('environment')).split(' ').filter(Boolean);
+      expect(names.filter((name) => name !== '__CF_USER_TEXT_ENCODING')).toEqual([]);
+    } finally {
+      delete process.env.SPREADSHEET_CANARY;
     }
   });
 

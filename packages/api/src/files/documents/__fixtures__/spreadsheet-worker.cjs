@@ -18,5 +18,10 @@ if (operation === 'allocate') {
     text = String(require('node:v8').getHeapStatistics().heap_size_limit / 1024 / 1024);
   }
   if (operation === 'environment') text = Object.keys(process.env).join(' ');
+  if (operation === 'canary') text = process.env.SPREADSHEET_CANARY ?? '';
+  // Replies at and just over the output bound, which the real worker's estimate never sends.
+  if (operation === 'output-at') text = 'x'.repeat(8 * 1024 * 1024);
+  if (operation === 'output-over') text = 'x'.repeat(8 * 1024 * 1024 + 1);
+  if (operation === 'output-over-utf8') text = '\u00e9'.repeat(4 * 1024 * 1024 + 1);
   process.send({ ok: true, text }, () => process.disconnect());
 }
