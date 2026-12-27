@@ -288,7 +288,7 @@ const MUTANTS = [
   },
   {
     id: 'M9',
-    name: 'a failed saved-conversation lookup is read as "not saved", so the start goes ahead',
+    name: 'a failed lookup (saved or holder) is read as "not saved", so the start goes ahead',
     edits: [
       {
         file: CONTROLLER,
@@ -299,6 +299,17 @@ const MUTANTS = [
           '        generationProtocolVersion,\n      );\n    }\n',
         ),
         replace: '    } catch {\n      savedConversation = null;\n    }\n',
+      },
+      {
+        // The holder lookup reads the same collection, so it would refuse the same failure: it goes too.
+        file: CONTROLLER,
+        find: between(
+          CONTROLLER,
+          '      } catch (err) {\n        logger.error(\n' +
+            "          '[ResumableAgentController] Could not check who holds this first message conversation",
+          '          generationProtocolVersion,\n        );\n      }\n',
+        ),
+        replace: '      } catch {\n        holder = null;\n      }\n',
       },
     ],
     kills: [
