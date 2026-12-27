@@ -103,6 +103,14 @@ const userSchema: Schema<IUser> = new Schema<IUser>(
       type: String,
       select: false,
     },
+    /**
+     * The time step of the last authenticator code accepted for `totpSecret`. It is not selected by
+     * default, and no answer that returns an account includes it.
+     */
+    totpLastStep: {
+      type: Number,
+      select: false,
+    },
     backupCodes: {
       type: [BackupCodeSchema],
       select: false,
@@ -144,6 +152,10 @@ const userSchema: Schema<IUser> = new Schema<IUser>(
     mustChangePassword: {
       type: Boolean,
       default: false,
+    },
+    /** When the password last changed (set, reset or replaced); a reset link issued before it is spent. */
+    credentialsChangedAt: {
+      type: Date,
     },
     /** MindStone Console #160: the last time the person signed in (a new session, not a token refresh). */
     lastLoginAt: {

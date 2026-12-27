@@ -13,7 +13,20 @@ export interface ApiKeyAuthDependencies {
   } | null>;
   findUser: (query: { _id: string | Types.ObjectId }) => Promise<IUser | null>;
   isPrincipalActive: (userId: string) => Promise<boolean>;
+  /**
+   * Whether the key's owner is banned now (console #316), read on every request. A banned
+   * owner's key is answered as an invalid key.
+   */
+  isAccountBanned?: (userId: string) => Promise<boolean>;
 }
+
+const INVALID_API_KEY = {
+  error: {
+    message: 'Invalid API key',
+    type: 'invalid_request_error',
+    code: 'invalid_api_key',
+  },
+};
 
 export interface RemoteAgentAccessDependencies {
   getAgent: (query: {
@@ -73,20 +86,20 @@ export function createRequireApiKeyAuth(deps: ApiKeyAuthDependencies) {
       const keyValidation = await deps.validateAgentApiKey(apiKey);
 
       if (!keyValidation) {
-        return res.status(401).json({
-          error: {
-            message: 'Invalid API key',
-            type: 'invalid_request_error',
-            code: 'invalid_api_key',
-          },
-        });
+        return res.status(401).json(INVALID_API_KEY);
       }
 
       const userId = keyValidation.userId.toString();
-      const [user, principalActive] = await Promise.all([
+      const [user, principalActive, banned] = await Promise.all([
         deps.findUser({ _id: keyValidation.userId }),
         deps.isPrincipalActive(userId),
+        deps.isAccountBanned ? deps.isAccountBanned(userId) : false,
       ]);
+
+      /** Console #316: a banned owner's key stops working, answered as an invalid key. */
+      if (banned) {
+        return res.status(401).json(INVALID_API_KEY);
+      }
 
       if (!user) {
         return res.status(401).json({

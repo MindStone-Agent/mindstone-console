@@ -46,7 +46,13 @@ export function createUserMethods(
     disableTTL?: boolean,
     returnUser?: boolean,
   ) => Promise<mongoose.Types.ObjectId | Partial<IUser>>;
-  updateUser: (userId: string, updateData: Partial<IUser>) => Promise<IUser | null>;
+  updateUser: (
+    userId: string,
+    updateData: Partial<IUser>,
+    expectedState?: FilterQuery<IUser>,
+  ) => Promise<IUser | null>;
+  consumeBackupCode: (userId: string, codeHash: string) => Promise<boolean>;
+  consumeTOTPStep: (userId: string, totpSecret: string, step: number) => Promise<boolean>;
   claimSamlIdentity: (
     userId: string,
     samlId: string,
@@ -293,18 +299,74 @@ export function createUserMethods(
   /**
    * Update a user with new data without overwriting existing properties.
    */
-  async function updateUser(userId: string, updateData: Partial<IUser>): Promise<IUser | null> {
+  /**
+   * Updates a user by id. With `expectedState`, the write applies only while the account still
+   * matches it (a compare-and-set), and resolves to null when it no longer does.
+   */
+  async function updateUser(
+    userId: string,
+    updateData: Partial<IUser>,
+    expectedState?: FilterQuery<IUser>,
+  ): Promise<IUser | null> {
     const User = mongoose.models.User;
     const updateOperation = {
       $set: updateData,
       $unset: { expiresAt: '' }, // Remove the expiresAt field to prevent TTL
     };
-    const updated = await User.findByIdAndUpdate(userId, updateOperation, {
-      new: true,
-      runValidators: true,
-    }).lean<IUser>();
+    const options = { new: true, runValidators: true };
+    if (expectedState) {
+      const updated = await User.findOneAndUpdate(
+        { ...expectedState, _id: userId },
+        updateOperation,
+        options,
+      ).lean<IUser>();
+      if (updated) {
+        await invalidateAuthUserDocCache(userId);
+      }
+      return updated;
+    }
+    const updated = await User.findByIdAndUpdate(userId, updateOperation, options).lean<IUser>();
     await invalidateAuthUserDocCache(userId);
     return updated;
+  }
+
+  /** Only the request that atomically consumes an unused recovery code may authenticate. */
+  async function consumeBackupCode(userId: string, codeHash: string): Promise<boolean> {
+    const result = await mongoose.models.User.updateOne(
+      { _id: userId, backupCodes: { $elemMatch: { codeHash, used: false } } },
+      { $set: { 'backupCodes.$.used': true, 'backupCodes.$.usedAt': new Date() } },
+    );
+    if (result.modifiedCount !== 1) {
+      return false;
+    }
+    await invalidateAuthUserDocCache(userId);
+    return true;
+  }
+
+  /**
+   * Ported from upstream LibreChat df57fb0c627777493fe32b22aaddfc56604c7d82 (consumeTOTPStep).
+   * Records an authenticator code's time step only when it is later than the last step accepted
+   * for the same secret, in one atomic write, so a code is accepted once and two requests with one
+   * code admit one. A step recorded for one secret never counts for another.
+   */
+  async function consumeTOTPStep(
+    userId: string,
+    totpSecret: string,
+    step: number,
+  ): Promise<boolean> {
+    const result = await mongoose.models.User.updateOne(
+      {
+        _id: userId,
+        totpSecret,
+        $or: [{ totpLastStep: null }, { totpLastStep: { $lt: step } }],
+      },
+      { $set: { totpLastStep: step } },
+    );
+    const recorded = result.modifiedCount === 1;
+    if (recorded) {
+      await invalidateAuthUserDocCache(userId);
+    }
+    return recorded;
   }
 
   /** Atomically updates a SAML user only when the incoming identity can claim the document. */
@@ -873,6 +935,8 @@ export function createUserMethods(
     countUsers,
     createUser,
     updateUser,
+    consumeBackupCode,
+    consumeTOTPStep,
     claimSamlIdentity,
     acceptTerms,
     searchUsers,

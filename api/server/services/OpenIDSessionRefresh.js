@@ -8,6 +8,7 @@ const { upsertSession, deleteSession } = require('~/models');
 const { getOpenIdConfig } = require('~/strategies/openidStrategy');
 const bridge = require('./RefreshTokenBridge');
 const flight = require('./OpenIDRefreshFlight');
+const accountIsBanned = require('~/cache/accountBan');
 
 module.exports = api.createOpenIDSessionRefreshService({
   jwt,
@@ -32,6 +33,8 @@ module.exports = api.createOpenIDSessionRefreshService({
   deleteSession,
   getOpenIdConfig,
   OPENID_REFRESH_BRIDGE_GRACE_MS: bridge.OPENID_REFRESH_BRIDGE_GRACE_MS,
+  /** Console #316: a banned account's IdP refresh token is not used in a request. */
+  isAccountBanned: accountIsBanned,
   storeRefreshTokenBridge: bridge.storeRefreshTokenBridge,
   deleteRefreshTokenBridges: bridge.deleteRefreshTokenBridges,
   acquireOpenIDRefreshFlight: flight.acquireOpenIDRefreshFlight,
