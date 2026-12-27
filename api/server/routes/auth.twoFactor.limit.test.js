@@ -110,12 +110,13 @@ describe('signed-in two-factor management is limited per user', () => {
     });
     return user._id.toString();
   };
-  /** Two-factor on, with a secret the row can compute codes for. */
+  /** Two-factor on, with a secret the row can compute codes for and an earlier accepted code. */
   const enrolled = async () => {
     const secret = newSecret();
     const id = await makeUser({
       twoFactorEnabled: true,
       totpSecret: encryptV3(secret),
+      totpLastStep: 1,
       backupCodes: [],
     });
     return { id, secret };
@@ -126,9 +127,10 @@ describe('signed-in two-factor management is limited per user', () => {
     const id = await makeUser({ twoFactorEnabled: false, pendingTotpSecret: encryptV3(secret) });
     return { id, secret };
   };
+  /** Includes the last accepted code's step (console #317): a refused request leaves it too. */
   const stored = (id) =>
     User.findById(id)
-      .select('+totpSecret +backupCodes +pendingTotpSecret +pendingBackupCodes')
+      .select('+totpSecret +totpLastStep +backupCodes +pendingTotpSecret +pendingBackupCodes')
       .lean();
   const send = (method, path, id, body) =>
     request(app)[method](path).set({ 'x-test-user': id }).send(body);

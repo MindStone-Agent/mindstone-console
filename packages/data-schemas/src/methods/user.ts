@@ -52,6 +52,7 @@ export function createUserMethods(
     expectedState?: FilterQuery<IUser>,
   ) => Promise<IUser | null>;
   consumeBackupCode: (userId: string, codeHash: string) => Promise<boolean>;
+  consumeTOTPStep: (userId: string, totpSecret: string, step: number) => Promise<boolean>;
   claimSamlIdentity: (
     userId: string,
     samlId: string,
@@ -340,6 +341,32 @@ export function createUserMethods(
     }
     await invalidateAuthUserDocCache(userId);
     return true;
+  }
+
+  /**
+   * Ported from upstream LibreChat df57fb0c627777493fe32b22aaddfc56604c7d82 (consumeTOTPStep).
+   * Records an authenticator code's time step only when it is later than the last step accepted
+   * for the same secret, in one atomic write, so a code is accepted once and two requests with one
+   * code admit one. A step recorded for one secret never counts for another.
+   */
+  async function consumeTOTPStep(
+    userId: string,
+    totpSecret: string,
+    step: number,
+  ): Promise<boolean> {
+    const result = await mongoose.models.User.updateOne(
+      {
+        _id: userId,
+        totpSecret,
+        $or: [{ totpLastStep: null }, { totpLastStep: { $lt: step } }],
+      },
+      { $set: { totpLastStep: step } },
+    );
+    const recorded = result.modifiedCount === 1;
+    if (recorded) {
+      await invalidateAuthUserDocCache(userId);
+    }
+    return recorded;
   }
 
   /** Atomically updates a SAML user only when the incoming identity can claim the document. */
@@ -909,6 +936,7 @@ export function createUserMethods(
     createUser,
     updateUser,
     consumeBackupCode,
+    consumeTOTPStep,
     claimSamlIdentity,
     acceptTerms,
     searchUsers,
