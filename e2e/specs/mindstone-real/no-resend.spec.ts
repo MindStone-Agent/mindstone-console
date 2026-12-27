@@ -137,6 +137,8 @@ type Post = {
 /** Every chat request the tab sends: its body, its headers and its answer's status word. */
 function watchPosts(tab: Page) {
   const posts: Post[] = [];
+  /** Each request's own entry: an answer goes only on the entry of the request it answers. */
+  const entries = new Map<Request, Post>();
   tab.on('request', (request: Request) => {
     if (request.method() === 'POST' && CHAT.test(new URL(request.url()).pathname)) {
       let body: Record<string, unknown> = {};
@@ -145,17 +147,25 @@ function watchPosts(tab: Page) {
       } catch {
         body = {};
       }
-      posts.push({ body, headers: request.headers() });
+      const entry: Post = { body, headers: request.headers() };
+      entries.set(request, entry);
+      posts.push(entry);
     }
   });
   tab.on('response', async (response) => {
     if (response.request().method() === 'POST' && CHAT.test(new URL(response.url()).pathname)) {
+      const entry = entries.get(response.request());
       const json = await response.json().catch(() => ({}));
-      const entry = posts.find((p) => p.answer === undefined);
       if (entry) {
         entry.answer = `${response.status()} ${json.status ?? json.code ?? ''}`;
         entry.conversationId = json.conversationId;
       }
+    }
+  });
+  tab.on('requestfailed', (request: Request) => {
+    const entry = entries.get(request);
+    if (entry && entry.answer === undefined) {
+      entry.answer = `failed ${request.failure()?.errorText ?? ''}`;
     }
   });
   return posts;
