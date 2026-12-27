@@ -71,3 +71,14 @@ export function computeShareChanges(
 
   return { updated, removed };
 }
+
+/**
+ * True when a permission update was refused because a user it names has no Console account
+ * (accounts are made by an Admin; sharing never creates one). Every other failure gets the
+ * dialog's generic message.
+ */
+export function isMissingAccountError(error: unknown): boolean {
+  const data = (error as { response?: { data?: { code?: unknown; principalType?: unknown } } })
+    ?.response?.data;
+  return data?.code === 'PRINCIPAL_NOT_FOUND' && data?.principalType === 'user';
+}

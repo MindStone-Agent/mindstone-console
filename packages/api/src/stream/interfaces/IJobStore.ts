@@ -427,6 +427,18 @@ export class JobCreationSupersededError extends Error {
   }
 }
 
+/** A create named a stream id whose current generation (or parked recovery state) belongs
+ * to another user or tenant. The store refuses before touching it. Callers answer it the
+ * way they answer any id they may not start on, with nothing of that generation in it. */
+export class GenerationOwnerMismatchError extends Error {
+  readonly code = 'GENERATION_OWNER_MISMATCH';
+
+  constructor() {
+    super('Generation job owner mismatch');
+    this.name = 'GenerationOwnerMismatchError';
+  }
+}
+
 /** A conditional create observed a different current generation than the
  * caller's last authoritative status read. The store rejects before replacing
  * that generation, so queued client work can be restored safely. */

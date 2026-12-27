@@ -180,6 +180,7 @@ export const AppService = async (params?: {
     balance,
     skillSync,
     webSearch,
+    spreadsheetParsing: config.spreadsheetParsing,
     mcpSettings,
     fileStrategy,
     registration,

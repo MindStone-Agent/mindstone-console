@@ -300,6 +300,8 @@ export type TError = {
   response?: {
     data?: {
       message?: string;
+      /** A stable error code from the server, such as `SPREADSHEET_BUSY`. */
+      error?: string;
     };
     status?: number;
   };
@@ -775,8 +777,8 @@ export type TRegenerateBackupCodesRequest = TOTPVerificationPayload;
 
 export type TRegenerateBackupCodesResponse = {
   message?: string;
+  /** The new codes, shown once; the stored digests are never sent. */
   backupCodes: string[];
-  backupCodesHash: TBackupCode[];
 };
 
 export type TDeleteUserRequest = TOTPVerificationPayload;
@@ -811,7 +813,6 @@ export type TCheckUserKeyResponse = {
 };
 
 export type TRequestPasswordResetResponse = {
-  link?: string;
   message?: string;
 };
 

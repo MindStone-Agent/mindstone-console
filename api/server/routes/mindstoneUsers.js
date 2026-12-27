@@ -211,6 +211,7 @@ router.post('/', requireManage, async (req, res) => {
           password: await bcrypt.hash(password, 10),
           // A typed password must be changed too, so an Admin never keeps a way into the account.
           mustChangePassword: true,
+          credentialsChangedAt: new Date(),
         },
         appConfig?.balance,
         true,
@@ -381,6 +382,7 @@ router.post('/:id/reset-password', requireManage, async (req, res) => {
     await db.updateUser(target._id.toString(), {
       password: await bcrypt.hash(password, 10),
       mustChangePassword: true,
+      credentialsChangedAt: new Date(),
     });
     // MindStone-Agent #786: an account waiting to change its password can't decide approvals, in the
     // Console or in Teams, until it does. Sent once the change is saved, whatever happens next.
