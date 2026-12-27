@@ -9,6 +9,7 @@ import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import { compression, defineAlgorithm } from 'vite-plugin-compression2';
 import type { Plugin, Rolldown } from 'vite';
 import { mermaidFrameSource, MERMAID_FRAME_SOURCE_ID } from './scripts/mermaid-frame-source.mjs';
+import { strayCodeEditorStylesheets } from './scripts/code-editor-stylesheets.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -120,10 +121,11 @@ export default defineConfig(({ command }) => ({
           'assets/rum.*.js',
           'assets/locale-*.js',
           'assets/query-devtools*.js',
-          /** The code editor and its workers load only when the Code view opens. */
+          /** The editor's files are left out of the offline cache: its chunks, stylesheets and
+           * workers load only when the Code view opens. */
           `${CODE_EDITOR_DIR}/**`,
         ],
-        /** Fails the build if an entry under the code editor's folder reaches the precache. */
+        /** Fails the build if a file under the code editor's folder reaches the offline cache. */
         manifestTransforms: [refuseCodeEditorPrecache],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         /**
@@ -433,7 +435,11 @@ export default defineConfig(({ command }) => ({
           if (assetInfo.names?.[0] && /\.(woff|woff2|eot|ttf|otf)$/.test(assetInfo.names[0])) {
             return 'assets/fonts/[name][extname]';
           }
-          if (assetInfo.names?.some((name) => name.startsWith(CODE_EDITOR_ENTRY_NAME))) {
+          if (
+            assetInfo.names?.some(
+              (name) => name.startsWith(CODE_EDITOR_ENTRY_NAME) || name === CODE_EDITOR_API_CSS,
+            )
+          ) {
             return `${CODE_EDITOR_DIR}/[name].[hash][extname]`;
           }
           return 'assets/[name].[hash][extname]';
@@ -463,7 +469,7 @@ export default defineConfig(({ command }) => ({
   worker: {
     rolldownOptions: {
       output: {
-        /** The code editor's workers live with the editor, out of the precache. */
+        /** The code editor's workers live with the editor, out of the offline cache. */
         entryFileNames: (chunk) =>
           isCodeEditorChunk(chunk)
             ? `${CODE_EDITOR_DIR}/[name].[hash].js`
@@ -484,10 +490,15 @@ export default defineConfig(({ command }) => ({
   },
 }));
 
-/** Where the code editor's own files go: its chunks, stylesheet and workers. */
+/**
+ * Where the code editor's own files go: its chunks, its stylesheets and its workers. Every
+ * stylesheet an editor chunk imports must be here (`codeEditorBootGuard` holds that).
+ */
 const CODE_EDITOR_DIR = 'assets/code-editor';
 /** The lazily imported module that brings the editor in (`src/components/Artifacts`). */
 const CODE_EDITOR_ENTRY_NAME = 'BundledMonacoEditor';
+/** monaco's core stylesheet, which the build names after the `editor.api` chunk. */
+const CODE_EDITOR_API_CSS = 'editor.css';
 const CODE_EDITOR_MODULE = /\/node_modules\/(?:monaco-editor|@monaco-editor)\//;
 
 function isCodeEditorChunk(chunk: Rolldown.PreRenderedChunk): boolean {
@@ -523,7 +534,8 @@ export function monacoAppDompurify(): Rolldown.Plugin & Plugin {
 /**
  * Fails the build if the code editor, or the diagram frame's script, is part of what an entry
  * loads before any `import()`. A chunk rule that pulls either into a boot chunk would put several
- * megabytes on every first page without any other error.
+ * megabytes on every first page without any other error. It also fails the build if a stylesheet
+ * an editor chunk imports sits outside the editor's folder, where the offline cache would take it.
  */
 export function codeEditorBootGuard(): Plugin {
   const frameSource = `\0${MERMAID_FRAME_SOURCE_ID}`;
@@ -561,16 +573,22 @@ export function codeEditorBootGuard(): Plugin {
           `The code editor or the diagram frame's script is in the first page load: ${loaded.join('; ')}`,
         );
       }
+      const strayCss = strayCodeEditorStylesheets(chunks.values(), CODE_EDITOR_DIR);
+      if (strayCss.length > 0) {
+        this.error(
+          `The code editor's stylesheets must live under ${CODE_EDITOR_DIR}/: ${strayCss.join(', ')}`,
+        );
+      }
     },
   };
 }
 
-/** A workbox manifest transform: no file under the code editor's folder is precached. */
+/** A workbox manifest transform: the editor's files are left out of the offline cache. */
 function refuseCodeEditorPrecache(entries: Array<{ url: string; size: number }>) {
   const editorEntries = entries.filter((entry) => entry.url.includes(`${CODE_EDITOR_DIR}/`));
   if (editorEntries.length > 0) {
     throw new Error(
-      `The code editor's files must not be precached: ${editorEntries.map((e) => e.url).join(', ')}`,
+      `The editor's files are left out of the offline cache, but these were precached: ${editorEntries.map((e) => e.url).join(', ')}`,
     );
   }
   return { manifest: entries, warnings: [] };

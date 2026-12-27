@@ -119,6 +119,47 @@ test.describe('the Code view, with every other host unreachable', () => {
   });
 });
 
+test.describe("the editor's files", () => {
+  test('load from its own folder, and are left out of the offline cache', async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    const origin = originOf(baseURL);
+    const outside = await refuseOutside(context, origin);
+    const stylesheets = new Map<string, string>();
+    page.on('response', async (response) => {
+      if (response.request().resourceType() !== 'stylesheet') {
+        return;
+      }
+      try {
+        stylesheets.set(new URL(response.url()).pathname, await response.text());
+      } catch {
+        /* A response with no body carries no stylesheet. */
+      }
+    });
+
+    const { editor } = await openCodeView(page, 'E2E_HTML_ARTIFACT_REPLY', 'E2E HTML Artifact');
+    await expect(editor.locator('.view-lines')).toContainText('HTML sandbox fixture');
+
+    /* The editor's stylesheets are the ones that style it. */
+    const editorStylesheets = [...stylesheets.entries()]
+      .filter(([, text]) => /\.monaco-editor\b/.test(text))
+      .map(([pathname]) => pathname);
+    expect(editorStylesheets.length).toBeGreaterThan(1);
+    expect(editorStylesheets.filter((pathname) => !pathname.startsWith(CODE_EDITOR_PATH))).toEqual(
+      [],
+    );
+
+    const serviceWorker = fs.readFileSync(path.join(DIST, 'sw.js'), 'utf8');
+    const precached = [...serviceWorker.matchAll(/url:"([^"]+)"/g)].map((match) => `/${match[1]}`);
+    expect(precached.length).toBeGreaterThan(10);
+    expect(precached.filter((url) => url.startsWith(CODE_EDITOR_PATH))).toEqual([]);
+    expect(precached.filter((url) => editorStylesheets.includes(url))).toEqual([]);
+    expect(outside).toEqual([]);
+  });
+});
+
 test.describe("the app's pinned DOMPurify", () => {
   test('is the only sanitizer the editor and the diagram frame load', async ({
     page,

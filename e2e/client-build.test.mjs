@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import { build } from 'vite';
 import { buildMermaidFrameSource } from '../client/scripts/mermaid-frame-source.mjs';
+import { strayCodeEditorStylesheets } from '../client/scripts/code-editor-stylesheets.mjs';
 import {
   dompurifyCopies,
   installedPackage,
@@ -235,3 +236,27 @@ test(
     assert.deepEqual(older, []);
   },
 );
+
+test("the code editor's stylesheet check names each stylesheet an editor chunk imports from outside its folder", () => {
+  const editorDir = 'assets/code-editor';
+  const chunk = (fileName, css) => ({ fileName, viteMetadata: { importedCss: new Set(css) } });
+  const chunks = [
+    chunk('assets/code-editor/editor.api.a1.js', ['assets/editor.b2.css']),
+    chunk('assets/code-editor/BundledMonacoEditor.c3.js', [
+      'assets/code-editor/BundledMonacoEditor.d4.css',
+      'assets/editor.b2.css',
+    ]),
+    /* A chunk outside the editor's folder may import any stylesheet. */
+    chunk('assets/index.e5.js', ['assets/index.f6.css']),
+    { fileName: 'assets/code-editor/workers.g7.js' },
+  ];
+
+  assert.deepEqual(strayCodeEditorStylesheets(chunks, editorDir), ['assets/editor.b2.css']);
+  assert.deepEqual(
+    strayCodeEditorStylesheets(
+      [chunk('assets/code-editor/editor.api.a1.js', ['assets/code-editor/editor.b2.css'])],
+      editorDir,
+    ),
+    [],
+  );
+});

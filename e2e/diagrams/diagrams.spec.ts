@@ -673,7 +673,7 @@ const CONSOLE_POLICY = [
   "connect-src 'self' https: wss:",
   "media-src 'self' data: blob:",
   "frame-src 'self' https: blob: data: about:",
-  "worker-src 'self' blob: data:",
+  "worker-src 'self' blob:",
   "manifest-src 'self'",
   "form-action 'self' https:",
   "frame-ancestors 'self'",

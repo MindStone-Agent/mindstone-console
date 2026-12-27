@@ -4,14 +4,16 @@
  * - the editor loads from the Console's own build, never through the CDN loader;
  * - its workers come from the build;
  * - the editor and the diagram frame use the app's pinned DOMPurify, and no other copy ships;
- * - neither the editor nor the frame script is in the first page load, and the editor is never
- *   precached;
+ * - neither the editor nor the frame script is in the first page load;
+ * - the editor's files, its stylesheets included, sit in its own folder and are left out of the
+ *   offline cache;
  * - the editor sets its TypeScript defaults on the namespace the ESM build has;
  * - the default Content Security Policy allows no `data:` workers.
  *
- * Each mutant makes one exact replacement in the real code, and every check named for it must then
- * fail on an assertion:
+ * Each mutant makes exact replacements in the real code (one each, most often one in all), and
+ * every check named for it must then fail on an assertion:
  * - a jest row, by a matcher (an error thrown in a test is not a kill);
+ * - a `node --test` row, by an assertion (`ERR_ASSERTION`; any other error is not a kill);
  * - a browser row (`e2e/playwright.config.code-view.ts`, Chromium), by a failed `expect` (a test
  *   that timed out as a whole is not a kill), after the client builds with the mutant in it;
  * - a build guard, by the client build failing with that guard's own message (any other failure
@@ -58,10 +60,21 @@ const NAMESPACE =
 const STREAMED =
   'requests an artifact preview makes (a) makes no request to the bundler or the artifact hosts when a new artifact streams in after the panel was opened once';
 
-const BOOT_GUARD = 'is in the first page load';
-const PRECACHE_GUARD = "The code editor's files must not be precached";
+const STYLESHEETS =
+  "the editor's files load from its own folder, and are left out of the offline cache";
+const CLIENT_BUILD_TEST = 'e2e/client-build.test.mjs';
+const STYLESHEET_CHECK =
+  "the code editor's stylesheet check names each stylesheet an editor chunk imports from outside its folder";
+const STYLESHEET_RULE = 'client/scripts/code-editor-stylesheets.mjs';
 
-/** Each mutant: one exact replacement, and the checks that must all fail with it. */
+const BOOT_GUARD = 'is in the first page load';
+const PRECACHE_GUARD = "The editor's files are left out of the offline cache, but these were";
+const STYLESHEET_GUARD = "The code editor's stylesheets must live under";
+const ROUTING =
+  '(name) => name.startsWith(CODE_EDITOR_ENTRY_NAME) || name === CODE_EDITOR_API_CSS,';
+const ROUTING_REVERTED = '(name) => name.startsWith(CODE_EDITOR_ENTRY_NAME),';
+
+/** Each mutant: its exact replacements (one, or `edits`), and the checks that must all fail with it. */
 const MUTANTS = [
   {
     id: 'C1',
@@ -118,7 +131,7 @@ const MUTANTS = [
   },
   {
     id: 'C7',
-    name: "the editor's files are no longer left out of the precache",
+    name: "the editor's files are no longer left out of the offline cache",
     file: VITE,
     find: '          `${CODE_EDITOR_DIR}/**`,\n',
     replace: '',
@@ -143,7 +156,36 @@ const MUTANTS = [
     browser: [CSP_ROW],
     rebuildApi: true,
   },
+  {
+    id: 'C10',
+    name: "monaco's core stylesheet is built outside the editor's folder again",
+    file: VITE,
+    find: ROUTING,
+    replace: ROUTING_REVERTED,
+    build: STYLESHEET_GUARD,
+  },
+  {
+    id: 'C11',
+    name: "the stylesheet check reads something other than each chunk's stylesheets",
+    file: STYLESHEET_RULE,
+    find: 'chunk.viteMetadata?.importedCss',
+    replace: 'chunk.viteMetadata?.importedAssets',
+    nodeTest: [{ file: CLIENT_BUILD_TEST, names: [STYLESHEET_CHECK] }],
+  },
+  {
+    id: 'C12',
+    name: "monaco's core stylesheet is built outside the editor's folder, with the build check off",
+    edits: [
+      { file: VITE, find: ROUTING, replace: ROUTING_REVERTED },
+      { file: VITE, find: 'if (strayCss.length > 0) {', replace: 'if (strayCss.length < 0) {' },
+    ],
+    browser: [STYLESHEETS],
+  },
 ];
+
+/** A mutant's replacements, in order. */
+const editsOf = (mutant) =>
+  mutant.edits ?? [{ file: mutant.file, find: mutant.find, replace: mutant.replace }];
 
 const only = (() => {
   const at = process.argv.indexOf('--only');
@@ -209,6 +251,43 @@ function runJest(spec, names) {
     }
   }
   return { ran: suite?.status !== undefined && !suite?.testExecError, results };
+}
+
+/** Runs one `node --test` file; each named test's status, and whether it failed on an assertion. */
+function runNodeTest(file, names) {
+  const out = join(scratch, 'node-test.xml');
+  rmSync(out, { force: true });
+  run(
+    process.execPath,
+    ['--test', '--test-reporter=junit', `--test-reporter-destination=${out}`, file],
+    ROOT,
+  );
+  const results = Object.fromEntries(names.map((name) => [name, { status: 'missing' }]));
+  if (!existsSync(out)) {
+    return { ran: false, results };
+  }
+  const xml = readFileSync(out, 'utf8');
+  const unescape = (text) =>
+    text
+      .replace(/&quot;/g, '"')
+      .replace(/&apos;|&#39;|&#x27;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&amp;/g, '&');
+  for (const match of xml.matchAll(
+    /<testcase\b[^>]*\bname="([^"]*)"[^>]*?(\/>|>([\s\S]*?)<\/testcase>)/g,
+  )) {
+    const name = unescape(match[1]);
+    if (name in results) {
+      const body = match[3] ?? '';
+      const failed = /<failure\b/.test(body);
+      results[name] = {
+        status: failed ? 'failed' : 'passed',
+        assertion: failed && /ERR_ASSERTION/.test(body),
+      };
+    }
+  }
+  return { ran: true, results };
 }
 
 /** Runs the named browser rows in Chromium; each one's status, and whether an `expect` failed. */
@@ -282,6 +361,19 @@ for (const [spec, names] of jestRows) {
     }
   }
 }
+for (const mutant of selected) {
+  for (const { file, names } of mutant.nodeTest ?? []) {
+    const { ran, results } = runNodeTest(file, names);
+    for (const [name, result] of Object.entries(results)) {
+      if (!ran || result.status !== 'passed') {
+        controlFailed = true;
+        console.log(
+          `FAIL control: "${name}" is ${ran ? result.status : 'not run'} on the unmutated code`,
+        );
+      }
+    }
+  }
+}
 const browserRows = [...new Set(selected.flatMap((mutant) => mutant.browser ?? []))];
 if (browserRows.length > 0) {
   for (const [name, result] of Object.entries(runBrowser(browserRows))) {
@@ -300,22 +392,43 @@ let problems = 0;
 const rows = [];
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 for (const mutant of selected) {
-  const path = join(ROOT, mutant.file);
-  const original = readFileSync(path, 'utf8');
-  const count = original.split(mutant.find).length - 1;
-  if (count !== 1) {
+  /* Every replacement must find its text exactly once, in the text the earlier ones left. */
+  const texts = new Map();
+  let stale = null;
+  for (const { file, find, replace } of editsOf(mutant)) {
+    const path = join(ROOT, file);
+    const current = texts.get(path) ?? readFileSync(path, 'utf8');
+    const count = current.split(find).length - 1;
+    if (count !== 1) {
+      stale = `its text is found ${count} times in ${file}`;
+      break;
+    }
+    texts.set(path, current.replace(find, replace));
+  }
+  if (stale) {
     problems += 1;
-    console.log(
-      `FAIL ${mutant.id} ${mutant.name}: its text is found ${count} times in ${mutant.file}`,
-    );
+    console.log(`FAIL ${mutant.id} ${mutant.name}: ${stale}`);
     rows.push([mutant.id, mutant.name, 'NOT APPLIED']);
     continue;
   }
-  mutated.set(path, original);
-  writeFileSync(path, original.replace(mutant.find, mutant.replace));
+  for (const [path, text] of texts) {
+    mutated.set(path, readFileSync(path, 'utf8'));
+    writeFileSync(path, text);
+  }
   let verdict = 'SURVIVED';
   const misses = [];
   try {
+    for (const { file, names } of mutant.nodeTest ?? []) {
+      const { ran, results } = runNodeTest(file, names);
+      for (const name of names) {
+        const result = results[name];
+        if (!ran || result.status !== 'failed' || !result.assertion) {
+          misses.push(
+            `node test "${name}" ${ran ? result.status : 'not run'}${result.assertion === false ? ' (no assertion)' : ''}`,
+          );
+        }
+      }
+    }
     if (mutant.rebuildApi) {
       buildApi();
     }
@@ -363,8 +476,7 @@ for (const mutant of selected) {
     verdict = 'INVALID';
     console.log(`FAIL ${mutant.id} ${mutant.name}: ${error.message.split('\n')[0]} (not a kill)`);
   } finally {
-    writeFileSync(path, original);
-    mutated.delete(path);
+    restoreAll();
     if (mutant.rebuildApi) {
       buildApi();
     }
