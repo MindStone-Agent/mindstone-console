@@ -237,7 +237,7 @@ describe('a refused sign-in (console #357)', () => {
     await userEvent.click(getByTestId(document.body, 'login-button'));
 
     await waitFor(() => expect(mutate).toHaveBeenCalled());
-    expect(await screen.findByText(text)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(text)).toBeInTheDocument());
   });
 });
 
