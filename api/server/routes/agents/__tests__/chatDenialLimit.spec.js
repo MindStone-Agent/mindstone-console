@@ -226,22 +226,27 @@ const LIMIT_TEXT = (body) => {
 };
 
 describe('a message-limit refusal', () => {
+  it("2a limit: the answer for someone else's conversation is byte-identical to main's", async () => {
+    const id = nextId('limit-foreign-bytes');
+    storedConversation(id, A);
+    const answer = answerOf(await send(B, chatBody(id)));
+    expect(answer).toEqual(refusalAnswer(id, LIMIT_TEXT(answer.body)));
+  });
+
   it("2a limit: naming someone else's conversation saves nothing there", async () => {
     const id = nextId('limit-foreign');
     storedConversation(id, A);
-    const answer = answerOf(await send(B, chatBody(id)));
+    await send(B, chatBody(id));
     expect(mockSaveMessage).not.toHaveBeenCalled();
-    expect(answer).toEqual(refusalAnswer(id, LIMIT_TEXT(answer.body)));
   });
 
   it("2b limit: naming a conversation that isn't stored saves nothing", async () => {
     const id = nextId('limit-unstored');
-    const answer = answerOf(await send(B, chatBody(id)));
+    await send(B, chatBody(id));
     expect(mockSaveMessage).not.toHaveBeenCalled();
-    expect(answer).toEqual(refusalAnswer(id, LIMIT_TEXT(answer.body)));
   });
 
-  it("2c limit: in the caller's own conversation it saves as before, with the stored retention", async () => {
+  it("2c limit: in the caller's own conversation the answer and both saved rows are as before", async () => {
     const id = nextId('limit-own');
     storedConversation(id, B);
     const answer = answerOf(await send(B, chatBody(id)));
@@ -249,23 +254,45 @@ describe('a message-limit refusal', () => {
     expect(answer).toEqual(refusalAnswer(id, text));
     expect(mockSaveMessage).toHaveBeenCalledTimes(2);
     const [userRow, errorRow] = mockSaveMessage.mock.calls;
-    expect(userRow[0]).toMatchObject({ userId: B, ...RETENTION });
-    expect(userRow[1]).toMatchObject({
-      conversationId: id,
+    expect(userRow[1]).toEqual({
+      sender: 'User',
       messageId: 'b-message-1',
+      parentMessageId: 'b-parent-1',
+      conversationId: id,
       isCreatedByUser: true,
       text: 'hello there',
       user: B,
     });
-    expect(errorRow[0]).toMatchObject({ userId: B, ...RETENTION });
-    expect(errorRow[1]).toMatchObject({ conversationId: id, error: true, text, user: B });
+    expect(errorRow[1]).toMatchObject({
+      conversationId: id,
+      parentMessageId: 'b-message-1',
+      error: true,
+      text,
+      user: B,
+    });
+  });
+
+  it("2c limit: both rows carry the stored conversation's retention, not the request's", async () => {
+    const id = nextId('limit-own-retention');
+    storedConversation(id, B);
+    await send(B, chatBody(id));
+    expect(mockSaveMessage).toHaveBeenCalledTimes(2);
+    for (const [context] of mockSaveMessage.mock.calls) {
+      expect(context).toMatchObject(RETENTION);
+    }
+  });
+
+  it("2g limit on the steer route: the answer is byte-identical to main's", async () => {
+    const id = nextId('limit-steer-bytes');
+    storedConversation(id, A);
+    const answer = answerOf(await send(B, chatBody(id), '/chat/steer'));
+    expect(answer).toEqual(refusalAnswer(id, LIMIT_TEXT(answer.body)));
   });
 
   it("2g limit on the steer route: naming someone else's conversation saves nothing there", async () => {
     const id = nextId('limit-steer-foreign');
     storedConversation(id, A);
-    const answer = answerOf(await send(B, chatBody(id), '/chat/steer'));
-    expect(answer).toEqual(refusalAnswer(id, LIMIT_TEXT(answer.body)));
+    await send(B, chatBody(id), '/chat/steer');
     expect(mockSaveMessage).not.toHaveBeenCalled();
   });
 });

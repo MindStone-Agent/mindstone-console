@@ -248,16 +248,50 @@ const refusals = {
   },
 };
 
+/** The two rows a refusal in the caller's own conversation saves, field for field as main saves them. */
+const expectRowsAsBefore = (id, text) => {
+  expect(mockSaveMessage).toHaveBeenCalledTimes(2);
+  const [userRow, errorRow] = mockSaveMessage.mock.calls;
+  expect(userRow[0]).toMatchObject({ userId: B });
+  expect(userRow[1]).toEqual({
+    sender: 'User',
+    messageId: 'b-message-1',
+    parentMessageId: 'b-parent-1',
+    conversationId: id,
+    isCreatedByUser: true,
+    text: 'hello there',
+    user: B,
+  });
+  expect(errorRow[0]).toMatchObject({ userId: B });
+  expect(errorRow[1]).toMatchObject({
+    sender: '',
+    conversationId: id,
+    parentMessageId: 'b-message-1',
+    unfinished: false,
+    error: true,
+    final: true,
+    text,
+    isCreatedByUser: false,
+    user: B,
+  });
+};
+
 describe.each(Object.keys(refusals))('a %s refusal', (kind) => {
   const { arm, text } = refusals[kind];
+
+  it(`2a ${kind}: the answer for someone else's conversation is byte-identical to main's`, async () => {
+    const id = nextId(`${kind}-foreign-bytes`);
+    storedConversation(id, A);
+    await arm();
+    expect(answerOf(await send(B, chatBody(id)))).toEqual(refusalAnswer(id, text));
+  });
 
   it(`2a ${kind}: naming someone else's conversation saves nothing there`, async () => {
     const id = nextId(`${kind}-foreign`);
     storedConversation(id, A);
     await arm();
-    const answer = answerOf(await send(B, chatBody(id)));
+    await send(B, chatBody(id));
     expect(mockSaveMessage).not.toHaveBeenCalled();
-    expect(answer).toEqual(refusalAnswer(id, text));
   });
 
   it(`2b ${kind}: naming a conversation that isn't stored saves nothing`, async () => {
@@ -267,62 +301,71 @@ describe.each(Object.keys(refusals))('a %s refusal', (kind) => {
     expect(mockSaveMessage).not.toHaveBeenCalled();
   });
 
-  it(`2c ${kind}: in the caller's own conversation it saves as before, with the stored retention`, async () => {
+  it(`2c ${kind}: in the caller's own conversation the answer and both saved rows are as before`, async () => {
     const id = nextId(`${kind}-own`);
     storedConversation(id, B);
     await arm();
-    const answer = answerOf(await send(B, chatBody(id)));
-    expect(answer).toEqual(refusalAnswer(id, text));
+    expect(answerOf(await send(B, chatBody(id)))).toEqual(refusalAnswer(id, text));
+    expectRowsAsBefore(id, text);
+  });
+
+  it(`2c ${kind}: both rows carry the stored conversation's retention, not the request's`, async () => {
+    const id = nextId(`${kind}-own-retention`);
+    storedConversation(id, B);
+    await arm();
+    await send(B, chatBody(id));
     expect(mockSaveMessage).toHaveBeenCalledTimes(2);
-    const [userRow, errorRow] = mockSaveMessage.mock.calls;
-    expect(userRow[0]).toMatchObject({ userId: B, ...RETENTION });
-    expect(userRow[1]).toMatchObject({
-      conversationId: id,
-      messageId: 'b-message-1',
-      parentMessageId: 'b-parent-1',
-      isCreatedByUser: true,
-      text: 'hello there',
-      user: B,
-    });
-    expect(errorRow[0]).toMatchObject({ userId: B, ...RETENTION });
-    expect(errorRow[1]).toMatchObject({
-      conversationId: id,
-      parentMessageId: 'b-message-1',
-      error: true,
-      text,
-      user: B,
-    });
+    for (const [context] of mockSaveMessage.mock.calls) {
+      expect(context).toMatchObject(RETENTION);
+    }
   });
 });
 
 describe('an access refusal saves nothing', () => {
+  it("2d the conversation-access refusal for someone else's conversation is byte-identical to main's", async () => {
+    const id = nextId('access-foreign-bytes');
+    storedConversation(id, A);
+    expect(answerOf(await send(B, chatBody(id)))).toEqual(refusalAnswer(id, ACCESS_TEXT));
+  });
+
   it("2d the conversation-access refusal for someone else's conversation saves nothing", async () => {
     const id = nextId('access-foreign');
     storedConversation(id, A);
-    const answer = answerOf(await send(B, chatBody(id)));
-    expect(answer).toEqual(refusalAnswer(id, ACCESS_TEXT));
+    await send(B, chatBody(id));
     expect(mockSaveMessage).not.toHaveBeenCalled();
     expect(mockSearchConversation).toHaveBeenCalledTimes(1);
   });
 
-  it("2e chat start's refusal at someone else's live generation saves nothing", async () => {
-    const id = nextId('live-foreign');
-    await tenantStorage.run({ tenantId: 'tenant-a' }, async () =>
+  const liveGenerationOfA = (id) =>
+    tenantStorage.run({ tenantId: 'tenant-a' }, async () =>
       GenerationJobManager.createJob(id, A, id),
     );
-    const answer = answerOf(await send(B, chatBody(id)));
-    expect(answer).toEqual(refusalAnswer(id, ACCESS_TEXT));
+
+  it("2e chat start's refusal at someone else's live generation is byte-identical to main's", async () => {
+    const id = nextId('live-foreign-bytes');
+    await liveGenerationOfA(id);
+    expect(answerOf(await send(B, chatBody(id)))).toEqual(refusalAnswer(id, ACCESS_TEXT));
+  });
+
+  it("2e chat start's refusal at someone else's live generation saves nothing", async () => {
+    const id = nextId('live-foreign');
+    await liveGenerationOfA(id);
+    await send(B, chatBody(id));
     expect(mockSaveMessage).not.toHaveBeenCalled();
+  });
+
+  it("2f chat start's refusal is byte-identical to main's when the stored conversation is the caller's own", async () => {
+    const id = nextId('live-foreign-own-convo-bytes');
+    storedConversation(id, B);
+    await liveGenerationOfA(id);
+    expect(answerOf(await send(B, chatBody(id)))).toEqual(refusalAnswer(id, ACCESS_TEXT));
   });
 
   it("2f chat start's refusal saves nothing even when the stored conversation is the caller's own", async () => {
     const id = nextId('live-foreign-own-convo');
     storedConversation(id, B);
-    await tenantStorage.run({ tenantId: 'tenant-a' }, async () =>
-      GenerationJobManager.createJob(id, A, id),
-    );
-    const answer = answerOf(await send(B, chatBody(id)));
-    expect(answer).toEqual(refusalAnswer(id, ACCESS_TEXT));
+    await liveGenerationOfA(id);
+    await send(B, chatBody(id));
     expect(mockSaveMessage).not.toHaveBeenCalled();
   });
 });
