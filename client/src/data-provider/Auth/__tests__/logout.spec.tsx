@@ -33,6 +33,8 @@ describe('signing out', () => {
 
   it.each([
     ['the setting that makes a saved prompt version the production one', 'alwaysMakeProd', 'false'],
+    ['the custom keyboard shortcuts', 'customKeyboardShortcuts', '{"archive":"mod+a"}'],
+    ['the default for a message sent during a run', 'steerInterruptsByDefault', 'true'],
     [
       "a tab's live record",
       'librechat-live-tab:tab-one',

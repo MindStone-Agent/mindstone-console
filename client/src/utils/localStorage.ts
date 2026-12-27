@@ -167,9 +167,10 @@ export function resetRefusedWriteLogForTests(): void {
 }
 
 /**
- * Every localStorage write the client makes, typed or not (console #268). A key on no list is refused and logged, so
- * a key missing from the lists fails closed. A per-user key is written only while this tab owns the browser's
- * per-user data (`storageOwnedByThisTab`). Says whether it wrote; throws what `setItem` throws.
+ * Every write made through `saveLocalStorageItem` or `guardedLocalStorage`, typed or not (console #268); the owner
+ * key is written only by `recordStorageOwner`. A key on no list is refused and logged, so a key missing from the
+ * lists fails closed. A per-user key is written only while this tab owns the browser's per-user data
+ * (`storageOwnedByThisTab`). Says whether it wrote; throws what `setItem` throws.
  */
 function saveListedItem(key: string, value: string): boolean {
   if (key === LocalStorageKeys.STORAGE_OWNER) {

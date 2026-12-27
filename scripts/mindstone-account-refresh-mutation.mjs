@@ -593,6 +593,90 @@ const MUTANTS = [
     ],
   },
   {
+    id: 'I18',
+    name: 'the cached favorites saved after a sign-out cleared the saved data',
+    file: 'client/src/hooks/useFavorites.ts',
+    find: '    if (writesInFlight > 0 || !storageOwnedByThisTab()) {',
+    replace: '    if (writesInFlight > 0) {',
+    kills: [
+      [
+        'client',
+        'src/hooks/__tests__/useFavorites.spec.tsx',
+        'useFavorites: a sign-out makes no save of the cached favorites once the saved data is cleared, so nothing is refused',
+      ],
+    ],
+    browser: { title: 'sign-out alone:' },
+  },
+  {
+    id: 'I19',
+    name: 'the custom keyboard shortcuts kept through the clears',
+    file: LOCAL_STORAGE,
+    find: '  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),\n);',
+    replace:
+      '  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER) && key !== LocalStorageKeys.CUSTOM_KEYBOARD_SHORTCUTS,\n);',
+    kills: [
+      [
+        'client',
+        SWITCH_SPEC,
+        'one account after another in one tab (console #268) A36 the custom keyboard shortcuts and the default for a message sent during a run go with a page load as another account, and stay with one as the same account',
+      ],
+      [
+        'client',
+        'src/data-provider/Auth/__tests__/logout.spec.tsx',
+        'signing out clears the custom keyboard shortcuts',
+      ],
+    ],
+  },
+  {
+    id: 'I20',
+    name: 'the default for a message sent during a run kept through the clears',
+    file: LOCAL_STORAGE,
+    find: '  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),\n);',
+    replace:
+      '  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER) && key !== LocalStorageKeys.STEER_INTERRUPTS_BY_DEFAULT,\n);',
+    kills: [
+      [
+        'client',
+        SWITCH_SPEC,
+        'one account after another in one tab (console #268) A36 the custom keyboard shortcuts and the default for a message sent during a run go with a page load as another account, and stay with one as the same account',
+      ],
+      [
+        'client',
+        'src/data-provider/Auth/__tests__/logout.spec.tsx',
+        'signing out clears the default for a message sent during a run',
+      ],
+    ],
+  },
+  {
+    id: 'I21',
+    name: "the owned branch skips the in-memory reset (this tab's retained deletions stay)",
+    file: AUTH,
+    find: '            if (storageOwnedBy(account)) {\n              endSessionMemoryState();',
+    replace:
+      '            if (storageOwnedBy(account)) {\n              void endSessionMemoryState;',
+    kills: [['client', AUTH_SPEC, OWNED]],
+  },
+  {
+    id: 'I22',
+    name: 'the sent-paste marks cleared with the session again',
+    file: LOCAL_STORAGE,
+    find: '  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),\n);',
+    replace:
+      "  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER) || key === 'librechat-submitted-paste-file-ids',\n);",
+    kills: [
+      [
+        'client',
+        'src/data-provider/Auth/__tests__/logout.spec.tsx',
+        'signing out keeps the sent-paste ledger, which only ever stops a cleanup from deleting a sent paste',
+      ],
+      [
+        'client',
+        AUTH_SPEC,
+        `${OTHER_ROWS} the fresh load keeps the sent-paste ledger, which only ever stops a deletion`,
+      ],
+    ],
+  },
+  {
     id: 'I12',
     name: 'the stored state cleared as any page is left, with no account change',
     file: AUTH,

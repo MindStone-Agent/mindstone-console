@@ -1104,6 +1104,26 @@ test.describe('the default token life', () => {
     expect(refused).toEqual([]);
     await context.close();
   });
+
+  test('sign-out alone: a plain sign-out, with no account change, logs no refused write', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const refused = watchRefusals(page);
+    await signInForm(page, 'one');
+    await page.goto('/c/new');
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(2_000);
+    await page.getByTestId('text-input').fill('SIGNOUT-ALONE-DRAFT');
+    await page.waitForTimeout(3_000);
+    await page.getByTestId('nav-user').first().click();
+    await page.getByRole('menuitem', { name: 'Log out' }).click();
+    await page.waitForURL(/\/login/, { timeout: 30_000 });
+    await page.waitForTimeout(3_000);
+    expect(refused).toEqual([]);
+    await context.close();
+  });
 });
 
 test.describe('a short token life', () => {

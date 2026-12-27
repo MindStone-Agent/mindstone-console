@@ -60,6 +60,7 @@
  *       account's defaults, and the reset saves nothing
  *   A35 the prompt settings that act on a save or a choice (a new version made the production one, a chosen prompt
  *       sent at once) go with a page load as another account and stay with one as the same account
+ *   A36 the custom keyboard shortcuts and the default for a message sent during a run go the same way
  *   TS0 a signed-in tab makes no deletion on its own once a save of its per-user data is refused, for the rest of the
  *       page; a signed-out tab's refused save doesn't stop them
  *
@@ -534,6 +535,33 @@ describe('one account after another in one tab (console #268)', () => {
         (key) => localStorage.getItem(key),
       );
       expect([account, left]).toEqual([account, kept ? ['false', 'false'] : [null, null]]);
+      view.unmount();
+    }
+  });
+
+  it('A36 the custom keyboard shortcuts and the default for a message sent during a run go with a page load as another account, and stay with one as the same account', async () => {
+    for (const [account, kept] of [
+      ['user-two', false],
+      ['user-one', true],
+    ] as const) {
+      sessionStorage.clear();
+      localStorage.clear();
+      mockRefreshMutate.mockClear();
+      sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+      localStorage.setItem(OWNER_KEY, 'user-one');
+      localStorage.setItem(LocalStorageKeys.CUSTOM_KEYBOARD_SHORTCUTS, '{"archive":"mod+a"}');
+      localStorage.setItem(LocalStorageKeys.STEER_INTERRUPTS_BY_DEFAULT, 'true');
+      window.history.replaceState({}, '', '/c/new');
+      const view = renderProvider(true);
+      await refreshAs(account);
+      const left = [
+        LocalStorageKeys.CUSTOM_KEYBOARD_SHORTCUTS,
+        LocalStorageKeys.STEER_INTERRUPTS_BY_DEFAULT,
+      ].map((key) => localStorage.getItem(key));
+      expect([account, left]).toEqual([
+        account,
+        kept ? ['{"archive":"mod+a"}', 'true'] : [null, null],
+      ]);
       view.unmount();
     }
   });

@@ -4335,6 +4335,8 @@ export enum LocalStorageKeys {
   CHAT_TITLE_IN_TAB = 'chatTitleInTab',
   ENTER_TO_SEND = 'enterToSend',
   DURING_RUN_DEFAULT_ACTION = 'duringRunDefaultAction',
+  /** Whether a message sent during a run interrupts it by default. Cleared with the session: it decides what a send
+   * does to the account's own run */
   STEER_INTERRUPTS_BY_DEFAULT = 'steerInterruptsByDefault',
   MAXIMIZE_CHAT_SPACE = 'maximizeChatSpace',
   CHAT_DIRECTION = 'chatDirection',
@@ -4385,7 +4387,8 @@ export enum LocalStorageKeys {
   FONT_SIZE = 'fontSize',
   /** The banners dismissed */
   HIDE_BANNER_HINT = 'hideBannerHint',
-  /** Keyboard shortcuts changed in the settings */
+  /** Keyboard shortcuts changed in the settings. Cleared with the session: a shortcut can act at once on the
+   * account's own chats */
   CUSTOM_KEYBOARD_SHORTCUTS = 'customKeyboardShortcuts',
   /** Whether keyboard shortcuts are on */
   KEYBOARD_SHORTCUTS_ENABLED = 'keyboardShortcutsEnabled',
@@ -4456,7 +4459,6 @@ export const LOCAL_STORAGE_KEYS_NOT_PER_USER: Partial<Record<LocalStorageKeys, s
   [LocalStorageKeys.CHAT_TITLE_IN_TAB]: DISPLAY,
   [LocalStorageKeys.ENTER_TO_SEND]: INPUT,
   [LocalStorageKeys.DURING_RUN_DEFAULT_ACTION]: INPUT,
-  [LocalStorageKeys.STEER_INTERRUPTS_BY_DEFAULT]: INPUT,
   [LocalStorageKeys.MAXIMIZE_CHAT_SPACE]: DISPLAY,
   [LocalStorageKeys.CHAT_DIRECTION]: DISPLAY,
   [LocalStorageKeys.SAVE_DRAFTS]:
@@ -4495,7 +4497,6 @@ export const LOCAL_STORAGE_KEYS_NOT_PER_USER: Partial<Record<LocalStorageKeys, s
   [LocalStorageKeys.FONT_SIZE]: DISPLAY,
   [LocalStorageKeys.HIDE_BANNER_HINT]:
     "which of the app's banners were dismissed; display, with no content",
-  [LocalStorageKeys.CUSTOM_KEYBOARD_SHORTCUTS]: INPUT,
   [LocalStorageKeys.KEYBOARD_SHORTCUTS_ENABLED]: INPUT,
   [LocalStorageKeys.CHAT_BADGES]:
     'display only: which tool buttons the composer shows, and in what order; the tool toggles themselves are cleared, and this holds no content',
@@ -4551,7 +4552,7 @@ export const KEPT_LOCAL_STORAGE_KEY_FAMILIES = {
 /** A key under one of `KEPT_LOCAL_STORAGE_KEY_FAMILIES`. */
 export type KeptLocalStorageKey = `${keyof typeof KEPT_LOCAL_STORAGE_KEY_FAMILIES}${string}`;
 
-/** Every key the client may write to localStorage: a `LocalStorageKeys` value, one of its families, or a kept library key. */
+/** Every key the client's write helper takes: a `LocalStorageKeys` value, one of its families, or a kept library key. */
 export type LocalStorageKey =
   | LocalStorageKeys
   | `${LocalStorageKeyFamily}${string}`

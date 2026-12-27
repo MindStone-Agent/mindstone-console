@@ -921,9 +921,11 @@ describe('AuthContextProvider: the session answers for another account', () => {
   const atLoad = () => {
     const seen: Array<Record<string, string | null>> = [];
     const assign = jest.spyOn(window.location, 'assign').mockImplementation(() => {
-      seen.push(
-        Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)])),
-      );
+      seen.push({
+        ...Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)])),
+        /** This tab's retained deletions, which the in-memory reset drops. */
+        retained: sessionStorage.getItem('librechat-retained-file-deletions'),
+      });
     });
     return { seen, assign };
   };
@@ -947,6 +949,11 @@ describe('AuthContextProvider: the session answers for another account', () => {
     /** His other tab's draft and live record, saved under his ownership. */
     localStorage.setItem('textDraft_his-chat', 'HIS-DRAFT');
     localStorage.setItem('librechat-live-tab:tab-his', '{"seenAt":1}');
+    /** Her tab's own retained deletion, in its sessionStorage. */
+    sessionStorage.setItem(
+      'librechat-retained-file-deletions',
+      JSON.stringify([{ file_id: 'her-file', filepath: '/her-file' }]),
+    );
     herPage('two');
     await dispatchAccountChange('two');
     /** Her page's heartbeat, after the change, before the next page replaces it. */
@@ -957,6 +964,7 @@ describe('AuthContextProvider: the session answers for another account', () => {
     warn.mockRestore();
     expect(mockClearStates).toHaveBeenCalledWith(undefined, { storage: false });
     expect(seen.map((s) => s['textDraft_his-chat'])).toEqual(['HIS-DRAFT']);
+    expect(seen.map((s) => (s.retained ?? '').includes('her-file'))).toEqual([false]);
     expect(wrote).toBe(false);
     expect(refused).toContain(
       'localStorage write refused [owner guard]: librechat-live-tab:tab-one',

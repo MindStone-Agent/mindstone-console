@@ -156,6 +156,8 @@ describe('the key lists', () => {
       LocalStorageKeys.DEFAULT_TEMPORARY_CHAT,
       LocalStorageKeys.AUTO_SEND_PROMPTS,
       LocalStorageKeys.ALWAYS_MAKE_PROD,
+      LocalStorageKeys.CUSTOM_KEYBOARD_SHORTCUTS,
+      LocalStorageKeys.STEER_INTERRUPTS_BY_DEFAULT,
       LocalStorageKeys.ENGINE_STT,
       LocalStorageKeys.ENGINE_TTS,
       LocalStorageKeys.VOICE,
