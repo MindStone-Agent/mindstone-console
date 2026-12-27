@@ -3,11 +3,14 @@
  * Mutation check for the spreadsheet rule: reading text from an uploaded spreadsheet is bounded
  * (input size, ZIP inflation, sheets, cells, output, heap, time, concurrency) and runs in its own
  * process, with an empty environment, an empty working directory and no share of the server's
- * stdout or stderr, so one file can't hold up the server for everyone. Each mutant breaks one bound
+ * stdout or stderr, so one file can't hold up the server for everyone. The reader replies with one
+ * frame on a socket pair at fd 3 (Node's `'pipe'`, not its IPC channel) that the server reads
+ * within a fixed cap, and it is stopped together with its process group. Each mutant breaks one bound
  * or one part of the rule in the real code; a test named for it must then fail on an assertion. A
  * mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
- * - it parses (`node --check` for a .js file, a TypeScript transpile for a .ts or .tsx file);
+ * - it parses (`node --check` for a .js, .cjs or .mjs file, a TypeScript transpile for a .ts or
+ *   .tsx file);
  * - one of its named tests fails with an assertion (jest's matcher result, or its message for a
  *   `.rejects` or `.resolves` that settled the other way), in a suite that ran; a
  *   suite that failed to run, or a test that died on an error or a timeout, is NOT a kill;
@@ -21,7 +24,10 @@
  *
  *   node scripts/mindstone-spreadsheet-mutation.mjs              # every mutant
  *   node scripts/mindstone-spreadsheet-mutation.mjs --only B1,S2 # mutants with these ids (or names containing them)
- * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
+ * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed". The list
+ * holds EXPECTED_MUTANTS mutants: any other count fails before anything runs, and a run of every
+ * mutant passes only when that many were applied and killed, so a mutant dropped from the list
+ * can't read as "all killed" either.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -39,6 +45,7 @@ const WORKBOOK = `${DOCS}/workbook.ts`;
 const SHEET = `${DOCS}/sheet.ts`;
 const WORKER = `${DOCS}/spreadsheet-worker.ts`;
 const PARSER = `${DOCS}/spreadsheet.ts`;
+const REPLY_FRAME = `${DOCS}/reply-frame.ts`;
 const CRUD = `${DOCS}/crud.ts`;
 const ZIP_SAFETY = `${DOCS}/zipSafety.ts`;
 const EXTRACT = 'packages/api/src/files/extract.ts';
@@ -76,6 +83,41 @@ const ODS = (row) => `${BOUNDS} .ods: the ZIP inflation check ${row}`;
 const ROUTE = (row) => `a spreadsheet over a bound, through the real upload route ${row}`;
 const LIFECYCLE = (row) => `spreadsheet process lifecycle ${row}`;
 const HEAP = LIFECYCLE('enforces its own effective heap ceiling despite inherited Node heap flags');
+const CHANNEL = (row) => `the reader's reply channel, through the real parseDocument ${row}`;
+const MALFORMED = CHANNEL(
+  'a malformed frame gets the processing error, nothing is thrown in the server, and the next read is admitted',
+);
+const NEVER_SENT = CHANNEL(
+  'a header the reader never sends gets the processing error: an unknown status, or a failure or limit answer that carries text',
+);
+const OVER_CAP = CHANNEL(
+  'a frame announced one byte over the text bound gets the processing error, with the reader stopped',
+);
+const FLOOD = CHANNEL(
+  'a reader that announces about 2 GiB and streams it gets the processing error before the deadline, with the reader stopped and nothing set aside for the payload',
+);
+const SPLIT_HEADER = CHANNEL('a header written one byte at a time is read as one header');
+const UNSTARTABLE = LIFECYCLE(
+  'a reader that cannot be started, with no file descriptor left for its pipe, gets the processing error through the real parseDocument, with nothing thrown and no unhandled error event',
+);
+const STREAM_AFTER = CHANNEL(
+  'a whole 10-byte frame is the reply, while bytes keep streaming after it in the same write or in later ones',
+);
+const SECOND_FRAME = CHANNEL(
+  'a second frame is ignored, in the same write as the first or in a later one',
+);
+const FULL_REPLY = CHANNEL(
+  'a full 8 MiB reply reads byte for byte, in one-byte text and in multi-byte text that starts with a byte order mark',
+);
+const OVER_FRAME = LIFECYCLE(
+  'reads a reply of 8 MiB of text, and a frame over 8 MiB, by length or by UTF-8 bytes, is a processing failure',
+);
+const GROUP = [
+  CHANNEL('a process the reader starts in its group is stopped with it'),
+  CHANNEL(
+    'the deadline stops a reader that never answers and the busy process it started in its group, and frees its place',
+  ),
+];
 const CONCURRENCY = [1, 3].map((n) =>
   LIFECYCLE(`applies configured concurrency ${n} without a queue and recovers capacity`),
 );
@@ -85,9 +127,13 @@ const LOOP = [
   'the server reads a spreadsheet in a reader process of its own answers other requests while the reader is held, then answers with the text it read',
 ];
 
+/** How many mutants the list below holds. Change it only together with the list. */
+const EXPECTED_MUTANTS = 65;
+
 /**
- * Each mutant: one exact replacement, the spec that must kill it, the tests (full names) any of which
- * must, and the build its spec reads ('api' for packages/api/dist, 'data-provider' for its dist).
+ * Each mutant: one exact replacement (or `edits`, several applied in order), the spec that must kill
+ * it, the tests (full names) any of which must, and the build its spec reads ('api' for
+ * packages/api/dist, 'data-provider' for its dist).
  */
 const MUTANTS = [
   // Cells: 250,000 across the workbook.
@@ -186,14 +232,14 @@ const MUTANTS = [
   },
   {
     id: 'O4',
-    name: "the parent does not check the reply's UTF-8 size",
-    file: PARSER,
-    find: "            Buffer.byteLength(reply.text, 'utf8') > SPREADSHEET_LIMITS.outputBytes",
-    replace: '            false',
+    name: "the reader's encoder sends text over the bound as text, not as the limit answer",
+    file: REPLY_FRAME,
+    find: '  if (payload.length > SPREADSHEET_LIMITS.outputBytes) {',
+    replace: '  if (false) {',
     run: PARSER_SPEC,
     kills: [
-      LIFECYCLE(
-        'refuses a reply over 8 MiB of text from the parser process, by length and by UTF-8 bytes',
+      CHANNEL(
+        "the real reader's encoder sends text over the bound as the limit answer, which gets 413 SPREADSHEET_LIMIT",
       ),
     ],
   },
@@ -358,8 +404,8 @@ const MUTANTS = [
     id: 'H2',
     name: 'a heap that runs out is a processing failure, not the limit answer',
     file: PARSER,
-    find: '          if (signal != null && HEAP_EXHAUSTED_SIGNALS.has(signal)) {',
-    replace: '          if (false) {',
+    find: '        const heapExhausted = (): boolean => signal != null && HEAP_EXHAUSTED_SIGNALS.has(signal);',
+    replace: '        const heapExhausted = (): boolean => false;',
     run: PARSER_SPEC,
     kills: [HEAP],
   },
@@ -386,8 +432,8 @@ const MUTANTS = [
     id: 'E1',
     name: "the parser process inherits the server's environment",
     file: PARSER,
-    find: '          env: {},',
-    replace: '          env: { ...process.env },',
+    find: '            env: {},',
+    replace: '            env: { ...process.env },',
     run: PARSER_SPEC,
     kills: [
       LIFECYCLE('gives the child no secret from the parent environment'),
@@ -399,7 +445,7 @@ const MUTANTS = [
     id: 'D1',
     name: "the parser process starts in the server's working directory",
     file: PARSER,
-    find: '          cwd: directory,\n',
+    find: '            cwd: directory,\n',
     replace: '',
     run: PARSER_SPEC,
     kills: [
@@ -421,31 +467,281 @@ const MUTANTS = [
     id: 'D3',
     name: "the parser process writes to the server's stdout and stderr",
     file: PARSER,
-    find: "          stdio: ['ignore', 'ignore', 'ignore', 'ipc'],",
-    replace: "          stdio: ['inherit', 'inherit', 'inherit', 'ipc'],",
+    find: "            stdio: ['ignore', 'ignore', 'ignore', 'pipe'],",
+    replace: "            stdio: ['inherit', 'inherit', 'inherit', 'pipe'],",
     run: PARSER_SPEC,
     kills: [LIFECYCLE("writes nothing to the server's stdout or stderr from the reader's")],
   },
-  // Replies and reaping.
+  // The reply: one frame on a socket pair at fd 3, read by the server's own bounded reader.
   {
-    id: 'W1',
-    name: 'a reply that is not an object is read as one',
+    id: 'F1',
+    name: 'the reader goes back to fork, replying over Node IPC with advanced serialization',
     file: PARSER,
-    find: "          if (message == null || typeof message !== 'object') {\n            failed();\n            return;\n          }\n",
-    replace: '',
+    edits: [
+      {
+        find: "import { spawn } from 'node:child_process';",
+        replace: "import { fork } from 'node:child_process';",
+      },
+      {
+        find: [
+          '        worker = spawn(',
+          '          process.execPath,',
+          '          [',
+          "            // Worker-thread resourceLimits are overridden by the parent's V8 flags.",
+          '            `--max-old-space-size=${SPREADSHEET_LIMITS.heapMb}`,',
+          "            '--max-semi-space-size=8',",
+          "            '--stack-size=1024',",
+          '            workerPath,',
+          '            filePath,',
+          '          ],',
+          '          {',
+          '            cwd: directory,',
+          '            env: {},',
+          '            // The reader leads a process group of its own, so a stop reaches what it starts.',
+          '            detached: GROUPS,',
+          '            // No IPC channel: the reply is one frame on a socket pair at fd 3 (`reply-frame.ts`).',
+          "            stdio: ['ignore', 'ignore', 'ignore', 'pipe'],",
+          '          },',
+          '        );',
+        ].join('\n'),
+        replace: [
+          '        worker = fork(workerPath, [filePath], {',
+          '          cwd: directory,',
+          '          execArgv: [',
+          '            `--max-old-space-size=${SPREADSHEET_LIMITS.heapMb}`,',
+          "            '--max-semi-space-size=8',",
+          "            '--stack-size=1024',",
+          '          ],',
+          '          env: {},',
+          "          serialization: 'advanced',",
+          "          stdio: ['ignore', 'ignore', 'ignore', 'ipc'],",
+          '        });',
+          '        void GROUPS;',
+        ].join('\n'),
+      },
+    ],
     run: PARSER_SPEC,
-    kills: [LIFECYCLE('ends the request with the processing failure when a reply is not an object')],
+    kills: [MALFORMED, FULL_REPLY],
   },
   {
-    id: 'W2',
-    name: 'the answer waits for every holder of the channel to close, not for the process to exit',
+    id: 'F2',
+    name: "the header's magic is not checked",
     file: PARSER,
-    find: "          worker.once('exit', () => done());\n",
+    find: '  if (!header.subarray(0, REPLY_MAGIC.length).equals(REPLY_MAGIC)) return undefined;\n',
     replace: '',
     run: PARSER_SPEC,
     kills: [
-      LIFECYCLE('answers at the deadline and frees its place while a descendant holds the channel'),
+      CHANNEL('a header with the wrong magic gets the processing error, whatever follows it'),
     ],
+  },
+  {
+    id: 'F3',
+    name: 'text that is not UTF-8 is decoded with replacement characters',
+    file: PARSER,
+    find: "new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })",
+    replace: "new TextDecoder('utf-8', { fatal: false, ignoreBOM: true })",
+    run: PARSER_SPEC,
+    kills: [CHANNEL('text that is not UTF-8 gets the processing error')],
+  },
+  {
+    id: 'F4',
+    name: 'a pipe that ends before a whole frame waits for the deadline',
+    file: PARSER,
+    find: '        const ended = (): void => {\n          if (settled || framed) return;\n',
+    replace: '        const ended = (): void => {\n          return;\n',
+    run: PARSER_SPEC,
+    kills: [
+      CHANNEL(
+        'a pipe that ends inside a frame gets the processing error at once, not the deadline',
+      ),
+    ],
+  },
+  {
+    id: 'F5',
+    name: 'the announced length is not checked against the cap',
+    file: PARSER,
+    find: '  if (length > SPREADSHEET_LIMITS.outputBytes) return undefined;\n',
+    replace: '',
+    run: PARSER_SPEC,
+    kills: [OVER_CAP, FLOOD, OVER_FRAME],
+  },
+  {
+    id: 'F6',
+    name: 'the payload is allocated at the announced length and filled before the cap is checked',
+    file: PARSER,
+    edits: [
+      { find: '  if (length > SPREADSHEET_LIMITS.outputBytes) return undefined;\n', replace: '' },
+      {
+        find: '          framed = true;\n',
+        replace: [
+          '          framed = true;',
+          '          if (frame.length > SPREADSHEET_LIMITS.outputBytes) {',
+          '            failed();',
+          '            return;',
+          '          }',
+          '',
+        ].join('\n'),
+      },
+    ],
+    run: PARSER_SPEC,
+    kills: [FLOOD, OVER_CAP],
+  },
+  {
+    id: 'F7',
+    name: 'a whole frame is taken as the reply only once the pipe ends',
+    file: PARSER,
+    edits: [
+      { find: '          if (payloadBytes === payload.length) complete(payload);\n', replace: '' },
+      {
+        find: '        const ended = (): void => {\n          if (settled || framed) return;\n',
+        replace: [
+          '        const ended = (): void => {',
+          '          if (settled || framed) return;',
+          '          if (payload !== undefined && payloadBytes === payload.length) {',
+          '            complete(payload);',
+          '            return;',
+          '          }',
+          '',
+        ].join('\n'),
+      },
+    ],
+    run: PARSER_SPEC,
+    kills: [STREAM_AFTER],
+  },
+  {
+    id: 'F8',
+    name: 'the reader is not stopped when the request settles',
+    file: PARSER,
+    find: '          stop(worker);\n',
+    replace: '',
+    run: PARSER_SPEC,
+    kills: [CHANNEL('a reader that answers and stays alive is stopped when the request settles')],
+  },
+  {
+    id: 'F9',
+    name: 'the cap is one byte short of the text bound',
+    file: PARSER,
+    find: '  if (length > SPREADSHEET_LIMITS.outputBytes) return undefined;',
+    replace: '  if (length >= SPREADSHEET_LIMITS.outputBytes) return undefined;',
+    run: PARSER_SPEC,
+    kills: [FULL_REPLY, OVER_FRAME],
+  },
+  {
+    id: 'F10',
+    name: 'bytes after the first whole frame, in the same chunk, fail the request',
+    file: PARSER,
+    find: '          if (payloadBytes === payload.length) complete(payload);',
+    replace: [
+      '          if (offset + copied < chunk.length) failed();',
+      '          else if (payloadBytes === payload.length) complete(payload);',
+    ].join('\n'),
+    run: PARSER_SPEC,
+    kills: [SECOND_FRAME, STREAM_AFTER],
+  },
+  {
+    id: 'F11',
+    name: "the reader's stdio is read as if it always exists, so a reader that can't be started throws",
+    file: PARSER,
+    find: '        channel = worker.stdio?.[3] as Readable | null | undefined;',
+    replace: '        channel = worker.stdio[3] as Readable | null | undefined;',
+    run: PARSER_SPEC,
+    kills: [UNSTARTABLE],
+  },
+  {
+    id: 'F12',
+    name: 'the payload is allocated at the announced length before the header is checked',
+    file: PARSER,
+    find: '            const length = announcedLength(header);\n',
+    replace: [
+      '            payload = Buffer.allocUnsafe(header.readUInt32BE(5));',
+      '            const length = announcedLength(header);',
+      '',
+    ].join('\n'),
+    run: PARSER_SPEC,
+    kills: [MALFORMED, OVER_CAP, FLOOD],
+  },
+  {
+    id: 'F13',
+    name: 'each chunk of a header is copied to the start of the header',
+    file: PARSER,
+    find: 'offset = chunk.copy(header, headerBytes, 0, REPLY_HEADER_BYTES - headerBytes);',
+    replace: 'offset = chunk.copy(header, 0, 0, REPLY_HEADER_BYTES - headerBytes);',
+    run: PARSER_SPEC,
+    kills: [SPLIT_HEADER],
+  },
+  {
+    id: 'F14',
+    name: 'a header that arrives in more than one chunk is refused',
+    file: PARSER,
+    find: '            if (headerBytes < REPLY_HEADER_BYTES) return;\n',
+    replace: [
+      '            if (headerBytes < REPLY_HEADER_BYTES) {',
+      '              failed();',
+      '              return;',
+      '            }',
+      '',
+    ].join('\n'),
+    run: PARSER_SPEC,
+    kills: [SPLIT_HEADER],
+  },
+  {
+    id: 'W1',
+    name: 'a header with an unknown status is read as text',
+    file: PARSER,
+    find: [
+      '  if (',
+      '    status !== REPLY_STATUS.text &&',
+      '    status !== REPLY_STATUS.failed &&',
+      '    status !== REPLY_STATUS.limited',
+      '  ) {',
+      '    return undefined;',
+      '  }',
+      '',
+    ].join('\n'),
+    replace: '',
+    run: PARSER_SPEC,
+    kills: [NEVER_SENT],
+  },
+  {
+    id: 'W3',
+    name: 'a failure or limit answer that carries text is accepted',
+    file: PARSER,
+    find: '  if (status !== REPLY_STATUS.text && length !== 0) return undefined;\n',
+    replace: '',
+    run: PARSER_SPEC,
+    kills: [NEVER_SENT],
+  },
+  {
+    id: 'W2',
+    name: 'the server does not close its end of the pipe when the request ends',
+    file: PARSER,
+    find: '          channel?.destroy();\n',
+    replace: '',
+    run: PARSER_SPEC,
+    kills: [
+      LIFECYCLE(
+        'answers at the deadline and frees its place while a process that left its group holds the pipe',
+      ),
+    ],
+  },
+  // Leftover processes: the reader's own process group.
+  {
+    id: 'K1',
+    name: 'the reader does not get a process group of its own',
+    file: PARSER,
+    find: '            detached: GROUPS,',
+    replace: '            detached: false,',
+    run: PARSER_SPEC,
+    kills: GROUP,
+  },
+  {
+    id: 'K2',
+    name: 'the stop goes to the reader alone, not to its group',
+    file: PARSER,
+    find: "      process.kill(-worker.pid, 'SIGKILL');",
+    replace: "      process.kill(worker.pid, 'SIGKILL');",
+    run: PARSER_SPEC,
+    kills: GROUP,
   },
   // Off the main thread.
   {
@@ -615,6 +911,13 @@ const MUTANTS = [
   },
 ];
 
+if (MUTANTS.length !== EXPECTED_MUTANTS) {
+  console.log(
+    `FAIL the list holds ${MUTANTS.length} mutants, and EXPECTED_MUTANTS is ${EXPECTED_MUTANTS}`,
+  );
+  process.exit(1);
+}
+
 const args = process.argv.slice(2);
 let only;
 for (let i = 0; i < args.length; i += 1) {
@@ -782,20 +1085,30 @@ console.log('ok control: every named test passes on the unmutated code');
 for (const mutant of selected) {
   const path = join(ROOT, mutant.file);
   const original = readFileSync(path, 'utf8');
-  const count = original.split(mutant.find).length - 1;
-  if (count !== 1) {
+  /* A mutant is one replacement, or several in order (`edits`), each found exactly once. */
+  let text = original;
+  let stale;
+  for (const [index, edit] of (mutant.edits ?? [mutant]).entries()) {
+    const count = text.split(edit.find).length - 1;
+    if (count !== 1) {
+      stale = `its text${mutant.edits ? ` (edit ${index + 1})` : ''} is found ${count} times`;
+      break;
+    }
+    text = text.replace(edit.find, () => edit.replace);
+  }
+  if (stale) {
     problems += 1;
-    console.log(
-      `FAIL ${mutant.id} ${mutant.name}: its text is found ${count} times in ${mutant.file}`,
-    );
+    console.log(`FAIL ${mutant.id} ${mutant.name}: ${stale} in ${mutant.file}`);
     rows.push([mutant.id, mutant.name, 'NOT APPLIED']);
     continue;
   }
   mutated.set(path, { original, target: mutant.build });
-  writeFileSync(path, original.replace(mutant.find, mutant.replace));
+  writeFileSync(path, text);
   let verdict = 'SURVIVED';
   try {
-    if (path.endsWith('.js')) execFileSync(process.execPath, ['--check', path], { stdio: 'pipe' });
+    if (/\.[cm]?js$/.test(path)) {
+      execFileSync(process.execPath, ['--check', path], { stdio: 'pipe' });
+    }
     if (/\.tsx?$/.test(path)) checkParses(path);
     if (mutant.build) build(mutant.build);
     const { ran, results } = runSpec(mutant.run, mutant.kills);
@@ -832,9 +1145,17 @@ for (const mutant of selected) {
 rmSync(scratch, { recursive: true, force: true });
 console.log('\n| Mutant | What it changes | Result |\n|---|---|---|');
 for (const [id, name, verdict] of rows) console.log(`| ${id} | ${name} | ${verdict} |`);
-console.log(
-  problems
-    ? `\nmutation check: ${problems} problem(s) in ${rows.length} mutants`
-    : `\nmutation check: all ${rows.length} mutants killed`,
-);
+const killed = rows.filter(([, , verdict]) => verdict === 'KILLED').length;
+if (!wanted && (rows.length !== EXPECTED_MUTANTS || killed !== EXPECTED_MUTANTS)) {
+  problems += 1;
+  console.log(
+    `FAIL ${rows.length} mutants ran and ${killed} were killed, of the ${EXPECTED_MUTANTS} expected`,
+  );
+}
+let summary = `all ${killed} of ${EXPECTED_MUTANTS} mutants killed`;
+if (wanted) summary = `all ${rows.length} selected mutants killed (--only)`;
+if (problems) {
+  summary = `${problems} problem(s); ${killed} of ${rows.length} mutants killed (${EXPECTED_MUTANTS} expected in a full run)`;
+}
+console.log(`\nmutation check: ${summary}`);
 process.exit(problems ? 1 : 0);
