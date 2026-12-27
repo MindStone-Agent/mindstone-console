@@ -28,7 +28,7 @@ function signIn(email) {
   });
 }
 
-describe('the stand-in compare follows the shared rounds setting (console #357)', () => {
+describe('the stand-in compare follows the shared cost setting (console #357)', () => {
   let mongo;
 
   beforeAll(async () => {
