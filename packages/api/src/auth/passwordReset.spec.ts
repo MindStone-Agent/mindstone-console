@@ -18,6 +18,7 @@ function deps(overrides: Partial<PasswordResetCommitDeps> = {}): PasswordResetCo
     compareToken: jest.fn((candidate: string) => candidate === 'right'),
     hashPassword: jest.fn(() => 'new-hash'),
     updateUser: jest.fn().mockResolvedValue(account),
+    unmatchedTokenHash: 'unmatched-hash',
     now: () => new Date('2026-01-01T00:05:00Z'),
     ...overrides,
   };
@@ -129,6 +130,17 @@ describe('commitPasswordReset', () => {
     ],
   ])('refuses %s', async (_label, d, attempt) => {
     await expect(commitPasswordReset(d, attempt)).resolves.toEqual({ ok: false });
+  });
+
+  it('compares a submission with no link against the unmatched hash, and refuses it', async () => {
+    const d = deps({
+      findResetToken: jest.fn().mockResolvedValue(null),
+      compareToken: jest.fn(() => true),
+    });
+    await expect(commitPasswordReset(d, input)).resolves.toEqual({ ok: false });
+    expect(d.compareToken).toHaveBeenCalledTimes(1);
+    expect(d.compareToken).toHaveBeenCalledWith('right', 'unmatched-hash');
+    expect(d.updateUser).not.toHaveBeenCalled();
   });
 
   it('writes nothing when the token is refused', async () => {

@@ -8,17 +8,31 @@ const { isOAuthNavigation, redirectOAuthFailure } = require('./oauthNavigation')
 const denyRequest = require('./denyRequest');
 const { findUser } = require('~/models');
 
-const banCache = new Keyv({ store: keyvMongo, namespace: ViolationTypes.BAN, ttl: 0 });
+/**
+ * Each ban is cached only under its own subject's key (`ip:<ip>` or `user:<id>`), and a new
+ * namespace drops cache entries written before that, as upstream LibreChat
+ * 36d52bb4a6266ec273c2fb6dc7aeaa380ca16349 does. The ban log keeps its raw keys.
+ */
+const banCache = new Keyv({ store: keyvMongo, namespace: 'ban-cache-v2', ttl: 0 });
+/**
+ * No account has this id. An address with no account reads the account keys under it, so the
+ * check does the same reads whether or not the address names an account. No account's ban is
+ * written under it, and nothing read under it can ban.
+ */
+const NO_ACCOUNT_ID = '000000000000000000000000';
 const message = 'Your account has been temporarily banned due to violations of our service.';
 const AGENT_CHAT_PATH = '/api/agents/chat';
 const AGENT_CHAT_POST_CONTROL_ROUTES = new Set(['abort', 'steer']);
 
-/** @returns {string} Cache key for ban lookups, prefixed for Redis or raw for MongoDB */
+/**
+ * @returns {string} Cache key for a ban: its subject's kind and id, so an IP's key and an account's
+ * key differ (`ban_cache:` in front under Redis)
+ */
 const getBanCacheKey = (prefix, value, useRedis) => {
   if (!value) {
     return '';
   }
-  return useRedis ? `ban_cache:${prefix}:${value}` : value;
+  return useRedis ? `ban_cache:${prefix}:${value}` : `${prefix}:${value}`;
 };
 
 /** Returns whether this request starts or resumes an interactive agent chat turn. */
@@ -90,23 +104,34 @@ const checkBan = async (req, res, next = () => {}) => {
     req.ip = removePorts(req);
     let userId = req.user?.id ?? req.user?._id ?? null;
 
-    if (!userId && req?.body?.email) {
-      const user = await findUser({ email: req.body.email }, '_id');
+    /**
+     * An e-mail in a request is one string; anything else names no account, and the IP is still
+     * checked.
+     */
+    const email = req.body?.email;
+    const byEmail = !userId && typeof email === 'string' && email !== '';
+    if (byEmail) {
+      const user = await findUser({ email }, '_id');
       userId = user?._id ? user._id.toString() : userId;
     }
 
-    if (!userId && !req.ip) {
+    /** The id whose account keys are read: the account's, or NO_ACCOUNT_ID for an address with none. */
+    const readId = userId ?? (byEmail ? NO_ACCOUNT_ID : null);
+
+    if (!readId && !req.ip) {
       return next();
     }
 
     const useRedis = isEnabled(process.env.USE_REDIS);
     const ipKey = getBanCacheKey('ip', req.ip, useRedis);
     const userKey = getBanCacheKey('user', userId, useRedis);
+    const readKey = getBanCacheKey('user', readId, useRedis);
 
-    const [cachedIPBan, cachedUserBan] = await Promise.all([
+    const [cachedIPBan, cachedReadBan] = await Promise.all([
       ipKey ? banCache.get(ipKey) : undefined,
-      userKey ? banCache.get(userKey) : undefined,
+      readKey ? banCache.get(readKey) : undefined,
     ]);
+    const cachedUserBan = userId ? cachedReadBan : undefined;
 
     if (cachedIPBan || cachedUserBan) {
       req.banned = true;
@@ -120,10 +145,11 @@ const checkBan = async (req, res, next = () => {}) => {
       return next();
     }
 
-    const [ipBan, userBan] = await Promise.all([
+    const [ipBan, readBan] = await Promise.all([
       req.ip ? banLogs.get(req.ip) : undefined,
-      userId ? banLogs.get(userId) : undefined,
+      readId ? banLogs.get(readId) : undefined,
     ]);
+    const userBan = userId ? readBan : undefined;
 
     const banData = ipBan || userBan;
 
@@ -151,12 +177,20 @@ const checkBan = async (req, res, next = () => {}) => {
       return next();
     }
 
+    /**
+     * Each ban is cached only under its own key: an account's ban never under the caller's IP, and
+     * an IP's ban never under the account (ported from upstream LibreChat
+     * 36d52bb4a6266ec273c2fb6dc7aeaa380ca16349).
+     */
     const cacheWrites = [];
-    if (ipKey) {
-      cacheWrites.push(banCache.set(ipKey, banData, timeLeft));
-    }
-    if (userKey) {
-      cacheWrites.push(banCache.set(userKey, banData, timeLeft));
+    for (const [key, ban] of [
+      [ipKey, ipBan],
+      [userKey, userBan],
+    ]) {
+      const left = Number(ban?.expiresAt) - Date.now();
+      if (key && left > 0) {
+        cacheWrites.push(banCache.set(key, ban, left));
+      }
     }
     await Promise.all(cacheWrites).catch((err) =>
       logger.warn('[checkBan] Failed to write ban cache:', err),

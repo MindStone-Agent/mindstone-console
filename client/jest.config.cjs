@@ -27,8 +27,12 @@ module.exports = {
   // },
   moduleNameMapper: {
     '\\.(css)$': 'identity-obj-proxy',
-    /** Vite's `?raw` imports (the diagram frame's mermaid source) are text the tests never run. */
+    /** Vite's `?raw` imports are text the tests never run. */
     '\\?raw$': '<rootDir>/test/rawModule.js',
+    /** The diagram frame's script, which the Vite build makes from mermaid; the tests never run it. */
+    '^virtual:mermaid-frame-source$': '<rootDir>/test/rawModule.js',
+    /** The code editor's bundle (monaco-editor's ESM build and its workers), which jsdom can't run. */
+    '(^|/)BundledMonacoEditor$': '<rootDir>/test/bundledMonacoEditor.js',
     /** Mirror the vite resolve.alias so tests parse math with the same tokenizer as production. */
     '^micromark-extension-math$': 'micromark-extension-llm-math',
     '\\.(jpg|jpeg|png|gif|eot|otf|webp|svg|ttf|woff|woff2|mp4|webm|wav|mp3|m4a|aac|oga)$':

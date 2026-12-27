@@ -10,3 +10,9 @@ interface ImportMetaEnv {
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }
+
+/** The diagram frame's script, built from mermaid by `client/scripts/mermaid-frame-source.mjs`. */
+declare module 'virtual:mermaid-frame-source' {
+  const source: string;
+  export default source;
+}
