@@ -16,12 +16,19 @@ const input: PasswordResetRequestInput = {
 };
 const response = { message: PASSWORD_RESET_REQUEST_MESSAGE };
 
+/** E-mails sent after the answer, so a row can wait for them to settle. */
+let deliveries: Promise<void>[] = [];
+const settled = () => Promise.all(deliveries);
+
 function createDeps(): jest.Mocked<PasswordResetRequestDeps> {
   return {
     deleteTokens: jest.fn().mockResolvedValue({ deletedCount: 1 }),
     createToken: jest.fn().mockResolvedValue({}),
     createTokenHash: jest.fn().mockResolvedValue([secret, hash]),
     sendEmail: jest.fn().mockResolvedValue(undefined),
+    trackDelivery: jest.fn((delivery: Promise<void>) => {
+      deliveries.push(delivery);
+    }),
   };
 }
 
@@ -32,9 +39,13 @@ function loggedText(): string {
   ]);
 }
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  deliveries = [];
+});
 
 describe('issuePasswordReset', () => {
+  // Unreachable from the routes: with no e-mail the reset gate answers first, the same for all.
   it.each([input.user, null])('does nothing without email delivery (account: %p)', async (user) => {
     const deps = createDeps();
 
@@ -50,15 +61,21 @@ describe('issuePasswordReset', () => {
     expect(loggedText()).not.toContain(hash);
   });
 
-  it('answers an unknown account identically without issuing credentials', async () => {
+  it('does the same work for an unknown account, and issues it no credential', async () => {
     const deps = createDeps();
 
     await expect(issuePasswordReset(deps, { ...input, user: null })).resolves.toEqual(response);
 
-    expect(deps.createTokenHash).not.toHaveBeenCalled();
+    expect(deps.createTokenHash).toHaveBeenCalledTimes(1);
+    expect(deps.deleteTokens).toHaveBeenCalledTimes(2);
+    const [[typed], [legacy]] = deps.deleteTokens.mock.calls;
+    expect(typed).toEqual({ userId: expect.anything(), type: 'password_reset' });
+    expect(legacy).toEqual({ userId: typed.userId, email: null, identifier: null, type: null });
+    expect(String(typed.userId)).toMatch(/^[a-f\d]{24}$/);
+    expect(String(typed.userId)).not.toBe('user-reset');
     expect(deps.createToken).not.toHaveBeenCalled();
-    expect(deps.deleteTokens).not.toHaveBeenCalled();
     expect(deps.sendEmail).not.toHaveBeenCalled();
+    expect(deps.trackDelivery).not.toHaveBeenCalled();
   });
 
   it.each(['openid', 'saml', 'google', 'ldap'])(
@@ -131,6 +148,7 @@ describe('issuePasswordReset', () => {
     );
 
     await expect(issuePasswordReset(deps, input)).resolves.toEqual(response);
+    await settled();
 
     expect(deps.deleteTokens).toHaveBeenLastCalledWith({
       userId: 'user-reset',
@@ -155,6 +173,7 @@ describe('issuePasswordReset', () => {
       .mockRejectedValueOnce(new Error(hash));
 
     await expect(issuePasswordReset(deps, input)).resolves.toEqual(response);
+    await settled();
 
     expect(logger.error).toHaveBeenCalledWith(
       '[requestPasswordReset] Undelivered token cleanup failed',

@@ -284,6 +284,19 @@ describe('a reset link is bound to its account', () => {
     await expectRefused(await redeem(person, token), person, NEW);
   });
 
+  it('R4k: a reset link is accepted only before it expires', async () => {
+    await Token.create({
+      userId: person._id,
+      email: person.email,
+      type: 'password_reset',
+      token: bcrypt.hashSync('expired-token', 4),
+      createdAt: new Date(Date.now() - 20 * 60000),
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    await expectRefused(await redeem(person, 'expired-token'));
+    expect(bcrypt.compareSync(OLD, await passwordOf(person))).toBe(true);
+  });
+
   it('R4h: an account an Admin creates starts with its credential change recorded', async () => {
     const created = await request(app).post('/api/mindstone-users').set(as(admin)).send({
       name: 'New Person',

@@ -174,6 +174,10 @@ describe('a password-reset link only goes by e-mail', () => {
     expect(answer.status).toBe(200);
     expect(answer.body).toEqual({ message: GENERIC });
     expect(answer.text).not.toMatch(/reset-password|token|provider/i);
+    // The send runs after the answer: wait for it to settle before counting what it left.
+    const { settlePasswordResetDeliveries } = require('~/server/services/AuthService');
+    await settlePasswordResetDeliveries();
+    expect(mockSendEmail).toHaveBeenCalledTimes(1);
     expect(await Token.countDocuments({ userId: account._id })).toBe(0);
   });
 

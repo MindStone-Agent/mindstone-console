@@ -1005,6 +1005,7 @@ describe('resetPassword', () => {
       userId: RESET_USER_ID,
       email: 'user@example.com',
       type: 'password_reset',
+      expiresAt: new Date(Date.now() + 900000),
     });
     updateUser.mockResolvedValue({ email: 'user@example.com' });
 
@@ -1031,6 +1032,7 @@ describe('resetPassword', () => {
       userId: RESET_USER_ID,
       email: 'user@example.com',
       type: 'password_reset',
+      expiresAt: new Date(Date.now() + 900000),
     });
     updateUser.mockResolvedValue({ email: 'user@example.com' });
 
