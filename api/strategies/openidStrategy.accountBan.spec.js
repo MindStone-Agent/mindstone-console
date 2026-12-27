@@ -13,8 +13,8 @@
  * - The passport strategy is a stand-in that hands the strategy's real verify step the provider's
  *   token set, as `openid-client/passport` does once the code is exchanged, or that fails the sign-in
  *   as a provider's refusal does.
- * - The session is a plain-object stand-in, except in SA2, which mounts `express-session` as
- *   `configureOpenId` does.
+ * - The session is a plain-object stand-in, except in SA2 and SI5, which mount `express-session`
+ *   as `configureOpenId` does.
  * - Microsoft Graph's group read is a stub (`undici`'s fetch) that records its calls.
  * - The account lookup (`findUser`) is the real one, wrapped to count its calls.
  */
@@ -336,8 +336,8 @@ describe("the admin panel's OpenID sign-in (console #333)", () => {
 
   /**
    * The session middleware as `configureOpenId` mounts it (`express-session` on the OpenID session
-   * store, then `passport.session()`), in front of the real admin router, with a route that starts a
-   * session the way an earlier request in the browser would.
+   * store, then `passport.session()`), in front of the real `/oauth` and admin routers, with a route
+   * that starts a session the way an earlier request in the browser would.
    */
   const sessionApp = () => {
     const withSession = express();
@@ -356,6 +356,7 @@ describe("the admin panel's OpenID sign-in (console #333)", () => {
       req.session.seeded = true;
       res.sendStatus(204);
     });
+    withSession.use('/oauth', require('~/server/routes/oauth'));
     withSession.use('/api/admin', require('~/server/routes/admin/auth'));
     return withSession;
   };
@@ -395,6 +396,24 @@ describe("the admin panel's OpenID sign-in (console #333)", () => {
     expect(sessionAnswerOf(res)).toEqual(sessionAnswerOf(providerRefused));
     expect(grants()).toEqual([]);
     expect(openIdClient.fetchUserInfo).not.toHaveBeenCalled();
+    expect(mockGraph).toEqual([]);
+  });
+
+  /** Console #345: the session middleware adds no cookie to a ban refusal that writes no session. */
+  it('SI5: with the session middleware production mounts and a session already started, a banned account gets the provider-failure page and no cookie', async () => {
+    const userId = await openIDAccount('sso-banned-session');
+    await ban(userId);
+    const withSession = sessionApp();
+    const seeded = await request(withSession).get('/seed');
+    const sessionCookie = seeded.headers['set-cookie'][0].split(';')[0];
+    expect(sessionCookie).toMatch(/^connect\.sid=/);
+    mockSignIn.tokenset = tokensetFor('sso-banned-session');
+    const res = await request(withSession)
+      .get('/oauth/openid/callback')
+      .query({ code: 'c', state: 's' })
+      .set('Cookie', sessionCookie);
+    expectProviderFailurePage(res);
+    expect(grants()).toEqual([]);
     expect(mockGraph).toEqual([]);
   });
 });

@@ -68,6 +68,11 @@ const isInteractiveAgentChatRequest = (req) => {
  * @returns {Promise<Object>} - Returns a Promise which sends a JSON 403, unless this is an interactive browser agent chat request (`denyRequest()`) or an OAuth browser navigation (redirect to the login page).
  */
 const banResponse = async (req, res) => {
+  /**
+   * Console #345: a ban refusal carries no cookie, so a cookie set earlier on the response (the
+   * sign-in check's CloudFront cookies) is dropped, for an IP ban and an account ban alike.
+   */
+  res.removeHeader('Set-Cookie');
   if (isOAuthNavigation(req)) {
     return redirectOAuthFailure(res, ErrorTypes.AUTH_BANNED);
   }
