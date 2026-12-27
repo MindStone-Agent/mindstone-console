@@ -9,6 +9,7 @@ describe.each([false, true])('principal storage with transactions: %s', (transac
   const invalidate = jest.fn().mockResolvedValue(undefined);
   let storage: ReturnType<typeof createPermissionPrincipalMethods>;
 
+  /** Starting a replica set under a full parallel run can take longer than the default hook budget. */
   beforeAll(async () => {
     mongo = transactions
       ? await MongoMemoryReplSet.create({
@@ -21,7 +22,7 @@ describe.each([false, true])('principal storage with transactions: %s', (transac
     // Transactions must not race the fixture’s background collection/index initialization.
     await Promise.all([mongoose.models.User.init(), mongoose.models.Group.init()]);
     storage = createPermissionPrincipalMethods(mongoose, invalidate);
-  });
+  }, 60_000);
   afterAll(async () => {
     await mongoose.disconnect();
     await mongo?.stop();

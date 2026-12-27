@@ -32,7 +32,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -156,7 +155,9 @@ const MUTANTS = [
     run: PERMISSIONS_SPEC,
     kills: [
       `${SHARING} does not create accounts or disclose users when integration is unavailable: disabled`,
-      ...onEach('1a a directory principal with the directory off creates nothing, and answers exactly as an unknown local id'),
+      ...onEach(
+        '1a a directory principal with the directory off creates nothing, and answers exactly as an unknown local id',
+      ),
     ],
   },
   {
@@ -183,7 +184,9 @@ const MUTANTS = [
   return id;`,
     replace: `  return id as string;`,
     run: PERMISSIONS_SPEC,
-    kills: onEach('1e an operator, array or malformed id reaches no query and answers as an unknown id'),
+    kills: onEach(
+      '1e an operator, array or malformed id reaches no query and answers as an unknown id',
+    ),
   },
   {
     id: 'P7',
@@ -229,7 +232,9 @@ const MUTANTS = [
     run: PERMISSIONS_SPEC,
     kills: [
       `${CONSOLE} the whole change is refused when any principal is unknown: nothing is granted`,
-      ...onEach('1a a directory principal with the directory off creates nothing, and answers exactly as an unknown local id'),
+      ...onEach(
+        '1a a directory principal with the directory off creates nothing, and answers exactly as an unknown local id',
+      ),
     ],
   },
   {
@@ -249,7 +254,7 @@ const MUTANTS = [
     replace: `  return data?.code === 'PRINCIPAL_NOT_FOUND' && data?.principalType === 'group';`,
     run: DIALOG_SPEC,
     kills: [
-      "GenericGrantAccessDialog - a refused save says exactly that the person has no Console account when a user is refused as missing",
+      'GenericGrantAccessDialog - a refused save says exactly that the person has no Console account when a user is refused as missing',
     ],
   },
   // Rule 2: a refused chat request saves only into the caller's own conversation.
@@ -279,7 +284,7 @@ const MUTANTS = [
   },
   {
     id: 'D3',
-    name: 'a conversation that is not stored counts as the caller\'s own',
+    name: "a conversation that is not stored counts as the caller's own",
     file: DENIAL,
     find: `  const conversation =
     req.resolvedConversation === undefined
@@ -321,7 +326,7 @@ const MUTANTS = [
   },
   {
     id: 'D6',
-    name: 'an access refusal may save into the caller\'s own conversation',
+    name: "an access refusal may save into the caller's own conversation",
     file: CONVO_ACCESS,
     find: `  return await denyRequest(req, res, errorMessage, false);`,
     replace: `  return await denyRequest(req, res, errorMessage);`,
