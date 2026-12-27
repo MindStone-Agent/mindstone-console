@@ -946,19 +946,39 @@ test.describe('the default token life', () => {
     await his.goto('/c/new');
     await his.getByTestId('text-input').waitFor();
     await his.waitForTimeout(2_000);
+    // A draft in one of his conversations, saved before her tab's change arrives.
+    await send(his, 'OWNED-TWO-TEXT');
+    await his.waitForURL(/\/c\/[0-9a-f-]{36}$/, { timeout: 60_000 });
+    await his.waitForTimeout(3_000);
+    // Opened again, so the draft is kept under the conversation's own id, not the new chat's.
+    await his.reload();
+    await his.getByTestId('text-input').waitFor();
+    await his.waitForTimeout(2_000);
+    await his.getByTestId('text-input').fill('OWNED-TWO-EARLY');
+    await his.waitForTimeout(3_000);
+    const early = (stored: Record<string, string>) =>
+      Object.entries(stored).some(
+        ([k, v]) =>
+          k.startsWith('textDraft_') && k !== 'textDraft_new' && holds(v, 'OWNED-TWO-EARLY'),
+      );
+    expect(early(await storageOf(his))).toBe(true);
     const from = seen.length;
     const fresh = await holdFreshDocument(page);
     await startChange(page);
     await fresh.waitStarted();
-    // While her tab's fresh load is held, his tab saves a chat setup, a draft and its live record.
-    await his.goto(
+    // While her tab's fresh load is held, another tab of his opens and saves a chat setup, a draft
+    // and its live record; his first tab stays on its conversation, with its draft.
+    const later = await context.newPage();
+    await later.goto(
       '/c/new?endpoint=MindStone&model=mindstone/analyst&promptPrefix=OWNED-TWO-PREFIX',
     );
-    await his.getByTestId('text-input').waitFor();
-    await his.waitForTimeout(2_000);
-    await his.getByTestId('text-input').fill('OWNED-TWO-DRAFT');
-    await his.waitForTimeout(3_000);
-    const hisTab = await his.evaluate(() => sessionStorage.getItem('librechat-tab-session') ?? '');
+    await later.getByTestId('text-input').waitFor();
+    await later.waitForTimeout(2_000);
+    await later.getByTestId('text-input').fill('OWNED-TWO-DRAFT');
+    await later.waitForTimeout(3_000);
+    const hisTab = await later.evaluate(
+      () => sessionStorage.getItem('librechat-tab-session') ?? '',
+    );
     const pick = (stored: Record<string, string>) => ({
       setup: Object.entries(stored).some(
         ([k, v]) => k.startsWith('lastConversationSetup') && holds(v, 'OWNED-TWO-PREFIX'),
@@ -981,8 +1001,11 @@ test.describe('the default token life', () => {
     await attach(testInfo, seen);
 
     expect(during).toEqual({ setup: true, draft: true, live: true });
-    // All three are there when her tab's fresh page starts: nothing before it cleared them.
+    // All three are there when her tab's fresh page starts, with the draft saved before the change:
+    // neither clear in her old page removed them.
     expect(pick(atLoad)).toEqual({ setup: true, draft: true, live: true });
+    expect(early(atLoad)).toBe(true);
+    expect(early(await storageOf(his))).toBe(true);
     // His draft and live record stay after it. The chat setup is the account's last one, shared by
     // his tabs, and the fresh page, his too, saves its own over it.
     expect({ draft: after.draft, live: after.live }).toEqual({ draft: true, live: true });
