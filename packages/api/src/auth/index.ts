@@ -8,6 +8,7 @@ export * from './googleRefresh';
 export * from './agent';
 export * from './password';
 export * from './recovery';
+export * from './resetRequest';
 export * from './invite';
 export * from './codeapi';
 export * from './openidRoleSync';

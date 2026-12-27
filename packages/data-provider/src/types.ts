@@ -811,7 +811,6 @@ export type TCheckUserKeyResponse = {
 };
 
 export type TRequestPasswordResetResponse = {
-  link?: string;
   message?: string;
 };
 

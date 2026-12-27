@@ -13,6 +13,7 @@ jest.mock('librechat-data-provider', () => ({
 jest.mock('@librechat/api', () => {
   const shouldUseSecureCookie = jest.fn(() => false);
   return {
+    ...jest.requireActual('../../../packages/api/src/auth/resetRequest'),
     isEnabled: jest.fn((val) => val === 'true' || val === true),
     checkEmailConfig: jest.fn(),
     isEmailDomainAllowed: jest.fn(),
@@ -921,6 +922,7 @@ describe('requestPasswordReset', () => {
   it('should only delete existing password reset tokens when issuing a new reset link', async () => {
     const user = { _id: 'user-reset', email: 'user@example.com' };
     findUser.mockResolvedValue(user);
+    checkEmailConfig.mockReturnValue(true);
 
     const req = { body: { email: 'user@example.com' }, ip: '127.0.0.1' };
     await requestPasswordReset(req);
@@ -938,6 +940,7 @@ describe('requestPasswordReset', () => {
     expect(createToken).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: user._id,
+        email: 'user@example.com',
         type: 'password_reset',
       }),
     );
