@@ -5,6 +5,7 @@ const {
 } = require('~/server/services/MindStone/accountState');
 const { generate2FATempToken } = require('~/server/services/twoFactorService');
 const { setAuthTokens } = require('~/server/services/AuthService');
+const accountIsBanned = require('~/cache/accountBan');
 
 const loginController = async (req, res) => {
   try {
@@ -13,6 +14,10 @@ const loginController = async (req, res) => {
     }
 
     if (req.user.twoFactorEnabled) {
+      /** MindStone Console #316: no temporary token for a banned account; it reads as an unknown email. */
+      if (await accountIsBanned(req.user._id)) {
+        return res.status(404).send({ message: 'Email does not exist.' });
+      }
       const tempToken = generate2FATempToken(req.user._id);
       return res.status(200).json({ twoFAPending: true, tempToken });
     }

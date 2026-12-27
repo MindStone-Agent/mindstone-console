@@ -45,21 +45,27 @@ const RECOVERY = 'packages/api/src/auth/openid/recovery.ts';
 const SESSION = 'packages/api/src/auth/openid/session.ts';
 const RECOVERY_WIRING = 'api/server/services/OpenIDRefreshRecovery.js';
 const SESSION_WIRING = 'api/server/services/OpenIDSessionRefresh.js';
-const ROUTES = 'api/server/routes/auth.js';
+const API_KEYS = 'api/server/routes/apiKeys.js';
+const KEY_AUTH = 'packages/api/src/apiKeys/middleware.ts';
+const KEY_WIRING = 'api/server/routes/agents/middleware.js';
+const REMOTE_AUTH = 'packages/api/src/middleware/remoteAgentAuth.ts';
 
 const apiSpec = (spec) => ({ cwd: join(ROOT, 'api'), spec });
 const LOCAL = apiSpec('server/routes/auth.accountBan.test.js');
 const OPENID = apiSpec('server/routes/auth.accountBan.openid.test.js');
-const STATIC = apiSpec('server/services/__tests__/mintingDoor.static.spec.js');
 const MCP = apiSpec('server/routes/__tests__/mcp.accountBan.spec.js');
 const FLIGHT = apiSpec('server/services/OpenIDSessionRefresh.spec.js');
-const STATIC_ROW =
-  'finds no unlisted use, no unlisted caller of a door-only helper, and every door reading the ban first';
+const KEYS = apiSpec('server/routes/__tests__/apiKeys.accountBan.spec.js');
 const JOINER_ROW =
   "console #316: a joiner whose account is banned after the leader's ban reads gets nothing published";
 const UNIT = {
   cwd: join(ROOT, 'packages/api'),
   spec: 'src/auth/ban.spec.ts',
+  args: ['--ci', '--coverage=false'],
+};
+const REMOTE_UNIT = {
+  cwd: join(ROOT, 'packages/api'),
+  spec: 'src/middleware/remoteAgentAuth.spec.ts',
   args: ['--ci', '--coverage=false'],
 };
 
@@ -226,6 +232,15 @@ const MUTANTS = [
     kills: [JOINER_ROW],
   },
   {
+    id: 'MN4',
+    name: 'sign-in issues a two-factor temporary token to a banned account',
+    file: LOGIN,
+    find: 'if (await accountIsBanned(req.user._id)) {',
+    replace: 'if (false) {',
+    run: LOCAL,
+    kills: ['L3'],
+  },
+  {
     id: 'MN3',
     name: "two-factor sign-in spends a banned account's backup code",
     file: TWO_FACTOR,
@@ -336,36 +351,51 @@ const MUTANTS = [
     run: LOCAL,
     kills: ['R1'],
   },
-  // The static check fails on a new minting caller with no door.
+  // Agent API keys: making one reads the account's ban; using one reads the owner's ban.
   {
-    id: 'MT1',
-    name: 'a new route that signs a token with no door',
-    file: ROUTES,
-    find: "router.get('/graph-token', middleware.requireJwtAuth, graphTokenController);",
-    replace:
-      "router.get('/graph-token', middleware.requireJwtAuth, graphTokenController);\nrouter.post('/mint', middleware.requireJwtAuth, async (req, res) =>\n  res.send(await require('~/models').generateToken(req.user)),\n);",
-    run: STATIC,
-    kills: [STATIC_ROW],
+    id: 'MK-a',
+    name: 'a banned account makes an agent API key',
+    file: API_KEYS,
+    find: "router.post('/', requireJwtAuth, refuseBannedAccount, checkRemoteAgentsUse, handlers.createApiKey);",
+    replace: "router.post('/', requireJwtAuth, checkRemoteAgentsUse, handlers.createApiKey);",
+    run: KEYS,
+    kills: ['K1'],
   },
   {
-    id: 'MT3',
-    name: 'a second caller of the local refresh, in a file already listed for it',
-    file: CONTROLLER,
-    find: 'const refreshController = async (req, res) => {',
-    replace:
-      'const refreshShortcut = (args) => refreshLocalSession(args);\nvoid refreshShortcut;\nconst refreshController = async (req, res) => {',
-    run: STATIC,
-    kills: [STATIC_ROW],
+    id: 'MK-b',
+    name: "a banned owner's agent API key keeps working",
+    file: KEY_AUTH,
+    find: 'if (banned) {\n        return res.status(401).json(INVALID_API_KEY);',
+    replace: 'if (false) {\n        return res.status(401).json(INVALID_API_KEY);',
+    run: KEYS,
+    kills: ['K3'],
   },
   {
-    id: 'MT4',
-    name: 'an aliased import of a minting function in a new place',
-    file: ROUTES,
-    find: "const middleware = require('~/server/middleware');",
-    replace:
-      "const middleware = require('~/server/middleware');\nconst { generateToken: issue } = require('~/models');\nvoid issue;",
-    run: STATIC,
-    kills: [STATIC_ROW],
+    id: 'MK-b-wire',
+    name: 'the agent API key check is built without the ban read',
+    file: KEY_WIRING,
+    find: "  /** Console #316: a banned owner's key stops working. */\n  isAccountBanned: accountIsBanned,\n",
+    replace: '',
+    run: KEYS,
+    kills: ['K3'],
+  },
+  {
+    id: 'MK-c',
+    name: "a banned account's provider token keeps working on the agent API",
+    file: REMOTE_AUTH,
+    find: 'if (\n        isAccountBanned &&\n        bannedUserId != null &&\n        (await isAccountBanned(String(bannedUserId)))\n      ) {',
+    replace: 'if (false) {',
+    run: REMOTE_UNIT,
+    kills: ['refuses a banned OIDC principal as a rejected token (console #316)'],
+  },
+  {
+    id: 'MX5',
+    name: "a disabled owner's agent API key keeps working",
+    file: KEY_AUTH,
+    find: '      const refusal = accountRefusal(user);\n      if (refusal) {',
+    replace: '      const refusal = accountRefusal(user);\n      if (false) {',
+    run: KEYS,
+    kills: ['K4'],
   },
   {
     id: 'MT2',

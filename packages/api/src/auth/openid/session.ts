@@ -1462,14 +1462,6 @@ export function createOpenIDSessionRefreshService(
     signal?: AbortSignal;
   }): Promise<MarkedOIDCTokens> {
     signal?.throwIfAborted();
-    /**
-     * Console #316: a joiner publishes another request's flight into its own session, so it reads
-     * the ban itself: one that lands after the leader's reads gets nothing published.
-     */
-    const joinerUserId = user?._id ?? req?.session?.openidTokens?.appUserId;
-    if (isAccountBanned && joinerUserId != null && (await isAccountBanned(String(joinerUserId)))) {
-      throw new AccountBannedError();
-    }
     if (resolvedTokens.__deferredPublication) {
       const predecessor =
         getPredecessorRefreshTokenMarker(resolvedTokens) ?? predecessorRefreshToken;
@@ -1508,6 +1500,15 @@ export function createOpenIDSessionRefreshService(
     }
     if (!resolvedTokens.__flightOwnerId) {
       throw new Error('OpenID refresh result is missing its publication generation');
+    }
+    /**
+     * Console #316: a joiner publishes another request's flight into its own session, so it reads
+     * the ban itself, immediately before it publishes (after any wait for a deferred publication):
+     * one that lands after the leader's reads gets nothing published.
+     */
+    const joinerUserId = user?._id ?? req?.session?.openidTokens?.appUserId;
+    if (isAccountBanned && joinerUserId != null && (await isAccountBanned(String(joinerUserId)))) {
+      throw new AccountBannedError();
     }
     const publicationGeneration = {
       key,

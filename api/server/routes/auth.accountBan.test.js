@@ -354,6 +354,21 @@ describe('POST /api/auth/login: the minting door (console #316)', () => {
     expect(unknown.status).toBe(404);
     expect(answer(res)).toEqual(answer(unknown));
   });
+
+  it("L3: banned after checkBan with two-factor on, no temporary token is issued: the answer is an unknown email's", async () => {
+    await createUser('login-tfa-late@example.com', {
+      twoFactorEnabled: true,
+      totpSecret: 'JBSWY3DPEHPK3PXP',
+      backupCodes: [],
+    });
+    const user = await User.findOne({ email: 'login-tfa-late@example.com' }).lean();
+    hooks.banAfterCheckBan = () => ban(user._id);
+    const res = await login('login-tfa-late@example.com');
+    hooks.banAfterCheckBan = null;
+    expect(res.body.tempToken).toBeUndefined();
+    const unknown = await login('nobody-here@example.com');
+    expect(answer(res)).toEqual(answer(unknown));
+  });
 });
 
 describe('POST /api/auth/2fa/verify-temp: the minting door (console #316)', () => {
