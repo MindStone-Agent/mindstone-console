@@ -69,6 +69,7 @@ import {
   findPendingActionMessageIndex,
   insertQueuedOrigin,
   hydrateFileDeliveryMetadata,
+  getRouterRelativePathname,
 } from '~/utils';
 import {
   useGetUserBalance,
@@ -3260,6 +3261,9 @@ export default function useResumableSSE(
           clearAttachedGenerationCreatedAt();
           clearPendingApprovalForTerminal(recoveryConvoId);
           let newChatMissing = false;
+          /** The lookup failed for another reason than a 404: whether the chat exists is unknown,
+           *  so its reply is left as it was (blank until a reload), and the page isn't moved. */
+          let newChatUnsettled = false;
           if (
             !createdStreamIdsRef.current.has(currentStreamId) &&
             optimisticStreamIdsRef.current.has(currentStreamId)
@@ -3274,9 +3278,12 @@ export default function useResumableSSE(
             // would pick the right chat by luck in a single tab, so no browser row can catch
             // it; this line is the defense.
             const newChatId = currentStreamId;
-            const stillOnThisNewChat = () =>
-              window.location.pathname === `/c/${Constants.NEW_CONVO}` ||
-              window.location.pathname === `/c/${newChatId}`;
+            /** Router-relative, so a Console served under a base path (`<base href>`) compares
+             *  the same paths the router does. */
+            const stillOnThisNewChat = () => {
+              const path = getRouterRelativePathname();
+              return path === `/c/${Constants.NEW_CONVO}` || path === `/c/${newChatId}`;
+            };
             try {
               const persisted = await dataService.getConversationById(newChatId);
               if (!isCurrentSubscription()) {
@@ -3285,7 +3292,15 @@ export default function useResumableSSE(
               if (persisted?.conversationId === newChatId) {
                 queryClient.setQueryData([QueryKeys.conversation, newChatId], persisted);
                 upsertConvoInAllQueries(queryClient, persisted);
-                if (!isAddedRequest) {
+                if (!isAddedRequest && persistedMessages) {
+                  queryClient.setQueryData<TMessage[]>(
+                    [QueryKeys.messages, newChatId],
+                    persistedMessages,
+                  );
+                }
+                // Adopt the chat only while this pane still shows it: after a Back, or any other
+                // route change during the lookup, the next message must not go to this chat.
+                if (!isAddedRequest && stillOnThisNewChat()) {
                   setConversation?.((current) => {
                     if (
                       current?.conversationId != null &&
@@ -3300,17 +3315,9 @@ export default function useResumableSSE(
                       current?.conversationId,
                     );
                   });
-                  if (persistedMessages) {
-                    queryClient.setQueryData<TMessage[]>(
-                      [QueryKeys.messages, newChatId],
-                      persistedMessages,
-                    );
-                  }
                   // The address bar already says /c/<id> (replaceNewConversationUrl), but the
                   // router still says /c/new, and the page reads its messages by the router's id.
-                  if (stillOnThisNewChat()) {
-                    navigate(`/c/${newChatId}${window.location.search}`, { replace: true });
-                  }
+                  navigate(`/c/${newChatId}${window.location.search}`, { replace: true });
                 }
               }
             } catch (error) {
@@ -3334,15 +3341,17 @@ export default function useResumableSSE(
                     template: { conversationId: String(Constants.NEW_CONVO) },
                   });
                 }
+              } else {
+                // Any other failure can't prove the chat is missing: keep it, and let the
+                // list refresh below (or a reload) settle it.
+                newChatUnsettled = true;
               }
-              // Any other failure can't prove the chat is missing: keep it, and let the
-              // list refresh below (or a reload) settle it.
             }
             // An inconclusive read must not turn a saved chat into a phantom.
             invalidateConversationLists(queryClient);
             queryClient.invalidateQueries({ queryKey: [QueryKeys.pinnedConversations] });
           }
-          if (persistedMessages && !isAddedRequest && !newChatMissing) {
+          if (persistedMessages && !isAddedRequest && !newChatMissing && !newChatUnsettled) {
             setMessages(persistedMessages);
           }
           subscriptionRetired = true;

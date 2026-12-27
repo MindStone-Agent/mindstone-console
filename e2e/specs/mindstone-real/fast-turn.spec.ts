@@ -15,6 +15,10 @@
  *   F3  a second chat started right after the first: its page never shows the first chat, has its own address, and
  *       its next message goes to it
  *   N1  a fast new chat whose conversation can't be found (the lookup answers 404): the page goes back to a new chat
+ *   A3  Back to an older chat while a fast new chat's lookup is still out: a message typed on the older chat never
+ *       goes to the new chat (it starts a new conversation, the Back behavior the app already had)
+ *   I1  a fast new chat whose conversation lookup fails on the network: the reply stays blank and a typed follow-up
+ *       isn't sent (as before this change); the chat's own address shows the reply
  */
 import { expect, test } from '@playwright/test';
 import type { Page, Request, Route } from '@playwright/test';
@@ -175,16 +179,21 @@ test('F1: a fast new chat shows its reply at its own address, with no reload', a
   const tab = await login(browser, 'one');
   try {
     await openNewChat(tab);
+    // The header's New chat button shows only off /c/new, by the router's own location.
+    await expect(tab.getByTestId('header-new-chat-button')).toHaveCount(0);
     const seen = await watch(tab, { hold: true });
     const marker = `F1-FAST-${run}`;
     await send(tab, marker);
     const id = await took404(seen, 0);
+    expect(seen.streams.filter((s) => s.id === id).map((s) => s.status)).toEqual([404]);
 
     await expect(tab.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({
       timeout: 15_000,
     });
     await expect(tab.getByText(marker, { exact: true })).toHaveCount(1);
     await expect.poll(() => pathname(tab), { timeout: 15_000 }).toBe(`/c/${id}`);
+    // The router itself moved, not only the address bar: router-driven UI leaves the new-chat state.
+    await expect(tab.getByTestId('header-new-chat-button')).toHaveCount(1, { timeout: 10_000 });
     await sidebarHolds(tab, id);
     await documentKept(tab, seen);
   } finally {
@@ -255,6 +264,7 @@ test("F3: a second chat started right after the first never shows the first's re
     await send(tab, second);
     const secondId = await took404(seen, 1);
     expect(secondId).not.toBe(firstId);
+    expect(seen.streams.filter((s) => s.id === secondId).map((s) => s.status)).toEqual([404]);
 
     await expect(tab.getByText(second, { exact: true })).toHaveCount(1, { timeout: 15_000 });
     await expect(tab.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({
@@ -309,6 +319,149 @@ test("N1: a fast new chat whose conversation can't be found goes back to a new c
     await expect(box(tab)).toBeEditable();
     expect(seen.missing).toContain(id);
     await documentKept(tab, seen);
+  } finally {
+    await tab.context().close();
+  }
+});
+
+/** Holds the page's stream requests until the server says each job is over, so they answer 404. */
+async function holdStreams(tab: Page) {
+  await tab.route(STREAM, async (route: Route, request: Request) => {
+    const id = new URL(request.url()).pathname.split('/').pop() as string;
+    const { token } = await session(tab);
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      const status = await tab.request.get(`/api/agents/chat/status/${id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await status.json().catch(() => ({}));
+      if (status.status() === 200 && json.active === false) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    await route.continue().catch(() => undefined);
+  });
+}
+
+test('A3: Back to an older chat while a fast new chat is looked up: a message typed there never goes to the new chat', async ({
+  browser,
+}) => {
+  await control('POST', '/__control/latency', {});
+  const tab = await login(browser, 'one');
+  try {
+    await openNewChat(tab);
+    const seen = await watch(tab, { hold: false });
+    // Chat X, at normal speed.
+    await send(tab, `A3-OLDER-${run}`);
+    await expect.poll(() => seen.ids.length, { timeout: 30_000 }).toBe(1);
+    const olderId = seen.ids[0];
+    await expect(tab.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect.poll(() => pathname(tab), { timeout: 15_000 }).toBe(`/c/${olderId}`);
+
+    // A new chat whose turn ends before its stream opens, and whose conversation lookup is held.
+    await control('POST', '/__control/latency', { ms: 0 });
+    await holdStreams(tab);
+    let lookupHeld = false;
+    let release: () => void = () => undefined;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await tab.route('**/api/convos/*', async (route: Route, request: Request) => {
+      const id = new URL(request.url()).pathname.split('/').pop() as string;
+      if (request.method() === 'GET' && seen.ids.length > 1 && id === seen.ids[1]) {
+        lookupHeld = true;
+        await released;
+      }
+      await route.fallback();
+    });
+    await tab
+      .getByTestId('new-chat-button')
+      .or(tab.getByTestId('header-new-chat-button'))
+      .first()
+      .click();
+    await expect.poll(() => pathname(tab)).toBe('/c/new');
+    await send(tab, `A3-NEWER-${run}`);
+    const newerId = await took404(seen, 1);
+    expect(newerId).not.toBe(olderId);
+    await expect.poll(() => lookupHeld, { timeout: 15_000 }).toBe(true);
+
+    // Back to X while the lookup is out, then the lookup comes back.
+    for (let i = 0; i < 3 && pathname(tab) !== `/c/${olderId}`; i += 1) {
+      await tab.goBack();
+      await tab.waitForTimeout(500);
+    }
+    await expect.poll(() => pathname(tab), { timeout: 15_000 }).toBe(`/c/${olderId}`);
+    expect(lookupHeld).toBe(true);
+    release();
+    await tab.waitForTimeout(3000);
+    await control('POST', '/__control/latency', {});
+    await tab.unroute(STREAM);
+
+    const followUp = `A3-ON-OLDER-${run}`;
+    await send(tab, followUp);
+    await expect
+      .poll(() => seen.sent.filter((m) => m.text === followUp).length, { timeout: 15_000 })
+      .toBeGreaterThan(0);
+    // Never to the new chat, which isn't on screen. (Where it does go is the Back behavior the app had before
+    // this change: a Back into an older chat sends the next message as a new conversation, on #284's head too.)
+    const sentTo = [
+      ...new Set(seen.sent.filter((m) => m.text === followUp).map((m) => m.conversationId)),
+    ];
+    expect(sentTo).not.toContain(newerId);
+    expect(sentTo).toEqual([undefined]);
+    await expect.poll(() => pathname(tab)).not.toBe(`/c/${newerId}`);
+  } finally {
+    await control('POST', '/__control/latency', {});
+    await tab.context().close();
+  }
+});
+
+test("I1: a fast new chat whose lookup fails on the network: the reply stays blank and a typed follow-up isn't sent, as before", async ({
+  browser,
+}) => {
+  await control('POST', '/__control/latency', { ms: 0 });
+  const tab = await login(browser, 'one');
+  try {
+    await openNewChat(tab);
+    const seen = await watch(tab, { hold: true });
+    let lookupsFailed = 0;
+    await tab.route('**/api/convos/*', async (route: Route, request: Request) => {
+      const id = new URL(request.url()).pathname.split('/').pop() as string;
+      if (request.method() === 'GET' && seen.ids.length > 0 && id === seen.ids[0]) {
+        lookupsFailed += 1;
+        await route.abort('failed');
+        return;
+      }
+      await route.fallback();
+    });
+    const marker = `I1-FIRST-${run}`;
+    await send(tab, marker);
+    const id = await took404(seen, 0);
+    await tab.waitForTimeout(5000);
+    // The reply area stays blank (the page can't tell whether the chat was saved).
+    await expect(tab.getByText(STUB_REPLY, { exact: true })).toHaveCount(0);
+    await expect(tab.getByText(marker, { exact: true }).last()).toBeVisible();
+
+    // A follow-up typed now isn't sent, and its text stays in the box (nothing is lost).
+    const followUp = `I1-NEXT-${run}`;
+    await send(tab, followUp);
+    await tab.waitForTimeout(15_000);
+    expect(seen.sent.filter((m) => m.text === followUp)).toEqual([]);
+    await expect(box(tab)).toHaveValue(followUp);
+
+    // The chat's own address, once the lookup answers again, shows the saved reply.
+    await tab.unroute('**/api/convos/*');
+    await tab.goto(`/c/${id}`);
+    await expect(tab.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(tab.getByText(marker, { exact: true }).last()).toBeVisible();
+    // This run took the path the row is about: the conversation lookup failed. (On #284's head nothing looks the
+    // conversation up, so there this last check is the only one that differs.)
+    expect(lookupsFailed).toBeGreaterThan(0);
   } finally {
     await tab.context().close();
   }

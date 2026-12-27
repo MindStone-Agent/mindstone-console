@@ -162,6 +162,82 @@ const MUTANTS = [
     kills: [hook('goes back to a new chat when the turn saved no conversation'), browser('N1:')],
     killsAll: true,
   },
+  {
+    id: 'M4',
+    name: 'the found chat is adopted (and the router moved) without the check that the page is still on it',
+    build: 'build:client',
+    edits: [
+      {
+        file: HOOK,
+        find:
+          '                if (!isAddedRequest && stillOnThisNewChat()) {\n' +
+          '                  setConversation?.((current) => {\n',
+        replace:
+          '                if (!isAddedRequest) {\n                  setConversation?.((current) => {\n',
+      },
+    ],
+    kills: [
+      hook(
+        'keeps the saved reply but neither adopts the chat nor moves when the page left it during the lookup',
+      ),
+      browser('A3:'),
+    ],
+    killsAll: true,
+  },
+  {
+    id: 'M5',
+    name: "the router isn't moved to the found chat's address",
+    build: 'build:client',
+    edits: [
+      {
+        file: HOOK,
+        find: '                  navigate(`/c/${newChatId}${window.location.search}`, { replace: true });\n',
+        replace: '',
+      },
+    ],
+    kills: [
+      hook(
+        "reads the saved messages with a fetch of its own, shows them and moves to the chat's address",
+      ),
+      browser('F1:'),
+    ],
+    killsAll: true,
+  },
+  {
+    id: 'M6',
+    name: "the page's own address is compared raw, ignoring the router's base path",
+    edits: [
+      {
+        file: HOOK,
+        find: '              const path = getRouterRelativePathname();\n',
+        replace: '              const path = window.location.pathname;\n',
+      },
+    ],
+    kills: [
+      hook(
+        "under a base path (a Console served from /sub/) moves the router to the chat's address when the chat is found",
+      ),
+      hook(
+        'under a base path (a Console served from /sub/) goes back to a new chat when the turn saved no conversation',
+      ),
+    ],
+    killsAll: true,
+  },
+  {
+    id: 'M7',
+    name: 'a failed lookup still sets the read messages over the blank reply',
+    edits: [
+      {
+        file: HOOK,
+        find: '          if (persistedMessages && !isAddedRequest && !newChatMissing && !newChatUnsettled) {\n',
+        replace: '          if (persistedMessages && !isAddedRequest && !newChatMissing) {\n',
+      },
+    ],
+    kills: [
+      hook('leaves the reply blank when the lookup fails on the network (nothing is set over it)'),
+    ],
+    killsAll: true,
+  },
 ];
 
 const args = process.argv.slice(2);

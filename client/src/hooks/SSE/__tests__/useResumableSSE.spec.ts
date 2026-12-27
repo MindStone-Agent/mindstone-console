@@ -673,6 +673,95 @@ describe('useResumableSSE', () => {
       unmount();
     });
 
+    it('keeps the saved reply but neither adopts the chat nor moves when the page left it during the lookup', async () => {
+      let answer: (value: unknown) => void = () => undefined;
+      mockGetConversationById.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      mockFetchQuery.mockResolvedValue(saved);
+      const { sse, chatHelpers, unmount } = await renderNewChat404();
+      await act(async () => {
+        sse._emit('error', { responseCode: 404 });
+      });
+      await flushMicrotasks();
+      expect(mockGetConversationById).toHaveBeenCalledWith('stream-123');
+
+      // Back to an older chat: the address changes, the submission (and so the subscription) doesn't.
+      window.history.replaceState(window.history.state, '', '/c/other');
+      await act(async () => {
+        answer({ conversationId: 'stream-123', endpoint: 'agents' });
+      });
+      await flushMicrotasks();
+
+      expect(chatHelpers.setConversation).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(mockSetQueryData).toHaveBeenCalledWith([QueryKeys.messages, 'stream-123'], saved);
+      unmount();
+    });
+
+    it('leaves the reply blank when the lookup fails on the network (nothing is set over it)', async () => {
+      mockGetConversationById.mockRejectedValue(new Error('Network Error'));
+      mockFetchQuery.mockResolvedValue(saved);
+      const { sse, chatHelpers, unmount } = await renderNewChat404();
+      await act(async () => {
+        sse._emit('error', { responseCode: 404 });
+      });
+      await flushMicrotasks();
+
+      expect(chatHelpers.setMessages).not.toHaveBeenCalled();
+      expect(chatHelpers.setConversation).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      unmount();
+    });
+
+    describe('under a base path (a Console served from /sub/)', () => {
+      let base: HTMLBaseElement;
+      beforeEach(() => {
+        base = document.createElement('base');
+        base.setAttribute('href', '/sub/');
+        document.head.appendChild(base);
+        window.history.replaceState(window.history.state, '', `/sub/c/${Constants.NEW_CONVO}`);
+      });
+      afterEach(() => {
+        base.remove();
+      });
+
+      it("moves the router to the chat's address when the chat is found", async () => {
+        mockGetConversationById.mockResolvedValue({
+          conversationId: 'stream-123',
+          endpoint: 'agents',
+        });
+        mockFetchQuery.mockResolvedValue(saved);
+        const { sse, chatHelpers, unmount } = await renderNewChat404();
+        await act(async () => {
+          sse._emit('error', { responseCode: 404 });
+        });
+        await flushMicrotasks();
+
+        expect(chatHelpers.setConversation).toHaveBeenCalled();
+        expect(mockNavigate).toHaveBeenCalledWith('/c/stream-123', { replace: true });
+        unmount();
+      });
+
+      it('goes back to a new chat when the turn saved no conversation', async () => {
+        mockGetConversationById.mockRejectedValue({ response: { status: 404 } });
+        mockFetchQuery.mockResolvedValue(saved);
+        const { sse, chatHelpers, unmount } = await renderNewChat404();
+        await act(async () => {
+          sse._emit('error', { responseCode: 404 });
+        });
+        await flushMicrotasks();
+
+        expect(chatHelpers.newConversation).toHaveBeenCalledWith({
+          template: { conversationId: Constants.NEW_CONVO },
+        });
+        unmount();
+      });
+    });
+
     it('does nothing to the page when another chat took the pane while the lookup was pending', async () => {
       let answer: (value: unknown) => void = () => undefined;
       mockGetConversationById.mockImplementation(
