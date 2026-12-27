@@ -145,6 +145,10 @@ const userSchema: Schema<IUser> = new Schema<IUser>(
       type: Boolean,
       default: false,
     },
+    /** When the password last changed (set, reset or replaced); a reset link issued before it is spent. */
+    credentialsChangedAt: {
+      type: Date,
+    },
     /** MindStone Console #160: the last time the person signed in (a new session, not a token refresh). */
     lastLoginAt: {
       type: Date,

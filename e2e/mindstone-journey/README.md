@@ -351,7 +351,7 @@ Refs are passed to `git clone --branch`, so use branch or tag names, not SHAs.
 
 - **npm's download cache** (`~/.npm`, or `$npm_config_cache`). It's reused so installs are fast.
 - **Docker's image store and build cache:**
-  - it pulls `mongo:8.0.20` and the Console's base images (`node:24.16.0-alpine`, `ghcr.io/astral-sh/uv`), and leaves them;
+  - it pulls `mongo:8.0.20` and the Console's base images (`node:24.24.0-alpine`, `ghcr.io/astral-sh/uv`), and leaves them;
   - it leaves the BuildKit layer cache from the Console build;
   - it removes the built `uat-journey-<id>-console:local` image unless `UAT_KEEP_IMAGE=1`.
 - **Playwright's browser cache** (`~/Library/Caches/ms-playwright` on macOS, `~/.cache/ms-playwright` on Linux). Chromium is installed there if it's missing. On Linux with root or sudo, `--with-deps` also installs system packages.
