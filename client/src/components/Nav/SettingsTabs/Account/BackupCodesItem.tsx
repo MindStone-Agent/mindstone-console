@@ -52,7 +52,12 @@ const BackupCodesItem: React.FC = () => {
 
     regenerateBackupCodes(payload, {
       onSuccess: (data: TRegenerateBackupCodesResponse) => {
-        const newBackupCodes: TBackupCode[] = data.backupCodesHash;
+        /** The status list needs one unused entry per new code; it never holds the codes. */
+        const newBackupCodes: TBackupCode[] = data.backupCodes.map((_code, index) => ({
+          codeHash: `new-${index}`,
+          used: false,
+          usedAt: null,
+        }));
 
         setUser((prev) => ({ ...prev, backupCodes: newBackupCodes }) as TUser);
         setOtpToken('');

@@ -184,10 +184,7 @@ describe('regenerateBackupCodes', () => {
 
     expect(mockVerifyOTPOrBackupCode).toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(res.json).toHaveBeenCalledWith({
-      backupCodes: PLAIN_CODES,
-      backupCodesHash: CODE_OBJECTS,
-    });
+    expect(res.json).toHaveBeenCalledWith({ backupCodes: PLAIN_CODES });
   });
 
   it('returns error when no token provided and 2FA is enabled', async () => {
@@ -225,7 +222,7 @@ describe('regenerateBackupCodes', () => {
     expect(res.json).toHaveBeenCalledWith({ message: 'Invalid token or backup code' });
   });
 
-  it('includes backupCodesHash in response', async () => {
+  it('answers with the new plain codes only, never what is stored', async () => {
     const req = { user: { id: 'user1' }, body: { token: '123456' } };
     const res = createRes();
     mockGetUserById.mockResolvedValue({
@@ -239,8 +236,8 @@ describe('regenerateBackupCodes', () => {
     await regenerateBackupCodes(req, res);
 
     const responseBody = res.json.mock.calls[0][0];
-    expect(responseBody).toHaveProperty('backupCodesHash', CODE_OBJECTS);
-    expect(responseBody).toHaveProperty('backupCodes', PLAIN_CODES);
+    expect(responseBody).toEqual({ backupCodes: PLAIN_CODES });
+    expect(mockUpdateUser).toHaveBeenCalledWith('user1', { backupCodes: CODE_OBJECTS });
   });
 
   it('allows regeneration without token when 2FA is not enabled', async () => {
@@ -256,9 +253,6 @@ describe('regenerateBackupCodes', () => {
 
     expect(mockVerifyOTPOrBackupCode).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(res.json).toHaveBeenCalledWith({
-      backupCodes: PLAIN_CODES,
-      backupCodesHash: CODE_OBJECTS,
-    });
+    expect(res.json).toHaveBeenCalledWith({ backupCodes: PLAIN_CODES });
   });
 });

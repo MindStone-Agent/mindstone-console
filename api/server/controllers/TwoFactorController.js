@@ -191,10 +191,8 @@ const regenerateBackupCodes = async (req, res) => {
 
     const { plainCodes, codeObjects } = await generateBackupCodes();
     await updateUser(userId, { backupCodes: codeObjects });
-    return res.status(200).json({
-      backupCodes: plainCodes,
-      backupCodesHash: codeObjects,
-    });
+    /** The new codes, shown once. What is stored (salts and digests) never leaves the server. */
+    return res.status(200).json({ backupCodes: plainCodes });
   } catch (err) {
     logger.error('[regenerateBackupCodes]', err);
     return res.status(500).json({ message: err.message });
