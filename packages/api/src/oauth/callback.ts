@@ -1,4 +1,5 @@
 import type { NextFunction, Response } from 'express';
+import { AccountBannedError } from '~/auth/ban';
 import {
   buildOAuthFailureLog,
   isOAuthProtocolFailure,
@@ -108,6 +109,14 @@ export function createOpenIDCallbackAuthenticator({
       },
       (err: unknown, user: unknown, info: unknown) => {
         if (err) {
+          /**
+           * Console #333: the sign-in refused a banned account before its on-behalf-of
+           * exchanges. It gets the answer #316's sign-in door gives a banned account.
+           */
+          if (err instanceof AccountBannedError) {
+            logOpenIDCallbackFailure({ logger, req, err, info });
+            return res.redirect(`${clientDomain}/oauth/error`);
+          }
           if (isOAuthProtocolFailure(err, info)) {
             logOpenIDCallbackFailure({ logger, req, err, info });
             return redirectToAuthFailure(res, { clientDomain, authFailedError });
