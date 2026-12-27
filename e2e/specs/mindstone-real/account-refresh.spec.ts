@@ -685,8 +685,9 @@ test.describe('the default token life', () => {
 
     expect(stub.fired).toMatch(/^GET /);
     expect(fresh.state.started).toBe(true);
-    // The sign-out reached the sign-in page with a target to save, while the load was pending.
-    expect(pendingVisits.some((v) => v.startsWith('/login?redirect_to='))).toBe(true);
+    // The sign-out reached the sign-in page while the load was pending. A logout lands on a plain
+    // sign-in page, so it has no target to save; the user query row covers a saved target.
+    expect(pendingVisits.some((v) => v.startsWith('/login'))).toBe(true);
     expect(Object.keys(await sessionAtLoad(page))).not.toContain('post_login_redirect_to');
     expect(seen.slice(from).filter((s) => s.as === 'TWO' && s.url.includes(oneConvo))).toEqual([]);
     await loadedFresh(page, seen, from);
@@ -939,9 +940,12 @@ test.describe('the default token life', () => {
     expect(herTab).not.toBe('');
     await markDocument(page);
 
-    // He signs in through the app in a second tab, so the saved data is his from here.
+    // He signs in, and his tab of the app loads as him, so the saved data is his from here.
+    await twoSignsInHere(context);
     const his = await context.newPage();
-    await signInForm(his, 'two');
+    await his.goto('/c/new');
+    await his.getByTestId('text-input').waitFor();
+    await his.waitForTimeout(2_000);
     const from = seen.length;
     const fresh = await holdFreshDocument(page);
     await startChange(page);
@@ -977,7 +981,11 @@ test.describe('the default token life', () => {
     await attach(testInfo, seen);
 
     expect(during).toEqual({ setup: true, draft: true, live: true });
-    expect(after).toEqual({ setup: true, draft: true, live: true });
+    // All three are there when her tab's fresh page starts: nothing before it cleared them.
+    expect(pick(atLoad)).toEqual({ setup: true, draft: true, live: true });
+    // His draft and live record stay after it. The chat setup is the account's last one, shared by
+    // his tabs, and the fresh page, his too, saves its own over it.
+    expect({ draft: after.draft, live: after.live }).toEqual({ draft: true, live: true });
     // Nothing her old page wrote is there when the fresh page starts.
     expect(holds(JSON.stringify(atLoad), 'OWNED-ONE-DRAFT')).toBe(false);
     expect(`librechat-live-tab:${herTab}` in atLoad).toBe(false);

@@ -367,7 +367,7 @@ const MUTANTS = [
         'AuthContextProvider: the session answers for another account a sign-out during the pending load: the fresh load lands on the new chat page',
       ],
     ],
-    browser: { title: 'sign-out:' },
+    browser: { title: 'user query 401:' },
   },
   {
     id: 'M13',
@@ -489,7 +489,7 @@ const MUTANTS = [
         `${OTHER_ROWS} a sign-out during the pending load: the fresh load lands on the new chat page`,
       ],
     ],
-    browser: { title: 'sign-out:' },
+    browser: { title: 'user query 401:' },
   },
   {
     id: 'I7',
