@@ -67,6 +67,7 @@
     "test:client-build": "node --test e2e/client-build.test.mjs",
     "test:mindstone-user-agents-real": "node scripts/mindstone-user-agents-real-gateway.mjs",
     "check:reset-timing": "node scripts/check-reset-timing.mjs",
+    "check:spreadsheet-loop": "node scripts/check-spreadsheet-loop.mjs",
     "e2e": "npm run e2e:prepare && playwright test --config=e2e/playwright.config.local.ts",
     "e2e:headed": "npm run e2e:prepare && playwright test --config=e2e/playwright.config.local.ts --headed",
     "e2e:a11y": "npm run e2e:prepare && playwright test --config=e2e/playwright.config.a11y.ts --headed",
