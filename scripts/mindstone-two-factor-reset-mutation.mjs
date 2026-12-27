@@ -147,7 +147,7 @@ const R5A = (provider) =>
 const R5B = R5(
   'R5b: an account that signs in with single sign-on then signs in only with single sign-on',
 );
-const WORK =(row) => `every password-reset answer follows the same work ${row}`;
+const WORK = (row) => `every password-reset answer follows the same work ${row}`;
 const W1 = (account) =>
   WORK(`W1: a reset request for ${account} mints one token, hashes it once and runs both deletes`);
 const W2 = (link) =>
@@ -160,7 +160,7 @@ const W4 = WORK(
 );
 const W6 = (account) =>
   WORK(`W6: a reset request for ${account} is answered before any lookup, write or send starts`);
-const ONCE =(row) => `an authenticator code is accepted once ${row}`;
+const ONCE = (row) => `an authenticator code is accepted once ${row}`;
 const P = {
   signIn: 'P1 sign-in',
   enable: 'P2 enable (re-enroll)',
