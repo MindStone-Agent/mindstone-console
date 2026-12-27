@@ -364,6 +364,8 @@ const MUTANTS = [
     kills: [
       `${RESET} refuses an array of the caller and another account, and changes no password`,
       `${RESET} refuses an array of another account and the caller, and changes no password`,
+      `${RESET} refuses a number, and changes no password`,
+      `${RESET} refuses a malformed id, and changes no password`,
     ],
   },
   {

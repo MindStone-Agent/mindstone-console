@@ -49,7 +49,11 @@ async function changePasswordController(req, res) {
       return res.status(400).json({ message: 'Choose a new password, not the current one.' });
     }
     const hash = await bcrypt.hash(newPassword, await bcrypt.genSalt(10));
-    await db.updateUser(user._id, { password: hash, mustChangePassword: false });
+    await db.updateUser(user._id, {
+      password: hash,
+      mustChangePassword: false,
+      credentialsChangedAt: new Date(),
+    });
     await revokeSessions(user._id);
     const token = await setAuthTokens(user._id, res, null, req);
     logger.info(`[mindstone-users] Password changed by ${user.email}`);

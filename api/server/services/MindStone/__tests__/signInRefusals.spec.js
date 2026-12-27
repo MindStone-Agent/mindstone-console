@@ -25,6 +25,8 @@ jest.mock('@librechat/api', () => ({
   isEnabled: (value) => value === true || String(value).toLowerCase() === 'true',
   checkEmailConfig: () => false,
   comparePassword: jest.fn(async () => true),
+  hasLocalPassword: jest.requireActual('../../../../../packages/api/src/auth/password')
+    .hasLocalPassword,
 }));
 
 /** Console #316: the ban read is the minting door's; no account here is banned. */

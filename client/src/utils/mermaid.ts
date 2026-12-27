@@ -815,7 +815,7 @@ function stripReferences(node: Element) {
  * Sanitize mermaid SVG and serialize as XML, preserving foreignObject HTML (cure53/DOMPurify#1002).
  * References to other documents are removed as well, so an exported SVG loads nothing either.
  * Throws `DiagramNotDrawnError` (`too-large`) for an SVG past `MAX_DIAGRAM_SVG`, before any of it
- * is read.
+ * is read, and an `Error` when DOMPurify cannot parse the SVG (it returns no fragment then).
  */
 export const sanitizeMermaidSvg = (svg: string): string => {
   if (svg.length > MAX_DIAGRAM_SVG) {
@@ -823,19 +823,21 @@ export const sanitizeMermaidSvg = (svg: string): string => {
   }
   const purify = DOMPurify();
   purify.addHook('afterSanitizeAttributes', stripReferences);
-  return new XMLSerializer().serializeToString(
-    purify.sanitize(svg, {
-      USE_PROFILES: { svg: true, svgFilters: true, html: true },
-      ADD_TAGS: ['foreignObject', 'use', 'switch'],
-      ADD_ATTR: [
-        'dominant-baseline',
-        'text-anchor',
-        'requiredFeatures',
-        'systemLanguage',
-        'xmlns:xlink',
-      ],
-      HTML_INTEGRATION_POINTS: { foreignobject: true },
-      RETURN_DOM_FRAGMENT: true,
-    }),
-  );
+  const fragment = purify.sanitize(svg, {
+    USE_PROFILES: { svg: true, svgFilters: true, html: true },
+    ADD_TAGS: ['foreignObject', 'use', 'switch'],
+    ADD_ATTR: [
+      'dominant-baseline',
+      'text-anchor',
+      'requiredFeatures',
+      'systemLanguage',
+      'xmlns:xlink',
+    ],
+    HTML_INTEGRATION_POINTS: { foreignobject: true },
+    RETURN_DOM_FRAGMENT: true,
+  });
+  if (!fragment) {
+    throw new Error('Mermaid SVG could not be sanitized');
+  }
+  return new XMLSerializer().serializeToString(fragment);
 };

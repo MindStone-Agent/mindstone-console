@@ -26,12 +26,8 @@ const enable2FA = async (req, res) => {
 
     if (existingUser && existingUser.twoFactorEnabled) {
       const { token, backupCode } = req.body;
-      const result = await verifyOTPOrBackupCode({
-        user: existingUser,
-        token,
-        backupCode,
-        persistBackupUse: false,
-      });
+      /** A backup code used to re-enroll is spent, as it is everywhere else. */
+      const result = await verifyOTPOrBackupCode({ user: existingUser, token, backupCode });
 
       if (!result.verified) {
         const msg = result.message ?? 'TOTP token or backup code is required to re-enroll 2FA';
@@ -191,10 +187,8 @@ const regenerateBackupCodes = async (req, res) => {
 
     const { plainCodes, codeObjects } = await generateBackupCodes();
     await updateUser(userId, { backupCodes: codeObjects });
-    return res.status(200).json({
-      backupCodes: plainCodes,
-      backupCodesHash: codeObjects,
-    });
+    /** The new codes, shown once. What is stored (salts and digests) never leaves the server. */
+    return res.status(200).json({ backupCodes: plainCodes });
   } catch (err) {
     logger.error('[regenerateBackupCodes]', err);
     return res.status(500).json({ message: err.message });

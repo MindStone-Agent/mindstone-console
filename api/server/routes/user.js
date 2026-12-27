@@ -17,6 +17,7 @@ const {
   requireJwtAuth,
 } = require('~/server/middleware');
 
+const twoFactorManagementLimiter = require('~/server/middleware/limiters/twoFactorManagementLimiter');
 const settings = require('./settings');
 const { updateUserStatefulCodeEnvironment } = require('~/models');
 
@@ -32,7 +33,14 @@ router.patch('/preferences', requireJwtAuth, configMiddleware, updateUserPrefere
 router.get('/terms', requireJwtAuth, getTermsStatusController);
 router.post('/terms/accept', requireJwtAuth, acceptTermsController);
 router.post('/plugins', requireJwtAuth, updateUserPluginsController);
-router.delete('/delete', requireJwtAuth, canDeleteAccount, configMiddleware, deleteUserController);
+router.delete(
+  '/delete',
+  requireJwtAuth,
+  canDeleteAccount,
+  configMiddleware,
+  twoFactorManagementLimiter,
+  deleteUserController,
+);
 router.post('/verify', verifyEmailSubmissionLimiter, verifyEmailController);
 router.post('/verify/resend', verifyEmailLimiter, resendVerificationController);
 
