@@ -1,8 +1,12 @@
 import React from 'react';
 import { ResourceType } from 'librechat-data-provider';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/extend-expect';
 import GenericGrantAccessDialog from '../GenericGrantAccessDialog';
+import translationEn from '~/locales/en/translation.json';
+
+const mockShowToast = jest.fn();
+const mockLocalize = jest.fn((key: string) => key);
 
 const mockRefetchPermissions = jest.fn();
 const mockUseResourcePermissionState = jest.fn();
@@ -41,7 +45,7 @@ const baseState = (overrides: Record<string, unknown> = {}) => ({
 
 jest.mock('~/hooks', () => ({
   useAuthContext: () => mockUseAuthContext(),
-  useLocalize: () => (key: string) => key,
+  useLocalize: () => mockLocalize,
   useResourcePermissionState: () => mockUseResourcePermissionState(),
   usePeoplePickerPermissions: () => mockUsePeoplePickerPermissions(),
   useCanSharePublic: () => mockUseCanSharePublic(),
@@ -50,7 +54,7 @@ jest.mock('~/hooks', () => ({
 
 jest.mock('@librechat/client', () => ({
   ...jest.requireActual('@librechat/client'),
-  useToastContext: () => ({ showToast: jest.fn() }),
+  useToastContext: () => ({ showToast: mockShowToast }),
 }));
 
 jest.mock('../PeoplePicker/UnifiedPeopleSearch', () => ({
@@ -194,5 +198,60 @@ describe('GenericGrantAccessDialog - permissions load failure', () => {
 
     expect(setIsPublic).toHaveBeenCalledWith(false);
     expect(setPublicRole).toHaveBeenCalledWith('viewer');
+  });
+});
+
+describe('GenericGrantAccessDialog - a refused save', () => {
+  const english = translationEn as Record<string, string>;
+  beforeEach(() => {
+    mockShowToast.mockClear();
+    mockLocalize.mockReset().mockImplementation((key: string) => english[key] ?? key);
+    mockUseAuthContext.mockReturnValue({ user: { role: 'ADMIN' } });
+    mockUsePeoplePickerPermissions.mockReturnValue({
+      hasPeoplePickerAccess: true,
+      peoplePickerTypeFilter: '',
+    });
+    mockUseCanSharePublic.mockReturnValue(true);
+    jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  const saveWith = async (rejection: unknown) => {
+    const mutateAsync = jest.fn().mockRejectedValue(rejection);
+    mockUseResourcePermissionState.mockReturnValue(
+      baseState({ isPublic: true, updatePermissionsMutation: { isLoading: false, mutateAsync } }),
+    );
+    renderDialog();
+    fireEvent.click(
+      screen.getByRole('button', { name: english.com_ui_share_var ?? 'com_ui_share_var' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: english.com_ui_save }));
+    await waitFor(() => expect(mockShowToast).toHaveBeenCalledTimes(1));
+    return mockShowToast.mock.calls[0][0];
+  };
+
+  it('says exactly that the person has no Console account when a user is refused as missing', async () => {
+    const toast = await saveWith({
+      response: { data: { code: 'PRINCIPAL_NOT_FOUND', principalType: 'user' } },
+    });
+    expect(toast).toEqual({
+      message: "That person doesn't have a Console account yet.",
+      status: 'error',
+    });
+  });
+
+  it.each([
+    [
+      'a missing group',
+      { response: { data: { code: 'PRINCIPAL_NOT_FOUND', principalType: 'group' } } },
+    ],
+    [
+      'a missing role',
+      { response: { data: { code: 'PRINCIPAL_NOT_FOUND', principalType: 'role' } } },
+    ],
+    ['a directory failure', { response: { data: { code: 'DIRECTORY_VERIFICATION_UNAVAILABLE' } } }],
+    ['any other failure', new Error('network')],
+  ])('keeps the generic failure message for %s', async (_label, rejection) => {
+    const toast = await saveWith(rejection);
+    expect(toast).toEqual({ message: english.com_ui_permissions_failed_update, status: 'error' });
   });
 });

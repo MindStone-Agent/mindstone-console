@@ -34,7 +34,8 @@ const refuseConvoAccess = async (req, res, cache = getLogStores(ViolationTypes.C
   if (cache) {
     await logViolation(req, res, type, errorMessage, score);
   }
-  return await denyRequest(req, res, errorMessage);
+  /** An access refusal never saves the caller's message, not even into a conversation of theirs. */
+  return await denyRequest(req, res, errorMessage, false);
 };
 
 /**
