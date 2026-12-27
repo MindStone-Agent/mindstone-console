@@ -295,4 +295,29 @@ describe('a reset link is bound to its account', () => {
     const stored = await User.findOne({ email: 'new@example.com' }).lean();
     expect(stored.credentialsChangedAt).toBeInstanceOf(Date);
   });
+  it("R4i: a link is refused once the operator's reset script has set the password", async () => {
+    const token = await askForLink(person);
+    const { setLocalPassword } = require('../../../config/reset-password');
+    expect(await setLocalPassword(person.email, 'operator-chosen-1')).toEqual({ ok: true });
+    await expectRefused(await redeem(person, token), person, 'operator-chosen-1');
+  });
+
+  it("R4j: the operator's reset script refuses an account that signs in with single sign-on", async () => {
+    const sso = await User.create({
+      name: 'Single Sign-On',
+      email: 'sso-script@example.com',
+      username: 'ssoscript',
+      role: SystemRoles.USER,
+      provider: 'openid',
+      openidId: 'subject-script',
+      emailVerified: true,
+    });
+    const before = await full(sso);
+    const { setLocalPassword } = require('../../../config/reset-password');
+    const result = await setLocalPassword(sso.email, 'operator-chosen-1');
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain('signs in with single sign-on');
+    expect(result.error).toContain('would not be used');
+    expect(await full(sso)).toEqual(before);
+  });
 });
