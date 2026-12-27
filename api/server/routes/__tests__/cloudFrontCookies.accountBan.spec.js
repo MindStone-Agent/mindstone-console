@@ -10,7 +10,8 @@
  *   can't find (`/api/auth/cloudfront/refresh`).
  * An ordinary account still gets its cookies on each of them, and the ban is read only when a
  * cookie write is due. A ban store that fails writes no cookie and the request is still answered.
- * A cookie set on the response before #333's refusal is dropped (C9, below the routers).
+ * A cookie set on the response before #333's refusal is dropped (C9, below the routers). A banned
+ * request with no User-Agent gets no cookie either (C10).
  *
  * Runs the real routers, the real sign-in check (`requireJwtAuth` and its JWT strategy), the real
  * CloudFront signed-cookie step with a generated key, the real ban read, `checkBan` and ban store,
@@ -115,14 +116,18 @@ const ROUTES = {
   refresh: (r) => r.post('/api/auth/cloudfront/refresh'),
 };
 
-/** `/api/permissions` bans a client with no browser user agent (its `uaParser`), so rows send one. */
+/**
+ * `/api/permissions` bans a client with no browser user agent (its `uaParser`), so rows send the
+ * one `auth.checkBan.oneString.test.js` sends. C10 sends none.
+ */
 const BROWSER =
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
-const call = (route, token, cookie) => {
-  const req = ROUTES[route](request(app))
-    .set('User-Agent', BROWSER)
-    .set('Authorization', `Bearer ${token}`);
+const call = (route, token, cookie, { userAgent = BROWSER } = {}) => {
+  let req = ROUTES[route](request(app)).set('Authorization', `Bearer ${token}`);
+  if (userAgent) {
+    req = req.set('User-Agent', userAgent);
+  }
   return cookie ? req.set('Cookie', cookie) : req;
 };
 
@@ -281,6 +286,29 @@ describe('a banned account gets no new CloudFront signed cookies (console #364)'
       expect(headersOf(refused)).toEqual(headersOf(unknown));
     }
   });
+
+  it("C10: with no User-Agent, a banned account gets no cookie on any route, and checkBan's 403 where it runs", async () => {
+    const banned = await account('c10-banned@example.com');
+    await ban(banned.userId);
+    const expected = { user: 200, permissions: 403, mcp: 401, apiKeys: 401, refresh: 401 };
+    for (const [route, status] of Object.entries(expected)) {
+      const res = await call(route, banned.token, undefined, { userAgent: null });
+      expect({ route, userAgent: res.req.getHeader('user-agent') }).toEqual({
+        route,
+        userAgent: undefined,
+      });
+      expect({ route, status: res.status }).toEqual({ route, status });
+      expect({ route, setCookie: res.headers['set-cookie'] }).toEqual({
+        route,
+        setCookie: undefined,
+      });
+      if (route === 'permissions') {
+        expect(res.body.message).toMatch(/temporarily banned/);
+      }
+    }
+    expect(mockCalls.tools).toBe(0);
+    expect(await listAgentApiKeys(banned.userId)).toEqual([]);
+  });
 });
 
 describe('an ordinary account and the cost of the ban read (console #364)', () => {
@@ -331,9 +359,20 @@ describe('an ordinary account and the cost of the ban read (console #364)', () =
       error_type: 'Error',
       status: 503,
     });
-    const logged = logger.warn.mock.calls.flat();
-    expect(logged).not.toContain(failure);
-    expect(JSON.stringify(logged)).not.toContain('ban store down');
+    /** Every level's calls, nested values and error messages included: the error is not logged. */
+    const levels = ['error', 'warn', 'info', 'debug'];
+    expect(levels.filter((level) => !jest.isMockFunction(logger[level]))).toEqual([]);
+    const leaks = (value, seen = new Set()) => {
+      if (value === failure) return true;
+      if (typeof value === 'string') return value.includes('ban store down');
+      if (value && typeof value === 'object' && !seen.has(value)) {
+        seen.add(value);
+        return Object.values(value).some((v) => leaks(v, seen)) || leaks(value.message, seen);
+      }
+      return false;
+    };
+    const logged = levels.flatMap((level) => logger[level].mock.calls);
+    expect(logged.flat().some((value) => leaks(value))).toBe(false);
   });
 });
 
