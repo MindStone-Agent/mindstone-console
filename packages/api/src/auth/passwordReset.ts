@@ -43,6 +43,11 @@ export interface PasswordResetCommitDeps {
     update: PasswordResetUpdate,
     expectedState: PasswordResetExpectedState,
   ) => Promise<PasswordResetAccount | null>;
+  /**
+   * A hash at a link's own cost that no submitted token matches. It is compared when no link is
+   * found, so every submission does the same compare.
+   */
+  unmatchedTokenHash: string;
   now?: () => Date;
 }
 
@@ -99,7 +104,8 @@ export function isResetTokenSpent(
  * Validates a reset link against the account it names and commits the new password. The write
  * goes only to that account, and only while its e-mail and its last credential change are still
  * what was read, so a change committed in between (or a second redemption) makes it refuse.
- * Every refusal is the same `{ ok: false }`.
+ * Every refusal is the same `{ ok: false }`, and every submission does the same token compare,
+ * whether or not a link was found.
  */
 export async function commitPasswordReset(
   deps: PasswordResetCommitDeps,
@@ -110,7 +116,11 @@ export async function commitPasswordReset(
     deps.getUserById(input.userId, PASSWORD_RESET_ACCOUNT_FIELDS),
   ]);
 
-  if (!resetToken || !(await deps.compareToken(input.token, resetToken.token))) {
+  const matched = await deps.compareToken(
+    input.token,
+    resetToken?.token ?? deps.unmatchedTokenHash,
+  );
+  if (!resetToken || !matched) {
     return { ok: false };
   }
   if (!account || !resetTokenBindsToAccount(resetToken, account)) {
