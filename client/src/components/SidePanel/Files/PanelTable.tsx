@@ -12,7 +12,7 @@ import {
   useToastContext,
 } from '@librechat/client';
 import {
-  megabyte,
+  bytesToMb,
   mergeFileConfig,
   checkOpenAIStorage,
   isAssistantsEndpoint,
@@ -152,9 +152,9 @@ export default function DataTable<TData, TValue>({ columns, data }: DataTablePro
 
       if (fileData.bytes >= (endpointFileConfig.fileSizeLimit ?? Number.MAX_SAFE_INTEGER)) {
         showToast({
-          message: `${localize('com_ui_attach_error_size')} ${
-            (endpointFileConfig.fileSizeLimit ?? 0) / megabyte
-          } MB (${endpoint})`,
+          message: `${localize('com_ui_attach_error_size')} ${bytesToMb(
+            endpointFileConfig.fileSizeLimit ?? 0,
+          )} MB (${endpoint})`,
           status: 'error',
         });
         return;
@@ -177,7 +177,7 @@ export default function DataTable<TData, TValue>({ columns, data }: DataTablePro
         currentTotalSize -= existing?.size ?? 0;
         if (currentTotalSize + fileData.bytes > endpointFileConfig.totalSizeLimit) {
           showToast({
-            message: `${localize('com_ui_attach_error_total_size')} ${endpointFileConfig.totalSizeLimit / megabyte} MB (${endpoint})`,
+            message: `${localize('com_ui_attach_error_total_size')} ${bytesToMb(endpointFileConfig.totalSizeLimit)} MB (${endpoint})`,
             status: 'error',
           });
           return;

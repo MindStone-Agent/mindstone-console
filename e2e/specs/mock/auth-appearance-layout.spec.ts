@@ -49,6 +49,11 @@ test('sign-in page at 320x568: the appearance picker leaves the form usable', as
 test('forgot-password page at 320x568: the appearance picker leaves the form usable', async ({
   page,
 }) => {
+  // The form shows only where e-mail is configured; the mock server has none, so say it has.
+  await page.route('**/api/config', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...(await response.json()), emailEnabled: true } });
+  });
   await page.goto('/forgot-password');
   await expectPickerClear(
     page,
@@ -56,6 +61,16 @@ test('forgot-password page at 320x568: the appearance picker leaves the form usa
     page.getByRole('form', { name: 'Password reset form' }),
     'the password reset form and its Continue button',
   );
+});
+
+test('forgot-password page with no e-mail at 320x568: the appearance picker leaves the message readable', async ({
+  page,
+}) => {
+  await page.goto('/forgot-password');
+  const message = page.getByRole('main').getByRole('alert');
+  await expect(message).toContainText('Password reset needs e-mail; ask an Admin.');
+  await expect(page.getByRole('form', { name: 'Password reset form' })).toHaveCount(0);
+  await expectPickerClear(page, message, message, 'the reset message');
 });
 
 test('email verification page at 320x568: the appearance picker leaves the message readable', async ({

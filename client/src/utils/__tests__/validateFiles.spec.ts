@@ -1,4 +1,4 @@
-import { megabyte, fileConfig as defaultFileConfig } from 'librechat-data-provider';
+import { megabyte, mbToBytes, fileConfig as defaultFileConfig } from 'librechat-data-provider';
 import type { EndpointFileConfig, FileConfig } from 'librechat-data-provider';
 import type { ExtendedFile } from '~/common';
 import { validateFiles, validateFileSizes, partitionUploads } from '../files';
@@ -212,6 +212,34 @@ describe('validateFiles', () => {
 
     expect(result).toBe(false);
     expect(setError).toHaveBeenCalledWith(`File size limit exceeded: ${limit / megabyte} MB`);
+  });
+
+  it('names a fractional MB file size limit as configured, not as its whole bytes', () => {
+    endpointFileConfig = makeEndpointConfig({ fileSizeLimit: mbToBytes(0.3) });
+
+    const result = validateFileSizes({
+      files,
+      fileList: [makeSizedFile('big.jpg', 'image/jpeg', megabyte)],
+      setError,
+      endpointFileConfig,
+    });
+
+    expect(result).toBe(false);
+    expect(setError).toHaveBeenCalledWith('File size limit exceeded: 0.3 MB');
+  });
+
+  it('names a fractional MB total size limit as configured, not as its whole bytes', () => {
+    endpointFileConfig = makeEndpointConfig({ totalSizeLimit: mbToBytes(0.3) });
+
+    const result = validateFileSizes({
+      files,
+      fileList: [makeSizedFile('big.jpg', 'image/jpeg', megabyte)],
+      setError,
+      endpointFileConfig,
+    });
+
+    expect(result).toBe(false);
+    expect(setError).toHaveBeenCalledWith('Total file size limit exceeded: 0.3 MB');
   });
 
   it('rejects when totalSizeLimit would be exceeded', () => {

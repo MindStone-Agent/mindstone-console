@@ -36,6 +36,8 @@ export interface IUser extends Document {
   openidIssuer?: string;
   twoFactorEnabled?: boolean;
   totpSecret?: string;
+  /** The time step of the last authenticator code accepted for `totpSecret`. */
+  totpLastStep?: number;
   backupCodes?: Array<{
     codeHash: string;
     used: boolean;
@@ -59,6 +61,8 @@ export interface IUser extends Document {
   disabledAt?: Date | null;
   /** MindStone Console #160: the password is temporary and must be changed first. */
   mustChangePassword?: boolean;
+  /** When the password last changed (set, reset or replaced); a reset link issued before it is spent. */
+  credentialsChangedAt?: Date | null;
   /** MindStone Console #160: the last sign-in (a new session). */
   lastLoginAt?: Date | null;
   /** Expiring fences closing subagent admission while bulk deletions drain. */

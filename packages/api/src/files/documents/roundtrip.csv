@@ -1,0 +1,5 @@
+name,quote,markup,amount,note
+Ada,"said ""hi""",<b>bold</b>,"1,234.50",café & crème
+Grace,plain,<script>alert(1)</script>,42,日本語
+Linus,"multi
+line",a < b > c,-7,"tab	inside"

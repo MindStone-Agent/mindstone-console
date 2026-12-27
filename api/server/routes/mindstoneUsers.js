@@ -209,6 +209,7 @@ router.post('/', requireManage, async (req, res) => {
           password: await bcrypt.hash(password, 10),
           // A typed password must be changed too, so an Admin never keeps a way into the account.
           mustChangePassword: true,
+          credentialsChangedAt: new Date(),
         },
         appConfig?.balance,
         true,
@@ -334,6 +335,7 @@ router.post('/:id/reset-password', requireManage, async (req, res) => {
     await db.updateUser(target._id.toString(), {
       password: await bcrypt.hash(password, 10),
       mustChangePassword: true,
+      credentialsChangedAt: new Date(),
     });
     await users.revokeSessions(target._id);
     return res.json({ temporaryPassword: password });
