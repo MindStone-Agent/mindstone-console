@@ -29,7 +29,7 @@ const cookieParser = require('cookie-parser');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const { ViolationTypes } = require('librechat-data-provider');
 
-/** Calls that reach the MCP tools route's work, so a refused row can show it never ran. */
+/** Calls that reach the MCP tools route's work, so a refused row can show it didn't run. */
 const mockCalls = { tools: 0 };
 
 jest.mock('~/server/services/Config', () => ({

@@ -708,7 +708,7 @@ export function maybeRefreshCloudFrontAuthCookiesMiddleware(
 /** Whether the account with this id is banned now. */
 export type CloudFrontCookieAccountBanRead = (userId: string) => Promise<boolean> | boolean;
 
-/** The kind of a failed ban read and its status, if it has one: never its message. */
+/** The kind of a failed ban read and its status, if it has one, without its message. */
 function describeBanReadError(error: unknown): { error_type: string; status?: number } {
   let errorType: string = typeof error;
   if (error instanceof Error) {
