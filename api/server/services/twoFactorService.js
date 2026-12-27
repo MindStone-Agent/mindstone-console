@@ -5,7 +5,7 @@ const {
   generateBackupCodes,
   createBackupCodeVerifier,
 } = require('@librechat/api');
-const { consumeBackupCode } = require('~/models');
+const { consumeBackupCode, consumeTOTPStep, updateUser } = require('~/models');
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
@@ -104,26 +104,85 @@ const constantTimeEqual = (expected, candidate) => {
   return timingSafeEqual(expectedBuffer, candidateBuffer);
 };
 
+/** The length of one authenticator time step. */
+const STEP_MS = 30 * 1000;
+
 /**
- * Verifies a TOTP token by checking a ±1 time step window.
- * @param {string} secret
+ * Ported from upstream LibreChat df57fb0c627777493fe32b22aaddfc56604c7d82 (createTOTPStepMatcher).
+ * The time step a code belongs to, within one step either side of now, or null. It does not mark
+ * the code used: `acceptTOTP` is how a code is accepted.
+ * @param {string|null} secret
  * @param {string} token
- * @returns {Promise<boolean>}
+ * @returns {Promise<number|null>}
  */
-const verifyTOTP = async (secret, token) => {
-  const timeStepMS = 30 * 1000;
-  const currentTime = Date.now();
+const matchTOTPStep = async (secret, token) => {
+  if (!secret || typeof token !== 'string') {
+    return null;
+  }
+  const now = Date.now();
   for (let offset = -1; offset <= 1; offset++) {
-    const expected = await generateTOTP(secret, currentTime + offset * timeStepMS);
-    if (constantTimeEqual(expected, token)) {
-      return true;
+    const time = now + offset * STEP_MS;
+    if (constantTimeEqual(await generateTOTP(secret, time), token)) {
+      return Math.floor(time / STEP_MS);
     }
   }
-  return false;
+  return null;
 };
 
 /**
- * Verifies a user's identity via TOTP token or backup code.
+ * Ported from upstream LibreChat df57fb0c627777493fe32b22aaddfc56604c7d82 (acceptTOTP).
+ * A code for the account's live secret is accepted only when its time step is later than the last
+ * one accepted, and the step is recorded in the same atomic write. So a code is accepted once, and
+ * two requests with one code admit one.
+ * @param {Object} params
+ * @param {Object} params.user - The account (must include totpSecret).
+ * @param {string|null} params.secret - The decrypted live secret.
+ * @param {string} params.token
+ * @returns {Promise<boolean>}
+ */
+const acceptTOTP = async ({ user, secret, token }) => {
+  const step = await matchTOTPStep(secret, token);
+  if (step === null || !user?.totpSecret) {
+    return false;
+  }
+  return consumeTOTPStep(String(user._id), user.totpSecret, step);
+};
+
+/**
+ * Setup only: whether a code matches a staged secret, without recording it. The setup flow sends
+ * one code to verify and then to confirm, and confirm records the staged secret's first step.
+ * @param {string|null} secret - The decrypted staged secret.
+ * @param {string} token
+ * @returns {Promise<boolean>}
+ */
+const matchesStagedTOTP = async (secret, token) => (await matchTOTPStep(secret, token)) !== null;
+
+/**
+ * Confirm only: makes the staged secret live and records the confirming code's step, in one write
+ * that applies only while that secret is still the staged one. Two confirms with one code admit one.
+ * @param {Object} params
+ * @param {Object} params.user - The account (must include pendingTotpSecret).
+ * @param {string|null} params.secret - The decrypted staged secret.
+ * @param {string} params.token
+ * @param {Object} params.update - The promotion write.
+ * @returns {Promise<boolean>}
+ */
+const promoteStagedTOTP = async ({ user, secret, token, update }) => {
+  const step = await matchTOTPStep(secret, token);
+  if (step === null || !user?.pendingTotpSecret) {
+    return false;
+  }
+  const promoted = await updateUser(
+    String(user._id),
+    { ...update, totpLastStep: step },
+    { pendingTotpSecret: user.pendingTotpSecret },
+  );
+  return promoted !== null;
+};
+
+/**
+ * Verifies a user's identity via TOTP token or backup code. A token is accepted once (`acceptTOTP`);
+ * when both are sent the token decides and the backup code is not looked at.
  * @param {Object} params
  * @param {Object} params.user - The user document (must include totpSecret and backupCodes).
  * @param {string} [params.token] - A 6-digit TOTP token.
@@ -141,7 +200,7 @@ const verifyOTPOrBackupCode = async ({ user, token, backupCode, persistBackupUse
     if (!secret) {
       return { verified: false, status: 400, message: '2FA secret is missing or corrupted' };
     }
-    const ok = await verifyTOTP(secret, token);
+    const ok = await acceptTOTP({ user, secret, token });
     return ok
       ? { verified: true }
       : { verified: false, status: 401, message: 'Invalid token or backup code' };
@@ -192,8 +251,11 @@ module.exports = {
   generate2FATempToken,
   generateBackupCodes,
   generateTOTPSecret,
+  promoteStagedTOTP,
+  matchesStagedTOTP,
   verifyBackupCode,
+  matchTOTPStep,
   getTOTPSecret,
   generateTOTP,
-  verifyTOTP,
+  acceptTOTP,
 };
