@@ -25,7 +25,7 @@
  *
  *   node scripts/mindstone-new-chat-404-mutation.mjs                # every mutant
  *   node scripts/mindstone-new-chat-404-mutation.mjs --only M1      # mutants with these ids (or names containing them)
- *   node scripts/mindstone-new-chat-404-mutation.mjs --jest-only    # the jest layer alone (M6 and M7)
+ *   node scripts/mindstone-new-chat-404-mutation.mjs --jest-only    # the jest layer alone (M6)
  * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
  */
 import { spawnSync } from 'node:child_process';
@@ -226,6 +226,7 @@ const MUTANTS = [
   {
     id: 'M7',
     name: 'a failed lookup still sets the read messages over the blank reply',
+    build: 'build:client',
     edits: [
       {
         file: HOOK,
@@ -235,6 +236,7 @@ const MUTANTS = [
     ],
     kills: [
       hook('leaves the reply blank when the lookup fails on the network (nothing is set over it)'),
+      browser('I1:'),
     ],
     killsAll: true,
   },
