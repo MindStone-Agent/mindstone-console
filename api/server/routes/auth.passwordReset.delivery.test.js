@@ -49,6 +49,7 @@ jest.mock('~/server/services/Config', () => ({
 }));
 
 const { createModels } = require('@librechat/data-schemas');
+const { settlePasswordResetDeliveries } = require('~/server/services/AuthService');
 const authRouter = require('./auth');
 
 const EMAIL_VARS = [
@@ -150,6 +151,8 @@ describe('a password-reset link only goes by e-mail', () => {
     expect(unknown.status).toBe(200);
     expect(unknown.body).toEqual(known.body);
 
+    // The account's lookup, store and send run after the answer.
+    await settlePasswordResetDeliveries();
     expect(mockSendEmail).toHaveBeenCalledTimes(1);
     const [{ email, payload }] = mockSendEmail.mock.calls[0];
     expect(email).toBe('person@example.com');
@@ -175,7 +178,6 @@ describe('a password-reset link only goes by e-mail', () => {
     expect(answer.body).toEqual({ message: GENERIC });
     expect(answer.text).not.toMatch(/reset-password|token|provider/i);
     // The send runs after the answer: wait for it to settle before counting what it left.
-    const { settlePasswordResetDeliveries } = require('~/server/services/AuthService');
     await settlePasswordResetDeliveries();
     expect(mockSendEmail).toHaveBeenCalledTimes(1);
     expect(await Token.countDocuments({ userId: account._id })).toBe(0);
@@ -205,6 +207,7 @@ describe('a password-reset link only goes by e-mail', () => {
     expect(answer.status).toBe(200);
     expect(answer.status).toBe(unknown.status);
     expect(answer.text).toBe(unknown.text);
+    await settlePasswordResetDeliveries();
     expect(mockSendEmail).not.toHaveBeenCalled();
     expect(await Token.countDocuments({ userId: sso._id })).toBe(0);
   });
@@ -223,6 +226,7 @@ describe('a password-reset link only goes by e-mail', () => {
       const answer = await ask(email());
       expect(answer.status).toBe(unknown.status);
       expect(answer.text).toBe(unknown.text);
+      await settlePasswordResetDeliveries();
       expect(mockSendEmail).not.toHaveBeenCalled();
       expect(await Token.countDocuments()).toBe(0);
     },

@@ -119,7 +119,12 @@ async function startDatabase() {
   for (let i = 0; i < (MONGO_PORT ? PORT_TRIES : 1); i += 1) {
     try {
       return await MongoMemoryServer.create({
-        instance: { port: MONGO_PORT ? MONGO_PORT + i : undefined, args: ['--nounixsocket'] },
+        instance: {
+          port: MONGO_PORT ? MONGO_PORT + i : undefined,
+          /** A port in use must fail here, so the loop moves on; by default the server picks any port. */
+          portGeneration: !MONGO_PORT,
+          args: ['--nounixsocket'],
+        },
       });
     } catch (error) {
       lastError = error;
@@ -152,6 +157,19 @@ describe('password-reset answer timing', () => {
     app.use('/api/auth', authRouter);
     server = await listen(app);
     base = `http://127.0.0.1:${server.address().port}`;
+    result.ports = {
+      app: server.address().port,
+      database: Number(new URL(mongoServer.getUri()).port),
+    };
+    // Self-test: each listens inside its given range, never on a port chosen elsewhere.
+    for (const [name, port, first] of [
+      ['app', result.ports.app, PORT],
+      ['database', result.ports.database, MONGO_PORT],
+    ]) {
+      if (first && !(port >= first && port < first + PORT_TRIES)) {
+        throw new Error(`the ${name} is on ${port}, outside ${first}-${first + PORT_TRIES - 1}`);
+      }
+    }
   });
 
   afterAll(async () => {

@@ -150,6 +150,7 @@ let bcrypt;
 let setOpenIDAuthTokens;
 let storeOpenIDSession;
 let requestPasswordReset;
+let settlePasswordResetDeliveries;
 let registerUser;
 let resetPassword;
 let deleteAllUserSessions;
@@ -195,6 +196,7 @@ jest.isolateModules(() => {
     setOpenIDAuthTokens,
     storeOpenIDSession,
     requestPasswordReset,
+    settlePasswordResetDeliveries,
     registerUser,
     resetPassword,
     resendVerificationEmail,
@@ -859,6 +861,7 @@ describe('verifyEmail public response handling', () => {
 describe('requestPasswordReset', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    checkEmailConfig.mockReturnValue(true);
     isEmailDomainAllowed.mockReturnValue(true);
     getAppConfig.mockResolvedValue({
       registration: { allowedDomains: ['example.com'] },
@@ -890,6 +893,7 @@ describe('requestPasswordReset', () => {
 
     const req = { body: { email: 'user@example.com' }, ip: '127.0.0.1' };
     await requestPasswordReset(req);
+    await settlePasswordResetDeliveries();
 
     expect(resolveAppConfigForUser).toHaveBeenCalledWith(getAppConfig, user);
   });
@@ -899,7 +903,9 @@ describe('requestPasswordReset', () => {
 
     const req = { body: { email: 'user@example.com' }, ip: '127.0.0.1' };
     await requestPasswordReset(req);
+    await settlePasswordResetDeliveries();
 
+    expect(findUser).toHaveBeenCalled();
     expect(resolveAppConfigForUser).not.toHaveBeenCalled();
   });
 
@@ -915,9 +921,11 @@ describe('requestPasswordReset', () => {
 
     const req = { body: { email: 'user@example.com' }, ip: '127.0.0.1' };
     const result = await requestPasswordReset(req);
+    await settlePasswordResetDeliveries();
 
     expect(result).not.toBeInstanceOf(Error);
     expect(result.message).toContain('If an account with that email exists');
+    expect(createToken).not.toHaveBeenCalled();
   });
 
   it('should only delete existing password reset tokens when issuing a new reset link', async () => {
@@ -927,6 +935,7 @@ describe('requestPasswordReset', () => {
 
     const req = { body: { email: 'user@example.com' }, ip: '127.0.0.1' };
     await requestPasswordReset(req);
+    await settlePasswordResetDeliveries();
 
     expect(deleteTokens).toHaveBeenCalledWith({
       userId: user._id,

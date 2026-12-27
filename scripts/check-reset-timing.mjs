@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Checks that every password-reset answer takes the same time, whether or not the account exists
- * (console #318). It times the real routers (api/test/timing/passwordReset.timing.js) and compares
- * the medians of the cases on each route:
+ * Checks that no password-reset case skips the work the others do (console #318): it times the
+ * real routers (api/test/timing/passwordReset.timing.js) and compares the medians of the cases on
+ * each route. A gap the size of a skipped hash or compare fails it; smaller differences pass. The
+ * cases:
  * - the request route: an account, no account, an account that signs in elsewhere, a non-string
  *   address, a tenant account, and a tenant account its tenant's domain rule blocks;
  * - the submission route: a wrong token, no link, no account, a spent link and an expired link.
@@ -21,7 +22,8 @@
  *   npm run check:reset-timing
  *   npm run check:reset-timing -- --requests 50 --attempts 3
  * MINDSTONE_SMOKE_PORT_BASE, when set, puts the app on base+20 and its database on base+30, or on
- * the next free port after each (up to 10); a port in use is never taken from its holder.
+ * the next free port after each (up to 10); a port in use is never taken from its holder. Each
+ * attempt prints the two ports it used, and a run outside those ranges fails (its own self-test).
  */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -119,6 +121,7 @@ for (let attempt = 1; attempt <= options.attempts && !passed; attempt += 1) {
     failedRuns += 1;
     continue;
   }
+  console.log(`  ports: app ${result.ports?.app}, database ${result.ports?.database}`);
   const request = judge('request', result.request);
   const submit = judge('submit', result.submit);
   passed = request && submit;

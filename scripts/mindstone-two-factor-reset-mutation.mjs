@@ -12,9 +12,10 @@
  *   while its e-mail and last credential change are what the link was issued against; a link with
  *   no e-mail is refused; an account that signs in elsewhere is never given a password by a reset;
  * - console #318: every reset answer follows the same work, whether or not the account exists. A
- *   request mints and hashes one token and runs both deletes for every account and for none; a
- *   submission runs both token reads and one compare at a link's cost, with or without a link; both
- *   e-mails are sent after the answer; a reset link is accepted only before it expires.
+ *   request's answer is written after one token is minted and hashed, and before the lookup, the
+ *   deletes, the store and the send, which run for every account and for none; a submission runs
+ *   both token reads and one compare at a link's cost, with or without a link; both e-mails are
+ *   sent after the answer; a reset link is accepted only before it expires.
  * Each mutant breaks one part in the real code; a row named for it must then fail on an assertion. A
  * mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -147,6 +148,8 @@ const W3 = WORK(
 const W4 = WORK(
   'W4: a reset is answered before its notice is sent, and the link is gone by the answer',
 );
+const W6 = (account) =>
+  WORK(`W6: a reset request for ${account} is answered before any lookup, write or send starts`);
 const CODE = (row) => `backup-code form validation ${row}`;
 const PAGE = (row) => `RequestPasswordReset ${row}`;
 
@@ -393,7 +396,7 @@ const MUTANTS = [
     file: RESET_REQUEST,
     find: '  deps.trackDelivery?.(delivery);\n  return { message: PASSWORD_RESET_REQUEST_MESSAGE };',
     replace:
-      '  deps.trackDelivery?.(delivery);\n  return { message: PASSWORD_RESET_REQUEST_MESSAGE, link: `${clientUrl}/reset-password?token=${resetToken}&userId=${recipient._id}` } as { message: string };',
+      '  deps.trackDelivery?.(delivery);\n  return { message: PASSWORD_RESET_REQUEST_MESSAGE, link: `${clientUrl}/reset-password?token=${resetToken}` } as { message: string };',
     run: DELIVERY_SPEC,
     kills: [R3B],
   },
@@ -431,7 +434,7 @@ const MUTANTS = [
     id: 'B1',
     name: "a fresh link does not store the account's e-mail",
     file: RESET_REQUEST,
-    find: '    email: recipient.email.toLowerCase(),\n',
+    find: '      email: recipient.email.toLowerCase(),\n',
     replace: '',
     run: BINDING_SPEC,
     kills: [R4A],
@@ -585,21 +588,21 @@ const MUTANTS = [
   // Console #318: every reset answer follows the same work, whether or not the account exists.
   {
     id: 'M1',
-    name: 'a reset request skips the work for an unknown account',
+    name: 'a reset request looks up the account first and skips the work for an unknown one',
     file: RESET_REQUEST,
-    find: '  const recipient = user && isLocalAccount(user) ? user : null;\n',
+    find: '  const [resetToken, hash] = await deps.createTokenHash();\n  const stored',
     replace:
-      '  if (!user) {\n    return { message: PASSWORD_RESET_REQUEST_MESSAGE };\n  }\n  const recipient = user && isLocalAccount(user) ? user : null;\n',
+      '  if (!(await findAccount())) {\n    return { message: PASSWORD_RESET_REQUEST_MESSAGE };\n  }\n  const [resetToken, hash] = await deps.createTokenHash();\n  const stored',
     run: SAME_WORK_SPEC,
     kills: [W1('no account')],
   },
   {
     id: 'M2',
-    name: 'a reset request skips the work for an account that signs in elsewhere',
+    name: 'a reset request looks up the account first and skips the work for one that signs in elsewhere',
     file: RESET_REQUEST,
-    find: '  const recipient = user && isLocalAccount(user) ? user : null;\n',
+    find: '  const [resetToken, hash] = await deps.createTokenHash();\n  const stored',
     replace:
-      '  if (user && !isLocalAccount(user)) {\n    return { message: PASSWORD_RESET_REQUEST_MESSAGE };\n  }\n  const recipient = user && isLocalAccount(user) ? user : null;\n',
+      '  const found = await findAccount();\n  if (found && !isLocalAccount(found)) {\n    return { message: PASSWORD_RESET_REQUEST_MESSAGE };\n  }\n  const [resetToken, hash] = await deps.createTokenHash();\n  const stored',
     run: SAME_WORK_SPEC,
     kills: [W1('an account that signs in elsewhere')],
   },
@@ -616,11 +619,11 @@ const MUTANTS = [
   },
   {
     id: 'M4',
-    name: 'a reset request that issues no link skips the mint and its hash',
+    name: 'a reset request with no recipient skips the deletes',
     file: RESET_REQUEST,
-    find: 'const [resetToken, hash] = await deps.createTokenHash();',
+    find: '    const userId = recipient ? recipient._id : new Types.ObjectId();\n',
     replace:
-      "const [resetToken, hash] = recipient ? await deps.createTokenHash() : (['', ''] as [string, string]);",
+      '    const userId = recipient ? recipient._id : new Types.ObjectId();\n    if (!recipient) {\n      return null;\n    }\n',
     run: SAME_WORK_SPEC,
     kills: [W1('no account'), W1('an account that signs in elsewhere')],
   },
@@ -640,7 +643,7 @@ const MUTANTS = [
     find: '  deps.trackDelivery?.(delivery);\n',
     replace: '  deps.trackDelivery?.(delivery);\n  await delivery;\n',
     run: SAME_WORK_SPEC,
-    kills: [W3],
+    kills: [W3, W6('an account')],
   },
   {
     id: 'M6',
@@ -682,10 +685,10 @@ const MUTANTS = [
   },
   {
     id: 'M11',
-    name: "a reset request its tenant's domain rule blocks skips the work",
+    name: "a reset request its tenant's domain rule blocks skips the deletes",
     file: AUTH_SERVICE,
-    find: '    recipient = null;\n',
-    replace: `    return { message: ${GENERIC_RESET_ANSWER} };\n`,
+    find: '    return null;\n  }\n  return user;\n};',
+    replace: "    throw new Error('blocked');\n  }\n  return user;\n};",
     run: SAME_WORK_SPEC,
     kills: [W1("a tenant account its tenant's domain rule blocks")],
   },
@@ -707,6 +710,34 @@ const MUTANTS = [
     replace: '  if (!resetToken) {',
     run: BINDING_SPEC,
     kills: [R4K],
+  },
+  {
+    id: 'M14',
+    name: 'a reset request waits for the account lookup before answering',
+    file: RESET_REQUEST,
+    find: '  const [resetToken, hash] = await deps.createTokenHash();\n  const stored',
+    replace:
+      '  await findAccount();\n  const [resetToken, hash] = await deps.createTokenHash();\n  const stored',
+    run: SAME_WORK_SPEC,
+    kills: [W6('an account'), W6('no account')],
+  },
+  {
+    id: 'M15',
+    name: 'a reset request waits for the token store before answering',
+    file: RESET_REQUEST,
+    find: '  const stored = storeResetLink(deps, findAccount, hash);',
+    replace: '  const stored = Promise.resolve(await storeResetLink(deps, findAccount, hash));',
+    run: SAME_WORK_SPEC,
+    kills: [W6('an account'), W6('a tenant account')],
+  },
+  {
+    id: 'M16',
+    name: 'the work after a reset answer starts in the same turn as the answer',
+    file: RESET_REQUEST,
+    find: 'new Promise((resolve) => setImmediate(resolve));',
+    replace: 'Promise.resolve();',
+    run: SAME_WORK_SPEC,
+    kills: [W6('an account'), W6('no account')],
   },
   // A password signs in only an account that signs in with a password.
   {

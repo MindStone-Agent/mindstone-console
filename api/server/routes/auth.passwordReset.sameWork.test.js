@@ -1,9 +1,11 @@
 /**
  * Every password-reset answer follows the same work, whether or not the account exists (console
- * #318). A reset request mints one token, hashes it once at a link's cost and runs both token
- * deletes, for every account and for none; only an account that gets a link stores the token. A
- * reset submission runs both token reads and one compare at a link's cost, with or without a
- * link. Both e-mails are sent after the answer, and a failed send still leaves no usable link.
+ * #318). A reset request's answer is written after one token is minted and hashed at a link's cost
+ * and before anything that depends on the account: the lookup, both token deletes, the store and
+ * the send all start after it, for every account and for none; only an account that gets a link
+ * stores the token. A reset submission runs both token reads and one compare at a link's cost,
+ * with or without a link. Both e-mails are sent after the answer, and a failed send still leaves
+ * no usable link.
  *
  * These rows count the work; they don't time it, so they hold on any runner. The timing itself is
  * measured by `npm run check:reset-timing`.
@@ -44,33 +46,60 @@ jest.mock('~/server/middleware', () => {
   };
 });
 
+/**
+ * Each lookup, write and send that depends on the account, and each answer written, in the order
+ * they start.
+ */
+const mockEvents = [];
 const mockSendEmail = jest.fn();
 jest.mock('~/server/utils', () => ({
   ...jest.requireActual('~/server/utils'),
-  sendEmail: (...args) => mockSendEmail(...args),
+  sendEmail: (...args) => {
+    mockEvents.push('sendEmail');
+    return mockSendEmail(...args);
+  },
 }));
 
 const BLOCKING_TENANT = 'tenant-blocking';
 jest.mock('~/server/services/Config', () => ({
   ...jest.requireActual('~/server/services/Config'),
-  getAppConfig: jest.fn(async (options) =>
-    options?.tenantId === 'tenant-blocking'
+  getAppConfig: jest.fn(async (options) => {
+    if (options?.tenantId) {
+      mockEvents.push('tenantConfig');
+    }
+    return options?.tenantId === 'tenant-blocking'
       ? { registration: { allowedDomains: ['elsewhere.example'] } }
-      : {},
-  ),
+      : {};
+  }),
 }));
 
-/** Spies on the real token reads and deletes: each call is recorded, then runs as it would. */
+/**
+ * Spies on the real account lookup and the real token reads, deletes and store: each call is
+ * recorded, then runs as it would. A row can hold the store open until it releases it.
+ */
 const mockTokenCalls = [];
+let mockStoreHold = null;
 jest.mock('~/models', () => {
   const actual = jest.requireActual('~/models');
   const spy =
     (name) =>
     (...args) => {
       mockTokenCalls.push([name, args[0]]);
+      if (name !== 'findToken') {
+        mockEvents.push(name);
+      }
+      if (name === 'createToken' && mockStoreHold) {
+        return mockStoreHold.then(() => actual[name](...args));
+      }
       return actual[name](...args);
     };
-  return { ...actual, findToken: spy('findToken'), deleteTokens: spy('deleteTokens') };
+  return {
+    ...actual,
+    findUser: spy('findUser'),
+    findToken: spy('findToken'),
+    deleteTokens: spy('deleteTokens'),
+    createToken: spy('createToken'),
+  };
 });
 
 const { createModels } = require('@librechat/data-schemas');
@@ -102,6 +131,15 @@ describe('every password-reset answer follows the same work', () => {
     await User.init();
     app = express();
     app.use(express.json());
+    /** Records when an answer is written, in the same order as the spies' events. */
+    app.use((_req, res, next) => {
+      const end = res.end;
+      res.end = function (...args) {
+        mockEvents.push('answer');
+        return end.apply(this, args);
+      };
+      next();
+    });
     app.use('/api/auth', authRouter);
   });
 
@@ -134,11 +172,16 @@ describe('every password-reset answer follows the same work', () => {
 
   afterEach(async () => {
     heldMailers.splice(0).forEach((held) => held.release?.());
+    releaseStore?.();
+    mockStoreHold = null;
     await settlePasswordResetDeliveries();
     hashSync.mockRestore();
     compareSync.mockRestore();
     getRandomValues.mockRestore();
   });
+
+  /** Releases a store a row holds open. */
+  let releaseStore = null;
 
   /** Clears every count, so the next request's work is all that is counted. */
   const startCounting = () => {
@@ -164,13 +207,14 @@ describe('every password-reset answer follows the same work', () => {
   const linkHashes = () =>
     hashSync.mock.calls.filter(([token, cost]) => /^[a-f\d]{64}$/.test(token) && cost === 10);
 
+  /** Each case: its label, the address, whether it gets a link, and whether it reads a tenant's config. */
   const requestCases = [
-    ['an account', 'person@example.com', true],
-    ['no account', 'nobody@example.com', false],
-    ['an account that signs in elsewhere', 'sso@example.com', false],
-    ['a non-string address', { address: 'person@example.com' }, false],
-    ['a tenant account', 'tenant@example.com', true],
-    ["a tenant account its tenant's domain rule blocks", 'blocked@example.com', false],
+    ['an account', 'person@example.com', true, false],
+    ['no account', 'nobody@example.com', false, false],
+    ['an account that signs in elsewhere', 'sso@example.com', false, false],
+    ['a non-string address', { address: 'person@example.com' }, false, false],
+    ['a tenant account', 'tenant@example.com', true, true],
+    ["a tenant account its tenant's domain rule blocks", 'blocked@example.com', false, true],
   ];
 
   it.each(requestCases)(
@@ -191,6 +235,7 @@ describe('every password-reset answer follows the same work', () => {
 
       startCounting();
       const answer = await ask(email);
+      await settlePasswordResetDeliveries();
 
       expect(answer.status).toBe(200);
       expect(answer.text).toBe(unknown.text);
@@ -205,6 +250,40 @@ describe('every password-reset answer follows the same work', () => {
       ]);
       expect(await Token.countDocuments()).toBe(tokensBefore + (getsLink ? 1 : 0));
       expect(mockSendEmail).toHaveBeenCalledTimes(getsLink ? 1 : 0);
+    },
+  );
+
+  it.each(requestCases)(
+    'W6: a reset request for %s is answered before any lookup, write or send starts',
+    async (_label, email, getsLink, readsTenant) => {
+      await User.create({
+        email: 'sso@example.com',
+        role: 'USER',
+        provider: 'openid',
+        openidId: 's',
+      });
+      await makeAccount({ email: 'tenant@example.com', tenantId: 'tenant-a' });
+      await makeAccount({ email: 'blocked@example.com', tenantId: BLOCKING_TENANT });
+      mockStoreHold = new Promise((resolve) => {
+        releaseStore = resolve;
+      });
+      mockEvents.length = 0;
+
+      const answer = await answerOrHeld(ask(email));
+
+      expect(answer).not.toBe('held');
+      expect(answer.body).toEqual({ message: GENERIC });
+      expect(mockEvents.indexOf('answer')).toBe(0);
+
+      releaseStore();
+      await settlePasswordResetDeliveries();
+      const after = mockEvents.slice(1);
+      const named = typeof email === 'string';
+      expect(after.filter((event) => event === 'findUser')).toHaveLength(named ? 1 : 0);
+      expect(after.filter((event) => event === 'deleteTokens')).toHaveLength(2);
+      expect(after.filter((event) => event === 'createToken')).toHaveLength(getsLink ? 1 : 0);
+      expect(after.filter((event) => event === 'sendEmail')).toHaveLength(getsLink ? 1 : 0);
+      expect(after.includes('tenantConfig')).toBe(readsTenant);
     },
   );
 
@@ -282,12 +361,14 @@ describe('every password-reset answer follows the same work', () => {
   const holdMailer = () => {
     const held = {};
     heldMailers.push(held);
-    mockSendEmail.mockImplementation(
-      () =>
-        new Promise((resolve) => {
+    held.called = new Promise((resolveCalled) => {
+      mockSendEmail.mockImplementation(() => {
+        resolveCalled();
+        return new Promise((resolve) => {
           held.release = () => resolve({});
-        }),
-    );
+        });
+      });
+    });
     return held;
   };
 
@@ -298,6 +379,7 @@ describe('every password-reset answer follows the same work', () => {
     expect(answer).not.toBe('held');
     expect(answer.status).toBe(200);
     expect(answer.body).toEqual({ message: GENERIC });
+    await held.called;
     expect(mockSendEmail).toHaveBeenCalledTimes(1);
 
     held.release();

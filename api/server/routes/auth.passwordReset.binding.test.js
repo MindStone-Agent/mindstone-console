@@ -77,6 +77,7 @@ jest.mock('~/models', () => {
 
 const { createModels } = require('@librechat/data-schemas');
 const db = require('~/models');
+const { settlePasswordResetDeliveries } = require('~/server/services/AuthService');
 const authRouter = require('./auth');
 
 const OLD = 'old-password-1';
@@ -153,6 +154,8 @@ describe('a reset link is bound to its account', () => {
       .post('/api/auth/requestPasswordReset')
       .send({ email: user.email });
     expect(answer.status).toBe(200);
+    // The lookup, the store and the send run after the answer.
+    await settlePasswordResetDeliveries();
     const { payload } = mockSendEmail.mock.calls.at(-1)[0];
     return new URL(payload.link).searchParams.get('token');
   };

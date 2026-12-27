@@ -6,17 +6,21 @@ jest.mock('@librechat/data-schemas', () => ({
   logger: { info: jest.fn(), error: jest.fn() },
 }));
 
+type Account = Awaited<ReturnType<PasswordResetRequestInput['findAccount']>>;
+
 const secret = 'private-reset-secret';
 const hash = 'private-reset-hash';
+const account: Account = { _id: 'user-reset', email: 'User@example.com', name: 'User' };
+const lookup = (user: Account) => jest.fn(async () => user);
 const input: PasswordResetRequestInput = {
-  user: { _id: 'user-reset', email: 'User@example.com', name: 'User' },
+  findAccount: lookup(account),
   emailEnabled: true,
   clientUrl: 'https://chat.example.com',
   appName: 'LibreChat',
 };
 const response = { message: PASSWORD_RESET_REQUEST_MESSAGE };
 
-/** E-mails sent after the answer, so a row can wait for them to settle. */
+/** The work each request does after its answer, so a row can wait for it to settle. */
 let deliveries: Promise<void>[] = [];
 const settled = () => Promise.all(deliveries);
 
@@ -46,13 +50,16 @@ beforeEach(() => {
 
 describe('issuePasswordReset', () => {
   // Unreachable from the routes: with no e-mail the reset gate answers first, the same for all.
-  it.each([input.user, null])('does nothing without email delivery (account: %p)', async (user) => {
+  it.each([account, null])('does nothing without email delivery (account: %p)', async (user) => {
     const deps = createDeps();
+    const findAccount = lookup(user);
 
     await expect(
-      issuePasswordReset(deps, { ...input, user, emailEnabled: false }),
+      issuePasswordReset(deps, { ...input, findAccount, emailEnabled: false }),
     ).resolves.toEqual(response);
+    await settled();
 
+    expect(findAccount).not.toHaveBeenCalled();
     expect(deps.createTokenHash).not.toHaveBeenCalled();
     expect(deps.createToken).not.toHaveBeenCalled();
     expect(deps.deleteTokens).not.toHaveBeenCalled();
@@ -61,10 +68,29 @@ describe('issuePasswordReset', () => {
     expect(loggedText()).not.toContain(hash);
   });
 
+  it('answers after the mint and its hash, and before the account is looked up', async () => {
+    const deps = createDeps();
+    const findAccount = lookup(account);
+
+    await expect(issuePasswordReset(deps, { ...input, findAccount })).resolves.toEqual(response);
+
+    expect(deps.createTokenHash).toHaveBeenCalledTimes(1);
+    expect(findAccount).not.toHaveBeenCalled();
+    expect(deps.deleteTokens).not.toHaveBeenCalled();
+    expect(deps.createToken).not.toHaveBeenCalled();
+    expect(deps.sendEmail).not.toHaveBeenCalled();
+    await settled();
+    expect(findAccount).toHaveBeenCalledTimes(1);
+    expect(deps.sendEmail).toHaveBeenCalledTimes(1);
+  });
+
   it('does the same work for an unknown account, and issues it no credential', async () => {
     const deps = createDeps();
 
-    await expect(issuePasswordReset(deps, { ...input, user: null })).resolves.toEqual(response);
+    await expect(
+      issuePasswordReset(deps, { ...input, findAccount: lookup(null) }),
+    ).resolves.toEqual(response);
+    await settled();
 
     expect(deps.createTokenHash).toHaveBeenCalledTimes(1);
     expect(deps.deleteTokens).toHaveBeenCalledTimes(2);
@@ -75,16 +101,16 @@ describe('issuePasswordReset', () => {
     expect(String(typed.userId)).not.toBe('user-reset');
     expect(deps.createToken).not.toHaveBeenCalled();
     expect(deps.sendEmail).not.toHaveBeenCalled();
-    expect(deps.trackDelivery).not.toHaveBeenCalled();
   });
 
   it.each(['openid', 'saml', 'google', 'ldap'])(
     'answers a %s account identically without sending a link',
     async (provider) => {
       const deps = createDeps();
-      const user = { _id: 'user-reset', email: 'User@example.com', provider };
+      const findAccount = lookup({ _id: 'user-reset', email: 'User@example.com', provider });
 
-      await expect(issuePasswordReset(deps, { ...input, user })).resolves.toEqual(response);
+      await expect(issuePasswordReset(deps, { ...input, findAccount })).resolves.toEqual(response);
+      await settled();
 
       expect(deps.createToken).not.toHaveBeenCalled();
       expect(deps.sendEmail).not.toHaveBeenCalled();
@@ -95,9 +121,10 @@ describe('issuePasswordReset', () => {
     'sends a link to an account whose provider is %p',
     async (provider) => {
       const deps = createDeps();
-      const user = { _id: 'user-reset', email: 'User@example.com', provider };
+      const findAccount = lookup({ _id: 'user-reset', email: 'User@example.com', provider });
 
-      await expect(issuePasswordReset(deps, { ...input, user })).resolves.toEqual(response);
+      await expect(issuePasswordReset(deps, { ...input, findAccount })).resolves.toEqual(response);
+      await settled();
 
       expect(deps.sendEmail).toHaveBeenCalled();
     },
@@ -107,6 +134,7 @@ describe('issuePasswordReset', () => {
     const deps = createDeps();
 
     await expect(issuePasswordReset(deps, input)).resolves.toEqual(response);
+    await settled();
 
     expect(deps.createToken).toHaveBeenCalledWith({
       userId: 'user-reset',
@@ -137,6 +165,35 @@ describe('issuePasswordReset', () => {
     expect(loggedText()).not.toContain(secret);
     expect(loggedText()).not.toContain(hash);
   });
+
+  it.each([
+    ['the lookup', 'findAccount'],
+    ['a delete', 'deleteTokens'],
+    ['the store', 'createToken'],
+  ])(
+    'logs a failure of %s after the answer and issues no link, without its content',
+    async (_label, step) => {
+      const deps = createDeps();
+      const failure = Object.assign(new Error(`database said token=${secret} hash=${hash}`), {
+        code: 11000,
+      });
+      const findAccount =
+        step === 'findAccount' ? jest.fn(async () => Promise.reject(failure)) : lookup(account);
+      if (step === 'deleteTokens') deps.deleteTokens.mockRejectedValueOnce(failure);
+      if (step === 'createToken') deps.createToken.mockRejectedValueOnce(failure);
+
+      await expect(issuePasswordReset(deps, { ...input, findAccount })).resolves.toEqual(response);
+      await settled();
+
+      expect(deps.sendEmail).not.toHaveBeenCalled();
+      expect(logger.error).toHaveBeenCalledWith(
+        '[requestPasswordReset] Reset link not issued',
+        expect.objectContaining({ type: 'Error' }),
+      );
+      expect(loggedText()).not.toContain(secret);
+      expect(loggedText()).not.toContain(hash);
+    },
+  );
 
   it('revokes only the undelivered token and hides provider error content', async () => {
     const deps = createDeps();

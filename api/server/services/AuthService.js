@@ -87,7 +87,10 @@ const findPasswordResetToken = async (userId) => {
   return resetToken;
 };
 
-/** Reset e-mails sent after their answer and not yet settled. Each one settles without rejecting. */
+/**
+ * Reset work started after its answer and not yet settled: a request's lookup, store and e-mail,
+ * and the notice after a reset. Each one settles without rejecting.
+ */
 const pendingResetEmails = new Set();
 
 /** @param {Promise<void>} delivery */
@@ -98,8 +101,8 @@ const trackResetEmail = (delivery) => {
 };
 
 /**
- * Resolves once every reset e-mail started so far has settled. The answers never wait for one;
- * tests use this to see what a send left behind.
+ * Resolves once all the reset work started after an answer so far has settled. The answers never
+ * wait for it; tests use this to see what that work left behind.
  * @returns {Promise<void>}
  */
 const settlePasswordResetDeliveries = async () => {
@@ -500,17 +503,44 @@ const registerUser = async (user, additionalData = {}) => {
 };
 
 /**
+ * The account a reset link goes to, or null. It runs only after the answer (see
+ * `issuePasswordReset`). A tenant's own config is read for a tenant account, and its domain rule
+ * blocks the link, not the work: a blocked account resolves to null, the same as no account.
+ *
+ * @param {string | null} address
+ * @param {object} baseConfig
+ * @param {string} ip
+ */
+const findResetRecipient = async (address, baseConfig, ip) => {
+  if (address === null) {
+    return null;
+  }
+  const user = await findUser({ email: address }, 'email _id role tenantId provider');
+  let appConfig = baseConfig;
+  if (user?.tenantId) {
+    try {
+      appConfig = await resolveAppConfigForUser(getAppConfig, user);
+    } catch (err) {
+      logger.error('[requestPasswordReset] Failed to resolve tenant config, using base:', err);
+    }
+  }
+  if (!isEmailDomainAllowed(address, appConfig?.registration?.allowedDomains)) {
+    logger.warn(
+      `[requestPasswordReset] Tenant config blocked domain [Email: ${address}] [IP: ${ip}]`,
+    );
+    return null;
+  }
+  return user;
+};
+
+/**
  * Request password reset.
  *
- * Uses a two-phase domain check: fast-fail with the memory-cached base config
- * (zero DB queries) to block globally denied domains before user lookup, then
- * re-check with tenant-scoped config after user lookup so tenant-specific
- * restrictions are enforced.
- *
- * Phase 1 (base check) returns an Error (HTTP 400) — this intentionally reveals
- * that the domain is globally blocked, but fires before any DB lookup so it
- * cannot confirm user existence. Phase 2 (tenant check) returns the generic
- * success message (HTTP 200) to prevent user-enumeration via status codes.
+ * The answer depends only on the request's own input. The memory-cached base config's domain
+ * check (zero DB queries) answers HTTP 400 for a globally denied domain; this reveals that the
+ * domain is blocked, but not whether an account exists. Every other request gets the generic
+ * message after the same work, and everything that depends on the account (the lookup, the
+ * tenant's config and domain rule, the token deletes, the store and the e-mail) runs after it.
  *
  * @param {ServerRequest} req
  */
@@ -536,31 +566,10 @@ const requestPasswordReset = async (req) => {
     return error;
   }
 
-  const user =
-    address === null
-      ? null
-      : await findUser({ email: address }, 'email _id role tenantId provider');
-  let appConfig = baseConfig;
-  if (user?.tenantId) {
-    try {
-      appConfig = await resolveAppConfigForUser(getAppConfig, user);
-    } catch (err) {
-      logger.error('[requestPasswordReset] Failed to resolve tenant config, using base:', err);
-    }
-  }
-
-  /** A tenant's domain rule blocks the link, not the work: the request still does all of it. */
-  let recipient = user;
-  if (address !== null && !isEmailDomainAllowed(address, appConfig?.registration?.allowedDomains)) {
-    logger.warn(
-      `[requestPasswordReset] Tenant config blocked domain [Email: ${address}] [IP: ${req.ip}]`,
-    );
-    recipient = null;
-  }
   return issuePasswordReset(
     { deleteTokens, createToken, createTokenHash, sendEmail, trackDelivery: trackResetEmail },
     {
-      user: recipient,
+      findAccount: () => findResetRecipient(address, baseConfig, req.ip),
       emailEnabled: checkEmailConfig(),
       clientUrl: domains.client,
       appName: process.env.APP_TITLE || 'LibreChat',
