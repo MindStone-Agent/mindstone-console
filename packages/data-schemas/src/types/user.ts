@@ -36,6 +36,8 @@ export interface IUser extends Document {
   openidIssuer?: string;
   twoFactorEnabled?: boolean;
   totpSecret?: string;
+  /** The time step of the last authenticator code accepted for `totpSecret`. */
+  totpLastStep?: number;
   backupCodes?: Array<{
     codeHash: string;
     used: boolean;

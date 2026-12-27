@@ -116,6 +116,8 @@ jest.mock('~/strategies/validators', () => ({
     })),
   },
 }));
+/** Console #316: the ban read is the minting door's; no account here is banned. */
+jest.mock('~/cache/accountBan', () => jest.fn().mockResolvedValue(false));
 jest.mock('~/server/services/Config', () => ({ getAppConfig: jest.fn() }));
 jest.mock('~/server/utils', () => ({ sendEmail: jest.fn() }));
 

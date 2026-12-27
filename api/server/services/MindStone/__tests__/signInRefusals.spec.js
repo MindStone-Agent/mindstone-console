@@ -29,6 +29,8 @@ jest.mock('@librechat/api', () => ({
     .hasLocalPassword,
 }));
 
+/** Console #316: the ban read is the minting door's; no account here is banned. */
+jest.mock('~/cache/accountBan', () => jest.fn().mockResolvedValue(false));
 jest.mock('~/models', () => ({
   findUser: jest.fn(),
   updateUser: jest.fn(async () => ({})),

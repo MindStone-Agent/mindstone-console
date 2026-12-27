@@ -15,7 +15,11 @@
  *   request's answer is written after one token is minted and hashed, and before the lookup, the
  *   deletes, the store and the send, which run for every account and for none; a submission runs
  *   both token reads and one compare at a link's cost, with or without a link; both e-mails are
- *   sent after the answer; a reset link is accepted only before it expires.
+ *   sent after the answer; a reset link is accepted only before it expires;
+ * - console #317: an authenticator code is accepted once, on every route that checks one. Its time
+ *   step is recorded in the same atomic write that accepts it, only when later than the last one for
+ *   the same secret; a second use gets the route's wrong-code answer; the stored step is not
+ *   selected by default, and no answer that returns an account includes it.
  * Each mutant breaks one part in the real code; a row named for it must then fail on an assertion. A
  * mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -61,6 +65,10 @@ const RESET_PAGE = 'client/src/components/Auth/RequestPasswordReset.tsx';
 const LOCAL_STRATEGY = 'api/strategies/localStrategy.js';
 const PASSWORD = 'packages/api/src/auth/password.ts';
 const RESET_SCRIPT = 'config/reset-password.js';
+const SERVICE = 'api/server/services/twoFactorService.js';
+const SIGN_IN = 'api/server/controllers/auth/TwoFactorAuthController.js';
+const USER_CONTROLLER = 'api/server/controllers/UserController.js';
+const USER_SCHEMA = 'packages/data-schemas/src/schema/user.ts';
 
 const apiSpec = (spec) => ({ cwd: join(ROOT, 'api'), spec });
 const clientSpec = (spec) => ({
@@ -77,6 +85,8 @@ const SAME_WORK_SPEC = apiSpec('server/routes/auth.passwordReset.sameWork.test.j
 const CONFIG_SPEC = apiSpec('server/routes/__tests__/config.spec.js');
 const CODE_INPUT_SPEC = clientSpec('src/components/Auth/__tests__/BackupCodeInput.spec.tsx');
 const RESET_PAGE_SPEC = clientSpec('src/components/Auth/__tests__/RequestPasswordReset.spec.tsx');
+const ONCE_SPEC = apiSpec('server/routes/auth.twoFactor.once.test.js');
+const FIELD_SPEC = apiSpec('server/routes/auth.twoFactor.field.test.js');
 
 const R1 = (row) => `two-factor credentials through the real auth router ${row}`;
 const R1A = R1('R1a: a new secret is 160 bits, and the stored one is that secret');
@@ -137,7 +147,7 @@ const R5A = (provider) =>
 const R5B = R5(
   'R5b: an account that signs in with single sign-on then signs in only with single sign-on',
 );
-const WORK = (row) => `every password-reset answer follows the same work ${row}`;
+const WORK =(row) => `every password-reset answer follows the same work ${row}`;
 const W1 = (account) =>
   WORK(`W1: a reset request for ${account} mints one token, hashes it once and runs both deletes`);
 const W2 = (link) =>
@@ -150,6 +160,64 @@ const W4 = WORK(
 );
 const W6 = (account) =>
   WORK(`W6: a reset request for ${account} is answered before any lookup, write or send starts`);
+const ONCE =(row) => `an authenticator code is accepted once ${row}`;
+const P = {
+  signIn: 'P1 sign-in',
+  enable: 'P2 enable (re-enroll)',
+  verify: 'P3 verify (live secret)',
+  confirm: 'P4 confirm (live secret)',
+  staged: 'P5 confirm (staged secret)',
+  disable: 'P6 disable',
+  regenerate: 'P7 regenerate backup codes',
+  remove: 'P8 delete account',
+};
+const AA = (path) => ONCE(`A-a: ${path} accepts a fresh code and records its step`);
+const AB = (path) =>
+  ONCE(`A-b: ${path} refuses the same code again with its wrong-code answer, and changes nothing`);
+const AC = (path) => ONCE(`A-c: ${path} admits one of two requests sent at once with one code`);
+const Z1 = (path) =>
+  ONCE(
+    `Z1: ${path} refuses a code for an earlier step than the stored one with its wrong-code answer, and changes nothing`,
+  );
+const EVERY_AB = Object.values(P).map(AB);
+const X1 = (route) =>
+  ONCE(`X1: a code accepted at sign-in is refused at ${route} with its wrong-code answer`);
+const D1 = ONCE(
+  'D1: a code one step behind is accepted, then the current one, then not the behind one again',
+);
+const D3 = ONCE('D3: the window stays one step either side, and a refused code records nothing');
+const V1 = ONCE(
+  'V1: a setup verifies and confirms with one code, and records its step once, at confirm',
+);
+const E1 = ONCE('E1: the code that confirmed a first setup does not then sign in');
+const E2 = ONCE(
+  "E2: re-enrolling keeps the live step until confirm, which replaces it with the confirming code's step",
+);
+const E3 = ONCE(
+  'E3: a sign-in that read the old secret before a re-enroll confirmed is refused after it',
+);
+const B1 = (route) =>
+  ONCE(
+    `B1: at ${route} a used code sent with a good backup code is refused, and the backup code stays unspent`,
+  );
+const K1 = (shape) =>
+  ONCE(`K1: a sign-in with a ${shape} secret gets the wrong-code answer, not a server error`);
+const FIELD = (row) =>
+  `the stored step of the last accepted code is absent from every answer that returns an account ${row}`;
+const F1 = [
+  FIELD('F1a: the two-factor sign-in answer does not carry the step'),
+  FIELD(
+    'F1b: a password sign-in answer does not carry the step, with two-factor on or after it is turned off',
+  ),
+  FIELD('F1c: the refresh answer does not carry the step'),
+  FIELD('F1d: GET /api/user does not carry the step'),
+  FIELD("F1e: the admin account reads do not carry the step, nor an Admin's own sign-in check"),
+  FIELD('F1f: no two-factor route answer carries the step'),
+];
+/** A route's own code check made to check without recording: its token is only matched. */
+const checkOnly = (account, service = '') =>
+  `token ? { verified: await ${service}matchesStagedTOTP(await ${service}getTOTPSecret(${account}.totpSecret), token) } : `;
+const SERVICE_REQUIRE = "require('~/server/services/twoFactorService').";
 const CODE = (row) => `backup-code form validation ${row}`;
 const PAGE = (row) => `RequestPasswordReset ${row}`;
 
@@ -766,6 +834,237 @@ const MUTANTS = [
     replace: 'return true;',
     run: LOCAL_SPEC,
     kills: [R5A('openid'), R5A('ldap'), R5B],
+  },
+  // Console #317: an authenticator code is accepted once, on every route that checks one.
+  {
+    id: 'O1',
+    name: 'sign-in accepts a code without recording its step',
+    file: SIGN_IN,
+    find: 'isVerified = await acceptTOTP({ user, secret, token });',
+    replace: `isVerified = await ${SERVICE_REQUIRE}matchesStagedTOTP(secret, token);`,
+    run: ONCE_SPEC,
+    kills: [AB(P.signIn), AC(P.signIn), X1('disable')],
+  },
+  {
+    id: 'O2',
+    name: 're-enrolling accepts a code without recording its step',
+    file: CONTROLLER,
+    find: 'const result = await verifyOTPOrBackupCode({ user: existingUser, token, backupCode });',
+    replace: `const result = ${checkOnly('existingUser')}await verifyOTPOrBackupCode({ user: existingUser, token, backupCode });`,
+    run: ONCE_SPEC,
+    kills: [AB(P.enable), AC(P.enable)],
+  },
+  {
+    id: 'O3',
+    name: 'verify accepts a live-secret code without recording its step',
+    file: CONTROLLER,
+    find: '? await matchesStagedTOTP(secret, token)\n        : await acceptTOTP({ user, secret, token });',
+    replace:
+      '? await matchesStagedTOTP(secret, token)\n        : await matchesStagedTOTP(secret, token);',
+    run: ONCE_SPEC,
+    kills: [AB(P.verify), AC(P.verify)],
+  },
+  {
+    id: 'O4',
+    name: 'confirm accepts a live-secret code without recording its step',
+    file: CONTROLLER,
+    find: '? await promoteStagedTOTP({ user, secret, token, update })\n      : await acceptTOTP({ user, secret, token });',
+    replace:
+      '? await promoteStagedTOTP({ user, secret, token, update })\n      : await matchesStagedTOTP(secret, token);',
+    run: ONCE_SPEC,
+    kills: [AB(P.confirm), AC(P.confirm)],
+  },
+  {
+    id: 'O5',
+    name: 'two confirms of one staged secret both make it live',
+    file: SERVICE,
+    find: '    { pendingTotpSecret: user.pendingTotpSecret },\n',
+    replace: '',
+    run: ONCE_SPEC,
+    kills: [AC(P.staged)],
+  },
+  {
+    id: 'O6',
+    name: "confirm does not record the confirming code's step",
+    file: SERVICE,
+    find: '{ ...update, totpLastStep: step },',
+    replace: '{ ...update },',
+    run: ONCE_SPEC,
+    kills: [AA(P.staged), E1, E2],
+  },
+  {
+    id: 'O7',
+    name: 'disable accepts a code without recording its step',
+    file: CONTROLLER,
+    find: "const result = await verifyOTPOrBackupCode({ user, token, backupCode });\n\n      if (!result.verified) {\n        const msg = result.message ?? 'Either token",
+    replace: `const result = ${checkOnly('user')}await verifyOTPOrBackupCode({ user, token, backupCode });\n\n      if (!result.verified) {\n        const msg = result.message ?? 'Either token`,
+    run: ONCE_SPEC,
+    kills: [AB(P.disable), AC(P.disable)],
+  },
+  {
+    id: 'O8',
+    name: 'regenerating backup codes accepts a code without recording its step',
+    file: CONTROLLER,
+    find: 'const result = await verifyOTPOrBackupCode({ user, token, backupCode });\n\n      if (!result.verified) {\n        const msg =\n',
+    replace: `const result = ${checkOnly('user')}await verifyOTPOrBackupCode({ user, token, backupCode });\n\n      if (!result.verified) {\n        const msg =\n`,
+    run: ONCE_SPEC,
+    kills: [AB(P.regenerate), AC(P.regenerate)],
+  },
+  {
+    id: 'O9',
+    name: "deleting one's own account accepts a code without recording its step",
+    file: USER_CONTROLLER,
+    find: 'const result = await verifyOTPOrBackupCode({ user: existingUser, token, backupCode });',
+    replace: `const result = ${checkOnly('existingUser', SERVICE_REQUIRE)}await verifyOTPOrBackupCode({ user: existingUser, token, backupCode });`,
+    run: ONCE_SPEC,
+    kills: [AB(P.remove), AC(P.remove)],
+  },
+  {
+    id: 'O10',
+    name: 'a recorded step is ignored',
+    file: USER_METHODS,
+    find: '        $or: [{ totpLastStep: null }, { totpLastStep: { $lt: step } }],\n',
+    replace: '',
+    run: ONCE_SPEC,
+    kills: EVERY_AB,
+  },
+  {
+    id: 'O11',
+    name: 'a code for the recorded step is accepted again',
+    file: USER_METHODS,
+    find: '{ totpLastStep: { $lt: step } }',
+    replace: '{ totpLastStep: { $lte: step } }',
+    run: ONCE_SPEC,
+    kills: EVERY_AB,
+  },
+  {
+    id: 'O12',
+    name: 'a step is recorded whatever secret it was matched against',
+    file: USER_METHODS,
+    find: '        _id: userId,\n        totpSecret,\n',
+    replace: '        _id: userId,\n',
+    run: ONCE_SPEC,
+    kills: [E3],
+  },
+  {
+    id: 'O13',
+    name: 'a request whose step write matched nothing is admitted',
+    file: USER_METHODS,
+    find: 'const recorded = result.modifiedCount === 1;',
+    replace: 'const recorded = true;',
+    run: ONCE_SPEC,
+    kills: EVERY_AB,
+  },
+  {
+    id: 'O14',
+    name: 'the step is read, then written in a separate write',
+    file: SERVICE,
+    find: '  return consumeTOTPStep(String(user._id), user.totpSecret, step);',
+    replace: [
+      "  const models = require('~/models');",
+      "  const current = await models.getUserById(String(user._id), '+totpSecret +totpLastStep');",
+      '  if (current?.totpSecret !== user.totpSecret || (current.totpLastStep != null && current.totpLastStep >= step)) {',
+      '    return false;',
+      '  }',
+      '  await models.updateUser(String(user._id), { totpLastStep: step });',
+      '  return true;',
+    ].join('\n'),
+    run: ONCE_SPEC,
+    kills: [P.signIn, P.enable, P.verify, P.confirm, P.disable, P.regenerate, P.remove].map(AC),
+  },
+  {
+    id: 'O15',
+    name: "the helper ignores the step write's result",
+    file: SERVICE,
+    find: '  return consumeTOTPStep(String(user._id), user.totpSecret, step);',
+    replace: '  await consumeTOTPStep(String(user._id), user.totpSecret, step);\n  return true;',
+    run: ONCE_SPEC,
+    kills: EVERY_AB,
+  },
+  {
+    id: 'O16',
+    name: "the recorded step is the current step, not the code's",
+    file: SERVICE,
+    find: '      return Math.floor(time / STEP_MS);',
+    replace: '      return Math.floor(now / STEP_MS);',
+    run: ONCE_SPEC,
+    kills: [D1],
+  },
+  {
+    id: 'O17',
+    name: 'the window widens to two steps either side',
+    file: SERVICE,
+    find: '  for (let offset = -1; offset <= 1; offset++) {',
+    replace: '  for (let offset = -2; offset <= 2; offset++) {',
+    run: ONCE_SPEC,
+    kills: [D3],
+  },
+  {
+    id: 'O18',
+    name: 'the stored step is selected by default',
+    file: USER_SCHEMA,
+    find: '    totpLastStep: {\n      type: Number,\n      select: false,\n    },',
+    replace: '    totpLastStep: {\n      type: Number,\n      select: true,\n    },',
+    run: FIELD_SPEC,
+    kills: F1,
+  },
+  {
+    id: 'O19',
+    name: "verify records a staged secret's code, so the setup's confirm is refused",
+    file: CONTROLLER,
+    find: '? await matchesStagedTOTP(secret, token)\n        : await acceptTOTP({ user, secret, token });',
+    replace:
+      '? await acceptTOTP({ user, secret, token })\n        : await acceptTOTP({ user, secret, token });',
+    run: ONCE_SPEC,
+    kills: [V1],
+  },
+  {
+    id: 'O20',
+    name: 'at sign-in a refused code falls back to the backup code sent with it',
+    file: SIGN_IN,
+    find: 'isVerified = await acceptTOTP({ user, secret, token });',
+    replace:
+      'isVerified = (await acceptTOTP({ user, secret, token })) || (backupCode ? await verifyBackupCode({ user, backupCode }) : false);',
+    run: ONCE_SPEC,
+    kills: [B1('sign-in')],
+  },
+  {
+    id: 'O21',
+    name: 'a refused code falls back to the backup code sent with it',
+    file: SERVICE,
+    find: '    const ok = await acceptTOTP({ user, secret, token });',
+    replace:
+      '    const ok = (await acceptTOTP({ user, secret, token })) || (backupCode ? await verifyBackupCode({ user, backupCode, persist: persistBackupUse }) : false);',
+    run: ONCE_SPEC,
+    kills: [B1('disable')],
+  },
+  {
+    id: 'O22',
+    name: 'a sign-in with an unreadable secret is a server error',
+    file: SIGN_IN,
+    find: 'const secret = await getTOTPSecret(user.totpSecret).catch(() => null);',
+    replace: 'const secret = await getTOTPSecret(user.totpSecret);',
+    run: ONCE_SPEC,
+    kills: [K1('unreadable')],
+  },
+  {
+    id: 'O23',
+    name: 'a sign-in with no secret is a server error',
+    file: SERVICE,
+    find: "  if (!secret || typeof token !== 'string') {\n    return null;\n  }\n",
+    replace: '',
+    run: ONCE_SPEC,
+    kills: [K1('missing')],
+  },
+  {
+    id: 'O24',
+    name: 'disable checks its code with its own compare that refuses only the same step',
+    file: CONTROLLER,
+    find: "const result = await verifyOTPOrBackupCode({ user, token, backupCode });\n\n      if (!result.verified) {\n        const msg = result.message ?? 'Either token",
+    replace:
+      "const result = token ? await (async () => { const step = await require('~/server/services/twoFactorService').matchTOTPStep(await getTOTPSecret(user.totpSecret), token); const ok = step !== null && (await updateUser(String(user._id), { totpLastStep: step }, { totpSecret: user.totpSecret, totpLastStep: { $ne: step } })) !== null; return ok ? { verified: true } : { verified: false, status: 401, message: 'Invalid token or backup code' }; })() : await verifyOTPOrBackupCode({ user, token, backupCode });\n\n      if (!result.verified) {\n        const msg = result.message ?? 'Either token",
+    run: ONCE_SPEC,
+    kills: [Z1(P.disable)],
   },
 ];
 
