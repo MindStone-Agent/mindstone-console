@@ -507,6 +507,35 @@ describe('useFileHandling', () => {
       }
     });
 
+    it('names a fractional MB size limit as configured when it skips a file', async () => {
+      jest.useFakeTimers();
+      try {
+        mockFileConfig = mergeFileConfig({
+          endpoints: { default: { fileSizeLimit: 0.3, totalSizeLimit: 500 } },
+        });
+        const batch = [
+          makeSizedFile('small.txt', 'text/plain', 1024),
+          makeSizedFile('huge.txt', 'text/plain', megabyte),
+        ];
+        const useFileHandling = await loadHook();
+        const { result } = renderHook(() => useFileHandling());
+
+        await act(async () => {
+          await result.current.handleFiles(batch);
+        });
+        await act(async () => {
+          jest.advanceTimersByTime(250);
+        });
+
+        expect(mockLocalize).toHaveBeenCalledWith('com_error_files_skipped_size', {
+          0: '0.3',
+          1: 'huge.txt',
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('names every oversized file it skipped', async () => {
       jest.useFakeTimers();
       try {

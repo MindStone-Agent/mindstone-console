@@ -16,5 +16,13 @@ export function resolveImportMaxFileSize(): number {
     );
     return DEFAULT_IMPORT_MAX_FILE_SIZE;
   }
-  return parsed;
+  /* multer accepts only a whole number of bytes, so a fractional value is floored. Below one
+   * byte that would refuse every import, so it stops startup instead. */
+  const bytes = Math.floor(parsed);
+  if (bytes < 1) {
+    throw new Error(
+      `CONVERSATION_IMPORT_MAX_FILE_SIZE_BYTES="${raw}" is less than one byte; set it to a whole number of bytes of at least 1, or unset it for the default of ${DEFAULT_IMPORT_MAX_FILE_SIZE}`,
+    );
+  }
+  return bytes;
 }

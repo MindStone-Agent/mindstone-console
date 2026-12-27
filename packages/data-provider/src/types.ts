@@ -777,8 +777,8 @@ export type TRegenerateBackupCodesRequest = TOTPVerificationPayload;
 
 export type TRegenerateBackupCodesResponse = {
   message?: string;
+  /** The new codes, shown once; the stored digests are never sent. */
   backupCodes: string[];
-  backupCodesHash: TBackupCode[];
 };
 
 export type TDeleteUserRequest = TOTPVerificationPayload;
@@ -813,7 +813,6 @@ export type TCheckUserKeyResponse = {
 };
 
 export type TRequestPasswordResetResponse = {
-  link?: string;
   message?: string;
 };
 

@@ -1491,6 +1491,7 @@ export const _internal: {
   OFFICE_HTML_OUTPUT_CAP: number;
   pptxToHtmlViaCdn: typeof pptxToHtmlViaCdn;
   MAX_PPTX_CDN_BINARY_BYTES: number;
+  DOCX_STYLE_MAP: readonly string[];
 } = {
   wordDocToHtmlViaCdn,
   wordDocToHtmlViaMammoth,
@@ -1498,6 +1499,7 @@ export const _internal: {
   OFFICE_HTML_OUTPUT_CAP,
   pptxToHtmlViaCdn,
   MAX_PPTX_CDN_BINARY_BYTES,
+  DOCX_STYLE_MAP,
 };
 
 /* =============================================================================
