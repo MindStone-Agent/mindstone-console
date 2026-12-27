@@ -16,6 +16,7 @@
  *   deletes, the store and the send, which run for every account and for none; a submission runs
  *   both token reads and one compare at a link's cost, with or without a link; both e-mails are
  *   sent after the answer; a reset link is accepted only before it expires;
+ * - console #347: an e-mail verification link is accepted only before it expires;
  * - console #317: an authenticator code is accepted once, on every route that checks one. Its time
  *   step is recorded in the same atomic write that accepts it, only when later than the last one for
  *   the same secret; a second use gets the route's wrong-code answer; the stored step is not
@@ -87,6 +88,7 @@ const CODE_INPUT_SPEC = clientSpec('src/components/Auth/__tests__/BackupCodeInpu
 const RESET_PAGE_SPEC = clientSpec('src/components/Auth/__tests__/RequestPasswordReset.spec.tsx');
 const ONCE_SPEC = apiSpec('server/routes/auth.twoFactor.once.test.js');
 const FIELD_SPEC = apiSpec('server/routes/auth.twoFactor.field.test.js');
+const VERIFY_EXPIRY_SPEC = apiSpec('server/routes/user.verifyEmail.expiry.test.js');
 
 const R1 = (row) => `two-factor credentials through the real auth router ${row}`;
 const R1A = R1('R1a: a new secret is 160 bits, and the stored one is that secret');
@@ -141,6 +143,8 @@ const R4K = R4('R4k: a reset link is accepted only before it expires');
 const R4J = R4(
   "R4j: the operator's reset script refuses an account that signs in with single sign-on",
 );
+const VERIFY_R3 =
+  'an e-mail verification link is accepted only before it expires R3: a link redeemed a second after it expires gets the invalid-link answer';
 const R5 = (row) => `a password signs in only an account that signs in with a password ${row}`;
 const R5A = (provider) =>
   R5(`R5a: a ${provider} account holding a password gets the answer an unknown e-mail gets`);
@@ -779,6 +783,17 @@ const MUTANTS = [
     run: BINDING_SPEC,
     kills: [R4K],
   },
+  // Console #347: an e-mail verification link is accepted only before it expires.
+  {
+    id: 'M17',
+    name: 'a verification link is accepted after it expires',
+    file: AUTH_SERVICE,
+    find: '  if (!verificationToken || !(new Date(verificationToken.expiresAt).getTime() > Date.now())) {',
+    replace: '  if (!verificationToken) {',
+    run: VERIFY_EXPIRY_SPEC,
+    kills: [VERIFY_R3],
+  },
+  // Console #318, continued.
   {
     id: 'M14',
     name: 'a reset request waits for the account lookup before answering',
