@@ -126,9 +126,10 @@ function selfTest() {
     const line = reported !== undefined;
     const measured = lines.some((l) => /^check:spreadsheet-loop: (pass|FAIL)/.test(l));
     /* The real load rose to 8 or more during the measured case: that case can't be checked now. */
-    if (!refused && run.status === NOT_MEASURED && line) notMeasured(Number(reported[1]));
+    if (!refused && run.status === 75 && line) notMeasured(Number(reported[1]));
+    /* 75 is written out, not read from NOT_MEASURED, so the self-test also pins the exit code. */
     const ok = refused
-      ? run.status === NOT_MEASURED && line && !measured
+      ? run.status === 75 && line && !measured
       : (run.status === 0 || run.status === 1) && !line && measured;
     console.log(
       `self-test ${ok ? 'ok' : 'FAIL'}: ${name}: exit ${run.status}${line ? ', "not measured" line' : ''}${measured ? ', measured' : ''}`,
