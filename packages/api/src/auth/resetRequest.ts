@@ -52,7 +52,7 @@ export interface PasswordResetRequestDeps {
 export interface PasswordResetRequestInput {
   /**
    * Finds the account the request names, or null. It runs only after the answer, so the answer
-   * never waits on whether the account exists.
+   * does not wait on it.
    */
   findAccount: () => Promise<PasswordResetRecipient | null>;
   emailEnabled: boolean;

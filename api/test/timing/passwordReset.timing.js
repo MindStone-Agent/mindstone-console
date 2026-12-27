@@ -7,11 +7,14 @@
  * in-memory MongoDB. Only the mailer is replaced (it answers at once), the app config reads as
  * empty except for one tenant whose domain rule blocks the address, and the reset limiters and the
  * ban check are pass-throughs. Each pass runs every case once, in a shuffled order, so a burst of
- * load on the runner falls on every case alike; the first passes warm up and are not kept.
+ * load on the runner falls on every case alike; the first passes warm up and are not kept. The
+ * order comes from RESET_TIMING_SEED, and each route's whole order is written as a fingerprint, so
+ * a run repeated from its seed can be shown to have run the same order.
  */
 process.env.DOMAIN_CLIENT = 'http://console.test';
 
 const fs = require('fs');
+const { createHash } = require('crypto');
 
 const N = Number(process.env.RESET_TIMING_N || 30);
 const WARM = Number(process.env.RESET_TIMING_WARM || 5);
@@ -139,7 +142,15 @@ describe('password-reset answer timing', () => {
   let base;
   let User;
   let Token;
-  const result = { n: N, warm: WARM, seed: SEED, node: process.version, request: {}, submit: {} };
+  const result = {
+    n: N,
+    warm: WARM,
+    seed: SEED,
+    node: process.version,
+    order: {},
+    request: {},
+    submit: {},
+  };
 
   beforeAll(async () => {
     process.env.ALLOW_PASSWORD_RESET = 'true';
@@ -204,13 +215,19 @@ describe('password-reset answer timing', () => {
       ...fields,
     });
 
-  /** Runs every case once per pass, in a shuffled order, and keeps the passes after the warm-up. */
+  /**
+   * Runs every case once per pass, in a shuffled order, and keeps the passes after the warm-up.
+   * Returns a fingerprint of the whole order, warm-up passes included.
+   */
   const measure = async (cases, sink) => {
     const names = Object.keys(cases);
     const times = Object.fromEntries(names.map((name) => [name, []]));
     const answers = Object.fromEntries(names.map((name) => [name, {}]));
+    const order = createHash('sha256');
     for (let sweep = 0; sweep < WARM + N; sweep += 1) {
-      for (const name of shuffle(names)) {
+      const sweepOrder = shuffle(names);
+      order.update(`${sweepOrder.join(',')};`);
+      for (const name of sweepOrder) {
         const { path, body, before } = cases[name];
         if (before) {
           await before();
@@ -225,6 +242,7 @@ describe('password-reset answer timing', () => {
     for (const name of names) {
       sink[name] = { ...summary(times[name]), answers: answers[name] };
     }
+    return order.digest('hex').slice(0, 16);
   };
 
   it('request route', async () => {
@@ -240,7 +258,7 @@ describe('password-reset answer timing', () => {
     });
     const path = '/api/auth/requestPasswordReset';
     const ask = (email) => ({ path, body: () => ({ email }) });
-    await measure(
+    result.order.request = await measure(
       {
         account: ask('person@example.com'),
         noAccount: ask('nobody@example.com'),
@@ -278,7 +296,7 @@ describe('password-reset answer timing', () => {
       path,
       body: () => ({ userId: String(userId), token, password: 'new-password-1' }),
     });
-    await measure(
+    result.order.submit = await measure(
       {
         wrongToken: submit(pending._id, 'not-the-token'),
         noLink: submit(noLink._id, 'any-token'),
