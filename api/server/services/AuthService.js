@@ -27,6 +27,7 @@ const {
   createOpenIDSessionIdentity,
   resolveAppConfigForUser,
   issuePasswordReset,
+  commitPasswordReset,
   PASSWORD_RESET_REQUEST_MESSAGE,
 } = require('@librechat/api');
 const {
@@ -534,30 +535,36 @@ const requestPasswordReset = async (req) => {
 };
 
 /**
- * Reset Password
+ * Reset Password. The link must belong to the account it names: its token stores the e-mail the
+ * account had when it was issued, the account signs in with a password stored here, and nothing
+ * has changed the account's e-mail or password since. The write is conditioned on what was read,
+ * so a change committed in between makes it refuse. Every refusal gets the same answer.
  *
- * @param {*} userId
- * @param {String} token
- * @param {String} password
- * @returns
+ * @param {string} userId
+ * @param {string} token
+ * @param {string} password
+ * @returns {Promise<Error | { message: string }>}
  */
 const resetPassword = async (userId, token, password) => {
-  const passwordResetToken = await findPasswordResetToken(userId);
+  const outcome = await commitPasswordReset(
+    {
+      findResetToken: findPasswordResetToken,
+      getUserById,
+      compareToken: (candidate, storedHash) => bcrypt.compareSync(candidate, storedHash),
+      hashPassword: (newPassword) => bcrypt.hashSync(newPassword, 10),
+      /** MindStone Console #160: a password the person chose themselves clears a temporary one. */
+      updateUser: (id, update, expectedState) =>
+        updateUser(id, { ...update, mustChangePassword: false }, expectedState),
+    },
+    { userId, token, password },
+  );
 
-  if (!passwordResetToken) {
+  if (!outcome.ok) {
     return new Error('Invalid or expired password reset token');
   }
 
-  const isValid = bcrypt.compareSync(token, passwordResetToken.token);
-
-  if (!isValid) {
-    return new Error('Invalid or expired password reset token');
-  }
-
-  const hash = bcrypt.hashSync(password, 10);
-  /** MindStone Console #160: a password the person chose themselves clears a temporary one, and
-   *  every session from before the reset ends, as an Admin's reset does. */
-  const user = await updateUser(userId, { password: hash, mustChangePassword: false });
+  const { user, resetToken } = outcome;
+  /** MindStone Console #160: every session from before the reset ends, as an Admin's reset does. */
   await deleteAllUserSessions({ userId });
 
   if (checkEmailConfig()) {
@@ -573,8 +580,8 @@ const resetPassword = async (userId, token, password) => {
     });
   }
 
-  await deleteTokens(getPasswordResetTokenDeleteQuery(passwordResetToken));
-  logger.info(`[resetPassword] Password reset successful. [Email: ${user.email}]`);
+  await deleteTokens(getPasswordResetTokenDeleteQuery(resetToken));
+  logger.info(`[resetPassword] Password reset successful. [User ID: ${userId}]`);
   return { message: 'Password reset was successful' };
 };
 

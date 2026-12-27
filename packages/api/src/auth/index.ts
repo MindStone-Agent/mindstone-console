@@ -9,6 +9,7 @@ export * from './agent';
 export * from './password';
 export * from './recovery';
 export * from './resetRequest';
+export * from './passwordReset';
 export * from './invite';
 export * from './codeapi';
 export * from './openidRoleSync';

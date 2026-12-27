@@ -119,6 +119,34 @@ describe('consumeBackupCode', () => {
   });
 });
 
+describe('updateUser with an expected state', () => {
+  it('writes only while the account still matches, and answers null when it does not', async () => {
+    const user = await User.create({ email: 'cas@example.com', password: 'old-password' });
+    const id = String(user._id);
+    const at = new Date();
+    expect(
+      await methods.updateUser(
+        id,
+        { password: 'new-password', credentialsChangedAt: at },
+        { email: 'cas@example.com', credentialsChangedAt: null },
+      ),
+    ).toMatchObject({ credentialsChangedAt: at });
+    expect(
+      await methods.updateUser(
+        id,
+        { password: 'second-password' },
+        { email: 'cas@example.com', credentialsChangedAt: null },
+      ),
+    ).toBeNull();
+    expect(
+      await methods.updateUser(id, { password: 'moved-password' }, { email: 'other@example.com' }),
+    ).toBeNull();
+    const stored = await User.findById(id).select('+password').lean();
+    expect(stored?.password).toBe('new-password');
+    expect(stored?.credentialsChangedAt).toEqual(at);
+  });
+});
+
 describe('User schema indexes', () => {
   test('should define an issuer-bound idOnTheSource lookup index', async () => {
     await User.syncIndexes();

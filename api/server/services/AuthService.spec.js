@@ -14,6 +14,7 @@ jest.mock('@librechat/api', () => {
   const shouldUseSecureCookie = jest.fn(() => false);
   return {
     ...jest.requireActual('../../../packages/api/src/auth/resetRequest'),
+    ...jest.requireActual('../../../packages/api/src/auth/passwordReset'),
     isEnabled: jest.fn((val) => val === 'true' || val === true),
     checkEmailConfig: jest.fn(),
     isEmailDomainAllowed: jest.fn(),
@@ -951,6 +952,11 @@ describe('resetPassword', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     checkEmailConfig.mockReturnValue(false);
+    getUserById.mockResolvedValue({
+      _id: 'user-reset',
+      email: 'user@example.com',
+      provider: 'local',
+    });
   });
 
   it('should only accept password reset tokens for password reset', async () => {
@@ -994,6 +1000,7 @@ describe('resetPassword', () => {
     findToken.mockResolvedValue({
       token: resetHash,
       userId: 'user-reset',
+      email: 'user@example.com',
       type: 'password_reset',
     });
     updateUser.mockResolvedValue({ email: 'user@example.com' });
@@ -1016,19 +1023,28 @@ describe('resetPassword', () => {
 
   it('clears a temporary password and ends every session from before the reset (MindStone Console #160)', async () => {
     const resetHash = bcrypt.hashSync('reset-token', 10);
-    findToken.mockResolvedValue({ token: resetHash, userId: 'user-reset', type: 'password_reset' });
+    findToken.mockResolvedValue({
+      token: resetHash,
+      userId: 'user-reset',
+      email: 'user@example.com',
+      type: 'password_reset',
+    });
     updateUser.mockResolvedValue({ email: 'user@example.com' });
 
     await resetPassword('user-reset', 'reset-token', 'new-password');
 
     expect(updateUser).toHaveBeenCalledWith(
       'user-reset',
-      expect.objectContaining({ mustChangePassword: false }),
+      expect.objectContaining({
+        mustChangePassword: false,
+        credentialsChangedAt: expect.any(Date),
+      }),
+      { email: 'user@example.com', credentialsChangedAt: null },
     );
     expect(deleteAllUserSessions).toHaveBeenCalledWith({ userId: 'user-reset' });
   });
 
-  it('should accept legacy reset tokens without affecting verification-shaped tokens', async () => {
+  it('refuses a legacy reset token that stores no e-mail, and changes nothing', async () => {
     const legacyResetHash = bcrypt.hashSync('legacy-reset-token', 10);
     findToken.mockImplementation(async (query) => {
       if (query.type === 'password_reset') {
@@ -1046,29 +1062,10 @@ describe('resetPassword', () => {
 
     const result = await resetPassword('user-reset', 'legacy-reset-token', 'new-password');
 
-    expect(result).toEqual({ message: 'Password reset was successful' });
-    expect(findToken).toHaveBeenCalledWith(
-      {
-        userId: 'user-reset',
-        type: 'password_reset',
-      },
-      { sort: { createdAt: -1 } },
-    );
-    expect(findToken).toHaveBeenCalledWith(
-      {
-        userId: 'user-reset',
-        email: null,
-        identifier: null,
-        type: null,
-      },
-      { sort: { createdAt: -1 } },
-    );
-    expect(deleteTokens).toHaveBeenCalledWith({
-      token: legacyResetHash,
-      email: null,
-      identifier: null,
-      type: null,
-    });
+    expect(result).toBeInstanceOf(Error);
+    expect(updateUser).not.toHaveBeenCalled();
+    expect(deleteTokens).not.toHaveBeenCalled();
+    expect(deleteAllUserSessions).not.toHaveBeenCalled();
   });
 });
 
