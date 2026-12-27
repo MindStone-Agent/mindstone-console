@@ -26,6 +26,7 @@ export type {
 // Canonical "is this approval live?" predicate — one definition shared by the
 // stores, the approval lifecycle, and the status route / message middleware.
 export {
+  GenerationOwnerMismatchError,
   GenerationPublicationFencedError,
   JobPredecessorMismatchError,
   isPendingActionExpired,

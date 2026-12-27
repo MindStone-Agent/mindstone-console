@@ -7,7 +7,6 @@ const {
   skipAgentCheck,
   applyResumeContext,
   applyResumeModelParameters,
-  GenerationJobManager,
   getSafeErrorMetadata,
 } = require('@librechat/api');
 const { PermissionTypes, Permissions, PermissionBits } = require('librechat-data-provider');
@@ -20,6 +19,7 @@ const {
 } = require('~/server/middleware');
 const { initializeClient } = require('~/server/services/Endpoints/agents');
 const guardSubagentThreadTurn = require('~/server/middleware/validate/subagentThreadTurn');
+const { ownedGenerationOrMissing } = require('~/server/middleware/validate/ownedGeneration');
 const AgentController = require('~/server/controllers/agents/request');
 const ResumeController = require('~/server/controllers/agents/resume');
 const addTitle = require('~/server/services/Endpoints/agents/title');
@@ -52,7 +52,9 @@ const restoreResumeContext = async (req, res, next) => {
   try {
     const streamId = req.body?.conversationId;
     if (streamId) {
-      const job = await GenerationJobManager.getJob(streamId);
+      /** Only the caller's own paused generation may shape this request. Anyone else's
+       * reads as no generation, so every later check answers as it would for a missing one. */
+      const job = await ownedGenerationOrMissing(req, streamId);
       const resumeContext = job?.metadata?.pendingAction?.resumeContext;
       applyResumeContext(req.body, resumeContext);
       // Replay the paused turn's resolved model parameters. Ephemeral agents derive these

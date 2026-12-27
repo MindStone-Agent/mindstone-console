@@ -10,6 +10,7 @@ const {
   isOpenIDRefreshOwnershipError,
   isOpenIDSessionMissingError,
   isOpenIDSessionIdentityMatch,
+  createRefreshUserLookup,
   OPENID_EXPIRY_BUFFER_SECONDS,
 } = require('@librechat/api');
 const {
@@ -22,6 +23,7 @@ const {
   refreshLocalSession,
 } = require('~/server/services/AuthService');
 const { deleteAllUserSessions, getUserById, updateUser, deleteTokens } = require('~/models');
+const accountIsBanned = require('~/cache/accountBan');
 const { getGraphApiToken } = require('~/server/services/GraphTokenService');
 const { getRefreshTokenBridge } = require('~/server/services/RefreshTokenBridge');
 const {
@@ -40,11 +42,18 @@ const {
 const {
   ACCOUNT_DISABLED_CODE,
   ACCOUNT_DISABLED_MESSAGE,
+  isAccountBannedError,
 } = require('~/server/services/MindStone/accountState');
 /** JSON with the code, so the client can say why at sign-in. */
 const DISABLED_REFUSAL = { message: ACCOUNT_DISABLED_MESSAGE, code: ACCOUNT_DISABLED_CODE };
 
 const AUTH_REFRESH_USER_PROJECTION = '-password -__v -totpSecret -backupCodes -federatedTokens';
+
+/**
+ * MindStone Console #316: a banned account reads as missing on every refresh path. Ported from
+ * upstream LibreChat 98631343fd10fa704e7cd49cf523068f2f184dfc (upstream PR 20601).
+ */
+const getRefreshUser = createRefreshUserLookup({ getUserById, isBanned: accountIsBanned });
 /**
  * Max age (ms) LibreChat reuses a cached OpenID session token before forcing an IdP refresh.
  * Env-overridable (accepts an arithmetic expression, e.g. `60 * 60 * 24 * 1000`, like
@@ -352,6 +361,18 @@ const logRefusedRefresh = (reason, meta = {}) => {
   logger.warn('[refreshController] Refresh refused', { reason, ...meta });
 };
 
+/**
+ * The local refresh's answer for a session it can't find (console #316): an account that doesn't
+ * exist or is banned answers exactly this too, so the refusal reads as missing. A retried refresh
+ * (`?retry=true`, the client's second try after a 401) answers 403, so it doesn't loop.
+ */
+const sendUnknownLocalSession = (req, res) => {
+  if (req?.query?.retry) {
+    return res.status(403).send('No session found');
+  }
+  return res.status(401).send('Refresh token expired or not found for this user');
+};
+
 const refreshController = async (req, res) => {
   const parsedCookies = req.headers.cookie ? cookies.parse(req.headers.cookie) : {};
   const token_provider = parsedCookies.token_provider;
@@ -386,7 +407,7 @@ const refreshController = async (req, res) => {
             },
             async (sendAuthorized) => {
               const user = await runAsSystem(async () =>
-                getUserById(reuseUserId, AUTH_REFRESH_USER_PROJECTION),
+                getRefreshUser(reuseUserId, AUTH_REFRESH_USER_PROJECTION),
               );
               if (
                 !user ||
@@ -429,7 +450,7 @@ const refreshController = async (req, res) => {
       }
 
       const refreshUser = await runAsSystem(async () =>
-        getUserById(refreshUserId, AUTH_REFRESH_USER_PROJECTION),
+        getRefreshUser(refreshUserId, AUTH_REFRESH_USER_PROJECTION),
       );
       if (!refreshUser) {
         return res.status(403).send('Invalid OpenID refresh token');
@@ -538,6 +559,10 @@ const refreshController = async (req, res) => {
         );
       });
     } catch (error) {
+      /** Console #316: banned during the refresh (a publication door refused); reads as missing. */
+      if (isAccountBannedError(error)) {
+        return res.status(403).send('Invalid OpenID refresh token');
+      }
       if (isOpenIDRefreshOwnershipError(error) || isOpenIDSessionMissingError(error)) {
         clearOpenIDAuthTokens(
           req,
@@ -565,7 +590,7 @@ const refreshController = async (req, res) => {
         if (userId) {
           try {
             const bridgeUser = await runAsSystem(async () =>
-              getUserById(userId, AUTH_REFRESH_USER_PROJECTION),
+              getRefreshUser(userId, AUTH_REFRESH_USER_PROJECTION),
             );
             if (!bridgeUser) {
               return res.status(403).send('Invalid OpenID refresh token');
@@ -649,10 +674,10 @@ const refreshController = async (req, res) => {
   }
 
   try {
-    const user = await getUserById(payload.id, AUTH_REFRESH_USER_PROJECTION);
+    const user = await getRefreshUser(payload.id, AUTH_REFRESH_USER_PROJECTION);
     if (!user) {
-      logRefusedRefresh('user not found');
-      return res.status(401).redirect('/login');
+      logRefusedRefresh('user not found or banned');
+      return sendUnknownLocalSession(req, res);
     }
     if (user.disabledAt) {
       logRefusedRefresh('account disabled');
@@ -681,11 +706,7 @@ const refreshController = async (req, res) => {
     }
 
     logRefusedRefresh(result.refused, { userId, sessionRevoked: Boolean(result.revoked) });
-    if (req?.query?.retry) {
-      // Retrying from a refresh token request that failed (401)
-      return res.status(403).send('No session found');
-    }
-    return res.status(401).send('Refresh token expired or not found for this user');
+    return sendUnknownLocalSession(req, res);
   } catch (err) {
     logRefusedRefresh('error', { error: err instanceof Error ? err.message : String(err) });
     return res.status(403).send('Invalid refresh token');

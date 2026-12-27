@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/docker-smoke.yml'
+      - '.github/scripts/node-runtime-check.mjs'
+      - '.nvmrc'
       - '.dockerignore'
       - 'Dockerfile'
       - 'Dockerfile.multi'
@@ -208,6 +210,38 @@ jobs:
         run: |
           docker run --rm librechat-api-smoke:ci \
             node -e "require('@librechat/api'); require('@librechat/api/telemetry'); console.log('module resolution OK')"
+
+      # The image's Node.js must be the version the Dockerfiles name (the plain
+      # Dockerfile and .nvmrc name the same one), its npm the one packageManager
+      # names, and its built-in fetch must refuse a body whose digest does
+      # not match the integrity metadata, padded with whitespace or with the
+      # algorithm in upper or mixed case. The check runs inside the image.
+      - name: Verify the image's Node.js and npm versions and fetch integrity checks
+        run: |
+          set -eu
+          expected=$(sed -n 's/^FROM node:\([0-9.]*\)-alpine AS base-min$/\1/p' Dockerfile.multi)
+          if [ -z "$expected" ]; then
+            echo "::error::could not read the Node.js version from Dockerfile.multi"
+            exit 1
+          fi
+          if [ "$(cat .nvmrc)" != "$expected" ]; then
+            echo "::error::.nvmrc ($(cat .nvmrc)) does not match Dockerfile.multi ($expected)"
+            exit 1
+          fi
+          if ! grep -qx "FROM node:${expected}-alpine AS node" Dockerfile; then
+            echo "::error::Dockerfile does not use node:${expected}-alpine"
+            exit 1
+          fi
+          docker run --rm -i -e EXPECTED_NODE_VERSION="$expected" librechat-api-smoke:ci \
+            node --input-type=module - < .github/scripts/node-runtime-check.mjs
+          # package.json's packageManager names the npm the images bundle with that Node.js.
+          declared=$(node -p "require('./package.json').packageManager.replace(/^npm@/, '')")
+          bundled=$(docker run --rm librechat-api-smoke:ci npm --version)
+          if [ "$bundled" != "$declared" ]; then
+            echo "::error::the image's npm is $bundled; package.json packageManager says npm@$declared"
+            exit 1
+          fi
+          echo "npm $bundled matches packageManager"
 
       # Boot the real entrypoint against a real MongoDB so the *entire* server
       # require graph loads (api/db throws at module scope without MONGO_URI, and
