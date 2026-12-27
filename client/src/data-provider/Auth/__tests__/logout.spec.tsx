@@ -32,6 +32,7 @@ describe('signing out', () => {
   });
 
   it.each([
+    ['the setting that makes a saved prompt version the production one', 'alwaysMakeProd', 'false'],
     [
       "a tab's live record",
       'librechat-live-tab:tab-one',

@@ -573,6 +573,26 @@ const MUTANTS = [
     kills: [['client', DOOR_SPEC, 'the key lists L1 the keys are per-user or kept as ruled']],
   },
   {
+    id: 'I17',
+    name: 'the setting that makes a saved prompt version the production one kept through the clears',
+    file: LOCAL_STORAGE,
+    find: '  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),\n);',
+    replace:
+      '  (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER) && key !== LocalStorageKeys.ALWAYS_MAKE_PROD,\n);',
+    kills: [
+      [
+        'client',
+        SWITCH_SPEC,
+        'one account after another in one tab (console #268) A35 the prompt settings that act on a save or a choice go with a page load as another account, and stay with one as the same account',
+      ],
+      [
+        'client',
+        'src/data-provider/Auth/__tests__/logout.spec.tsx',
+        'signing out clears the setting that makes a saved prompt version the production one',
+      ],
+    ],
+  },
+  {
     id: 'I12',
     name: 'the stored state cleared as any page is left, with no account change',
     file: AUTH,

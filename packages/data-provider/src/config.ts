@@ -4393,7 +4393,8 @@ export enum LocalStorageKeys {
   CHAT_BADGES = 'chatBadges',
   /** Whether choosing a prompt sends it at once */
   AUTO_SEND_PROMPTS = 'autoSendPrompts',
-  /** Whether a prompt's new version becomes its production version */
+  /** Whether a prompt's new version becomes its production version. Cleared with the session: it decides what a save
+   * does to the account's own prompts */
   ALWAYS_MAKE_PROD = 'alwaysMakeProd',
   /** The prompt editor's view */
   PROMPTS_EDITOR_MODE = 'promptsEditorMode',
@@ -4497,9 +4498,7 @@ export const LOCAL_STORAGE_KEYS_NOT_PER_USER: Partial<Record<LocalStorageKeys, s
   [LocalStorageKeys.CUSTOM_KEYBOARD_SHORTCUTS]: INPUT,
   [LocalStorageKeys.KEYBOARD_SHORTCUTS_ENABLED]: INPUT,
   [LocalStorageKeys.CHAT_BADGES]:
-    'which tool buttons the composer shows, and in what order; the tool toggles themselves are cleared, and this holds no content',
-  [LocalStorageKeys.ALWAYS_MAKE_PROD]:
-    "whether a prompt's new version becomes its production version when saved; one account's choice, with no content",
+    'display only: which tool buttons the composer shows, and in what order; the tool toggles themselves are cleared, and this holds no content',
   [LocalStorageKeys.PROMPTS_EDITOR_MODE]: DISPLAY,
   [LocalStorageKeys.SHOW_THINKING]: DISPLAY,
   [LocalStorageKeys.SMOOTH_STREAMING]: DISPLAY,

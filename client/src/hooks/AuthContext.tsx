@@ -118,8 +118,10 @@ let freshLoadAccount: string | null = null;
 /** The last moment of a document that is loading fresh for another account. It stays live after the clear until the
  * next document replaces it. A sign-in target it saves in that time is removed here. What it writes to localStorage
  * in that time is refused while the saved data belongs to the account now signed in, and that data, its other tabs'
- * work among it, stays. Otherwise the write guard lets this document's writes through, so the stored state is
- * cleared again here, with what other tabs of this browser wrote since the clear. */
+ * work among it, stays. The clear before the load removed the owner otherwise, so the write guard refuses this
+ * document's writes too, except in one race: another tab of the previous account finishes a page load it began before
+ * the change and writes that account back as the owner while this tab's fresh load is pending. Its writes are then
+ * let through, so the stored state is cleared again here, with what other tabs of this browser wrote since. */
 const leaveForFreshLoad = (): void => {
   forgetLoginTarget();
   try {

@@ -155,6 +155,7 @@ describe('the key lists', () => {
       LocalStorageKeys.IS_TEMPORARY,
       LocalStorageKeys.DEFAULT_TEMPORARY_CHAT,
       LocalStorageKeys.AUTO_SEND_PROMPTS,
+      LocalStorageKeys.ALWAYS_MAKE_PROD,
       LocalStorageKeys.ENGINE_STT,
       LocalStorageKeys.ENGINE_TTS,
       LocalStorageKeys.VOICE,
@@ -168,6 +169,7 @@ describe('the key lists', () => {
       LocalStorageKeys.LANGUAGE,
       LocalStorageKeys.ACTIVE_PANEL,
       LocalStorageKeys.MS_THEME,
+      LocalStorageKeys.CHAT_BADGES,
     ]) {
       expect([key, isPerUserStorageKey(key)]).toEqual([key, false]);
     }

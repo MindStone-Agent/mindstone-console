@@ -58,6 +58,8 @@
  *       and its pending discard
  *   A34 a logout, then a form sign-in as another account in the same tab: the speech settings in memory are the new
  *       account's defaults, and the reset saves nothing
+ *   A35 the prompt settings that act on a save or a choice (a new version made the production one, a chosen prompt
+ *       sent at once) go with a page load as another account and stay with one as the same account
  *   TS0 a signed-in tab makes no deletion on its own once a save of its per-user data is refused, for the rest of the
  *       page; a signed-out tab's refused save doesn't stop them
  *
@@ -509,6 +511,29 @@ describe('one account after another in one tab (console #268)', () => {
         expect([remembered, text, firstRender()?.includes(text)]).toEqual([remembered, text, true]);
         expect([remembered, text, storageText().includes(text)]).toEqual([remembered, text, true]);
       }
+      view.unmount();
+    }
+  });
+
+  it('A35 the prompt settings that act on a save or a choice go with a page load as another account, and stay with one as the same account', async () => {
+    for (const [account, kept] of [
+      ['user-two', false],
+      ['user-one', true],
+    ] as const) {
+      sessionStorage.clear();
+      localStorage.clear();
+      mockRefreshMutate.mockClear();
+      sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+      localStorage.setItem(OWNER_KEY, 'user-one');
+      localStorage.setItem(LocalStorageKeys.ALWAYS_MAKE_PROD, 'false');
+      localStorage.setItem(LocalStorageKeys.AUTO_SEND_PROMPTS, 'false');
+      window.history.replaceState({}, '', '/c/new');
+      const view = renderProvider(true);
+      await refreshAs(account);
+      const left = [LocalStorageKeys.ALWAYS_MAKE_PROD, LocalStorageKeys.AUTO_SEND_PROMPTS].map(
+        (key) => localStorage.getItem(key),
+      );
+      expect([account, left]).toEqual([account, kept ? ['false', 'false'] : [null, null]]);
       view.unmount();
     }
   });
