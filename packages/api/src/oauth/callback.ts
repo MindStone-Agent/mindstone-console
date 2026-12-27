@@ -1,11 +1,11 @@
 import type { NextFunction, Response } from 'express';
-import { AccountBannedError } from '~/auth/ban';
 import {
   buildOAuthFailureLog,
   isOAuthProtocolFailure,
   type OAuthFailureLog,
   type OAuthFailureRequest,
 } from './failure';
+import { AccountBannedError } from '~/auth/ban';
 
 type LoginFunction = (
   user: unknown,
