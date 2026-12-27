@@ -406,6 +406,8 @@ describe('C3 a refusal waits for its compare, and the stand-in is made once (con
       const hash = jest.spyOn(bcrypt, 'hash');
       let compare;
       let release;
+      /** Every hash a refusal with no stored hash compares with: one stand-in, made once. */
+      const standIns = [];
       try {
         for (const body of [
           { email: NOBODY, password: WRONG },
@@ -418,6 +420,9 @@ describe('C3 a refusal waits for its compare, and the stand-in is made once (con
           let started = 0;
           compare = jest.spyOn(bcrypt, 'compare').mockImplementation(async (...args) => {
             started += 1;
+            if (body.email !== ACCOUNT) {
+              standIns.push(args[1]);
+            }
             await gate;
             return realCompare(...args);
           });
@@ -439,6 +444,9 @@ describe('C3 a refusal waits for its compare, and the stand-in is made once (con
         }
         /** bcryptjs's compare calls hash with the stored salt; a new hash is made with a cost. */
         expect(hash.mock.calls.filter(([, salt]) => typeof salt === 'number')).toEqual([]);
+        /** A stand-in made per request, in any form, has a new salt, so its hash would differ. */
+        expect(standIns).toHaveLength(2);
+        expect(new Set(standIns).size).toBe(1);
       } finally {
         /** A held compare is let go even when a check fails, so no request is left open. */
         release?.();

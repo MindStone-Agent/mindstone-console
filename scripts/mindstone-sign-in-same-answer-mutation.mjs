@@ -227,6 +227,32 @@ const MUTANTS = [
     kills: both('C3'),
   },
   {
+    id: 'M8d',
+    name: 'the stand-in hash is made on every refusal through genSalt, not once per process',
+    edits: [
+      {
+        file: STRATEGY,
+        find: `  standInHash ??= bcrypt\n    ${STAND_IN}`,
+        replace:
+          "  standInHash = bcrypt\n    .genSalt(PASSWORD_HASH_ROUNDS)\n    .then((salt) => bcrypt.hash(randomBytes(32).toString('base64'), salt))",
+      },
+    ],
+    kills: both('C3'),
+  },
+  {
+    id: 'M8e',
+    name: 'the stand-in hash is made on every refusal with hashSync, not once per process',
+    edits: [
+      {
+        file: STRATEGY,
+        find: `  standInHash ??= bcrypt\n    ${STAND_IN}`,
+        replace:
+          "  standInHash = Promise.resolve(\n    bcrypt.hashSync(randomBytes(32).toString('base64'), PASSWORD_HASH_ROUNDS),\n  )",
+      },
+    ],
+    kills: both('C3'),
+  },
+  {
     id: 'M9',
     name: "sign-in doesn't read the account's ban once the password matches",
     edits: [
