@@ -12,8 +12,8 @@
  */
 import path from 'path';
 import * as fs from 'fs';
-import { parseDocument } from './crud';
 import { _internal, csvToHtml, excelSheetToHtml, sanitizeOfficeHtml } from './html';
+import { parseDocument } from './crud';
 
 const DOCS = __dirname;
 const EXPECTED = path.join(DOCS, '__roundtrip__', 'expected');
@@ -62,7 +62,7 @@ describe('document round trip: mammoth on real .docx files', () => {
       const text = await outcome(async () =>
         JSON.stringify(await parseDocument({ file }), null, 2),
       );
-      expectRecorded(`${name}.text.json`, text);
+      expectRecorded(`${name}.upload.txt`, text);
     });
 
     test("mammoth's HTML with the Console's style map matches the recorded HTML", async () => {
