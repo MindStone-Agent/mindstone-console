@@ -16,7 +16,8 @@
  *
  * It fails on a new import of a signing or session primitive, or of a function that makes one,
  * outside the listed files, and on a new caller of a door-only helper. It doesn't follow dynamic
- * model access (such as `mongoose.models`) or a function passed by value. "A function that makes
+ * model access (such as `mongoose.models`), a function passed by value, or a re-export with
+ * `export *` (a named re-export is an import). "A function that makes
  * one" is a listed helper or a function that signs or writes a session in its own body; a new
  * function that only calls one of them is followed only once it is added to the list. A new mint
  * inside a file already listed for that import is not a new import; the doors, their rows and
@@ -222,6 +223,20 @@ function parseFile(file, text) {
           const original = (element.propertyName ?? element.name).text;
           recordUse(original, node);
           aliases.set(element.name.text, original);
+        }
+      }
+    }
+    if (
+      ts.isExportDeclaration(node) &&
+      node.moduleSpecifier &&
+      ts.isStringLiteralLike(node.moduleSpecifier)
+    ) {
+      if (node.moduleSpecifier.text === JWT_MODULE) {
+        recordUse(JWT_MODULE, node);
+      }
+      if (node.exportClause && ts.isNamedExports(node.exportClause)) {
+        for (const element of node.exportClause.elements) {
+          recordUse((element.propertyName ?? element.name).text, node);
         }
       }
     }
@@ -627,6 +642,65 @@ describe('sessions and tokens are minted behind ban-checked doors (console #316)
         ),
       );
       expectProblem(result, /newSigner\.ts: uses jsonwebtoken and isn't listed for it/);
+    });
+
+    it('a member read on a require call', () => {
+      const result = check(
+        withFile(
+          'api/server/routes/requireMember.js',
+          "module.exports = (u) => require('~/models').generateToken(u);",
+        ),
+      );
+      expectProblem(result, /requireMember\.js: uses generateToken and isn't listed for it/);
+    });
+
+    it('a dynamic import of a minting function', () => {
+      const result = check(
+        withFile(
+          'packages/api/src/auth/lateMint.ts',
+          "export async function late(u: never) {\n  const { generateToken } = await import('~/models');\n  return generateToken(u);\n}",
+        ),
+      );
+      expectProblem(result, /lateMint\.ts: uses generateToken and isn't listed for it/);
+    });
+
+    it('a named re-export of a minting function', () => {
+      const result = check(
+        withFile(
+          'packages/api/src/auth/reexport.ts',
+          "export { generateToken as mint } from '~/models';",
+        ),
+      );
+      expectProblem(result, /reexport\.ts: uses generateToken and isn't listed for it/);
+    });
+
+    it('a new function in a listed file that signs a token itself, imported by a new file', () => {
+      const result = check({
+        ...edited('api/server/services/AuthService.js', (text) =>
+          text.replace(
+            'const refreshLocalSession = async',
+            "const signFor = (id) => jwt.sign({ id }, 'secret');\nconst refreshLocalSession = async",
+          ),
+        ),
+        'api/server/routes/usesSigner.js':
+          "const { signFor } = require('~/server/services/AuthService');\nmodule.exports = signFor;",
+      });
+      expect([...result.minters]).toContain('signFor');
+      expectProblem(result, /usesSigner\.js: uses signFor and isn't listed for it/);
+    });
+
+    it('a new function that writes a session itself, imported by another file', () => {
+      const result = check({
+        ...withFile(
+          'packages/api/src/auth/sessionWriter.ts',
+          "import { Session } from '~/models';\nexport const writeSession = (user: string) => Session.create({ user });",
+        ),
+        'api/server/routes/usesWriter.js':
+          "const { writeSession } = require('@librechat/api');\nmodule.exports = writeSession;",
+      });
+      expect([...result.minters]).toContain('writeSession');
+      expectProblem(result, /usesWriter\.js: uses writeSession and isn't listed for it/);
+      expectProblem(result, /sessionWriter\.ts: uses Session and isn't listed for it/);
     });
 
     it('a second caller of refreshLocalSession, in a file already listed for it', () => {

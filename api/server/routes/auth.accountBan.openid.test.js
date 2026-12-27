@@ -51,6 +51,19 @@ jest.mock('~/server/middleware/checkBan', () => {
   };
 });
 
+/** Observed, not changed: whether a refused refresh reached the provider refresh or the bridge. */
+jest.mock('~/server/services/OpenIDRefreshRecovery', () => {
+  const actual = jest.requireActual('~/server/services/OpenIDRefreshRecovery');
+  return { ...actual, refreshOpenIDUser: jest.fn((...args) => actual.refreshOpenIDUser(...args)) };
+});
+jest.mock('~/server/services/RefreshTokenBridge', () => {
+  const actual = jest.requireActual('~/server/services/RefreshTokenBridge');
+  return {
+    ...actual,
+    getRefreshTokenBridge: jest.fn((...args) => actual.getRefreshTokenBridge(...args)),
+  };
+});
+
 jest.mock('~/strategies/openidStrategy', () => ({
   ...jest.requireActual('~/strategies/openidStrategy'),
   getOpenIdConfig: jest.fn(),
@@ -60,6 +73,7 @@ const openIdClient = require('openid-client');
 const { getOpenIdConfig } = require('~/strategies/openidStrategy');
 const { getLogStores } = require('~/cache');
 const bridge = require('~/server/services/RefreshTokenBridge');
+const { refreshOpenIDUser } = require('~/server/services/OpenIDRefreshRecovery');
 const { refreshOpenIDSession } = require('~/server/services/OpenIDSessionRefresh');
 const { createOAuthHandler } = require('~/server/controllers/auth/oauth');
 const { User } = require('~/db/models');
@@ -262,6 +276,8 @@ describe('POST /api/auth/refresh, OpenID (console #316)', () => {
     expect(answer(res)).toEqual(await unknownSessionAnswer());
     expect(openIdClient.refreshTokenGrant).not.toHaveBeenCalled();
     expect(own.openidTokens).toEqual(before);
+    /** Refused at the account read, before the provider refresh starts. */
+    expect(refreshOpenIDUser).not.toHaveBeenCalled();
   });
 
   it('B3d: banned while the provider answers, an OpenID door refuses: nothing is published', async () => {
@@ -295,6 +311,8 @@ describe('POST /api/auth/refresh, OpenID (console #316)', () => {
     const res = await refresh(cookie);
     expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(1);
     expect(answer(res)).toEqual(await unknownSessionAnswer());
+    /** Refused at the account read, before the bridge is read. */
+    expect(bridge.getRefreshTokenBridge).not.toHaveBeenCalled();
   });
 
   it('B4d: banned while the bridge refresh runs, an OpenID door refuses: nothing is published', async () => {
