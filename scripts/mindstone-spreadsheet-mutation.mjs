@@ -7,7 +7,8 @@
  * mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
  * - it parses (`node --check` for a .js file, a TypeScript transpile for a .ts or .tsx file);
- * - one of its named tests fails with an assertion (jest's matcher result), in a suite that ran; a
+ * - one of its named tests fails with an assertion (jest's matcher result, or its message for a
+ *   `.rejects` or `.resolves` that settled the other way), in a suite that ran; a
  *   suite that failed to run, or a test that died on an error or a timeout, is NOT a kill;
  * - the same named tests pass on the unmutated code (the control run, done first).
  * The parser process runs from packages/api/dist, and packages/api reads librechat-data-provider from
@@ -53,13 +54,17 @@ const LOOP_SPEC = packagesApi(`src/files/documents/spreadsheet.loop.spec.ts`);
 const EXTRACT_SPEC = packagesApi('src/files/extract.spec.ts');
 const SSE_SPEC = packagesApi('src/files/sse.spec.ts');
 const UPLOAD_SPEC = { cwd: join(ROOT, 'packages/data-provider'), spec: 'src/upload.spec.ts' };
-const CLIENT_SPEC = { cwd: join(ROOT, 'client'), spec: 'src/hooks/Files/__tests__/useFileHandling.test.ts' };
+const CLIENT_SPEC = {
+  cwd: join(ROOT, 'client'),
+  spec: 'src/hooks/Files/__tests__/useFileHandling.test.ts',
+};
 
 const BOUNDS = 'spreadsheet bounds, through the real parser process';
 const PINS = `${BOUNDS} pins the documented bounds and defaults`;
 const CELLS = (row) => `${BOUNDS} cells: 250,000 across the workbook ${row}`;
 const SHEETS = (row) => `${BOUNDS} sheets: 100 ${row}`;
-const OUTPUT = (row) => `${BOUNDS} output: 8 MiB of text, counted as the most the CSV can take ${row}`;
+const OUTPUT = (row) =>
+  `${BOUNDS} output: 8 MiB of text, counted as the most the CSV can take ${row}`;
 const INPUT = `${BOUNDS} input: 15 MiB, checked in the parser process whatever the upload metadata says passes the size check at exactly 15 MiB and refuses 15 MiB and one byte`;
 const STALL = `${BOUNDS} time: the deadline stops a stalled parser at its deadline, even when it never answers`;
 const LIFECYCLE = (row) => `spreadsheet process lifecycle ${row}`;
@@ -221,7 +226,8 @@ const MUTANTS = [
     name: "the parser process's length check refuses exactly 15 MiB",
     file: WORKER,
     find: '    if (data.length > SPREADSHEET_LIMITS.inputBytes) throw new SpreadsheetLimitError();',
-    replace: '    if (data.length >= SPREADSHEET_LIMITS.inputBytes) throw new SpreadsheetLimitError();',
+    replace:
+      '    if (data.length >= SPREADSHEET_LIMITS.inputBytes) throw new SpreadsheetLimitError();',
     run: BOUNDS_SPEC,
     build: 'api',
     kills: [INPUT],
@@ -510,7 +516,9 @@ function restoreAll() {
       mutated.delete(path);
       if (target) rebuild.add(target);
     } catch (error) {
-      console.log(`FAIL could not restore ${path} (${error.message}); run: git checkout -- ${path}`);
+      console.log(
+        `FAIL could not restore ${path} (${error.message}); run: git checkout -- ${path}`,
+      );
     }
   }
   for (const target of rebuild) build(target);
@@ -577,7 +585,16 @@ function runSpec({ cwd, spec }, names) {
     results[name] = found
       ? {
           status: found.status,
-          assertion: (found.failureDetails ?? []).some((d) => d && d.matcherResult),
+          /* An assertion: a matcher's result, or jest's own message for a `.rejects` or
+           * `.resolves` that settled the other way ("expect(received).rejects..."). A thrown
+           * error, a missing module or a timeout has neither. */
+          assertion: (found.failureDetails ?? []).some(
+            (d) =>
+              d &&
+              (d.matcherResult ||
+                (typeof d.message === 'string' &&
+                  /^expect\(received\)\.(rejects|resolves)\./.test(d.message))),
+          ),
         }
       : { status: 'missing', assertion: false };
   }
@@ -618,7 +635,9 @@ for (const mutant of selected) {
   const count = original.split(mutant.find).length - 1;
   if (count !== 1) {
     problems += 1;
-    console.log(`FAIL ${mutant.id} ${mutant.name}: its text is found ${count} times in ${mutant.file}`);
+    console.log(
+      `FAIL ${mutant.id} ${mutant.name}: its text is found ${count} times in ${mutant.file}`,
+    );
     rows.push([mutant.id, mutant.name, 'NOT APPLIED']);
     continue;
   }
@@ -636,7 +655,9 @@ for (const mutant of selected) {
       const result = results[name];
       if (result.status === 'failed' && result.assertion) killedBy.push(`"${name}"`);
       else if (result.status === 'failed')
-        console.log(`   ${mutant.id}: "${name}" failed without an assertion (an error, not a kill)`);
+        console.log(
+          `   ${mutant.id}: "${name}" failed without an assertion (an error, not a kill)`,
+        );
     }
     if (killedBy.length) {
       verdict = 'KILLED';
