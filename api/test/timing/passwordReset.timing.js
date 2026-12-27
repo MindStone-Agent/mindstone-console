@@ -176,7 +176,10 @@ describe('password-reset answer timing', () => {
     if (OUT) {
       fs.writeFileSync(OUT, JSON.stringify(result, null, 1));
     }
-    await new Promise((resolve) => server?.close(resolve));
+    // A run that failed to start has no server to close; waiting on one would hang the run.
+    if (server) {
+      await new Promise((resolve) => server.close(resolve));
+    }
     await mongoose.disconnect();
     await mongoServer?.stop();
   });
