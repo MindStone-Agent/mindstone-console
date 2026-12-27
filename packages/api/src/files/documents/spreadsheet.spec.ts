@@ -711,8 +711,8 @@ describe("the reader's reply channel, through the real parseDocument", () => {
    * pipe, is delivered through a wrapper that records anything a listener throws, which would
    * otherwise be thrown in the server process. Each chunk handler's growth in Buffer memory
    * (`arrayBuffers`, read right before and right after it) is added to `setAside`: that counts what
-   * the server's code allocates for the reply, which allocator reuse and GC timing can't hide, and
-   * an allocation counts whether or not its pages are ever touched. The server's RSS is also sampled
+   * the server's chunk handlers allocate while they run, whether or not its pages are ever touched;
+   * a chunk kept by reference is not counted. The server's RSS is also sampled
    * every 5 ms and after each chunk, for the PR's figures only.
    */
   function hostileReaders(...operations: string[]): Hostile {
