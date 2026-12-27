@@ -2,19 +2,20 @@ import http from 'node:http';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { utils, write } from 'xlsx';
-import { performance } from 'node:perf_hooks';
+import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { parseDocument } from './crud';
 
 /**
- * The server answers other requests while it reads a spreadsheet. One HTTP server on loopback
- * serves POST /extract (the real document parser on a sheet of about 250,000 cells, inside every
- * bound) and GET /ping. While /extract runs, /ping is sent every 25 ms. The row passes when at least
- * three pings answer before /extract does, and the slowest of them takes under 150 ms. Reading the
- * same sheet on the server's own thread holds every other request for about 0.75 to 1.15 s on a
- * developer laptop, so 150 ms is at least five times below that, and far above a ping's own 1 to 3
- * ms. It runs five times.
+ * The server answers other requests while it reads a spreadsheet. One HTTP server on loopback, in
+ * this process, serves POST /extract (the real document parser on a sheet of about 250,000 cells,
+ * inside every bound) and GET /ping. A separate process sends /ping every 25 ms, so its timers keep
+ * running whatever the server's thread does. The row passes when at least three pings are sent while
+ * /extract is open and the slowest of those takes under 150 ms. With the sheet read on the server's
+ * own thread, as before, this row's slowest ping took 432 to 480 ms on a developer laptop (the
+ * sheet alone held the thread for up to 1.15 s in other runs), so 150 ms is about three times below
+ * that, and far above a ping's own 1 to 3 ms. It runs five times.
  *
  * Ports: MINDSTONE_SMOKE_PORT_BASE (default 49000) and up, the next free one in its block of 300.
  * With SPREADSHEET_LOOP_REPORT set to a path, the measurements are written there as JSON.
@@ -26,16 +27,50 @@ const PING_EVERY_MS = 25;
 const MIN_OVERLAPPING_PINGS = 3;
 const RUNS = 5;
 
+/** The pinger: sends GET /ping every interval until told to stop, then reports each ping. */
+const PINGER = `
+const http = require('node:http');
+const [port, every] = process.argv.slice(1).map(Number);
+const pings = [];
+const pending = new Set();
+const ping = () => {
+  const sentAt = Date.now();
+  const started = performance.now();
+  const done = new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/ping', agent: false }, (res) => {
+      res.resume();
+      res.on('end', () => {
+        pings.push({ sentAt, ms: performance.now() - started });
+        resolve();
+      });
+    });
+    req.on('error', () => resolve());
+  });
+  pending.add(done);
+  done.then(() => pending.delete(done));
+};
+const timer = setInterval(ping, every);
+ping();
+process.send({ ready: true });
+process.on('message', async () => {
+  clearInterval(timer);
+  await Promise.all([...pending]);
+  process.send({ pings }, () => process.disconnect());
+});
+`;
+
+type Ping = { sentAt: number; ms: number };
+
 jest.setTimeout(180_000);
 
 async function listen(server: http.Server): Promise<number> {
   const base = Number(process.env.MINDSTONE_SMOKE_PORT_BASE ?? 49000);
   for (let port = base; port < base + 300; port++) {
-    const bound = await new Promise<boolean>((resolve) => {
+    const bound = await new Promise<boolean>((resolve, reject) => {
       const onError = (error: NodeJS.ErrnoException) => {
         server.off('listening', onListening);
         if (error.code === 'EADDRINUSE') resolve(false);
-        else throw error;
+        else reject(error);
       };
       const onListening = () => {
         server.off('error', onError);
@@ -50,10 +85,10 @@ async function listen(server: http.Server): Promise<number> {
   throw new Error(`No free port from ${base}`);
 }
 
-function request(port: number, method: string, pathname: string): Promise<number> {
+function extract(port: number): Promise<number> {
   return new Promise((resolve, reject) => {
     const req = http.request(
-      { host: '127.0.0.1', port, method, path: pathname, agent: false },
+      { host: '127.0.0.1', port, method: 'POST', path: '/extract', agent: false },
       (res) => {
         res.resume();
         res.on('end', () => resolve(res.statusCode ?? 0));
@@ -64,12 +99,32 @@ function request(port: number, method: string, pathname: string): Promise<number
   });
 }
 
+/** Starts the pinger and resolves once its first ping is out, with a function that stops it. */
+function startPinger(port: number): Promise<() => Promise<Ping[]>> {
+  const child = spawn(process.execPath, ['-e', PINGER, String(port), String(PING_EVERY_MS)], {
+    env: {},
+    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+  });
+  return new Promise((resolve, reject) => {
+    child.once('error', reject);
+    child.once('message', () =>
+      resolve(
+        () =>
+          new Promise<Ping[]>((done) => {
+            child.once('message', (reply: { pings: Ping[] }) => done(reply.pings));
+            child.send('stop');
+          }),
+      ),
+    );
+  });
+}
+
 describe('the server answers other requests while it reads a spreadsheet', () => {
   let directory: string;
   let filePath: string;
   let server: http.Server;
   let port: number;
-  const runs: Array<{ pings: number; overlapping: number; slowestMs: number; extractMs: number }> =
+  const runs: Array<{ sent: number; overlapping: number; slowestMs: number; extractMs: number }> =
     [];
 
   beforeAll(async () => {
@@ -124,37 +179,18 @@ describe('the server answers other requests while it reads a spreadsheet', () =>
   });
 
   it.each(Array.from({ length: RUNS }, (_, i) => i + 1))('run %i', async () => {
-    const latencies: Array<{ ms: number; doneAt: number }> = [];
-    const pending: Array<Promise<void>> = [];
-    let extracting = true;
-    const started = performance.now();
-    const extraction = request(port, 'POST', '/extract').then((status) => {
-      extracting = false;
-      return { status, doneAt: performance.now() };
-    });
-    const ping = () => {
-      const sent = performance.now();
-      pending.push(
-        request(port, 'GET', '/ping').then(() => {
-          const now = performance.now();
-          latencies.push({ ms: now - sent, doneAt: now });
-        }),
-      );
-    };
-    const timer = setInterval(() => {
-      if (extracting) ping();
-    }, PING_EVERY_MS);
-    ping();
-    const { status, doneAt } = await extraction;
-    clearInterval(timer);
-    await Promise.all(pending);
-    const overlapping = latencies.filter((l) => l.doneAt < doneAt);
-    const slowestMs = Math.max(...latencies.map((l) => l.ms));
+    const stop = await startPinger(port);
+    const startedAt = Date.now();
+    const status = await extract(port);
+    const endedAt = Date.now();
+    const pings = await stop();
+    const overlapping = pings.filter((p) => p.sentAt >= startedAt && p.sentAt <= endedAt);
+    const slowestMs = Math.max(0, ...overlapping.map((p) => p.ms));
     runs.push({
-      pings: latencies.length,
+      sent: pings.length,
       overlapping: overlapping.length,
       slowestMs: Math.round(slowestMs * 10) / 10,
-      extractMs: Math.round(doneAt - started),
+      extractMs: endedAt - startedAt,
     });
     expect(status).toBe(200);
     expect(overlapping.length).toBeGreaterThanOrEqual(MIN_OVERLAPPING_PINGS);
