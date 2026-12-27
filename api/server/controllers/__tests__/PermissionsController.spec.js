@@ -38,6 +38,7 @@ const mockRestoreInsightsPermissionChanges = jest.fn();
 jest.mock('~/server/services/PermissionService', () => ({
   bulkUpdateResourcePermissions: (...args) => mockBulkUpdateResourcePermissions(...args),
   restoreInsightsPermissionChanges: (...args) => mockRestoreInsightsPermissionChanges(...args),
+  preparePermissionPrincipals: jest.fn(async (principals) => principals),
   ensureGroupPrincipalExists: jest.fn(),
   getEffectivePermissions: jest.fn(),
   ensurePrincipalExists: jest.fn(),
