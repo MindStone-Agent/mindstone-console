@@ -9,7 +9,8 @@
  * - the cookie refresh route, which refuses a banned account as an account the sign-in check
  *   can't find (`/api/auth/cloudfront/refresh`).
  * An ordinary account still gets its cookies on each of them, and the ban is read only when a
- * cookie write is due. A ban store that fails writes no cookie and the request is still answered.
+ * cookie write is due. A ban read that raises an error writes no cookie and the request is still
+ * answered.
  * A cookie set on the response before #333's refusal is dropped (C9, below the routers). A banned
  * request with no User-Agent gets no cookie either (C10).
  *
@@ -344,7 +345,7 @@ describe('an ordinary account and the cost of the ban read (console #364)', () =
     expect(banReads).toHaveBeenCalledWith(ordinary.userId);
   });
 
-  it('C8: when the ban store fails, no cookie is written, the failure is logged by kind and status only, and the request is answered', async () => {
+  it('C8: when the ban read raises an error, no cookie is written, the failure is logged by kind and status only, and the request is answered', async () => {
     const ordinary = await account('c8-ok@example.com');
     const failure = Object.assign(new Error('ban store down at mongodb://store.example'), {
       status: 503,

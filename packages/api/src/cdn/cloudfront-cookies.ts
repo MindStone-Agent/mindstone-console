@@ -727,8 +727,8 @@ function describeBanReadError(error: unknown): { error_type: string; status?: nu
  * CloudFront signed cookies. The step plans the refresh as `maybeRefreshCloudFrontAuthCookies`
  * does, and only when it would write does it read the account's ban: a request whose cookies are
  * fresh, or an install with CloudFront signed cookies off, adds no read. A banned account gets no
- * cookie written. When the ban can't be read, no cookie is written either, the failure is logged
- * by its kind and status only, and the request goes on.
+ * cookie written. When the ban read raises an error, no cookie is written either, the failure is
+ * logged by its kind and status only, and the request goes on.
  */
 export function createCloudFrontAuthCookieRefreshMiddleware({
   isAccountBanned,
