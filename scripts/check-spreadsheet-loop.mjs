@@ -20,13 +20,25 @@
  * 20 runs, so the bound has about 3 times headroom; with the read on the server's thread, attempt
  * medians of 692.9 ms and more, about 4.6 times over it.
  *
+ * Load: a run on a loaded machine measures the load, not the server. The 1-minute load average is
+ * read before the first measurement and again after the last one. When either reading is 8 or more
+ * (the threshold is set for the 20-core machine the check runs on), the run prints
+ * `not measured: load <value>` (the higher reading) and exits 75, which is neither a pass nor a
+ * fail: run it again once the load is down. Only exit 75 together with that line means "not
+ * measured". CHECK_SPREADSHEET_LOOP_LOAD_START and CHECK_SPREADSHEET_LOOP_LOAD_END, read by the
+ * self-test, can only raise a reading: the script uses the higher of the real load and the value.
+ *
  * Needs the packages built (npm run build:data-provider && npm run build:data-schemas && npm run
  * build:api). Exits 0 when an attempt passes, 1 when every attempt fails, 2 on bad usage or when no
- * attempt ran.
+ * attempt ran, and 75 when the load was 8 or more (not measured).
  *
  *   npm run check:spreadsheet-loop
  *   npm run check:spreadsheet-loop -- --runs 5 --attempts 3
  *   npm run check:spreadsheet-loop -- --read-on-thread   # must FAIL, exit 1
+ *   npm run check:spreadsheet-loop -- --self-test        # the load refusal's own cases
+ * --self-test runs this script three times with a forced reading: 8 at the start (exit 75 and the
+ * line), 8 only at the end (exit 75 and the line), and 7.9 (a measured run, exit 0 or 1). The real
+ * load must be under 8 for the third case, so the self-test is itself not measured otherwise.
  * --read-on-thread reads the sheet on the server's own thread instead of in the reader process,
  * to show the check fails on that tree: the timing file swaps in an in-process read for that run
  * only, and no source file changes.
@@ -35,7 +47,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -43,26 +55,127 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SPEC = 'src/files/documents/spreadsheet.loop.timing.ts';
 const BOUND_MS = 150;
 const MIN_OVERLAPPING_PINGS = 3;
+/** The 1-minute load at which a run is not measured, set for a 20-core machine. */
+const LOAD_LIMIT = 8;
+/** EX_TEMPFAIL: not 0, 1 or 2 (this script's other answers), and not 3, which runners use too. */
+const NOT_MEASURED = 75;
+
+/** The higher of a real load reading and a forced one; a forced value can only raise it. */
+function loadReading(real, forced) {
+  const value = Number(forced);
+  return forced !== undefined && forced !== '' && Number.isFinite(value)
+    ? Math.max(real, value)
+    : real;
+}
+
+/** The 1-minute load now, raised by CHECK_SPREADSHEET_LOOP_LOAD_<when> if that is set. */
+const readLoad = (when) =>
+  loadReading(loadavg()[0], process.env[`CHECK_SPREADSHEET_LOOP_LOAD_${when}`]);
+
+/** Prints the "not measured" line for the higher reading and exits 75. */
+function notMeasured(...readings) {
+  console.log(`not measured: load ${Math.max(...readings).toFixed(2)}`);
+  console.log(
+    `check:spreadsheet-loop: the 1-minute load was ${LOAD_LIMIT} or more, so this run is neither a pass nor a fail`,
+  );
+  process.exit(NOT_MEASURED);
+}
+
+/**
+ * The load refusal's own cases, each a run of this script with a forced reading. Exits 0 when all
+ * hold, 1 when one does not, and 75 when the real load is 8 or more (the third case needs it under).
+ */
+function selfTest() {
+  const real = loadavg()[0];
+  if (real >= LOAD_LIMIT) notMeasured(real);
+  const problems = [];
+  if (loadReading(9, '1') !== 9 || loadReading(1, '9') !== 9 || loadReading(5, 'x') !== 5) {
+    problems.push('a forced reading lowered the load, or a value that is not a number was used');
+  }
+  const self = fileURLToPath(import.meta.url);
+  const cases = [
+    {
+      name: 'forced to 8 at the start',
+      env: { CHECK_SPREADSHEET_LOOP_LOAD_START: '8' },
+      refused: true,
+    },
+    {
+      name: 'forced to 8 only at the end',
+      env: { CHECK_SPREADSHEET_LOOP_LOAD_END: '8' },
+      refused: true,
+    },
+    {
+      name: 'forced to 7.9',
+      env: { CHECK_SPREADSHEET_LOOP_LOAD_START: '7.9', CHECK_SPREADSHEET_LOOP_LOAD_END: '7.9' },
+      refused: false,
+    },
+  ];
+  for (const { name, env, refused } of cases) {
+    const run = spawnSync(process.execPath, [self, '--runs', '1', '--attempts', '1'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        CHECK_SPREADSHEET_LOOP_LOAD_START: '',
+        CHECK_SPREADSHEET_LOOP_LOAD_END: '',
+        ...env,
+      },
+    });
+    const lines = (run.stdout || '').split('\n');
+    const reported = lines.map((l) => /^not measured: load (\d+\.\d\d)$/.exec(l)).find(Boolean);
+    const line = reported !== undefined;
+    const measured = lines.some((l) => /^check:spreadsheet-loop: (pass|FAIL)/.test(l));
+    /* The real load rose to 8 or more during the measured case: that case can't be checked now. */
+    if (!refused && run.status === 75 && line) notMeasured(Number(reported[1]));
+    /* 75 is written out, not read from NOT_MEASURED, so the self-test also pins the exit code. */
+    const ok = refused
+      ? run.status === 75 && line && !measured
+      : (run.status === 0 || run.status === 1) && !line && measured;
+    console.log(
+      `self-test ${ok ? 'ok' : 'FAIL'}: ${name}: exit ${run.status}${line ? ', "not measured" line' : ''}${measured ? ', measured' : ''}`,
+    );
+    if (!ok) {
+      problems.push(name);
+      console.log((run.stdout || '').split('\n').slice(-15).join('\n'));
+    }
+  }
+  console.log(
+    problems.length
+      ? `check:spreadsheet-loop self-test: FAIL (${problems.join('; ')})`
+      : `check:spreadsheet-loop self-test: pass (real load ${real.toFixed(2)})`,
+  );
+  process.exit(problems.length ? 1 : 0);
+}
 
 const options = { runs: 5, attempts: 3 };
 let readOnThread = false;
+let selfTestRun = false;
 const args = process.argv.slice(2);
 for (let i = 0; i < args.length; i += 1) {
   if (args[i] === '--read-on-thread') {
     readOnThread = true;
     continue;
   }
+  if (args[i] === '--self-test') {
+    selfTestRun = true;
+    continue;
+  }
   const name = args[i].replace(/^--/, '');
   const value = Number(args[i + 1]);
   if (!(name in options) || !Number.isInteger(value) || value < 1) {
     console.log(
-      `usage: node scripts/check-spreadsheet-loop.mjs [--runs N] [--attempts N] [--read-on-thread] (got ${JSON.stringify(args[i])})`,
+      `usage: node scripts/check-spreadsheet-loop.mjs [--runs N] [--attempts N] [--read-on-thread] [--self-test] (got ${JSON.stringify(args[i])})`,
     );
     process.exit(2);
   }
   options[name] = value;
   i += 1;
 }
+if (selfTestRun) selfTest();
+
+const loadAtStart = readLoad('START');
+if (loadAtStart >= LOAD_LIMIT) notMeasured(loadAtStart);
+console.log(`load at start: ${loadAtStart.toFixed(2)} (1-minute)`);
 
 const portBase = Number(process.env.MINDSTONE_SMOKE_PORT_BASE || 0);
 const scratch = mkdtempSync(join(tmpdir(), 'check-spreadsheet-loop-'));
@@ -144,6 +257,9 @@ for (let attempt = 1; attempt <= options.attempts && !passed; attempt += 1) {
 }
 
 rmSync(scratch, { recursive: true, force: true });
+const loadAtEnd = readLoad('END');
+if (loadAtEnd >= LOAD_LIMIT) notMeasured(loadAtStart, loadAtEnd);
+console.log(`load at end: ${loadAtEnd.toFixed(2)} (1-minute)`);
 if (passed) {
   console.log('check:spreadsheet-loop: pass');
   process.exit(0);
