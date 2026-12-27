@@ -989,11 +989,18 @@ describe("the reader's reply channel, through the real parseDocument", () => {
   it('a reader that answers and stays alive is stopped when the request settles', async () => {
     const hostile = hostileReaders('answer-and-stay');
     try {
-      /* The deadline would answer with the limit error, so the text shows the frame was the answer. */
+      /* The answer comes once the reader has exited. A reader the server stops exits on SIGKILL; one
+       * it doesn't stop leaves on its own after 5 s with exit code 0, so how it exited decides. */
       const outcome = await read({ timeoutMs: 3000 });
-      expect({ outcome, readerStopped: !isLive(hostile.readers[0]?.pid) }).toEqual({
+      const reader = hostile.readers[0];
+      expect({
+        outcome,
+        readerStopped: !isLive(reader?.pid),
+        stoppedByTheServer: reader?.signalCode === 'SIGKILL',
+      }).toEqual({
         outcome: { text: 'answered' },
         readerStopped: true,
+        stoppedByTheServer: true,
       });
     } finally {
       hostile.restore();

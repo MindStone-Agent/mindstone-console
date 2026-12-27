@@ -180,10 +180,11 @@ if (operation === 'garbage') {
   };
   next();
 } else if (operation === 'answer-and-stay') {
-  // A whole reply, then the reader stays alive.
+  /* A whole reply, then the reader stays alive, and leaves on its own (exit code 0) after 5 s: well
+   * inside the row's time, so a reader the server doesn't stop shows in how it exited. */
   if (process.send) process.send({ ok: true, text: 'answered' });
   else pipe().write(frame(0, Buffer.from('answered')));
-  leaveAfter(20_000);
+  leaveAfter(5_000);
 } else if (operation.startsWith('frame-file:')) {
   // The bytes of a file, as they are: a frame the row encoded with the real encoder.
   pipe().end(fs.readFileSync(operation.slice('frame-file:'.length)));
