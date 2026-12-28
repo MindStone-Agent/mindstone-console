@@ -5,6 +5,7 @@ const { createModels } = require('@librechat/data-schemas');
 
 createModels(mongoose);
 const localLogin = require('./localStrategy');
+const { SIGN_IN_REFUSED_MESSAGE } = require('~/server/services/MindStone/accountState');
 
 const email = 'user@example.com';
 const password = 'correct-password';
@@ -52,7 +53,7 @@ describe('localStrategy', () => {
       await store({ provider, password: hash });
 
       expect(await signIn()).toEqual(missing);
-      expect(missing).toEqual({ message: 'Email does not exist.' });
+      expect(missing).toEqual({ message: SIGN_IN_REFUSED_MESSAGE });
     },
   );
 

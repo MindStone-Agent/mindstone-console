@@ -1,6 +1,7 @@
 const { logger } = require('@librechat/data-schemas');
 const {
   ACCOUNT_DISABLED_CODE,
+  SIGN_IN_REFUSED_MESSAGE,
   isAccountBannedError,
 } = require('~/server/services/MindStone/accountState');
 const { generate2FATempToken } = require('~/server/services/twoFactorService');
@@ -14,9 +15,12 @@ const loginController = async (req, res) => {
     }
 
     if (req.user.twoFactorEnabled) {
-      /** MindStone Console #316: no temporary token for a banned account; it reads as an unknown email. */
+      /**
+       * MindStone Console #316: no temporary token for a banned account. It gets sign-in's one refusal
+       * (#357), the answer an unknown address gets.
+       */
       if (await accountIsBanned(req.user._id)) {
-        return res.status(404).send({ message: 'Email does not exist.' });
+        return res.status(404).send({ message: SIGN_IN_REFUSED_MESSAGE });
       }
       const tempToken = generate2FATempToken(req.user._id);
       return res.status(200).json({ twoFAPending: true, tempToken });
@@ -33,9 +37,9 @@ const loginController = async (req, res) => {
     if (err?.code === ACCOUNT_DISABLED_CODE) {
       return res.status(403).json({ message: err.message, code: err.code });
     }
-    /** MindStone Console #316: banned while signing in reads as an account that doesn't exist. */
+    /** MindStone Console #316: banned while signing in gets sign-in's one refusal (#357). */
     if (isAccountBannedError(err)) {
-      return res.status(404).send({ message: 'Email does not exist.' });
+      return res.status(404).send({ message: SIGN_IN_REFUSED_MESSAGE });
     }
     logger.error('[loginController]', err);
     return res.status(500).json({ message: 'Something went wrong' });

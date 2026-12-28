@@ -6,7 +6,7 @@ const {
   tenantContextMiddleware,
   getAuthFailureReasonCategory,
   buildSafeAuthLogContext,
-  maybeRefreshCloudFrontAuthCookiesMiddleware,
+  createCloudFrontAuthCookieRefreshMiddleware,
   recordRumProxyRequest,
   getValidOpenIdReuseUserId,
 } = require('@librechat/api');
@@ -16,13 +16,16 @@ const {
   PASSWORD_CHANGE_REQUIRED_MESSAGE,
   mayUseWithTemporaryPassword,
 } = require('~/server/services/MindStone/accountState');
+const accountIsBanned = require('~/cache/accountBan');
 
 const hasPassportStrategy = (strategy) =>
   typeof passport._strategy === 'function' && passport._strategy(strategy) != null;
 
 const getAuthenticatedUserId = (user) => user?.id?.toString?.() ?? user?._id?.toString?.();
-const refreshCloudFrontCookies =
-  maybeRefreshCloudFrontAuthCookiesMiddleware ?? ((_req, _res, next) => next());
+/** MindStone Console #364: a banned account gets no new CloudFront signed cookies. */
+const refreshCloudFrontCookies = createCloudFrontAuthCookieRefreshMiddleware
+  ? createCloudFrontAuthCookieRefreshMiddleware({ isAccountBanned: accountIsBanned })
+  : (_req, _res, next) => next();
 const ACCOUNT_DELETION_CODE = 'ACCOUNT_DELETION_IN_PROGRESS';
 /** MindStone Console #160: refusal codes the client acts on. */
 const FORWARDED_CODES = new Set([ACCOUNT_DELETION_CODE, ACCOUNT_DISABLED_CODE]);

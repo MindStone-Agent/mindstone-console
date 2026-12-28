@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 const { User } = require('@librechat/data-schemas').createModels(mongoose);
 require('module-alias')({ base: path.resolve(__dirname, '..', 'api') });
 const { isLocalAccount } = require('@librechat/api');
+const { PASSWORD_HASH_ROUNDS } = require('~/server/services/MindStone/passwordHash');
 const { askSilentQuestion } = require('./helpers');
 const connect = require('./connect');
 
@@ -53,7 +54,7 @@ const setLocalPassword = async (email, newPassword) => {
   if (found.error) {
     return { ok: false, error: found.error };
   }
-  const salt = await bcrypt.genSalt(10);
+  const salt = await bcrypt.genSalt(PASSWORD_HASH_ROUNDS);
   const hashedPassword = await bcrypt.hash(newPassword, salt);
   await User.updateOne(
     { _id: found.user._id },
