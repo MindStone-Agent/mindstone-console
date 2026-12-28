@@ -52,8 +52,8 @@ import {
   availableModelsProblem,
 } from './modelSettings';
 import AdvancedRetry, { refusalReason, unlocksWithAdvanced } from './AdvancedRetry';
-import { modelsByProvider } from './agents/ModelChoice';
 import { describedAgents, menuAgentName } from './AgentDescriptions';
+import { modelsByProvider } from './agents/ModelChoice';
 import { CONFIRMATION } from './confirmation';
 import { agentsPageLink } from './agentsPage';
 import { visibleText } from './visibleText';
