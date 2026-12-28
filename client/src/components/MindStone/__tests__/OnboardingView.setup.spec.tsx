@@ -1,7 +1,7 @@
 /**
  * Guided setup after the persona (MindStone-Agent #102): memory is required
  * and passes a live embed check first, a connector is optional, what the
- * agent should know is sent once, and "Start a chat" sends the first hello.
+ * agent should know is sent once, and "Start a chat" puts the first hello in the message box.
  * The settings page links straight to a step with ?step=.
  */
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
@@ -782,7 +782,7 @@ describe('about step and finish', () => {
     expect(screen.queryByRole('heading', { name: 'com_mindstone_onb_done_title' })).toBeNull();
   });
 
-  it('Start a chat opens a new chat that sends the first hello itself', async () => {
+  it('Start a chat opens a new chat with the first hello in the message box', async () => {
     mockPost.mockResolvedValue({ ok: true });
     renderAt('about');
     await screen.findByRole('heading', { name: 'com_mindstone_onb_about_title' });
