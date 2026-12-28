@@ -58,7 +58,8 @@ describe('banViolation', () => {
     const banLogs = getLogStores('ban');
     // What the push would read: whether the ban is already in the ban log when it is asked for.
     let readAtPush;
-    mockRequestTeamsAdminsPush.mockImplementation(() => {
+    // Once only: a later ban must not leave this read running past afterAll, where the stopped store rejects it.
+    mockRequestTeamsAdminsPush.mockImplementationOnce(() => {
       readAtPush = banLogs.get(errorMessage.user_id);
       return readAtPush;
     });

@@ -249,7 +249,7 @@ const isUserBanned = async (userId) => {
   }
   const id = String(userId);
   const userKey = getBanCacheKey('user', id, isEnabled(process.env.USE_REDIS));
-  if (userKey && (await banCache.get(userKey))) {
+  if (userKey && (await getBanCache().get(userKey))) {
     return true;
   }
   const banLogs = getLogStores(ViolationTypes.BAN);
