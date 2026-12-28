@@ -8,6 +8,9 @@
  *   together in the same way, and what it reads under the id no account has bans no one.
  * - Each ban is cached only under its own key: a ban found by the e-mail is never cached under the
  *   caller's IP, and an IP's ban never under the account.
+ * - The two sign-in routes, the two-factor step and the Admin session refresh read no e-mail at all
+ *   (console #357): every address gets the same lookups, reads and answer there, and a banned
+ *   account's address gets the answer an address with no account gets.
  *
  * Runs the real auth router, admin auth router and access-permissions router, the real ban check,
  * passport strategies, controllers and models, and the real ban stores, on an in-memory MongoDB with
@@ -41,6 +44,8 @@ process.env.EMAIL_SERVICE = 'test';
 process.env.EMAIL_USERNAME = 'test';
 process.env.EMAIL_PASSWORD = 'test';
 process.env.EMAIL_FROM = 'noreply@example.com';
+/** The Admin session refresh then answers any OpenID refresh token with its token-reuse refusal. */
+delete process.env.OPENID_REUSE_TOKENS;
 
 jest.mock('~/server/services/Config', () => ({
   getAppConfig: jest.fn().mockResolvedValue({ fileStrategy: 'local', balance: { enabled: false } }),
@@ -92,14 +97,19 @@ jest.mock('~/models', () => {
 });
 jest.mock('~/server/middleware/checkBan', () => {
   const checkBan = jest.requireActual('~/server/middleware/checkBan');
-  return (req, res, next = () => {}) => {
+  return (req, res, next = () => {}, options) => {
     const rec = { path: req.originalUrl, lookups: [], reads: [], inFlight: 0, done: false };
     mockRecords.push(rec);
     return mockAls.run(rec, () =>
-      checkBan(req, res, (err) => {
-        rec.done = true;
-        return next(err);
-      }),
+      checkBan(
+        req,
+        res,
+        (err) => {
+          rec.done = true;
+          return next(err);
+        },
+        options,
+      ),
     );
   };
 });
@@ -138,12 +148,25 @@ const NON_STRINGS = [
   ['form email[a]=b', { form: 'email[a]=b' }],
 ];
 
-/** Every route that runs the ban check before any account is known, so it reads the body e-mail. */
+/**
+ * Every route that runs the ban check before any account is known. Registration and both
+ * password-reset routes read the body e-mail; the two sign-in routes, the two-factor step and the
+ * Admin session refresh read none (console #357). `unknown` is what a route that reads no address
+ * answers an address with no account, pinned.
+ */
+const NO_ADDRESS_ROUTES = [
+  'POST /api/auth/login',
+  'POST /api/auth/2fa/verify-temp',
+  'POST /api/admin/login/local',
+  'POST /api/admin/oauth/refresh',
+];
+const SIGN_IN_REFUSED = { status: 404, body: '{"message":"Incorrect email or password."}' };
 const ROUTES = [
   {
     route: 'POST /api/auth/login',
     path: '/api/auth/login',
     extra: { password: 'wrong-password-1' },
+    unknown: SIGN_IN_REFUSED,
   },
   {
     route: 'POST /api/auth/register',
@@ -164,14 +187,41 @@ const ROUTES = [
     route: 'POST /api/auth/2fa/verify-temp',
     path: '/api/auth/2fa/verify-temp',
     extra: { token: '123456' },
+    unknown: { status: 400, body: '{"message":"Missing temporary token"}' },
+    /** The same route with a temporary token that is not valid. */
+    invalid: {
+      extra: { token: '123456', tempToken: 'not-a-temporary-token' },
+      unknown: { status: 401, body: '{"message":"Invalid or expired temporary token"}' },
+    },
   },
   {
     route: 'POST /api/admin/login/local',
     path: '/api/admin/login/local',
     extra: { password: 'wrong-password-1' },
+    unknown: SIGN_IN_REFUSED,
   },
-  { route: 'POST /api/admin/oauth/refresh', path: '/api/admin/oauth/refresh', extra: {} },
+  {
+    route: 'POST /api/admin/oauth/refresh',
+    path: '/api/admin/oauth/refresh',
+    extra: {},
+    unknown: {
+      status: 400,
+      body: '{"error":"Missing refresh_token","error_code":"MISSING_REFRESH_TOKEN"}',
+    },
+    /** The same route with a refresh token that is not valid. */
+    invalid: {
+      extra: { refresh_token: 'not-a-refresh-token' },
+      unknown: {
+        status: 403,
+        body: '{"error":"OpenID token reuse is not enabled","error_code":"TOKEN_REUSE_DISABLED"}',
+      },
+    },
+  },
 ];
+const ADDRESS_ROUTES = ROUTES.filter((r) => !NO_ADDRESS_ROUTES.includes(r.route));
+const NO_ADDRESS = ROUTES.filter((r) => NO_ADDRESS_ROUTES.includes(r.route));
+/** The two routes before sign-in completes that take a token, not an address. */
+const TOKEN_ROUTES = NO_ADDRESS.filter((r) => r.invalid);
 
 const formOf = (extra) =>
   Object.entries(extra)
@@ -285,6 +335,15 @@ const answer = async (send, { bans = true, also = [] } = {}) => {
     return {
       status: res.status,
       body: res.text,
+      /** Everything else a caller can read from the answer. */
+      bytes: {
+        status: res.status,
+        body: res.text,
+        contentType: res.headers['content-type'],
+        contentLength: res.headers['content-length'],
+        etag: res.headers.etag,
+        setCookies: (res.headers['set-cookie'] ?? []).map((cookie) => cookie.split('=')[0]),
+      },
       checks: [...mockRecords],
       unhandled: [...unhandled],
     };
@@ -376,7 +435,7 @@ describe('the ban check names an account only by one string e-mail', () => {
   });
 
   describe('C a one-string e-mail is still looked up: a banned account gets the ban answer', () => {
-    for (const r of ROUTES) {
+    for (const r of ADDRESS_ROUTES) {
       it(`C ${r.route}`, async () => {
         const on = await answer(() => post(r.path, { json: BANNED }, r.extra));
 
@@ -387,8 +446,23 @@ describe('the ban check names an account only by one string e-mail', () => {
     }
   });
 
+  describe("C a route that takes a token, not an address: a banned account's address gets an unknown address's answer (console #357)", () => {
+    for (const r of TOKEN_ROUTES) {
+      it(`C ${r.route}`, async () => {
+        for (const { extra, unknown } of [{ extra: r.extra, unknown: r.unknown }, r.invalid]) {
+          const banned = await answer(() => post(r.path, { json: BANNED }, extra));
+          const nobody = await answer(() => post(r.path, { json: NOBODY }, extra));
+
+          expect(banned.checks[0].lookups).toEqual([]);
+          expect(banned.bytes).toEqual(nobody.bytes);
+          expect({ status: banned.status, body: banned.body }).toEqual(unknown);
+        }
+      });
+    }
+  });
+
   describe('D an address with no account does the same ban-store reads as an address with one', () => {
-    for (const r of ROUTES) {
+    for (const r of ADDRESS_ROUTES) {
       it(`D ${r.route}`, async () => {
         const account = await answer(() => post(r.path, { json: ACCOUNT }, r.extra));
         const nobody = await answer(() => post(r.path, { json: NOBODY }, r.extra));
@@ -410,7 +484,7 @@ describe('the ban check names an account only by one string e-mail', () => {
   });
 
   describe('P what is read under the unused id bans no one: a ban stored under it leaves an unknown address as bans off', () => {
-    for (const r of ROUTES) {
+    for (const r of ADDRESS_ROUTES) {
       it(`P ${r.route}`, async () => {
         const { Keyv } = jest.requireActual('keyv');
         const cache = new Keyv({ store: keyvMongo, namespace: 'ban-cache-v2', ttl: 0 });
@@ -432,6 +506,26 @@ describe('the ban check names an account only by one string e-mail', () => {
           status: off.status,
           body: off.body,
         });
+      });
+    }
+  });
+
+  describe('F a route that reads no body e-mail: every address gets the same lookups, reads and answer (console #357)', () => {
+    for (const r of NO_ADDRESS) {
+      it(`F ${r.route}`, async () => {
+        const checks = [];
+        for (const email of [ACCOUNT, NOBODY, BANNED]) {
+          const on = await answer(() => post(r.path, { json: email }, r.extra));
+          expect(on.checks).toHaveLength(1);
+          checks.push({
+            lookups: on.checks[0].lookups,
+            reads: readKinds(on.checks[0]),
+            status: on.status,
+            body: on.body,
+          });
+        }
+        const same = { lookups: [], reads: ['cache:ip@0', 'log:ip@0'], ...r.unknown };
+        expect(checks).toEqual([same, same, same]);
       });
     }
   });
@@ -467,7 +561,7 @@ describe('the ban check names an account only by one string e-mail', () => {
     it("L1 a request naming a banned account's address does not lock out the next request from its IP", async () => {
       await resetStores();
       const ip = '203.0.113.21';
-      const first = await post('/api/auth/login', { json: BANNED }, { password: 'x' }, ip);
+      const first = await post('/api/auth/requestPasswordReset', { json: BANNED }, {}, ip);
       const sameIpLogin = await post('/api/auth/login', { json: ACCOUNT }, { password: 'x' }, ip);
       const sameIpSignedIn = await getSignedIn('/api/permissions/agent/roles', {}, ip);
       const sameIpReset = await post('/api/auth/requestPasswordReset', { json: NOBODY }, {}, ip);

@@ -74,12 +74,13 @@ module.exports = [
   {
     file: 'api/server/controllers/agents/request.js',
     reason:
-      "Chat start, the create route: it creates a generation and doesn't name one. Its reads and writes are its own run's: its deduplicated start after the caller's own idempotency claim (keyed by the caller), its new job after createJob, and the run's own events, metadata and completion. An id another owner holds, on the first start or on a duplicate of it, is answered with the conversation-access refusal before that generation is used for anything. Agent-trigger continuations (an internal trigger identity) read their parent generation only to wait until it settles.",
+      "Chat start, the create route: it creates a generation and doesn't name one. Its reads and writes are its own run's: its deduplicated start after the caller's own idempotency claim (keyed by the caller), its new job after createJob, and the run's own events, metadata and completion. An id another owner holds, on the first start or on a duplicate of it, is answered with the conversation-access refusal before that generation is used for anything. Agent-trigger continuations (an internal trigger identity) read their parent generation only to wait until it settles. A first message whose conversation the caller already has saved reads the job of that conversation's own id only to tell a live run, which it leaves to the claim, from none, which it answers as settled (console #288).",
     reads: {
       'const job = await GenerationJobManager.getJob(streamId);': 1,
       'return GenerationJobManager.getJob(streamId);': 1,
       'parentJob = await GenerationJobManager.getJob(conversationId);': 1,
       'parentJob = await GenerationJobManager.getJob(streamId);': 1,
+      'const liveJob = await GenerationJobManager.getJob(streamId).catch(() => jobUnknown);': 1,
       'const job = await GenerationJobManager.createJob(streamId, userId, conversationId, {': 1,
       '!(await GenerationJobManager.beginProviderExecution(': 1,
       'const committed = await GenerationJobManager.steering.consumeRecovered(': 1,
