@@ -59,6 +59,8 @@ const {
   mendBanStore,
   banLogRecordOf,
   banCacheRecords,
+  afterFirstRead,
+  storeDetailsLogged,
 } = require('~/test/banStoreDown');
 
 const BROWSER_UA = 'Mozilla/5.0 (Macintosh) TestBrowser/1.0';
@@ -66,6 +68,13 @@ const ROW_IP = '203.0.113.7';
 const ISSUER = 'https://issuer.example';
 const HOUR = 60 * 60 * 1000;
 const LOGIN_FAILED = 'http://client.example/login?redirect=false&error=auth_failed';
+/** The login error page's redirect, as the browser receives it. */
+const LOGIN_FAILED_ANSWER = {
+  status: 302,
+  body: `Found. Redirecting to ${LOGIN_FAILED}`,
+  setCookies: [],
+  location: LOGIN_FAILED,
+};
 const LOGIN_BANNED = 'http://client.example/login?redirect=false&error=auth_banned';
 const BAN_MESSAGE = JSON.stringify({
   message: 'Your account has been temporarily banned due to violations of our service.',
@@ -349,18 +358,37 @@ describe('OAuth and OpenID sign-in with the ban store failing (console #376, #37
       breakBanStore();
       const res = await callback(route, userId);
       mendBanStore();
-      expect(answer(res)).toEqual({
-        status: 302,
-        body: expect.any(String),
-        setCookies: [],
-        location: LOGIN_FAILED,
-      });
+      expect(answer(res)).toEqual(LOGIN_FAILED_ANSWER);
       expect(await sessionCount(userId)).toBe(0);
       /** Logged by kind and status only. */
       for (const [, details] of banCheckErrors()) {
         expect(details).toEqual({ error_type: 'MongoNetworkError' });
       }
       expect(banCheckErrors().length).toBeGreaterThan(0);
+      expect(storeDetailsLogged(logger)).toEqual([]);
+    },
+  );
+
+  it.each(['google', 'openid'])(
+    "O-SD-6 %s: the session door's ban read fails after checkBan's: no session, the error controller's answer",
+    async (route) => {
+      const userId = await createUser(`door-down-${route}@example.com`);
+      breakBanStore({ keys: afterFirstRead(banLogRecordOf(userId)) });
+      const res = await callback(route, userId);
+      mendBanStore();
+      expect(answer(res)).toEqual({
+        status: 500,
+        body: 'An unknown error occurred.',
+        setCookies: [],
+        location: undefined,
+      });
+      expect(await sessionCount(userId)).toBe(0);
+      /** The callback's catch logs the error it was handed: the store's kind only. */
+      expect(logger.error).toHaveBeenCalledWith(
+        'Error in setting authentication tokens:',
+        expect.any(Error),
+      );
+      expect(storeDetailsLogged(logger)).toEqual([]);
     },
   );
 
@@ -372,12 +400,8 @@ describe('OAuth and OpenID sign-in with the ban store failing (console #376, #37
       const res = await callback(route, userId);
       mendBanStore();
       expect(exchangeCode(res)).toBeNull();
-      expect(answer(res)).toEqual({
-        status: 302,
-        body: expect.any(String),
-        setCookies: [],
-        location: LOGIN_FAILED,
-      });
+      expect(answer(res)).toEqual(LOGIN_FAILED_ANSWER);
+      expect(storeDetailsLogged(logger)).toEqual([]);
     },
   );
 
@@ -388,13 +412,9 @@ describe('OAuth and OpenID sign-in with the ban store failing (console #376, #37
       breakBanStore({ keys: banCacheRecords });
       const res = await callback(route, userId);
       mendBanStore();
-      expect(answer(res)).toEqual({
-        status: 302,
-        body: expect.any(String),
-        setCookies: [],
-        location: LOGIN_FAILED,
-      });
+      expect(answer(res)).toEqual(LOGIN_FAILED_ANSWER);
       expect(await sessionCount(userId)).toBe(0);
+      expect(storeDetailsLogged(logger)).toEqual([]);
     },
   );
 
@@ -481,6 +501,9 @@ describe('POST /api/admin/oauth/refresh with the account ban unreadable (console
         setCookies: [],
         location: undefined,
       });
+      /** The refresh's outer catch logs the error it was handed: the store's kind only. */
+      expect(logger.error).toHaveBeenCalledWith('[admin/oauth/refresh] Error:', expect.any(Error));
+      expect(storeDetailsLogged(logger)).toEqual([]);
     },
   );
 });

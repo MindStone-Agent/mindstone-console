@@ -137,7 +137,9 @@ describe('the schedules MCP preflight (console #333)', () => {
       (error) => error,
     );
     mendBanStore();
-    expect(refused.name).toBe('MongoNetworkError');
+    /** The error leaves the ban store with the store error's kind only. */
+    expect(refused.name).toBe('BanStoreError');
+    expect(refused.errorType).toBe('MongoNetworkError');
     expect(mockConnect).not.toHaveBeenCalled();
   });
 });

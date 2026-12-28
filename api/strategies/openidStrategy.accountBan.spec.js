@@ -238,6 +238,8 @@ beforeAll(async () => {
   app.use(passport.initialize());
   app.use('/oauth', require('~/server/routes/oauth'));
   app.use('/api/admin', require('~/server/routes/admin/auth'));
+  /** Last, as production mounts it (`server/index.js`). */
+  app.use(require('@librechat/api').ErrorController);
 });
 
 afterAll(async () => {
@@ -291,15 +293,19 @@ describe('OpenID sign-in on-behalf-of exchanges (console #333)', () => {
   });
 
   it("SI-SD: the account's ban can't be read from the store: no exchange at all, and no session (console #378)", async () => {
-    const { breakBanStore, mendBanStore } = require('~/test/banStoreDown');
+    const { breakBanStore, mendBanStore, storeDetailsLogged } = require('~/test/banStoreDown');
+    const { logger } = require('@librechat/data-schemas');
     await openIDAccount('sso-down');
     breakBanStore();
     const res = await signIn('sso-down');
     mendBanStore();
-    /** The callback's error answer (the app's error handler), not the ban refusal's page (Q7). */
+    /** The error controller's answer, as production mounts it; not the ban refusal's page (Q7). */
     expect(res.status).toBe(500);
+    expect(res.text).toBe('An unknown error occurred.');
     expect(res.headers.location).toBeUndefined();
     expect(res.headers['set-cookie']).toBeUndefined();
+    /** The strategy and the error controller log the error they were handed: the store's kind only. */
+    expect(storeDetailsLogged(logger)).toEqual([]);
     expect(grants()).toEqual([]);
     expect(openIdClient.fetchUserInfo).not.toHaveBeenCalled();
     expect(mockGraph).toEqual([]);

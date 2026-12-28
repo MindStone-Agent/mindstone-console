@@ -76,6 +76,8 @@ beforeAll(async () => {
   app.use(passport.initialize());
   app.use('/api/api-keys', require('~/server/routes/apiKeys'));
   app.use('/api/agents/v1', require('~/server/routes/agents/openai'));
+  /** Last, as production mounts it (`server/index.js`). */
+  app.use(require('@librechat/api').ErrorController);
 });
 
 afterAll(async () => {
@@ -134,21 +136,32 @@ describe('agent API keys and the ban (console #316)', () => {
     breakBanStore();
     const refused = await makeKey(token);
     mendBanStore();
-    expect(refused.status).toBe(500);
-    expect(refused.body.key).toBeUndefined();
+    expect(answer(refused)).toEqual({ status: 500, body: 'An unknown error occurred.' });
     expect(await listAgentApiKeys(userId)).toEqual([]);
   });
 
   it("K-SD2: the owner's ban can't be read from the store: an existing key is refused (console #378)", async () => {
-    const { breakBanStore, mendBanStore } = require('~/test/banStoreDown');
+    const { breakBanStore, mendBanStore, storeDetailsLogged } = require('~/test/banStoreDown');
+    const { logger } = require('@librechat/data-schemas');
     const { token } = await createUser('keys-down-later@example.com');
     const made = await makeKey(token);
     expect(made.status).toBe(201);
     breakBanStore();
     const refused = await useKey(made.body.key);
     mendBanStore();
-    expect(refused.status).not.toBe(200);
-    expect(refused.status).toBeGreaterThanOrEqual(400);
+    /** The key check's answer to an error, not its invalid-key answer (Q7). */
+    expect(answer(refused)).toEqual({
+      status: 500,
+      body: JSON.stringify({
+        error: {
+          message: 'Internal server error during authentication',
+          type: 'server_error',
+          code: 'internal_error',
+        },
+      }),
+    });
+    /** The key check logs the error it caught: the store's kind only. */
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it("K4: a disabled owner's existing key is refused with #160's answer", async () => {

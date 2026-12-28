@@ -40,6 +40,7 @@ jest.mock('@librechat/api', () => ({
     return false;
   },
   keyvMongo: {},
+  createBanStore: jest.fn(() => ({ get: mockBanCacheGet, set: mockBanCacheSet })),
   removePorts: jest.fn((req) => req.ip),
   describeBanStoreError: (error) => ({ error_type: error?.name ?? typeof error }),
   redirectToAuthFailure: (res, { clientDomain, authFailedError }) =>

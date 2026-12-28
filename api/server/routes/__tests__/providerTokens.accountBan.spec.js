@@ -210,7 +210,9 @@ const {
   encryptSensitiveValue,
   initializeCloudFront,
   getCloudFrontConfig,
+  ErrorController,
 } = require('@librechat/api');
+const { logger } = require('@librechat/data-schemas');
 const { getOpenIdConfig } = require('~/strategies/openidStrategy');
 const { getLogStores } = require('~/cache');
 const { jwtLogin } = require('~/strategies');
@@ -405,6 +407,8 @@ beforeAll(async () => {
   app.use('/api/auth', require('~/server/routes/auth'));
   app.use('/api/mcp', require('~/server/routes/mcp'));
   app.use('/api/actions', require('~/server/routes/actions'));
+  /** Last, as production mounts it (`server/index.js`). */
+  app.use(ErrorController);
 });
 
 afterAll(async () => {
@@ -726,7 +730,7 @@ describe('GET /api/actions/:action_id/oauth/callback (console #333)', () => {
   });
 
   it("PT-SD-AC: the account's ban can't be read from the store: the code is not exchanged and nothing is stored (console #378)", async () => {
-    const { breakBanStore, mendBanStore } = require('~/test/banStoreDown');
+    const { breakBanStore, mendBanStore, storeDetailsLogged } = require('~/test/banStoreDown');
     const userId = await signedIn('act-down');
     const identifier = await seedActionFlow(userId);
     breakBanStore();
@@ -738,6 +742,9 @@ describe('GET /api/actions/:action_id/oauth/callback (console #333)', () => {
     expect((await mockFlows.getFlowState(identifier, 'oauth')).status).toBe('FAILED');
     expect(actionTokenCalls()).toEqual([]);
     expect(await storedTokens(userId)).toBe(0);
+    /** The callback's catch logs the error it was handed: the store's kind only. */
+    expect(logger.error).toHaveBeenCalledWith('Error in OAuth callback:', expect.any(Error));
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 });
 
@@ -746,8 +753,14 @@ describe('GET /api/actions/:action_id/oauth/callback (console #333)', () => {
  * refuses. Nothing is exchanged, stored or returned, and the request is answered.
  */
 describe('provider tokens with the ban store failing (console #378)', () => {
-  const { breakBanStore, mendBanStore } = require('~/test/banStoreDown');
+  const { breakBanStore, mendBanStore, storeDetailsLogged } = require('~/test/banStoreDown');
   afterEach(() => mendBanStore());
+  /** The error controller's answer to an error it has no answer for, as production gives it. */
+  const ERROR_ANSWER = {
+    status: 500,
+    body: 'An unknown error occurred.',
+    contentType: 'text/html; charset=utf-8',
+  };
 
   it('PT-SD-O: MCP on-behalf-of: no exchange, and no connection is made', async () => {
     await signedIn('obo-down');
@@ -755,9 +768,10 @@ describe('provider tokens with the ban store failing (console #378)', () => {
     breakBanStore();
     const res = await reinitialize();
     mendBanStore();
-    expect(res.status).toBe(500);
+    expect(answer(res)).toEqual(ERROR_ANSWER);
     expect(openIdClient.genericGrantRequest).not.toHaveBeenCalled();
     expect(mockReinit.handed).toEqual([]);
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it("PT-SD-I: an MCP server's OAuth sign-in is not sent to the authorization server, and the flow is unchanged", async () => {
@@ -767,12 +781,13 @@ describe('provider tokens with the ban store failing (console #378)', () => {
     breakBanStore();
     const res = await initiate(userId);
     mendBanStore();
-    expect(res.status).toBe(500);
+    expect(answer(res)).toEqual(ERROR_ANSWER);
     expect(res.headers.location).toBeUndefined();
     expect(provider).toEqual([]);
     expect(JSON.stringify(await mockFlows.getFlowState(flowIdFor(userId), 'mcp_oauth'))).toBe(
       before,
     );
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it("PT-SD-C: an MCP server's OAuth callback exchanges nothing and stores nothing", async () => {
@@ -789,6 +804,8 @@ describe('provider tokens with the ban store failing (console #378)', () => {
     expect(res.headers.location).toBe('/oauth/error?error=callback_failed');
     expect(provider).toEqual([]);
     expect(await storedTokens(userId)).toBe(0);
+    /** The callback's catch logs the error it was handed: the store's kind only. */
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it('PT-SD-T: no tokens are returned from a completed MCP OAuth flow', async () => {
@@ -800,8 +817,9 @@ describe('provider tokens with the ban store failing (console #378)', () => {
       `/api/mcp/oauth/tokens/${encodeURIComponent(flowIdFor(userId))}`,
     );
     mendBanStore();
-    expect(res.status).toBe(500);
+    expect(answer(res)).toEqual(ERROR_ANSWER);
     expect(res.text).not.toContain('mcp-at-done');
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 });
 

@@ -5,6 +5,7 @@ const {
   keyvMongo,
   cacheConfig,
   sessionCache,
+  createBanStore,
   standardCache,
   violationCache,
   userPrincipalsCache,
@@ -37,14 +38,14 @@ const namespaces = {
   [ViolationTypes.RESET_PASSWORD_LIMIT]: violationCache(ViolationTypes.RESET_PASSWORD_LIMIT),
   [ViolationTypes.ILLEGAL_MODEL_REQUEST]: violationCache(ViolationTypes.ILLEGAL_MODEL_REQUEST),
   /**
-   * Console #378: a ban read that can't reach the store raises the store's error, so every ban
-   * read treats an unreadable store as an error and refuses (or writes no cookie or token).
+   * Console #378: a ban read that can't reach the store raises an error carrying only the store
+   * error's kind and status, so every ban read treats an unreadable store as an error and refuses
+   * (or writes no cookie or token). A failed delete is logged and the read goes on.
    */
-  [ViolationTypes.BAN]: new Keyv({
+  [ViolationTypes.BAN]: createBanStore({
     store: keyvMongo,
     namespace: CacheKeys.BANS,
     ttl: cacheConfig.BAN_DURATION,
-    throwOnErrors: true,
   }),
 
   [CacheKeys.OPENID_SESSION]: sessionCache(CacheKeys.OPENID_SESSION),

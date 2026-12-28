@@ -8,7 +8,10 @@
  *   `passSignInBanCheck`);
  * - the ban check reads the account id as a string, so an IP ban only in the ban log refuses
  *   OAuth and OpenID sign-in;
- * - a ban write that fails is logged by its kind and status, and the request goes on.
+ * - a ban write that fails is logged by its kind and status, and the request goes on; so is a
+ *   delete that fails during a read (the store's removal of an expired record);
+ * - a ban store error leaves the ban store with its kind and status only, so no handler downstream
+ *   logs or answers with the store's message, stack or details.
  *
  * Each mutant breaks one part in the real code: a read that continues on an unreadable store, the
  * string id reverted, or a #376 helper taken out. A row named for it must then fail on an
@@ -18,7 +21,8 @@
  *   (a build failure is INVALID, not a kill);
  * - one of its named rows fails with an assertion (jest's matcher result), in a suite that ran; a
  *   suite that failed to run, or a test that died on an error, is NOT a kill;
- * - the same named rows pass on the unmutated code (the control run, done first, once per spec).
+ * - the same named rows pass on the unmutated code (the control run, done first, once per spec);
+ * - a mutant with rows in more than one spec (`also`) is killed in each of those specs.
  *
  * The api workspace's specs load @librechat/api from packages/api/dist, so the harness builds it
  * from the unmutated source first, rebuilds it with a packages/api mutant in, and rebuilds it again
@@ -82,6 +86,32 @@ const SD_CF_ROUTE = `${A_SD} SD-SH-cloudfront-refresh: the CloudFront refresh ro
 const SD_PASSWORD = `${A_SD} SD-SH-password: the password change's ban read fails: nothing is written and no session is made`;
 const W_1 = `${A_W} W-1: removing an expired ban fails: the sign-in goes on`;
 const W_2 = `${A_W} W-2: writing a new ban fails: the violation is answered as before, and the failure is logged by kind`;
+const W_3 = `${A_W} W-3: the store's own removal of an expired record fails during a read: the sign-in goes on`;
+const SD_CB_3 = `${A_SD} SD-CB-3: only the IP's ban log record failing refuses sign-in's ban check`;
+const SD_CB_4 = `${A_SD} SD-CB-4: only the IP's ban cache record failing refuses sign-in's ban check`;
+const O_SD_6 = (route) =>
+  `${O_SD} O-SD-6 ${route}: the session door's ban read fails after checkBan's: no session, the error controller's answer`;
+
+const OR_REFRESH = 'POST /api/auth/refresh, OpenID (console #316)';
+const OR_IN_REQUEST =
+  'In-request provider refresh (MCP and tools): the minting door (console #316)';
+const B2_SD = `${OR_REFRESH} B2-SD: the ban store failing, the session token is not reused; the unknown session answer`;
+const B3_SD = `${OR_REFRESH} B3-SD: the ban store failing, the provider is not called; the unknown session answer`;
+const B4_SD = `${OR_REFRESH} B4-SD: the ban store failing once the provider refuses, the bridge is not read; the unknown session answer`;
+const I_SD2 = `${OR_IN_REQUEST} I-SD2: the ban read after the provider's grant can't read the store: nothing is written and no token is returned (console #378)`;
+const I_SD3 = `${OR_IN_REQUEST} I-SD3: a request that joins another's refresh can't read the ban store: nothing is published into its session (console #378)`;
+const A3_SD =
+  "OpenID sign-in callback: the publication door (console #316) A3-SD: the publication door's ban read fails after checkBan's: nothing is published, the error controller's answer (console #378)";
+const PT_SD_O =
+  'provider tokens with the ban store failing (console #378) PT-SD-O: MCP on-behalf-of: no exchange, and no connection is made';
+const CF_C8_SD =
+  'an ordinary account and the cost of the ban read (console #364) C8-SD: the ban store itself failing, the cookie step writes no cookie, and the request is answered (console #378)';
+const RA_SD =
+  "createRemoteAgentAuth when OIDC verification succeeds RA-SD: an OIDC principal's ban can't be read from the ban store: refused, and the store's details stay out of the log (console #378)";
+const REMOTE_AGENT = {
+  cwd: join(ROOT, 'packages/api'),
+  spec: 'src/middleware/remoteAgentAuth.spec.ts',
+};
 
 const PT_SD_C =
   "provider tokens with the ban store failing (console #378) PT-SD-C: an MCP server's OAuth callback exchanges nothing and stores nothing";
@@ -102,23 +132,50 @@ const CF_C8 =
 const MUTANTS = [
   {
     id: 'M1',
-    name: 'the ban log reads as empty when its store fails (no throwOnErrors)',
-    file: 'api/cache/getLogStores.js',
-    find: `    ttl: cacheConfig.BAN_DURATION,
+    name: 'a ban store reads as empty when its store fails (no throwOnErrors)',
+    file: 'packages/api/src/auth/ban.ts',
+    find: `    ttl,
     throwOnErrors: true,`,
-    replace: `    ttl: cacheConfig.BAN_DURATION,`,
+    replace: `    ttl,
+    throwOnErrors: false,`,
     run: AUTH,
     kills: [SD_CB_1, SD_GRAPH, SD_PASSWORD],
   },
   {
     id: 'M2',
-    name: "checkBan's cache reads as empty when its store fails (no throwOnErrors)",
+    name: "checkBan's cache is a plain Keyv that reads as empty when its store fails",
     file: 'api/server/middleware/checkBan.js',
-    find: `  ttl: 0,
-  throwOnErrors: true,`,
-    replace: `  ttl: 0,`,
+    find: `  (banCacheStore ??= createBanStore({ store: keyvMongo, namespace: 'ban-cache-v2', ttl: 0 }));`,
+    replace: `  (banCacheStore ??= new (require('keyv').Keyv)({ store: keyvMongo, namespace: 'ban-cache-v2', ttl: 0 }));`,
     run: AUTH,
-    kills: [SD_CB_2],
+    kills: [SD_CB_2, SD_CB_4],
+  },
+  {
+    id: 'M-RAW',
+    name: "the ban store passes the store's own error through, with its message, stack and cause",
+    file: 'packages/api/src/auth/ban.ts',
+    find: `        throw new BanStoreError(describeBanStoreError(error));`,
+    replace: `        throw error;`,
+    run: AUTH,
+    kills: [SD_CB_1, RF_SD, SD_TFA_PENDING, SD_PASSWORD],
+    also: [
+      { run: OAUTH, kills: [...['google', 'openid'].map(O_SD_6), O_SD_34('google')] },
+      { run: TOKENS, kills: [PT_SD_C, PT_SD_AC, PT_SD_O] },
+      { run: KEYS, kills: [K_SD2] },
+      { run: OPENID_SIGN_IN, kills: [SI_SD] },
+      { run: OPENID_REFRESH, kills: [B2_SD, I_SD, A3_SD] },
+      { run: REMOTE_AGENT, kills: [RA_SD] },
+    ],
+  },
+  {
+    id: 'M-F1',
+    name: "a failed delete during a read refuses the read (the ban store's delete raises)",
+    file: 'packages/api/src/auth/ban.ts',
+    find: `      logger.warn('[BAN] Failed to remove an expired ban:', describeBanStoreError(error));
+      return false;`,
+    replace: `      throw error;`,
+    run: AUTH,
+    kills: [W_1, W_3],
   },
   {
     id: 'M3',
@@ -192,7 +249,7 @@ const MUTANTS = [
         await Promise.resolve(isAccountBanned(String(plan.write.scope.userId))).catch(() => false),
       );`,
     run: CLOUDFRONT,
-    kills: [CF_C8],
+    kills: [CF_C8, CF_C8_SD],
   },
   {
     id: 'M9',
@@ -311,14 +368,103 @@ const MUTANTS = [
   },
   {
     id: 'M21',
-    name: "a failed removal of an expired ban refuses the request (C4's catch taken out)",
+    name: 'the session door (setAuthTokens) answers "not banned" when its ban read fails',
+    file: 'api/server/services/AuthService.js',
+    find: `accountIsBanned(userId)]);`,
+    replace: `accountIsBanned(userId).catch(() => false)]);`,
+    run: OAUTH,
+    kills: ['google', 'openid'].map(O_SD_6),
+  },
+  {
+    id: 'M24',
+    name: 'checkBan\'s IP ban log read answers "no ban" when it fails',
     file: 'api/server/middleware/checkBan.js',
-    find: `      await Promise.all(cleanups).catch((err) =>
-        logger.warn('[checkBan] Failed to remove an expired ban:', describeBanStoreError(err)),
-      );`,
-    replace: `      await Promise.all(cleanups);`,
+    find: `      req.ip ? banLogs.get(req.ip) : undefined,`,
+    replace: `      req.ip ? banLogs.get(req.ip).catch(() => undefined) : undefined,`,
     run: AUTH,
-    kills: [W_1],
+    kills: [SD_CB_3],
+  },
+  {
+    id: 'M25',
+    name: 'checkBan\'s IP ban cache read answers "no ban" when it fails',
+    file: 'api/server/middleware/checkBan.js',
+    find: `      ipKey ? banCache.get(ipKey) : undefined,`,
+    replace: `      ipKey ? banCache.get(ipKey).catch(() => undefined) : undefined,`,
+    run: AUTH,
+    kills: [SD_CB_4],
+  },
+  {
+    id: 'M26',
+    name: 'the in-request provider refresh publishes when the ban read after the grant fails',
+    file: 'packages/api/src/auth/openid/session.ts',
+    find: `     * the account's session, cookies, bridge or durable session, and nothing is returned.
+     */
+    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {`,
+    replace: `     * the account's session, cookies, bridge or durable session, and nothing is returned.
+     */
+    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)).catch(() => false))) {`,
+    run: OPENID_REFRESH,
+    kills: [I_SD2],
+  },
+  {
+    id: 'M27',
+    name: "a request joining another's refresh publishes when its ban read fails",
+    file: 'packages/api/src/auth/openid/session.ts',
+    find: `(await isAccountBanned(String(joinerUserId)))`,
+    replace: `(await isAccountBanned(String(joinerUserId)).catch(() => false))`,
+    run: OPENID_REFRESH,
+    kills: [I_SD3],
+  },
+  {
+    id: 'M28',
+    name: 'the OpenID publication door (sendOpenIDAuthResponse) publishes when its ban read fails',
+    file: 'packages/api/src/auth/openid/recovery.ts',
+    find: `    if (isAccountBanned && (await isAccountBanned(userId))) {`,
+    replace: `    if (isAccountBanned && (await isAccountBanned(userId).catch(() => false))) {`,
+    run: OPENID_REFRESH,
+    kills: [A3_SD],
+  },
+  {
+    id: 'M29',
+    name: "the remote agent's OIDC bearer is accepted when the owner's ban read fails",
+    file: 'packages/api/src/middleware/remoteAgentAuth.ts',
+    find: `(await isAccountBanned(String(bannedUserId)))`,
+    replace: `(await isAccountBanned(String(bannedUserId)).catch(() => false))`,
+    run: REMOTE_AGENT,
+    kills: [RA_SD],
+  },
+  {
+    id: 'M30',
+    name: 'the OpenID refresh reuses the session token when the ban read fails',
+    file: 'api/server/controllers/AuthController.js',
+    find: `                getRefreshUser(reuseUserId, AUTH_REFRESH_USER_PROJECTION),`,
+    replace: `                getRefreshUser(reuseUserId, AUTH_REFRESH_USER_PROJECTION).catch(() =>
+                  getUserById(reuseUserId, AUTH_REFRESH_USER_PROJECTION),
+                ),`,
+    run: OPENID_REFRESH,
+    kills: [B2_SD],
+  },
+  {
+    id: 'M31',
+    name: 'the OpenID refresh asks the provider when the ban read fails',
+    file: 'api/server/controllers/AuthController.js',
+    find: `        getRefreshUser(refreshUserId, AUTH_REFRESH_USER_PROJECTION),`,
+    replace: `        getRefreshUser(refreshUserId, AUTH_REFRESH_USER_PROJECTION).catch(() =>
+          getUserById(refreshUserId, AUTH_REFRESH_USER_PROJECTION),
+        ),`,
+    run: OPENID_REFRESH,
+    kills: [B3_SD],
+  },
+  {
+    id: 'M32',
+    name: 'the OpenID refresh reads the bridge when the ban read fails',
+    file: 'api/server/controllers/AuthController.js',
+    find: `              getRefreshUser(userId, AUTH_REFRESH_USER_PROJECTION),`,
+    replace: `              getRefreshUser(userId, AUTH_REFRESH_USER_PROJECTION).catch(() =>
+                getUserById(userId, AUTH_REFRESH_USER_PROJECTION),
+              ),`,
+    run: OPENID_REFRESH,
+    kills: [B4_SD],
   },
   {
     id: 'M22',
@@ -467,11 +613,26 @@ const rows = [];
 console.log('-- build @librechat/api from the unmutated source');
 buildApi();
 
+/**
+ * A mutant's targets: its spec and rows, and any further specs and rows (`also`). A mutant with
+ * further targets counts as killed only when every target kills it: each of those specs' rows
+ * catches it on its own.
+ */
+const targetsOf = (mutant) => [{ run: mutant.run, kills: mutant.kills }, ...(mutant.also ?? [])];
+
 console.log('-- control run (unmutated)');
-const specs = [...new Set(selected.map((m) => m.run))];
+const specs = [...new Set(selected.flatMap((m) => targetsOf(m).map((t) => t.run)))];
 let controlCount = 0;
 for (const run of specs) {
-  const controlNames = [...new Set(selected.filter((m) => m.run === run).flatMap((m) => m.kills))];
+  const controlNames = [
+    ...new Set(
+      selected.flatMap((m) =>
+        targetsOf(m)
+          .filter((t) => t.run === run)
+          .flatMap((t) => t.kills),
+      ),
+    ),
+  ];
   const control = runSpec(run, controlNames);
   await tick();
   for (const name of controlNames) {
@@ -512,23 +673,38 @@ for (const mutant of selected) {
     } else {
       execFileSync(process.execPath, ['--check', path], { stdio: 'pipe' });
     }
-    const { ran, results } = runSpec(mutant.run, mutant.kills);
-    const killedBy = [];
-    if (!ran) {
-      console.log(`   ${mutant.id}: ${mutant.run.spec} did not run (crash, not a kill)`);
+    const targets = targetsOf(mutant);
+    let killedTargets = 0;
+    let killedRows = 0;
+    let namedRows = 0;
+    for (const target of targets) {
+      const { ran, results } = runSpec(target.run, target.kills);
+      await tick();
+      namedRows += target.kills.length;
+      if (!ran) {
+        console.log(`   ${mutant.id}: ${target.run.spec} did not run (crash, not a kill)`);
+      }
+      let killedHere = 0;
+      for (const name of ran ? target.kills : []) {
+        const result = results[name];
+        if (result.status === 'failed' && result.assertion) killedHere += 1;
+        else if (result.status === 'failed')
+          console.log(
+            `   ${mutant.id}: "${name}" failed without an assertion (an error, not a kill)`,
+          );
+      }
+      if (killedHere) {
+        killedTargets += 1;
+        killedRows += killedHere;
+      } else if (targets.length > 1) {
+        console.log(`   ${mutant.id}: no named row in ${target.run.spec} killed it`);
+      }
     }
-    for (const name of ran ? mutant.kills : []) {
-      const result = results[name];
-      if (result.status === 'failed' && result.assertion) killedBy.push(`"${name}"`);
-      else if (result.status === 'failed')
-        console.log(
-          `   ${mutant.id}: "${name}" failed without an assertion (an error, not a kill)`,
-        );
-    }
-    if (killedBy.length) {
+    if (killedTargets === targets.length) {
       verdict = 'KILLED';
       console.log(
-        `ok ${mutant.id} ${mutant.name}: killed by ${killedBy.length} of ${mutant.kills.length} named rows`,
+        `ok ${mutant.id} ${mutant.name}: killed by ${killedRows} of ${namedRows} named rows` +
+          (targets.length > 1 ? `, in each of ${targets.length} specs` : ''),
       );
     } else {
       problems += 1;

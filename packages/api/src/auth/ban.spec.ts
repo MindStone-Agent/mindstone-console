@@ -1,7 +1,9 @@
 import type { Response } from 'express';
 import {
   AccountBannedError,
+  BanStoreError,
   checkStoredAccountBan,
+  createBanStore,
   createRefreshUserLookup,
   describeBanStoreError,
   getBanDeadline,
@@ -44,6 +46,27 @@ describe('runBanCheck and passSignInBanCheck (console #376)', () => {
     };
     await expect(passSignInBanCheck(banned, {}, res, 'http://client.example')).resolves.toBe(false);
     expect(res.redirect).not.toHaveBeenCalled();
+  });
+
+  it('a ban store raises an error with the store error kind only, and a failed delete answers false', async () => {
+    const failing = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:27999'), {
+      name: 'MongoNetworkError',
+    });
+    const store = {
+      get: jest.fn().mockRejectedValue(failing),
+      set: jest.fn().mockRejectedValue(failing),
+      delete: jest.fn().mockRejectedValue(failing),
+      clear: jest.fn(),
+      on: jest.fn(),
+    };
+    const bans = createBanStore({ store, namespace: 'BANS' });
+    const read = await bans.get('abc').catch((error: unknown) => error);
+    expect(read).toBeInstanceOf(BanStoreError);
+    expect(describeBanStoreError(read)).toEqual({ error_type: 'MongoNetworkError' });
+    expect(String((read as Error).stack)).not.toContain('27999');
+    expect((read as Error).message).not.toContain('27999');
+    await expect(bans.set('abc', 1)).rejects.toBeInstanceOf(BanStoreError);
+    await expect(bans.delete('abc')).resolves.toBe(false);
   });
 
   it('a store error is described by its kind and status only', () => {

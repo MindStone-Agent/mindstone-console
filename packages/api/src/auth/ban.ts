@@ -8,6 +8,8 @@
  * `runBanCheck` is ported from upstream LibreChat ddbec7227ec0cec7d882fac80c70868938b01ab1
  * (upstream PR 21018); its sign-in gate, `passSignInBanCheck`, is in `oauth/callback.ts`.
  */
+import { Keyv } from 'keyv';
+import { logger } from '@librechat/data-schemas';
 
 /**
  * Thrown where a session or token would be minted for a banned account (console #316). Its caller
@@ -68,6 +70,12 @@ export function createRefreshUserLookup<User>(deps: {
  * (console #364, #378): what the store said stays out of the log.
  */
 export function describeBanStoreError(error: unknown): { error_type: string; status?: number } {
+  if (error instanceof BanStoreError) {
+    return {
+      error_type: error.errorType,
+      ...(error.status !== undefined ? { status: error.status } : {}),
+    };
+  }
   let errorType: string = typeof error;
   if (error instanceof Error) {
     errorType = error.name;
@@ -78,6 +86,71 @@ export function describeBanStoreError(error: unknown): { error_type: string; sta
   const status =
     (details as { status?: unknown }).status ?? (details as { statusCode?: unknown }).statusCode;
   return { error_type: errorType, ...(typeof status === 'number' ? { status } : {}) };
+}
+
+/**
+ * A ban store error as it leaves the ban store (console #378): the store's error kind and status,
+ * and nothing else. Its message is fixed and it carries no stack frames, cause or store details, so
+ * a handler that logs or answers with the error passes on only its kind.
+ */
+export class BanStoreError extends Error {
+  readonly errorType: string;
+  readonly status?: number;
+  constructor({ error_type, status }: { error_type: string; status?: number }) {
+    super('The ban store could not be read or written');
+    this.name = 'BanStoreError';
+    this.errorType = error_type;
+    if (status !== undefined) {
+      this.status = status;
+    }
+    this.stack = `${this.name}: ${this.message}`;
+  }
+}
+
+/** The options a ban store is built from: its store, namespace and default ttl. */
+export interface BanStoreOptions {
+  store: unknown;
+  namespace: string;
+  ttl?: number;
+}
+
+/**
+ * Builds a ban store (console #378): a Keyv whose reads raise an error when the store can't be
+ * read, so every ban read fails closed. The error leaves the store as a `BanStoreError`. A write
+ * that fails raises one too, for its caller to log. A delete, including the one Keyv's read makes
+ * for an expired record, is a write that fails quietly: it is logged by kind and status, and the
+ * read goes on.
+ */
+export function createBanStore({ store, namespace, ttl }: BanStoreOptions): Keyv {
+  const banStore = new Keyv({
+    store: store as ConstructorParameters<typeof Keyv>[0],
+    namespace,
+    ttl,
+    throwOnErrors: true,
+  } as ConstructorParameters<typeof Keyv>[0]);
+  const sanitized =
+    <Args extends unknown[], Result>(call: (...args: Args) => Promise<Result>) =>
+    async (...args: Args): Promise<Result> => {
+      try {
+        return await call(...args);
+      } catch (error) {
+        throw new BanStoreError(describeBanStoreError(error));
+      }
+    };
+  const get = banStore.get.bind(banStore) as (...args: unknown[]) => Promise<unknown>;
+  const set = banStore.set.bind(banStore) as (...args: unknown[]) => Promise<unknown>;
+  const remove = banStore.delete.bind(banStore) as (...args: unknown[]) => Promise<boolean>;
+  banStore.get = sanitized(get) as Keyv['get'];
+  banStore.set = sanitized(set) as Keyv['set'];
+  banStore.delete = (async (...args: unknown[]) => {
+    try {
+      return await remove(...args);
+    } catch (error) {
+      logger.warn('[BAN] Failed to remove an expired ban:', describeBanStoreError(error));
+      return false;
+    }
+  }) as Keyv['delete'];
+  return banStore;
 }
 
 /**

@@ -40,6 +40,11 @@ jest.mock('~/server/services/Config', () => ({
   getAppConfig: jest.fn().mockResolvedValue({ fileStrategy: 'local', balance: { enabled: false } }),
 }));
 jest.mock('~/server/utils/sendEmail', () => jest.fn().mockResolvedValue({}));
+jest.mock('~/server/middleware/roles/capabilities', () => ({
+  ...jest.requireActual('~/server/middleware/roles/capabilities'),
+  hasCapability: jest.fn().mockResolvedValue(true),
+  requireCapability: () => (_req, _res, next) => next(),
+}));
 
 const { logger } = require('@librechat/data-schemas');
 const { ErrorController, preAuthTenantMiddleware } = require('@librechat/api');
@@ -53,7 +58,10 @@ const {
   mendBanStore,
   banLogRecordOf,
   banCacheRecords,
+  ipLogRecordOf,
+  ipCacheRecordOf,
   afterFirstRead,
+  storeDetailsLogged,
 } = require('~/test/banStoreDown');
 
 const BROWSER_UA = 'Mozilla/5.0 (Macintosh) TestBrowser/1.0';
@@ -84,6 +92,7 @@ const buildApp = () => {
   server.use(passport.initialize());
   server.use('/api/auth', preAuthTenantMiddleware, require('~/server/routes/auth'));
   server.use('/api/user/password', require('~/server/routes/mindstonePassword'));
+  server.use('/api/admin', require('~/server/routes/admin/auth'));
   server.use(ErrorController);
   return server;
 };
@@ -219,8 +228,14 @@ describe('the ban store working: answered as before (console #378)', () => {
     await createUser('up-ip@example.com');
     await ban(ROW_IP);
     const res = await login('up-ip@example.com');
-    expect(res.status).toBe(403);
-    expect(setCookies(res)).toEqual([]);
+    expect(answer(res)).toEqual({
+      status: 403,
+      body: JSON.stringify({
+        message: 'Your account has been temporarily banned due to violations of our service.',
+      }),
+      setCookies: [],
+      location: undefined,
+    });
   });
 });
 
@@ -236,6 +251,9 @@ describe('the ban store failing: each ban read refuses (console #378)', () => {
     for (const details of storeErrorDetails()) {
       expect(details).toEqual({ error_type: 'MongoNetworkError' });
     }
+    /** The error controller logs the error it was handed: the store's kind only. */
+    expect(logger.error).toHaveBeenCalledWith('ErrorController => error', expect.any(Error));
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it("SD-CB-2: only checkBan's cache failing refuses a request behind checkBan", async () => {
@@ -247,6 +265,40 @@ describe('the ban store failing: each ban read refuses (console #378)', () => {
       .send({ email: 'down-cache@example.com' });
     mendBanStore();
     expect(answer(res)).toEqual(ERROR_ANSWER);
+    expect(storeDetailsLogged(logger)).toEqual([]);
+  });
+
+  it("SD-CB-3: only the IP's ban log record failing refuses sign-in's ban check", async () => {
+    const userId = await createUser('down-ip-log@example.com');
+    breakBanStore({ keys: ipLogRecordOf(ROW_IP) });
+    const res = await login('down-ip-log@example.com');
+    mendBanStore();
+    expect(answer(res)).toEqual(ERROR_ANSWER);
+    expect(await sessionCount(userId)).toBe(0);
+    expect(storeDetailsLogged(logger)).toEqual([]);
+  });
+
+  it("SD-CB-4: only the IP's ban cache record failing refuses sign-in's ban check", async () => {
+    const userId = await createUser('down-ip-cache@example.com');
+    breakBanStore({ keys: ipCacheRecordOf(ROW_IP) });
+    const res = await login('down-ip-cache@example.com');
+    mendBanStore();
+    expect(answer(res)).toEqual(ERROR_ANSWER);
+    expect(await sessionCount(userId)).toBe(0);
+    expect(storeDetailsLogged(logger)).toEqual([]);
+  });
+
+  it("SD-CB-5: the Admin panel's local sign-in ban check can't read the store: refused, no session", async () => {
+    const userId = await createUser('down-admin-login@example.com', { role: 'ADMIN' });
+    breakBanStore();
+    const res = await request(app)
+      .post('/api/admin/login/local')
+      .set('User-Agent', BROWSER_UA)
+      .send({ email: 'down-admin-login@example.com', password: PASSWORD });
+    mendBanStore();
+    expect(answer(res)).toEqual(ERROR_ANSWER);
+    expect(await sessionCount(userId)).toBe(0);
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it("SD-SH-local-sign-in: the account's ban read after the password can't read the store: no session", async () => {
@@ -256,6 +308,7 @@ describe('the ban store failing: each ban read refuses (console #378)', () => {
     mendBanStore();
     expect(answer(res)).toEqual(ERROR_ANSWER);
     expect(await sessionCount(userId)).toBe(0);
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it('SD-SH-2fa-pending: the two-factor step gets no temporary token when its ban read fails', async () => {
@@ -274,6 +327,9 @@ describe('the ban store failing: each ban read refuses (console #378)', () => {
       setCookies: [],
       location: undefined,
     });
+    /** `loginController` logs the error it caught: the store's kind only. */
+    expect(logger.error).toHaveBeenCalledWith('[loginController]', expect.any(Error));
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it("SD-SH-2fa-verify: the two-factor verify's own ban read fails: no session, and a backup code is not spent", async () => {
@@ -286,12 +342,16 @@ describe('the ban store failing: each ban read refuses (console #378)', () => {
     breakBanStore({ keys: afterFirstRead(banLogRecordOf(userId)) });
     const res = await verifyTemp(userId, { backupCode: plainCodes[0] });
     mendBanStore();
-    expect(res.status).toBe(500);
-    expect(setCookies(res)).toEqual([]);
-    expect(res.body.token).toBeUndefined();
+    expect(answer(res)).toEqual({
+      status: 500,
+      body: JSON.stringify({ message: 'Something went wrong' }),
+      setCookies: [],
+      location: undefined,
+    });
     expect(await sessionCount(userId)).toBe(0);
     const stored = await User.findById(userId, '+backupCodes').lean();
     expect(stored.backupCodes.map((code) => Boolean(code.used))).toEqual([false]);
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it('RF-SD: a refresh whose account ban read fails gets no token and no new cookie', async () => {
@@ -307,6 +367,8 @@ describe('the ban store failing: each ban read refuses (console #378)', () => {
       location: undefined,
     });
     expect(await sessionCount(userId)).toBe(1);
+    /** `refreshController` logs the refused refresh with the error's message: the store's kind only. */
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it("SD-SH-graph-token: the shared refusal (#345) can't read the store: no Graph token", async () => {
@@ -316,6 +378,7 @@ describe('the ban store failing: each ban read refuses (console #378)', () => {
     const res = await withToken(request(app).get('/api/auth/graph-token'), token);
     mendBanStore();
     expect(answer(res)).toEqual(ERROR_ANSWER);
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it("SD-SH-cloudfront-refresh: the CloudFront refresh route's ban read fails: refused, no cookie", async () => {
@@ -325,6 +388,7 @@ describe('the ban store failing: each ban read refuses (console #378)', () => {
     const res = await withToken(request(app).post('/api/auth/cloudfront/refresh'), token);
     mendBanStore();
     expect(answer(res)).toEqual(ERROR_ANSWER);
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it("SD-SH-password: the password change's ban read fails: nothing is written and no session is made", async () => {
@@ -346,6 +410,7 @@ describe('the ban store failing: each ban read refuses (console #378)', () => {
     });
     expect(await passwordHash(userId)).toBe(hash);
     expect(await sessionCount(userId)).toBe(sessions);
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it('X1: with BAN_VIOLATIONS off, a failing ban store is not read and sign-in works', async () => {
@@ -369,7 +434,26 @@ describe('ban writes that fail are logged and the request goes on (console #378)
     mendBanStore();
     expect(res.status).toBe(200);
     expect(await sessionCount(userId)).toBe(1);
-    expect(logger.warn).toHaveBeenCalledWith('[checkBan] Failed to remove an expired ban:', {
+    expect(logger.warn).toHaveBeenCalledWith('[BAN] Failed to remove an expired ban:', {
+      error_type: 'MongoNetworkError',
+    });
+  });
+
+  it("W-3: the store's own removal of an expired record fails during a read: the sign-in goes on", async () => {
+    const userId = await createUser('down-expiry@example.com');
+    /** A record whose store expiry has passed: the read removes it before it answers. */
+    await getLogStores(ViolationTypes.BAN).set(
+      ROW_IP,
+      { type: 'concurrent', violation_count: 20, duration: HOUR, expiresAt: Date.now() + HOUR },
+      1,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    breakBanStore({ reads: false, writes: true });
+    const res = await login('down-expiry@example.com');
+    mendBanStore();
+    expect(res.status).toBe(200);
+    expect(await sessionCount(userId)).toBe(1);
+    expect(logger.warn).toHaveBeenCalledWith('[BAN] Failed to remove an expired ban:', {
       error_type: 'MongoNetworkError',
     });
   });

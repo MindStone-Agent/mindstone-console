@@ -536,6 +536,48 @@ describe('createRemoteAgentAuth', () => {
       expect(mockNext).not.toHaveBeenCalled();
     });
 
+    it("RA-SD: an OIDC principal's ban can't be read from the ban store: refused, and the store's details stay out of the log (console #378)", async () => {
+      const { checkStoredAccountBan, createBanStore } =
+        jest.requireActual<typeof import('../auth/ban')>('../auth/ban');
+      const storeAddress = '127.0.0.1:27999';
+      /** A store client whose reads fail as a lost connection does, under the real ban store. */
+      const failingStore = {
+        get: jest.fn().mockRejectedValue(new Error(`connect ECONNREFUSED ${storeAddress}`)),
+        set: jest.fn(),
+        delete: jest.fn(),
+        clear: jest.fn(),
+        on: jest.fn(),
+      };
+      const bans = createBanStore({ store: failingStore, namespace: 'BANS' });
+      setupOidcMocks({ sub: 'sub123', email: 'agent@test.com', exp: 9999999999 });
+      const deps = {
+        ...makeDeps(),
+        isAccountBanned: (id: string) => checkStoredAccountBan(id, () => bans, true),
+      };
+      const req = makeReq({ authorization: `Bearer ${FAKE_TOKEN}` });
+      const { res, status, json } = makeRes();
+
+      await createRemoteAgentAuth(asDeps(deps))(req as Request, res, mockNext);
+
+      expect(failingStore.get).toHaveBeenCalled();
+      expect(status).toHaveBeenCalledWith(500);
+      expect(json).toHaveBeenCalledWith({ error: 'Internal server error' });
+      expect(deps.updateUser).not.toHaveBeenCalled();
+      expect(mockNext).not.toHaveBeenCalled();
+      expect(logger.error).toHaveBeenCalledWith(
+        '[remoteAgentAuth] Unexpected error',
+        expect.any(Error),
+      );
+      const logged = JSON.stringify(
+        (logger.error as jest.Mock).mock.calls.map((args) =>
+          args.map((arg: unknown) =>
+            arg instanceof Error ? { message: arg.message, stack: arg.stack } : arg,
+          ),
+        ),
+      );
+      expect(logged).not.toContain(storeAddress);
+    });
+
     it('restores tenant context from the OIDC user before continuing', async () => {
       setupOidcMocks({ sub: 'sub123', email: 'agent@test.com' });
       const deps = makeDeps();
