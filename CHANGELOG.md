@@ -6,6 +6,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### What's new for you
+- **The Teams card mentions `/agent`** (MindStone-Agent #772): in the 1:1 chat, `/agent` lists your agents and `/agent <name>` switches, and the card's choice follows.
+
 ### Added
 - **"Your agents" in the model menu for everyone who owns an agent, and a visible agent caption on each conversation row** (console #268). A User's own agents are grouped under "Your agents", after the agents they may use that aren't theirs; an Admin's follow the configured agents in the same group. A User who owns an agent gets the menu rather than the one-agent shortcut, also before the names first arrive. Each own agent's row carries a small "Yours" marker, so it never reads the same as a configured agent of the same name, for Admins and Users. Each MindStone conversation in the list shows "With <name>" under its title when the names know its agent, and no caption otherwise, never another agent's name.
   - `mindstoneModelNamesOwnAgents.spec.js`, `EndpointItem.ownAgents.spec.tsx` and the caption rows in `Convo.agentName.spec.tsx` pin each rule; `npm run test:mindstone-own-agents-mutation` breaks each one and checks the test named for it fails.
