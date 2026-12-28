@@ -28,6 +28,8 @@ const semanticProperties = [
   '--text-on-status',
   '--status-error',
   '--status-neutral-border',
+  '--series-4',
+  '--favorite',
 ];
 
 afterEach(() => {
@@ -52,6 +54,16 @@ describe('applyTheme', () => {
     expect(document.documentElement.style.getPropertyValue('--accent-primary-hover')).toBe(
       '13 14 15',
     );
+  });
+
+  it('keeps a theme that paints its own series 4 on that color for the favorite star (#159)', () => {
+    applyTheme({ 'rgb-series-4': '9 8 7' });
+    expect(document.documentElement.style.getPropertyValue('--favorite')).toBe('9 8 7');
+  });
+
+  it('applies a named favorite color as it is (#159)', () => {
+    applyTheme({ 'rgb-series-4': '9 8 7', 'rgb-favorite': '1 2 3' });
+    expect(document.documentElement.style.getPropertyValue('--favorite')).toBe('1 2 3');
   });
 
   it('applies the composer hover surface from runtime themes', () => {

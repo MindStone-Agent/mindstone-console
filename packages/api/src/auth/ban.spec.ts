@@ -1,10 +1,105 @@
+import type { Response } from 'express';
 import {
   AccountBannedError,
+  BanStoreError,
   checkStoredAccountBan,
+  createBanStore,
   createRefreshUserLookup,
+  describeBanStoreError,
   getBanDeadline,
   isActiveBan,
+  runBanCheck,
 } from './ban';
+import { passSignInBanCheck } from '~/oauth/callback';
+
+/** Upstream LibreChat ddbec7227ec0cec7d882fac80c70868938b01ab1's helpers (console #376). */
+describe('runBanCheck and passSignInBanCheck (console #376)', () => {
+  type Req = { banned?: boolean };
+  const buildRes = () =>
+    ({ headersSent: false, redirect: jest.fn() }) as unknown as Response & {
+      redirect: jest.Mock;
+    };
+  const failing = async (_req: Req, _res: unknown, next: (error?: unknown) => void) =>
+    next(new Error('store unavailable'));
+  const passing = async (_req: Req, _res: unknown, next: (error?: unknown) => void) => next();
+
+  it('runBanCheck throws the error the check hands to next', async () => {
+    await expect(runBanCheck(failing, {}, buildRes())).rejects.toThrow('store unavailable');
+    await expect(runBanCheck(passing, {}, buildRes())).resolves.toBeUndefined();
+  });
+
+  it('a check that cannot complete sends the sign-in to the login error page and stops it', async () => {
+    const res = buildRes();
+    await expect(passSignInBanCheck(failing, {}, res, 'http://client.example')).resolves.toBe(
+      false,
+    );
+    expect(res.redirect).toHaveBeenCalledWith(
+      'http://client.example/login?redirect=false&error=auth_failed',
+    );
+  });
+
+  it('a passing check lets the sign-in go on; a banned request does not', async () => {
+    const res = buildRes();
+    await expect(passSignInBanCheck(passing, {}, res, 'http://client.example')).resolves.toBe(true);
+    const banned = async (req: Req) => {
+      req.banned = true;
+    };
+    await expect(passSignInBanCheck(banned, {}, res, 'http://client.example')).resolves.toBe(false);
+    expect(res.redirect).not.toHaveBeenCalled();
+  });
+
+  it('a ban store raises an error with the store error kind only, and a failed delete answers false', async () => {
+    const failing = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:27999'), {
+      name: 'MongoNetworkError',
+    });
+    const store = {
+      get: jest.fn().mockRejectedValue(failing),
+      set: jest.fn().mockRejectedValue(failing),
+      delete: jest.fn().mockRejectedValue(failing),
+      clear: jest.fn(),
+      on: jest.fn(),
+    };
+    const bans = createBanStore({ store, namespace: 'BANS' });
+    const read = await bans.get('abc').catch((error: unknown) => error);
+    expect(read).toBeInstanceOf(BanStoreError);
+    expect(describeBanStoreError(read)).toEqual({ error_type: 'MongoNetworkError' });
+    expect(String((read as Error).stack)).not.toContain('27999');
+    expect((read as Error).message).not.toContain('27999');
+    await expect(bans.set('abc', 1)).rejects.toBeInstanceOf(BanStoreError);
+    await expect(bans.delete('abc')).resolves.toBe(false);
+  });
+
+  it('the error event of a ban store carries the store error kind only', async () => {
+    const failing = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:27999'), {
+      name: 'MongoNetworkError',
+    });
+    const store = {
+      get: jest.fn().mockRejectedValue(failing),
+      set: jest.fn().mockRejectedValue(failing),
+      delete: jest.fn().mockRejectedValue(failing),
+      clear: jest.fn(),
+      on: jest.fn(),
+    };
+    const bans = createBanStore({ store, namespace: 'BANS' });
+    const seen: unknown[] = [];
+    bans.on('error', (error: unknown) => seen.push(error));
+    await expect(bans.set('abc', 1)).rejects.toBeInstanceOf(BanStoreError);
+    await expect(bans.delete('abc')).resolves.toBe(false);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const error of seen) {
+      expect(error).toBeInstanceOf(BanStoreError);
+      expect(String((error as Error).stack)).not.toContain('27999');
+      expect((error as Error).message).not.toContain('27999');
+      expect(describeBanStoreError(error)).toEqual({ error_type: 'MongoNetworkError' });
+    }
+  });
+
+  it('a store error is described by its kind and status only', () => {
+    const error = Object.assign(new Error('what the store said'), { status: 503 });
+    expect(describeBanStoreError(error)).toEqual({ error_type: 'Error', status: 503 });
+    expect(describeBanStoreError(null)).toEqual({ error_type: 'null' });
+  });
+});
 
 /** Upstream LibreChat 98631343fd10fa704e7cd49cf523068f2f184dfc's cases, with the Console's error. */
 describe('createRefreshUserLookup (console #316)', () => {

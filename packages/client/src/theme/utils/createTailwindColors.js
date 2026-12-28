@@ -151,6 +151,7 @@ function createTailwindColors() {
     'series-6': cssVar('--series-6'),
     'series-7': cssVar('--series-7'),
     'series-8': cssVar('--series-8'),
+    favorite: cssVar('--favorite'),
 
     'switch-unchecked': cssVar('--switch-unchecked'),
   };

@@ -5,6 +5,7 @@ const {
   getAdminPanelUrl,
   isAdminPanelRedirect,
   generateAdminExchangeCode,
+  passSignInBanCheck,
 } = require('@librechat/api');
 const { syncUserEntraGroupMemberships } = require('~/server/services/PermissionService');
 const { setAuthTokens } = require('~/server/services/AuthService');
@@ -37,8 +38,11 @@ function createOAuthHandler(redirectUri = domains.client) {
         return;
       }
 
-      await checkBan(req, res);
-      if (req.banned) {
+      /**
+       * Console #376: a ban check that can't complete (the ban store can't be read) refuses the
+       * sign-in, as upstream LibreChat ddbec7227ec0cec7d882fac80c70868938b01ab1 does.
+       */
+      if (!(await passSignInBanCheck(checkBan, req, res, process.env.DOMAIN_CLIENT))) {
         return;
       }
 

@@ -10,9 +10,14 @@ import { visibleText } from '../visibleText';
 import { modelHead } from '../AgentsView';
 import { useLocalize } from '~/hooks';
 
-/** The models grouped by provider, in the options' order. */
-export function modelsByProvider(models: AgentModelOption[]): [string, AgentModelOption[]][] {
-  const groups = new Map<string, AgentModelOption[]>();
+/**
+ * The models grouped by provider id, in the order given. The Models page groups its lists with it
+ * too (MindStone-Agent #534), so both pages show the same models under the same providers.
+ */
+export function modelsByProvider<T extends Pick<AgentModelOption, 'provider'>>(
+  models: T[],
+): [string, T[]][] {
+  const groups = new Map<string, T[]>();
   for (const model of models) {
     const group = groups.get(model.provider) ?? [];
     group.push(model);
