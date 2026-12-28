@@ -133,24 +133,6 @@ const leaveForFreshLoad = (): void => {
   }
 };
 
-/** The work this tab keeps in its sessionStorage for its signed-in account (console #268): dropped, in storage and
- * in memory, when the tab loads as another account than its last. localStorage is left to its owner's rules. */
-const endTabSession = (): void => {
-  clearRetainedFileDeletions();
-  clearPerUserSessionStorage();
-  forgetTabFileState();
-};
-
-/** The one handler for "this tab's account changed" (console #268). A page load and a sign-in in this tab both reach
- * it through `setUserContext`: the tab's own session work goes, file-deletion retention reopens for the new session,
- * the storage atoms read storage again (as it is after the clear), and `target` loses its chat settings. */
-const tabAccountChanged = (target: string | null): string | null => {
-  endTabSession();
-  openFileDeletionRetention();
-  resetStorageAtoms();
-  return target == null ? null : withoutChatSettings(target);
-};
-
 const AuthContextProvider = ({
   authConfig,
   children,
