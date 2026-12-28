@@ -23,8 +23,7 @@ export default function Settings({ conversation, setOption, models, readonly }: 
 
   const assistantListMap = useAssistantListMap((res) => mapAssistants(res.data));
 
-  const { model, endpoint, assistant_id, endpointType, promptPrefix, instructions } =
-    conversation ?? {};
+  const { model, endpoint, assistant_id, endpointType, promptPrefix } = conversation ?? {};
 
   const currentList = useMemo(
     () => Object.values(assistantListMap[endpoint ?? ''] ?? {}) as Assistant[],
@@ -44,11 +43,6 @@ export default function Settings({ conversation, setOption, models, readonly }: 
     setOption,
     optionKey: 'promptPrefix',
     initialValue: promptPrefix,
-  });
-  const [onInstructionsChange, instructionsValue] = useDebouncedInput({
-    setOption,
-    optionKey: 'instructions',
-    initialValue: instructions,
   });
 
   const activeAssistant = useMemo(() => {
@@ -168,25 +162,8 @@ export default function Settings({ conversation, setOption, models, readonly }: 
             )}
           />
         </div>
-        <div className="grid w-full items-center gap-2">
-          <Label htmlFor="instructions" className="text-left text-sm font-medium">
-            {localize('com_endpoint_instructions_assistants')}{' '}
-            <small className="opacity-40 high-contrast:opacity-100">
-              ({localize('com_endpoint_default_blank')})
-            </small>
-          </Label>
-          <TextareaAutosize
-            id="instructions"
-            disabled={readonly}
-            value={(instructionsValue as string | null | undefined) ?? ''}
-            onChange={onInstructionsChange}
-            placeholder={localize('com_endpoint_instructions_assistants_placeholder')}
-            className={cn(
-              defaultTextProps,
-              'flex max-h-[240px] min-h-[80px] w-full resize-none px-3 py-2',
-            )}
-          />
-        </div>
+        {/* No field for a preset's run instructions: a request sets none, so the run keeps the
+            assistant's own (#381). */}
       </div>
     </div>
   );

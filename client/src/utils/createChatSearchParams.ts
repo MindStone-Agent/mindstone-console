@@ -22,17 +22,26 @@ const parseQueryValue = (value: string) => {
 };
 
 /**
+ * The link settings that would set a chat's run instructions: `promptPrefix` (custom instructions,
+ * and the Assistants run's `additional_instructions`) and `instructions` (the Assistants run's
+ * `instructions`). A link sets no run instructions, so these are left out of a link's settings, for
+ * every user and every endpoint.
+ */
+export const LINK_INSTRUCTION_FIELDS: readonly string[] = ['promptPrefix', 'instructions'];
+
+/**
  * Processes and validates URL query parameters using schema definitions.
  * Extracts valid settings based on tQueryParamsSchema and handles special endpoint cases
  * for assistants and agents.
  *
- * A link never sets the chat's custom instructions: `promptPrefix` is left out, for every user.
+ * Both places that read a link's settings (a new chat's first load and a link on a loaded chat)
+ * go through here, so the fields in `LINK_INSTRUCTION_FIELDS` are left out of both.
  */
 export function processValidSettings(queryParams: Record<string, string>) {
   const validSettings = {} as TPreset;
 
   for (const [key, value] of Object.entries(queryParams)) {
-    if (key === 'promptPrefix') {
+    if (LINK_INSTRUCTION_FIELDS.includes(key)) {
       continue;
     }
     try {

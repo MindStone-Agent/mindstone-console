@@ -2,8 +2,8 @@
 /**
  * Mutation check for links that prefill a message and wait for Send: a link's `prompt` (or `q`) only fills the
  * message box, whatever `submit` or the host's `interface.autoSubmitFromUrl` says
- * (client/src/hooks/Input/useQueryParams.ts), and a link's settings never carry `promptPrefix`
- * (`processValidSettings` in client/src/utils/createChatSearchParams.ts). Setup's Start a chat sends its first
+ * (client/src/hooks/Input/useQueryParams.ts), and a link's settings carry no `promptPrefix`
+ * (`LINK_INSTRUCTION_FIELDS` in client/src/utils/createChatSearchParams.ts). Setup's Start a chat sends its first
  * hello once, from navigation state only (client/src/hooks/Input/useSetupHello.ts).
  *
  * Each mutant puts back one thing the change took out, and its named tests must then fail on an assertion. A mutant
@@ -109,8 +109,8 @@ const SEND_EDITS = [
 const PREFIX_EDITS = [
   {
     file: SETTINGS,
-    find: "    if (key === 'promptPrefix') {\n      continue;\n    }\n",
-    replace: '',
+    find: "export const LINK_INSTRUCTION_FIELDS: readonly string[] = ['promptPrefix', 'instructions'];\n",
+    replace: "export const LINK_INSTRUCTION_FIELDS: readonly string[] = ['instructions'];\n",
   },
 ];
 

@@ -77,6 +77,15 @@ const { refreshOpenIDUser } = require('~/server/services/OpenIDRefreshRecovery')
 const { refreshOpenIDSession } = require('~/server/services/OpenIDSessionRefresh');
 const { createOAuthHandler } = require('~/server/controllers/auth/oauth');
 const { User } = require('~/db/models');
+const { logger } = require('@librechat/data-schemas');
+const {
+  breakBanStore,
+  mendBanStore,
+  banLogRecordOf,
+  afterFirstRead,
+  fromRead,
+  storeDetailsLogged,
+} = require('~/test/banStoreDown');
 
 const ISSUER = 'https://issuer.example';
 const BROWSER_UA = 'Mozilla/5.0 (Macintosh) TestBrowser/1.0';
@@ -212,6 +221,12 @@ beforeAll(async () => {
     createOAuthHandler('http://client.example/c/new'),
   );
   app.use('/api/auth', preAuthTenantMiddleware, require('~/server/routes/auth'));
+  /** Last, as production mounts it (`server/index.js`). */
+  app.use(require('@librechat/api').ErrorController);
+});
+
+afterEach(() => {
+  mendBanStore();
 });
 
 afterAll(async () => {
@@ -357,6 +372,72 @@ describe('POST /api/auth/refresh, OpenID (console #316)', () => {
     expect(res.body.token).toEqual(expect.any(String));
   });
 
+  /**
+   * Console #378: with the ban store failing, each refresh branch's account read refuses. The
+   * answer is the refresh's answer for an unknown session (403 `Invalid OpenID refresh token`),
+   * which is also its answer for a banned account.
+   */
+  it('B2-SD: the ban store failing, the session token is not reused; the unknown session answer', async () => {
+    const userId = await createOpenIDUser('down-reuse');
+    const cookie = signedInSession(userId, 'down-reuse', { recent: true });
+    breakBanStore({ keys: banLogRecordOf(userId) });
+    const res = await refresh(cookie);
+    mendBanStore();
+    expect(res.body.token).toBeUndefined();
+    expect(answer(res)).toEqual({
+      status: 403,
+      body: 'Invalid OpenID refresh token',
+      setCookies: [],
+    });
+    expect(openIdClient.refreshTokenGrant).not.toHaveBeenCalled();
+    expect(storeDetailsLogged(logger)).toEqual([]);
+  });
+
+  it('B3-SD: the ban store failing, the provider is not called; the unknown session answer', async () => {
+    const userId = await createOpenIDUser('down-idp');
+    const cookie = signedInSession(userId, 'down-idp');
+    const own = session;
+    const before = { ...own.openidTokens };
+    breakBanStore({ keys: banLogRecordOf(userId) });
+    const res = await refresh(cookie);
+    mendBanStore();
+    expect(answer(res)).toEqual({
+      status: 403,
+      body: 'Invalid OpenID refresh token',
+      setCookies: [],
+    });
+    expect(openIdClient.refreshTokenGrant).not.toHaveBeenCalled();
+    expect(own.openidTokens).toEqual(before);
+    expect(refreshOpenIDUser).not.toHaveBeenCalled();
+    expect(storeDetailsLogged(logger)).toEqual([]);
+  });
+
+  it('B4-SD: the ban store failing once the provider refuses, the bridge is not read; the unknown session answer', async () => {
+    const userId = await createOpenIDUser('down-bridge');
+    const cookie = signedInSession(userId, 'down-bridge');
+    await bridge.storeRefreshTokenBridge({
+      oldRefreshToken: 'rt-down-bridge',
+      newRefreshToken: 'rt-down-bridged',
+      userId,
+      openidIssuer: ISSUER,
+      ttl: 60 * 1000,
+    });
+    openIdClient.refreshTokenGrant.mockImplementation(async () => {
+      breakBanStore({ keys: banLogRecordOf(userId) });
+      throw invalidGrant();
+    });
+    const res = await refresh(cookie);
+    mendBanStore();
+    expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(1);
+    expect(answer(res)).toEqual({
+      status: 403,
+      body: 'Invalid OpenID refresh token',
+      setCookies: [],
+    });
+    expect(bridge.getRefreshTokenBridge).not.toHaveBeenCalled();
+    expect(storeDetailsLogged(logger)).toEqual([]);
+  });
+
   const DISABLED = {
     message: 'This account is disabled. Ask your Admin to enable it.',
     code: 'account_disabled',
@@ -438,6 +519,99 @@ describe('In-request provider refresh (MCP and tools): the minting door (console
     expect(await mongoose.connection.db.collection('sessions').countDocuments({})).toBe(0);
   });
 
+  it("I-SD: the account's ban can't be read from the store: the provider is not asked, nothing is written and no token is returned (console #378)", async () => {
+    const userId = await createOpenIDUser('tool-down');
+    openIdClient.refreshTokenGrant.mockResolvedValue(grantFor('tool-down'));
+    const { req, res, user } = await inRequest(userId, 'tool-down');
+    const before = JSON.stringify(req.session.openidTokens);
+    breakBanStore();
+    const outcome = await refreshOpenIDSession(req, res, user, 'access_token', undefined, {
+      forceRefresh: true,
+    }).then(
+      (tokens) => ({ tokens }),
+      (error) => ({ error }),
+    );
+    mendBanStore();
+    expect(JSON.stringify(req.session.openidTokens)).toBe(before);
+    expect(res.cookie).not.toHaveBeenCalled();
+    expect(outcome.tokens).toBeUndefined();
+    /** The error leaves the ban store with the store error's kind only. */
+    expect(outcome.error?.name).toBe('BanStoreError');
+    expect(outcome.error?.errorType).toBe('MongoNetworkError');
+    expect(openIdClient.refreshTokenGrant).not.toHaveBeenCalled();
+    expect(storeDetailsLogged(logger)).toEqual([]);
+  });
+
+  it("I-SD2: the ban read after the provider's grant can't read the store: nothing is written and no token is returned (console #378)", async () => {
+    const userId = await createOpenIDUser('tool-down-late');
+    openIdClient.refreshTokenGrant.mockResolvedValue(grantFor('tool-down-late'));
+    const { req, res, user } = await inRequest(userId, 'tool-down-late');
+    const before = JSON.stringify(req.session.openidTokens);
+    breakBanStore({ keys: afterFirstRead(banLogRecordOf(userId)) });
+    const outcome = await refreshOpenIDSession(req, res, user, 'access_token', undefined, {
+      forceRefresh: true,
+    }).then(
+      (tokens) => ({ tokens }),
+      (error) => ({ error }),
+    );
+    mendBanStore();
+    expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(req.session.openidTokens)).toBe(before);
+    expect(res.cookie).not.toHaveBeenCalled();
+    expect(outcome.tokens).toBeUndefined();
+    expect(outcome.error?.name).toBe('BanStoreError');
+    expect(storeDetailsLogged(logger)).toEqual([]);
+  });
+
+  it("I-SD3: a request that joins another's refresh can't read the ban store: nothing is published into its session (console #378)", async () => {
+    const userId = await createOpenIDUser('tool-joiner');
+    let releaseGrant;
+    openIdClient.refreshTokenGrant.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          releaseGrant = () => resolve(grantFor('tool-joiner'));
+        }),
+    );
+    const leader = await inRequest(userId, 'tool-joiner');
+    const joiner = {
+      ...leader,
+      req: { ...leader.req, session: JSON.parse(JSON.stringify(leader.req.session)) },
+      res: { cookie: jest.fn(), clearCookie: jest.fn(), headersSent: false },
+    };
+    const joinerBefore = JSON.stringify(joiner.req.session.openidTokens);
+    /** The leader's two reads (before and after its grant) answer; the joiner's read fails. */
+    breakBanStore({ keys: fromRead(3, banLogRecordOf(userId)) });
+    const settle = (call) =>
+      call.then(
+        (tokens) => ({ tokens }),
+        (error) => ({ error }),
+      );
+    const leading = settle(
+      refreshOpenIDSession(leader.req, leader.res, leader.user, 'access_token', undefined, {
+        forceRefresh: true,
+      }),
+    );
+    while (!releaseGrant) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const joining = settle(
+      refreshOpenIDSession(joiner.req, joiner.res, joiner.user, 'access_token', undefined, {
+        forceRefresh: true,
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    releaseGrant();
+    const [led, joined] = await Promise.all([leading, joining]);
+    mendBanStore();
+    expect(openIdClient.refreshTokenGrant).toHaveBeenCalledTimes(1);
+    expect(led.tokens).toBeTruthy();
+    expect(joined.tokens).toBeUndefined();
+    expect(joined.error?.name).toBe('BanStoreError');
+    expect(JSON.stringify(joiner.req.session.openidTokens)).toBe(joinerBefore);
+    expect(joiner.res.cookie).not.toHaveBeenCalled();
+    expect(storeDetailsLogged(logger)).toEqual([]);
+  });
+
   it('I2: banned while the provider answers, nothing is written and no token is returned', async () => {
     const userId = await createOpenIDUser('tool-late');
     openIdClient.refreshTokenGrant.mockImplementation(async () => {
@@ -480,5 +654,20 @@ describe('OpenID sign-in callback: the publication door (console #316)', () => {
     expect(answer(res)).toEqual({ status: 302, body: expect.any(String), setCookies: [] });
     expect(res.headers.location).toBe('http://client.example/oauth/error');
     expect(session.openidTokens).toBeUndefined();
+  });
+
+  it("A3-SD: the publication door's ban read fails after checkBan's: nothing is published, the error controller's answer (console #378)", async () => {
+    const userId = await createOpenIDUser('sso-down');
+    session = {};
+    breakBanStore({ keys: afterFirstRead(banLogRecordOf(userId)) });
+    const res = await callback(userId);
+    mendBanStore();
+    expect(answer(res)).toEqual({
+      status: 500,
+      body: 'An unknown error occurred.',
+      setCookies: [],
+    });
+    expect(session.openidTokens).toBeUndefined();
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 });
