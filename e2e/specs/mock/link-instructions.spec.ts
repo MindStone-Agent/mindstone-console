@@ -34,6 +34,18 @@ type Sent = { url: string; body: Record<string, unknown> };
 
 const box = (page: Page) => page.getByTestId('text-input');
 
+/**
+ * Opens a new chat and waits until the chat page has settled: the new chat's address and its message box are
+ * shown, so the page's sign-in and first load are over before anything runs in it (`page.evaluate` fails if
+ * the page navigates under it). The waits are not assertions, so a page that doesn't settle fails the test
+ * as an error, not as a broken rule.
+ */
+async function openNewChat(page: Page) {
+  await page.goto('/c/new', { timeout: 10_000 });
+  await page.waitForURL(/\/c\/new(?:[?#]|$)/, { timeout: 30_000 });
+  await box(page).waitFor({ state: 'visible', timeout: 30_000 });
+}
+
 /** Every request the fake Assistants API has had, oldest first. */
 async function providerRequests(page: Page): Promise<ProviderRequest[]> {
   const answer = await page.request.get(`${ASSISTANTS_API}/__e2e/requests`);
@@ -136,7 +148,7 @@ test.describe('a chat link sets no run instructions', () => {
     page,
   }) => {
     test.setTimeout(90_000);
-    await page.goto('/c/new', { timeout: 10_000 });
+    await openNewChat(page);
     const id = await createAssistant(page, 'R1');
     const label = `r1-${run}`;
     const from = (await providerRequests(page)).length;
@@ -172,7 +184,7 @@ test.describe('a chat link sets no run instructions', () => {
     page,
   }) => {
     test.setTimeout(120_000);
-    await page.goto('/c/new', { timeout: 10_000 });
+    await openNewChat(page);
     const id = await createAssistant(page, 'R2');
     const first = `r2-first-${run}`;
     const second = `r2-second-${run}`;
@@ -239,7 +251,7 @@ test.describe('a chat link sets no run instructions', () => {
     page,
   }) => {
     test.setTimeout(90_000);
-    await page.goto('/c/new', { timeout: 10_000 });
+    await openNewChat(page);
     const id = await createAssistant(page, 'R3');
     const label = `r3-${run}`;
     const token = await getAccessToken(page);
@@ -326,7 +338,7 @@ test.describe('a chat link sets no run instructions', () => {
     page,
   }) => {
     test.setTimeout(90_000);
-    await page.goto('/c/new', { timeout: 10_000 });
+    await openNewChat(page);
     const id = await createAssistant(page, 'R4b');
     const label = `r4b-${run}`;
     const from = (await providerRequests(page)).length;
