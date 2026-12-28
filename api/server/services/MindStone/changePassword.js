@@ -17,6 +17,15 @@ const db = require('~/models');
 
 const ACCOUNT_NOT_FOUND = 'Account not found.';
 
+/**
+ * Console #345: a ban refusal carries no CloudFront cookie, so a cookie the sign-in check set
+ * earlier on the response is dropped.
+ */
+const answerAccountNotFound = (res) => {
+  res.removeHeader('Set-Cookie');
+  return res.status(404).json({ message: ACCOUNT_NOT_FOUND });
+};
+
 const NOT_LOCAL = 'This account signs in with an identity provider, so it has no password here.';
 
 async function changePasswordController(req, res) {
@@ -38,7 +47,7 @@ async function changePasswordController(req, res) {
       accountIsBanned(userId),
     ]);
     if (!user || banned) {
-      return res.status(404).json({ message: ACCOUNT_NOT_FOUND });
+      return answerAccountNotFound(res);
     }
     if (!user.password) {
       return res.status(400).json({ message: NOT_LOCAL });
@@ -62,7 +71,7 @@ async function changePasswordController(req, res) {
   } catch (error) {
     /** Banned between the read above and the new session: no session is made (setAuthTokens). */
     if (isAccountBannedError(error)) {
-      return res.status(404).json({ message: ACCOUNT_NOT_FOUND });
+      return answerAccountNotFound(res);
     }
     logger.error('[mindstone-users] Password change failed', error?.message);
     return res.status(500).json({ message: "The password wasn't changed. Try again." });
