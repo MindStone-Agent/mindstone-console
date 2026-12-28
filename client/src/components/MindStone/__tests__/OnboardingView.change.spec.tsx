@@ -23,6 +23,11 @@ jest.mock('librechat-data-provider', () => ({
 }));
 const mockLocalize = (key: string, values?: Record<string, string>) =>
   values ? `${key} ${Object.values(values).join(' ')}` : key;
+/** The chat's lists and the chat page's conversation, for Start a chat; not under test here. */
+jest.mock('../setupChatReady', () => ({
+  useSetupChatLists: () => undefined,
+  useClearSetupChat: () => () => undefined,
+}));
 jest.mock('~/hooks', () => ({
   useLocalize: () => mockLocalize,
 }));
