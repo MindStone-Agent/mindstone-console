@@ -8,6 +8,13 @@ const ACCOUNT_DISABLED_MESSAGE = 'This account is disabled. Ask your Admin to en
 /** Equal to ErrorTypes.ACCOUNT_DISABLED, which the client reads (accountState.spec.js holds them equal). */
 const ACCOUNT_DISABLED_CODE = 'account_disabled';
 
+/**
+ * Console #357: the one answer local sign-in and the admin panel's sign-in give a wrong password, an
+ * address with no account, an account without a password here, and a banned account, so the answer
+ * doesn't tell a caller which addresses have an account. Sent with a 404.
+ */
+const SIGN_IN_REFUSED_MESSAGE = 'Incorrect email or password.';
+
 /** Sent with a 403 while the password is a temporary one: change it first. */
 /** Equal to ErrorTypes.PASSWORD_CHANGE_REQUIRED (accountState.spec.js holds them equal). */
 const PASSWORD_CHANGE_REQUIRED_CODE = 'password_change_required';
@@ -58,6 +65,7 @@ const mayUseWithTemporaryPassword = (path) =>
 module.exports = {
   ACCOUNT_DISABLED_MESSAGE,
   ACCOUNT_DISABLED_CODE,
+  SIGN_IN_REFUSED_MESSAGE,
   PASSWORD_CHANGE_REQUIRED_CODE,
   PASSWORD_CHANGE_REQUIRED_MESSAGE,
   AccountDisabledError,

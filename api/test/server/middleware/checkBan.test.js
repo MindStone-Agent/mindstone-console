@@ -72,6 +72,7 @@ const createReq = (overrides = {}) => ({
 });
 
 const createRes = () => ({
+  removeHeader: jest.fn(),
   status: jest.fn().mockReturnThis(),
   json: jest.fn().mockReturnThis(),
   redirect: jest.fn().mockReturnThis(),

@@ -24,6 +24,11 @@ jest.mock('librechat-data-provider', () => ({
     delete: (...args: unknown[]) => mockDelete(...args),
   },
 }));
+/** The chat's lists and the chat page's conversation, for Start a chat; not under test here. */
+jest.mock('../setupChatReady', () => ({
+  useSetupChatLists: () => undefined,
+  useClearSetupChat: () => () => undefined,
+}));
 jest.mock('~/hooks', () => {
   // One function, as the real hook keeps it.
   const localize = (key: string, values?: Record<string, string>) =>

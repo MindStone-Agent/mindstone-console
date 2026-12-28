@@ -60,6 +60,7 @@ const {
   saveConvo,
   getMessages,
   getConvo,
+  searchConversation,
   getAgentEventActorSnapshot,
   commitAgentEventActorState,
   storeAgentEventActorSuspension,
@@ -1140,6 +1141,94 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         { code: 'PARENT_NOT_READY', error: 'The parent generation has not settled yet.' },
         generationProtocolVersion,
       );
+    }
+  }
+
+  /** A first message whose conversation is already saved was already started (console #288).
+   * A new conversation's id comes from this request's clientRequestId (above), and its first
+   * start saves that conversation before the model runs. The claim below is held in memory
+   * without Redis, so after a restart a re-sent first message would otherwise start a second
+   * turn and run its tools again. MongoDB survives the restart: answer such a start as settled,
+   * and start nothing. A lookup that fails refuses the start (the client retries); it is never
+   * read as "not saved". Scheduled fires, compactions and event-trigger turns have their own ids
+   * and are left to their own checks. */
+  const isDerivedNewConversation =
+    isNewConvo &&
+    scheduledNewConversationId == null &&
+    !isCompaction &&
+    req._isAgentTrigger !== true &&
+    req._agentEventBindingParentConversationId == null &&
+    typeof clientRequestId === 'string' &&
+    clientRequestId.length > 0;
+  if (isDerivedNewConversation) {
+    let savedConversation;
+    try {
+      savedConversation = await getConvo(userId, conversationId);
+    } catch (err) {
+      logger.error(
+        '[ResumableAgentController] Could not check whether this first message was already started; asking the client to retry',
+        err,
+      );
+      res.set('Retry-After', '1');
+      startupTelemetry?.end('rejected');
+      return sendGenerationJson(
+        res,
+        503,
+        {
+          code: 'SERVER_NOT_READY',
+          error: 'The conversation could not be checked. Please retry shortly.',
+        },
+        generationProtocolVersion,
+      );
+    }
+    if (savedConversation == null) {
+      /** Not this user's: whose is it? The id is derived from the caller's own user id and request id, so
+       * another user holds it only by creating a conversation under that id, which needs both ids in advance
+       * (the page's request id is random). Someone else's conversation gets the same refusal chat start's
+       * access check gives (middleware/validate/convoAccess.js), and nothing starts. */
+      let holder;
+      try {
+        holder = await searchConversation(conversationId, 'conversationId user');
+      } catch (err) {
+        logger.error(
+          '[ResumableAgentController] Could not check who holds this first message conversation; asking the client to retry',
+          err,
+        );
+        res.set('Retry-After', '1');
+        startupTelemetry?.end('rejected');
+        return sendGenerationJson(
+          res,
+          503,
+          {
+            code: 'SERVER_NOT_READY',
+            error: 'The conversation could not be checked. Please retry shortly.',
+          },
+          generationProtocolVersion,
+        );
+      }
+      if (holder != null && holder.user !== userId) {
+        /** Another user's saved conversation has this id: the same conversation-access refusal
+         * as every other access refusal, which saves nothing. */
+        startupTelemetry?.end('rejected');
+        const { refuseConvoAccess } = require('~/server/middleware/validate/convoAccess');
+        return refuseConvoAccess(req, res);
+      }
+    }
+    /** A live job for it means this process still owns the turn: the claim below attaches a
+     * retry to it ("resumed"). Only a saved conversation with no job left is settled here; a job
+     * lookup that fails leaves the answer to the claim. */
+    if (savedConversation?.conversationId === conversationId) {
+      const jobUnknown = Symbol('job unknown');
+      const liveJob = await GenerationJobManager.getJob(streamId).catch(() => jobUnknown);
+      if (liveJob === undefined) {
+        return sendSettledGeneration(
+          res,
+          streamId,
+          conversationId,
+          startupTelemetry,
+          generationProtocolVersion,
+        );
+      }
     }
   }
 

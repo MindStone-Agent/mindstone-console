@@ -68,6 +68,12 @@ const isInteractiveAgentChatRequest = (req) => {
  * @returns {Promise<Object>} - Returns a Promise which sends a JSON 403, unless this is an interactive browser agent chat request (`denyRequest()`) or an OAuth browser navigation (redirect to the login page).
  */
 const banResponse = async (req, res) => {
+  /**
+   * Console #345: a ban refusal carries no CloudFront cookie, so a cookie set earlier on the
+   * response (the sign-in check's CloudFront cookies) is dropped, for an IP ban and an account ban
+   * alike.
+   */
+  res.removeHeader('Set-Cookie');
   if (isOAuthNavigation(req)) {
     return redirectOAuthFailure(res, ErrorTypes.AUTH_BANNED);
   }
@@ -90,10 +96,16 @@ const banResponse = async (req, res) => {
  * @param {Object} req - Express request object.
  * @param {Object} res - Express response object.
  * @param {import('express').NextFunction} next - Next middleware function.
+ * @param {Object} [options]
+ * @param {boolean} [options.readsAddress=true] - false on the sign-in routes, the two-factor step and
+ * the Admin session refresh (console #357): only the IP and the signed-in account are checked, not
+ * the request's e-mail, so the check does the same work and gives the same answer for every address. Sign-in reads the account's ban once its
+ * password matches (`localStrategy.js`), as upstream LibreChat
+ * 36d52bb4a6266ec273c2fb6dc7aeaa380ca16349 does.
  *
  * @returns {Promise<function|Object>} - Returns a Promise which when resolved calls next middleware if user or source IP is not banned. Otherwise calls `banResponse()` and sets ban details in `banCache`.
  */
-const checkBan = async (req, res, next = () => {}) => {
+const checkBan = async (req, res, next = () => {}, { readsAddress = true } = {}) => {
   try {
     const { BAN_VIOLATIONS } = process.env ?? {};
 
@@ -106,9 +118,9 @@ const checkBan = async (req, res, next = () => {}) => {
 
     /**
      * An e-mail in a request is one string; anything else names no account, and the IP is still
-     * checked.
+     * checked. With `readsAddress` false there is no e-mail to read.
      */
-    const email = req.body?.email;
+    const email = readsAddress ? req.body?.email : undefined;
     const byEmail = !userId && typeof email === 'string' && email !== '';
     if (byEmail) {
       const user = await findUser({ email }, '_id');
