@@ -5,6 +5,7 @@ import { useIsMutating } from '@tanstack/react-query';
 import { MutationKeys } from 'librechat-data-provider';
 import type { Favorite } from '~/store/favorites';
 import { useGetFavoritesQuery, useUpdateFavoritesMutation } from '~/data-provider';
+import { storageOwnedByThisTab } from '~/utils/localStorage';
 import { favoritesAtom } from '~/store';
 import { useLocalize } from '~/hooks';
 import { logger } from '~/utils';
@@ -58,7 +59,9 @@ export default function useFavorites() {
   const writesInFlight = useIsMutating([MutationKeys.updateFavorites]);
 
   useEffect(() => {
-    if (writesInFlight > 0) {
+    /** Not once this tab may no longer save its account's data (a sign-out cleared it, or another account owns it
+     * now): the cached list would only be refused, and it belongs to the session that ended. */
+    if (writesInFlight > 0 || !storageOwnedByThisTab()) {
       return;
     }
     if (getFavoritesQuery.data) {

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useRecoilState, useSetRecoilState } from 'recoil';
+import { LocalStorageKeys } from 'librechat-data-provider';
 import { useGetCustomConfigSpeechQuery } from 'librechat-data-provider/react-query';
 import { STTEndpoints, TTSEndpoints } from '~/common';
 import { logger } from '~/utils';
@@ -46,14 +47,15 @@ export default function useSpeechSettingsInit(isAuthenticated: boolean) {
 
     if (
       isError &&
-      (localStorage.getItem('engineSTT') === null || localStorage.getItem('engineTTS') === null)
+      (localStorage.getItem(LocalStorageKeys.ENGINE_STT) === null ||
+        localStorage.getItem(LocalStorageKeys.ENGINE_TTS) === null)
     ) {
       setSpeechSettingsInitialized(false);
       return;
     }
 
-    const hasSavedEngineSTT = localStorage.getItem('engineSTT') !== null;
-    const hasSavedEngineTTS = localStorage.getItem('engineTTS') !== null;
+    const hasSavedEngineSTT = localStorage.getItem(LocalStorageKeys.ENGINE_STT) !== null;
+    const hasSavedEngineTTS = localStorage.getItem(LocalStorageKeys.ENGINE_TTS) !== null;
 
     if (data && data.message !== 'not_found') {
       logger.log('Initializing speech settings from config:', data);

@@ -59,7 +59,7 @@ export {
   buildLoginRedirectUrl,
 } from './api-endpoints';
 export { default as request } from './request';
-export { PASSWORD_CHANGE_REQUIRED_EVENT } from './request';
+export { PASSWORD_CHANGE_REQUIRED_EVENT, ACCOUNT_CHANGE_RELOAD_EVENT } from './request';
 export { dataService };
 import * as dataService from './data-service';
 /* provider identity */

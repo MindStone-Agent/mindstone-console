@@ -1,5 +1,6 @@
 import { atom } from 'recoil';
 import Cookies from 'js-cookie';
+import { LocalStorageKeys } from 'librechat-data-provider';
 import { atomWithLocalStorage } from './utils';
 
 const readStoredLang = () => {
@@ -7,7 +8,7 @@ const readStoredLang = () => {
     return undefined;
   }
 
-  const storedLang = localStorage.getItem('lang');
+  const storedLang = localStorage.getItem(LocalStorageKeys.LANGUAGE);
   if (!storedLang) {
     return undefined;
   }
@@ -27,7 +28,7 @@ const defaultLang = () => {
   return Cookies.get('lang') || readStoredLang() || userLang;
 };
 
-const lang = atomWithLocalStorage('lang', defaultLang());
+const lang = atomWithLocalStorage(LocalStorageKeys.LANGUAGE, defaultLang());
 const languageLoading = atom<boolean>({
   key: 'languageLoading',
   default: false,

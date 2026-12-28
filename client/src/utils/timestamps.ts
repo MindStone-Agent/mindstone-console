@@ -1,4 +1,6 @@
 import { LocalStorageKeys } from 'librechat-data-provider';
+import type { LocalStorageKeyFamily } from 'librechat-data-provider';
+import { saveLocalStorageItem } from './localStorage';
 
 /** Suffix for timestamp entries */
 const TIMESTAMP_SUFFIX = '_TIMESTAMP';
@@ -23,16 +25,19 @@ const TIMESTAMPED_KEYS = [
 /**
  * Set only a timestamp for a key (when the value is handled elsewhere)
  */
-export function setTimestamp(key: string): void {
-  localStorage.setItem(`${key}${TIMESTAMP_SUFFIX}`, Date.now().toString());
+/** A key of one of the `LocalStorageKeys` families, the only keys written with a timestamp. */
+type FamilyKey = `${LocalStorageKeyFamily}${string}`;
+
+export function setTimestamp(key: FamilyKey): void {
+  saveLocalStorageItem(`${key}${TIMESTAMP_SUFFIX}`, Date.now().toString());
 }
 
 /**
  * Set a value in localStorage with an associated timestamp
  */
-export function setTimestampedValue(key: string, value: any): void {
-  localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
-  localStorage.setItem(`${key}${TIMESTAMP_SUFFIX}`, Date.now().toString());
+export function setTimestampedValue(key: FamilyKey, value: any): void {
+  saveLocalStorageItem(key, typeof value === 'string' ? value : JSON.stringify(value));
+  saveLocalStorageItem(`${key}${TIMESTAMP_SUFFIX}`, Date.now().toString());
 }
 
 /**
@@ -128,12 +133,13 @@ export function migrateExistingEntries(): void {
     const isTimestampedKey = TIMESTAMPED_KEYS.some((prefix) => key.startsWith(prefix));
 
     if (isTimestampedKey && !key.endsWith(TIMESTAMP_SUFFIX)) {
-      const timestampKey = `${key}${TIMESTAMP_SUFFIX}`;
+      /** `key` starts with one of `TIMESTAMPED_KEYS`, every one a family. */
+      const timestampKey = `${key}${TIMESTAMP_SUFFIX}` as FamilyKey;
       const hasTimestamp = localStorage.getItem(timestampKey);
 
       if (!hasTimestamp) {
         // Add timestamp to existing entry
-        localStorage.setItem(timestampKey, now);
+        saveLocalStorageItem(timestampKey, now);
       }
     }
   }

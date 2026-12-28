@@ -5,6 +5,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { TUserFavorite } from 'librechat-data-provider';
 import useFavoritesData from '~/components/Nav/Favorites/useFavoritesData';
+import { ownTabStorage } from 'test/storageOwner';
 import useFavorites from '~/hooks/useFavorites';
 
 jest.mock('librechat-data-provider', () => {
@@ -48,7 +49,11 @@ jest.mock('@librechat/client', () => ({
 }));
 
 describe('favorites membership reconciliation', () => {
-  beforeEach(() => localStorage.clear());
+  /** A signed-in tab that owns the browser's saved data, as the app's pages are. */
+  beforeEach(() => {
+    localStorage.clear();
+    ownTabStorage();
+  });
 
   it.each(['sidebar cleanup', 'favorite row removal'])(
     'restores a failed %s before allowing pinned-order pruning',

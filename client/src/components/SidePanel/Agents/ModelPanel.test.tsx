@@ -8,6 +8,7 @@ import { Providers, EModelEndpoint, agentParamSettings } from 'librechat-data-pr
 import type { TStartupConfig } from 'librechat-data-provider';
 import type { UseFormReturn } from 'react-hook-form';
 import type { AgentForm } from '~/common';
+import { ownTabStorage } from 'test/storageOwner';
 import ModelPanel from './ModelPanel';
 
 const mockStartupConfig = jest.fn<Partial<TStartupConfig>, []>(() => ({}));
@@ -126,6 +127,7 @@ function TestForm({
 describe('ModelPanel', () => {
   beforeEach(() => {
     localStorage.clear();
+    ownTabStorage();
     mockStartupConfig.mockReturnValue({});
   });
 

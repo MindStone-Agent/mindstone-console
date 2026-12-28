@@ -47,8 +47,9 @@ describe('buildDefaultConvo: a MindStone chat names its own agent (console #263)
     expect(build(chat('mindstone/scout')).model).toBe('mindstone/scout');
   });
 
-  it("a User agent's ua- id is kept the same way", () => {
-    expect(build(chat('mindstone/ua-abc123def456')).model).toBe('mindstone/ua-abc123def456');
+  it("a User agent's ua- id is kept while the caller's own list holds it", () => {
+    const own = 'mindstone/ua-abc123def456';
+    expect(build(chat(own), MINDSTONE, [...LISTED, own]).model).toBe(own);
   });
 
   it('a listed agent is still kept (control)', () => {
@@ -74,5 +75,26 @@ describe('buildDefaultConvo: a MindStone chat names its own agent (console #263)
       lastConversationSetup: {},
     });
     expect(build(null).model).toBe('mindstone/aria');
+  });
+});
+
+describe("buildDefaultConvo: a User agent's model the caller's list doesn't hold (console #268)", () => {
+  const OTHERS = 'mindstone/ua-u1research0001';
+  const OWN_LIST = ['mindstone/default', 'mindstone/analyst', 'mindstone/ua-u2mine000001'];
+
+  it("keepsOwnModel: a ua- model not in the caller's own list is never kept; the chat takes the caller's own default", () => {
+    // Named by the chat, by a link, or remembered: none of them keeps it.
+    expect(build(chat(OTHERS), MINDSTONE, OWN_LIST).model).toBe('mindstone/default');
+    (getLocalStorageItems as jest.Mock).mockReturnValueOnce({
+      lastSelectedModel: { MindStone: OTHERS },
+      lastSelectedTools: [],
+      lastConversationSetup: {},
+    });
+    expect(build(null, MINDSTONE, OWN_LIST).model).toBe('mindstone/default');
+    // The caller's own User agent and a configured agent that left the list are still kept.
+    expect(build(chat('mindstone/ua-u2mine000001'), MINDSTONE, OWN_LIST).model).toBe(
+      'mindstone/ua-u2mine000001',
+    );
+    expect(build(chat('mindstone/scout'), MINDSTONE, OWN_LIST).model).toBe('mindstone/scout');
   });
 });

@@ -47,6 +47,7 @@ import {
   logger,
 } from '~/utils';
 import { useDeleteFilesMutation, useGetEndpointsQuery, useGetStartupConfig } from '~/data-provider';
+import { deferredDeletionsAllowed, saveLocalStorageItem } from '~/utils/localStorage';
 import { supersedeNavigation } from './Conversations/useNavigateToConvo';
 import useGetConversation from './Conversations/useGetConversation';
 import useAssistantListMap from './Assistants/useAssistantListMap';
@@ -465,7 +466,7 @@ const useNewConvo = (index = 0) => {
         );
         removeTabAttachmentPresence(discardedFileIds, index);
         setFiles(new Map());
-        localStorage.setItem(LocalStorageKeys.FILES_TO_DELETE, JSON.stringify({}));
+        saveLocalStorageItem(LocalStorageKeys.FILES_TO_DELETE, JSON.stringify({}));
         if (!saveDrafts && filesToDelete.length > 0) {
           /** Another tab's draft or live presence wins over this reset's cleanup: its chip or sent
            * message may still reference the same server upload. The discarded draft keys are
@@ -478,7 +479,8 @@ const useNewConvo = (index = 0) => {
           const deletableFiles = filesToDelete.filter(
             (record) => !claimedElsewhere.has(record.file_id),
           );
-          if (deletableFiles.length > 0) {
+          /** Not from a tab whose saves are refused (console #268): those claims may be missing. */
+          if (deletableFiles.length > 0 && deferredDeletionsAllowed()) {
             /** The map is already cleared above, so a lost request leaves nothing that could
              * rebuild these payloads. Whatever the server did not delete is retained for the
              * cleanup pass, since a failed storage delete comes back as a 200 naming the file in
