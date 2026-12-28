@@ -532,7 +532,7 @@ export default function MindStoneModelsView() {
                 </label>
               </fieldset>
               {available.every && everyGroups.length > 0 && (
-                // Every model: what agents can choose from now, read only, one closed group per
+                // Every model: what agents can choose from with every model, read only, one closed group per
                 // provider (a fully keyed install lists hundreds).
                 <div
                   className="flex flex-col gap-1 text-sm"
