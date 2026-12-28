@@ -6,6 +6,42 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.16-beta] - 2026-12-28
+
+Tested with **MindStone-Agent 0.3.21-beta**.
+
+### What's new for you
+- **Link your Teams account in Settings, Account, Microsoft Teams.** With Users' agents on, get a one-time code there and send it to the MindStone bot in a Teams 1:1 chat. Your 1:1 chats then go to the agent you choose on that card (your first agent by default; an Admin's default is the install's agent; see Known limits for a User with no agent of their own), and group chats and channels are unchanged. The card names the Teams account that linked, says when the agent you chose is no longer available, and lets you unlink.
+- **The Users page shows which accounts are linked to Teams, and an Admin can revoke a link.** Disable, Stop running work and Delete also remove an account's Teams link, and an account enabled again links again with a new code. When an Admin changes an account's role, a linked account's default Teams agent follows the new role.
+- **Linked people are told when Teams replies wait for approval.** While Teams replies wait for approval, people who linked Teams are answered by the shared agent, and their Teams card says so. The Admin's Teams settings and the status panel say what that policy does to linked people.
+- **Reset your Teams conversation's classification level from the Teams card.** With data classification on, once you have chatted with the bot in Teams on one of your own agents, the card offers **Reset the classification level**, with a confirm step, for that agent (not while Teams replies wait for approval, and not when the install's agent answers you). The chat then continues in a fresh session, so its earlier messages aren't sent to the model as chat history. Nothing is deleted.
+- **Turn Users' agents on or off from Settings.** MindStone settings has a **Users' agents** card: whether each person can create their own agents, and how many each can have (1 to 1000). With advanced settings on, an Admin turns them on or off there: the card lists what changes and restarts the gateway once, and after turning on, it shows the migration the gateway ran and the doctor's lines for Users' agents from the restarted gateway. A lower limit removes no agents, and after you save a limit while Users' agents are on, the card says how many people are over it.
+- **The Microsoft Teams card works with a certificate on the gateway host.** When the gateway's Teams settings name a certificate, the card says the app uses a certificate on the gateway host in place of the **Client secret** field, saves without asking for a secret, and its test button reads **Test the app ID and certificate**. If the host has a client secret set as well, the card says the gateway refuses the two together and what to remove on the host.
+- **Choose which models agents can pick, on the Models page.** A new **Available models** card offers **Every model your providers offer** or **Only the models I choose**, a checklist of your providers' models grouped by provider. With a chosen list, a model a provider adds later isn't on it until you check it. An agent already on a model you take off the list keeps using it, and the page flags it. Saving the list needs no advanced settings.
+- **The Models page's default model is now "Default model for new agents".** It offers only the available models, names the agents that use it, and flags a stored default outside the list (agents that use it keep working). Each agent's own model is now listed read only, with a link to the Agents page, where you change it. The raw config editor in MindStone settings lists the `agents` section only with advanced settings on.
+- **A new chat's reply shows even when it finishes very quickly.** With a fast model or a short answer, the reply area could stay blank, and the chat could drop out of the sidebar, until you reloaded the page. The page now reads the conversation that turn saved, shows its reply and moves to the chat's address.
+- **Chart series colors meet WCAG AA contrast where the Console shows them.** That covers badges (an agent's action methods, the sharing picker's labels), icons (prompt categories), marks (trace bars, the token meter) and edges (a pressed option, a checked tool badge), in Aviator and MindStone Classic, light and dark. Color-blind readers lose no distinction they had, and in Aviator the favorite star on a tool card has its own gold.
+- **With bans on, an IP ban now also stops sign-in through OAuth, OpenID and SAML.** This applies to Users and Admins. A ban check that can't read its store now refuses instead of letting the request through (see Before you upgrade). Bans are off unless an operator turns on `BAN_VIOLATIONS`.
+- **A chat link sets no run instructions, on any endpoint.** A link still fills the message box and opens the endpoint, model, spec, agent or assistant it names. On an Assistants endpoint, the run now keeps the assistant's own instructions (see Before you upgrade).
+
+### Before you upgrade
+- **Upgrade MindStone-Agent to 0.3.21-beta with this Console.** Teams linking needs it: with an older gateway, the Teams link card in Settings, Account stays hidden and the Users page shows no Teams links. The Microsoft Teams card's certificate support needs it too: an older gateway doesn't use a certificate, so with one named on the host the card shows it and asks for no secret, but that gateway refuses the save and Teams doesn't start without a client secret. The Users' agents card needs MindStone-Agent 0.3.20-beta or later.
+- **A chat link no longer sets run instructions, and a request's `instructions` is no longer read.** On an Assistants endpoint, a preset's per-conversation instructions no longer replace the assistant's own for a run, and the Assistants preset editor no longer shows its Override Instructions field. A saved preset keeps the value it holds, but no run reads it, and the agents endpoint leaves a request's `instructions` out as well. If you relied on them, put that text in the assistant's or agent's own instructions.
+- **Change an agent's model on the Agents page.** The Models page's per-agent model selects are removed: open the agent on the Agents page and choose **Edit**, then **Change model**. The Models page's default model is now **Default model for new agents**, and it offers only the available models.
+- **Turn on advanced settings to see the raw `agents` section.** The raw config editor in MindStone settings lists the `agents` section only with advanced settings on. Without them, a line under the section picker says so.
+- **With bans on, a ban store outage now refuses sign-ins.** With `BAN_VIOLATIONS` on, a ban read that can't reach the ban store (the app's own MongoDB) is now an error instead of "no ban". Local, OAuth and OpenID sign-in, session refresh, the token routes and the routes behind `checkBan` refuse until MongoDB reads work again. With bans off, no ban is read, as before.
+- **On a Console with a gateway, deleting an account now needs the gateway to confirm its Teams link is gone.** A delete from the Users page, an account's own delete and `config/delete-user.js` remove the Teams link first, and delete nothing when the gateway can't confirm it. `config/delete-user.js` also stops when `MINDSTONE_GATEWAY_URL`, `MINDSTONE_GATEWAY_TOKEN` or `MINDSTONE_ADMIN_TOKEN` isn't set where it runs; on a Console with no gateway, run it with `--no-gateway`.
+- **Disable and Stop running work also remove the account's Teams link.** When the gateway can't confirm the removal, the Disable says so, and Stop running work tries again.
+
+### Known limits
+- **Setup's Start a chat can leave its first hello in the message box.** When the chat's lists haven't loaded yet, or failed to load, the hello waits in the box for you to send, and nothing is sent. If you leave setup before it finishes turning off setup access, no chat opens.
+- **A new chat's reply can stay blank after a network error.** If the page can't fetch a new chat's saved conversation because of a network error, the reply stays blank, and a follow-up typed there isn't sent, until you open the chat again or reload the page.
+- **Users can't create their own agents from the Console's pages yet.** With Users' agents on, the Console's Agents pages are still for Admins only, so no page yet lets a User create an agent of their own. A linked User with no agent of their own is answered in Teams by the install's agent.
+- **The Users' agents card restarts the gateway only where the gateway can restart itself.** The Docker stack can. Elsewhere the change is saved, and applies once you restart the gateway on its host.
+- **Recall isn't checked against classification levels yet.** After you reset your Teams conversation's classification level, recall can still bring earlier messages back.
+- **With bans on, a ban check on a MongoDB that doesn't answer waits 30 seconds before it refuses.** That is the MongoDB driver's server selection time, and no readiness signal reports the ban store yet.
+- **In dark mode, most chart series colors share one lightness band.** They can't be told apart in grayscale, and the token meter has no cue besides color yet.
+
 Needs **MindStone-Agent** with #491 (Teams links); with an older gateway, the Teams card stays hidden and the Users page shows no links.
 
 ### What's new for you
@@ -524,7 +560,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.15-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.16-beta...HEAD
+[0.2.16-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.15-beta...v0.2.16-beta
 [0.2.15-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.14-beta...v0.2.15-beta
 [0.2.14-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.13-beta...v0.2.14-beta
 [0.2.13-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.12-beta...v0.2.13-beta
