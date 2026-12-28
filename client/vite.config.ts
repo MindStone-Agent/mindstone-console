@@ -7,7 +7,9 @@ import { createRequire } from 'module';
 import { VitePWA } from 'vite-plugin-pwa';
 import { nodePolyfills } from 'vite-plugin-node-polyfills';
 import { compression, defineAlgorithm } from 'vite-plugin-compression2';
-import type { Plugin } from 'vite';
+import type { Plugin, Rolldown } from 'vite';
+import { mermaidFrameSource, MERMAID_FRAME_SOURCE_ID } from './scripts/mermaid-frame-source.mjs';
+import { strayCodeEditorStylesheets } from './scripts/code-editor-stylesheets.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -71,6 +73,9 @@ export default defineConfig(({ command }) => ({
   envPrefix: ['VITE_', 'SCRIPT_', 'DOMAIN_', 'ALLOW_', 'REACT_APP_THEME_'],
   plugins: [
     react(),
+    monacoAppDompurify(),
+    mermaidFrameSource(),
+    codeEditorBootGuard(),
     {
       name: 'node-polyfills-shims-resolver',
       resolveId(id) {
@@ -116,7 +121,12 @@ export default defineConfig(({ command }) => ({
           'assets/rum.*.js',
           'assets/locale-*.js',
           'assets/query-devtools*.js',
+          /** The editor's files are left out of the offline cache: its chunks, stylesheets and
+           * workers load only when the Code view opens. */
+          `${CODE_EDITOR_DIR}/**`,
         ],
+        /** Fails the build if a file under the code editor's folder reaches the offline cache. */
+        manifestTransforms: [refuseCodeEditorPrecache],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         /**
          * vite-plugin-pwa defaults this to `/^assets\//`, which is only true for the
@@ -206,6 +216,8 @@ export default defineConfig(({ command }) => ({
     }),
   ],
   optimizeDeps: {
+    /** The dev server pre-bundles monaco-editor, and that bundle needs the same swap. */
+    rolldownOptions: { plugins: [monacoAppDompurify()] },
     include: [
       'vite-plugin-node-polyfills/shims/buffer',
       'vite-plugin-node-polyfills/shims/process',
@@ -310,11 +322,12 @@ export default defineConfig(({ command }) => ({
                   ) {
                     return 'markdown-processing';
                   }
-                  if (
-                    normalizedId.includes('monaco-editor') ||
-                    normalizedId.includes('@monaco-editor')
-                  ) {
-                    return 'code-editor';
+                  /* No group for the code editor: a group also takes the modules it imports,
+                   * including the runtime helpers and polyfills every boot chunk needs, which
+                   * would put the editor on the first page. It follows its lazy import instead;
+                   * `codeEditorBootGuard` holds that. */
+                  if (CODE_EDITOR_MODULE.test(normalizedId)) {
+                    return null;
                   }
                   if (
                     normalizedId.includes('react-window') ||
@@ -409,10 +422,25 @@ export default defineConfig(({ command }) => ({
           ],
         },
         entryFileNames: 'assets/[name].[hash].js',
-        chunkFileNames: 'assets/[name].[hash].js',
+        chunkFileNames: (chunk) => {
+          if (isCodeEditorChunk(chunk)) {
+            return `${CODE_EDITOR_DIR}/[name].[hash].js`;
+          }
+          if (chunk.moduleIds.includes(`\0${MERMAID_FRAME_SOURCE_ID}`)) {
+            return 'assets/mermaid-frame.[hash].js';
+          }
+          return 'assets/[name].[hash].js';
+        },
         assetFileNames: (assetInfo) => {
           if (assetInfo.names?.[0] && /\.(woff|woff2|eot|ttf|otf)$/.test(assetInfo.names[0])) {
             return 'assets/fonts/[name][extname]';
+          }
+          if (
+            assetInfo.names?.some(
+              (name) => name.startsWith(CODE_EDITOR_ENTRY_NAME) || name === CODE_EDITOR_API_CSS,
+            )
+          ) {
+            return `${CODE_EDITOR_DIR}/[name].[hash][extname]`;
           }
           return 'assets/[name].[hash][extname]';
         },
@@ -428,7 +456,30 @@ export default defineConfig(({ command }) => ({
         warn(warning);
       },
     },
+    /**
+     * Two of the code editor's files are over this limit on purpose: its editor chunk
+     * (`assets/code-editor/editor.api.[hash].js`) and its TypeScript worker
+     * (`assets/code-editor/ts.worker.[hash].js`, built by the worker build, which reports no
+     * size). Both load only when the Code view opens, so the warning stays rather than a higher
+     * limit. The diagram frame's script (`assets/mermaid-frame.[hash].js`) is over it too, and
+     * loads only when a diagram is drawn.
+     */
     chunkSizeWarningLimit: 1500,
+  },
+  worker: {
+    rolldownOptions: {
+      output: {
+        /** The code editor's workers live with the editor, out of the offline cache. */
+        entryFileNames: (chunk) =>
+          isCodeEditorChunk(chunk)
+            ? `${CODE_EDITOR_DIR}/[name].[hash].js`
+            : 'assets/[name].[hash].js',
+        chunkFileNames: (chunk) =>
+          isCodeEditorChunk(chunk)
+            ? `${CODE_EDITOR_DIR}/[name].[hash].js`
+            : 'assets/[name].[hash].js',
+      },
+    },
   },
   resolve: {
     alias: {
@@ -438,6 +489,110 @@ export default defineConfig(({ command }) => ({
     },
   },
 }));
+
+/**
+ * Where the code editor's own files go: its chunks, its stylesheets and its workers. Every
+ * stylesheet an editor chunk imports must be here (`codeEditorBootGuard` holds that).
+ */
+const CODE_EDITOR_DIR = 'assets/code-editor';
+/** The lazily imported module that brings the editor in (`src/components/Artifacts`). */
+const CODE_EDITOR_ENTRY_NAME = 'BundledMonacoEditor';
+/** monaco's core stylesheet, which the build names after the `editor.api` chunk. */
+const CODE_EDITOR_API_CSS = 'editor.css';
+const CODE_EDITOR_MODULE = /\/node_modules\/(?:monaco-editor|@monaco-editor)\//;
+
+function isCodeEditorChunk(chunk: Rolldown.PreRenderedChunk): boolean {
+  return chunk.moduleIds.some((id) => CODE_EDITOR_MODULE.test(id.replace(/\\/g, '/')));
+}
+
+/**
+ * monaco-editor ships a sanitizer copy inside its own files and imports it by a relative path
+ * (`esm/vs/base/browser/domSanitize.js`), so no alias or override of the `dompurify` package
+ * reaches it. This swaps that one import for `src/utils/monacoPurify.ts`, the app's pinned
+ * `dompurify`. If monaco moves the file, the swap matches nothing; the build's sanitizer row is
+ * what notices.
+ */
+export function monacoAppDompurify(): Rolldown.Plugin & Plugin {
+  const replacement = path.resolve(import.meta.dirname, 'src/utils/monacoPurify.ts');
+  return {
+    name: 'monaco-app-dompurify',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      if (
+        source === './dompurify/dompurify.js' &&
+        importer
+          ?.replace(/\\/g, '/')
+          .endsWith('/node_modules/monaco-editor/esm/vs/base/browser/domSanitize.js')
+      ) {
+        return replacement;
+      }
+      return null;
+    },
+  };
+}
+
+/**
+ * Fails the build if the code editor, or the diagram frame's script, is part of what an entry
+ * loads before any `import()`. A chunk rule that pulls either into a boot chunk would put several
+ * megabytes on every first page without any other error. It also fails the build if a stylesheet
+ * an editor chunk imports sits outside the editor's folder, where the offline cache would take it.
+ */
+export function codeEditorBootGuard(): Plugin {
+  const frameSource = `\0${MERMAID_FRAME_SOURCE_ID}`;
+  return {
+    name: 'code-editor-boot-guard',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      const chunks = new Map<string, Rolldown.OutputChunk>();
+      for (const output of Object.values(bundle)) {
+        if (output.type === 'chunk') {
+          chunks.set(output.fileName, output);
+        }
+      }
+      const boot = new Set<string>();
+      const pending = [...chunks.values()].filter((chunk) => chunk.isEntry).map((c) => c.fileName);
+      while (pending.length > 0) {
+        const fileName = pending.pop() as string;
+        if (boot.has(fileName)) {
+          continue;
+        }
+        boot.add(fileName);
+        pending.push(...(chunks.get(fileName)?.imports ?? []));
+      }
+      const loaded = [...boot].flatMap((fileName) => {
+        const chunk = chunks.get(fileName);
+        const lazyOnly = (chunk?.moduleIds ?? []).filter(
+          (id) => CODE_EDITOR_MODULE.test(id.replace(/\\/g, '/')) || id === frameSource,
+        );
+        return lazyOnly.length > 0 || fileName.startsWith(`${CODE_EDITOR_DIR}/`)
+          ? [`${fileName} (${lazyOnly.slice(0, 3).join(', ')})`]
+          : [];
+      });
+      if (loaded.length > 0) {
+        this.error(
+          `The code editor or the diagram frame's script is in the first page load: ${loaded.join('; ')}`,
+        );
+      }
+      const strayCss = strayCodeEditorStylesheets(chunks.values(), CODE_EDITOR_DIR);
+      if (strayCss.length > 0) {
+        this.error(
+          `The code editor's stylesheets must live under ${CODE_EDITOR_DIR}/: ${strayCss.join(', ')}`,
+        );
+      }
+    },
+  };
+}
+
+/** A workbox manifest transform: the editor's files are left out of the offline cache. */
+function refuseCodeEditorPrecache(entries: Array<{ url: string; size: number }>) {
+  const editorEntries = entries.filter((entry) => entry.url.includes(`${CODE_EDITOR_DIR}/`));
+  if (editorEntries.length > 0) {
+    throw new Error(
+      `The editor's files are left out of the offline cache, but these were precached: ${editorEntries.map((e) => e.url).join(', ')}`,
+    );
+  }
+  return { manifest: entries, warnings: [] };
+}
 
 interface SourcemapExclude {
   excludeNodeModules?: boolean;

@@ -20,9 +20,12 @@ let stored: Price[];
 let etag: string;
 let staleOnce: boolean;
 let refusal: { status: number; data: unknown } | null;
+/** When set, every GET is refused by the per-user limit (429). */
+let limited = false;
 const patches: { url: string; body: { prices: Price[] } }[] = [];
 
 const mockGet = jest.fn(async (url: string) => {
+  if (limited) throw { response: { status: 429, data: 'Too Many Requests' } };
   if (url === '/api/mindstone-usage/models') {
     return {
       ok: true,
@@ -75,6 +78,7 @@ beforeEach(() => {
   etag = '"e1"';
   staleOnce = false;
   refusal = null;
+  limited = false;
   patches.length = 0;
   onSaved.mockClear();
 });
@@ -223,4 +227,28 @@ it('a save the Console refuses for want of permission (403) says so', async () =
     'com_mindstone_prices_forbidden',
   );
   expect(screen.queryByTestId('ms-prices-result-details')).not.toBeInTheDocument();
+});
+
+it('a read refused by the limit keeps the table on screen and says the limit, never an empty table', async () => {
+  render(<UsagePrices onSaved={onSaved} />);
+  await screen.findByTestId('ms-prices-table');
+  fireEvent.click(screen.getByTestId('ms-prices-edit-ollama/qwen3'));
+  const form = screen.getByTestId('ms-prices-form');
+  fireEvent.change(within(form).getByLabelText('com_mindstone_prices_input'), {
+    target: { value: '0' },
+  });
+  fireEvent.change(within(form).getByLabelText('com_mindstone_prices_output'), {
+    target: { value: '0.5' },
+  });
+  fireEvent.change(within(form).getByLabelText('com_mindstone_prices_source'), {
+    target: { value: 'our GPU cost' },
+  });
+  // The save is answered; the read after it is refused.
+  limited = true;
+  fireEvent.click(screen.getByTestId('ms-prices-save'));
+  expect(await screen.findByTestId('ms-prices-error')).toHaveTextContent(
+    'com_mindstone_usage_rate_limited',
+  );
+  const rows = within(screen.getByTestId('ms-prices-table')).getAllByRole('row').slice(1);
+  expect(rows).toHaveLength(2);
 });

@@ -9,7 +9,6 @@ import {
 import type { TMessage } from 'librechat-data-provider';
 import type { ArtifactsContextValue } from '~/Providers';
 import { ArtifactsProvider, EditorProvider } from '~/Providers';
-import { isCodeOnlyArtifact } from '~/utils/artifacts';
 import { getLatestText } from '~/utils';
 import store from '~/store';
 
@@ -79,14 +78,10 @@ export function ShareArtifactsContainer({
     };
   }, [messages, conversationId]);
 
+  /* The panel opens only on a click: an artifact's row selects it. */
   const hasSelectedArtifact = currentArtifactId != null && artifacts?.[currentArtifactId] != null;
-  const hasAutoOpenableArtifact = Object.values(artifacts ?? {}).some(
-    (artifact) => artifact != null && !isCodeOnlyArtifact(artifact.type),
-  );
   const shouldRenderArtifacts =
-    artifactsVisibility === true &&
-    artifactsContextValue != null &&
-    (hasSelectedArtifact || hasAutoOpenableArtifact);
+    artifactsVisibility === true && artifactsContextValue != null && hasSelectedArtifact;
 
   const normalizedArtifactSize = Math.min(60, Math.max(20, artifactPanelSize));
 

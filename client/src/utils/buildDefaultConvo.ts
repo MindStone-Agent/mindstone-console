@@ -4,6 +4,7 @@ import {
   isAgentsEndpoint,
   isEphemeralAgentId,
   isAssistantsEndpoint,
+  isMindStoneAgentModel,
 } from 'librechat-data-provider';
 import type { TConversation, EndpointSchemaKey } from 'librechat-data-provider';
 import { clearModelForNonEphemeralAgent } from './endpoints';
@@ -35,10 +36,14 @@ const buildDefaultConvo = ({
 
   const availableModels = models;
   const model = lastConversationSetup?.model ?? lastSelectedModel?.[endpoint] ?? '';
+  /** A MindStone chat, or a link, that names its agent keeps that agent's model when the list no
+   *  longer has it (console #263): the gateway answers it, so the chat never moves to another
+   *  agent unsaid. A model remembered from an earlier chat is not kept. */
+  const keepsOwnModel = isMindStoneAgentModel(endpoint, lastConversationSetup?.model);
 
   let possibleModels: string[];
 
-  if (availableModels.includes(model)) {
+  if (availableModels.includes(model) || keepsOwnModel) {
     possibleModels = [model, ...availableModels];
   } else {
     possibleModels = [...availableModels];

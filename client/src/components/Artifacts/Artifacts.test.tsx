@@ -232,21 +232,25 @@ describe('Artifacts panel accessibility', () => {
     expect(screen.queryByTestId('mermaid-export')).not.toBeInTheDocument();
   });
 
-  it('keeps the refresh action for sandboxed previews', async () => {
-    mockUseArtifacts.mockReturnValue({
-      activeTab: 'preview',
-      setActiveTab: jest.fn(),
-      currentIndex: 0,
-      currentArtifact: {
-        id: 'html-artifact-1',
-        type: 'text/html',
-        title: 'Page',
-        content: '<h1>Hi</h1>',
-        lastUpdateTime: 1,
-      },
-      orderedArtifactIds: ['html-artifact-1'],
-      setCurrentArtifactId: jest.fn(),
-    });
+  const sandboxedArtifact = (isPreviewRun: boolean) => ({
+    activeTab: 'preview',
+    setActiveTab: jest.fn(),
+    currentIndex: 0,
+    currentArtifact: {
+      id: 'html-artifact-1',
+      type: 'text/html',
+      title: 'Page',
+      content: '<h1>Hi</h1>',
+      lastUpdateTime: 1,
+    },
+    orderedArtifactIds: ['html-artifact-1'],
+    setCurrentArtifactId: jest.fn(),
+    isPreviewRun,
+    runPreview: jest.fn(),
+  });
+
+  it('keeps the refresh action for a sandboxed preview that has run', async () => {
+    mockUseArtifacts.mockReturnValue(sandboxedArtifact(true));
 
     render(
       <RecoilRoot>
@@ -256,6 +260,19 @@ describe('Artifacts panel accessibility', () => {
 
     await screen.findByRole('region', { name: 'Page' });
     expect(screen.getByRole('button', { name: 'com_ui_refresh' })).toBeInTheDocument();
+  });
+
+  it('has no refresh action before a sandboxed preview has run', async () => {
+    mockUseArtifacts.mockReturnValue(sandboxedArtifact(false));
+
+    render(
+      <RecoilRoot>
+        <Artifacts />
+      </RecoilRoot>,
+    );
+
+    await screen.findByRole('region', { name: 'Page' });
+    expect(screen.queryByRole('button', { name: 'com_ui_refresh' })).not.toBeInTheDocument();
   });
 
   it('keeps the resizable layout ID distinct from the controlled Artifact region', async () => {

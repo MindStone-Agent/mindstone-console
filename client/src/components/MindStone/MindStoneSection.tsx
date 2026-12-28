@@ -7,6 +7,7 @@ import { memo } from 'react';
 import { useMediaQuery } from '@librechat/client';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
+  Bot,
   Cpu,
   Plug,
   Brain,
@@ -27,6 +28,7 @@ import { cn } from '~/utils';
 
 export const MINDSTONE_PAGES: { to: string; label: TranslationKeys; icon: LucideIcon }[] = [
   { to: '/mindstone/personas', label: 'com_mindstone_per_title', icon: Drama },
+  { to: '/mindstone/agents', label: 'com_mindstone_agents_title', icon: Bot },
   { to: '/mindstone/skills', label: 'com_mindstone_skill_title', icon: Wrench },
   { to: '/mindstone/documents', label: 'com_mindstone_docs_title', icon: FileText },
   { to: '/mindstone/memory', label: 'com_mindstone_mem_title', icon: Brain },
@@ -56,7 +58,12 @@ const MindStoneSection = memo(function MindStoneSection() {
         {localize('com_mindstone_nav')}
       </h2>
       {MINDSTONE_PAGES.map(({ to, label, icon: Icon }) => {
-        const current = location.pathname === to;
+        // A page keeps its link highlighted on the pages under it, such as an agent's details
+        // under /mindstone/agents. Settings sits at /mindstone, the parent of every MindStone
+        // path, so only its own path highlights it.
+        const current =
+          location.pathname === to ||
+          (to !== '/mindstone' && location.pathname.startsWith(`${to}/`));
         return (
           <a
             key={to}

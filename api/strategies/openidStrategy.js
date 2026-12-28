@@ -25,7 +25,9 @@ const {
   getOpenIdRolesForOpenIdSync,
   getLibreChatRolesForOpenIdSync,
   DEFAULT_OAUTH_TOKEN_TTL_SECONDS,
+  AccountBannedError,
 } = require('@librechat/api');
+const accountIsBanned = require('~/cache/accountBan');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { resizeAvatar } = require('~/server/services/Files/images/avatar');
 const { findUser, createUser, updateUser, findRolesByNames } = require('~/models');
@@ -550,6 +552,17 @@ async function applyOpenIdRoleSync({
 }
 
 /**
+ * Console #333: a banned account gets no on-behalf-of exchange at sign-in. The sign-in answers it
+ * as #316's sign-in door does (the provider-failure page), and no session is made.
+ * @param {{ _id?: unknown } | null | undefined} user
+ */
+async function refuseBannedSignIn(user) {
+  if (user?._id != null && (await accountIsBanned(user._id))) {
+    throw new AccountBannedError();
+  }
+}
+
+/**
  * Process OpenID authentication tokenset and userinfo
  * This is the core logic extracted from the passport strategy callback
  * Can be reused by both the passport strategy and proxy authentication
@@ -564,7 +577,26 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
     ...claims,
   };
 
+  /** Console #333: the lookup of the account the ID token names, and what it found. */
+  let named;
   if (tokenset.access_token) {
+    if (isEnabled(process.env.OPENID_ON_BEHALF_FLOW_FOR_USERINFO_REQUIRED)) {
+      /**
+       * Console #333: the userinfo exchange runs before the account is resolved, so the account
+       * the ID token names is read first, and a banned one gets no exchange.
+       */
+      const namedLookup = {
+        email: getOpenIdEmail(claims),
+        openidId: claims.sub,
+        openidIssuer: getOpenIdIssuer(claims, openidConfig),
+        idOnTheSource: claims.oid,
+      };
+      named = {
+        lookup: namedLookup,
+        found: await findOpenIDUser({ findUser, ...namedLookup, strategyName: 'openidStrategy' }),
+      };
+      await refuseBannedSignIn(named.found.user);
+    }
     const providerUserinfo = await getUserInfo(openidConfig, tokenset.access_token, claims.sub);
     Object.assign(userinfo, providerUserinfo);
   }
@@ -580,20 +612,26 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
     throw new Error('Email domain not allowed');
   }
 
-  const result = await findOpenIDUser({
-    findUser,
-    email: email,
+  const lookup = {
+    email,
     openidId: claims.sub || userinfo.sub,
     openidIssuer,
     idOnTheSource: claims.oid || userinfo.oid,
-    strategyName: 'openidStrategy',
-  });
+  };
+  /** Console #333: a lookup the sign-in already ran, with the same inputs, is not run again. */
+  const result =
+    named && Object.keys(lookup).every((key) => lookup[key] === named.lookup[key])
+      ? named.found
+      : await findOpenIDUser({ findUser, ...lookup, strategyName: 'openidStrategy' });
   let user = result.user;
   const error = result.error;
 
   if (error) {
     throw new Error(ErrorTypes.AUTH_FAILED);
   }
+
+  /** Console #333: read before the group-overage and avatar exchanges below. */
+  await refuseBannedSignIn(user);
 
   const appConfig = user?.tenantId ? await resolveAppConfigForUser(getAppConfig, user) : baseConfig;
 

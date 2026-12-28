@@ -11,6 +11,8 @@ describe('getLoginError', () => {
     ['Request failed with status code 422', 'com_auth_error_login_unverified'],
     ['Request failed with status code 500', 'com_auth_error_login_server'],
     ['Request failed with status code 401', 'com_auth_error_login'],
+    /** MindStone Console #357: sign-in's one refusal, a wrong password or an unknown address alike. */
+    ['Request failed with status code 404', 'com_auth_error_login'],
     ['', 'com_auth_error_login'],
   ])('maps %p to %p', (errorText, key) => {
     expect(getLoginError(errorText)).toBe(key);

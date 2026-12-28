@@ -4,29 +4,24 @@ import { Md5 } from 'ts-md5';
 import { ThemeContext } from '@librechat/client';
 import type { MermaidConfig } from 'mermaid';
 import {
-  contrastMermaidVariables,
-  inlineFlowchartConfig,
+  MERMAID_LOCKS,
+  isInstallSource,
+  findRemoteDiagramSources,
+  RemoteDiagramSourcesError,
+  isDiagramSourceCheckEnabled,
+  isRemoteDiagramSourcesError,
+} from '~/utils/diagram/sources';
+import {
   sanitizeMermaidSvg,
+  inlineFlowchartConfig,
+  contrastMermaidVariables,
 } from '~/utils/mermaid';
+import { DiagramNotDrawnError, isDiagramNotDrawnError } from '~/utils/diagram/notDrawn';
+import { renderDiagramInFrame } from '~/utils/diagram/frame';
 
 // Constants
 const MD5_LENGTH_THRESHOLD = 10_000;
 const DEFAULT_ID_PREFIX = 'mermaid-diagram';
-
-// Lazy load mermaid library (~2MB)
-let mermaidPromise: Promise<typeof import('mermaid').default> | null = null;
-
-const loadMermaid = () => {
-  if (typeof window === 'undefined') {
-    return Promise.resolve(null);
-  }
-
-  if (!mermaidPromise) {
-    mermaidPromise = import('mermaid').then((mod) => mod.default);
-  }
-
-  return mermaidPromise;
-};
 
 interface UseMermaidOptions {
   /** Mermaid diagram content */
@@ -39,6 +34,8 @@ interface UseMermaidOptions {
   config?: Partial<MermaidConfig>;
   /** Whether rendering should run */
   enabled?: boolean;
+  /** Diagrams with the same scope (their assistant message) share a renderer frame. */
+  scope?: string;
 }
 
 interface UseMermaidReturn {
@@ -58,6 +55,7 @@ export const useMermaid = ({
   theme: customTheme,
   config,
   enabled = true,
+  scope,
 }: UseMermaidOptions): UseMermaidReturn => {
   /** Read from context rather than derived here: under `system` both the scheme
    *  and the contrast come from media queries, so deriving either locally would
@@ -111,6 +109,8 @@ export const useMermaid = ({
       ...(themeVariables ? { theme: 'base' as const, themeVariables } : {}),
       // Security hardening: MUST come after ...config spread to prevent override
       securityLevel: 'strict',
+      htmlLabels: false,
+      ...MERMAID_LOCKS,
       maxTextSize: config?.maxTextSize ?? 50000,
       maxEdges: config?.maxEdges ?? 500,
     };
@@ -123,34 +123,30 @@ export const useMermaid = ({
       return '';
     }
 
+    /* A diagram that asks for another host's images or styles is reported, not drawn. The frame
+     * mermaid runs in would refuse those requests anyway. */
+    if (isDiagramSourceCheckEnabled()) {
+      const remoteSources = findRemoteDiagramSources(content, isInstallSource);
+      /* Text the check didn't read in full shows as its source, with the reason. */
+      if (remoteSources.some((source) => source.kind === 'too-large')) {
+        throw new DiagramNotDrawnError('too-large');
+      }
+      if (remoteSources.some((source) => source.kind === 'too-many')) {
+        throw new DiagramNotDrawnError('too-many-sources');
+      }
+      if (remoteSources.length > 0) {
+        throw new RemoteDiagramSourcesError(remoteSources);
+      }
+    }
+
     try {
-      // Load mermaid library (cached after first load)
-      const mermaidInstance = await loadMermaid();
-
-      if (!mermaidInstance) {
-        throw new Error('Failed to load mermaid library');
-      }
-
-      // Validate syntax first and capture detailed error
-      try {
-        await mermaidInstance.parse(content);
-      } catch (parseError) {
-        // Extract meaningful error message from mermaid's parse error
-        let errorMessage = 'Invalid mermaid syntax';
-        if (parseError instanceof Error) {
-          errorMessage = parseError.message;
-        } else if (typeof parseError === 'string') {
-          errorMessage = parseError;
-        }
-
-        throw new Error(errorMessage);
-      }
-
-      // Initialize with config
-      mermaidInstance.initialize(mermaidConfig);
-
-      // Render to SVG
-      const { svg } = await mermaidInstance.render(diagramId, content);
+      /* Parsed, laid out and rendered inside the sandboxed frame; only the SVG text comes back. */
+      const svg = await renderDiagramInFrame({
+        id: diagramId,
+        text: content,
+        config: mermaidConfig,
+        scope,
+      });
 
       const sanitizedSvg = sanitizeMermaidSvg(svg);
 
@@ -160,6 +156,12 @@ export const useMermaid = ({
       return sanitizedSvg;
     } catch (error) {
       console.error('Mermaid rendering error:', error);
+
+      /* A diagram too large to sanitize says so; an earlier drawing of other text isn't shown
+       * in its place. */
+      if (isDiagramNotDrawnError(error)) {
+        throw error;
+      }
 
       // Return last valid content if available (graceful degradation)
       if (validContent) {
@@ -177,7 +179,10 @@ export const useMermaid = ({
     dedupingInterval: 3000,
     errorRetryCount: 2,
     errorRetryInterval: 1000,
-    shouldRetryOnError: true,
+    /* A refusal, or a diagram too large to sanitize, is decided from the text alone, so asking
+     * again changes nothing. */
+    shouldRetryOnError: (retryError) =>
+      !isRemoteDiagramSourcesError(retryError) && !isDiagramNotDrawnError(retryError),
   });
 
   return {

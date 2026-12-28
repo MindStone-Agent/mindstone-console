@@ -13,7 +13,7 @@ import type {
   UsageFilter,
   UsageTotals,
 } from './usageReport';
-import { costText, count, fetchConversation, money } from './usageReport';
+import { costText, count, fetchConversation, isRateLimited, money } from './usageReport';
 import { useLocalize } from '~/hooks';
 
 const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
@@ -180,15 +180,21 @@ export default function ConversationUsageView({
   const localize = useLocalize();
   const [data, setData] = useState<ConversationUsage | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [limited, setLimited] = useState(false);
 
   useEffect(() => {
     let live = true;
     setData(null);
     setError(null);
+    setLimited(false);
     // The chat's whole usage, whatever the page's date range: only its user filter applies.
     fetchConversation(id, isAdmin && filter.user ? { user: filter.user } : {})
       .then((body) => live && setData(body))
-      .catch((e) => live && setError(errorText(e) ?? ''));
+      .catch((e) => {
+        if (!live) return;
+        setLimited(isRateLimited(e));
+        setError(errorText(e) ?? '');
+      });
     return () => {
       live = false;
     };
@@ -212,7 +218,9 @@ export default function ConversationUsageView({
         </div>
         {error !== null && (
           <p role="alert" className="text-status-error" data-testid="ms-usage-chat-error">
-            {error || localize('com_mindstone_usage_load_failed')}
+            {limited
+              ? localize('com_mindstone_usage_rate_limited')
+              : error || localize('com_mindstone_usage_load_failed')}
           </p>
         )}
         {error === null && !data && (

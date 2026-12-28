@@ -58,6 +58,11 @@ export function resolveUploadAgent(
   if (!agentId) {
     return Promise.resolve(null);
   }
+  /** An agent id is one string. A multipart body is parsed after the app-wide sanitizer, so a field
+   *  such as `agent_id[$regex]` arrives as an object; it must never reach the agent query. */
+  if (typeof agentId !== 'string') {
+    return Promise.resolve(null);
+  }
   const carrier = req as ServerRequest & UploadAgentCarrier;
   if (!carrier._uploadAgentCache) {
     carrier._uploadAgentCache = new Map();

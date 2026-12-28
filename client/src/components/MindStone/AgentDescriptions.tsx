@@ -12,6 +12,8 @@
  */
 import { useEffect, useState } from 'react';
 import { request } from 'librechat-data-provider';
+import { useQueryClient } from '@tanstack/react-query';
+import { NAMES_KEY } from './agents/useAgentsApi';
 import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
 
@@ -85,8 +87,12 @@ export function describedAgents(
     }));
 }
 
-/** The titles setup gives an agent before it has a name of its own, as the names route knows them. */
-const PLACEHOLDER_TITLE = /^mindstone agent(?: identity pending)?$/i;
+/**
+ * The titles setup gives an agent before it has a name of its own, as the names route knows them:
+ * "Default MindStone Agent" (MindStone-Agent's installer, scripts/init-runtime.sh), "MindStone Agent"
+ * and "MindStone Agent Identity Pending".
+ */
+const PLACEHOLDER_TITLE = /^(?:default )?mindstone agent(?: identity pending)?$/i;
 
 /**
  * The name the model menu shows for an agent when the menu's names cannot be
@@ -132,6 +138,7 @@ function DescriptionField({
   onSaved: () => Promise<void> | void;
 }) {
   const localize = useLocalize();
+  const queryClient = useQueryClient();
   const [draft, setDraft] = useState(agent.description);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -158,6 +165,8 @@ function DescriptionField({
       await request.patch(`${BASE}/config/agents${query}`, {
         [agent.id]: { description: check.value },
       });
+      // The chat's agent names (and descriptions) are read again after a save.
+      await queryClient.invalidateQueries(NAMES_KEY);
       setMessage({
         ok: true,
         text: localize(check.value ? 'com_mindstone_ad_saved' : 'com_mindstone_ad_removed'),

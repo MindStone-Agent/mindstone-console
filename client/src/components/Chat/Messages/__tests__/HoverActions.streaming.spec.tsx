@@ -11,6 +11,8 @@ import StructuredMessage from '~/components/Messages/MessageContent';
 import MessageParts from '~/components/Chat/Messages/MessageParts';
 import Message from '~/components/Chat/Messages/Message';
 import store from '~/store';
+import { getDefaultStore } from 'jotai';
+import { mindstoneReplyStatusAtom } from '~/store/replyStatus';
 
 let mockHoverButtonsRenderCount = 0;
 let mockContentRenderCount = 0;
@@ -474,5 +476,30 @@ describe('stopped before any reply', () => {
     renderStreamingRow(true, true, 1, undefined, stoppedRow([]));
 
     expect(screen.queryByTestId('stopped-before-reply')).toBeNull();
+  });
+});
+
+describe('the MindStone reply status line (MindStone-Agent #416)', () => {
+  afterEach(() => {
+    act(() => {
+      getDefaultStore().set(mindstoneReplyStatusAtom, null);
+    });
+  });
+
+  it('shows the status under the streaming reply', () => {
+    getDefaultStore().set(mindstoneReplyStatusAtom, {
+      text: 'Writing a proposal for your approval…',
+      conversationId: conversation.conversationId ?? undefined,
+    });
+    renderStreamingRow(true);
+    expect(screen.getByTestId('reply-status')).toHaveTextContent(
+      'Writing a proposal for your approval…',
+    );
+  });
+
+  it('shows nothing once the reply is not streaming', () => {
+    getDefaultStore().set(mindstoneReplyStatusAtom, { text: 'Still writing…' });
+    renderStreamingRow(true, false);
+    expect(screen.queryByTestId('reply-status')).toBeNull();
   });
 });

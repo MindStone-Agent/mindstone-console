@@ -15,6 +15,12 @@
 const express = require('express');
 const { logger } = require('@librechat/data-schemas');
 const { requireJwtAuth } = require('~/server/middleware');
+const {
+  gatewayBase,
+  gatewayRequest,
+  identityRefusal,
+} = require('~/server/services/MindStone/gateway');
+const { mindStoneUserLimiter } = require('~/server/middleware/limiters/mindstoneUserLimiter');
 
 const router = express.Router();
 
@@ -22,12 +28,6 @@ const TIMEOUT_MS = 15_000;
 /** A conversation id: some text, one line, nothing hidden. The gateway checks the rest. */
 // eslint-disable-next-line no-control-regex -- refusing control characters is the point
 const PLAIN = /^[^\u0000-\u001F\u007F]{1,256}$/;
-
-/** Gateway base URL: MINDSTONE_GATEWAY_URL is the OpenAI base (…/v1); the admin API sits at the root. */
-function gatewayBase() {
-  const url = process.env.MINDSTONE_GATEWAY_URL ?? '';
-  return url.replace(/\/+$/, '').replace(/\/v1$/, '');
-}
 
 async function relay(req, res, method) {
   res.set('Cache-Control', 'private, no-store');
@@ -47,16 +47,12 @@ async function relay(req, res, method) {
     return res.status(401).json({ ok: false, error: 'no signed-in user' });
   }
   try {
-    const response = await fetch(`${base}/admin/conversations/${encodeURIComponent(id)}/plan`, {
+    const response = await gatewayRequest({
+      path: `/admin/conversations/${encodeURIComponent(id)}/plan`,
       method,
-      headers: {
-        authorization: `Bearer ${token}`,
-        'x-mindstone-admin-token': adminToken,
-        // The same two values the chat endpoint's headers carry, so the key is the chat's own.
-        'x-mindstone-user-id': String(userId),
-        'x-mindstone-user-role': String(req.user?.role ?? ''),
-      },
-      redirect: 'error',
+      // The same two values the chat endpoint's headers carry, so the key is the chat's own.
+      identity: { userId, role: String(req.user?.role ?? '') },
+      admin: true,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (method === 'GET' && response.status === 404) {
@@ -77,6 +73,13 @@ async function relay(req, res, method) {
         .status(502)
         .json({ ok: false, error: `the gateway answered ${response.status} with no plan` });
     }
+    const refusal = identityRefusal(response.status, json);
+    if (refusal) {
+      logger.warn(
+        `[mindstone] plan: the gateway refused the signed identity (${refusal.body.code})`,
+      );
+      return res.status(refusal.status).json(refusal.body);
+    }
     return res.status(response.status).json(json);
   } catch (error) {
     logger.warn('[mindstone] plan: the gateway could not be read:', error?.message ?? error);
@@ -85,6 +88,8 @@ async function relay(req, res, method) {
 }
 
 router.use(requireJwtAuth);
+// Each signed-in user: at most 10 requests a second across usage, plan and model names (MindStone-Agent #394).
+router.use(mindStoneUserLimiter);
 router.get('/conversations/:id', (req, res) => relay(req, res, 'GET'));
 router.delete('/conversations/:id', (req, res) => relay(req, res, 'DELETE'));
 

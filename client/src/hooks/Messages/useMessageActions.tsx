@@ -14,6 +14,7 @@ import {
 import type { TMessageChatContext } from '~/common/types';
 import type { TMessageProps } from '~/common';
 import { useCopyMessageToClipboard, hasCopyableText } from './useCopyToClipboard';
+import { useMindStoneAgentName } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { useAssistantsMapContext, useAgentsMapContext } from '~/Providers';
 import { useAuthContext } from '~/hooks/AuthContext';
 import { useGetAddedConvo } from '~/hooks/Chat';
@@ -136,6 +137,12 @@ export default function useMessageActions(props: TMessageActions) {
     [text, content, searchResults],
   );
 
+  /** A MindStone reply is headed by its agent's own name, not "MindStone" (MindStone-Agent #417). */
+  const agentName = useMindStoneAgentName(
+    message?.isCreatedByUser === true ? undefined : (message?.endpoint ?? conversation?.endpoint),
+    message?.model ?? conversation?.model,
+  );
+
   const messageLabel = useMemo(() => {
     if (message?.isCreatedByUser === true) {
       return UsernameDisplay ? (user?.name ?? '') || user?.username : localize('com_user_message');
@@ -144,9 +151,9 @@ export default function useMessageActions(props: TMessageActions) {
     } else if (assistant) {
       return assistant.name ?? 'Assistant';
     } else {
-      return message?.sender;
+      return agentName?.text ?? message?.sender;
     }
-  }, [message, agent, assistant, UsernameDisplay, user, localize]);
+  }, [message, agent, assistant, agentName, UsernameDisplay, user, localize]);
 
   const feedbackMutation = useUpdateFeedbackMutation(
     conversation?.conversationId || '',
@@ -191,15 +198,21 @@ export default function useMessageActions(props: TMessageActions) {
     enterEdit,
     conversation,
     messageLabel,
+    /** The agent's whole name, when `messageLabel` is it cut to the display cap. */
+    messageLabelTitle:
+      agentName?.capped === true && messageLabel === agentName.text ? agentName.full : undefined,
     /** Whether `messageLabel` is a configured sender, so the header can withhold the
-     *  model it stands in for. */
-    hasConfiguredSender: isConfiguredSender({
-      sender: message?.sender,
-      endpoint: message?.endpoint ?? conversation?.endpoint,
-      endpointType: conversation?.endpointType,
-      model: message?.model ?? conversation?.model,
-      isCreatedByUser: message?.isCreatedByUser,
-    }),
+     *  model it stands in for. An agent's name stands for the agent: its mindstone/<id>
+     *  is no model name to reveal (MindStone-Agent #417). */
+    hasConfiguredSender:
+      agentName != null ||
+      isConfiguredSender({
+        sender: message?.sender,
+        endpoint: message?.endpoint ?? conversation?.endpoint,
+        endpointType: conversation?.endpointType,
+        model: message?.model ?? conversation?.model,
+        isCreatedByUser: message?.isCreatedByUser,
+      }),
     /** Withholding the handler removes the controls: `HoverButtons` renders feedback
      *  only when it has somewhere to send it. */
     handleFeedback: feedbackEnabled ? handleFeedback : undefined,
