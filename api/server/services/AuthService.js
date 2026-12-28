@@ -118,8 +118,13 @@ const settlePasswordResetDeliveries = async () => {
   }
 };
 
+/**
+ * The account's latest verification link: a typed one, else an untyped legacy one. A verification
+ * link is accepted only before it expires, and an expired latest link is not passed over for an
+ * older one.
+ */
 const findEmailVerificationToken = async (user) => {
-  const typedToken = await findToken(
+  let verificationToken = await findToken(
     {
       userId: user._id,
       email: user.email,
@@ -128,19 +133,26 @@ const findEmailVerificationToken = async (user) => {
     latestAuthTokenOptions,
   );
 
-  if (typedToken) {
-    return typedToken;
+  if (!verificationToken) {
+    verificationToken = await findToken(
+      {
+        userId: user._id,
+        email: user.email,
+        identifier: null,
+        type: null,
+      },
+      latestAuthTokenOptions,
+    );
   }
 
-  return await findToken(
-    {
-      userId: user._id,
-      email: user.email,
-      identifier: null,
-      type: null,
-    },
-    latestAuthTokenOptions,
-  );
+  if (!verificationToken) {
+    return null;
+  }
+  if (!(new Date(verificationToken.expiresAt).getTime() > Date.now())) {
+    logger.warn('[verifyEmail] [Email verification link expired]');
+    return null;
+  }
+  return verificationToken;
 };
 
 const deleteEmailVerificationTokens = (user) =>
