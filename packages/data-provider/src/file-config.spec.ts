@@ -1,6 +1,8 @@
 import type { MimeUploadCapability } from './file-config';
 import type { FileConfig } from './types/files';
 import {
+  bytesToMb,
+  mbToBytes,
   fileConfig as baseFileConfig,
   fileConfigSchema,
   isAnthropicTextDocumentType,
@@ -2106,4 +2108,18 @@ describe('getDocumentFileExtension', () => {
   ])('resolves %s', (mimeType, expected) => {
     expect(getDocumentFileExtension(mimeType)).toBe(expected);
   });
+});
+
+describe('mbToBytes and bytesToMb', () => {
+  it('floors an MB setting to whole bytes', () => {
+    expect(mbToBytes(0.3)).toBe(314572);
+    expect(mbToBytes(512)).toBe(536870912);
+  });
+
+  it.each([0.3, 0.125, 1.23456, 4.5, 20, 512])(
+    'gives back the MB setting %p from its whole bytes',
+    (mb) => {
+      expect(bytesToMb(mbToBytes(mb))).toBe(mb);
+    },
+  );
 });

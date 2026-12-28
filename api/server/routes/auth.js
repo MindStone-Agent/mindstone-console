@@ -14,12 +14,14 @@ const {
   enable2FA,
   verify2FA,
 } = require('~/server/controllers/TwoFactorController');
+const twoFactorManagementLimiter = require('~/server/middleware/limiters/twoFactorManagementLimiter');
 const { verify2FAWithTempToken } = require('~/server/controllers/auth/TwoFactorAuthController');
 const { logoutController } = require('~/server/controllers/auth/LogoutController');
 const { loginController } = require('~/server/controllers/auth/LoginController');
 const { findBalanceByUser, upsertBalanceFields } = require('~/models');
 const { getAppConfig } = require('~/server/services/Config');
 const middleware = require('~/server/middleware');
+const refuseBannedAccount = require('~/server/middleware/refuseBannedAccount');
 
 const setBalanceConfig = createSetBalanceConfig({
   getAppConfig,
@@ -37,6 +39,14 @@ const getCloudFrontAuthCookieRefreshResult = (req, res) => {
   return forceRefreshCloudFrontAuthCookies(req, res, req.user);
 };
 
+/**
+ * Console #357: sign-in's ban check reads the IP only, not the request's address; the account's
+ * ban is read once its password matches (`localStrategy.js`). The two-factor step's ban check reads
+ * the IP and its temporary token's account, not the address.
+ */
+const checkSignInBan = (req, res, next) =>
+  middleware.checkBan(req, res, next, { readsAddress: false });
+
 const ldapAuth = !!process.env.LDAP_URL && !!process.env.LDAP_USER_SEARCH_BASE;
 //Local
 router.post('/logout', middleware.requireJwtAuth, logoutController);
@@ -45,14 +55,18 @@ router.post(
   middleware.logHeaders,
   middleware.requireSameOrigin,
   middleware.loginLimiter,
-  middleware.checkBan,
+  checkSignInBan,
   middleware.validateEmailLogin,
   ldapAuth ? middleware.requireLdapAuth : middleware.requireLocalAuth,
   setBalanceConfig,
   loginController,
 );
 router.post('/refresh', refreshController);
-router.post('/cloudfront/refresh', middleware.requireJwtAuth, (req, res) => {
+/**
+ * MindStone Console #364: a banned account gets no new CloudFront signed cookies here either. It is
+ * answered as the sign-in check answers an account it can't find, before the forced refresh.
+ */
+router.post('/cloudfront/refresh', middleware.requireJwtAuth, refuseBannedAccount, (req, res) => {
   const result = getCloudFrontAuthCookieRefreshResult(req, res);
   if (!result.enabled) {
     return res.sendStatus(404);
@@ -88,20 +102,26 @@ router.post(
   resetPasswordController,
 );
 
-router.post('/2fa/enable', middleware.requireJwtAuth, enable2FA);
-router.post('/2fa/verify', middleware.requireJwtAuth, verify2FA);
+router.post('/2fa/enable', middleware.requireJwtAuth, twoFactorManagementLimiter, enable2FA);
+router.post('/2fa/verify', middleware.requireJwtAuth, twoFactorManagementLimiter, verify2FA);
 router.post(
   '/2fa/verify-temp',
   middleware.requireSameOrigin,
   middleware.setTwoFactorTempUser,
   middleware.twoFactorTempLimiter,
-  middleware.checkBan,
+  checkSignInBan,
   verify2FAWithTempToken,
 );
-router.post('/2fa/confirm', middleware.requireJwtAuth, confirm2FA);
-router.post('/2fa/disable', middleware.requireJwtAuth, disable2FA);
-router.post('/2fa/backup/regenerate', middleware.requireJwtAuth, regenerateBackupCodes);
+router.post('/2fa/confirm', middleware.requireJwtAuth, twoFactorManagementLimiter, confirm2FA);
+router.post('/2fa/disable', middleware.requireJwtAuth, twoFactorManagementLimiter, disable2FA);
+router.post(
+  '/2fa/backup/regenerate',
+  middleware.requireJwtAuth,
+  twoFactorManagementLimiter,
+  regenerateBackupCodes,
+);
 
-router.get('/graph-token', middleware.requireJwtAuth, graphTokenController);
+/** Console #333: a banned account gets no Graph token, cached or fresh. */
+router.get('/graph-token', middleware.requireJwtAuth, refuseBannedAccount, graphTokenController);
 
 module.exports = router;

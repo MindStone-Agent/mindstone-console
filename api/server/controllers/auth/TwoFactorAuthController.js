@@ -1,12 +1,16 @@
 const jwt = require('jsonwebtoken');
 const { logger } = require('@librechat/data-schemas');
-const { ACCOUNT_DISABLED_CODE } = require('~/server/services/MindStone/accountState');
 const {
-  verifyTOTP,
+  ACCOUNT_DISABLED_CODE,
+  isAccountBannedError,
+} = require('~/server/services/MindStone/accountState');
+const {
+  acceptTOTP,
   getTOTPSecret,
   verifyBackupCode,
 } = require('~/server/services/twoFactorService');
 const { setAuthTokens } = require('~/server/services/AuthService');
+const accountIsBanned = require('~/cache/accountBan');
 const { getUserById } = require('~/models');
 
 /**
@@ -27,15 +31,21 @@ const verify2FAWithTempToken = async (req, res) => {
       return res.status(401).json({ message: 'Invalid or expired temporary token' });
     }
 
-    const user = await getUserById(payload.userId, '+totpSecret +backupCodes');
-    if (!user || !user.twoFactorEnabled) {
+    /** MindStone Console #316: a banned account reads as missing, before a backup code is spent. */
+    const [user, banned] = await Promise.all([
+      getUserById(payload.userId, '+totpSecret +backupCodes'),
+      accountIsBanned(payload.userId),
+    ]);
+    if (!user || banned || !user.twoFactorEnabled) {
       return res.status(400).json({ message: '2FA is not enabled for this user' });
     }
 
-    const secret = await getTOTPSecret(user.totpSecret);
+    /** A missing or unreadable secret refuses the code with the wrong-code answer. */
+    const secret = await getTOTPSecret(user.totpSecret).catch(() => null);
     let isVerified = false;
     if (token) {
-      isVerified = await verifyTOTP(secret, token);
+      /** A code is accepted once: a replay gets the wrong-code answer. */
+      isVerified = await acceptTOTP({ user, secret, token });
     } else if (backupCode) {
       isVerified = await verifyBackupCode({ user, backupCode });
     }
@@ -57,6 +67,10 @@ const verify2FAWithTempToken = async (req, res) => {
     /** MindStone Console #160: disabled while signing in. */
     if (err?.code === ACCOUNT_DISABLED_CODE) {
       return res.status(403).json({ message: err.message, code: err.code });
+    }
+    /** MindStone Console #316: banned while signing in reads as an account it can't find. */
+    if (isAccountBannedError(err)) {
+      return res.status(400).json({ message: '2FA is not enabled for this user' });
     }
     logger.error('[verify2FAWithTempToken]', err);
     return res.status(500).json({ message: 'Something went wrong' });

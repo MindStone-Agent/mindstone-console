@@ -1176,6 +1176,77 @@ describe('ResumeAgentController (POST /agents/chat/resume)', () => {
       expect(mockGenerationJobManager.approvals.resolve).not.toHaveBeenCalled();
     });
 
+    describe('only the owner stops a stale scheduled run', () => {
+      /** The answer to the same resume when no generation exists for the conversation. */
+      const missingAnswer = async () => {
+        mockGenerationJobManager.getJob.mockResolvedValueOnce(null);
+        const res = await post(approveBody());
+        return { status: res.status, body: res.body };
+      };
+
+      it.each([
+        ["another user's", { userId: 'someone-else' }],
+        ["another tenant's", { tenantId: 'other-tenant' }],
+      ])(
+        'a resume of %s stale scheduled run answers exactly as a missing id and stops nothing',
+        async (_case, metadata) => {
+          const job = makeScheduledJob();
+          mockGenerationJobManager.getJob.mockResolvedValue({
+            ...job,
+            metadata: { ...job.metadata, ...metadata },
+          });
+          mockIsScheduleLive.mockResolvedValue(false);
+
+          const res = await post(approveBody());
+
+          expect({ status: res.status, body: res.body }).toEqual(await missingAnswer());
+          expect(res.status).toBe(404);
+          expect(mockIsScheduleLive).not.toHaveBeenCalled();
+          expect(mockGenerationJobManager.abortJob).not.toHaveBeenCalled();
+          expect(mockRecordScheduleOutcome).not.toHaveBeenCalled();
+          expect(mockDeleteAgentCheckpoint).not.toHaveBeenCalled();
+          expect(mockGenerationJobManager.approvals.resolve).not.toHaveBeenCalled();
+        },
+      );
+
+      it('the owner still stops their own stale scheduled run, fenced to the epoch it read', async () => {
+        mockGenerationJobManager.getJob.mockResolvedValue(makeScheduledJob());
+        mockIsScheduleLive.mockResolvedValue(false);
+
+        const res = await post(approveBody());
+
+        expect(res.status).toBe(409);
+        expect(res.body).toMatchObject({ code: 'SCHEDULE_NO_LONGER_ACTIVE' });
+        expect(mockGenerationJobManager.abortJob).toHaveBeenCalledTimes(1);
+        expect(mockGenerationJobManager.abortJob).toHaveBeenCalledWith(CONVO_ID, {
+          expectedCreatedAt: 1000,
+          awaitProviderDrain: true,
+        });
+      });
+
+      it('does not settle a replacement generation the stop was refused for', async () => {
+        mockGenerationJobManager.getJob.mockResolvedValue(makeScheduledJob());
+        mockIsScheduleLive.mockResolvedValue(false);
+        mockGenerationJobManager.abortJob.mockResolvedValue({
+          success: false,
+          failureReason: 'generation_replaced',
+          jobData: null,
+          content: [],
+          text: '',
+          collectedUsage: [],
+        });
+
+        await post(approveBody());
+
+        expect(mockGenerationJobManager.abortJob).toHaveBeenCalledWith(
+          CONVO_ID,
+          expect.objectContaining({ expectedCreatedAt: 1000 }),
+        );
+        expect(mockRecordScheduleOutcome).not.toHaveBeenCalled();
+        expect(mockDeleteAgentCheckpoint).not.toHaveBeenCalled();
+      });
+    });
+
     it('fails closed without settling or pruning when provider drain cannot be confirmed', async () => {
       mockGenerationJobManager.getJob.mockResolvedValue(makeScheduledJob());
       mockIsScheduleLive.mockResolvedValue(false);
@@ -2244,33 +2315,41 @@ describe('ResumeAgentController (POST /agents/chat/resume)', () => {
       expect(res.body.error).toMatch(/no paused generation/i);
     });
 
-    it('403 when the job belongs to another user', async () => {
+    /** The answer to the same resume when no generation exists for the conversation. */
+    const missingAnswer = async () => {
+      mockGenerationJobManager.getJob.mockResolvedValueOnce(null);
+      const res = await post(approveBody());
+      return { status: res.status, body: res.body };
+    };
+
+    it('answers a job that belongs to another user exactly as a missing one', async () => {
       mockGenerationJobManager.getJob.mockResolvedValue(
         makeToolApprovalJob({ metadata: { userId: 'someone-else' } }),
       );
       const res = await post(approveBody());
-      expect(res.status).toBe(403);
+      expect({ status: res.status, body: res.body }).toEqual(await missingAnswer());
+      expect(res.status).toBe(404);
       expect(mockGenerationJobManager.approvals.resolve).not.toHaveBeenCalled();
     });
 
-    it('fails closed when the stored job owner is missing', async () => {
+    it('fails closed, as a missing job, when the stored job owner is missing', async () => {
       mockGenerationJobManager.getJob.mockResolvedValue(
         makeToolApprovalJob({ metadata: { userId: undefined } }),
       );
 
       const res = await post(approveBody());
 
-      expect(res.status).toBe(403);
+      expect({ status: res.status, body: res.body }).toEqual(await missingAnswer());
       expect(mockGenerationJobManager.approvals.resolve).not.toHaveBeenCalled();
       expect(mockInitializeClient).not.toHaveBeenCalled();
     });
 
-    it('403 on a tenant mismatch', async () => {
+    it('answers a tenant mismatch exactly as a missing job', async () => {
       mockGenerationJobManager.getJob.mockResolvedValue(
         makeToolApprovalJob({ metadata: { tenantId: 'other-tenant' } }),
       );
       const res = await post(approveBody());
-      expect(res.status).toBe(403);
+      expect({ status: res.status, body: res.body }).toEqual(await missingAnswer());
     });
 
     it('403 when the resume omits the paused agent_id', async () => {

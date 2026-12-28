@@ -1,3 +1,7 @@
 # Force LF line endings for shell scripts and git hooks (required for cross-platform compatibility)
 .husky/* text eol=lf
 *.sh text eol=lf
+# Round-trip fixtures and their recorded outputs are compared byte for byte: no
+# line-ending conversion on checkout, and their whitespace is the parser's own.
+**/__roundtrip__/** -text -whitespace
+packages/api/src/files/documents/roundtrip.csv -text -whitespace

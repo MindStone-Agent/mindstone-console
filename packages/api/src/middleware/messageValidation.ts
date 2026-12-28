@@ -66,7 +66,12 @@ type MessageValidationLogger = {
 
 export type MessageValidationDeps = {
   getConvo: (userId: string, conversationId?: string) => Promise<ConversationRecord>;
-  getJob: (conversationId?: string) => Promise<GenerationJobRecord>;
+  /** The caller's own generation for the conversation, or nothing: someone else's generation
+   * (another user's or tenant's) must come back exactly as a missing one. */
+  getOwnedJob: (
+    conversationId: string | undefined,
+    user: MessageValidationUser,
+  ) => Promise<GenerationJobRecord>;
   isPendingActionStale: (job: { pendingAction?: PendingActionRecord }) => boolean;
   logger: MessageValidationLogger;
 };
@@ -90,11 +95,6 @@ export type MessageRequestMiddleware = {
   ) => Promise<Response | void>;
 };
 
-function hasTenantMismatch(job: GenerationJobRecord, user: MessageValidationUser): boolean {
-  // Untenanted jobs remain readable by their owner for pre-multi-tenancy deployments.
-  return job?.metadata?.tenantId != null && job.metadata.tenantId !== user.tenantId;
-}
-
 function isPublicReadMethod(method?: string): boolean {
   return method === 'GET' || method === 'HEAD';
 }
@@ -112,7 +112,7 @@ export function createMessageRequestMiddleware(
 
     let job: GenerationJobRecord;
     try {
-      job = await deps.getJob(conversationId);
+      job = await deps.getOwnedJob(conversationId, req.user);
     } catch (error) {
       deps.logger.warn(
         `[validateMessageReq] Active job lookup failed for ${conversationId}:`,
@@ -133,11 +133,7 @@ export function createMessageRequestMiddleware(
       job.status === 'running' ||
       (job.status === 'requires_action' &&
         !deps.isPendingActionStale({ pendingAction: job.metadata?.pendingAction }));
-    if (!isActive) {
-      return false;
-    }
-
-    return job.metadata?.userId === req.user.id && !hasTenantMismatch(job, req.user);
+    return isActive;
   }
 
   async function validateConversationAccess(

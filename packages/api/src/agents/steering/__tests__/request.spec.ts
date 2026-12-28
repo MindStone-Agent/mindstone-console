@@ -162,12 +162,14 @@ describe('handleSteerRequest (real in-memory job manager)', () => {
     expect(terminal.status).toBe(404);
   });
 
-  it('403s for another user', async () => {
+  it("answers another user's run exactly as a missing one and queues nothing", async () => {
     const streamId = 'steer-req-owner';
     await GenerationJobManager.createJob(streamId, 'someone-else');
     const result = await handleSteerRequest(user, { conversationId: streamId, text: 'x' });
-    expect(result.status).toBe(403);
-    expect(result.body.code).toBe('UNAUTHORIZED');
+    const missing = await handleSteerRequest(user, { conversationId: 'steer-req-none', text: 'x' });
+    expect(result).toEqual(missing);
+    expect(result).toEqual({ status: 404, body: { code: 'NO_ACTIVE_RUN' } });
+    await expect(GenerationJobManager.steering.peek(streamId)).resolves.toEqual([]);
   });
 
   it('fails closed when the stored job owner is missing', async () => {
@@ -177,7 +179,7 @@ describe('handleSteerRequest (real in-memory job manager)', () => {
 
     const result = await handleSteerRequest(user, { conversationId: streamId, text: 'x' });
 
-    expect(result).toEqual({ status: 403, body: { code: 'UNAUTHORIZED' } });
+    expect(result).toEqual({ status: 404, body: { code: 'NO_ACTIVE_RUN' } });
     await expect(GenerationJobManager.steering.peek(streamId)).resolves.toEqual([]);
   });
 
@@ -796,7 +798,7 @@ describe('generation protocol bridge for steering mutations', () => {
     await expect(GenerationJobManager.steering.peek(streamId)).resolves.toEqual([]);
   });
 
-  it('keeps ownership rejection ahead of the strict idempotency capability gate', async () => {
+  it('answers a foreign owner as a missing run ahead of the strict idempotency capability gate', async () => {
     const streamId = 'steer-protocol-v1-idempotency-foreign-owner';
     await GenerationJobManager.createJob(streamId, 'someone-else', undefined, {
       initialMetadata: { generationProtocolVersion: 1 },
@@ -812,9 +814,19 @@ describe('generation protocol bridge for steering mutations', () => {
       { generationProtocolVersion: 2, requireIdempotentDelivery: true },
     );
 
+    const missing = await handleSteerRequest(
+      user,
+      {
+        conversationId: 'steer-protocol-v1-idempotency-no-run',
+        clientSteerId: 'client-v1-foreign-owner',
+        text: 'must remain unauthorized',
+      },
+      { generationProtocolVersion: 2, requireIdempotentDelivery: true },
+    );
+    expect(result).toEqual(missing);
     expect(result).toEqual({
-      status: 403,
-      body: { code: 'UNAUTHORIZED', generationProtocolVersion: 1 },
+      status: 404,
+      body: { code: 'NO_ACTIVE_RUN', generationProtocolVersion: 1 },
     });
     await expect(GenerationJobManager.steering.peek(streamId)).resolves.toEqual([]);
   });
@@ -1499,13 +1511,18 @@ describe('handleSteerCancel (real in-memory job manager)', () => {
     }
   }, 10000);
 
-  it('403s another user and leaves the steer queued', async () => {
+  it("answers another user's run exactly as a missing one and leaves the steer queued", async () => {
     const steerId = await queueSteer('cancel-foreign');
     const result = await handleSteerCancel(
       { id: 'intruder' },
       { conversationId: 'cancel-foreign', steerId },
     );
-    expect(result.status).toBe(403);
+    const missing = await handleSteerCancel(
+      { id: 'intruder' },
+      { conversationId: 'cancel-none', steerId },
+    );
+    expect(result).toEqual(missing);
+    expect(result).toEqual({ status: 200, body: { removed: false } });
     expect((await GenerationJobManager.steering.peek('cancel-foreign')).length).toBe(1);
   });
 
@@ -1516,7 +1533,7 @@ describe('handleSteerCancel (real in-memory job manager)', () => {
 
     const result = await handleSteerCancel(user, { conversationId: streamId, steerId });
 
-    expect(result).toEqual({ status: 403, body: { code: 'UNAUTHORIZED' } });
+    expect(result).toEqual({ status: 200, body: { removed: false } });
     await expect(GenerationJobManager.steering.peek(streamId)).resolves.toHaveLength(1);
   });
 });
@@ -1973,11 +1990,13 @@ describe('handleSteerArm (real in-memory job manager)', () => {
     expect(result).toEqual({ status: 200, body: { armed: false } });
   });
 
-  it("403s another user's run", async () => {
+  it("answers another user's run exactly as a missing one", async () => {
     const streamId = 'arm-foreign';
     await GenerationJobManager.createJob(streamId, 'someone-else');
     const result = await handleSteerArm(user, { conversationId: streamId, steerId: 'x' });
-    expect(result.status).toBe(403);
+    const missing = await handleSteerArm(user, { conversationId: 'arm-none', steerId: 'x' });
+    expect(result).toEqual(missing);
+    expect(result).toEqual({ status: 200, body: { armed: false } });
   });
 
   it('fails closed when the stored job owner is missing', async () => {
@@ -1994,7 +2013,7 @@ describe('handleSteerArm (real in-memory job manager)', () => {
       steerId: posted.body.steerId as string,
     });
 
-    expect(result).toEqual({ status: 403, body: { code: 'UNAUTHORIZED' } });
+    expect(result).toEqual({ status: 200, body: { armed: false } });
     expect((await GenerationJobManager.steering.peek(streamId))[0].preempt).toBeUndefined();
   });
 

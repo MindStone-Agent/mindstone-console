@@ -17,6 +17,28 @@ const getConversationId = (body) => {
 };
 
 /**
+ * The answer to a request for a conversation the user may not use: the conversation-access
+ * refusal (logged as a violation when the cache store is available). Chat start gives this
+ * same answer for an id whose live generation belongs to someone else, so the two read alike.
+ * @param {ServerRequest} req
+ * @param {Express.Response} res
+ * @param {object | null | undefined} [cache] - the violations store; read when not given
+ */
+const refuseConvoAccess = async (req, res, cache = getLogStores(ViolationTypes.CONVO_ACCESS)) => {
+  const type = ViolationTypes.CONVO_ACCESS;
+  const errorMessage = {
+    type,
+    error: 'User not authorized for this conversation',
+  };
+
+  if (cache) {
+    await logViolation(req, res, type, errorMessage, score);
+  }
+  /** An access refusal never saves the caller's message, not even into a conversation of theirs. */
+  return await denyRequest(req, res, errorMessage, false);
+};
+
+/**
  * Middleware to validate user's authorization for a conversation.
  *
  * This middleware checks if a user has the right to access a specific conversation.
@@ -42,7 +64,6 @@ const validateConvoAccess = async (req, res, next) => {
   }
 
   const userId = req.user?.id ?? req.user?._id ?? '';
-  const type = ViolationTypes.CONVO_ACCESS;
   const key = `${isEnabled(USE_REDIS) ? namespace : ''}:${userId}:${conversationId}`;
 
   try {
@@ -69,15 +90,7 @@ const validateConvoAccess = async (req, res, next) => {
     }
 
     if (conversation.user !== userId) {
-      const errorMessage = {
-        type,
-        error: 'User not authorized for this conversation',
-      };
-
-      if (cache) {
-        await logViolation(req, res, type, errorMessage, score);
-      }
-      return await denyRequest(req, res, errorMessage);
+      return await refuseConvoAccess(req, res, cache);
     }
 
     if (cache) {
@@ -96,3 +109,4 @@ const validateConvoAccess = async (req, res, next) => {
 };
 
 module.exports = validateConvoAccess;
+module.exports.refuseConvoAccess = refuseConvoAccess;

@@ -32,6 +32,7 @@ import type { RecoveredSteerPayload } from '~/stream/SteerRecovery';
 import {
   JobCreationSupersededError,
   JobStatusTransitionDeadlineError,
+  GenerationOwnerMismatchError,
   JobPredecessorMismatchError,
   STEER_ENQUEUE_NOT_RUNNING,
   STEER_QUEUE_MAX_DEPTH,
@@ -2100,7 +2101,7 @@ export class RedisJobStore implements IJobStoreV2 {
       throw new Error('Generation idempotency claim was taken over before job creation');
     }
     if (Array.isArray(previousOwner) && previousOwner[3] === 'owner_mismatch') {
-      throw new Error('Generation job owner mismatch');
+      throw new GenerationOwnerMismatchError();
     }
     if (Array.isArray(previousOwner) && previousOwner[3] === 'recovery_corrupt') {
       throw new Error('Generation recovery state is corrupt');

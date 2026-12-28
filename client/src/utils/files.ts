@@ -7,7 +7,7 @@ import {
   SheetPaths,
 } from '@librechat/client';
 import {
-  megabyte,
+  bytesToMb,
   Providers,
   QueryKeys,
   inferMimeType,
@@ -314,7 +314,7 @@ export const validateFileSizes = ({
   if (fileSizeLimit != null) {
     for (const file of fileList) {
       if (file.size >= fileSizeLimit) {
-        setError(`File size limit exceeded: ${fileSizeLimit / megabyte} MB`);
+        setError(`File size limit exceeded: ${bytesToMb(fileSizeLimit)} MB`);
         return false;
       }
     }
@@ -327,7 +327,7 @@ export const validateFileSizes = ({
     );
     const incomingTotalSize = fileList.reduce((total, file) => total + file.size, 0);
     if (currentTotalSize + incomingTotalSize > totalSizeLimit) {
-      setError(`Total file size limit exceeded: ${totalSizeLimit / megabyte} MB`);
+      setError(`Total file size limit exceeded: ${bytesToMb(totalSizeLimit)} MB`);
       return false;
     }
   }

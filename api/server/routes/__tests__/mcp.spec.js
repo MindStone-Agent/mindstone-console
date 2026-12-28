@@ -185,6 +185,12 @@ jest.mock('~/cache', () => ({
   getLogStores: jest.fn(),
 }));
 
+/**
+ * The account ban read (console #333) has its own rows in `providerTokens.accountBan.spec.js`.
+ * Here the ban store is the bare cache mock above, so every account reads as not banned.
+ */
+jest.mock('~/cache/accountBan', () => jest.fn().mockResolvedValue(false));
+
 jest.mock('~/server/middleware', () => ({
   requireJwtAuth: (req, res, next) => next(),
   configMiddleware: (req, res, next) => {

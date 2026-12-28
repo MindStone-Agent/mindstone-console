@@ -61,6 +61,172 @@ afterEach(() => {
   restoreAuthUserCacheEnv();
 });
 
+describe('consumeBackupCode', () => {
+  async function createRecoveryUser() {
+    return User.create({
+      email: 'recovery@example.com',
+      backupCodes: [
+        { codeHash: 'hash-a', used: false },
+        { codeHash: 'hash-b', used: false },
+      ],
+    });
+  }
+
+  it('permits exactly one simultaneous redemption of the same code', async () => {
+    const user = await createRecoveryUser();
+    const results = await Promise.all([
+      methods.consumeBackupCode(String(user._id), 'hash-a'),
+      methods.consumeBackupCode(String(user._id), 'hash-a'),
+    ]);
+    expect(results.sort()).toEqual([false, true]);
+    const stored = await User.findById(user._id).select('+backupCodes').lean();
+    expect(stored?.backupCodes?.[0]).toMatchObject({ used: true, usedAt: expect.any(Date) });
+    expect(stored?.backupCodes?.[1].used).toBe(false);
+  });
+
+  it('does not restore a consumed code when different codes redeem simultaneously', async () => {
+    const user = await createRecoveryUser();
+    expect(
+      await Promise.all([
+        methods.consumeBackupCode(String(user._id), 'hash-a'),
+        methods.consumeBackupCode(String(user._id), 'hash-b'),
+      ]),
+    ).toEqual([true, true]);
+    const stored = await User.findById(user._id).select('+backupCodes').lean();
+    expect(stored?.backupCodes?.every((code) => code.used)).toBe(true);
+  });
+
+  it('rejects a stale hash after regeneration', async () => {
+    const user = await createRecoveryUser();
+    await User.updateOne(
+      { _id: user._id },
+      { $set: { backupCodes: [{ codeHash: 'replacement', used: false }] } },
+    );
+    expect(await methods.consumeBackupCode(String(user._id), 'hash-a')).toBe(false);
+  });
+
+  it('evicts the auth cache after successful consumption', async () => {
+    enableAuthUserDocCache();
+    const user = await createRecoveryUser();
+    const cache = {
+      get: jest.fn().mockResolvedValue(['cached-user']),
+      set: jest.fn().mockResolvedValue(true),
+      delete: jest.fn().mockResolvedValue(true),
+    };
+    const cachedMethods = createUserMethods(mongoose, { getCache: () => cache });
+    expect(await cachedMethods.consumeBackupCode(String(user._id), 'hash-a')).toBe(true);
+    expect(cache.delete).toHaveBeenCalledWith('cached-user');
+  });
+});
+
+/** Console #317, ported from upstream LibreChat df57fb0c627777493fe32b22aaddfc56604c7d82. */
+describe('consumeTOTPStep: an authenticator code is accepted once', () => {
+  const createTOTPUser = (fields: Partial<t.IUser> = {}) =>
+    User.create({ email: 'totp@example.com', totpSecret: 'secret-a', ...fields });
+  const storedStep = async (id: unknown) =>
+    (await User.findById(id).select('+totpLastStep').lean())?.totpLastStep;
+
+  it('C1: records a first step, then only a later one', async () => {
+    const user = await createTOTPUser();
+    const id = String(user._id);
+    expect(await methods.consumeTOTPStep(id, 'secret-a', 100)).toBe(true);
+    expect(await storedStep(id)).toBe(100);
+    expect(await methods.consumeTOTPStep(id, 'secret-a', 101)).toBe(true);
+    expect(await storedStep(id)).toBe(101);
+  });
+
+  it('C2: refuses the recorded step and an earlier one, and leaves the step', async () => {
+    const user = await createTOTPUser({ totpLastStep: 100 });
+    const id = String(user._id);
+    expect(await methods.consumeTOTPStep(id, 'secret-a', 100)).toBe(false);
+    expect(await methods.consumeTOTPStep(id, 'secret-a', 99)).toBe(false);
+    expect(await storedStep(id)).toBe(100);
+  });
+
+  it('C3: one of two simultaneous uses of one step is accepted', async () => {
+    const user = await createTOTPUser({ totpLastStep: 99 });
+    const id = String(user._id);
+    const results = await Promise.all([
+      methods.consumeTOTPStep(id, 'secret-a', 100),
+      methods.consumeTOTPStep(id, 'secret-a', 100),
+    ]);
+    expect(results.sort()).toEqual([false, true]);
+    expect(await storedStep(id)).toBe(100);
+  });
+
+  it('C4: a step counts only for the secret it is recorded against', async () => {
+    const user = await createTOTPUser({ totpLastStep: 100 });
+    const id = String(user._id);
+    expect(await methods.consumeTOTPStep(id, 'secret-b', 200)).toBe(false);
+    expect(await storedStep(id)).toBe(100);
+    await User.updateOne({ _id: id }, { $set: { totpSecret: 'secret-b' } });
+    expect(await methods.consumeTOTPStep(id, 'secret-a', 201)).toBe(false);
+    expect(await storedStep(id)).toBe(100);
+  });
+
+  it('C5: the step stays out of every read that does not ask for it by name', async () => {
+    const user = await createTOTPUser({ totpLastStep: 100, password: 'hashed-password' });
+    const id = String(user._id);
+    const reads = [
+      await User.findById(id).lean(),
+      await User.findById(id).select('+password').lean(),
+      await User.findById(id).select('+totpSecret +backupCodes').lean(),
+      await User.findById(id).select('-password -__v').lean(),
+      await User.findById(id).select('email role twoFactorEnabled').lean(),
+      await methods.getUserById(id),
+      await methods.getUserById(id, '+totpSecret +pendingTotpSecret +backupCodes _id'),
+      await methods.findUser({ email: 'totp@example.com' }, '+password'),
+      await methods.updateUser(id, { name: 'Renamed' }),
+    ];
+    for (const read of reads) {
+      expect(read).not.toBeNull();
+      expect(read).not.toHaveProperty('totpLastStep');
+    }
+    expect(await storedStep(id)).toBe(100);
+  });
+
+  it('C6: an accepted step evicts the auth cache', async () => {
+    enableAuthUserDocCache();
+    const user = await createTOTPUser();
+    const cache = {
+      get: jest.fn().mockResolvedValue(['cached-user']),
+      set: jest.fn().mockResolvedValue(true),
+      delete: jest.fn().mockResolvedValue(true),
+    };
+    const cachedMethods = createUserMethods(mongoose, { getCache: () => cache });
+    expect(await cachedMethods.consumeTOTPStep(String(user._id), 'secret-a', 5)).toBe(true);
+    expect(cache.delete).toHaveBeenCalledWith('cached-user');
+  });
+});
+
+describe('updateUser with an expected state', () => {
+  it('writes only while the account still matches, and answers null when it does not', async () => {
+    const user = await User.create({ email: 'cas@example.com', password: 'old-password' });
+    const id = String(user._id);
+    const at = new Date();
+    expect(
+      await methods.updateUser(
+        id,
+        { password: 'new-password', credentialsChangedAt: at },
+        { email: 'cas@example.com', credentialsChangedAt: null },
+      ),
+    ).toMatchObject({ credentialsChangedAt: at });
+    expect(
+      await methods.updateUser(
+        id,
+        { password: 'second-password' },
+        { email: 'cas@example.com', credentialsChangedAt: null },
+      ),
+    ).toBeNull();
+    expect(
+      await methods.updateUser(id, { password: 'moved-password' }, { email: 'other@example.com' }),
+    ).toBeNull();
+    const stored = await User.findById(id).select('+password').lean();
+    expect(stored?.password).toBe('new-password');
+    expect(stored?.credentialsChangedAt).toEqual(at);
+  });
+});
+
 describe('User schema indexes', () => {
   test('should define an issuer-bound idOnTheSource lookup index', async () => {
     await User.syncIndexes();

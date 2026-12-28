@@ -478,6 +478,54 @@ describe('Multer Configuration', () => {
     });
   });
 
+  describe('a fractional MB upload size limit', () => {
+    /** 0.3 MB is 314572.8 bytes; the limit multer enforces is the whole-byte floor, 314572. */
+    const CAP = 314572;
+
+    const uploadApp = async () => {
+      const upload = await createMulterInstance({ fileConfig: { serverFileSizeLimit: 0.3 } });
+      const app = express();
+      app.use((req, res, next) => {
+        req.user = mockReq.user;
+        req.config = mockReq.config;
+        next();
+      });
+      app.post('/upload', upload.single('file'), (req, res) => {
+        res.status(201).json({ size: req.file.size });
+      });
+      app.use((err, req, res, _next) => {
+        res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 500).json({
+          code: err.code ?? null,
+          message: err.message,
+        });
+      });
+      return app;
+    };
+
+    const send = (app, bytes) =>
+      request(app).post('/upload').attach('file', Buffer.alloc(bytes, 0x61), {
+        filename: 'limit.png',
+        contentType: 'image/png',
+      });
+
+    it('0.3 MB becomes a 314572-byte limit in the merged config', () => {
+      const { mergeFileConfig } = require('librechat-data-provider');
+      expect(mergeFileConfig({ serverFileSizeLimit: 0.3 }).serverFileSizeLimit).toBe(CAP);
+    });
+
+    it('accepts an upload of exactly 314572 bytes', async () => {
+      const response = await send(await uploadApp(), CAP);
+      expect(response.status).toBe(201);
+      expect(response.body).toEqual({ size: CAP });
+    });
+
+    it('refuses an upload of 314573 bytes as too large', async () => {
+      const response = await send(await uploadApp(), CAP + 1);
+      expect(response.status).toBe(413);
+      expect(response.body.code).toBe('LIMIT_FILE_SIZE');
+    });
+  });
+
   describe('Real Crypto Integration', () => {
     it('should use actual crypto.randomUUID()', (done) => {
       // Spy on crypto.randomUUID to ensure it's called

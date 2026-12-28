@@ -55,10 +55,12 @@ const {
   getMCPSetupData,
 } = require('~/server/services/MCP');
 const {
-  requireJwtAuth,
+  requireJwtAuth: verifyJwt,
   configMiddleware,
   canAccessMCPServerResource,
 } = require('~/server/middleware');
+const refuseBannedAccount = require('~/server/middleware/refuseBannedAccount');
+const accountIsBanned = require('~/cache/accountBan');
 const { getUserPluginAuthValue } = require('~/server/services/PluginService');
 const { maybeUninstallOAuthMCP } = require('~/server/services/MCP/oauthCleanup');
 const {
@@ -78,20 +80,32 @@ const db = require('~/models');
 
 const router = Router();
 
+/**
+ * Console #333: every signed-in route here reads the account's ban straight after sign-in, before
+ * any OAuth session cookie, provider exchange, stored-token refresh or token answer. A banned
+ * account gets the sign-in check's answer for an account it can't find.
+ */
+const requireJwtAuth = [verifyJwt, refuseBannedAccount];
+
 const OAUTH_CSRF_COOKIE_PATH = '/api/mcp';
 
 const getOAuthFlowId = (userId, serverName) =>
   MCPOAuthHandler.generateFlowId(userId, serverName, getTenantId());
 
+/**
+ * Console #342: an MCP OAuth flow's status and tokens are readable only by the account that started
+ * the flow. A `system` user part names no account, so no caller reads it. This is LibreChat #17408's
+ * rule (5a472bfef2, `canAccessMCPOAuthFlow`), ported here as upstream has it.
+ */
 const canAccessOAuthFlow = (flowId, userId) => {
   const parsed = MCPOAuthHandler.parseFlowId(flowId);
-  if (!parsed) {
+  if (!parsed || parsed.userId === 'system') {
     return false;
   }
   if (parsed.tenantId && parsed.tenantId !== getTenantId()) {
     return false;
   }
-  return parsed.userId === userId || parsed.userId === 'system';
+  return parsed.userId === userId;
 };
 
 const checkMCPUsePermissions = generateCheckAccess({
@@ -397,6 +411,28 @@ router.get('/:serverName/oauth/callback', async (req, res) => {
     const currentFlowState = await flowManager.getFlowState(flowId, 'mcp_oauth');
     if (!currentFlowState) {
       logger.warn('[MCP OAuth] Flow disappeared before token exchange', { flowId, serverName });
+      return res.redirect(`${basePath}/oauth/error?error=invalid_state`);
+    }
+    /**
+     * Console #333: the callback carries no session, so the account is the one the flow was
+     * started for. A banned account's code is not exchanged and nothing is stored; the flow fails
+     * and its state is dropped, so the code can't be retried, and the answer is the one for a
+     * flow this callback doesn't know.
+     */
+    if (flowState.userId !== 'system' && (await accountIsBanned(flowState.userId))) {
+      logger.warn('[MCP OAuth] Refusing callback for an account that cannot use it', {
+        serverName,
+      });
+      try {
+        await MCPOAuthHandler.failFlowAndDeleteStateMapping(
+          flowId,
+          currentFlowState,
+          flowManager,
+          'Authorization refused',
+        );
+      } catch (error) {
+        logger.warn('[MCP OAuth] Could not fail a refused flow', error);
+      }
       return res.redirect(`${basePath}/oauth/error?error=invalid_state`);
     }
     if (currentFlowState.status === 'COMPLETED') {

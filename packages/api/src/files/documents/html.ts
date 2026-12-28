@@ -2,6 +2,7 @@ import yauzl from 'yauzl';
 import { excelMimeTypes, megabyte } from 'librechat-data-provider';
 import { tryLibreOfficePreview } from './libreoffice';
 import { assertSafeZipSize } from './zipSafety';
+import { trimSheetRange } from './sheet';
 
 /**
  * Maximum decompressed size we'll accept from a single PPTX entry. Mirrors the
@@ -657,6 +658,10 @@ async function renderWorkbookSheets(
   const sheets: RenderedSheet[] = [];
   for (const sheetName of workbook.SheetNames) {
     const ws = workbook.Sheets[sheetName];
+    if (!ws) {
+      continue;
+    }
+    trimSheetRange(ws, XLSX.utils);
     const ref = ws['!ref'];
     let totalRows = 0;
     let truncated = false;
@@ -1486,6 +1491,7 @@ export const _internal: {
   OFFICE_HTML_OUTPUT_CAP: number;
   pptxToHtmlViaCdn: typeof pptxToHtmlViaCdn;
   MAX_PPTX_CDN_BINARY_BYTES: number;
+  DOCX_STYLE_MAP: readonly string[];
 } = {
   wordDocToHtmlViaCdn,
   wordDocToHtmlViaMammoth,
@@ -1493,6 +1499,7 @@ export const _internal: {
   OFFICE_HTML_OUTPUT_CAP,
   pptxToHtmlViaCdn,
   MAX_PPTX_CDN_BINARY_BYTES,
+  DOCX_STYLE_MAP,
 };
 
 /* =============================================================================

@@ -5,6 +5,7 @@ jest.mock('~/models', () => ({
 jest.mock('@librechat/api', () => ({
   createMessageRequestMiddleware:
     jest.requireActual('@librechat/api').createMessageRequestMiddleware,
+  getOwnedGeneration: jest.requireActual('@librechat/api').getOwnedGeneration,
   GenerationJobManager: {
     getJob: jest.fn(),
   },
