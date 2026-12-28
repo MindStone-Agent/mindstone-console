@@ -36,20 +36,29 @@ const LOCAL_STORAGE_SPEC = 'src/utils/__tests__/localStorage.test.ts';
 const READS = 'reads the account as a text or number id, else an OpenID `sub` under its `iss`:';
 const LATE =
   'a request sent before the change that answers 401 after it does not send the tab to sign-in:';
+const AUTH = 'client/src/hooks/AuthContext.tsx';
+const OWNED =
+  "AuthContextProvider: the session answers for another account per-user keys recorded as the new account's own stay, before the load and as the page is left";
+const TWO_TABS_OWNED = "two tabs: with the per-user keys recorded as the new account's own";
 /** The listener's clear-then-load block in AuthContext.tsx, as written. */
 const AUTH_CLEAR_BLOCK = [
   '        try {',
   '          /** Every value this awaits is local state today; anything async that joins it needs a',
-  '           * time bound, or the tab stays latched with nothing sent until it is reloaded. */',
-  '          await clearStates();',
+  '           * time bound, or the tab stays latched with nothing sent until it is reloaded. The',
+  '           * in-memory state only: localStorage is left to the clear below. */',
+  '          await clearStates(undefined, true);',
   '        } catch (error) {',
   "          console.error('Clearing client state before the fresh load failed:', error);",
   '        } finally {',
-  '          /** localStorage outlives the load and the in-memory state does not, so it is cleared',
-  '           * here too, before the load, even when the step above failed part way. */',
+  '          /** localStorage outlives the load and the in-memory state does not, so its per-user keys',
+  '           * are cleared here, before the load, even when the step above failed part way, unless',
+  "           * they are recorded as the account now signed in's own. */",
   '          try {',
-  '            clearLocalStorage();',
-  '            endSessionClientState();',
+  '            const keepStored = storageOwnedBy(account);',
+  '            if (!keepStored) {',
+  '              clearLocalStorage();',
+  '            }',
+  '            endSessionClientState(keepStored);',
   '          } catch (error) {',
   '            /** Storage that throws on access is off for the fresh load too, so it has nothing to',
   '             * read; the tab still loads. */',
@@ -165,9 +174,9 @@ const MUTANTS = [
     id: 'M3',
     name: 'a reload on a same-user refresh',
     file: REQUEST,
-    find: '      loadFreshForAccountChange();\n      return null;\n    }\n  }',
+    find: '      loadFreshForAccountChange(appAccountIdOfToken(token));\n      return null;\n    }\n  }',
     replace:
-      '      loadFreshForAccountChange();\n      return null;\n    }\n    loadFreshForAccountChange();\n    return null;\n  }',
+      '      loadFreshForAccountChange(appAccountIdOfToken(token));\n      return null;\n    }\n    loadFreshForAccountChange(appAccountIdOfToken(token));\n    return null;\n  }',
     kills: [
       [
         DP,
@@ -364,8 +373,9 @@ const MUTANTS = [
     id: 'M16',
     name: 'what the page writes after the clear outlives the fresh load',
     file: 'client/src/hooks/AuthContext.tsx',
-    find: '  forgetLoginTarget();\n  try {\n    clearLocalStorage();\n  } catch {',
-    replace: '  forgetLoginTarget();\n  try {\n    void clearLocalStorage;\n  } catch {',
+    find: '  forgetLoginTarget();\n  try {\n    if (!storageOwnedBy(account)) {\n      clearLocalStorage();',
+    replace:
+      '  forgetLoginTarget();\n  try {\n    if (!storageOwnedBy(account)) {\n      void clearLocalStorage;',
     kills: [
       [
         'client',
@@ -394,6 +404,114 @@ const MUTANTS = [
       ],
     ],
     browser: { title: 'pending load: a history back' },
+  },
+  {
+    id: 'M17',
+    name: 'the clear as the page is left runs with no account change',
+    file: AUTH,
+    find: 'const AuthContextProvider = ({\n  authConfig,\n  children,',
+    replace:
+      "if (typeof window !== 'undefined') {\n  window.addEventListener('pagehide', () => leaveForFreshLoad(''));\n}\n\nconst AuthContextProvider = ({\n  authConfig,\n  children,",
+    kills: [
+      [
+        'client',
+        AUTH_SPEC,
+        'AuthContextProvider: a page left with no account change keeps the per-account state',
+      ],
+    ],
+    browser: { title: 'reload:' },
+  },
+  {
+    id: 'M18',
+    name: 'the clear before the load ignores the owner record',
+    file: AUTH,
+    find: '            const keepStored = storageOwnedBy(account);',
+    replace: '            const keepStored = false;',
+    kills: [['client', AUTH_SPEC, OWNED]],
+    browser: { title: TWO_TABS_OWNED },
+  },
+  {
+    id: 'M19',
+    name: 'the clear as the page is left ignores the owner record',
+    file: AUTH,
+    find: '    if (!storageOwnedBy(account)) {\n      clearLocalStorage();\n    }\n  } catch {',
+    replace: '    if (true) {\n      clearLocalStorage();\n    }\n  } catch {',
+    kills: [['client', AUTH_SPEC, OWNED]],
+    browser: { title: TWO_TABS_OWNED },
+  },
+  {
+    id: 'M20',
+    name: 'going back starts the load before the clear has finished',
+    file: AUTH,
+    find: '        if (loadIssued) {\n          window.location.assign(href);',
+    replace: '        if (true) {\n          window.location.assign(href);',
+    kills: [
+      [
+        'client',
+        AUTH_SPEC,
+        'AuthContextProvider: the session answers for another account going back in history while the client state is still clearing does not start the load early',
+      ],
+    ],
+  },
+  {
+    id: 'M21',
+    name: 'the in-memory clear empties localStorage even when asked to keep it',
+    file: 'client/src/hooks/Config/useClearStates.ts',
+    find: '        if (keepLocalStorage !== true) {\n          clearLocalStorage(skipFirst);',
+    replace:
+      '        if (keepLocalStorage !== true || true) {\n          clearLocalStorage(skipFirst);',
+    kills: [
+      [
+        'client',
+        'src/hooks/Config/__tests__/useClearStates.spec.tsx',
+        'useClearStates asked to keep localStorage, resets the in-memory state only',
+      ],
+    ],
+    browser: { title: TWO_TABS_OWNED },
+  },
+  {
+    id: 'M22',
+    name: 'the listener has the in-memory clear empty localStorage',
+    file: AUTH,
+    find: '          await clearStates(undefined, true);',
+    replace: '          await clearStates();',
+    kills: [['client', AUTH_SPEC, OWNED]],
+    browser: { title: TWO_TABS_OWNED },
+  },
+  {
+    id: 'M23',
+    name: 'no owner recorded counts as the new account',
+    file: LOCAL_STORAGE,
+    find: "    return owner != null && owner !== '' && owner === account;",
+    replace: '    return owner == null || owner === account;',
+    kills: [
+      [
+        'client',
+        LOCAL_STORAGE_SPEC,
+        'storageOwnedBy is false with no owner recorded, or an empty one',
+      ],
+      [
+        'client',
+        AUTH_SPEC,
+        'AuthContextProvider: the session answers for another account with no owner recorded, the per-user keys are cleared before the load and as the page is left; shared keys stay',
+      ],
+    ],
+    browser: { title: 'two tabs: with no owner recorded' },
+  },
+  {
+    id: 'M24',
+    name: 'the change names no account',
+    file: REQUEST,
+    find: '    detail: { href, account },',
+    replace: "    detail: { href, account: '' },",
+    kills: [
+      [
+        DP,
+        REQUEST_SPEC,
+        `${OTHER} the change names the app account the new token is for: an \`id\``,
+      ],
+    ],
+    browser: { title: TWO_TABS_OWNED },
   },
 ];
 

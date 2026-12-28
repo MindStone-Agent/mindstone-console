@@ -1075,6 +1075,32 @@ describe('a refresh that answers for another account', () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['an `id`', TWO, 'user-two'],
+    ['an `_id` only', jwtOf({ _id: 'user-two' }), 'user-two'],
+    ['a number id, as text', createJwt(undefined, 7), '7'],
+    [
+      'an OpenID token, which names no app account',
+      jwtOf({ sub: 'b', iss: 'https://idp.test' }),
+      '',
+    ],
+  ])('the change names the app account the new token is for: %s', async (_name, next, account) => {
+    setTokenHeader(ONE);
+    trackLocation();
+    const accounts: unknown[] = [];
+    const handler = (event: Event) => {
+      event.preventDefault();
+      accounts.push((event as CustomEvent<{ account?: unknown }>).detail.account);
+    };
+    window.addEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, handler);
+    serve(next as string);
+
+    await axios.get('/api/messages').catch(() => undefined);
+    window.removeEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, handler);
+
+    expect(accounts).toEqual([account]);
+  });
+
   it('a request sent before the change that answers 401 after it does not send the tab to sign-in: axios', async () => {
     setTokenHeader(ONE);
     const { assign, hrefWrites } = trackLocation();

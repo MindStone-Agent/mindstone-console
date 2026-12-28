@@ -4317,6 +4317,8 @@ export enum LocalStorageKeys {
   SUBMITTED_PASTE_FILE_IDS = 'librechat-submitted-paste-file-ids',
   /** Prefix key for each tab's live record, with the file ids its composers hold */
   LIVE_TAB_ = 'librechat-live-tab:',
+  /** The account the per-user keys here belong to, for every tab of the site */
+  STORAGE_OWNER = 'storageOwner',
   /** Sort order of the chat list */
   CHAT_LIST_SORT = 'chatListSort',
   /** Interface language */

@@ -27,6 +27,7 @@ import {
   SESSION_KEY,
   isSafeRedirect,
   getPostLoginRedirect,
+  storageOwnedBy,
   clearLocalStorage,
   clearComposerDraftStorage,
   clearRetainedFileDeletions,
@@ -56,11 +57,14 @@ if (import.meta.hot) {
  * silent refresh and never passes the login mutation that clears them, and the browser tab keeps
  * its identity across an in-app account switch, so the account on the way out is the only place
  * that reliably sees the transition. Both are cleared together so neither can be added to an exit
- * path the other was wired into. */
-const endSessionClientState = (): void => {
+ * path the other was wired into. `keepStoredDrafts`: the drafts in localStorage are recorded as the
+ * account now signed in's own, so its other tabs keep them. */
+const endSessionClientState = (keepStoredDrafts = false): void => {
   getDefaultStore().set(resetChatFilterSessionAtom);
   clearRetainedFileDeletions();
-  clearComposerDraftStorage();
+  if (!keepStoredDrafts) {
+    clearComposerDraftStorage();
+  }
 };
 
 /** Removes the sign-in target saved for after sign-in, so a fresh load lands where it was sent. */
@@ -72,13 +76,17 @@ const forgetLoginTarget = (): void => {
   }
 };
 
-/** The last moment of a document that is loading fresh for another account. It stays live after the
- * clear until the next document replaces it, and what it writes in that time (a tab's live record, a
- * draft, a sign-in target) would outlive the load, so it is removed again here. */
-const leaveForFreshLoad = (): void => {
+/** The last moment of a document that is loading fresh for another account, `account`. It stays live
+ * after the clear until the next document replaces it, and what it writes in that time (a tab's live
+ * record, a draft, a sign-in target) would outlive the load. So the sign-in target is removed again
+ * here, and the per-user keys are cleared again under the same rule as before the load: unless they
+ * are recorded as `account`'s own, including what other tabs of this browser wrote since the clear. */
+const leaveForFreshLoad = (account: string): void => {
   forgetLoginTarget();
   try {
-    clearLocalStorage();
+    if (!storageOwnedBy(account)) {
+      clearLocalStorage();
+    }
   } catch {
     /** Storage that throws on access holds nothing the fresh load can read either. */
   }
@@ -354,22 +362,28 @@ const AuthContextProvider = ({
   }, [setUser]);
 
   /** A refresh answered for another account: clear this tab's client state as a sign-out does,
-   * then load the new chat page, so the tab starts fresh as the account now signed in. */
+   * then load the new chat page, so the tab starts fresh as the account now signed in. The per-user
+   * keys in localStorage, which every tab of this browser shares, are cleared only when they are not
+   * recorded as that account's own: a tab of that account keeps its drafts and settings. */
   const clearStates = useClearStates();
   useEffect(() => {
     const onAccountChange = (event: Event) => {
-      const href = (event as CustomEvent<{ href?: string }>).detail?.href;
+      const detail = (event as CustomEvent<{ href?: string; account?: string }>).detail;
+      const href = detail?.href;
       if (!href) {
         return;
       }
+      const account = detail?.account ?? '';
       event.preventDefault();
       /** A sign-in target saved in this tab's sessionStorage outlives the load, and the fresh load
        * would follow it. This document stays live until the next one replaces it, and a sign-in
        * page opened in that time saves one, so it is removed just before the load and again as
-       * this document is hidden for the next, with the stored state written since the clear. */
-      window.addEventListener('pagehide', leaveForFreshLoad);
-      /** Going back in this tab's history, or coming back from the back-forward cache, cancels a
-       * load still on its way; once it has started, it starts again. */
+       * this document is hidden for the next, with the per-user keys written since the clear
+       * under the same rule. Only an account change registers this. */
+      window.addEventListener('pagehide', () => leaveForFreshLoad(account));
+      /** Going back in this tab's history cancels a load still on its way, and this document can be
+       * shown again (its own first `pageshow`, or a return from the back-forward cache); once the
+       * load has started, each starts it again. */
       let loadIssued = false;
       const loadAgain = () => {
         if (loadIssued) {
@@ -381,16 +395,21 @@ const AuthContextProvider = ({
       void (async () => {
         try {
           /** Every value this awaits is local state today; anything async that joins it needs a
-           * time bound, or the tab stays latched with nothing sent until it is reloaded. */
-          await clearStates();
+           * time bound, or the tab stays latched with nothing sent until it is reloaded. The
+           * in-memory state only: localStorage is left to the clear below. */
+          await clearStates(undefined, true);
         } catch (error) {
           console.error('Clearing client state before the fresh load failed:', error);
         } finally {
-          /** localStorage outlives the load and the in-memory state does not, so it is cleared
-           * here too, before the load, even when the step above failed part way. */
+          /** localStorage outlives the load and the in-memory state does not, so its per-user keys
+           * are cleared here, before the load, even when the step above failed part way, unless
+           * they are recorded as the account now signed in's own. */
           try {
-            clearLocalStorage();
-            endSessionClientState();
+            const keepStored = storageOwnedBy(account);
+            if (!keepStored) {
+              clearLocalStorage();
+            }
+            endSessionClientState(keepStored);
           } catch (error) {
             /** Storage that throws on access is off for the fresh load too, so it has nothing to
              * read; the tab still loads. */

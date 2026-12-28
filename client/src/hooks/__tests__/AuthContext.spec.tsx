@@ -7,7 +7,7 @@ import { getDefaultStore } from 'jotai';
 import { MemoryRouter } from 'react-router-dom';
 import { render, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ACCOUNT_CHANGE_RELOAD_EVENT, request } from 'librechat-data-provider';
+import { ACCOUNT_CHANGE_RELOAD_EVENT, LocalStorageKeys, request } from 'librechat-data-provider';
 import type { TAuthConfig } from '~/common';
 import {
   chatFilterStatusAtom,
@@ -155,6 +155,19 @@ function renderOptionalProvider() {
     </QueryClientProvider>,
   );
 }
+
+/** No account change is dispatched here: a page that is left or reloaded keeps what it stored. */
+describe('AuthContextProvider: a page left with no account change', () => {
+  it('keeps the per-account state', () => {
+    localStorage.setItem('textDraft_new', 'kept draft');
+    localStorage.setItem('lastConversationSetup_0', '{}');
+    renderProvider();
+    window.dispatchEvent(new Event('pagehide'));
+    expect(localStorage.getItem('textDraft_new')).toBe('kept draft');
+    expect(localStorage.getItem('lastConversationSetup_0')).toBe('{}');
+    localStorage.clear();
+  });
+});
 
 describe('AuthContextProvider — test mode', () => {
   beforeEach(() => {
@@ -744,7 +757,17 @@ describe('AuthContextProvider — custom role detection and fetching', () => {
 
 describe('AuthContextProvider: the session answers for another account', () => {
   const savedLocation = window.location;
+  /** An account change adds listeners to window that stay for the rest of the page; each row's are
+   * removed after it, so no row's listeners answer another row's events. */
+  let addListener: jest.SpyInstance;
+  beforeEach(() => {
+    addListener = jest.spyOn(window, 'addEventListener');
+  });
   afterEach(() => {
+    for (const [type, listener, options] of addListener.mock.calls) {
+      window.removeEventListener(type, listener, options);
+    }
+    addListener.mockRestore();
     Object.defineProperty(window, 'location', {
       value: savedLocation,
       writable: true,
@@ -774,11 +797,12 @@ describe('AuthContextProvider: the session answers for another account', () => {
     };
   };
 
-  const dispatchAccountChange = async () => {
+  /** `account`: the app account id the new token names, as the request layer sends it. */
+  const dispatchAccountChange = async (account?: string) => {
     await act(async () => {
       window.dispatchEvent(
         new CustomEvent(ACCOUNT_CHANGE_RELOAD_EVENT, {
-          detail: { href: '/c/new' },
+          detail: account === undefined ? { href: '/c/new' } : { href: '/c/new', account },
           cancelable: true,
         }),
       );
@@ -786,6 +810,97 @@ describe('AuthContextProvider: the session answers for another account', () => {
       await Promise.resolve();
     });
   };
+
+  /** One account's keys in this browser, and two that every account shares. */
+  const PER_USER: Record<string, string> = {
+    [`${LocalStorageKeys.TEXT_DRAFT}conv-b`]: 'B-DRAFT',
+    [`${LocalStorageKeys.FILES_DRAFT}conv-b`]: '{"fileIds":["file-b"]}',
+    [`${LocalStorageKeys.LAST_CONVO_SETUP}_0`]: '{"model":"b"}',
+    [`${LocalStorageKeys.LIVE_TAB_}tab-b`]: '{"seenAt":1,"attachments":{"0":["file-b"]}}',
+  };
+  const SHARED: Record<string, string> = {
+    [LocalStorageKeys.LANGUAGE]: 'en-US',
+    [LocalStorageKeys.CHAT_LIST_SORT]: 'updatedAt',
+  };
+  /** A draft another tab writes while the load is on its way. */
+  const LATER = `${LocalStorageKeys.TEXT_DRAFT}conv-b2`;
+  const read = (keys: string[]) =>
+    Object.fromEntries(keys.map((key) => [key, localStorage.getItem(key)]));
+
+  it('going back in history while the client state is still clearing does not start the load early', async () => {
+    const assign = jest.spyOn(window.location, 'assign').mockImplementation(() => undefined);
+    renderProvider();
+    await dispatchAccountChange();
+    /** The clear is still pending here (this describe's default `clearStates` mock). */
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    const early = assign.mock.calls.length;
+    await act(async () => {
+      mockClearStatesDone?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const calls = assign.mock.calls.map(([to]) => to);
+    assign.mockRestore();
+    expect(early).toBe(0);
+    expect(calls).toEqual(['/c/new']);
+  });
+
+  it("per-user keys recorded as the new account's own stay, before the load and as the page is left", async () => {
+    const stored = { ...PER_USER, ...SHARED, [LocalStorageKeys.STORAGE_OWNER]: 'user-two' };
+    const keys = [...Object.keys(stored), LATER];
+    const atLoad: Array<Record<string, string | null>> = [];
+    const assign = jest
+      .spyOn(window.location, 'assign')
+      .mockImplementation(() => void atLoad.push(read(keys)));
+    mockClearStates.mockImplementation(() => Promise.resolve());
+    for (const [key, value] of Object.entries(stored)) {
+      localStorage.setItem(key, value);
+    }
+    renderProvider();
+    await dispatchAccountChange('user-two');
+    localStorage.setItem(LATER, 'B-LATER');
+    window.dispatchEvent(new Event('pagehide'));
+    assign.mockRestore();
+
+    /** The in-memory state is still reset; localStorage is left to the owner rule. */
+    expect(mockClearStates.mock.calls).toEqual([[undefined, true]]);
+    expect(atLoad).toEqual([{ ...stored, [LATER]: null }]);
+    expect(read(keys)).toEqual({ ...stored, [LATER]: 'B-LATER' });
+  });
+
+  it.each([
+    ['no owner recorded', null, 'user-two'],
+    ["another account's owner", 'user-one', 'user-two'],
+    ['an empty owner', '', 'user-two'],
+    ['a new token that names no app account', 'user-two', ''],
+  ])(
+    'with %s, the per-user keys are cleared before the load and as the page is left; shared keys stay',
+    async (_what, owner, account) => {
+      const perUser = [...Object.keys(PER_USER), LocalStorageKeys.STORAGE_OWNER, LATER];
+      const leftAtLoad: string[][] = [];
+      const assign = jest
+        .spyOn(window.location, 'assign')
+        .mockImplementation(
+          () => void leftAtLoad.push(perUser.filter((key) => localStorage.getItem(key) != null)),
+        );
+      mockClearStates.mockImplementation(() => Promise.resolve());
+      for (const [key, value] of Object.entries({ ...PER_USER, ...SHARED })) {
+        localStorage.setItem(key, value);
+      }
+      if (owner != null) {
+        localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, owner);
+      }
+      renderProvider();
+      await dispatchAccountChange(account);
+      localStorage.setItem(LATER, 'LATER');
+      window.dispatchEvent(new Event('pagehide'));
+      assign.mockRestore();
+
+      expect(leftAtLoad).toEqual([[]]);
+      expect(perUser.filter((key) => localStorage.getItem(key) != null)).toEqual([]);
+      expect(read(Object.keys(SHARED))).toEqual(SHARED);
+    },
+  );
 
   /** A boot of the provider, with fake timers, whose silent refresh answers for `user`. */
   const bootAs = (user: { id: string }, token: string) => {
@@ -846,7 +961,7 @@ describe('AuthContextProvider: the session answers for another account', () => {
     await dispatchAccountChange();
     expect(assign.mock.calls).toEqual([['/c/new']]);
 
-    /** Listeners of earlier rows' providers may answer too; each call must be the new chat page. */
+    /** Each call must be the new chat page. */
     window.dispatchEvent(new PopStateEvent('popstate'));
     const afterBack = assign.mock.calls.length;
     window.dispatchEvent(new Event('pageshow'));

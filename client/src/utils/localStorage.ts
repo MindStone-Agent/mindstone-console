@@ -53,6 +53,23 @@ const PER_USER_STORAGE_KEYS = (Object.values(LocalStorageKeys) as string[]).filt
   (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),
 );
 
+/**
+ * Whether the per-user keys in localStorage are recorded as `account`'s own: the only reader of the
+ * owner record. With no owner recorded, an empty one, an account that can't be told, or storage that
+ * can't be read, they are not, and a clear for an account change removes them.
+ */
+export function storageOwnedBy(account: string | null | undefined): boolean {
+  if (account == null || account === '') {
+    return false;
+  }
+  try {
+    const owner = localStorage.getItem(LocalStorageKeys.STORAGE_OWNER);
+    return owner != null && owner !== '' && owner === account;
+  } catch {
+    return false;
+  }
+}
+
 /** Clears the client state a session leaves in localStorage: on signing out, and when an open tab
  * loads fresh for the account now signed in. */
 export function clearLocalStorage(skipFirst?: boolean) {

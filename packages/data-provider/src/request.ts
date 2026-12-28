@@ -84,6 +84,7 @@ type AuthRecoveryState = {
  * Dispatched on window (cancelable, `detail.href`) when a refresh answers for an account other
  * than the one this tab's token was for. The app clears its client state, then loads `href`; it
  * calls `preventDefault()` to say it will. With nothing listening, the request layer loads `href`.
+ * `detail.account` is the app account id the new token names, empty when it names none.
  */
 export const ACCOUNT_CHANGE_RELOAD_EVENT = 'mindstone:account-change-reload';
 
@@ -242,8 +243,8 @@ const isAuthRecoveryEndpoint = (url?: string) =>
 
 const isFreshLoadPending = () => getAuthRecoveryState().freshLoadStarted === true;
 
-/** Starts the tab's fresh load at a new chat, once (see ACCOUNT_CHANGE_RELOAD_EVENT). */
-const loadFreshForAccountChange = () => {
+/** Starts the tab's fresh load at a new chat, once, for `account` (see ACCOUNT_CHANGE_RELOAD_EVENT). */
+const loadFreshForAccountChange = (account: string) => {
   const state = getAuthRecoveryState();
   if (state.freshLoadStarted === true) {
     return;
@@ -251,7 +252,7 @@ const loadFreshForAccountChange = () => {
   state.freshLoadStarted = true;
   const href = `${endpoints.apiBaseUrl()}/c/new`;
   const event = new CustomEvent(ACCOUNT_CHANGE_RELOAD_EVENT, {
-    detail: { href },
+    detail: { href, account },
     cancelable: true,
   });
   if (window.dispatchEvent(event)) {
@@ -277,7 +278,7 @@ const refreshTokenForTab = async (retry?: boolean): Promise<string | null> => {
   if (before != null) {
     const account = accountIdOfToken(before);
     if (account === '' || account !== accountIdOfToken(token)) {
-      loadFreshForAccountChange();
+      loadFreshForAccountChange(appAccountIdOfToken(token));
       return null;
     }
   }
@@ -373,6 +374,19 @@ const accountIdOfToken = (token: string): string => {
   const iss = payload?.iss;
   if (typeof sub === 'string' && sub !== '' && typeof iss === 'string' && iss !== '') {
     return JSON.stringify(['oidc', iss, sub]);
+  }
+  return '';
+};
+
+/**
+ * The app account id a token names (`id`, else `_id`), as the app writes a user's id; empty when it
+ * names none, as an OpenID provider's token does. It counts the same ids as `accountIdOfToken`.
+ */
+const appAccountIdOfToken = (token: string): string => {
+  const payload = decodeJwtPayload(token);
+  const id = payload?.id ?? payload?._id;
+  if ((typeof id === 'string' && id !== '') || (typeof id === 'number' && Number.isFinite(id))) {
+    return String(id);
   }
   return '';
 };

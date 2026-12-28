@@ -256,6 +256,9 @@ async function startChange(page: Page) {
   return stub;
 }
 
+/** The sessionStorage key a traversal armed by `armPendingAction` marks when it has run. */
+const WENT_BACK = 'e2e-went-back';
+
 type PendingAction =
   | 'sign out'
   | 'router navigate'
@@ -270,7 +273,7 @@ type PendingAction =
  */
 async function armPendingAction(page: Page, action: PendingAction, delayMs = 500) {
   await page.evaluate(
-    ([what, delay]) => {
+    ([what, delay, wentBack]) => {
       const visible = (selector: string) =>
         Array.from(document.querySelectorAll<HTMLElement>(selector)).find(
           (el) => el.offsetParent !== null,
@@ -298,11 +301,18 @@ async function armPendingAction(page: Page, action: PendingAction, delayMs = 500
             }, 300);
           } else if (what === 'router navigate') {
             press(visible('[data-testid="convo-item"] a') ?? visible('[data-testid="convo-item"]'));
-          } else if (what === 'history back') {
-            window.history.back();
-          } else if (what === 'history go -1') {
-            // What the router's `navigate(-1)` calls, as the skill form's Cancel does.
-            window.history.go(-1);
+          } else if (what === 'history back' || what === 'history go -1') {
+            // Marked in this tab's sessionStorage, which the fresh page keeps, once the traversal
+            // has run in this document. The app never reads this key.
+            window.addEventListener('popstate', () => sessionStorage.setItem(wentBack, '1'), {
+              once: true,
+            });
+            if (what === 'history back') {
+              window.history.back();
+            } else {
+              // What the router's `navigate(-1)` calls, as the skill form's Cancel does.
+              window.history.go(-1);
+            }
           } else {
             window.history.pushState({}, '', '/register');
             window.dispatchEvent(new PopStateEvent('popstate'));
@@ -310,8 +320,13 @@ async function armPendingAction(page: Page, action: PendingAction, delayMs = 500
         }, delay);
       }, 5);
     },
-    [action, delayMs] as const,
+    [action, delayMs, WENT_BACK] as const,
   );
+}
+
+/** Whether a traversal armed by `armPendingAction` ran in the old document (read from the fresh one). */
+async function wentBack(page: Page) {
+  return page.evaluate((key) => sessionStorage.getItem(key), WENT_BACK);
 }
 
 async function attach(testInfo: TestInfo, seen: Seen[]) {
@@ -665,13 +680,14 @@ test.describe('the default token life', () => {
     await context.close();
   });
 
-  /** Whether a navigation inside the page can cancel the fresh load once it has started. */
+  /** A navigation inside the page once the fresh load has started: the tab still ends on a new
+   * chat, and the router navigate and timer cases show the load was not canceled. */
   for (const kind of [
     'router navigate',
     'Navigate element',
     'timer in the auth-redirect hook',
   ] as const) {
-    test(`pending load: a ${kind} while the fresh load is on its way does not cancel it`, async ({
+    test(`pending load: a ${kind} while the fresh load is on its way still ends on a new chat`, async ({
       browser,
     }, testInfo) => {
       const context = await browser.newContext();
@@ -714,7 +730,8 @@ test.describe('the default token life', () => {
       expect(fresh.state.started).toBe(true);
       if (kind === 'Navigate element') {
         // The page is moved to `/register` with a `popstate`, which also starts the held load
-        // again; either the element navigated or a second load was started.
+        // again, so this case shows only that the tab still ends on a new chat; the router
+        // navigate case shows a same-document navigation leaves the load alone.
         expect(pendingVisits.some((v) => v.startsWith('/login')) || fresh.state.documents > 1).toBe(
           true,
         );
@@ -770,14 +787,19 @@ test.describe('the default token life', () => {
           kind,
           firstLoadFailed: fresh.state.failed,
           documents: fresh.state.documents,
+          wentBack: await wentBack(page).catch(() => null),
           pendingVisits,
         })}`,
       );
 
       expect(fresh.state.started).toBe(true);
-      // Going back ran while the load was held (where it lands depends on what the page did first).
-      expect(pendingVisits.length).toBeGreaterThan(0);
       await loadedFresh(page, seen, from);
+      // Going back ran in the old document while the load was held, and if it canceled the load,
+      // a second one started.
+      expect(await wentBack(page)).toBe('1');
+      if (fresh.state.failed) {
+        expect(fresh.state.documents).toBeGreaterThan(1);
+      }
       await context.close();
     });
   }
@@ -807,6 +829,133 @@ test.describe('the default token life', () => {
     expect(carrying).toEqual([]);
     await context.close();
   });
+
+  test('reload: with no account change, a reload or a new load of the page keeps the draft', async ({
+    browser,
+  }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await signInForm(page, 'one');
+    await page.goto('/c/new');
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(2_000);
+    await page.getByTestId('text-input').fill('RELOAD-ONE-DRAFT');
+    await page.waitForTimeout(3_000);
+    const drafts = () =>
+      page.evaluate(() =>
+        Object.keys(localStorage)
+          .filter((k) => k.startsWith('textDraft_'))
+          .map((k) => localStorage.getItem(k) ?? '')
+          .join('\n'),
+      );
+    expect(holds(await drafts(), 'RELOAD-ONE-DRAFT')).toBe(true);
+
+    await page.reload();
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(2_000);
+    expect(holds(await drafts(), 'RELOAD-ONE-DRAFT')).toBe(true);
+    await expect(page.getByTestId('text-input')).toHaveValue(/RELOAD-ONE-DRAFT/);
+
+    await page.goto('/c/new');
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(2_000);
+    expect(holds(await drafts(), 'RELOAD-ONE-DRAFT')).toBe(true);
+    await context.close();
+  });
+
+  /** Another tab, already signed in as the account now signed in, while a stale tab loads fresh. */
+  for (const owner of ['recorded', 'not recorded'] as const) {
+    const title =
+      owner === 'recorded'
+        ? "two tabs: with the per-user keys recorded as the new account's own, its tab keeps its draft, setup and live record when a stale tab loads fresh"
+        : 'two tabs: with no owner recorded, a stale tab that loads fresh clears the per-user keys for every tab, also those written while it loads';
+    test(title, async ({ browser }, testInfo) => {
+      const context = await browser.newContext();
+      const seen = record(context);
+      const page = await context.newPage();
+      await signInForm(page, 'one');
+      await send(page, `TWOTABS-ONE-TEXT-${owner.replace(/\W/g, '')}`);
+      await page.waitForURL(/\/c\/[0-9a-f-]{36}$/, { timeout: 60_000 });
+      await page.waitForTimeout(3_000);
+      await markDocument(page);
+
+      await twoSignsInHere(context);
+      const his = await context.newPage();
+      await his.goto('/c/new');
+      await his.getByTestId('text-input').waitFor();
+      if (owner === 'recorded') {
+        // As a sign-in that records the owner does: the per-user keys are cleared, then the
+        // account is written as their owner.
+        await his.evaluate(
+          ([keys, ownerKey, id]) => {
+            for (const key of Object.keys(localStorage)) {
+              if (keys.some((prefix) => key.startsWith(prefix))) localStorage.removeItem(key);
+            }
+            localStorage.setItem(ownerKey, id);
+          },
+          [PER_USER_KEYS, LocalStorageKeys.STORAGE_OWNER, ids.two] as const,
+        );
+        await his.reload();
+        await his.getByTestId('text-input').waitFor();
+      }
+      await his.waitForTimeout(2_000);
+      await his.getByTestId('text-input').fill('TWOTABS-TWO-DRAFT');
+      await his.waitForTimeout(3_000);
+      const setupKey = `${LocalStorageKeys.LAST_CONVO_SETUP}_twotabs`;
+      const laterKey = `${LocalStorageKeys.TEXT_DRAFT}twotabs`;
+      await his.evaluate((key) => localStorage.setItem(key, '{}'), setupKey);
+      const hisTab = await his.evaluate(() => sessionStorage.getItem('librechat-tab-session'));
+      const liveKey = `${LocalStorageKeys.LIVE_TAB_}${hisTab}`;
+      const storageOf = () =>
+        his.evaluate(() =>
+          Object.fromEntries(
+            Object.keys(localStorage).map((k) => [k, localStorage.getItem(k) ?? '']),
+          ),
+        );
+      const draftsIn = (stored: Record<string, string>) =>
+        Object.entries(stored)
+          .filter(([k]) => k.startsWith(LocalStorageKeys.TEXT_DRAFT) && k !== laterKey)
+          .map(([, v]) => v)
+          .join('\n');
+      const before = await storageOf();
+
+      const from = seen.length;
+      const fresh = await holdFreshDocument(page);
+      await startChange(page);
+      await fresh.waitStarted();
+      // His tab writes again while her tab's load is on its way.
+      await his.evaluate((key) => localStorage.setItem(key, 'TWOTABS-TWO-LATER'), laterKey);
+      await pause(2_000);
+      fresh.release();
+      await loadedFresh(page, seen, from);
+      await pause(2_000);
+      const after = await storageOf();
+      await attach(testInfo, seen);
+      console.log(
+        `TWO_TABS_RESULT ${JSON.stringify({
+          owner,
+          before: Object.keys(before).filter(isPerUserKey).sort(),
+          after: Object.keys(after).filter(isPerUserKey).sort(),
+        })}`,
+      );
+
+      expect(fresh.state.started).toBe(true);
+      expect(holds(draftsIn(before), 'TWOTABS-TWO-DRAFT')).toBe(true);
+      expect(before[setupKey]).toBe('{}');
+      expect(before[liveKey]).toBeDefined();
+      if (owner === 'recorded') {
+        expect(holds(draftsIn(after), 'TWOTABS-TWO-DRAFT')).toBe(true);
+        expect(after[setupKey]).toBe('{}');
+        expect(after[laterKey]).toBe('TWOTABS-TWO-LATER');
+        expect(after[liveKey]).toBeDefined();
+        expect(after[LocalStorageKeys.STORAGE_OWNER]).toBe(ids.two);
+      } else {
+        expect(after[setupKey]).toBeUndefined();
+        expect(after[laterKey]).toBeUndefined();
+      }
+      await context.close();
+    });
+  }
 
   test('storage: the fresh load starts with no chat setup or draft from before the change', async ({
     browser,
