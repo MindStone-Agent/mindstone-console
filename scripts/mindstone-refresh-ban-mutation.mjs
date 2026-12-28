@@ -370,7 +370,7 @@ const MUTANTS = [
     id: 'MR1',
     name: 'the admin OpenID refresh skips the ban check on the resolved account',
     file: ADMIN,
-    find: '        req.user = { id: result.user._id };\n        await middleware.checkBan(req, res, () => {});',
+    find: "        req.user = { id: result.user._id };\n        /** Console #376: a ban check that can't complete withholds the tokens. */\n        await runBanCheck(middleware.checkBan, req, res);",
     replace: '        req.user = { id: result.user._id };',
     run: LOCAL,
     kills: ['R1'],

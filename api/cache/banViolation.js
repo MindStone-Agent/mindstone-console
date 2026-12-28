@@ -1,6 +1,6 @@
 const { logger } = require('@librechat/data-schemas');
 const { ViolationTypes } = require('librechat-data-provider');
-const { isEnabled, math, removePorts } = require('@librechat/api');
+const { isEnabled, math, removePorts, describeBanStoreError } = require('@librechat/api');
 const { deleteAllUserSessions } = require('~/models');
 const getLogStores = require('./getLogStores');
 
@@ -71,10 +71,19 @@ const banViolation = async (req, res, errorMessage) => {
     } minutes`,
   );
 
+  /**
+   * Console #378: the ban store raises its errors so that ban reads refuse. A ban write that fails
+   * is logged by its kind and status, and the request goes on as it did before.
+   */
+  const writeBan = (key, record) =>
+    banLogs
+      .set(key, record)
+      .catch((error) => logger.warn('[BAN] Failed to write a ban:', describeBanStoreError(error)));
+
   const expiresAt = Date.now() + duration;
-  await banLogs.set(user_id, { type, violation_count, duration, expiresAt });
+  await writeBan(user_id, { type, violation_count, duration, expiresAt });
   if (req.ip) {
-    await banLogs.set(req.ip, { type, user_id, violation_count, duration, expiresAt });
+    await writeBan(req.ip, { type, user_id, violation_count, duration, expiresAt });
   }
 
   errorMessage.ban = true;

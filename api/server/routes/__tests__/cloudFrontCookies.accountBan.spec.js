@@ -478,6 +478,26 @@ describe('an ordinary account and the cost of the ban read (console #364)', () =
     expect(banReads).toHaveBeenCalledWith(ordinary.userId);
   });
 
+  it('C8-SD: the ban store itself failing, the cookie step writes no cookie, and the request is answered (console #378)', async () => {
+    const {
+      breakBanStore,
+      mendBanStore,
+      banLogRecordOf,
+      storeDetailsLogged,
+    } = require('~/test/banStoreDown');
+    const ordinary = await account('c8-down@example.com');
+    breakBanStore({ keys: banLogRecordOf(ordinary.userId) });
+    const res = await call('user', ordinary.token);
+    mendBanStore();
+    expect(res.status).toBe(200);
+    expect(res.body.email).toBe('c8-down@example.com');
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('ban could not be read'), {
+      error_type: 'MongoNetworkError',
+    });
+    expect(storeDetailsLogged(logger)).toEqual([]);
+  });
+
   it('C8: when the ban read raises an error, no cookie is written, the failure is logged by kind and status only, and the request is answered', async () => {
     const ordinary = await account('c8-ok@example.com');
     const failure = Object.assign(new Error('ban store down at mongodb://store.example'), {

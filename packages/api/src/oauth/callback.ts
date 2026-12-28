@@ -1,3 +1,5 @@
+import { logger } from '@librechat/data-schemas';
+import { ErrorTypes } from 'librechat-data-provider';
 import type { NextFunction, Response } from 'express';
 import {
   buildOAuthFailureLog,
@@ -5,7 +7,7 @@ import {
   type OAuthFailureLog,
   type OAuthFailureRequest,
 } from './failure';
-import { AccountBannedError } from '~/auth/ban';
+import { AccountBannedError, describeBanStoreError, runBanCheck } from '~/auth/ban';
 
 type LoginFunction = (
   user: unknown,
@@ -67,6 +69,30 @@ export function redirectToAuthFailure(
   { clientDomain, authFailedError }: AuthFailureRedirectOptions,
 ): void {
   res.redirect(`${clientDomain}/login?redirect=false&error=${authFailedError}`);
+}
+
+/**
+ * Ban gate for a sign-in callback (console #376), ported from upstream LibreChat
+ * ddbec7227ec0cec7d882fac80c70868938b01ab1 (upstream PR 21018). Returns whether the sign-in may
+ * continue: `check` has already answered a banned user, and a check that cannot complete goes to
+ * the login error page. The failure is logged by its kind and status only.
+ */
+export async function passSignInBanCheck<Req extends { banned?: boolean }, Res extends Response>(
+  check: (req: Req, res: Res, next: (error?: unknown) => void) => Promise<unknown>,
+  req: Req,
+  res: Res,
+  clientDomain?: string,
+): Promise<boolean> {
+  try {
+    await runBanCheck(check, req, res);
+  } catch (error) {
+    logger.error('[passSignInBanCheck] Ban check failed to complete', describeBanStoreError(error));
+    if (!res.headersSent) {
+      redirectToAuthFailure(res, { clientDomain, authFailedError: ErrorTypes.AUTH_FAILED });
+    }
+    return false;
+  }
+  return !req.banned;
 }
 
 export function logOpenIDCallbackFailure({
