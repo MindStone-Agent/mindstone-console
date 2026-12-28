@@ -29,7 +29,7 @@ jest.mock('@librechat/api', () => ({
     .hasLocalPassword,
 }));
 
-/** Console #316: the ban read is the minting door's; no account here is banned. */
+/** Console #316 and #357: sign-in and the minting door read the ban; no account here is banned. */
 jest.mock('~/cache/accountBan', () => jest.fn().mockResolvedValue(false));
 jest.mock('~/models', () => ({
   findUser: jest.fn(),
@@ -44,6 +44,7 @@ jest.mock('~/server/services/AuthService', () => ({
 
 const db = require('~/models');
 const { comparePassword } = require('@librechat/api');
+const { SIGN_IN_REFUSED_MESSAGE } = require('../accountState');
 const { setAuthTokens } = require('~/server/services/AuthService');
 const localStrategy = require('~/strategies/localStrategy');
 const requireLocalAuth = require('~/server/middleware/requireLocalAuth');
@@ -90,10 +91,11 @@ describe('local sign-in and a disabled account (console #160)', () => {
     });
   });
 
-  it('a wrong password says only that, so a disabled account is not revealed', async () => {
+  it("a wrong password gets sign-in's one refusal (#357), so a disabled account is not revealed", async () => {
     comparePassword.mockResolvedValueOnce(false);
     const { info } = await signIn(account({ disabledAt: new Date() }), 'wrong-password-1');
-    expect(info).toEqual({ message: 'Incorrect password.' });
+    expect(info).toEqual({ message: SIGN_IN_REFUSED_MESSAGE });
+    expect(SIGN_IN_REFUSED_MESSAGE).toBe('Incorrect email or password.');
   });
 
   it('an enabled account signs in', async () => {
@@ -110,7 +112,7 @@ describe('local sign-in and a disabled account (console #160)', () => {
       expect.objectContaining({ code: 'account_disabled' }),
     );
     const missingRes = res();
-    mockLocalResult = [null, false, { message: 'Email does not exist.' }];
+    mockLocalResult = [null, false, { message: SIGN_IN_REFUSED_MESSAGE }];
     requireLocalAuth({}, missingRes, jest.fn());
     expect(missingRes.status).toHaveBeenCalledWith(404);
   });

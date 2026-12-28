@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { closeSync, constants, openSync } from 'node:fs';
 import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
-import type { ChildProcess, ForkOptions } from 'node:child_process';
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
 import type { FileHandle } from 'node:fs/promises';
 import type http from 'node:http';
 import {
@@ -20,7 +20,7 @@ import {
  * process, serves POST /extract (the real document parser) and GET /ping.
  *
  * The row counts and orders events; no clock decides it. The reader is held at a barrier: every
- * process the parser forks gets one more preload, which opens a named pipe for reading and waits for
+ * process the parser starts gets one more preload, which opens a named pipe for reading and waits for
  * its end before the reader's own code runs. The row:
  * 1. sends POST /extract and waits for whichever comes first, a reader process started for the
  *    sheet, or the answer. A sheet read on the server's own thread answers first and starts no
@@ -78,7 +78,7 @@ describe('the server reads a spreadsheet in a reader process of its own', () => 
   it('answers other requests while the reader is held, then answers with the text it read', async () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const childProcess = require('node:child_process') as typeof import('node:child_process');
-    const realFork = childProcess.fork;
+    const realSpawn = childProcess.spawn;
     /* The same module object the parser's code gets in this process, so a read on the server's
      * thread through either entry point is counted. */
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -90,19 +90,23 @@ describe('the server reads a spreadsheet in a reader process of its own', () => 
     const readerStarted = new Promise<string>((resolve) => {
       onStarted = () => resolve('reader started');
     });
-    const fork = jest.spyOn(childProcess, 'fork').mockImplementation(((
-      modulePath: string,
-      args: readonly string[],
-      options: ForkOptions,
+    const spawn = jest.spyOn(childProcess, 'spawn').mockImplementation(((
+      command: string,
+      argv: readonly string[],
+      options: SpawnOptions,
     ) => {
-      const child = realFork(modulePath, args, {
-        ...options,
-        execArgv: [...(options?.execArgv ?? []), '--require', preload],
-      });
-      started.push({ modulePath, args, child });
+      /* The reader is `node <flags> <worker> <file>`: the preload goes in with the flags. */
+      const at = argv.findIndex((arg) => arg.endsWith('spreadsheet-worker.cjs'));
+      if (at === -1) return realSpawn(command, argv, options);
+      const child = realSpawn(
+        command,
+        [...argv.slice(0, at), '--require', preload, ...argv.slice(at)],
+        options,
+      );
+      started.push({ modulePath: argv[at], args: argv.slice(at + 1), child });
       onStarted();
       return child;
-    }) as unknown as typeof realFork);
+    }) as unknown as typeof realSpawn);
 
     let answered = false;
     const extract = request(port, 'POST', '/extract').finally(() => {
@@ -153,7 +157,7 @@ describe('the server reads a spreadsheet in a reader process of its own', () => 
         readFile: 0,
       });
     } finally {
-      fork.mockRestore();
+      spawn.mockRestore();
       read.mockRestore();
       readFile.mockRestore();
       /* No barrier left open: end any reader still held, so a row that stopped before step 2 ends
