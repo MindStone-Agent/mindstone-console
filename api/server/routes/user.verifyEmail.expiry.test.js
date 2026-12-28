@@ -1,9 +1,10 @@
 /**
  * An e-mail verification link is accepted only before it expires (console #347). A link redeemed at
  * or after its expiry, or with no readable expiry, gets the answer a wrong token gets, byte for byte,
- * and changes nothing: the account stays as it was and the link stays stored. Only the latest link
- * is considered, so an expired one is not passed over for an older live one, and an expired link is
- * refused on an account that is already verified too.
+ * and changes nothing: the account stays as it was and the link stays stored. This holds for a typed
+ * link and for a legacy (untyped) one. Only the latest link is considered, so an expired one is not
+ * passed over for an older live one, and an expired link is refused on an account that is already
+ * verified too.
  *
  * Runs the real user router, controller, service and models on an in-memory MongoDB whose TTL
  * monitor is off, so an expired link is still stored when it is redeemed. Only the limiters, the JWT
@@ -62,15 +63,25 @@ describe('an e-mail verification link is accepted only before it expires', () =>
     });
   };
 
-  /** Stores a typed verification link straight in the collection, so any expiry shape fits. */
-  const storeLink = async (user, plain, expiry, { createdAt = new Date() } = {}) => {
+  /**
+   * Stores a verification link straight in the collection, so any expiry shape fits: typed, or
+   * legacy (no type).
+   */
+  const storeLink = async (
+    user,
+    plain,
+    expiry,
+    { createdAt = new Date(), legacy = false } = {},
+  ) => {
     const doc = {
       userId: user._id,
       email: user.email,
-      type: 'email_verification',
       token: bcrypt.hashSync(plain, 4),
       createdAt,
     };
+    if (!legacy) {
+      doc.type = 'email_verification';
+    }
     if (expiry !== 'omit') {
       doc.expiresAt = expiry;
     }
@@ -146,6 +157,16 @@ describe('an e-mail verification link is accepted only before it expires', () =>
     expect(await linksOf(user)).toBe(0);
   });
 
+  it('R0b: a live legacy link with its token verifies the account and is used up', async () => {
+    const user = await makeAccount();
+    await storeLink(user, 'right', new Date(Date.now() + 15 * MINUTE), { legacy: true });
+    const res = await redeem(user, 'right');
+    expect(res.status).toBe(200);
+    expect(res.text).toBe(SUCCESS);
+    expect(await verifiedOf(user)).toBe(true);
+    expect(await linksOf(user)).toBe(0);
+  });
+
   it('R1: a live link with a wrong token gets the invalid-link answer', async () => {
     expect(invalidLinkAnswer.status).toBe(400);
     expect(invalidLinkAnswer.contentType).toMatch(/^application\/json/);
@@ -191,6 +212,7 @@ describe('an e-mail verification link is accepted only before it expires', () =>
       createdAt: new Date(Date.now() - MINUTE),
     });
     await storeLink(user, 'newer', new Date(Date.now() - 1000));
+    expect(await outcomeOf(user, 'older')).toEqual(refused({ links: 2 }));
     expect(await outcomeOf(user, 'newer')).toEqual(refused({ links: 2 }));
   });
 
@@ -198,5 +220,11 @@ describe('an e-mail verification link is accepted only before it expires', () =>
     const user = await makeAccount({ emailVerified: true });
     await storeLink(user, 'right', new Date(Date.now() - 1000));
     expect(await outcomeOf(user, 'right')).toEqual(refused({ verified: true }));
+  });
+
+  it('R10: a legacy link redeemed a second after it expires gets the invalid-link answer', async () => {
+    const user = await makeAccount();
+    await storeLink(user, 'right', new Date(Date.now() - 1000), { legacy: true });
+    expect(await outcomeOf(user, 'right')).toEqual(refused());
   });
 });

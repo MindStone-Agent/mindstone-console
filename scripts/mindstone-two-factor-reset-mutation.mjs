@@ -16,7 +16,9 @@
  *   deletes, the store and the send, which run for every account and for none; a submission runs
  *   both token reads and one compare at a link's cost, with or without a link; both e-mails are
  *   sent after the answer; a reset link is accepted only before it expires;
- * - console #347: an e-mail verification link is accepted only before it expires;
+ * - console #347: an e-mail verification link is accepted only before it expires, on the typed and
+ *   legacy reads; one at the instant it expires, or with an unreadable expiry, is refused, on an
+ *   already verified account too; an expired latest link is not passed over for an older one;
  * - console #317: an authenticator code is accepted once, on every route that checks one. Its time
  *   step is recorded in the same atomic write that accepts it, only when later than the last one for
  *   the same secret; a second use gets the route's wrong-code answer; the stored step is not
@@ -143,8 +145,27 @@ const R4K = R4('R4k: a reset link is accepted only before it expires');
 const R4J = R4(
   "R4j: the operator's reset script refuses an account that signs in with single sign-on",
 );
-const VERIFY_R3 =
-  'an e-mail verification link is accepted only before it expires R3: a link redeemed a second after it expires gets the invalid-link answer';
+const VERIFY = (row) => `an e-mail verification link is accepted only before it expires ${row}`;
+const VERIFY_R3 = VERIFY(
+  'R3: a link redeemed a second after it expires gets the invalid-link answer',
+);
+const VERIFY_R4 = VERIFY(
+  'R4: a link redeemed at the instant it expires gets the invalid-link answer',
+);
+const VERIFY_R5 = VERIFY('R5: a link with no expiry gets the invalid-link answer');
+const VERIFY_R6 = VERIFY(
+  'R6: a link with an expiry that is not a date gets the invalid-link answer',
+);
+const VERIFY_R8 = VERIFY('R8: an expired latest link is not passed over for an older live one');
+const VERIFY_R9 = VERIFY(
+  'R9: an expired link gets the invalid-link answer on an already verified account',
+);
+const VERIFY_R10 = VERIFY(
+  'R10: a legacy link redeemed a second after it expires gets the invalid-link answer',
+);
+/** The verification link's expiry check, as the fix writes it. */
+const VERIFY_EXPIRY_CHECK =
+  '  if (!(new Date(verificationToken.expiresAt).getTime() > Date.now())) {';
 const R5 = (row) => `a password signs in only an account that signs in with a password ${row}`;
 const R5A = (provider) =>
   R5(`R5a: a ${provider} account holding a password gets the answer an unknown e-mail gets`);
@@ -788,10 +809,58 @@ const MUTANTS = [
     id: 'M17',
     name: 'a verification link is accepted after it expires',
     file: AUTH_SERVICE,
-    find: '  if (!verificationToken || !(new Date(verificationToken.expiresAt).getTime() > Date.now())) {',
-    replace: '  if (!verificationToken) {',
+    find: VERIFY_EXPIRY_CHECK,
+    replace: '  if (false) {',
     run: VERIFY_EXPIRY_SPEC,
     kills: [VERIFY_R3],
+  },
+  {
+    id: 'M18',
+    name: 'a legacy verification link is accepted after it expires',
+    file: AUTH_SERVICE,
+    find: '  if (!verificationToken) {\n    verificationToken = await findToken(',
+    replace:
+      '  if (verificationToken && !(new Date(verificationToken.expiresAt).getTime() > Date.now())) {\n' +
+      '    return null;\n  }\n  if (!verificationToken) {\n    return await findToken(',
+    run: VERIFY_EXPIRY_SPEC,
+    kills: [VERIFY_R10],
+  },
+  {
+    id: 'M19',
+    name: 'an expired latest verification link is passed over for an older live one',
+    file: AUTH_SERVICE,
+    find: '    latestAuthTokenOptions,\n  );\n\n  if (!verificationToken) {',
+    replace: '    { sort: { expiresAt: -1 } },\n  );\n\n  if (!verificationToken) {',
+    run: VERIFY_EXPIRY_SPEC,
+    kills: [VERIFY_R8],
+  },
+  {
+    id: 'M20',
+    name: 'a verification link is accepted at the instant it expires',
+    file: AUTH_SERVICE,
+    find: VERIFY_EXPIRY_CHECK,
+    replace: '  if (!(new Date(verificationToken.expiresAt).getTime() >= Date.now())) {',
+    run: VERIFY_EXPIRY_SPEC,
+    kills: [VERIFY_R4],
+  },
+  {
+    id: 'M21',
+    name: 'a verification link with an unreadable expiry is accepted',
+    file: AUTH_SERVICE,
+    find: VERIFY_EXPIRY_CHECK,
+    replace: '  if (new Date(verificationToken.expiresAt).getTime() <= Date.now()) {',
+    run: VERIFY_EXPIRY_SPEC,
+    kills: [VERIFY_R5, VERIFY_R6],
+  },
+  {
+    id: 'M22',
+    name: 'an expired verification link is accepted on an already verified account',
+    file: AUTH_SERVICE,
+    find: VERIFY_EXPIRY_CHECK,
+    replace:
+      '  if (!user.emailVerified && !(new Date(verificationToken.expiresAt).getTime() > Date.now())) {',
+    run: VERIFY_EXPIRY_SPEC,
+    kills: [VERIFY_R9],
   },
   // Console #318, continued.
   {

@@ -145,7 +145,11 @@ const findEmailVerificationToken = async (user) => {
     );
   }
 
-  if (!verificationToken || !(new Date(verificationToken.expiresAt).getTime() > Date.now())) {
+  if (!verificationToken) {
+    return null;
+  }
+  if (!(new Date(verificationToken.expiresAt).getTime() > Date.now())) {
+    logger.warn('[verifyEmail] [Email verification link expired]');
     return null;
   }
   return verificationToken;
