@@ -292,8 +292,6 @@
   "com_endpoint_google_topp": "Top-p changes how the model selects tokens for output. Tokens are selected from most K (see topK parameter) probable to least until the sum of their probabilities equals the top-p value.",
   "com_endpoint_google_use_search_grounding": "Use Google's search grounding feature to enhance responses with real-time web search results. This enables models to access current information and provide more accurate, up-to-date answers.",
   "com_endpoint_google_use_url_context": "Let the model read URLs you include in your message using Google's URL Context tool (web pages, images, and PDFs). YouTube links are handled separately via native video understanding, since the URL Context tool does not support YouTube.",
-  "com_endpoint_instructions_assistants": "Override Instructions",
-  "com_endpoint_instructions_assistants_placeholder": "Overrides the instructions of the assistant. This is useful for modifying the behavior on a per-run basis.",
   "com_endpoint_max_output_tokens": "Max Output Tokens",
   "com_endpoint_message": "Message",
   "com_endpoint_message_new": "Message {{0}}",
