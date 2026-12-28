@@ -190,15 +190,15 @@ describe('spreadsheet bounds, through the real parser process', () => {
        * stalled child that outlived the row would keep a core busy. */
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const childProcess = require('node:child_process') as typeof import('node:child_process');
-      const realFork = childProcess.fork;
+      const realSpawn = childProcess.spawn;
       const children: ChildProcess[] = [];
-      const fork = jest.spyOn(childProcess, 'fork').mockImplementation(((
-        ...args: Parameters<typeof realFork>
+      const spawn = jest.spyOn(childProcess, 'spawn').mockImplementation(((
+        ...args: Parameters<typeof realSpawn>
       ) => {
-        const child = realFork(...args);
+        const child = realSpawn(...args);
         children.push(child);
         return child;
-      }) as typeof realFork);
+      }) as typeof realSpawn);
       let watchdog: NodeJS.Timeout | undefined;
       try {
         const parser = (await loadParser())(
@@ -218,7 +218,7 @@ describe('spreadsheet bounds, through the real parser process', () => {
         expect(children[0].signalCode ?? children[0].exitCode).not.toBeNull();
       } finally {
         clearTimeout(watchdog);
-        fork.mockRestore();
+        spawn.mockRestore();
         for (const child of children) child.kill('SIGKILL');
       }
     });

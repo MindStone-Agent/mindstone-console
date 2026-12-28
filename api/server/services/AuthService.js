@@ -57,6 +57,7 @@ const {
   AccountBannedError,
   isAccountBannedError,
 } = require('~/server/services/MindStone/accountState');
+const { PASSWORD_HASH_ROUNDS } = require('~/server/services/MindStone/passwordHash');
 const accountIsBanned = require('~/cache/accountBan');
 const { getAppConfig } = require('~/server/services/Config');
 const { sendEmail } = require('~/server/utils');
@@ -117,8 +118,13 @@ const settlePasswordResetDeliveries = async () => {
   }
 };
 
+/**
+ * The account's latest verification link: a typed one, else an untyped legacy one. A verification
+ * link is accepted only before it expires, and an expired latest link is not passed over for an
+ * older one.
+ */
 const findEmailVerificationToken = async (user) => {
-  const typedToken = await findToken(
+  let verificationToken = await findToken(
     {
       userId: user._id,
       email: user.email,
@@ -127,19 +133,26 @@ const findEmailVerificationToken = async (user) => {
     latestAuthTokenOptions,
   );
 
-  if (typedToken) {
-    return typedToken;
+  if (!verificationToken) {
+    verificationToken = await findToken(
+      {
+        userId: user._id,
+        email: user.email,
+        identifier: null,
+        type: null,
+      },
+      latestAuthTokenOptions,
+    );
   }
 
-  return await findToken(
-    {
-      userId: user._id,
-      email: user.email,
-      identifier: null,
-      type: null,
-    },
-    latestAuthTokenOptions,
-  );
+  if (!verificationToken) {
+    return null;
+  }
+  if (!(new Date(verificationToken.expiresAt).getTime() > Date.now())) {
+    logger.warn('[verifyEmail] [Email verification link expired]');
+    return null;
+  }
+  return verificationToken;
 };
 
 const deleteEmailVerificationTokens = (user) =>
@@ -465,7 +478,7 @@ const registerUser = async (user, additionalData = {}) => {
     // Tenant administrators must be provisioned through a trusted administrative flow.
     const isFirstRegisteredUser = !tenantId && (await countUsers()) === 0;
 
-    const salt = bcrypt.genSaltSync(10);
+    const salt = bcrypt.genSaltSync(PASSWORD_HASH_ROUNDS);
     const newUserData = {
       provider: provider ?? 'local',
       email,
@@ -633,7 +646,7 @@ const resetPassword = async (userId, token, password) => {
       getUserById,
       compareToken: (candidate, storedHash) => bcrypt.compareSync(candidate, storedHash),
       unmatchedTokenHash: UNMATCHED_RESET_TOKEN_HASH,
-      hashPassword: (newPassword) => bcrypt.hashSync(newPassword, 10),
+      hashPassword: (newPassword) => bcrypt.hashSync(newPassword, PASSWORD_HASH_ROUNDS),
       /** MindStone Console #160: a password the person chose themselves clears a temporary one. */
       updateUser: (id, update, expectedState) =>
         updateUser(id, { ...update, mustChangePassword: false }, expectedState),
