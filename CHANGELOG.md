@@ -20,6 +20,7 @@ Needs **MindStone-Agent** with #491 (Teams links); with an older gateway, the Te
 - Changing an account's role tells the gateway, so a linked Teams account's default agent follows the new role.
 - The Teams card names the Teams account that linked, and says so when the agent chosen for Teams is no longer available.
 - **Reset your Teams conversation's classification level from the Teams card.** With data classification on, the card offers **Reset the classification level**, with a confirm step, for the agent your Teams chat uses (not while Teams replies wait for approval, when the shared agent answers). The chat then continues in a fresh session, so its earlier messages aren't sent to the model as chat history; recall can still bring earlier messages back, and it isn't checked against classification levels yet. It goes through `/api/mindstone-teams/agents/<id>/classification/reset` to the gateway.
+
 ## [0.2.15-beta] - 2026-12-28
 
 Tested with **MindStone-Agent 0.3.20-beta**.
