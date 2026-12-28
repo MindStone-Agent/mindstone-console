@@ -12,8 +12,19 @@ const loadAgent = (params) =>
     getAccessibleMCPServers,
   });
 
+/**
+ * A request sets no run instructions on the agents endpoint: its `instructions` is left out of the
+ * model parameters, both the ones the agent is built from and the ones the run is given.
+ */
 const buildOptions = (req, endpoint, parsedBody, endpointType) => {
-  const { spec, iconURL, agent_id, chatProjectId, ...model_parameters } = parsedBody;
+  const {
+    spec,
+    iconURL,
+    agent_id,
+    chatProjectId,
+    instructions: _requestInstructions,
+    ...model_parameters
+  } = parsedBody;
   const agentPromise = loadAgent({
     req,
     spec,
