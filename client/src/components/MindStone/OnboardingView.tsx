@@ -15,15 +15,17 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request } from 'librechat-data-provider';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { EnterpriseKind, EnterpriseRegistered, ProviderTest } from './EnterpriseEndpointForm';
 import type { TranslationKeys } from '~/hooks';
 import type { ChangeableStep } from './steps';
 import type { StatusSteps } from './steps';
 import EnterpriseEndpointForm, { TestResult, testProvider } from './EnterpriseEndpointForm';
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
+import { useClearSetupChat, useSetupChatLists } from './setupChatReady';
 import TeamsConnector, { type TeamsStatusRow } from './TeamsConnector';
 import { changeableStep, linkableStep, returnPage } from './steps';
+import { setupHelloState } from './setupHello';
 import { useLocalize } from '~/hooks';
 
 type Preset = {
@@ -222,6 +224,20 @@ function errorText(error: unknown): string | undefined {
 export default function MindStoneOnboardingView() {
   const localize = useLocalize();
   const navigate = useNavigate();
+  const clearChat = useClearSetupChat();
+  // Start a chat goes on only while this page is open and still at the address it was clicked on.
+  const location = useLocation();
+  const currentLocation = useRef(location.key);
+  currentLocation.current = location.key;
+  const onSetup = useRef(true);
+  useEffect(() => {
+    onSetup.current = true;
+    return () => {
+      onSetup.current = false;
+    };
+  }, []);
+  // The chat's lists, so the first chat opens ready to send.
+  useSetupChatLists();
   const [searchParams] = useSearchParams();
   const [step, setStep] = useState<Step>('access');
   // Where the access step continues to: a step the settings page linked to, or the provider.
@@ -826,14 +842,18 @@ export default function MindStoneOnboardingView() {
    * a read-only admin, who can't change them, still gets to the chat.
    */
   const startChat = async () => {
+    const clickedAt = currentLocation.current;
     if (!(await turnOffAccess()) && permissions?.advancedSettings !== false) return;
-    // The chat form sends ?prompt= itself when submit=true (hooks/Input/useQueryParams),
-    // so the first chat opens with a hello and the agent's answer.
-    const query = new URLSearchParams({
-      prompt: localize('com_mindstone_onb_first_message'),
-      submit: 'true',
-    });
-    navigate(`/c/new?${query.toString()}`);
+    // Turning access off waits for the gateway. If the person left setup meanwhile, or setup is no longer at
+    // the address it was clicked on, Start a chat stops here: no chat is opened and no hello is sent.
+    if (!onSetup.current || currentLocation.current !== clickedAt) return;
+    // Then the chat opens, as a new chat (the chat page's own conversation is cleared first). If its
+    // lists are in by then (setupChatReady), the chat page sends the first hello itself, once, so the
+    // agent answers first; if they aren't, or they failed, the hello is in the message box for the
+    // person to send. It comes from this navigation's state (hooks/Input/useSetupHello), never from the
+    // address: a link only fills the box.
+    clearChat();
+    navigate('/c/new', { state: setupHelloState() });
   };
 
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';

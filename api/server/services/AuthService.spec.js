@@ -13,6 +13,8 @@ jest.mock('librechat-data-provider', () => ({
 jest.mock('@librechat/api', () => {
   const shouldUseSecureCookie = jest.fn(() => false);
   return {
+    ...jest.requireActual('../../../packages/api/src/auth/resetRequest'),
+    ...jest.requireActual('../../../packages/api/src/auth/passwordReset'),
     isEnabled: jest.fn((val) => val === 'true' || val === true),
     checkEmailConfig: jest.fn(),
     isEmailDomainAllowed: jest.fn(),
@@ -114,6 +116,8 @@ jest.mock('~/strategies/validators', () => ({
     })),
   },
 }));
+/** Console #316: the ban read is the minting door's; no account here is banned. */
+jest.mock('~/cache/accountBan', () => jest.fn().mockResolvedValue(false));
 jest.mock('~/server/services/Config', () => ({ getAppConfig: jest.fn() }));
 jest.mock('~/server/utils', () => ({ sendEmail: jest.fn() }));
 
@@ -148,6 +152,7 @@ let bcrypt;
 let setOpenIDAuthTokens;
 let storeOpenIDSession;
 let requestPasswordReset;
+let settlePasswordResetDeliveries;
 let registerUser;
 let resetPassword;
 let deleteAllUserSessions;
@@ -193,6 +198,7 @@ jest.isolateModules(() => {
     setOpenIDAuthTokens,
     storeOpenIDSession,
     requestPasswordReset,
+    settlePasswordResetDeliveries,
     registerUser,
     resetPassword,
     resendVerificationEmail,
@@ -756,6 +762,8 @@ describe('verifyEmail public response handling', () => {
   const email = 'user@example.com';
   const encodedEmail = encodeURIComponent(email);
   const invalidEmailVerificationMessage = 'Invalid or expired email verification token';
+  /** A verification link's expiry 15 minutes from now: these rows hold a live link. */
+  const live = () => new Date(Date.now() + 900000);
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -785,6 +793,7 @@ describe('verifyEmail public response handling', () => {
       userId: 'user-id',
       email,
       token: bcrypt.hashSync('real-token', 10),
+      expiresAt: live(),
     });
 
     const invalidTokenResult = await verifyEmail({
@@ -800,7 +809,12 @@ describe('verifyEmail public response handling', () => {
   it('verifies an unverified account when the token is valid', async () => {
     const hashedToken = bcrypt.hashSync('real-token', 10);
     findUser.mockResolvedValue({ _id: 'user-id', email, emailVerified: false });
-    findToken.mockResolvedValue({ userId: 'user-id', email, token: hashedToken });
+    findToken.mockResolvedValue({
+      userId: 'user-id',
+      email,
+      token: hashedToken,
+      expiresAt: live(),
+    });
     updateUser.mockResolvedValue({ _id: 'user-id', emailVerified: true });
 
     const result = await verifyEmail({ body: { email: encodedEmail, token: 'real-token' } });
@@ -822,7 +836,12 @@ describe('verifyEmail public response handling', () => {
   it('returns the generic error when a valid verification update fails', async () => {
     const hashedToken = bcrypt.hashSync('real-token', 10);
     findUser.mockResolvedValue({ _id: 'user-id', email, emailVerified: false });
-    findToken.mockResolvedValue({ userId: 'user-id', email, token: hashedToken });
+    findToken.mockResolvedValue({
+      userId: 'user-id',
+      email,
+      token: hashedToken,
+      expiresAt: live(),
+    });
     updateUser.mockResolvedValue(null);
 
     const result = await verifyEmail({ body: { email: encodedEmail, token: 'real-token' } });
@@ -835,7 +854,12 @@ describe('verifyEmail public response handling', () => {
   it('allows idempotent success only when an already verified account presents a valid token', async () => {
     const hashedToken = bcrypt.hashSync('real-token', 10);
     findUser.mockResolvedValue({ _id: 'user-id', email, emailVerified: true });
-    findToken.mockResolvedValue({ userId: 'user-id', email, token: hashedToken });
+    findToken.mockResolvedValue({
+      userId: 'user-id',
+      email,
+      token: hashedToken,
+      expiresAt: live(),
+    });
 
     const result = await verifyEmail({ body: { email: encodedEmail, token: 'real-token' } });
 
@@ -857,6 +881,7 @@ describe('verifyEmail public response handling', () => {
 describe('requestPasswordReset', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    checkEmailConfig.mockReturnValue(true);
     isEmailDomainAllowed.mockReturnValue(true);
     getAppConfig.mockResolvedValue({
       registration: { allowedDomains: ['example.com'] },
@@ -888,6 +913,7 @@ describe('requestPasswordReset', () => {
 
     const req = { body: { email: 'user@example.com' }, ip: '127.0.0.1' };
     await requestPasswordReset(req);
+    await settlePasswordResetDeliveries();
 
     expect(resolveAppConfigForUser).toHaveBeenCalledWith(getAppConfig, user);
   });
@@ -897,7 +923,9 @@ describe('requestPasswordReset', () => {
 
     const req = { body: { email: 'user@example.com' }, ip: '127.0.0.1' };
     await requestPasswordReset(req);
+    await settlePasswordResetDeliveries();
 
+    expect(findUser).toHaveBeenCalled();
     expect(resolveAppConfigForUser).not.toHaveBeenCalled();
   });
 
@@ -913,17 +941,21 @@ describe('requestPasswordReset', () => {
 
     const req = { body: { email: 'user@example.com' }, ip: '127.0.0.1' };
     const result = await requestPasswordReset(req);
+    await settlePasswordResetDeliveries();
 
     expect(result).not.toBeInstanceOf(Error);
     expect(result.message).toContain('If an account with that email exists');
+    expect(createToken).not.toHaveBeenCalled();
   });
 
   it('should only delete existing password reset tokens when issuing a new reset link', async () => {
     const user = { _id: 'user-reset', email: 'user@example.com' };
     findUser.mockResolvedValue(user);
+    checkEmailConfig.mockReturnValue(true);
 
     const req = { body: { email: 'user@example.com' }, ip: '127.0.0.1' };
     await requestPasswordReset(req);
+    await settlePasswordResetDeliveries();
 
     expect(deleteTokens).toHaveBeenCalledWith({
       userId: user._id,
@@ -938,6 +970,7 @@ describe('requestPasswordReset', () => {
     expect(createToken).toHaveBeenCalledWith(
       expect.objectContaining({
         userId: user._id,
+        email: 'user@example.com',
         type: 'password_reset',
       }),
     );
@@ -945,9 +978,17 @@ describe('requestPasswordReset', () => {
 });
 
 describe('resetPassword', () => {
+  /** A password reset names its account by one 24-hex id. */
+  const RESET_USER_ID = '6b3086ec2f1d4a0b9c8e7f61';
+
   beforeEach(() => {
     jest.clearAllMocks();
     checkEmailConfig.mockReturnValue(false);
+    getUserById.mockResolvedValue({
+      _id: 'user-reset',
+      email: 'user@example.com',
+      provider: 'local',
+    });
   });
 
   it('should only accept password reset tokens for password reset', async () => {
@@ -959,23 +1000,23 @@ describe('resetPassword', () => {
       if (query.type === null && query.email === null && query.identifier === null) {
         return null;
       }
-      return { token: verificationHash, userId: 'user-reset', email: 'user@example.com' };
+      return { token: verificationHash, userId: RESET_USER_ID, email: 'user@example.com' };
     });
     updateUser.mockResolvedValue({ email: 'user@example.com' });
 
-    const result = await resetPassword('user-reset', 'verification-token', 'new-password');
+    const result = await resetPassword(RESET_USER_ID, 'verification-token', 'new-password');
 
     expect(result).toBeInstanceOf(Error);
     expect(findToken).toHaveBeenCalledWith(
       {
-        userId: 'user-reset',
+        userId: RESET_USER_ID,
         type: 'password_reset',
       },
       { sort: { createdAt: -1 } },
     );
     expect(findToken).toHaveBeenCalledWith(
       {
-        userId: 'user-reset',
+        userId: RESET_USER_ID,
         email: null,
         identifier: null,
         type: null,
@@ -990,17 +1031,19 @@ describe('resetPassword', () => {
     const resetHash = bcrypt.hashSync('reset-token', 10);
     findToken.mockResolvedValue({
       token: resetHash,
-      userId: 'user-reset',
+      userId: RESET_USER_ID,
+      email: 'user@example.com',
       type: 'password_reset',
+      expiresAt: new Date(Date.now() + 900000),
     });
     updateUser.mockResolvedValue({ email: 'user@example.com' });
 
-    const result = await resetPassword('user-reset', 'reset-token', 'new-password');
+    const result = await resetPassword(RESET_USER_ID, 'reset-token', 'new-password');
 
     expect(result).toEqual({ message: 'Password reset was successful' });
     expect(findToken).toHaveBeenCalledWith(
       {
-        userId: 'user-reset',
+        userId: RESET_USER_ID,
         type: 'password_reset',
       },
       { sort: { createdAt: -1 } },
@@ -1013,19 +1056,29 @@ describe('resetPassword', () => {
 
   it('clears a temporary password and ends every session from before the reset (MindStone Console #160)', async () => {
     const resetHash = bcrypt.hashSync('reset-token', 10);
-    findToken.mockResolvedValue({ token: resetHash, userId: 'user-reset', type: 'password_reset' });
+    findToken.mockResolvedValue({
+      token: resetHash,
+      userId: RESET_USER_ID,
+      email: 'user@example.com',
+      type: 'password_reset',
+      expiresAt: new Date(Date.now() + 900000),
+    });
     updateUser.mockResolvedValue({ email: 'user@example.com' });
 
-    await resetPassword('user-reset', 'reset-token', 'new-password');
+    await resetPassword(RESET_USER_ID, 'reset-token', 'new-password');
 
     expect(updateUser).toHaveBeenCalledWith(
-      'user-reset',
-      expect.objectContaining({ mustChangePassword: false }),
+      RESET_USER_ID,
+      expect.objectContaining({
+        mustChangePassword: false,
+        credentialsChangedAt: expect.any(Date),
+      }),
+      { email: 'user@example.com', credentialsChangedAt: null },
     );
-    expect(deleteAllUserSessions).toHaveBeenCalledWith({ userId: 'user-reset' });
+    expect(deleteAllUserSessions).toHaveBeenCalledWith({ userId: RESET_USER_ID });
   });
 
-  it('should accept legacy reset tokens without affecting verification-shaped tokens', async () => {
+  it('refuses a legacy reset token that stores no e-mail, and changes nothing', async () => {
     const legacyResetHash = bcrypt.hashSync('legacy-reset-token', 10);
     findToken.mockImplementation(async (query) => {
       if (query.type === 'password_reset') {
@@ -1034,38 +1087,19 @@ describe('resetPassword', () => {
       if (query.type === null && query.email === null && query.identifier === null) {
         return {
           token: legacyResetHash,
-          userId: 'user-reset',
+          userId: RESET_USER_ID,
         };
       }
       return null;
     });
     updateUser.mockResolvedValue({ email: 'user@example.com' });
 
-    const result = await resetPassword('user-reset', 'legacy-reset-token', 'new-password');
+    const result = await resetPassword(RESET_USER_ID, 'legacy-reset-token', 'new-password');
 
-    expect(result).toEqual({ message: 'Password reset was successful' });
-    expect(findToken).toHaveBeenCalledWith(
-      {
-        userId: 'user-reset',
-        type: 'password_reset',
-      },
-      { sort: { createdAt: -1 } },
-    );
-    expect(findToken).toHaveBeenCalledWith(
-      {
-        userId: 'user-reset',
-        email: null,
-        identifier: null,
-        type: null,
-      },
-      { sort: { createdAt: -1 } },
-    );
-    expect(deleteTokens).toHaveBeenCalledWith({
-      token: legacyResetHash,
-      email: null,
-      identifier: null,
-      type: null,
-    });
+    expect(result).toBeInstanceOf(Error);
+    expect(updateUser).not.toHaveBeenCalled();
+    expect(deleteTokens).not.toHaveBeenCalled();
+    expect(deleteAllUserSessions).not.toHaveBeenCalled();
   });
 });
 
@@ -1089,6 +1123,7 @@ describe('verifyEmail', () => {
           email: user.email,
           token: verificationHash,
           type: 'email_verification',
+          expiresAt: new Date(Date.now() + 900000),
         };
       }
       return null;
@@ -1137,6 +1172,7 @@ describe('verifyEmail', () => {
           userId: user._id,
           email: user.email,
           token: verificationHash,
+          expiresAt: new Date(Date.now() + 900000),
         };
       }
       return null;
