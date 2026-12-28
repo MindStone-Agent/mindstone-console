@@ -648,6 +648,36 @@ describe('the push (MindStone-Agent #786)', () => {
     expect(JSON.stringify(logger.error.mock.calls)).not.toContain(admins.a);
   });
 
+  it('a ban store that cannot be read fails the push and sends nothing, for the ban cache and the ban log (console #376, #378)', async () => {
+    const { breakBanStore, mendBanStore, storeDetailsLogged } = require('~/test/banStoreDown');
+    // One Admin's record only: the other Admin's reads answer, so the push fails on the read it can't make.
+    const unreadable = [
+      ['the ban cache', (key) => key === `ban-cache-v2:user:${admins.a}`],
+      ['the ban log', (key) => key === `BANS:${admins.a}`],
+    ];
+    for (const [store, keys] of unreadable) {
+      seen = [];
+      logger.error.mockClear();
+      breakBanStore({ keys });
+      try {
+        await expect(sender.listTeamsAdmins()).rejects.toThrow();
+        expect(await sender.pushTeamsAdmins()).toBe('failed');
+        expect(await sender.requestTeamsAdminsPush()).toBe('failed');
+      } finally {
+        mendBanStore();
+      }
+      expect({ store, sent: seen.length }).toEqual({ store, sent: 0 });
+      const logged = JSON.stringify(logger.error.mock.calls);
+      expect(logged).toContain('the push failed');
+      expect(logged).not.toContain(admins.a);
+      expect(logged).not.toContain(admins.b);
+      expect(storeDetailsLogged(logger)).toEqual([]);
+    }
+    // With the store back, the next push is sent, with both Admins.
+    expect(await sender.pushTeamsAdmins()).toBe('pushed');
+    expect(received(seen[0]).body.admins).toEqual([admins.a, admins.b].sort());
+  });
+
   it('pushes never overlap: asks made while one runs share the one push that follows it', async () => {
     let release;
     const held = new Promise((resolve) => {
