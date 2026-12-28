@@ -344,7 +344,9 @@ test.describe('a chat link sets no run instructions', () => {
       expect(runs[0].instructions ?? null).toBeNull();
       const stored = (await providerRequests(page)).filter(
         ({ method, path, body }) =>
-          method === 'POST' && path === '/v1/assistants' && body.name === `E2E link instructions R4b ${run}`,
+          method === 'POST' &&
+          path === '/v1/assistants' &&
+          body.name === `E2E link instructions R4b ${run}`,
       );
       expect(stored).toHaveLength(1);
       expect(stored[0].body.instructions).toBe(ASSISTANT_OWN);

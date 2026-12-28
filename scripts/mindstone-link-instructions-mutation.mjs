@@ -72,7 +72,8 @@ const build = (endpoint) => [
 /** A browser test, by the start of its title. */
 const browser = (prefix) => ['browser', BROWSER_SPEC, prefix];
 
-const LIST = "export const LINK_INSTRUCTION_FIELDS: readonly string[] = ['promptPrefix', 'instructions'];\n";
+const LIST =
+  "export const LINK_INSTRUCTION_FIELDS: readonly string[] = ['promptPrefix', 'instructions'];\n";
 const DESTRUCTURE = '    promptPrefix,\n    assistant_id,\n    endpointOption,\n';
 const RUN_BODY = '      promptPrefix,\n      endpointOption,\n      clientTimestamp,\n';
 /** The request's `instructions` read and passed to the run, as before. */
@@ -85,7 +86,8 @@ const takesInstructions = (file) => [
   {
     file,
     find: RUN_BODY,
-    replace: '      promptPrefix,\n      instructions,\n      endpointOption,\n      clientTimestamp,\n',
+    replace:
+      '      promptPrefix,\n      instructions,\n      endpointOption,\n      clientTimestamp,\n',
   },
 ];
 
@@ -94,14 +96,16 @@ const MUTANTS = [
   {
     id: 'M1',
     name: "a link's settings leave out instructions",
-    edits: [
-      { file: SETTINGS, find: LIST, replace: LIST.replace(", 'instructions'", '') },
-    ],
+    edits: [{ file: SETTINGS, find: LIST, replace: LIST.replace(", 'instructions'", '') }],
     kills: [
       settings('names every link setting as either run instructions or a setting a link keeps'),
       settings('the run instruction fields are promptPrefix and instructions'),
-      settings('leaves out instructions on its own and with every other setting, on every endpoint'),
-      settings('leaves out both instruction fields from an Assistants link and keeps its other settings'),
+      settings(
+        'leaves out instructions on its own and with every other setting, on every endpoint',
+      ),
+      settings(
+        'leaves out both instruction fields from an Assistants link and keeps its other settings',
+      ),
       browser('R1:'),
       browser('R2:'),
     ],
@@ -109,14 +113,16 @@ const MUTANTS = [
   {
     id: 'M2',
     name: "a link's settings leave out promptPrefix",
-    edits: [
-      { file: SETTINGS, find: LIST, replace: LIST.replace("'promptPrefix', ", '') },
-    ],
+    edits: [{ file: SETTINGS, find: LIST, replace: LIST.replace("'promptPrefix', ", '') }],
     kills: [
       settings('names every link setting as either run instructions or a setting a link keeps'),
       settings('the run instruction fields are promptPrefix and instructions'),
-      settings('leaves out promptPrefix on its own and with every other setting, on every endpoint'),
-      settings('leaves out both instruction fields from an Assistants link and keeps its other settings'),
+      settings(
+        'leaves out promptPrefix on its own and with every other setting, on every endpoint',
+      ),
+      settings(
+        'leaves out both instruction fields from an Assistants link and keeps its other settings',
+      ),
       prefixSettings('leave out promptPrefix and keep the other settings'),
       prefixSettings('leave out promptPrefix when it is the only setting'),
       browser('R1:'),
@@ -150,9 +156,7 @@ const MUTANTS = [
   {
     id: 'M6',
     name: "the agents endpoint's model parameters leave out a request's instructions",
-    edits: [
-      { file: AGENTS_BUILD, find: '    instructions: _requestInstructions,\n', replace: '' },
-    ],
+    edits: [{ file: AGENTS_BUILD, find: '    instructions: _requestInstructions,\n', replace: '' }],
     kills: [
       build('the agents endpoint'),
       build('the agents endpoint with an ephemeral agent'),
@@ -359,9 +363,7 @@ function runBrowserTests(prefixes) {
         error.stack ?? (index === 0 ? (result?.error?.stack ?? result?.error?.message) : ''),
       ),
     }));
-    const assertion = errors.some(
-      (error) => /expect\(/.test(error.message) && inSpec(error.stack),
-    );
+    const assertion = errors.some((error) => /expect\(/.test(error.message) && inSpec(error.stack));
     byPrefix.set(prefix, {
       ran: result?.status !== 'skipped' && result !== undefined,
       result: {
@@ -486,7 +488,9 @@ for (const mutant of selected) {
     );
   } else {
     survivors.push(mutant);
-    console.log(`SURVIVED ${mutant.id} ${mutant.name} (${kills.length}/${rows.length} named tests failed)`);
+    console.log(
+      `SURVIVED ${mutant.id} ${mutant.name} (${kills.length}/${rows.length} named tests failed)`,
+    );
   }
   for (const [kind, file, name, ran, result] of rows) {
     console.log(
