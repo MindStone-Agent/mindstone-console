@@ -71,6 +71,10 @@ const { getOpenAIClient } = require('./helpers');
 const chatV1 = async (req, res) => {
   const appConfig = req.config;
 
+  /**
+   * A request sets no run instructions: its `instructions` is not read, so the run keeps the
+   * assistant's own, and the conversation sent back carries none.
+   */
   const {
     text,
     model,
@@ -78,7 +82,6 @@ const chatV1 = async (req, res) => {
     files = [],
     promptPrefix,
     assistant_id,
-    instructions,
     endpointOption,
     thread_id: _thread_id,
     messageId: _messageId,
@@ -376,7 +379,6 @@ const chatV1 = async (req, res) => {
       assistant_id,
       model,
       promptPrefix,
-      instructions,
       endpointOption,
       clientTimestamp,
     });
@@ -537,7 +539,6 @@ const chatV1 = async (req, res) => {
         conversationId,
         endpoint,
         promptPrefix: promptPrefix,
-        instructions: instructions,
         assistant_id,
         // model,
       };
