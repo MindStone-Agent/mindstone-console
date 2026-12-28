@@ -1,7 +1,10 @@
 /**
- * The Models page (MindStone-Agent #297): the default model, each agent's
- * model, the vision model and how long conversations get before older
- * messages are dropped or summarized, as controls instead of raw config.
+ * The Models page (MindStone-Agent #297, #534): the models agents may use
+ * (routing.availableModels), the default model for new agents, the vision
+ * model and how long conversations get before older messages are dropped or
+ * summarized, as controls instead of raw config. Each agent's own model is
+ * shown read only, flagged when it is outside the saved list, and the page
+ * says which agents use the default.
  * Every save is a patch of one config section through the admin proxy
  * (PATCH config/<section>, with the etag read with the config), so the
  * gateway applies its own checks. The session reload size is the one setting
@@ -18,6 +21,7 @@ import type {
   ModelConfig,
   BackgroundKey,
   LengthSettings,
+  AvailableChoice,
   BackgroundModels,
 } from './modelSettings';
 import type { TranslationKeys } from '~/hooks';
@@ -26,19 +30,32 @@ import {
   readLength,
   imageModels,
   lengthPatch,
-  agentsPatch,
+  modelAllowed,
   usableModels,
+  withProvider,
   lengthProblem,
+  newAgentModel,
   PERCENT_RANGE,
+  providerLabel,
   readResumeCap,
   readBackground,
   BACKGROUND_KEYS,
   backgroundPatch,
+  followsDefaultModel,
+  readAvailableChoice,
+  readAvailableModels,
+  AVAILABLE_MODELS_MAX,
   BACKGROUND_MODEL_MAX,
+  availableModelsNote,
+  availableModelsPatch,
   backgroundModelProblem,
+  availableModelsProblem,
 } from './modelSettings';
 import AdvancedRetry, { refusalReason, unlocksWithAdvanced } from './AdvancedRetry';
+import { describedAgents, menuAgentName } from './AgentDescriptions';
+import { modelsByProvider } from './agents/ModelChoice';
 import { CONFIRMATION } from './confirmation';
+import { agentsPageLink } from './agentsPage';
 import { visibleText } from './visibleText';
 import UnlockBanner from './UnlockBanner';
 import { useLocalize } from '~/hooks';
@@ -49,8 +66,10 @@ const field = 'w-full rounded border border-border-medium bg-surface-secondary p
 const primary = 'rounded bg-surface-submit px-4 py-2 text-white disabled:opacity-50';
 
 type Result = { ok: boolean; text: string };
-type SectionKey = 'default' | 'agents' | 'vision' | 'background' | 'length' | 'resume';
-const SECTIONS: SectionKey[] = ['default', 'agents', 'vision', 'background', 'length', 'resume'];
+type SectionKey = 'available' | 'default' | 'vision' | 'background' | 'length' | 'resume';
+const SECTIONS: SectionKey[] = ['available', 'default', 'vision', 'background', 'length', 'resume'];
+/** An agent as GET /admin/status reports it: its id and the name from its identity file. */
+type StatusAgent = { agentId?: unknown; name?: unknown };
 /**
  * The sections whose 403 asks for advanced settings inline instead of pointing at the banner, and
  * the config paths a refusal must name for the prompt to help. The retry rebuilds its patch from
@@ -79,6 +98,7 @@ type Refusal = {
 
 /** What a changed config path is called on this page. */
 const PATH_LABELS: Record<string, TranslationKeys> = {
+  'routing.availableModels': 'com_mindstone_models_available',
   'routing.defaultModel': 'com_mindstone_models_default',
   'routing.visionModel': 'com_mindstone_models_vision',
   'routing.backgroundDecisionModel': 'com_mindstone_models_bg_decision',
@@ -97,8 +117,6 @@ function useChangeLabel() {
   const localize = useLocalize();
   return useCallback(
     (path: string) => {
-      const agent = /^agents\.([^.]+)\.defaultModel$/.exec(path);
-      if (agent) return localize('com_mindstone_models_agent_named', { 0: visibleText(agent[1]) });
       const key = PATH_LABELS[path];
       return key ? localize(key) : visibleText(path);
     },
@@ -106,14 +124,30 @@ function useChangeLabel() {
   );
 }
 
-/** A model the config names that isn't in the registered list stays selectable, and says so. */
-function ModelOptions({ ids, current }: { ids: string[]; current: string }) {
+/**
+ * A model the config names that isn't in the list offered stays selectable, and says why: not
+ * offered by the providers now, or (with `usable`) offered but not in the available models.
+ */
+function ModelOptions({
+  ids,
+  current,
+  usable,
+}: {
+  ids: string[];
+  current: string;
+  usable?: string[];
+}) {
   const localize = useLocalize();
   return (
     <>
       {current !== '' && !ids.includes(current) && (
         <option value={current}>
-          {localize('com_mindstone_models_not_listed', { 0: visibleText(current) })}
+          {localize(
+            usable?.includes(current)
+              ? 'com_mindstone_models_not_available'
+              : 'com_mindstone_models_not_listed',
+            { 0: visibleText(current) },
+          )}
         </option>
       )}
       {ids.map((id) => (
@@ -235,8 +269,9 @@ export default function MindStoneModelsView() {
   /** The section whose save was refused for want of advanced settings, asking inline. */
   const [askAdvanced, setAskAdvanced] = useState<SectionKey | null>(null);
 
+  const [statusAgents, setStatusAgents] = useState<StatusAgent[] | undefined>(undefined);
+  const [available, setAvailable] = useState<AvailableChoice>(readAvailableChoice(null));
   const [defaultModel, setDefaultModel] = useState('');
-  const [agentChoices, setAgentChoices] = useState<Record<string, string>>({});
   const [visionModel, setVisionModel] = useState('');
   const [background, setBackground] = useState<BackgroundModels>(readBackground(null));
   const [length, setLength] = useState<LengthSettings>(readLength(null));
@@ -244,14 +279,10 @@ export default function MindStoneModelsView() {
 
   /** Each section's controls, from the stored config. */
   const resetSection = useCallback((section: SectionKey, next: ModelConfig) => {
+    if (section === 'available') setAvailable(readAvailableChoice(next));
     if (section === 'default') setDefaultModel(next.routing?.defaultModel ?? '');
     if (section === 'vision') setVisionModel(next.routing?.visionModel ?? '');
     if (section === 'background') setBackground(readBackground(next));
-    if (section === 'agents') {
-      setAgentChoices(
-        Object.fromEntries(agentIds(next).map((id) => [id, next.agents?.[id]?.defaultModel ?? ''])),
-      );
-    }
     if (section === 'length') setLength(readLength(next));
     if (section === 'resume') setResumeCap(readResumeCap(next));
   }, []);
@@ -273,6 +304,11 @@ export default function MindStoneModelsView() {
   }, []);
 
   const load = useCallback(async () => {
+    // The agents' names, for saying which agents use the default model. Without them, ids are named.
+    request
+      .get<{ system?: { agents?: StatusAgent[] } }>(`${BASE}/status`)
+      .then((status) => setStatusAgents(status?.system?.agents))
+      .catch(() => undefined);
     try {
       const [models, current] = await Promise.all([
         request.get<ModelsList>(`${BASE}/models`),
@@ -294,9 +330,49 @@ export default function MindStoneModelsView() {
     void load();
   }, [load]);
 
-  const usable = useMemo(() => usableModels(list).map((model) => model.id), [list]);
+  const usableListed = useMemo(() => usableModels(list), [list]);
+  const usable = useMemo(() => usableListed.map((model) => model.id), [usableListed]);
   const readsImages = useMemo(() => imageModels(list).map((model) => model.id), [list]);
-  const agents = agentIds(config);
+  /** The stored list: what the default model may be chosen from. */
+  const allowedList = useMemo(() => readAvailableModels(config), [config]);
+  const allowed = usable.filter((id) => modelAllowed(allowedList, id));
+  const storedDefault = config?.routing?.defaultModel ?? '';
+  const defaultOutsideList = storedDefault !== '' && !modelAllowed(allowedList, storedDefault);
+  /** What a new agent starts on, as the gateway picks it, when the stored default can't be that. */
+  const startModel = newAgentModel(allowed, storedDefault);
+  /**
+   * Each agent, by the name the model menu shows, with its own model, or null when it answers on
+   * the default model; flagged when its own model is outside the saved list (it keeps working).
+   */
+  const agentModels = useMemo(() => {
+    const described = describedAgents(config as Record<string, unknown> | null, statusAgents);
+    const names = new Map(described.map((agent) => [agent.id, agent.name]));
+    const ids = [...new Set([...described.map((agent) => agent.id), ...agentIds(config)])];
+    return ids.map((id) => {
+      const own = followsDefaultModel(config, id)
+        ? null
+        : (config?.agents?.[id]?.defaultModel ?? null);
+      return {
+        id,
+        name: visibleText(menuAgentName(id, names.get(id))),
+        own,
+        outsideList: own !== null && !modelAllowed(allowedList, own),
+      };
+    });
+  }, [config, statusAgents, allowedList]);
+  const followers = agentModels.filter((agent) => agent.own === null).map((agent) => agent.name);
+  /** The models the Available models card offers: the providers' own, then any others it lists. */
+  const availableOptions = useMemo(
+    () => [...new Set([...usable, ...(allowedList ?? []), ...available.ids])],
+    [usable, allowedList, available.ids],
+  );
+  /** The lists grouped by provider, as the Agents page groups its model choice. */
+  const everyGroups = useMemo(() => modelsByProvider(usableListed), [usableListed]);
+  const checklistGroups = useMemo(
+    () => modelsByProvider(availableOptions.map((id) => withProvider(id, list))),
+    [availableOptions, list],
+  );
+  const agentsLink = agentsPageLink();
 
   const save = async (key: SectionKey, section: string, patch: Record<string, unknown>) => {
     setBusy(key);
@@ -323,6 +399,13 @@ export default function MindStoneModelsView() {
       const current = await request.get<{ config: ModelConfig; etag?: string }>(`${BASE}/config`);
       // Only the saved section takes the stored values; edits not yet saved elsewhere stay.
       showConfig(current.config ?? {}, current.etag ?? null, [key]);
+      if (key === 'available') {
+        // An unsaved default the new list leaves out goes back to the stored one.
+        const saved = readAvailableModels(current.config ?? {});
+        setDefaultModel((chosen) =>
+          modelAllowed(saved, chosen) ? chosen : (current.config?.routing?.defaultModel ?? ''),
+        );
+      }
     } catch (error) {
       const response = (error as Refusal)?.response;
       let text = localize('com_mindstone_models_not_saved');
@@ -359,7 +442,9 @@ export default function MindStoneModelsView() {
   const lengthChanged =
     JSON.stringify(length) !== JSON.stringify(readLength(config)) &&
     Object.keys(pendingLength).length > 0;
-  const pendingAgents = agentsPatch(config, agentChoices);
+  const pendingAvailable = availableModelsPatch(config, available);
+  const availableProblem = availableModelsProblem(available);
+  const availableNote = availableModelsNote(config);
   const pendingBackground = backgroundPatch(config, background);
   const backgroundProblems = BACKGROUND_KEYS.map((key) => backgroundModelProblem(background[key]));
   const backgroundBlocked =
@@ -401,6 +486,169 @@ export default function MindStoneModelsView() {
               </p>
             )}
 
+            <section className={card} aria-labelledby="ms-models-available">
+              <h2 id="ms-models-available" className="mb-1 text-lg font-medium">
+                {localize('com_mindstone_models_available')}
+              </h2>
+              <p className="mb-2 text-sm text-text-secondary">
+                {localize('com_mindstone_models_available_hint')}
+              </p>
+              <p className="mb-2 text-sm">
+                <Link
+                  to="/mindstone/providers"
+                  data-testid="ms-models-providers-link"
+                  className="text-link underline hover:text-link-hover"
+                >
+                  {localize('com_mindstone_models_providers_link')}
+                </Link>
+              </p>
+              <fieldset className="mb-2 flex flex-col gap-1 text-sm">
+                <legend className="sr-only">{localize('com_mindstone_models_available')}</legend>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="ms-models-available-mode"
+                    data-testid="ms-models-available-every"
+                    checked={available.every}
+                    onChange={() => setAvailable((previous) => ({ ...previous, every: true }))}
+                  />
+                  {localize('com_mindstone_models_available_every')}
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="ms-models-available-mode"
+                    data-testid="ms-models-available-chosen"
+                    checked={!available.every}
+                    onChange={() =>
+                      setAvailable((previous) => ({
+                        every: false,
+                        // Starting from every model the providers offer: the admin takes some away.
+                        ids: previous.ids.length > 0 ? previous.ids : [...usable],
+                      }))
+                    }
+                  />
+                  {localize('com_mindstone_models_available_chosen')}
+                </label>
+              </fieldset>
+              {available.every && everyGroups.length > 0 && (
+                // Every model: what agents can choose from with every model, read only, one closed group per
+                // provider (a fully keyed install lists hundreds).
+                <div
+                  className="flex flex-col gap-1 text-sm"
+                  data-testid="ms-models-available-every-list"
+                >
+                  <p className="text-text-secondary">
+                    {localize('com_mindstone_models_available_every_intro')}
+                  </p>
+                  {everyGroups.map(([provider, models]) => (
+                    <details key={provider} data-testid={`ms-models-available-group-${provider}`}>
+                      <summary className="cursor-pointer">
+                        {localize('com_mindstone_models_available_group', {
+                          0: visibleText(providerLabel(provider, list)),
+                          1: String(models.length),
+                        })}
+                      </summary>
+                      <ul className="ml-4 mt-1 flex flex-col gap-0.5">
+                        {models.map((model) => (
+                          <li
+                            key={model.id}
+                            className="font-mono"
+                            data-testid={`ms-models-available-every-${model.id}`}
+                          >
+                            {visibleText(model.id)}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ))}
+                </div>
+              )}
+              {!available.every && (
+                <div className="flex flex-col gap-2 text-sm" data-testid="ms-models-available-list">
+                  {checklistGroups.map(([provider, items]) => (
+                    <div
+                      key={provider}
+                      role="group"
+                      aria-label={visibleText(providerLabel(provider, list))}
+                      data-testid={`ms-models-available-checkgroup-${provider}`}
+                    >
+                      <p className="text-xs text-text-secondary">
+                        {visibleText(providerLabel(provider, list))}
+                      </p>
+                      <ul className="flex flex-col gap-1">
+                        {items.map(({ id }) => (
+                          <li key={id}>
+                            <label className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                data-testid={`ms-models-available-${id}`}
+                                checked={available.ids.includes(id)}
+                                onChange={(event) => {
+                                  const on = event.target.checked;
+                                  setAvailable((previous) => ({
+                                    every: false,
+                                    ids: on
+                                      ? [...previous.ids.filter((item) => item !== id), id]
+                                      : previous.ids.filter((item) => item !== id),
+                                  }));
+                                }}
+                              />
+                              <span className="font-mono">
+                                {usable.includes(id)
+                                  ? visibleText(id)
+                                  : localize('com_mindstone_models_not_listed', {
+                                      0: visibleText(id),
+                                    })}
+                              </span>
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {availableProblem && (
+                <p
+                  className="mt-1 text-sm text-status-error"
+                  data-testid="ms-models-available-problem"
+                >
+                  {availableProblem === 'empty'
+                    ? localize('com_mindstone_models_available_empty')
+                    : localize('com_mindstone_models_available_too_many', {
+                        0: String(AVAILABLE_MODELS_MAX),
+                      })}
+                </p>
+              )}
+              {availableNote && (
+                <p
+                  className="mt-1 text-sm text-text-secondary"
+                  data-testid="ms-models-available-note"
+                >
+                  {localize(
+                    availableNote === 'unreadable'
+                      ? 'com_mindstone_models_available_unreadable'
+                      : 'com_mindstone_models_available_duplicates',
+                  )}
+                </p>
+              )}
+              <button
+                type="button"
+                className={`${primary} mt-2`}
+                data-testid="ms-models-available-save"
+                disabled={
+                  busy !== null || availableProblem !== undefined || pendingAvailable === undefined
+                }
+                onClick={() => {
+                  if (pendingAvailable) void save('available', 'routing', pendingAvailable);
+                }}
+              >
+                {localize('com_mindstone_models_save')}
+              </button>
+              <SaveLine result={results.available ?? null} testId="ms-models-available-result" />
+            </section>
+
             <section className={card} aria-labelledby="ms-models-default">
               <h2 id="ms-models-default" className="mb-1 text-lg font-medium">
                 {localize('com_mindstone_models_default')}
@@ -416,8 +664,43 @@ export default function MindStoneModelsView() {
                 onChange={(event) => setDefaultModel(event.target.value)}
               >
                 <option value="">{localize('com_mindstone_models_pick')}</option>
-                <ModelOptions ids={usable} current={config.routing?.defaultModel ?? ''} />
+                <ModelOptions ids={allowed} current={storedDefault} usable={usable} />
               </select>
+              {defaultOutsideList && (
+                <p
+                  className="mt-1 text-sm text-status-warning"
+                  data-testid="ms-models-default-not-available"
+                >
+                  {localize('com_mindstone_models_default_not_available', {
+                    0: visibleText(storedDefault),
+                  })}
+                </p>
+              )}
+              {startModel !== null && startModel !== storedDefault && (
+                // The stored default is unset, or not one agents may use: the gateway starts a new
+                // agent on the first available model instead (defaultModelForNew), named here.
+                <p
+                  className="mt-1 text-sm text-text-secondary"
+                  data-testid="ms-models-default-new-agents"
+                >
+                  {localize('com_mindstone_models_default_new_agents', {
+                    0: visibleText(startModel),
+                  })}
+                </p>
+              )}
+              <p
+                className="mt-1 text-sm text-text-secondary"
+                data-testid="ms-models-default-followers"
+              >
+                {followers.length === 0
+                  ? localize('com_mindstone_models_default_no_followers')
+                  : localize(
+                      storedDefault === ''
+                        ? 'com_mindstone_models_default_unset_followers'
+                        : 'com_mindstone_models_default_followers',
+                      { 0: followers.join(', ') },
+                    )}
+              </p>
               <div className="mt-2 flex items-center gap-3">
                 <button
                   type="button"
@@ -425,8 +708,9 @@ export default function MindStoneModelsView() {
                   data-testid="ms-models-default-save"
                   disabled={
                     busy !== null ||
-                    defaultModel === '' ||
-                    defaultModel === (config.routing?.defaultModel ?? '')
+                    defaultModel === storedDefault ||
+                    // Only a model on the saved list: the gateway checks a default against it.
+                    !allowed.includes(defaultModel)
                   }
                   onClick={() => void save('default', 'routing', { defaultModel })}
                 >
@@ -436,59 +720,52 @@ export default function MindStoneModelsView() {
               <SaveLine result={results.default ?? null} testId="ms-models-default-result" />
             </section>
 
-            {agents.length > 0 && (
-              <section className={card} aria-labelledby="ms-models-agents">
-                <h2 id="ms-models-agents" className="mb-1 text-lg font-medium">
-                  {localize('com_mindstone_models_agents')}
-                </h2>
-                <p className="mb-2 text-sm text-text-secondary">
-                  {localize('com_mindstone_models_agents_hint')}
-                </p>
-                <ul className="flex flex-col gap-2">
-                  {agents.map((id) => (
-                    <li key={id}>
-                      <label className="flex flex-col gap-1 text-sm">
-                        <span className="font-mono">{visibleText(id)}</span>
-                        <select
-                          className={field}
-                          data-testid={`ms-models-agent-${id}`}
-                          value={agentChoices[id] ?? ''}
-                          onChange={(event) =>
-                            setAgentChoices((previous) => ({
-                              ...previous,
-                              [id]: event.target.value,
-                            }))
-                          }
-                        >
-                          <option value="">
-                            {localize('com_mindstone_models_use_default', {
-                              0: visibleText(
-                                config.routing?.defaultModel ||
-                                  localize('com_mindstone_models_unset'),
-                              ),
-                            })}
-                          </option>
-                          <ModelOptions
-                            ids={usable}
-                            current={config.agents?.[id]?.defaultModel ?? ''}
-                          />
-                        </select>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-                <button
-                  type="button"
-                  className={`${primary} mt-2`}
-                  data-testid="ms-models-agents-save"
-                  disabled={busy !== null || Object.keys(pendingAgents).length === 0}
-                  onClick={() => void save('agents', 'agents', pendingAgents)}
+            <section
+              className={card}
+              aria-labelledby="ms-models-each-agent"
+              data-testid="ms-models-each-agent"
+            >
+              <h2 id="ms-models-each-agent" className="mb-1 text-lg font-medium">
+                {localize('com_mindstone_models_each_agent')}
+              </h2>
+              <p className="text-sm text-text-secondary">
+                {localize('com_mindstone_models_each_agent_hint')}
+              </p>
+              <ul className="mt-2 flex flex-col gap-1 text-sm" data-testid="ms-models-agent-models">
+                {agentModels.map((agent) => (
+                  <li key={agent.id} data-testid={`ms-models-agent-line-${agent.id}`}>
+                    {localize('com_mindstone_models_agent_line', {
+                      0: agent.name,
+                      1:
+                        agent.own === null
+                          ? localize(
+                              storedDefault === ''
+                                ? 'com_mindstone_models_agent_uses_unset_default'
+                                : 'com_mindstone_models_agent_uses_default',
+                            )
+                          : visibleText(agent.own),
+                    })}
+                    {agent.outsideList && (
+                      <span
+                        className="ml-1 text-status-warning"
+                        data-testid={`ms-models-agent-outside-${agent.id}`}
+                      >
+                        {localize('com_mindstone_models_agent_outside_list')}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {agentsLink && (
+                <Link
+                  to={agentsLink}
+                  data-testid="ms-models-agents-link"
+                  className="mt-1 inline-block text-sm text-link underline hover:text-link-hover"
                 >
-                  {localize('com_mindstone_models_save')}
-                </button>
-                <SaveLine result={results.agents ?? null} testId="ms-models-agents-result" />
-              </section>
-            )}
+                  {localize('com_mindstone_models_agents_link')}
+                </Link>
+              )}
+            </section>
 
             <section className={card} aria-labelledby="ms-models-vision">
               <h2 id="ms-models-vision" className="mb-1 text-lg font-medium">
