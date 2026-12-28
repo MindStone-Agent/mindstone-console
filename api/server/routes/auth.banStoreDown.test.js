@@ -46,7 +46,7 @@ const { ErrorController, preAuthTenantMiddleware } = require('@librechat/api');
 const { getLogStores } = require('~/cache');
 const banViolation = require('~/cache/banViolation');
 const { jwtLogin, passportLogin } = require('~/strategies');
-const { generateTOTP } = require('~/server/services/twoFactorService');
+const { generateTOTP, generateBackupCodes } = require('~/server/services/twoFactorService');
 const { User, Session } = require('~/db/models');
 const {
   breakBanStore,
@@ -140,7 +140,8 @@ const refresh = (refreshToken) =>
     .set('Cookie', `refreshToken=${refreshToken}; token_provider=librechat`)
     .set('User-Agent', BROWSER_UA)
     .send({});
-const verifyTemp = async (userId) =>
+/** The two-factor step's verify, with a TOTP code unless the row gives one (`{ backupCode }`). */
+const verifyTemp = async (userId, code) =>
   request(app)
     .post('/api/auth/2fa/verify-temp')
     .set('User-Agent', BROWSER_UA)
@@ -148,7 +149,7 @@ const verifyTemp = async (userId) =>
       tempToken: jwt.sign({ userId, twoFAPending: true }, process.env.JWT_SECRET, {
         expiresIn: '5m',
       }),
-      token: await generateTOTP(TOTP_SECRET),
+      ...(code ?? { token: await generateTOTP(TOTP_SECRET) }),
     });
 const withToken = (req, token) =>
   req.set('Authorization', `Bearer ${token}`).set('User-Agent', BROWSER_UA);
@@ -275,19 +276,22 @@ describe('the ban store failing: each ban read refuses (console #378)', () => {
     });
   });
 
-  it("SD-SH-2fa-verify: the two-factor verify's own ban read fails: no session", async () => {
+  it("SD-SH-2fa-verify: the two-factor verify's own ban read fails: no session, and a backup code is not spent", async () => {
+    const { plainCodes, codeObjects } = await generateBackupCodes(1);
     const userId = await createUser('down-tfa@example.com', {
       twoFactorEnabled: true,
       totpSecret: TOTP_SECRET,
-      backupCodes: [],
+      backupCodes: codeObjects,
     });
     breakBanStore({ keys: afterFirstRead(banLogRecordOf(userId)) });
-    const res = await verifyTemp(userId);
+    const res = await verifyTemp(userId, { backupCode: plainCodes[0] });
     mendBanStore();
     expect(res.status).toBe(500);
     expect(setCookies(res)).toEqual([]);
     expect(res.body.token).toBeUndefined();
     expect(await sessionCount(userId)).toBe(0);
+    const stored = await User.findById(userId, '+backupCodes').lean();
+    expect(stored.backupCodes.map((code) => Boolean(code.used))).toEqual([false]);
   });
 
   it('RF-SD: a refresh whose account ban read fails gets no token and no new cookie', async () => {
@@ -380,10 +384,12 @@ describe('ban writes that fail are logged and the request goes on (console #378)
       prev_count: 19,
       violation_count: 20,
     };
-    await expect(banViolation({ ip: ROW_IP, headers: {} }, res, errorMessage)).resolves.toBe(
-      undefined,
+    const outcome = await banViolation({ ip: ROW_IP, headers: {} }, res, errorMessage).then(
+      () => 'answered',
+      (error) => error,
     );
     mendBanStore();
+    expect(outcome).toBe('answered');
     expect(errorMessage.ban).toBe(true);
     expect(logger.warn).toHaveBeenCalledWith('[BAN] Failed to write a ban:', {
       error_type: 'MongoNetworkError',
