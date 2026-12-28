@@ -658,6 +658,16 @@ const MUTANTS = [
     run: CLOUDFRONT,
     kills: ['C13'],
   },
+  {
+    id: 'MW-cookie-door',
+    name: "the password change's refusal of the new session sends no cookie set before it",
+    file: PASSWORD,
+    find: 'if (isAccountBannedError(error)) {\n      return answerAccountNotFound(res);',
+    replace:
+      'if (isAccountBannedError(error)) {\n      return res.status(404).json({ message: ACCOUNT_NOT_FOUND });',
+    run: CLOUDFRONT,
+    kills: ['C14'],
+  },
   // CloudFront signed cookies (console #364).
   {
     id: 'MC1',

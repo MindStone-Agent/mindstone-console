@@ -15,7 +15,7 @@
  * request with no User-Agent gets no cookie either (C10).
  * Every ban refusal, account and IP, sends no CloudFront cookie (console #345): an account banned
  * after the cookie step read its ban (C11), an IP ban on a signed-in route (C12), and the password
- * change's refusal of an account banned after the cookie step read its ban (C13). Where the refusal
+ * change's two refusals of an account banned after the cookie step read its ban (C13, C14). Where the refusal
  * is the answer the sign-in check gives an account it can't find, its headers equal that answer's
  * (C3, C4, C5, C11).
  *
@@ -29,6 +29,7 @@
  */
 const crypto = require('node:crypto');
 const express = require('express');
+const bcrypt = require('bcryptjs');
 const passport = require('passport');
 const request = require('supertest');
 const mongoose = require('mongoose');
@@ -412,6 +413,32 @@ describe('every ban refusal sends no CloudFront cookie, with CloudFront signed c
     expect(banReads.mock.calls[0]).toEqual([banned.userId]);
     /** The password change read the ban again, after the cookie step. */
     expect(banReads.mock.calls.length).toBeGreaterThan(1);
+    expect(refused.status).toBe(404);
+    expect(refused.body).toEqual({ message: 'Account not found.' });
+    expect(refused.headers['set-cookie']).toBeUndefined();
+  });
+
+  it("C14: the password change's second ban refusal, banned after its own ban read, refuses the new session with its 404 and no cookie", async () => {
+    const user = await User.create({
+      email: 'c14-banned@example.com',
+      name: 'c14-banned@example.com',
+      username: 'c14-banned',
+      provider: 'local',
+      emailVerified: true,
+      role: 'USER',
+      password: await bcrypt.hash('Current-Passw0rd-c14!', 4),
+    });
+    const token = await generateToken(user);
+    await ban(user._id.toString());
+    banReads.mockClear();
+    /** The cookie step's read and the password change's read miss the ban; the new session's read sees it. */
+    banReads.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined);
+    const refused = await request(app)
+      .post('/api/user/password')
+      .set('Authorization', `Bearer ${token}`)
+      .set('User-Agent', BROWSER)
+      .send({ currentPassword: 'Current-Passw0rd-c14!', newPassword: 'A-new-Passw0rd-for-c14!' });
+    expect(banReads.mock.calls.length).toBeGreaterThan(2);
     expect(refused.status).toBe(404);
     expect(refused.body).toEqual({ message: 'Account not found.' });
     expect(refused.headers['set-cookie']).toBeUndefined();
