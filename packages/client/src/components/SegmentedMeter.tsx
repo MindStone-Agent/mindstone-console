@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { cn } from '~/utils';
 
-/** Static class lookups — Tailwind cannot see an interpolated `bg-series-${n}`. */
+/** Static class lookups — Tailwind cannot see a class name built at runtime. */
 const SERIES_FILL = [
   'bg-series-1',
   'bg-series-2',

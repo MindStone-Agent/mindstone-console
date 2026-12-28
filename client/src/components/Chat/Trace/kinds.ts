@@ -6,7 +6,7 @@ import type { TranslationKeys } from '~/hooks';
 type KindAppearance = {
   icon: LucideIcon;
   label: TranslationKeys;
-  /** Static class names: Tailwind cannot see an interpolated `bg-series-${n}`. */
+  /** Static class names: Tailwind cannot see a class name built at runtime. */
   bar: string;
   /** The generation's time to first token, drawn as a tint of its bar. */
   tint: string;
