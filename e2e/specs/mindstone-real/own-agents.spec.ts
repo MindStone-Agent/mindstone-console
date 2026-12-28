@@ -350,7 +350,16 @@ async function switchAccounts(browser: Browser, prepare: (page: Page) => Promise
 test("B13a: an account switch in one tab never carries User one's chat and settings to User two", async ({
   browser,
 }) => {
-  const seen = await switchAccounts(browser, oneChatWithSetting);
+  const seen = await switchAccounts(browser, async (page) => {
+    await page.goto(
+      `/c/new?endpoint=MindStone&model=${encodeURIComponent('mindstone/analyst')}&temperature=${MARKER}`,
+    );
+    await page.getByTestId('text-input').waitFor();
+    // Her setting is in her storage, where an account switch could carry it.
+    await expect
+      .poll(() => page.evaluate(() => JSON.stringify(localStorage)), { timeout: 20_000 })
+      .toContain(MARKER);
+  });
   // User one's own chat held her setting in its address: what a sign-in would follow.
   expect(seen.oneAddress).toContain(MARKER);
   expect(seen.loginAddress).not.toContain(MARKER);
