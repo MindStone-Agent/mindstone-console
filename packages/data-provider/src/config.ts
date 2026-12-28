@@ -4445,6 +4445,8 @@ export enum LocalStorageKeys {
 const DISPLAY = 'a display preference of this browser, like the theme; it holds no content';
 const INPUT =
   'how this browser sends or enters text; it holds no content and chooses no agent, model, endpoint, file or tool';
+const PASTE_AS_FILE =
+  'whether a long paste in this browser is attached as a text file instead of filling the message box; it holds no content and chooses no agent, model, endpoint or tool';
 const SPEECH =
   'a speech setting of this browser (on or off, language, level, playback speed, cache); it holds no content and chooses no endpoint';
 const FORK_OPTION =
@@ -4481,7 +4483,7 @@ export const LOCAL_STORAGE_KEYS_NOT_PER_USER: Partial<Record<LocalStorageKeys, s
   [LocalStorageKeys.SAVE_DRAFTS]:
     'whether this browser keeps drafts; the drafts themselves are cleared, and this holds no content',
   [LocalStorageKeys.COLLAPSE_LONG_USER_MESSAGES]: DISPLAY,
-  [LocalStorageKeys.PASTE_LONG_TEXT_AS_FILE]: INPUT,
+  [LocalStorageKeys.PASTE_LONG_TEXT_AS_FILE]: PASTE_AS_FILE,
   [LocalStorageKeys.SHOW_SCROLL_BUTTON]: DISPLAY,
   [LocalStorageKeys.SAVE_BADGES_STATE]: DISPLAY,
   [LocalStorageKeys.CLIENT_IMAGE_RESIZE]:
