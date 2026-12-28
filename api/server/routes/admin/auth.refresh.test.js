@@ -47,6 +47,16 @@ jest.mock('@librechat/api', () => {
     applyAdminRefresh: jest.fn(),
     applyGoogleAdminRefresh: jest.fn(),
     AdminRefreshError,
+    /** As the package's `runBanCheck`: the error the check hands to `next` is thrown. */
+    runBanCheck: async (check, req, res) => {
+      let failure;
+      await check(req, res, (error) => {
+        failure = error;
+      });
+      if (failure) {
+        throw failure;
+      }
+    },
     buildOpenIDRefreshParams: jest.fn(() => {
       const params = {};
       if (process.env.OPENID_SCOPE) {
@@ -444,6 +454,32 @@ describe('admin auth Google refresh route', () => {
     expect(applyGoogleAdminRefresh).not.toHaveBeenCalled();
     expect(applyAdminRefresh).not.toHaveBeenCalled();
   });
+
+  it.each(['google', 'openid'])(
+    'withholds %s tokens when the ban check cannot complete',
+    async (provider) => {
+      const middleware = require('~/server/middleware');
+      isEnabled.mockReturnValue(true);
+      getOpenIdConfig.mockReturnValue({});
+      openIdClient.refreshTokenGrant.mockResolvedValue({});
+      applyAdminRefresh.mockResolvedValue({ token: 'admin-jwt', user: { _id: 'user-id' } });
+      applyGoogleAdminRefresh.mockResolvedValue({ token: 'admin-jwt', user: { _id: 'user-id' } });
+      middleware.checkBan.mockImplementation((req, res, next) =>
+        next(req.user ? new Error('store unavailable') : undefined),
+      );
+
+      const response = await request(app)
+        .post('/api/admin/oauth/refresh')
+        .send({ refresh_token: 'incoming-refresh', provider });
+      middleware.checkBan.mockImplementation((req, res, next) => next());
+
+      expect(response.status).toBe(500);
+      expect(response.body).toEqual({
+        error: 'Internal server error',
+        error_code: 'INTERNAL_ERROR',
+      });
+    },
+  );
 
   it('re-runs checkBan with the resolved user identity and blocks a banned user', async () => {
     const middleware = require('~/server/middleware');
