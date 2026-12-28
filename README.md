@@ -41,7 +41,7 @@ On Windows, use the PowerShell installer instead. See [Install everything (Docke
 - **Admins and users.** A Console admin is the agent's owner. Memory and recall, the Knowledge base page, tools (the sandbox, MCP servers and the plan) and delegation apply to admins' chats only. The first account, made with `npm run create-user`, is the admin. After that, an Admin adds people on the Users page, as Admins or Users; there is no sign-up page. They chat with the agents (an admin can limit which ones with `routing.nonOwnerAgents` in the gateway config) and never see the owner's memory or documents.
 - **Credentials stay on the server.** The browser only ever talks to the Console's own server, which checks your session and admin role and then calls the gateway. The gateway token and the admin credential never reach the browser.
 
-The goal is full admin control from the UI, matching everything the `mindstone` CLI can do. Progress is tracked in [#6](https://github.com/MindStone-Agent/mindstone-console/issues/6).
+The goal is full admin control from the UI, matching everything the `mindstone` CLI can do. [Console parity](docs/mindstone/CONSOLE_PARITY.md) tracks it: what the CLI and the config file can change, where the Console stands on each item, and which settings stay on the host. It replaces the checklist in [#6](https://github.com/MindStone-Agent/mindstone-console/issues/6).
 
 ## Install guide for AI agents
 
