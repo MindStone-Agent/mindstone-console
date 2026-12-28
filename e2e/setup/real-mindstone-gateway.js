@@ -21,8 +21,9 @@
  *                                                         a request in that time gets the router's 504 (15 s)
  *     POST /__control/hold-turns { on: true | false }    a User agent's turn is held after its owner check (the
  *                                                         gateway's MINDSTONE_TEST_TURN_PAUSE_FILE, at most 20 s), so
- *                                                         a DELETE of that agent waits for it (a long DELETE)
- *     GET  /__control/turn-held                           { reached }: a held turn got to its pause
+ *                                                         a DELETE of that agent waits for it (a long DELETE). Only in
+ *                                                         a run started with E2E_REAL_HOLD_TURNS=1; otherwise 400
+ *     GET  /__control/turn-held                           { reached }: a held turn got to its pause (the same rule)
  *     POST /__control/unremovable { agentId, on }         the agent's folder holds a folder it can't remove, so its
  *                                                         removal answers 202 with `finished: false`; `on: false`
  *                                                         lets the next removal finish
@@ -39,10 +40,21 @@
  *   With E2E_REAL_TOOL_MODEL=1 the gateway runs Pi's `bash` built-in for the Console's turns
  *   (routing.pi.gatewayBuiltinTools), and a user message holding `E2E-TOOL-<mark>` gets one `bash` call that
  *   appends a line to <runtime>/side-<mark>.txt; its tool result gets the stub's reply. Off by default.
- *     GET  /__control/info                                { msaHead, gateway, runtime }
+ *     GET  /__control/info                                { msaHead, gateway, runtime, gatewayPid, gatewayStarts,
+ *                                                         holdTurns }: the gateway process running now, and how many
+ *                                                         times this run started one
  *     GET  /__health                                      200 once the gateway answers its /health
  *   Each control answers 200 with JSON, or 400 for a body it can't use. Controls change only this run's runtime
  *   folder and processes.
+ *
+ * Holding turns: the gateway gets MINDSTONE_TEST_TURN_PAUSE_FILE only in a run started with E2E_REAL_HOLD_TURNS=1
+ * (a variable of that name in this process's own environment is never passed on). The gateway refuses to turn
+ * Users' agents on while that variable is set, so a run that turns them on from the Console starts without it.
+ *
+ * Restarts (console #387): the gateway is started under a declared supervisor (MINDSTONE_AGENT_SUPERVISOR=systemd,
+ * with an INVOCATION_ID as its evidence), so the Console can ask it to restart (POST /admin/restart). It then exits
+ * with code 75, and the harness starts it again in the same runtime folder, as a supervisor would. Any other exit
+ * still ends the harness. The pause control and the cleanup follow the process running now.
  *
  * E2E_MSA_DIR is a MindStone-Agent checkout (main aeb9de7e or later). It is installed when it has no node_modules and
  * built (`npm run build:pi` when its vendored Pi isn't built, then `npm run build:mindstone`) unless
@@ -82,6 +94,12 @@ const DEFAULT_MODEL_LATENCY_MS = Number(process.env.E2E_REAL_MODEL_LATENCY_MS ||
 /** The hold on each model request; `POST /__control/latency` changes it for the rows that follow. */
 let modelLatencyMs = DEFAULT_MODEL_LATENCY_MS;
 const TOOL_MODEL = process.env.E2E_REAL_TOOL_MODEL === '1';
+/** Whether the gateway gets the turn pause (MINDSTONE_TEST_TURN_PAUSE_FILE), for the hold-turns control. */
+const HOLD_TURNS = process.env.E2E_REAL_HOLD_TURNS === '1';
+const HOLD_TURNS_OFF =
+  'turns can be held only in a run started with E2E_REAL_HOLD_TURNS=1 (the gateway then gets MINDSTONE_TEST_TURN_PAUSE_FILE)';
+/** The exit code of a gateway that was asked to restart (MindStone-Agent POST /admin/restart). */
+const RESTART_EXIT_CODE = 75;
 const PROXY_PORT = Number(process.env.E2E_REAL_PROXY_PORT || 0);
 /** While on, each model request answers 500 (`POST /__control/model-fail`). */
 let modelFail = false;
@@ -91,7 +109,10 @@ const runtime = fs.mkdtempSync(path.join(os.tmpdir(), 'mindstone-real-e2e-'));
 const pauseFile = path.join(runtime, 'turn-pause');
 /** Folders made unremovable by a control, so exit can give them back their mode. */
 const locked = new Set();
+/** The gateway process running now; a restart replaces it. */
 let gateway;
+/** How many times this run started a gateway (1 at first, one more for each restart). */
+let gatewayStarts = 0;
 let stub;
 let control;
 let resumeTimer;
@@ -211,14 +232,22 @@ async function startStub() {
 }
 
 function gatewayEnv() {
-  return {
+  const env = {
     ...process.env,
     MINDSTONE_AGENT_RUNTIME_DIR: runtime,
     MINDSTONE_AGENT_GATEWAY_PORT: String(GATEWAY_PORT),
     E2E_REAL_GATEWAY_TOKEN: SERVICE_TOKEN,
     E2E_REAL_ADMIN_TOKEN: ADMIN_TOKEN,
-    MINDSTONE_TEST_TURN_PAUSE_FILE: pauseFile,
+    // A declared supervisor, with its evidence, so the gateway restarts itself when asked (exit 75, then started
+    // again below).
+    MINDSTONE_AGENT_SUPERVISOR: 'systemd',
+    INVOCATION_ID: `e2e-real-${process.pid}`,
   };
+  delete env.MINDSTONE_TEST_TURN_PAUSE_FILE;
+  if (HOLD_TURNS) {
+    env.MINDSTONE_TEST_TURN_PAUSE_FILE = pauseFile;
+  }
+  return env;
 }
 
 let configPath;
@@ -298,29 +327,52 @@ async function prepareRuntime() {
   writeConfig(config);
 }
 
-async function startGateway() {
-  gateway = spawn('./scripts/start-gateway.sh', [], {
+/**
+ * Starts the gateway and waits for its /health. The first start then waits past the window in which the gateway
+ * refuses signatures dated before its start (identity_signature_before_restart, 2 s); a restart doesn't, since the
+ * Console's own wait reads the status until a new process answers.
+ */
+async function startGateway({ restart = false } = {}) {
+  const child = spawn('./scripts/start-gateway.sh', [], {
     cwd: MSA,
     env: gatewayEnv(),
     stdio: ['ignore', 'ignore', 'pipe'],
   });
+  gateway = child;
+  gatewayStarts += 1;
+  log(`gateway start ${gatewayStarts}: pid ${child.pid}`);
   let stderr = '';
-  gateway.stderr.on('data', (chunk) => {
+  child.stderr.on('data', (chunk) => {
     stderr = (stderr + chunk).slice(-4000);
   });
-  gateway.on('exit', (code, signal) => {
-    if (!stopping) {
-      log(`the gateway exited (${code ?? signal})\n${stderr}`);
-      process.exit(1);
+  child.on('exit', (code, signal) => {
+    if (stopping) {
+      return;
     }
+    if (code === RESTART_EXIT_CODE && child === gateway) {
+      // Asked to restart: started again, as a supervisor would.
+      log(`the gateway (pid ${child.pid}) exited ${code} to restart; starting it again`);
+      startGateway({ restart: true }).catch((error) => {
+        log(`the gateway did not start again: ${error?.message ?? error}`);
+        process.exit(1);
+      });
+      return;
+    }
+    log(`the gateway exited (${code ?? signal})\n${stderr}`);
+    process.exit(1);
   });
   for (let i = 0; i < 240; i += 1) {
+    if (child.exitCode !== null) {
+      throw new Error(`the gateway exited (${child.exitCode}) before it answered\n${stderr}`);
+    }
     const up = await fetch(`http://127.0.0.1:${GATEWAY_PORT}/health`)
       .then((r) => r.ok)
       .catch(() => false);
     if (up) {
-      // A signature dated within 2 s of the gateway's start is refused (identity_signature_before_restart).
-      await sleep(3500);
+      if (!restart) {
+        // A signature dated within 2 s of the gateway's start is refused (identity_signature_before_restart).
+        await sleep(3500);
+      }
       return;
     }
     await sleep(500);
@@ -359,12 +411,17 @@ const controls = {
     if (!Number.isInteger(ms) || ms < 1 || ms > 60_000) {
       return [400, { error: 'ms must be a whole number from 1 to 60000' }];
     }
-    process.kill(gateway.pid, 'SIGSTOP');
+    // The process running now, and that same process resumed afterwards.
+    const { pid } = gateway;
+    process.kill(pid, 'SIGSTOP');
     clearTimeout(resumeTimer);
-    resumeTimer = setTimeout(() => process.kill(gateway.pid, 'SIGCONT'), ms);
+    resumeTimer = setTimeout(() => process.kill(pid, 'SIGCONT'), ms);
     return [200, { ok: true, pausedFor: ms }];
   },
   'POST /__control/hold-turns': ({ on }) => {
+    if (!HOLD_TURNS) {
+      return [400, { error: HOLD_TURNS_OFF }];
+    }
     if (typeof on !== 'boolean') {
       return [400, { error: 'on must be true or false' }];
     }
@@ -376,7 +433,10 @@ const controls = {
     }
     return [200, { ok: true, holding: on }];
   },
-  'GET /__control/turn-held': () => [200, { reached: fs.existsSync(`${pauseFile}.reached`) }],
+  'GET /__control/turn-held': () =>
+    HOLD_TURNS
+      ? [200, { reached: fs.existsSync(`${pauseFile}.reached`) }]
+      : [400, { error: HOLD_TURNS_OFF }],
   'POST /__control/unremovable': ({ agentId, on }) => {
     const folder = agentFolder(agentId);
     if (!folder || typeof on !== 'boolean' || !fs.existsSync(folder)) {
@@ -444,6 +504,9 @@ const controls = {
       }).trim(),
       gateway: `http://127.0.0.1:${GATEWAY_PORT}`,
       runtime,
+      gatewayPid: gateway?.pid ?? null,
+      gatewayStarts,
+      holdTurns: HOLD_TURNS,
     },
   ],
   'GET /__health': () => [200, { ok: true }],

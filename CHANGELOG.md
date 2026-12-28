@@ -6,6 +6,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### What's new for you
+- **Turn Users' agents on or off from Settings.** MindStone settings has a **Users' agents** card: whether each person can create their own agents, and how many each can have. An Admin with advanced settings turns them on or off there. The card first lists what changes, sends the change signed by the Console, shows the migration the gateway ran, restarts the gateway once and waits until it is back as a new process, then shows the doctor's lines for Users' agents from that new process. A refusal (no Console signing key on the gateway, a request it can't verify, or a check that would fail) is shown in the gateway's own words, and nothing changes. The limit is a whole number from 1 to 1000; a lower limit removes no agents, and the card says how many people are over it. People and Admins without advanced settings see the state only, and the Console refuses their changes before the gateway is asked. Needs MindStone-Agent 0.3.20-beta or later, and a gateway that can restart itself (the Docker stack can); otherwise the card says to restart it on its host.
+
 ## [0.2.15-beta] - 2026-12-28
 
 Tested with **MindStone-Agent 0.3.20-beta**.
