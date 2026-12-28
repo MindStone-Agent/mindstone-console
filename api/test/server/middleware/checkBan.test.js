@@ -40,7 +40,9 @@ jest.mock('@librechat/api', () => ({
     return false;
   },
   keyvMongo: {},
+  createBanStore: jest.fn(() => ({ get: mockBanCacheGet, set: mockBanCacheSet })),
   removePorts: jest.fn((req) => req.ip),
+  describeBanStoreError: (error) => ({ error_type: error?.name ?? typeof error }),
   redirectToAuthFailure: (res, { clientDomain, authFailedError }) =>
     res.redirect(`${clientDomain}/login?redirect=false&error=${authFailedError}`),
 }));
@@ -543,10 +545,9 @@ describe('checkBan middleware', () => {
 
       await checkBan(createReq(), createRes(), jest.fn());
 
-      expect(logger.warn).toHaveBeenCalledWith(
-        '[checkBan] Failed to write ban cache:',
-        expect.any(Error),
-      );
+      expect(logger.warn).toHaveBeenCalledWith('[checkBan] Failed to write ban cache:', {
+        error_type: 'Error',
+      });
     });
   });
 
