@@ -762,6 +762,8 @@ describe('verifyEmail public response handling', () => {
   const email = 'user@example.com';
   const encodedEmail = encodeURIComponent(email);
   const invalidEmailVerificationMessage = 'Invalid or expired email verification token';
+  /** A verification link's expiry 15 minutes from now: these rows hold a live link. */
+  const live = () => new Date(Date.now() + 900000);
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -791,6 +793,7 @@ describe('verifyEmail public response handling', () => {
       userId: 'user-id',
       email,
       token: bcrypt.hashSync('real-token', 10),
+      expiresAt: live(),
     });
 
     const invalidTokenResult = await verifyEmail({
@@ -806,7 +809,12 @@ describe('verifyEmail public response handling', () => {
   it('verifies an unverified account when the token is valid', async () => {
     const hashedToken = bcrypt.hashSync('real-token', 10);
     findUser.mockResolvedValue({ _id: 'user-id', email, emailVerified: false });
-    findToken.mockResolvedValue({ userId: 'user-id', email, token: hashedToken });
+    findToken.mockResolvedValue({
+      userId: 'user-id',
+      email,
+      token: hashedToken,
+      expiresAt: live(),
+    });
     updateUser.mockResolvedValue({ _id: 'user-id', emailVerified: true });
 
     const result = await verifyEmail({ body: { email: encodedEmail, token: 'real-token' } });
@@ -828,7 +836,12 @@ describe('verifyEmail public response handling', () => {
   it('returns the generic error when a valid verification update fails', async () => {
     const hashedToken = bcrypt.hashSync('real-token', 10);
     findUser.mockResolvedValue({ _id: 'user-id', email, emailVerified: false });
-    findToken.mockResolvedValue({ userId: 'user-id', email, token: hashedToken });
+    findToken.mockResolvedValue({
+      userId: 'user-id',
+      email,
+      token: hashedToken,
+      expiresAt: live(),
+    });
     updateUser.mockResolvedValue(null);
 
     const result = await verifyEmail({ body: { email: encodedEmail, token: 'real-token' } });
@@ -841,7 +854,12 @@ describe('verifyEmail public response handling', () => {
   it('allows idempotent success only when an already verified account presents a valid token', async () => {
     const hashedToken = bcrypt.hashSync('real-token', 10);
     findUser.mockResolvedValue({ _id: 'user-id', email, emailVerified: true });
-    findToken.mockResolvedValue({ userId: 'user-id', email, token: hashedToken });
+    findToken.mockResolvedValue({
+      userId: 'user-id',
+      email,
+      token: hashedToken,
+      expiresAt: live(),
+    });
 
     const result = await verifyEmail({ body: { email: encodedEmail, token: 'real-token' } });
 
@@ -1105,6 +1123,7 @@ describe('verifyEmail', () => {
           email: user.email,
           token: verificationHash,
           type: 'email_verification',
+          expiresAt: new Date(Date.now() + 900000),
         };
       }
       return null;
@@ -1153,6 +1172,7 @@ describe('verifyEmail', () => {
           userId: user._id,
           email: user.email,
           token: verificationHash,
+          expiresAt: new Date(Date.now() + 900000),
         };
       }
       return null;
