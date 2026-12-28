@@ -660,9 +660,10 @@ describe('the push (MindStone-Agent #786)', () => {
       logger.error.mockClear();
       breakBanStore({ keys });
       try {
-        await expect(sender.listTeamsAdmins()).rejects.toThrow();
+        // Value matchers first: under a mutant the push answers 'pushed', a failure the mutation check counts.
         expect(await sender.pushTeamsAdmins()).toBe('failed');
         expect(await sender.requestTeamsAdminsPush()).toBe('failed');
+        await expect(sender.listTeamsAdmins()).rejects.toThrow();
       } finally {
         mendBanStore();
       }

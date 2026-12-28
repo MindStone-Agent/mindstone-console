@@ -702,12 +702,13 @@ describe('isUserBanned (MindStone-Agent #786)', () => {
     const storeDown = Object.assign(new Error('The ban store could not be read or written'), {
       name: 'BanStoreError',
     });
+    // The caught error compared by value: a call that answers false instead fails on toBe, an assertion.
     mockBanCacheGet.mockRejectedValueOnce(storeDown);
-    await expect(isUserBanned(USER)).rejects.toBe(storeDown);
+    expect(await isUserBanned(USER).catch((error) => error)).toBe(storeDown);
     expect(mockBanLogsGet).not.toHaveBeenCalled();
     // The cache answers (nothing cached); the ban log can't be read.
     mockBanLogsGet.mockRejectedValueOnce(storeDown);
-    await expect(isUserBanned(USER)).rejects.toBe(storeDown);
+    expect(await isUserBanned(USER).catch((error) => error)).toBe(storeDown);
     expect(mockBanLogsGet).toHaveBeenCalledWith(USER);
   });
 });
