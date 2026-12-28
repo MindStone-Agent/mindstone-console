@@ -4,6 +4,7 @@ import type { NextFunction, Response } from 'express';
 import { INLINE_AVATAR_PATH_PREFIX, INLINE_IMAGE_PATH_PREFIX } from '~/storage/constants';
 import { assertPathSegment } from '~/storage/validation';
 import { getCloudFrontConfig } from './cloudfront';
+import { describeBanStoreError } from '~/auth/ban';
 import { s3Config } from '~/storage/s3/s3Config';
 
 const DEFAULT_COOKIE_EXPIRY = 1800;
@@ -708,20 +709,6 @@ export function maybeRefreshCloudFrontAuthCookiesMiddleware(
 /** Whether the account with this id is banned now. */
 export type CloudFrontCookieAccountBanRead = (userId: string) => Promise<boolean> | boolean;
 
-/** The kind of a failed ban read and its status, if it has one, without its message. */
-function describeBanReadError(error: unknown): { error_type: string; status?: number } {
-  let errorType: string = typeof error;
-  if (error instanceof Error) {
-    errorType = error.name;
-  } else if (error === null) {
-    errorType = 'null';
-  }
-  const details = error != null && typeof error === 'object' ? error : {};
-  const status =
-    (details as { status?: unknown }).status ?? (details as { statusCode?: unknown }).statusCode;
-  return { error_type: errorType, ...(typeof status === 'number' ? { status } : {}) };
-}
-
 /**
  * MindStone Console #364: the sign-in check's CloudFront cookie step. A banned account gets no new
  * CloudFront signed cookies. The step plans the refresh as `maybeRefreshCloudFrontAuthCookies`
@@ -754,7 +741,7 @@ export function createCloudFrontAuthCookieRefreshMiddleware({
     } catch (error) {
       logger.warn(
         '[CloudFront auth cookies] The account ban could not be read; no cookies written',
-        describeBanReadError(error),
+        describeBanStoreError(error),
       );
       req.cloudFrontAuthCookieRefreshResult = {
         enabled: false,
