@@ -31,6 +31,9 @@ jest.mock('~/server/middleware', () => ({
 }));
 
 jest.mock('~/server/middleware/roles/capabilities', () => ({
+  // The same rule as requireCapability below, for mayDecideApprovals (MindStone-Agent #786).
+  hasCapability: async (user, capability, options = {}) =>
+    !(options.platformOnly && user.tenantId) && user.capabilities.includes(capability),
   requireCapability:
     (capability, options = {}) =>
     (req, res, next) => {
@@ -303,6 +306,61 @@ describe('MindStone admin proxy', () => {
 
   afterEach(() => {
     fetchMock.mockRestore();
+  });
+
+  describe('deciding an approval (MindStone-Agent #786)', () => {
+    const DECISIONS = [
+      'approvals/0b5e7c1a-1111-4222-8333-444455556666/approve',
+      'approvals/0b5e7c1a/reject',
+    ];
+
+    it.each(DECISIONS)(
+      '%s asks mayDecideApprovals, the function the Teams Admin list uses, and a no is refused before the gateway',
+      async (path) => {
+        const deciders = require('~/server/services/MindStone/approvalDeciders');
+        const spy = jest.spyOn(deciders, 'mayDecideApprovals').mockResolvedValue(false);
+        try {
+          const response = await call('manage', { method: 'post', path });
+          expect(response.status).toBe(403);
+          expect(response.body.error).toBe(
+            'Deciding approvals is for Admins who can manage the configuration.',
+          );
+          expect(fetchMock).not.toHaveBeenCalled();
+          expect(spy).toHaveBeenCalledTimes(1);
+          expect(spy.mock.calls[0][0]).toMatchObject({ id: 'u-manage', role: 'ADMIN' });
+          spy.mockResolvedValue(true);
+          expect((await call('manage', { method: 'post', path })).status).toBe(200);
+          expect(fetchMock).toHaveBeenCalledTimes(1);
+        } finally {
+          spy.mockRestore();
+        }
+      },
+    );
+
+    it('a check that fails is a 500, never a decision', async () => {
+      const deciders = require('~/server/services/MindStone/approvalDeciders');
+      const spy = jest
+        .spyOn(deciders, 'mayDecideApprovals')
+        .mockRejectedValue(new Error('db down'));
+      try {
+        const response = await call('manage', { method: 'post', path: DECISIONS[0] });
+        expect(response.status).toBe(500);
+        expect(fetchMock).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('reading approvals does not ask it', async () => {
+      const deciders = require('~/server/services/MindStone/approvalDeciders');
+      const spy = jest.spyOn(deciders, 'mayDecideApprovals');
+      try {
+        expect((await call('readOnly', { method: 'get', path: 'approvals' })).status).toBe(200);
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+      }
+    });
   });
 
   function call(caller, { method, path }) {

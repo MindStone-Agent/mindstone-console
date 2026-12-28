@@ -11,6 +11,8 @@ import { logger } from '@librechat/data-schemas';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { ForwardedIdentityValues } from './mindstoneIdentity';
 import {
+  CONSOLE_SYSTEM_USER_ID,
+  isConsoleSystemUserId,
   IDENTITY_SIGNATURE_HEADER,
   MINDSTONE_IDENTITY_KEY_ENV,
   identityMessage,
@@ -380,6 +382,20 @@ describe('the chat hook (signMindStoneIdentity)', () => {
     expect(signed[IDENTITY_SIGNATURE_HEADER]).toContain(';model=;');
   });
 
+  it("never signs the Console's own user id: a model call is always a person's (MindStone-Agent #786)", () => {
+    const { privateKey } = testIdentityKey();
+    useKey(privateKey);
+    for (const userId of [CONSOLE_SYSTEM_USER_ID, 'Mindstone-Console']) {
+      const signed = signMindStoneIdentity(
+        { ...USER, 'x-mindstone-user-id': userId, [IDENTITY_SIGNATURE_HEADER]: 'v1;smuggled' },
+        { model: 'mindstone/default' },
+      );
+      expect(signed[IDENTITY_SIGNATURE_HEADER]).toBeUndefined();
+      expect(signed['x-mindstone-user-id']).toBe(userId);
+    }
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('#786'));
+  });
+
   it('leaves a map that forwards no identity unsigned', () => {
     const { privateKey } = testIdentityKey();
     useKey(privateKey);
@@ -543,6 +559,42 @@ describe('the request signer (signMindStoneRequest)', () => {
         headers: { 'x-mindstone-user-id': 'u 1', 'x-mindstone-user-role': 'admin' },
       }),
     ).toBeNull();
+  });
+
+  it("the Console's own user id is signed only for a system call, in any case (MindStone-Agent #786)", () => {
+    const { privateKey, publicKey } = testIdentityKey();
+    useKey(privateKey);
+    const url = new URL(`${root}/admin/teams/admins`);
+    const body = Buffer.from('{"admins":[]}');
+    for (const userId of [CONSOLE_SYSTEM_USER_ID, 'MindStone-Console', 'MINDSTONE-CONSOLE']) {
+      const headers = { 'x-mindstone-user-id': userId, 'x-mindstone-user-role': 'admin' };
+      expect(signMindStoneRequest({ method: 'POST', url, root, body, headers })).toBeNull();
+      expect(
+        signMindStoneRequest({ method: 'POST', url, root, body, headers, system: false }),
+      ).toBeNull();
+    }
+    const header = signMindStoneRequest({
+      method: 'POST',
+      url,
+      root,
+      body,
+      headers: { 'x-mindstone-user-id': CONSOLE_SYSTEM_USER_ID, 'x-mindstone-user-role': 'admin' },
+      system: true,
+    });
+    expect(
+      verifiesFor(header, publicKey, {
+        method: 'POST',
+        target: '/admin/teams/admins',
+        body,
+        values: [CONSOLE_SYSTEM_USER_ID, 'admin', null, null, null],
+      }),
+    ).toBe(true);
+    // A person's id still signs, with or without the flag.
+    expect(
+      signMindStoneRequest({ method: 'POST', url, root, body, headers: identity }),
+    ).not.toBeNull();
+    expect(CONSOLE_SYSTEM_USER_ID).toBe('mindstone-console');
+    expect(isConsoleSystemUserId('6650f1c2a9b3e4d5f6a7b8c9')).toBe(false);
   });
 
   it('a signature made with one key never verifies under another', () => {

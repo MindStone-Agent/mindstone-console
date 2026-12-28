@@ -34,6 +34,8 @@ const mockRevokeUserCodeEnvironmentWorkers = jest.fn();
 // MindStone-Agent #491: the account's Teams link on the gateway, removed first and checked again after.
 const mockRevokeTeamsLink = jest.fn();
 const mockTeamsGatewayConfigured = jest.fn();
+// MindStone-Agent #786: the Teams Admin list, pushed once at the end.
+const mockPushTeamsAdmins = jest.fn();
 
 jest.mock('../connect', () => jest.fn(async () => undefined));
 jest.mock('mongoose', () => ({ disconnect: jest.fn(async () => undefined) }));
@@ -58,6 +60,9 @@ jest.mock('~/cache/getLogStores', () => jest.fn());
 jest.mock('~/server/services/MindStone/teamsLinks', () => ({
   revokeTeamsLink: (...args) => mockRevokeTeamsLink(...args),
   teamsGatewayConfigured: (...args) => mockTeamsGatewayConfigured(...args),
+}));
+jest.mock('~/server/services/MindStone/teamsAdmins', () => ({
+  pushTeamsAdmins: (...args) => mockPushTeamsAdmins(...args),
 }));
 jest.mock('~/server/services/Config', () => ({
   getAppConfig: (...args) => mockGetAppConfig(...args),
@@ -123,6 +128,7 @@ describe('Delete user CLI', () => {
     mockAskQuestion.mockReset().mockResolvedValueOnce('y').mockResolvedValueOnce('n');
     mockRevokeTeamsLink.mockReset().mockResolvedValue(true);
     mockTeamsGatewayConfigured.mockReset().mockReturnValue(true);
+    mockPushTeamsAdmins.mockReset().mockResolvedValue('pushed');
   });
 
   afterEach(() => {
@@ -147,6 +153,25 @@ describe('Delete user CLI', () => {
       expect(mockRevokeTeamsLink.mock.invocationCallOrder[1]).toBeGreaterThan(
         mockMethods.deleteUserById.mock.invocationCallOrder[0],
       );
+    });
+
+    it('pushes the Teams Admin list once at the end, outside the cluster, after the deletion (MindStone-Agent #786)', async () => {
+      expect(await runCli()).toBe(0);
+      expect(mockPushTeamsAdmins).toHaveBeenCalledTimes(1);
+      expect(mockPushTeamsAdmins).toHaveBeenCalledWith({ requireLeader: false });
+      expect(mockPushTeamsAdmins.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mockMethods.deleteUserById.mock.invocationCallOrder[0],
+      );
+      // A deletion that stops partway pushes too; one without a gateway pushes nothing.
+      mockMethods.deleteUserById.mockRejectedValueOnce(new Error('store down'));
+      mockAskQuestion.mockReset().mockResolvedValueOnce('y').mockResolvedValueOnce('n');
+      expect(await runCli()).toBe(1);
+      expect(mockPushTeamsAdmins).toHaveBeenCalledTimes(2);
+      mockTeamsGatewayConfigured.mockReturnValue(false);
+      process.argv = ['node', 'delete-user.js', '--no-gateway', 'deleted@example.com'];
+      mockAskQuestion.mockReset().mockResolvedValueOnce('y').mockResolvedValueOnce('n');
+      expect(await runCli()).toBe(0);
+      expect(mockPushTeamsAdmins).toHaveBeenCalledTimes(2);
     });
 
     it('deletes nothing, and takes no fence, when the gateway does not confirm it', async () => {

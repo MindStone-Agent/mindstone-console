@@ -98,6 +98,7 @@ const optionalJwtAuth = require('./middleware/optionalJwtAuth');
 const noIndex = require('./middleware/noIndex');
 const routes = require('./routes');
 const { mountMindStoneRoutes } = require('./routes/mindstoneMounts');
+const { startTeamsAdminsSender } = require('./services/MindStone/teamsAdmins');
 const agentEventMethods = require('~/models');
 
 /** Route admin file-config MIME patterns through a linear-time engine (ReDoS-safe) on upload. */
@@ -509,6 +510,9 @@ if (cluster.isMaster) {
 
     /** Seed database (idempotent) */
     await runAsSystem(seedDatabase);
+    /* MindStone-Agent #786: the Teams Admin list, at boot and every 60 s, on the leader only. After the
+     * seed, so the Admin role's capabilities the list checks are in place. */
+    startTeamsAdminsSender();
 
     /* Mirrors `server/index.js`; `runAsSystem` for tenant-isolated File. */
     runAsSystem(sweepOrphanedPreviews).catch((err) => {

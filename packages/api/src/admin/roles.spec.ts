@@ -1561,4 +1561,78 @@ describe('createAdminRolesHandlers', () => {
       expect(deps.updateUser).toHaveBeenCalledWith(validUserId, { role: 'editor' });
     });
   });
+
+  /**
+   * MindStone-Agent #786: an Admin's role now gates approval cards in Teams, and only the Users page
+   * tells the gateway about a move away from Admin (it refreshes or revokes the Teams link and pushes the
+   * Admin list). So the roles member routes must never give or take ADMIN, in any spelling, either way:
+   * a change there would leave the gateway's Teams link at the old role.
+   */
+  describe('the roles member routes never give or take ADMIN (MindStone-Agent #786)', () => {
+    const caller = { _id: new Types.ObjectId(), role: SystemRoles.ADMIN };
+    const spellings = [SystemRoles.ADMIN, 'admin', 'Admin'];
+
+    it.each(spellings)('adding a User to %s changes no role', async (name) => {
+      const deps = createDeps({
+        getRoleByName: jest.fn().mockResolvedValue(mockRole({ name })),
+        findUser: jest.fn().mockResolvedValue(mockUser({ role: SystemRoles.USER })),
+      });
+      const { req, res, status } = createReqRes({
+        user: caller,
+        params: { name },
+        body: { userId: validUserId },
+      });
+      await createAdminRolesHandlers(deps).addRoleMember(req, res);
+      expect(status).toHaveBeenCalledWith(403);
+      expect(deps.updateUser).not.toHaveBeenCalled();
+    });
+
+    it.each(['editor', SystemRoles.USER])(
+      'moving an Admin into %s changes no role',
+      async (name) => {
+        const deps = createDeps({
+          getRoleByName: jest.fn().mockResolvedValue(mockRole({ name })),
+          findUser: jest.fn().mockResolvedValue(mockUser({ role: SystemRoles.ADMIN })),
+          countUsersByRole: jest.fn().mockResolvedValue(3),
+        });
+        const { req, res, status } = createReqRes({
+          user: caller,
+          params: { name },
+          body: { userId: validUserId },
+        });
+        await createAdminRolesHandlers(deps).addRoleMember(req, res);
+        expect(status).toHaveBeenCalledWith(403);
+        expect(deps.updateUser).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(spellings)('removing an Admin from %s changes no role', async (name) => {
+      const deps = createDeps({
+        getRoleByName: jest.fn().mockResolvedValue(mockRole({ name })),
+        findUser: jest.fn().mockResolvedValue(mockUser({ role: SystemRoles.ADMIN })),
+        countUsersByRole: jest.fn().mockResolvedValue(3),
+      });
+      const { req, res, status } = createReqRes({
+        user: caller,
+        params: { name, userId: validUserId },
+      });
+      await createAdminRolesHandlers(deps).removeRoleMember(req, res);
+      expect(status).toHaveBeenCalledWith(403);
+      expect(deps.updateUser).not.toHaveBeenCalled();
+    });
+
+    it('removing an Admin from a custom role they are not in changes no role', async () => {
+      const deps = createDeps({
+        getRoleByName: jest.fn().mockResolvedValue(mockRole({ name: 'editor' })),
+        findUser: jest.fn().mockResolvedValue(mockUser({ role: SystemRoles.ADMIN })),
+      });
+      const { req, res, status } = createReqRes({
+        user: caller,
+        params: { name: 'editor', userId: validUserId },
+      });
+      await createAdminRolesHandlers(deps).removeRoleMember(req, res);
+      expect(status).not.toHaveBeenCalledWith(200);
+      expect(deps.updateUser).not.toHaveBeenCalled();
+    });
+  });
 });

@@ -114,6 +114,15 @@ jest.mock('@librechat/data-schemas', () => ({
   },
   hashToken: jest.fn().mockResolvedValue('hashed-token'),
 }));
+// MindStone-Agent #786: an Admin demoted at sign-in loses their Teams link and leaves the Teams Admin list.
+const mockRevokeTeamsLink = jest.fn(async () => true);
+const mockRequestTeamsAdminsPush = jest.fn(async () => 'pushed');
+jest.mock('~/server/services/MindStone/teamsLinks', () => ({
+  revokeTeamsLink: (...args) => mockRevokeTeamsLink(...args),
+}));
+jest.mock('~/server/services/MindStone/teamsAdmins', () => ({
+  requestTeamsAdminsPush: (...args) => mockRequestTeamsAdminsPush(...args),
+}));
 jest.mock('~/cache/getLogStores', () =>
   jest.fn(() => ({
     get: jest.fn(),
@@ -1919,6 +1928,98 @@ describe('setupOpenId', () => {
       const { user } = await validate({ ...tokenset, access_token: undefined });
 
       expect(user.role).toBe('BASIC-USER');
+    });
+  });
+
+  describe('an Admin demoted at sign-in, and Teams (MindStone-Agent #786)', () => {
+    const existingAdmin = () => ({
+      _id: { toString: () => 'existingAdminId' },
+      provider: 'openid',
+      email: tokenset.claims().email,
+      openidId: tokenset.claims().sub,
+      username: 'adminuser',
+      name: 'Admin User',
+      role: 'ADMIN',
+    });
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+    beforeEach(() => {
+      mockRevokeTeamsLink.mockReset().mockImplementation(async () => true);
+      mockRequestTeamsAdminsPush.mockReset().mockImplementation(async () => 'pushed');
+      // A fresh record each sign-in: the strategy edits the one it finds.
+      findUser.mockImplementation(async (query) =>
+        query.openidId === tokenset.claims().sub || query.email === tokenset.claims().email
+          ? existingAdmin()
+          : null,
+      );
+    });
+
+    it('revokes the link as the account itself and pushes the Admin list, after the save', async () => {
+      jwtDecode.mockReturnValue({ roles: ['requiredRole'], permissions: ['not-admin'] });
+      const { user } = await validate(tokenset);
+      await flush();
+      expect(user.role).toBe('USER');
+      expect(mockRevokeTeamsLink).toHaveBeenCalledTimes(1);
+      expect(mockRevokeTeamsLink).toHaveBeenCalledWith({
+        targetId: 'existingAdminId',
+        targetRole: 'USER',
+      });
+      expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(1);
+      const saved = updateUser.mock.invocationCallOrder.at(-1);
+      expect(mockRevokeTeamsLink.mock.invocationCallOrder[0]).toBeGreaterThan(saved);
+      expect(mockRequestTeamsAdminsPush.mock.invocationCallOrder[0]).toBeGreaterThan(saved);
+    });
+
+    it('never fails, or waits on, the sign-in when the gateway is down or the calls throw', async () => {
+      jwtDecode.mockReturnValue({ roles: ['requiredRole'], permissions: ['not-admin'] });
+      mockRevokeTeamsLink.mockImplementation(() => new Promise(() => {}));
+      mockRequestTeamsAdminsPush.mockImplementation(() => new Promise(() => {}));
+      await expect(validate(tokenset)).resolves.toMatchObject({ user: { role: 'USER' } });
+      mockRevokeTeamsLink.mockImplementation(async () => {
+        throw new Error('gateway down');
+      });
+      mockRequestTeamsAdminsPush.mockImplementation(() => {
+        throw new Error('push broke');
+      });
+      await expect(validate(tokenset)).resolves.toMatchObject({ user: { role: 'USER' } });
+      await flush();
+      const { logger } = require('@librechat/data-schemas');
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('Teams clean-up after an Admin demotion failed'),
+        expect.anything(),
+      );
+    });
+
+    it('a demotion by role sync counts too', async () => {
+      process.env.OPENID_ROLE_SYNC_ENABLED = 'true';
+      process.env.OPENID_ROLE_SYNC_SOURCE = 'id';
+      process.env.OPENID_ROLE_SYNC_CLAIM = 'roles';
+      process.env.OPENID_ROLE_SYNC_ROLE_PRIORITY = 'STANDARD-USER,BASIC-USER';
+      process.env.OPENID_ROLE_SYNC_FALLBACK_ROLE = 'USER';
+      jwtDecode.mockReturnValue({
+        roles: ['requiredRole', 'STANDARD-USER'],
+        permissions: ['not-admin'],
+      });
+      const { user } = await validate(tokenset);
+      await flush();
+      expect(user.role).toBe('STANDARD-USER');
+      expect(mockRevokeTeamsLink).toHaveBeenCalledWith({
+        targetId: 'existingAdminId',
+        targetRole: 'STANDARD-USER',
+      });
+      expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(1);
+    });
+
+    it('an Admin who stays one, and a new account, touch neither', async () => {
+      jwtDecode.mockReturnValue({ roles: ['requiredRole'], permissions: ['admin'] });
+      const { user } = await validate(tokenset);
+      expect(user.role).toBe('ADMIN');
+      findUser.mockResolvedValue(null);
+      jwtDecode.mockReturnValue({ roles: ['requiredRole'], permissions: ['not-admin'] });
+      await validate(tokenset);
+      await flush();
+      expect(mockRevokeTeamsLink).not.toHaveBeenCalled();
+      expect(mockRequestTeamsAdminsPush).not.toHaveBeenCalled();
     });
   });
 
