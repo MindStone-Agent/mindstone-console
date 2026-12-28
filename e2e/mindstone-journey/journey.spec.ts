@@ -622,14 +622,19 @@ test('J4 start a chat; the agent answers', async ({}, testInfo) => {
     await ensureSignedIn(page);
     await navigate(page, '/c/new');
   }
-  // /c/new (maybe with ?prompt=…&submit=true), or already /c/<id>: the #102 flow's Start a chat
-  // sends the first turn itself and redirects. Any of them is fine; the conversation is what counts.
+  // /c/new, or already /c/<id>: the #102 flow's Start a chat sends the first turn itself, from the setup
+  // page's navigation state, and redirects. Any of them is fine; the conversation is what counts.
   await expect(page).toHaveURL(/\/c\/[^/?#]+/, { timeout: 30_000 });
   await page.waitForTimeout(15_000);
   page.off('request', onRequest);
   const spoke = chatPosts.length > 0;
   writeState({ agentSpokeFirst: spoke });
-  note(testInfo, spoke ? `a first turn was sent by Start a chat (${chatPosts.join(', ')})` : 'the chat opened empty; the agent did not speak first');
+  note(
+    testInfo,
+    spoke
+      ? `a first turn was sent by Start a chat (${chatPosts.join(', ')})`
+      : 'the chat opened empty; the agent did not speak first',
+  );
   await shot(page, testInfo, 'new-chat');
 
   if (spoke) {
@@ -719,7 +724,10 @@ test('J5 identity formation on the first chat', async ({}, testInfo) => {
   // #102 flow: the real test. The gateway's own record decides, not how the reply reads:
   // the identity-formation prompt was injected into THIS conversation's first turn.
   requireSetupDone();
-  expect(state.agentSpokeFirst, 'Start a chat sent the first turn, so the agent answers first').toBe(true);
+  expect(
+    state.agentSpokeFirst,
+    'Start a chat sent the first turn, so the agent answers first',
+  ).toBe(true);
   expect(state.conversationId, 'J4 recorded its conversation').toBeTruthy();
   const conversation = state.conversationId!;
   const formation = formationEvidence(conversation);

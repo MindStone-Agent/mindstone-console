@@ -45,6 +45,7 @@ import { resolveCodeWorkerEnrollmentLimit } from './enrollment';
 import { resolveCodeEnvironmentMoveVersion } from './config';
 import { CodeWorkspaceSelectionError } from './capabilities';
 import { getAppConfigOptionsFromUser } from '~/app/service';
+import { getOwnedGeneration } from '~/user/generations';
 
 type Registry = {
   register: (params: {
@@ -108,7 +109,7 @@ export interface CodeEnvironmentGenerationDeps {
 /** The generation state a move reads to tell whether a run can still save its own decision. */
 export type CodeEnvironmentGenerationJob = {
   status: JobStatus;
-  metadata?: { terminalPersistencePending?: boolean };
+  metadata?: { terminalPersistencePending?: boolean; userId?: string; tenantId?: string };
 };
 
 export interface CodeEnvironmentHttpDeps {
@@ -398,7 +399,8 @@ export function createCodeEnvironmentHttpHandlers(deps: CodeEnvironmentHttpDeps)
         : undefined;
     const [conversation, job, conversationRunIds] = await Promise.all([
       conversations.get(userId, conversationId),
-      generations.getJob(conversationId),
+      /** Someone else's generation reads as none: only the caller's own run holds a move. */
+      getOwnedGeneration(conversationId, { id: userId, tenantId }, generations),
       generations.getCleanupBlockingJobIdsForConversations(userId, [conversationId], tenantId),
     ]);
     if (conversation == null) {

@@ -4,6 +4,7 @@ import type { NextFunction, Response } from 'express';
 import { INLINE_AVATAR_PATH_PREFIX, INLINE_IMAGE_PATH_PREFIX } from '~/storage/constants';
 import { assertPathSegment } from '~/storage/validation';
 import { getCloudFrontConfig } from './cloudfront';
+import { describeBanStoreError } from '~/auth/ban';
 import { s3Config } from '~/storage/s3/s3Config';
 
 const DEFAULT_COOKIE_EXPIRY = 1800;
@@ -531,6 +532,148 @@ export function setCloudFrontCookies(
   }
 }
 
+/** A cookie refresh the plan step decided to write: everything the write step needs. */
+type PlannedCloudFrontAuthCookieWrite = {
+  scope: CloudFrontCookieScope;
+  previousScope: CloudFrontCookieScope | null;
+  reason: string;
+  refreshWindowSec: number;
+  timing: ReturnType<typeof getCloudFrontCookieTiming>;
+};
+
+/** The plan step's answer: a finished result (nothing to write), or a write to make. */
+type CloudFrontAuthCookieRefreshPlan =
+  | { result: CloudFrontAuthCookieRefreshResult; write?: undefined }
+  | { result?: undefined; write: PlannedCloudFrontAuthCookieWrite };
+
+/**
+ * Decides whether this request's CloudFront auth cookies need writing, and writes nothing. It can
+ * throw; its callers answer a throw as today's `reason: 'error'` result.
+ */
+function planCloudFrontAuthCookieRefresh(
+  req: CloudFrontCookieRequest | null | undefined,
+  user: CloudFrontScopeUser | null | undefined,
+  options: CloudFrontCookieRefreshOptions = {},
+): CloudFrontAuthCookieRefreshPlan {
+  const config = getCloudFrontConfig();
+  const scope = resolveCloudFrontCookieScope(req, user, options);
+  const skipReason = getCloudFrontCookieSkipReason(scope);
+  const timing = getCloudFrontCookieTiming();
+
+  if (skipReason) {
+    if (shouldLogCloudFrontCookieSkip(skipReason)) {
+      logger.debug('[maybeRefreshCloudFrontAuthCookies] CloudFront auth cookies skipped', {
+        attempted: false,
+        refreshed: false,
+        reason: skipReason,
+        has_user_id: Boolean(scope.userId),
+        has_tenant_scope: Boolean(scope.tenantId),
+        has_storage_region: Boolean(scope.storageRegion),
+      });
+    }
+    return {
+      result: {
+        enabled: false,
+        attempted: false,
+        refreshed: false,
+        reason: skipReason,
+      },
+    };
+  }
+
+  const includeRegionInPath = config?.includeRegionInPath ?? false;
+  const effectiveScope = getEffectiveCloudFrontScope(scope, includeRegionInPath);
+  const previousScope = getPreviousCloudFrontScope(req);
+  const refreshWindowSec = options.refreshWindowSec ?? timing.refreshWindowSec;
+  const refreshReason = options.force
+    ? 'forced'
+    : getScopeRefreshReason(previousScope, effectiveScope, refreshWindowSec);
+
+  if (!refreshReason) {
+    return {
+      result: {
+        enabled: true,
+        attempted: false,
+        refreshed: false,
+        reason: 'fresh',
+        expiresInSec: timing.expiresInSec,
+        refreshAfterSec: timing.refreshAfterSec,
+      },
+    };
+  }
+
+  return {
+    write: {
+      scope: effectiveScope,
+      previousScope,
+      reason: refreshReason,
+      refreshWindowSec,
+      timing,
+    },
+  };
+}
+
+/** Writes the cookies the plan step decided on. */
+function writeCloudFrontAuthCookies(
+  res: Response,
+  {
+    scope: effectiveScope,
+    previousScope,
+    reason: refreshReason,
+    refreshWindowSec,
+    timing,
+  }: PlannedCloudFrontAuthCookieWrite,
+): CloudFrontAuthCookieRefreshResult {
+  const cookiesSet = setCloudFrontCookies(res, effectiveScope, previousScope);
+  const logPayload = {
+    attempted: true,
+    refreshed: cookiesSet,
+    reason: cookiesSet ? refreshReason : 'set_failed',
+    refresh_window_sec: refreshWindowSec,
+    has_tenant_scope: Boolean(effectiveScope.tenantId),
+    has_storage_region: Boolean(effectiveScope.storageRegion),
+    has_previous_scope: Boolean(previousScope?.userId),
+  };
+
+  if (cookiesSet) {
+    return {
+      enabled: true,
+      attempted: true,
+      refreshed: true,
+      reason: refreshReason,
+      expiresInSec: timing.expiresInSec,
+      refreshAfterSec: timing.refreshAfterSec,
+    };
+  } else {
+    logger.warn(
+      '[maybeRefreshCloudFrontAuthCookies] CloudFront auth cookie refresh failed',
+      logPayload,
+    );
+  }
+
+  return {
+    enabled: true,
+    attempted: true,
+    refreshed: false,
+    reason: 'set_failed',
+    expiresInSec: timing.expiresInSec,
+    refreshAfterSec: timing.refreshAfterSec,
+  };
+}
+
+function cloudFrontAuthCookieRefreshFailed(error: unknown): CloudFrontAuthCookieRefreshResult {
+  logger.warn(
+    '[maybeRefreshCloudFrontAuthCookies] Failed to refresh CloudFront auth cookies:',
+    error,
+  );
+  return {
+    enabled: false,
+    attempted: false,
+    refreshed: false,
+    reason: 'error',
+  };
+}
+
 export function maybeRefreshCloudFrontAuthCookies(
   req: CloudFrontCookieRequest | null | undefined,
   res: Response,
@@ -538,95 +681,10 @@ export function maybeRefreshCloudFrontAuthCookies(
   options: CloudFrontCookieRefreshOptions = {},
 ): CloudFrontAuthCookieRefreshResult {
   try {
-    const config = getCloudFrontConfig();
-    const scope = resolveCloudFrontCookieScope(req, user, options);
-    const skipReason = getCloudFrontCookieSkipReason(scope);
-    const timing = getCloudFrontCookieTiming();
-
-    if (skipReason) {
-      if (shouldLogCloudFrontCookieSkip(skipReason)) {
-        logger.debug('[maybeRefreshCloudFrontAuthCookies] CloudFront auth cookies skipped', {
-          attempted: false,
-          refreshed: false,
-          reason: skipReason,
-          has_user_id: Boolean(scope.userId),
-          has_tenant_scope: Boolean(scope.tenantId),
-          has_storage_region: Boolean(scope.storageRegion),
-        });
-      }
-      return {
-        enabled: false,
-        attempted: false,
-        refreshed: false,
-        reason: skipReason,
-      };
-    }
-
-    const includeRegionInPath = config?.includeRegionInPath ?? false;
-    const effectiveScope = getEffectiveCloudFrontScope(scope, includeRegionInPath);
-    const previousScope = getPreviousCloudFrontScope(req);
-    const refreshWindowSec = options.refreshWindowSec ?? timing.refreshWindowSec;
-    const refreshReason = options.force
-      ? 'forced'
-      : getScopeRefreshReason(previousScope, effectiveScope, refreshWindowSec);
-
-    if (!refreshReason) {
-      return {
-        enabled: true,
-        attempted: false,
-        refreshed: false,
-        reason: 'fresh',
-        expiresInSec: timing.expiresInSec,
-        refreshAfterSec: timing.refreshAfterSec,
-      };
-    }
-
-    const cookiesSet = setCloudFrontCookies(res, effectiveScope, previousScope);
-    const logPayload = {
-      attempted: true,
-      refreshed: cookiesSet,
-      reason: cookiesSet ? refreshReason : 'set_failed',
-      refresh_window_sec: refreshWindowSec,
-      has_tenant_scope: Boolean(effectiveScope.tenantId),
-      has_storage_region: Boolean(effectiveScope.storageRegion),
-      has_previous_scope: Boolean(previousScope?.userId),
-    };
-
-    if (cookiesSet) {
-      return {
-        enabled: true,
-        attempted: true,
-        refreshed: true,
-        reason: refreshReason,
-        expiresInSec: timing.expiresInSec,
-        refreshAfterSec: timing.refreshAfterSec,
-      };
-    } else {
-      logger.warn(
-        '[maybeRefreshCloudFrontAuthCookies] CloudFront auth cookie refresh failed',
-        logPayload,
-      );
-    }
-
-    return {
-      enabled: true,
-      attempted: true,
-      refreshed: false,
-      reason: 'set_failed',
-      expiresInSec: timing.expiresInSec,
-      refreshAfterSec: timing.refreshAfterSec,
-    };
+    const plan = planCloudFrontAuthCookieRefresh(req, user, options);
+    return plan.write ? writeCloudFrontAuthCookies(res, plan.write) : plan.result;
   } catch (error) {
-    logger.warn(
-      '[maybeRefreshCloudFrontAuthCookies] Failed to refresh CloudFront auth cookies:',
-      error,
-    );
-    return {
-      enabled: false,
-      attempted: false,
-      refreshed: false,
-      reason: 'error',
-    };
+    return cloudFrontAuthCookieRefreshFailed(error);
   }
 }
 
@@ -646,4 +704,68 @@ export function maybeRefreshCloudFrontAuthCookiesMiddleware(
 ): void {
   req.cloudFrontAuthCookieRefreshResult = maybeRefreshCloudFrontAuthCookies(req, res, req.user);
   next();
+}
+
+/** Whether the account with this id is banned now. */
+export type CloudFrontCookieAccountBanRead = (userId: string) => Promise<boolean> | boolean;
+
+/**
+ * MindStone Console #364: the sign-in check's CloudFront cookie step. A banned account gets no new
+ * CloudFront signed cookies. The step plans the refresh as `maybeRefreshCloudFrontAuthCookies`
+ * does, and only when it would write does it read the account's ban: a request whose cookies are
+ * fresh, or an install with CloudFront signed cookies off, adds no read. A banned account gets no
+ * cookie written. When the ban read raises an error, no cookie is written either, the failure is
+ * logged by its kind and status only, and the request goes on.
+ */
+export function createCloudFrontAuthCookieRefreshMiddleware({
+  isAccountBanned,
+}: {
+  isAccountBanned: CloudFrontCookieAccountBanRead;
+}): (req: CloudFrontAuthCookieRefreshRequest, res: Response, next: NextFunction) => Promise<void> {
+  return async function refreshCloudFrontAuthCookiesUnlessBanned(req, res, next) {
+    let plan: CloudFrontAuthCookieRefreshPlan;
+    try {
+      plan = planCloudFrontAuthCookieRefresh(req, req.user);
+    } catch (error) {
+      req.cloudFrontAuthCookieRefreshResult = cloudFrontAuthCookieRefreshFailed(error);
+      return next();
+    }
+    if (!plan.write) {
+      req.cloudFrontAuthCookieRefreshResult = plan.result;
+      return next();
+    }
+
+    let banned: boolean;
+    try {
+      banned = Boolean(await isAccountBanned(String(plan.write.scope.userId)));
+    } catch (error) {
+      logger.warn(
+        '[CloudFront auth cookies] The account ban could not be read; no cookies written',
+        describeBanStoreError(error),
+      );
+      req.cloudFrontAuthCookieRefreshResult = {
+        enabled: false,
+        attempted: false,
+        refreshed: false,
+        reason: 'error',
+      };
+      return next();
+    }
+    if (banned) {
+      req.cloudFrontAuthCookieRefreshResult = {
+        enabled: false,
+        attempted: false,
+        refreshed: false,
+        reason: 'account_banned',
+      };
+      return next();
+    }
+
+    try {
+      req.cloudFrontAuthCookieRefreshResult = writeCloudFrontAuthCookies(res, plan.write);
+    } catch (error) {
+      req.cloudFrontAuthCookieRefreshResult = cloudFrontAuthCookieRefreshFailed(error);
+    }
+    return next();
+  };
 }

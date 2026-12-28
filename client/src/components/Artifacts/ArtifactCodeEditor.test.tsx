@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, act } from '@testing-library/react';
+import { render, act, screen } from '@testing-library/react';
 import { ThemeContext, highContrastDarkTheme, highContrastLightTheme } from '@librechat/client';
 import type { Monaco } from '@monaco-editor/react';
 import type { IThemeRGB } from '@librechat/client';
@@ -35,11 +35,11 @@ const mockMutate = jest.fn((vars: MutationVars) => {
   mockMutationHandlers.onMutate?.(vars);
 });
 
-jest.mock('@monaco-editor/react', () => ({
+jest.mock('./BundledMonacoEditor', () => ({
   __esModule: true,
   default: (props: MonacoEditorProps) => {
     Object.assign(mockEditorProps, props);
-    return null;
+    return <div data-testid="monaco-editor" />;
   },
 }));
 
@@ -97,7 +97,10 @@ type Appearance = {
 
 const defaultAppearance: Appearance = { resolvedMode: 'light', highContrast: false };
 
-const renderEditor = (initial: Artifact = artifact, initialAppearance = defaultAppearance) => {
+const renderEditor = async (
+  initial: Artifact = artifact,
+  initialAppearance = defaultAppearance,
+) => {
   const monacoRef: React.MutableRefObject<editor.IStandaloneCodeEditor | null> = { current: null };
   let currentArtifact = initial;
   let currentAppearance = initialAppearance;
@@ -114,6 +117,11 @@ const renderEditor = (initial: Artifact = artifact, initialAppearance = defaultA
     </ThemeContext.Provider>
   );
   const utils = render(tree());
+  /* The editor module is loaded lazily, as in the app; let it resolve before the test acts. */
+  await act(async () => {
+    await Promise.resolve();
+  });
+  screen.getByTestId('monaco-editor');
   const rerenderWith = (next: Artifact) => {
     currentArtifact = next;
     utils.rerender(tree());
@@ -137,18 +145,19 @@ const createMonacoMock = () => {
     setCompilerOptions: jest.fn(),
   };
   const defineTheme = jest.fn();
+  /* The ESM build has the TypeScript defaults on the top-level namespace and nothing on
+   * `languages.typescript`. */
   const monaco = {
     editor: { defineTheme },
-    languages: {
-      typescript: {
-        typescriptDefaults: defaults,
-        javascriptDefaults: defaults,
-        JsxEmit: { React: 1 },
-      },
+    languages: {},
+    typescript: {
+      typescriptDefaults: defaults,
+      javascriptDefaults: defaults,
+      JsxEmit: { React: 1 },
     },
   } as unknown as Monaco;
 
-  return { monaco, defineTheme };
+  return { monaco, defineTheme, defaults };
 };
 
 const fireEdit = (value: string) => {
@@ -174,15 +183,15 @@ describe('ArtifactCodeEditor', () => {
     jest.useRealTimers();
   });
 
-  it('paints the loading canvas with the standard Monaco canvas outside high contrast', () => {
-    const { container } = renderEditor();
+  it('paints the loading canvas with the standard Monaco canvas outside high contrast', async () => {
+    const { container } = await renderEditor();
 
     expect(mockEditorProps.theme).toBe('vs-dark');
     expect(container.firstElementChild).toHaveStyle({ backgroundColor: '#1e1e1e' });
   });
 
-  it('moves the Monaco theme and its loading canvas together across contrast appearances', () => {
-    const { rerenderAppearance, container } = renderEditor(artifact, {
+  it('moves the Monaco theme and its loading canvas together across contrast appearances', async () => {
+    const { rerenderAppearance, container } = await renderEditor(artifact, {
       resolvedMode: 'light',
       highContrast: true,
     });
@@ -200,8 +209,8 @@ describe('ArtifactCodeEditor', () => {
     });
   });
 
-  it('defines both contrast themes from the semantic syntax palettes', () => {
-    renderEditor(artifact, { resolvedMode: 'light', highContrast: true });
+  it('defines both contrast themes from the semantic syntax palettes', async () => {
+    await renderEditor(artifact, { resolvedMode: 'light', highContrast: true });
     const { monaco, defineTheme } = createMonacoMock();
 
     mockEditorProps.beforeMount?.(monaco);
@@ -241,8 +250,24 @@ describe('ArtifactCodeEditor', () => {
     );
   });
 
-  it('does not re-run a mutation for content that just failed', () => {
-    renderEditor();
+  it('turns validation off through the top-level TypeScript defaults', async () => {
+    await renderEditor();
+    const { monaco, defaults } = createMonacoMock();
+
+    expect(() => mockEditorProps.beforeMount?.(monaco)).not.toThrow();
+
+    const diagnosticsOff = { noSemanticValidation: true, noSyntaxValidation: true };
+    expect(defaults.setDiagnosticsOptions).toHaveBeenCalledTimes(2);
+    expect(defaults.setDiagnosticsOptions).toHaveBeenCalledWith(diagnosticsOff);
+    expect(defaults.setCompilerOptions).toHaveBeenCalledWith({
+      allowNonTsExtensions: true,
+      allowJs: true,
+      jsx: 1,
+    });
+  });
+
+  it('does not re-run a mutation for content that just failed', async () => {
+    await renderEditor();
 
     fireEdit('EDITED');
     expect(mockMutate).toHaveBeenCalledTimes(1);
@@ -256,8 +281,8 @@ describe('ArtifactCodeEditor', () => {
     expect(mockMutate).toHaveBeenCalledTimes(1);
   });
 
-  it('blocks the retry for a real AxiosError 400 (production error shape)', () => {
-    renderEditor();
+  it('blocks the retry for a real AxiosError 400 (production error shape)', async () => {
+    await renderEditor();
 
     fireEdit('EDITED');
     expect(mockMutate).toHaveBeenCalledTimes(1);
@@ -270,8 +295,8 @@ describe('ArtifactCodeEditor', () => {
     expect(mockMutate).toHaveBeenCalledTimes(1);
   });
 
-  it('blocks the synchronous pending re-run of content that just failed', () => {
-    renderEditor();
+  it('blocks the synchronous pending re-run of content that just failed', async () => {
+    await renderEditor();
 
     fireEdit('EDITED');
     expect(mockMutate).toHaveBeenCalledTimes(1);
@@ -286,8 +311,8 @@ describe('ArtifactCodeEditor', () => {
     expect(mockMutate).toHaveBeenCalledTimes(1);
   });
 
-  it('clears the guard on success so the same content can run again', () => {
-    renderEditor();
+  it('clears the guard on success so the same content can run again', async () => {
+    await renderEditor();
 
     fireEdit('EDITED');
     act(() => {
@@ -311,8 +336,8 @@ describe('ArtifactCodeEditor', () => {
     expect(mockMutate).toHaveBeenLastCalledWith(expect.objectContaining({ updated: 'EDITED' }));
   });
 
-  it('clears the guard when the artifact changes', () => {
-    const { rerenderWith } = renderEditor();
+  it('clears the guard when the artifact changes', async () => {
+    const { rerenderWith } = await renderEditor();
 
     fireEdit('EDITED');
     act(() => {
@@ -329,8 +354,8 @@ describe('ArtifactCodeEditor', () => {
     expect(mockMutate).toHaveBeenLastCalledWith(expect.objectContaining({ updated: 'EDITED' }));
   });
 
-  it('re-runs identical content after a non-400 client error (transient, not deterministic)', () => {
-    renderEditor();
+  it('re-runs identical content after a non-400 client error (transient, not deterministic)', async () => {
+    await renderEditor();
 
     fireEdit('EDITED');
     expect(mockMutate).toHaveBeenCalledTimes(1);
@@ -344,8 +369,8 @@ describe('ArtifactCodeEditor', () => {
     expect(mockMutate).toHaveBeenLastCalledWith(expect.objectContaining({ updated: 'EDITED' }));
   });
 
-  it('re-runs identical content after a 5xx error (transient, not deterministic)', () => {
-    renderEditor();
+  it('re-runs identical content after a 5xx error (transient, not deterministic)', async () => {
+    await renderEditor();
 
     fireEdit('EDITED');
     expect(mockMutate).toHaveBeenCalledTimes(1);
@@ -359,8 +384,8 @@ describe('ArtifactCodeEditor', () => {
     expect(mockMutate).toHaveBeenLastCalledWith(expect.objectContaining({ updated: 'EDITED' }));
   });
 
-  it('re-runs identical content after an error with no status (network blip)', () => {
-    renderEditor();
+  it('re-runs identical content after an error with no status (network blip)', async () => {
+    await renderEditor();
 
     fireEdit('EDITED');
     expect(mockMutate).toHaveBeenCalledTimes(1);

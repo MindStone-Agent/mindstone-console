@@ -221,9 +221,9 @@ router.delete('/', async (req, res) => {
         return res.status(400).json({ message: 'Invalid agent tool resource' });
       }
 
-      const agent = await db.getAgent({
-        id: req.body.agent_id,
-      });
+      /** An agent id is one string; an array would match several agents at once. */
+      const agent =
+        typeof req.body.agent_id === 'string' ? await db.getAgent({ id: req.body.agent_id }) : null;
 
       if (!agent) {
         return res.status(404).json({ message: 'Agent not found' });

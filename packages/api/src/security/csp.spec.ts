@@ -79,20 +79,28 @@ describe('policy directives', () => {
     expect(header).toContain("frame-ancestors 'self'");
   });
 
-  it('permits the runtime dependencies the app actually ships', () => {
+  it('permits the runtime dependencies the app actually ships, and no data: workers', () => {
     const header = headerFor({});
+    const workerSrc = header.split('; ').find((directive) => directive.startsWith('worker-src'));
 
     expect(header).toContain("'wasm-unsafe-eval'");
-    expect(header).toContain("worker-src 'self' blob: data:");
+    expect(workerSrc).toBe("worker-src 'self' blob:");
   });
 
   it('lets a deployment that needs neither drop them', () => {
     const header = headerFor({ CSP_ALLOW_WASM: 'false', CSP_ALLOW_DATA_WORKERS: 'false' });
+    const workerSrc = header.split('; ').find((directive) => directive.startsWith('worker-src'));
 
     expect(header).not.toContain("'wasm-unsafe-eval'");
-    expect(header).toContain("worker-src 'self' blob:");
-    expect(header).not.toContain("worker-src 'self' blob: data:");
+    expect(workerSrc).toBe("worker-src 'self' blob:");
     expect(header).toContain("'strict-dynamic'");
+  });
+
+  it('adds data: workers only when an operator turns them on', () => {
+    const header = headerFor({ CSP_ALLOW_DATA_WORKERS: 'true' });
+    const workerSrc = header.split('; ').find((directive) => directive.startsWith('worker-src'));
+
+    expect(workerSrc).toBe("worker-src 'self' blob: data:");
   });
 
   it('keeps styles on unsafe-inline with no nonce', () => {

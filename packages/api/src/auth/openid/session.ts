@@ -30,6 +30,7 @@ import {
   isOpenIDRefreshOwnershipError,
   toOpenIDLogArgument,
 } from './errors';
+import { AccountBannedError } from '../ban';
 
 const PUBLICATION_WAIT_TIMEOUT_MS = 10_000;
 const PUBLICATION_WAIT_INTERVAL_MS = 250;
@@ -95,6 +96,13 @@ interface OpenIDSessionRefreshDeps {
   deleteSession: OpenIdSessionDeps['deleteSession'];
   getOpenIdConfig: () => object;
   OPENID_REFRESH_BRIDGE_GRACE_MS: number;
+  /**
+   * Whether the account is banned now (console #316). `performIdpRefreshGrant` is the door every
+   * in-request IdP refresh goes through: it reads the ban before the grant (a banned account's
+   * provider is not asked) and again after it (nothing is written or returned), and a flight
+   * joiner reads it before it publishes; each throws `AccountBannedError`.
+   */
+  isAccountBanned?: (userId: string) => Promise<boolean>;
   storeRefreshTokenBridge: (input: RefreshTokenBridgeInput) => Promise<string | null>;
   deleteRefreshTokenBridges: (input: RefreshTokenBridgeDeleteInput) => Promise<object | null>;
   acquireOpenIDRefreshFlight: (args: {
@@ -232,6 +240,7 @@ export function createOpenIDSessionRefreshService(
     deleteSession,
     getOpenIdConfig,
     OPENID_REFRESH_BRIDGE_GRACE_MS,
+    isAccountBanned,
     storeRefreshTokenBridge,
     deleteRefreshTokenBridges,
     acquireOpenIDRefreshFlight,
@@ -1037,11 +1046,25 @@ export function createOpenIDSessionRefreshService(
       );
       return null;
     }
-
+    /**
+     * Console #316: the ban door. Read before the grant, so a banned account's provider is not
+     * asked, and again after it (below).
+     */
+    const banUserId = user?._id ?? sessionTokens?.appUserId;
+    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {
+      throw new AccountBannedError();
+    }
     const config = getOpenIdConfig();
     const refreshParams = buildOpenIDRefreshParams();
     logger.debug('[OpenIDSessionRefresh] Performing inline IdP refresh-token grant');
     const tokenset = await openIdClient.refreshTokenGrant(config, refreshToken, refreshParams);
+    /**
+     * And again after it: for a ban that lands while the provider answers, nothing is written to
+     * the account's session, cookies, bridge or durable session, and nothing is returned.
+     */
+    if (isAccountBanned && banUserId != null && (await isAccountBanned(String(banUserId)))) {
+      throw new AccountBannedError();
+    }
 
     /**
      * A rotating grant can finish after this worker's Mongo lease was reclaimed. Re-prove
@@ -1477,6 +1500,15 @@ export function createOpenIDSessionRefreshService(
     }
     if (!resolvedTokens.__flightOwnerId) {
       throw new Error('OpenID refresh result is missing its publication generation');
+    }
+    /**
+     * Console #316: a joiner publishes another request's flight into its own session, so it reads
+     * the ban itself, immediately before it publishes (after any wait for a deferred publication):
+     * one that lands after the leader's reads gets nothing published.
+     */
+    const joinerUserId = user?._id ?? req?.session?.openidTokens?.appUserId;
+    if (isAccountBanned && joinerUserId != null && (await isAccountBanned(String(joinerUserId)))) {
+      throw new AccountBannedError();
     }
     const publicationGeneration = {
       key,

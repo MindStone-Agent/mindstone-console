@@ -245,6 +245,47 @@ describe('useFileHandling', () => {
     consoleLog.mockRestore();
   });
 
+  it('tells the person to attach a spreadsheet again when the server is busy reading others', async () => {
+    const consoleLog = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    const useFileHandling = await loadHook();
+    const { result } = renderHook(() => useFileHandling());
+    await act(async () => {
+      await result.current.handleFiles([
+        new File(['sheet'], 'report.xlsx', {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }),
+      ]);
+    });
+    const body = mockMutate.mock.calls[0][0] as FormData;
+    act(() =>
+      mockUploadOptions.onError?.(
+        {
+          response: {
+            status: 503,
+            data: {
+              error: 'SPREADSHEET_BUSY',
+              message: 'Spreadsheet processing is busy; retry later.',
+              retryable: true,
+              retry_after: 1,
+            },
+          },
+        },
+        body,
+      ),
+    );
+    expect(mockDeleteFileById).toHaveBeenCalledWith(body.get('file_id'));
+    await waitFor(() =>
+      expect(mockShowToast).toHaveBeenCalledWith(
+        expect.objectContaining({ message: 'com_error_files_upload_spreadsheet_busy' }),
+      ),
+    );
+    const english = jest.requireActual('~/locales/en/translation.json') as Record<string, string>;
+    expect(english.com_error_files_upload_spreadsheet_busy).toBe(
+      "Other spreadsheets are being read right now, so this one wasn't. Attach the file again in a moment.",
+    );
+    consoleLog.mockRestore();
+  });
+
   describe('endpointOverride', () => {
     it('clears the loading state when file validation throws', async () => {
       const consoleError = jest.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -460,6 +501,35 @@ describe('useFileHandling', () => {
           message: 'com_error_files_skipped_size',
           status: 'error',
           duration: 5000,
+        });
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('names a fractional MB size limit as configured when it skips a file', async () => {
+      jest.useFakeTimers();
+      try {
+        mockFileConfig = mergeFileConfig({
+          endpoints: { default: { fileSizeLimit: 0.3, totalSizeLimit: 500 } },
+        });
+        const batch = [
+          makeSizedFile('small.txt', 'text/plain', 1024),
+          makeSizedFile('huge.txt', 'text/plain', megabyte),
+        ];
+        const useFileHandling = await loadHook();
+        const { result } = renderHook(() => useFileHandling());
+
+        await act(async () => {
+          await result.current.handleFiles(batch);
+        });
+        await act(async () => {
+          jest.advanceTimersByTime(250);
+        });
+
+        expect(mockLocalize).toHaveBeenCalledWith('com_error_files_skipped_size', {
+          0: '0.3',
+          1: 'huge.txt',
         });
       } finally {
         jest.useRealTimers();

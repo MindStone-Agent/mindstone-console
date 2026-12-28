@@ -28,7 +28,12 @@ import {
   useAuthContext,
   useLocalize,
 } from '~/hooks';
-import { computeShareChanges, dedupeNewShares, principalKey } from './shareChanges';
+import {
+  computeShareChanges,
+  dedupeNewShares,
+  isMissingAccountError,
+  principalKey,
+} from './shareChanges';
 import UnifiedPeopleSearch from './PeoplePicker/UnifiedPeopleSearch';
 import PeoplePickerAdminSettings from './PeoplePickerAdminSettings';
 import PublicSharingToggle from './PublicSharingToggle';
@@ -220,7 +225,11 @@ export default function GenericGrantAccessDialog({
     } catch (error) {
       console.error('Error updating permissions:', error);
       showToast({
-        message: localize('com_ui_permissions_failed_update'),
+        message: localize(
+          isMissingAccountError(error)
+            ? 'com_ui_permissions_no_console_account'
+            : 'com_ui_permissions_failed_update',
+        ),
         status: 'error',
       });
     }

@@ -1625,7 +1625,9 @@ describe('moving a sealed conversation code-environment decision', () => {
         replaceDecision,
       },
       generations: {
-        getJob: async () => job ?? null,
+        /** The caller's own generation: someone else's would read as none. */
+        getJob: async () =>
+          job == null ? null : { ...job, metadata: { userId, ...job.metadata } },
         getCleanupBlockingJobIdsForConversations: listConversationRuns,
       },
     });
