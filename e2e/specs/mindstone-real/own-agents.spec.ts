@@ -12,7 +12,7 @@
  *   B7b  the Admin chats with their own agent: the conversation row shows its caption too
  *   B12  User two's agent named and described with markup: the picker and the caption show it as text, and no
  *        script runs
- *   B13a one tab, User one then User two: User one's chat on a configured agent, with her instructions, never
+ *   B13a one tab, User one then User two: User one's chat on a configured agent, with her model setting, never
  *        reaches User two (sign-in page address, User two's address, storage, first send, saved conversation)
  *   B13b the same with User one's own agent picked: User two never sees, stores or sends her agent's id
  *   B13c a new tab opened with User one's sign-in address (her session ran out): User two follows its path, and
@@ -249,8 +249,12 @@ test("B7b: an Admin's own agent's conversation shows its caption on the row", as
   await expect(caption).toHaveAttribute('title', ADMIN_AGENT.name);
 });
 
-/** User one's instructions, as a link sets them (the Console hides the parameters panel). */
-const MARKER = 'B13-ONE-INSTRUCTIONS-7f3a';
+/**
+ * User one's model setting, a temperature no default uses, as a link sets it (the Console hides the parameters
+ * panel). A link never sets the chat's instructions (`promptPrefix`), for anyone, so a model setting stands in for
+ * the chat settings an address carries.
+ */
+const MARKER = '0.4173';
 
 /** Every address the tab's page goes to from now on, decoded. */
 function watchAddresses(page: Page) {
@@ -271,9 +275,9 @@ async function signInAs(page: Page, who: 'one' | 'two') {
   await page.waitForURL(/\/c\//, { timeout: 60_000 });
 }
 
-/** User one's new chat on a configured agent, with her instructions, set up the way a link sets them. */
-async function oneChatWithInstructions(page: Page) {
-  await page.goto(`/c/new?endpoint=openAI&model=gpt-6-astra&promptPrefix=${MARKER}`);
+/** User one's new chat on a configured agent, with her model setting, set up the way a link sets it. */
+async function oneChatWithSetting(page: Page) {
+  await page.goto(`/c/new?endpoint=openAI&model=gpt-6-astra&temperature=${MARKER}`);
   await page.getByTestId('text-input').waitFor();
   const menu = await openMindStoneMenu(page);
   await menu.getByRole('option').filter({ hasText: 'Threat Analyst' }).first().click();
@@ -343,11 +347,11 @@ async function switchAccounts(browser: Browser, prepare: (page: Page) => Promise
   return { oneAddress, loginAddress, addresses, ...seen };
 }
 
-test("B13a: an account switch in one tab never carries User one's chat and instructions to User two", async ({
+test("B13a: an account switch in one tab never carries User one's chat and settings to User two", async ({
   browser,
 }) => {
-  const seen = await switchAccounts(browser, oneChatWithInstructions);
-  // User one's own chat held her instructions in its address: what a sign-in would follow.
+  const seen = await switchAccounts(browser, oneChatWithSetting);
+  // User one's own chat held her setting in its address: what a sign-in would follow.
   expect(seen.oneAddress).toContain(MARKER);
   expect(seen.loginAddress).not.toContain(MARKER);
   expect(seen.loginAddress).not.toContain('analyst');
@@ -386,9 +390,9 @@ test("B13c: a new tab opened with User one's sign-in address: User two follows i
   const onePage = await oneContext.newPage();
   await onePage.goto('/login');
   await signInAs(onePage, 'one');
-  await oneChatWithInstructions(onePage);
+  await oneChatWithSetting(onePage);
   const captured = await sessionRunsOut(onePage);
-  // The sign-in address holds User one's chat, its agent and her instructions.
+  // The sign-in address holds User one's chat, its agent and her setting.
   expect(decodeURIComponent(decodeURIComponent(captured))).toContain(MARKER);
   await oneContext.close();
 
@@ -417,7 +421,7 @@ test("B13d: the same User signing in again after the session ran out keeps the c
   const page = await context.newPage();
   await page.goto('/login');
   await signInAs(page, 'one');
-  await oneChatWithInstructions(page);
+  await oneChatWithSetting(page);
   await sessionRunsOut(page);
   const addresses = watchAddresses(page);
   await signInAs(page, 'one');
@@ -426,14 +430,14 @@ test("B13d: the same User signing in again after the session ran out keeps the c
   expect(addresses.some((address) => address.includes(MARKER))).toBe(true);
   expect(seen.headers.at(-1)).toBe('Threat Analyst');
   expect(seen.body.model).toBe('mindstone/analyst');
-  expect(seen.body.promptPrefix).toBe(MARKER);
-  expect(seen.saved.promptPrefix).toBe(MARKER);
+  expect(seen.body.temperature).toBe(Number(MARKER));
+  expect(seen.saved.temperature).toBe(Number(MARKER));
 });
 
 /** User one's address: a new chat with her message text. */
 function oneMessageLink(text: string, key: 'prompt' | 'q', withSettings: boolean) {
   const params = new URLSearchParams(
-    withSettings ? { endpoint: 'MindStone', model: 'mindstone/analyst', promptPrefix: MARKER } : {},
+    withSettings ? { endpoint: 'MindStone', model: 'mindstone/analyst', temperature: MARKER } : {},
   );
   params.set(key, text);
   params.set('submit', 'true');
@@ -803,9 +807,9 @@ test("B13l: User two's sign-in by the form is held while User one's tab loads he
   await his.fill('#email', PEOPLE.two.email);
   await his.fill('#password', PASSWORD);
   await his.click('[data-testid="login-button"]');
-  // Meanwhile her tab loads her chat in Threat Analyst, with her instructions, and keeps its setup.
+  // Meanwhile her tab loads her chat in Threat Analyst, with her setting, and keeps its setup.
   await hers.goto(
-    `/c/new?endpoint=MindStone&model=${encodeURIComponent('mindstone/analyst')}&promptPrefix=${MARKER}`,
+    `/c/new?endpoint=MindStone&model=${encodeURIComponent('mindstone/analyst')}&temperature=${MARKER}`,
   );
   await hers.getByTestId('text-input').waitFor();
   await expect
