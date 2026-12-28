@@ -854,9 +854,7 @@ test.describe('the default token life', () => {
       );
     });
     await signInForm(page, 'one');
-    await page.goto(
-      '/c/new?endpoint=MindStone&model=mindstone/analyst&promptPrefix=STORAGE-ONE-PREFIX',
-    );
+    await page.goto('/c/new?endpoint=MindStone&model=mindstone/analyst');
     await page.getByTestId('text-input').waitFor();
     await page.waitForTimeout(3_000);
     await send(page, 'STORAGE-ONE-TEXT');
@@ -864,6 +862,12 @@ test.describe('the default token life', () => {
     await page.waitForTimeout(3_000);
     await page.getByTestId('text-input').fill('STORAGE-ONE-DRAFT');
     await page.waitForTimeout(3_000);
+    // Her chat setup carries custom instructions of her own. A link no longer sets them, so they
+    // are written into the setup the page saved, as setting them in the chat would.
+    await page.evaluate((key) => {
+      const setup = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, unknown>;
+      localStorage.setItem(key, JSON.stringify({ ...setup, promptPrefix: 'STORAGE-ONE-PREFIX' }));
+    }, `${LocalStorageKeys.LAST_CONVO_SETUP}_0`);
     const hers = await page.evaluate(() =>
       Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k) ?? ''])),
     );

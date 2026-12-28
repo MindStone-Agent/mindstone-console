@@ -707,7 +707,7 @@ const MUTANTS = [
     edits: [
       {
         file: LOCAL_STORAGE,
-        find: '    if (localStorage.getItem(LocalStorageKeys.STORAGE_OWNER) !== id) {\n      clearLocalStorage();\n    }\n',
+        find: '    if (readStorageOwner() !== id) {\n      clearLocalStorage();\n    }\n',
         replace: '',
       },
     ],
@@ -744,9 +744,9 @@ const MUTANTS = [
     edits: [
       {
         file: LOCAL_STORAGE,
-        find: '    if (localStorage.getItem(LocalStorageKeys.STORAGE_OWNER) !== id) {\n',
+        find: '    if (readStorageOwner() !== id) {\n',
         replace:
-          '    const written = localStorage.getItem(LocalStorageKeys.STORAGE_OWNER);\n    if (written != null && written !== id) {\n',
+          '    const written = readStorageOwner();\n    if (written != null && written !== id) {\n',
       },
     ],
     kills: [A30],

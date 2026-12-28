@@ -735,6 +735,60 @@ const MUTANTS = [
       ],
     ],
   },
+  {
+    id: 'M21',
+    name: 'the in-memory clear empties localStorage even when asked to leave it',
+    file: 'client/src/hooks/Config/useClearStates.ts',
+    find: '        if (options?.storage !== false) {',
+    replace: '        if (options?.storage !== false || true) {',
+    kills: [
+      [
+        'client',
+        'src/hooks/Config/__tests__/useClearStates.spec.tsx',
+        'useClearStates with `storage: false`, resets the in-memory state only',
+      ],
+    ],
+    browser: { title: 'owned:' },
+  },
+  {
+    id: 'M23',
+    name: 'no owner recorded counts as the new account',
+    file: LOCAL_STORAGE,
+    find: '    return readStorageOwner() === account;',
+    replace: '    const owner = readStorageOwner();\n    return owner == null || owner === account;',
+    kills: [
+      [
+        'client',
+        LOCAL_STORAGE_SPEC,
+        'storageOwnedBy is false with no owner recorded, or an empty one',
+      ],
+      [
+        'client',
+        AUTH_SPEC,
+        `${OTHER_ROWS} when the owner names no one, the stored state is cleared before the load`,
+      ],
+    ],
+  },
+  {
+    id: 'M24',
+    name: 'the change names no account',
+    file: REQUEST,
+    find: '    detail: { href, account },',
+    replace: "    detail: { href, account: '' },",
+    kills: [
+      [
+        DP,
+        REQUEST_SPEC,
+        `${OTHER} the change names the account by the refresh answer's user when it has one`,
+      ],
+      [
+        DP,
+        REQUEST_SPEC,
+        `${OTHER} with no user in the answer, the change names the app account the new token is for: an \`id\``,
+      ],
+    ],
+    browser: { title: 'owned:' },
+  },
 ];
 
 const args = process.argv.slice(2);

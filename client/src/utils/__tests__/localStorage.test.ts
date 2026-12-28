@@ -1,5 +1,5 @@
 import { LocalStorageKeys, LOCAL_STORAGE_KEYS_NOT_PER_USER } from 'librechat-data-provider';
-import { clearAllConversationStorage, clearLocalStorage } from '../localStorage';
+import { clearAllConversationStorage, clearLocalStorage, storageOwnedBy } from '../localStorage';
 
 describe('clearAllConversationStorage', () => {
   beforeEach(() => {
@@ -101,5 +101,38 @@ describe('clearLocalStorage', () => {
 
     expect(localStorage.getItem(`${LocalStorageKeys.FILES_DRAFT}new:0`)).toBeNull();
     expect(localStorage.getItem(`${LocalStorageKeys.TEXT_DRAFT}new:0`)).toBeNull();
+  });
+});
+
+describe('storageOwnedBy', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('is true only when the owner recorded is that account', () => {
+    localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, 'user-two');
+
+    expect(storageOwnedBy('user-two')).toBe(true);
+    expect(storageOwnedBy('user-one')).toBe(false);
+    expect(storageOwnedBy('')).toBe(false);
+    expect(storageOwnedBy(undefined)).toBe(false);
+  });
+
+  it('is false with no owner recorded, or an empty one', () => {
+    expect(storageOwnedBy('user-two')).toBe(false);
+    localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, '');
+    expect(storageOwnedBy('')).toBe(false);
+    expect(storageOwnedBy('user-two')).toBe(false);
+  });
+
+  it('is false when storage throws on access', () => {
+    const getItem = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage is off');
+    });
+    try {
+      expect(storageOwnedBy('user-two')).toBe(false);
+    } finally {
+      getItem.mockRestore();
+    }
   });
 });

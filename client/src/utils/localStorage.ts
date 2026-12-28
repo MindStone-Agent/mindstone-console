@@ -28,6 +28,14 @@ export function hasPerUserStorage(): boolean {
 }
 
 /**
+ * The owner of the per-user data in localStorage (console #268), as `recordStorageOwner` wrote it, or null: the only
+ * reader of the owner key. Throws what `getItem` throws; each caller decides what storage that can't be read means.
+ */
+function readStorageOwner(): string | null {
+  return localStorage.getItem(LocalStorageKeys.STORAGE_OWNER);
+}
+
+/**
  * Whether the per-user data in localStorage may belong to another account than `user` (console #268). With no owner
  * written, any per-user data counts as another account's (data saved before the owner was kept); with none, there is
  * nothing to clear. Once an owner is written, an account id that is empty on either side is never the same account.
@@ -37,7 +45,7 @@ export function storageOwnerDiffers(
   user: { id?: unknown; _id?: unknown } | null | undefined,
 ): boolean {
   try {
-    const owner = localStorage.getItem(LocalStorageKeys.STORAGE_OWNER);
+    const owner = readStorageOwner();
     if (owner == null) return hasPerUserStorage();
     const id = accountIdOf(user);
     return owner === '' || id === '' || owner !== id;
@@ -54,7 +62,7 @@ export function storageOwnerDiffers(
 export function recordStorageOwner(user: { id?: unknown; _id?: unknown } | null | undefined): void {
   try {
     const id = accountIdOf(user);
-    if (localStorage.getItem(LocalStorageKeys.STORAGE_OWNER) !== id) {
+    if (readStorageOwner() !== id) {
       clearLocalStorage();
     }
     localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, id);
@@ -65,12 +73,13 @@ export function recordStorageOwner(user: { id?: unknown; _id?: unknown } | null 
 
 /**
  * Whether the browser's per-user data already belongs to `account`, an account id as `accountIdOf` writes it: the
- * owner names it. An empty account, no owner, or storage that can't be read is not owned, so the caller clears.
+ * owner names it. An empty or missing account, no owner, or storage that can't be read is not owned, so the caller
+ * clears.
  */
-export function storageOwnedBy(account: string): boolean {
-  if (account === '') return false;
+export function storageOwnedBy(account: string | null | undefined): boolean {
+  if (account == null || account === '') return false;
   try {
-    return localStorage.getItem(LocalStorageKeys.STORAGE_OWNER) === account;
+    return readStorageOwner() === account;
   } catch {
     return false;
   }
@@ -124,7 +133,7 @@ export function setStorageTabAccount(
 export function storageOwnedByThisTab(): boolean {
   if (storageTabAccount === '') return false;
   try {
-    const owner = localStorage.getItem(LocalStorageKeys.STORAGE_OWNER);
+    const owner = readStorageOwner();
     return owner != null && owner === storageTabAccount;
   } catch {
     return false;
