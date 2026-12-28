@@ -85,6 +85,14 @@ export function agentDisplayName(name: string | null | undefined): AgentDisplayN
  * names route. Nothing for another endpoint, or while the name isn't known:
  * the caller then shows what it showed before (the sender, "MindStone"). The
  * route already gives "MindStone" for an agent still on setup's placeholder.
+ *
+ * A model the names don't hold reads as the sender, never as another agent's
+ * name (console #263), for Users and Admins alike: the names hold the agents
+ * the viewer may use, so such a model is an agent that was removed, a User
+ * agent that was deleted, or one the viewer can't use. Its earlier replies
+ * were that agent's, and a turn sent to it now gets the gateway's refusal, or
+ * the default agent's answer for an id the viewer can't use; the Console can't
+ * tell which without saying whether the agent existed.
  */
 export function mindStoneAgentName(
   endpoint: string | null | undefined,
@@ -307,7 +315,8 @@ export function useMindStoneAgentName(
   model: string | null | undefined,
 ): AgentDisplayName | undefined {
   const isMindStone = endpoint === MINDSTONE_ENDPOINT && !!model;
-  const names = useMindStoneModelInfo(isMindStone, false)?.names;
+  const info = useMindStoneModelInfo(isMindStone, false);
+  const names = info?.names;
   return useMemo(() => mindStoneAgentName(endpoint, model, names), [endpoint, model, names]);
 }
 

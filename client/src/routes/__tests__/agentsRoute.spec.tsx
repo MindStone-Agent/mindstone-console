@@ -1,6 +1,7 @@
 /**
- * The MindStone agents routes (console #203) sit behind the admin gate: an Admin sees the list and
- * the agent's detail page, and a signed-in user who is not an Admin sees the not-allowed page.
+ * The MindStone agents routes (console #203, #249) sit behind the admin gate: an Admin sees the list,
+ * the New agent page and the agent's detail page, and a signed-in user who is not an Admin sees the
+ * not-allowed page.
  */
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -43,6 +44,10 @@ jest.mock('~/components/MindStone/AgentsView', () => ({
 jest.mock('~/components/MindStone/AgentDetailView', () => ({
   __esModule: true,
   default: () => <div data-testid="agent-detail-view" />,
+}));
+jest.mock('~/components/MindStone/agents/NewAgentView', () => ({
+  __esModule: true,
+  default: () => <div data-testid="new-agent-view" />,
 }));
 
 jest.mock('../RouteErrorBoundary', () => () => null);
@@ -94,6 +99,18 @@ const agentDetailRoute = findRoute(
   (router as unknown as { routes: RouteNode[] }).routes,
   'mindstone/agents/:agentId',
 );
+const newAgentRoute = findRoute(
+  (router as unknown as { routes: RouteNode[] }).routes,
+  'mindstone/agents/new',
+);
+
+function renderNewAgentRoute() {
+  render(
+    <MemoryRouter initialEntries={['/mindstone/agents/new']}>
+      {newAgentRoute?.element}
+    </MemoryRouter>,
+  );
+}
 
 function renderRoute() {
   render(
@@ -150,5 +167,25 @@ describe('agent detail route (console #203)', () => {
     renderDetailRoute();
     expect(screen.queryByTestId('mindstone-admins-only')).not.toBeNull();
     expect(screen.queryByTestId('agent-detail-view')).toBeNull();
+  });
+});
+
+describe('New agent route (console #249)', () => {
+  it('registers the New agent page', () => {
+    expect(newAgentRoute?.element).toBeTruthy();
+  });
+
+  it('shows the New agent page to an Admin', () => {
+    mockUser = { id: 'a1', role: 'ADMIN' };
+    renderNewAgentRoute();
+    expect(screen.getByTestId('new-agent-view')).toBeInTheDocument();
+    expect(screen.queryByTestId('mindstone-admins-only')).toBeNull();
+  });
+
+  it('the New agent page is behind the admin gate', () => {
+    mockUser = { id: 'u1', role: 'USER' };
+    renderNewAgentRoute();
+    expect(screen.queryByTestId('mindstone-admins-only')).not.toBeNull();
+    expect(screen.queryByTestId('new-agent-view')).toBeNull();
   });
 });

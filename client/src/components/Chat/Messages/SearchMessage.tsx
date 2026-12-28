@@ -2,9 +2,9 @@ import { memo, useMemo } from 'react';
 import { useRecoilValue } from 'recoil';
 import type { TMessage } from 'librechat-data-provider';
 import type { TMessageProps, TMessageIcon } from '~/common';
+import { MINDSTONE_ENDPOINT, useMindStoneAgentName } from '~/hooks/Endpoint/useMindStoneModelNames';
 import AuthorHeader from '~/components/Chat/Messages/Content/Parts/AuthorHeader';
 import MinimalHoverButtons from '~/components/Chat/Messages/MinimalHoverButtons';
-import { useMindStoneAgentName } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { getHeaderModelName } from '~/components/Chat/Messages/ui/HeaderLabel';
 import { getHeaderPrefixForScreenReader, getMessageAriaLabel } from '~/utils';
 import SearchContent, { rendersMarkdownLite } from './Content/SearchContent';
@@ -108,8 +108,13 @@ function SearchMessage({ message }: Pick<TMessageProps, 'message'>) {
   ]);
 
   const labelTitle = agentName?.capped === true ? agentName.full : undefined;
-  /** An agent's name stands for the agent: its mindstone/<id> is no model name to reveal. */
-  const hoverLabel = agentName ? undefined : getHeaderModelName(message?.model);
+  /** An agent's name stands for the agent: its mindstone/<id> is no model name to reveal. A
+   *  MindStone reply the names don't hold is headed by its sender, as in the chat, and its id stays
+   *  hidden there too (console #263). */
+  const hoverLabel =
+    agentName || message?.endpoint === MINDSTONE_ENDPOINT
+      ? undefined
+      : getHeaderModelName(message?.model);
 
   const authorHeader = useMemo(
     () =>

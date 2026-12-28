@@ -27,7 +27,12 @@ const {
   gatewayRequest,
   identityRefusal,
 } = require('~/server/services/MindStone/gateway');
-const { localProviderKeySourceProblem } = require('@librechat/api');
+const {
+  agentWriteChangesNames,
+  localProviderKeySourceProblem,
+  storedSecretOwnerProblem,
+} = require('@librechat/api');
+const { clearNamesCache } = require('./mindstoneModelNames');
 const { HOST_ONLY_KEYS } = require('./hostOnlyKeys');
 
 const router = express.Router();
@@ -111,6 +116,12 @@ const ALLOWED = [
   // the advanced-settings permission, which the gateway checks and audits.
   { method: 'GET', path: /^tools\/shell$/ },
   { method: 'PUT', path: /^tools\/shell$/ },
+  // Users' agents (MindStone-Agent #555): whether each person may create their own agents, and how many. Read it,
+  // and switch it or change the limit. A change is sent only once the gateway's advanced-settings permission reads
+  // as on (usersAgentsAdvancedRefusal below); the gateway checks it again, with the Console's signature, and
+  // audits the change.
+  { method: 'GET', path: /^users-agents$/ },
+  { method: 'PUT', path: /^users-agents$/ },
   // Microsoft Teams (MindStone-Agent #405): the connector's own check, a token request to the tenant's Entra
   // endpoint with the saved app id and secret. The gateway decides who may (advanced settings) and audits it.
   { method: 'POST', path: /^connectors\/teams\/test$/ },
@@ -462,6 +473,68 @@ function readKbDocument(req, res, next) {
   });
 }
 
+/** The answers to a Users' agents change the Console refuses itself, before the change is sent. */
+const USERS_AGENTS_NEEDS_ADVANCED = {
+  ok: false,
+  code: 'advanced',
+  error:
+    "Turning Users' agents on or off, or changing their limit, needs the advanced-settings permission.",
+};
+const PERMISSIONS_NOT_ANSWERED = { ok: false, error: "the MindStone gateway didn't answer" };
+const PERMISSIONS_UNREADABLE = {
+  ok: false,
+  error: "the MindStone gateway couldn't handle the request",
+};
+
+/** True for a change to Users' agents (on, off or the limit); `path` is the part after /admin/. */
+function isUsersAgentsChange(method, path) {
+  return method === 'PUT' && path === 'users-agents';
+}
+
+/**
+ * Before a Users' agents change is sent, the gateway's advanced-settings permission is read (signed, as the same
+ * Admin). Answers undefined only when it reads as on; otherwise the answer for the browser, and nothing more is
+ * sent. A read that fails, or isn't the gateway's JSON, refuses the change too. The gateway checks the permission
+ * again under its own lock, so a grant that ends in between still comes back as the gateway's 403.
+ */
+async function usersAgentsAdvancedRefusal(userId) {
+  let response;
+  let text;
+  try {
+    response = await gatewayRequest({
+      path: '/admin/permissions',
+      identity: { userId, role: 'admin' },
+      admin: true,
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    text = await response.text();
+  } catch (error) {
+    logger.error("[mindstone] reading the permissions before a Users' agents change failed", error);
+    return { status: 502, body: PERMISSIONS_NOT_ANSWERED };
+  }
+  let answer;
+  try {
+    answer = JSON.parse(text);
+  } catch {
+    answer = undefined;
+  }
+  const refusal = identityRefusal(response.status, answer);
+  if (refusal) {
+    logger.error(
+      `[mindstone] the gateway refused the Console's signed identity on the permissions read (${refusal.body.code})`,
+    );
+    return refusal;
+  }
+  if (response.status !== 200 || answer === null || typeof answer !== 'object') {
+    logger.error(`[mindstone] the permissions read answered ${response.status}`);
+    return { status: 502, body: PERMISSIONS_UNREADABLE };
+  }
+  if (answer.permissions?.advancedSettings === true) {
+    return undefined;
+  }
+  return { status: 403, body: USERS_AGENTS_NEEDS_ADVANCED };
+}
+
 /** Reads need read:configs, writes need manage:configs. */
 function requireForMethod(req, res, next) {
   return (req.method === 'GET' ? requireRead : requireManage)(req, res, next);
@@ -693,6 +766,12 @@ router.all('/admin/*path', requireForMethod, readKbDocument, readSkillDraft, asy
   if (keySourceProblem) {
     return res.status(400).json({ ok: false, error: keySourceProblem });
   }
+  // A stored secret is used only by what stored it (the stored secret ownership rule): a key, token or secret
+  // header named by a secret whose name gives another owner is refused before the gateway is asked.
+  const secretOwnerProblem = storedSecretOwnerProblem(req.method, path, req.body);
+  if (secretOwnerProblem) {
+    return res.status(400).json({ ok: false, error: secretOwnerProblem });
+  }
   const base = gatewayBase();
   const token = process.env.MINDSTONE_GATEWAY_TOKEN;
   const adminToken = process.env.MINDSTONE_ADMIN_TOKEN;
@@ -775,6 +854,13 @@ router.all('/admin/*path', requireForMethod, readKbDocument, readSkillDraft, asy
       return res.status(400).json({ ok: false, error: "id must be a memory's id" });
     }
     query = `?id=${encodeURIComponent(id)}`;
+  }
+  // Users' agents: a change is refused here, before it is sent, unless advanced settings read as on.
+  const usersAgentsRefused = isUsersAgentsChange(req.method, path)
+    ? await usersAgentsAdvancedRefusal(userId)
+    : undefined;
+  if (usersAgentsRefused) {
+    return res.status(usersAgentsRefused.status).json(usersAgentsRefused.body);
   }
   const longWait = LONG_WAIT.paths.has(path);
   // A browser that leaves a download stops it on the gateway, which frees its
@@ -876,6 +962,21 @@ router.all('/admin/*path', requireForMethod, readKbDocument, readSkillDraft, asy
         `[mindstone] the gateway answered ${response.status}${isJson ? '' : ' with a body that is not JSON'}`,
       );
       return fail(502, { ok: false, error: "the MindStone gateway couldn't handle the request" });
+    }
+    // An agent created, changed or removed (console #250), an approved agent name change
+    // (MindStone-Agent #543) or an agents config change (such as a description saved in Settings): the
+    // model names' kept answer is dropped before the page hears back, so the names it reads next are
+    // the gateway's own.
+    let answer;
+    try {
+      answer = JSON.parse(text);
+    } catch {
+      answer = undefined;
+    }
+    if (
+      agentWriteChangesNames({ method: req.method, path, status: response.status, body: answer })
+    ) {
+      clearNamesCache();
     }
     if (res.headersSent) {
       return res.end(text);

@@ -10,12 +10,15 @@ const {
 } = require('@librechat/api');
 const { getEffectivePermissions } = require('~/server/services/PermissionService');
 const { getAppConfig } = require('~/server/services/Config');
+const accountIsBanned = require('~/cache/accountBan');
 const db = require('~/models');
 
 const apiKeyMiddleware = createRequireApiKeyAuth({
   validateAgentApiKey: db.validateAgentApiKey,
   findUser: db.findUser,
   isPrincipalActive: db.isAgentTriggerPrincipalActive,
+  /** Console #316: a banned owner's key stops working. */
+  isAccountBanned: accountIsBanned,
 });
 
 const requireRemoteAgentAuth = createRemoteAgentAuth({
@@ -25,6 +28,8 @@ const requireRemoteAgentAuth = createRemoteAgentAuth({
   updateUser: db.updateUser,
   isPrincipalActive: db.isAgentTriggerPrincipalActive,
   getAppConfig,
+  /** Console #316: a banned account's provider token is refused on the agent API. */
+  isAccountBanned: accountIsBanned,
 });
 
 const requireAgentManagementAuth = createAgentManagementAuth({

@@ -1,5 +1,6 @@
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
+import { renderWithQueryClient } from 'test/queryClient';
 import SettingsView from '../SettingsView';
 
 jest.mock('~/hooks', () => ({
@@ -14,7 +15,7 @@ jest.mock('librechat-data-provider', () => ({
 }));
 
 function renderPage() {
-  render(
+  renderWithQueryClient(
     <MemoryRouter>
       <SettingsView />
     </MemoryRouter>,

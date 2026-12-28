@@ -3,6 +3,7 @@ import {
   MINDSTONE_OLLAMA_CLOUD_KEY_ENV_NAMES,
   localProviderKeyEnvName,
   localProviderKeySourceProblem,
+  providerKeyFix,
 } from './localProviderKey';
 
 /** Each local preset, the provider id the gateway registers it as, and that provider's own variable (MindStone-Agent's names). */
@@ -69,7 +70,7 @@ describe('localProviderKeySourceProblem', () => {
     ).toBeUndefined();
     for (const env of REFUSED) {
       const problem = localProviderKeySourceProblem('POST', `providers/${preset}`, { env });
-      expect([env, problem?.includes(`rename the variable to ${own}`)]).toEqual([env, true]);
+      expect([env, problem?.includes(providerKeyFix(providerId))]).toEqual([env, true]);
     }
     // Another local provider's own variable is refused too.
     for (const [, otherId, other] of LOCAL) {
@@ -89,12 +90,7 @@ describe('localProviderKeySourceProblem', () => {
     }
     for (const env of CLOUD_REFUSED) {
       const problem = localProviderKeySourceProblem('POST', 'providers/ollama-cloud', { env });
-      expect([
-        env,
-        problem?.includes(
-          'rename the variable to OLLAMA_API_KEY or MINDSTONE_OLLAMA_CLOUD_API_KEY',
-        ),
-      ]).toEqual([env, true]);
+      expect([env, problem?.includes(providerKeyFix('ollama-cloud'))]).toEqual([env, true]);
     }
   });
 

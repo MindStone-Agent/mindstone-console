@@ -257,199 +257,125 @@ describe('useQueryParams', () => {
     expect(options).toEqual(expect.objectContaining({ replace: true }));
   });
 
-  it('should auto-submit message when submit=true and no settings to apply', () => {
-    // Setup
-    const mockSetValue = jest.fn();
-    const mockHandleSubmit = jest.fn((callback) => () => callback({ text: 'test message' }));
-    const mockSubmitMessage = jest.fn();
-    const mockTextAreaRef = {
-      current: {
-        focus: jest.fn(),
-        setSelectionRange: jest.fn(),
-      } as unknown as HTMLTextAreaElement,
-    };
-
-    (useChatFormContext as jest.Mock).mockReturnValue({
-      setValue: mockSetValue,
-      getValues: jest.fn().mockReturnValue(''),
-      handleSubmit: mockHandleSubmit,
-    });
-
-    (useSubmitMessage as jest.Mock).mockReturnValue({
-      submitMessage: mockSubmitMessage,
-    });
-
-    (useQueryClient as jest.Mock).mockReturnValue({
-      getQueryData: jest.fn().mockImplementation((key) => {
+  describe('a link fills the message box and waits for Send, whatever autoSubmitFromUrl says', () => {
+    /** The startup config of a host that leaves `interface.autoSubmitFromUrl` on. */
+    const hostAllowsAutoSubmit = () =>
+      jest.fn().mockImplementation((key) => {
         const k = Array.isArray(key) ? key[0] : key;
         if (k === 'startupConfig') {
-          return { modelSpecs: { list: [] } };
-        }
-        return null;
-      }),
-    });
-
-    setUrlParams({ q: 'hello world', submit: 'true' });
-
-    // Execute
-    renderHook(() => useQueryParams({ textAreaRef: mockTextAreaRef }));
-
-    // Advance timer to trigger interval
-    act(() => {
-      jest.advanceTimersByTime(100);
-    });
-
-    // Assert
-    expect(mockSetValue).toHaveBeenCalledWith(
-      'text',
-      'hello world',
-      expect.objectContaining({ shouldValidate: true }),
-    );
-    expect(mockHandleSubmit).toHaveBeenCalled();
-    expect(mockSubmitMessage).toHaveBeenCalled();
-  });
-
-  it('should defer submission when settings need to be applied first', () => {
-    // Setup
-    const mockSetValue = jest.fn();
-    const mockHandleSubmit = jest.fn((callback) => () => callback({ text: 'test message' }));
-    const mockSubmitMessage = jest.fn();
-    const mockNewConversation = jest.fn();
-    const mockTextAreaRef = {
-      current: {
-        focus: jest.fn(),
-        setSelectionRange: jest.fn(),
-      } as unknown as HTMLTextAreaElement,
-    };
-
-    // Mock getQueryData to return array format for startupConfig and endpoints
-    const mockGetQueryData = jest.fn().mockImplementation((key) => {
-      const k = Array.isArray(key) ? key[0] : key;
-      if (k === 'startupConfig') {
-        return { modelSpecs: { list: [] } };
-      }
-      if (k === 'endpoints') {
-        return {};
-      }
-      return null;
-    });
-
-    (useChatFormContext as jest.Mock).mockReturnValue({
-      setValue: mockSetValue,
-      getValues: jest.fn().mockReturnValue(''),
-      handleSubmit: mockHandleSubmit,
-    });
-
-    (useSubmitMessage as jest.Mock).mockReturnValue({
-      submitMessage: mockSubmitMessage,
-    });
-
-    (useChatContext as jest.Mock).mockReturnValue({
-      conversation: { model: null, endpoint: null },
-      newConversation: mockNewConversation,
-    });
-
-    (useQueryClient as jest.Mock).mockReturnValue({
-      getQueryData: mockGetQueryData,
-    });
-
-    setUrlParams({ q: 'hello world', submit: 'true', model: 'gpt-4' });
-
-    // Execute
-    const { rerender } = renderHook(() => useQueryParams({ textAreaRef: mockTextAreaRef }));
-
-    // First interval tick should process params but not submit
-    act(() => {
-      jest.advanceTimersByTime(100);
-    });
-
-    // Assert initial state
-    expect(mockGetQueryData).toHaveBeenCalledWith(expect.anything());
-    expect(mockNewConversation).toHaveBeenCalled();
-    expect(mockSubmitMessage).not.toHaveBeenCalled(); // Not submitted yet
-
-    // Now mock conversation update to trigger settings application check
-    (useChatContext as jest.Mock).mockReturnValue({
-      conversation: { model: 'gpt-4', endpoint: null },
-      newConversation: mockNewConversation,
-    });
-
-    // Re-render to trigger the effect that watches for settings
-    rerender();
-
-    // Now the message should be submitted
-    expect(mockSetValue).toHaveBeenCalledWith(
-      'text',
-      'hello world',
-      expect.objectContaining({ shouldValidate: true }),
-    );
-    expect(mockHandleSubmit).toHaveBeenCalled();
-    expect(mockSubmitMessage).toHaveBeenCalled();
-  });
-
-  it('should submit after timeout if settings never get applied', () => {
-    // Setup
-    const mockSetValue = jest.fn();
-    const mockHandleSubmit = jest.fn((callback) => () => callback({ text: 'test message' }));
-    const mockSubmitMessage = jest.fn();
-    const mockNewConversation = jest.fn();
-    const mockTextAreaRef = {
-      current: {
-        focus: jest.fn(),
-        setSelectionRange: jest.fn(),
-      } as unknown as HTMLTextAreaElement,
-    };
-
-    (useChatFormContext as jest.Mock).mockReturnValue({
-      setValue: mockSetValue,
-      getValues: jest.fn().mockReturnValue(''),
-      handleSubmit: mockHandleSubmit,
-    });
-
-    (useSubmitMessage as jest.Mock).mockReturnValue({
-      submitMessage: mockSubmitMessage,
-    });
-
-    (useChatContext as jest.Mock).mockReturnValue({
-      conversation: { model: null, endpoint: null },
-      newConversation: mockNewConversation,
-    });
-
-    // Mock startup config and endpoints to allow processing
-    (useQueryClient as jest.Mock).mockReturnValue({
-      getQueryData: jest.fn().mockImplementation((key) => {
-        const k = Array.isArray(key) ? key[0] : key;
-        if (k === 'startupConfig') {
-          return { modelSpecs: { list: [] } };
+          return { modelSpecs: { list: [] }, interface: { autoSubmitFromUrl: true } };
         }
         if (k === 'endpoints') {
           return {};
         }
         return null;
-      }),
+      });
+
+    const setup = () => {
+      const mockSetValue = jest.fn();
+      const mockHandleSubmit = jest.fn((callback) => () => callback({ text: 'hello world' }));
+      const mockSubmitMessage = jest.fn();
+      const mockNewConversation = jest.fn();
+      const mockTextAreaRef = {
+        current: {
+          focus: jest.fn(),
+          setSelectionRange: jest.fn(),
+        } as unknown as HTMLTextAreaElement,
+      };
+      (useChatFormContext as jest.Mock).mockReturnValue({
+        setValue: mockSetValue,
+        getValues: jest.fn().mockReturnValue(''),
+        handleSubmit: mockHandleSubmit,
+      });
+      (useSubmitMessage as jest.Mock).mockReturnValue({ submitMessage: mockSubmitMessage });
+      (useChatContext as jest.Mock).mockReturnValue({
+        conversation: { model: null, endpoint: null },
+        newConversation: mockNewConversation,
+      });
+      (useQueryClient as jest.Mock).mockReturnValue({ getQueryData: hostAllowsAutoSubmit() });
+      return {
+        mockSetValue,
+        mockHandleSubmit,
+        mockSubmitMessage,
+        mockNewConversation,
+        mockTextAreaRef,
+      };
+    };
+
+    const expectFilledNotSent = ({
+      mockSetValue,
+      mockHandleSubmit,
+      mockSubmitMessage,
+    }: ReturnType<typeof setup>) => {
+      expect(mockSetValue).toHaveBeenCalledWith(
+        'text',
+        'hello world',
+        expect.objectContaining({ shouldValidate: true }),
+      );
+      expect(mockHandleSubmit).not.toHaveBeenCalled();
+      expect(mockSubmitMessage).not.toHaveBeenCalled();
+    };
+
+    /** The address is cleaned of the link's prompt and submit once the link is read. */
+    const expectAddressCleaned = () => {
+      const mockSetSearchParams = (useSearchParams as jest.Mock).mock.results[0].value[1];
+      expect(mockSetSearchParams).toHaveBeenCalled();
+      const [params, options] = mockSetSearchParams.mock.calls[0];
+      expect(params.toString()).toBe('');
+      expect(options).toEqual(expect.objectContaining({ replace: true }));
+    };
+
+    it('submit=true with no settings: the box is filled and nothing is sent', () => {
+      const mocks = setup();
+      setUrlParams({ q: 'hello world', submit: 'true' });
+
+      renderHook(() => useQueryParams({ textAreaRef: mocks.mockTextAreaRef }));
+      act(() => {
+        jest.advanceTimersByTime(10_000);
+      });
+
+      expect(mocks.mockNewConversation).not.toHaveBeenCalled();
+      expectFilledNotSent(mocks);
+      expectAddressCleaned();
     });
 
-    setUrlParams({ q: 'hello world', submit: 'true', model: 'non-existent-model' });
+    it('submit=true with settings: the settings are applied, the box is filled and nothing is sent', () => {
+      const mocks = setup();
+      setUrlParams({ prompt: 'hello world', submit: 'true', model: 'gpt-4' });
 
-    // Execute
-    renderHook(() => useQueryParams({ textAreaRef: mockTextAreaRef }));
+      const { rerender } = renderHook(() => useQueryParams({ textAreaRef: mocks.mockTextAreaRef }));
+      act(() => {
+        jest.advanceTimersByTime(100);
+      });
+      expect(mocks.mockNewConversation).toHaveBeenCalled();
 
-    // First interval tick should process params but not submit
-    act(() => {
-      jest.advanceTimersByTime(100);
+      // The settings are applied on a later render.
+      (useChatContext as jest.Mock).mockReturnValue({
+        conversation: { model: 'gpt-4', endpoint: null },
+        newConversation: mocks.mockNewConversation,
+      });
+      rerender();
+      act(() => {
+        jest.advanceTimersByTime(10_000);
+      });
+
+      expectFilledNotSent(mocks);
+      expectAddressCleaned();
     });
 
-    // Assert initial state
-    expect(mockSubmitMessage).not.toHaveBeenCalled(); // Not submitted yet
+    it('submit=true with settings that never apply: nothing is sent, past the old 3 s wait', () => {
+      const mocks = setup();
+      setUrlParams({ q: 'hello world', submit: 'true', model: 'non-existent-model' });
 
-    // Let the timeout happen naturally
-    act(() => {
-      // Advance timer to trigger the timeout in the hook
-      jest.advanceTimersByTime(3000); // MAX_SETTINGS_WAIT_MS
+      renderHook(() => useQueryParams({ textAreaRef: mocks.mockTextAreaRef }));
+      act(() => {
+        jest.advanceTimersByTime(10_000);
+      });
+
+      expect(mocks.mockNewConversation).toHaveBeenCalled();
+      expectFilledNotSent(mocks);
+      expectAddressCleaned();
     });
-
-    // Now the message should be submitted due to timeout
-    expect(mockSubmitMessage).toHaveBeenCalled();
   });
 
   it('should mark as submitted when no submit parameter is present', () => {

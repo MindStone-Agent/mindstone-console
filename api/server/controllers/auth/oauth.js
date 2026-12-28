@@ -5,6 +5,7 @@ const {
   getAdminPanelUrl,
   isAdminPanelRedirect,
   generateAdminExchangeCode,
+  passSignInBanCheck,
 } = require('@librechat/api');
 const { syncUserEntraGroupMemberships } = require('~/server/services/PermissionService');
 const { setAuthTokens } = require('~/server/services/AuthService');
@@ -12,7 +13,11 @@ const { sendOpenIDAuthResponse } = require('~/server/services/OpenIDRefreshRecov
 const getLogStores = require('~/cache/getLogStores');
 const { checkBan } = require('~/server/middleware');
 const { generateToken } = require('~/models');
-const { isDisabled, ACCOUNT_DISABLED_CODE } = require('~/server/services/MindStone/accountState');
+const {
+  isDisabled,
+  ACCOUNT_DISABLED_CODE,
+  isAccountBannedError,
+} = require('~/server/services/MindStone/accountState');
 
 const domains = {
   client: process.env.DOMAIN_CLIENT,
@@ -33,8 +38,11 @@ function createOAuthHandler(redirectUri = domains.client) {
         return;
       }
 
-      await checkBan(req, res);
-      if (req.banned) {
+      /**
+       * Console #376: a ban check that can't complete (the ban store can't be read) refuses the
+       * sign-in, as upstream LibreChat ddbec7227ec0cec7d882fac80c70868938b01ab1 does.
+       */
+      if (!(await passSignInBanCheck(checkBan, req, res, process.env.DOMAIN_CLIENT))) {
         return;
       }
 
@@ -105,6 +113,10 @@ function createOAuthHandler(redirectUri = domains.client) {
       }
       res.redirect(redirectUri);
     } catch (err) {
+      /** MindStone Console #316: banned while signing in reads as a sign-in that found no account. */
+      if (isAccountBannedError(err) && !res.headersSent) {
+        return res.redirect(`${domains.client}/oauth/error`);
+      }
       logger.error('Error in setting authentication tokens:', err);
       next(err);
     }

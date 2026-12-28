@@ -47,6 +47,9 @@ function gateway(status, listFor = () => everyAgent(status)) {
   });
 }
 
+/** Who answers a User's replies (#250): their own agents as themselves, any other model as default. */
+const answeredBy = (...listed) => ({ otherwise: 'mindstone/default', listed });
+
 /** The calls a fetch mock had to one gateway path. */
 const callsTo = (fetchMock, path) => fetchMock.mock.calls.filter(([url]) => url.endsWith(path));
 
@@ -99,6 +102,13 @@ describe('MindStone model names (#53)', () => {
         'mindstone/long': 'x'.repeat(80),
       },
       descriptions: {},
+      // The malformed id the list also carries is not repeated back.
+      answeredBy: answeredBy(
+        'mindstone/default',
+        'mindstone/analyst',
+        'mindstone/noname',
+        'mindstone/long',
+      ),
     });
     const [url, init] = global.fetch.mock.calls[0];
     expect(url).toBe('http://gateway:18789/admin/status');
@@ -166,6 +176,7 @@ describe('MindStone model names (#53)', () => {
     expect(res.body).toEqual({
       names: { 'mindstone/default': 'MindStone', 'mindstone/helper': 'MindStone (helper)' },
       descriptions: {},
+      answeredBy: answeredBy('mindstone/default', 'mindstone/helper'),
     });
   });
 
@@ -174,7 +185,11 @@ describe('MindStone model names (#53)', () => {
       system: { agents: [{ agentId: 'default', name: 'Jun\u202Eiper\u200B' }] },
     });
     const res = await request(app({ id: 'u1' })).get('/api/mindstone-model-names');
-    expect(res.body).toEqual({ names: { 'mindstone/default': 'Juniper' }, descriptions: {} });
+    expect(res.body).toEqual({
+      names: { 'mindstone/default': 'Juniper' },
+      descriptions: {},
+      answeredBy: answeredBy('mindstone/default'),
+    });
   });
 
   it('takes the fresh-install title as a placeholder too, and keeps a name that only contains it', async () => {
@@ -216,6 +231,12 @@ describe('MindStone model names (#53)', () => {
         'mindstone/mine': 'My Default MindStone Agent',
       },
       descriptions: {},
+      answeredBy: answeredBy(
+        'mindstone/default',
+        'mindstone/helper',
+        'mindstone/kept',
+        'mindstone/mine',
+      ),
     });
   });
 
@@ -237,6 +258,7 @@ describe('MindStone model names (#53)', () => {
         'mindstone/third': 'Writer',
       },
       descriptions: {},
+      answeredBy: answeredBy('mindstone/default', 'mindstone/second', 'mindstone/third'),
     });
   });
 
@@ -299,8 +321,9 @@ describe('MindStone model names (#53)', () => {
       expect(body).toEqual({
         names: { 'mindstone/default': 'Juniper', 'mindstone/analyst': 'Threat Analyst' },
         descriptions: { 'mindstone/default': 'Answers questions about the plant.' },
+        answeredBy: answeredBy('mindstone/default', 'mindstone/analyst'),
       });
-      expect(Object.keys(body).sort()).toEqual(['descriptions', 'names']);
+      expect(Object.keys(body).sort()).toEqual(['answeredBy', 'descriptions', 'names']);
       expect(JSON.stringify(body)).not.toContain('secret');
     });
 
@@ -386,6 +409,7 @@ describe('MindStone model names (#53)', () => {
       expect(body).toEqual({
         names: { 'mindstone/ok': 'Fine' },
         descriptions: { 'mindstone/ok': 'Shows' },
+        answeredBy: answeredBy('mindstone/ok'),
       });
     });
 
@@ -435,6 +459,7 @@ describe('MindStone model names (#53)', () => {
         'mindstone/default': 'Answers questions.',
         'mindstone/analyst': 'Reads alerts.',
       },
+      answeredBy: answeredBy('mindstone/default', 'mindstone/analyst'),
     };
     /** The gateway's rule, as a stub: role admin (any case) is the owner and sees every agent; any other role does not see ops. */
     const byRole = (headers) =>
@@ -451,6 +476,7 @@ describe('MindStone model names (#53)', () => {
       const res = await get({ id: 'u1', role: 'USER' });
       expect(res.status).toBe(200);
       expect(res.body).toEqual(USER_VIEW);
+      // The whole answer, names, descriptions and who answered (#250): nothing names the Admins-only agent.
       expect(JSON.stringify(res.body)).not.toMatch(/ops|Restricted/);
 
       const [[url, init]] = callsTo(global.fetch, '/v1/models');
@@ -504,6 +530,7 @@ describe('MindStone model names (#53)', () => {
       expect((await get({ id: 'u1', role: 'USER' })).body).toEqual({
         names: { 'mindstone/default': 'MindStone' },
         descriptions: {},
+        answeredBy: answeredBy('mindstone/default', 'mindstone/analyst'),
       });
     });
 
@@ -563,6 +590,7 @@ describe('MindStone model names (#53)', () => {
           'mindstone/default': 'Answers questions.',
           'mindstone/ops': 'Runs the restricted playbooks.',
         },
+        answeredBy: answeredBy('mindstone/default', 'mindstone/ops'),
       };
       for (const [user, want] of [
         [u1, U1_VIEW],
@@ -581,6 +609,57 @@ describe('MindStone model names (#53)', () => {
       // The admin status is read once for all of them; each User's list is asked for on each request.
       expect(callsTo(global.fetch, '/admin/status')).toHaveLength(1);
       expect(callsTo(global.fetch, '/v1/models')).toHaveLength(9);
+    });
+
+    describe('who answered (#250)', () => {
+      it("a User's answer says an agent outside their list is answered by default, and lists only their own agents", async () => {
+        const { body } = await get({ id: 'u1', role: 'USER' });
+        expect(body.answeredBy).toEqual({
+          otherwise: 'mindstone/default',
+          listed: ['mindstone/default', 'mindstone/analyst'],
+        });
+        // Not the provider model the list also carries, and never the agent the User can't use.
+        expect(JSON.stringify(body.answeredBy)).not.toMatch(/provider|ops/);
+      });
+
+      it("an Admin's answer has no answeredBy", async () => {
+        const { body } = await get({ id: 'a1', role: 'ADMIN' });
+        expect(body).toEqual(ALL);
+        expect(body).not.toHaveProperty('answeredBy');
+      });
+
+      it("no answeredBy when the User's list can't be read", async () => {
+        const status = gateway(AGENTS);
+        global.fetch = jest.fn((url, init) =>
+          url.endsWith('/v1/models')
+            ? Promise.resolve({ ok: false, status: 503, json: async () => ({}) })
+            : status(url, init),
+        );
+        const { body } = await get({ id: 'u1', role: 'USER' });
+        expect(body).not.toHaveProperty('answeredBy');
+        expect(body).toEqual({ names: {}, descriptions: {} });
+      });
+
+      it("each User's rule is their own, worked out on each request and never kept for the next caller", async () => {
+        const byUser = (headers) =>
+          headers['x-mindstone-user-id'] === 'u1'
+            ? ['mindstone/default', 'mindstone/analyst']
+            : ['mindstone/default'];
+        global.fetch = gateway(AGENTS, byUser);
+        const u1 = { id: 'u1', role: 'USER' };
+        const u2 = { id: 'u2', role: 'USER' };
+        const admin = { id: 'a1', role: 'ADMIN' };
+        const want = {
+          u1: answeredBy('mindstone/default', 'mindstone/analyst'),
+          u2: answeredBy('mindstone/default'),
+        };
+        for (const user of [u2, u1, admin, u2, u1]) {
+          const { body } = await get(user);
+          expect([user.id, body.answeredBy]).toEqual([user.id, want[user.id]]);
+        }
+        const together = await Promise.all([get(u1), get(admin), get(u2)]);
+        expect(together.map((r) => r.body.answeredBy)).toEqual([want.u1, undefined, want.u2]);
+      });
     });
   });
 });

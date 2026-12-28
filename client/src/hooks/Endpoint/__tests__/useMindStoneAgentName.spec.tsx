@@ -222,6 +222,54 @@ describe('mindStoneAgentName: which name a model shows as', () => {
   });
 });
 
+describe('a model the names do not hold reads as the sender (console #263)', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  it("a removed agent's replies, its earlier ones and the refusal, read as the sender for a User", async () => {
+    // As the names route answers a User: their own names, and answeredBy over their own list (console #250).
+    mockGet.mockResolvedValue({
+      names: NAMES,
+      answeredBy: {
+        otherwise: 'mindstone/default',
+        listed: ['mindstone/default', 'mindstone/analyst'],
+      },
+    });
+    const { result } = renderHook(() => useMindStoneAgentName('MindStone', 'mindstone/scout'), {
+      wrapper: wrapper(),
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(mockGet).toHaveBeenCalledWith('/api/mindstone-model-names');
+    expect(result.current).toBeUndefined();
+  });
+
+  it("the default agent's name is never given to a model the names don't hold, even from a server that still sends answeredBy", async () => {
+    mockGet.mockResolvedValue({
+      names: NAMES,
+      answeredBy: { otherwise: 'mindstone/default', listed: ['mindstone/default'] },
+    });
+    const { result } = renderHook(() => useMindStoneAgentName('MindStone', 'mindstone/ops'), {
+      wrapper: wrapper(),
+    });
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(0);
+    });
+    expect(result.current).toBeUndefined();
+  });
+
+  it('an agent in the names keeps its own name', () => {
+    expect(mindStoneAgentName('MindStone', 'mindstone/analyst', NAMES)?.text).toBe(
+      'Threat Analyst',
+    );
+  });
+
+  it("a User agent's ua- id the names don't hold reads as the sender", () => {
+    expect(mindStoneAgentName('MindStone', 'mindstone/ua-a1b2c3d4e5f6', NAMES)).toBeUndefined();
+  });
+});
+
 describe('useMindStoneAgentName and useMindStoneNamesRefresh', () => {
   beforeEach(() => jest.useFakeTimers());
   afterEach(() => {

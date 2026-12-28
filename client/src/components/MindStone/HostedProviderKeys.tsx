@@ -101,18 +101,19 @@ export default function HostedProviderKeys({
         const reason = errorText(error) ?? localize('com_mindstone_not_saved');
         // The key was stored but is not the provider's: take it off the gateway again.
         let cleaned = true;
+        // Why the gateway refused to delete it, in its own words, shown after the secret it left.
+        let leftBecause: string | undefined;
         try {
           await request.delete(`${BASE}/secrets/${encodeURIComponent(secret)}`);
         } catch (cleanupError) {
           cleaned = errorStatus(cleanupError) === 404;
+          leftBecause = errorText(cleanupError);
         }
         const sentence = /[.!?]$/.test(reason.trim()) ? reason.trim() : `${reason.trim()}.`;
-        setMessage({
-          ok: false,
-          text: cleaned
-            ? reason
-            : `${sentence} ${localize('com_mindstone_hp_secret_left', { 0: secret })}`,
-        });
+        const left = `${sentence} ${localize('com_mindstone_hp_secret_left', { 0: secret })}`;
+        // Left out when it repeats the link's refusal.
+        const leftWhy = leftBecause && leftBecause !== reason ? ` ${leftBecause}` : '';
+        setMessage({ ok: false, text: cleaned ? reason : `${left}${leftWhy}` });
         // A link that timed out here may still have landed on the gateway.
         await reload();
         return;
@@ -156,12 +157,19 @@ export default function HostedProviderKeys({
       // the key may have been stored under another name, or deleted already.
       let secretGone = true;
       let secretFound = true;
+      // Why the gateway refused to delete it, in its own words, shown after the note that it is still there.
+      let secretLeftBecause: string | undefined;
       try {
         await request.delete(`${BASE}/secrets/${encodeURIComponent(secret)}`);
       } catch (error) {
         secretFound = errorStatus(error) !== 404;
         secretGone = !secretFound;
+        secretLeftBecause = errorText(error);
       }
+      const secretLeft = localize('com_mindstone_hp_removed_secret_left', {
+        0: provider.name,
+        1: secret,
+      });
       setMessage(
         secretGone
           ? {
@@ -173,10 +181,7 @@ export default function HostedProviderKeys({
             }
           : {
               ok: false,
-              text: localize('com_mindstone_hp_removed_secret_left', {
-                0: provider.name,
-                1: secret,
-              }),
+              text: secretLeftBecause ? `${secretLeft} ${secretLeftBecause}` : secretLeft,
             },
       );
       await reload();

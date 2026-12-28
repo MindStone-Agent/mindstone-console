@@ -16,6 +16,7 @@ import TeamsConnector, { type TeamsStatusRow } from './TeamsConnector';
 import SystemStatus, { type SystemStatusData } from './SystemStatus';
 import { useAuthContext, useLocalize } from '~/hooks';
 import AgentDescriptions from './AgentDescriptions';
+import UsersAgentsCard from './UsersAgentsCard';
 import RestartGateway from './RestartGateway';
 import { changedOnly } from './configPatch';
 import UpdatesCard from './UpdatesCard';
@@ -391,6 +392,13 @@ export default function MindStoneSettingsView() {
         {status && <PlanTool config={config} etag={etag} onSaved={load} />}
         {status && (
           <ShellTools
+            advanced={permissions ? permissions.advancedSettings === true : undefined}
+            onUnlocked={load}
+          />
+        )}
+        {/* Users' agents (MindStone-Agent #555): on or off and each person's limit; changes need advanced settings. */}
+        {status && (
+          <UsersAgentsCard
             advanced={permissions ? permissions.advancedSettings === true : undefined}
             onUnlocked={load}
           />

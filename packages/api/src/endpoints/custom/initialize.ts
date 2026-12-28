@@ -14,11 +14,12 @@ import type {
   AnthropicModelOptions,
   ProviderInitializeParams,
 } from '~/types';
+import { isMindStoneGatewayEndpoint, wrapMindStoneReplyStatusFetch } from '~/mindstone/replyStatus';
 import { getLLMConfig as getAnthropicLLMConfig } from '~/endpoints/anthropic/llm';
+import { wrapMindStoneUnavailableAgentFetch } from '~/mindstone/unavailable';
 import { extractDefaultParams } from '~/endpoints/openai/llm';
 import { isUserProvided, checkUserKeyExpiry } from '~/utils';
 import { getOpenAIConfig } from '~/endpoints/openai/config';
-import { isMindStoneGatewayEndpoint, wrapMindStoneReplyStatusFetch } from '~/mindstone/replyStatus';
 import { getScopedTokenConfigKey } from '~/endpoints/keys';
 import { getCustomEndpointConfig } from '~/app/config';
 import { resolveEndpointRuntime } from '~/types';
@@ -341,14 +342,15 @@ export async function initializeCustom(
     if (options != null) {
       options.useLegacyContent = true;
       options.endpointTokenConfig = endpointTokenConfig;
-      /** The MindStone gateway's reply statuses become a line under the reply, not thinking. */
+      /** The MindStone gateway's reply statuses become a line under the reply, not thinking, and
+       *  its refusal of an agent the user may not use becomes the reply (console #263). */
       if (
         !userProvidesURL &&
         options.configOptions &&
         isMindStoneGatewayEndpoint(endpointConfig.headers)
       ) {
         options.configOptions.fetch = wrapMindStoneReplyStatusFetch(
-          options.configOptions.fetch ?? globalThis.fetch,
+          wrapMindStoneUnavailableAgentFetch(options.configOptions.fetch ?? globalThis.fetch),
         );
       }
     }

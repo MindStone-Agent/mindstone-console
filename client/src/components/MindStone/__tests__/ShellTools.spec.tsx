@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { join } from 'path';
 import { readFileSync } from 'fs';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
 import ShellTools, { shellToolsStateOf } from '../ShellTools';
 import english from '~/locales/en/translation.json';
 
@@ -130,6 +131,33 @@ it('a refusal for advanced settings asks inline, then saves again', async () => 
     confirm: 'enable advanced settings',
   });
   expect(mockPut).toHaveBeenCalledTimes(2);
+});
+
+it('while the retry grant runs, Turn on and Cancel say why they wait', async () => {
+  refuseNext = {
+    status: 403,
+    data: {
+      ok: false,
+      error: 'changing shell tools needs the advanced-settings permission',
+      errors: [{ path: 'tools.shell', error: 'needs the advanced-settings permission' }],
+    },
+  };
+  render(<ShellTools />);
+  await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+  fireEvent.click(screen.getByTestId('ms-shell-mode-sandbox'));
+  const panel = await screen.findByTestId('ms-shell-tools-advanced');
+  fireEvent.change(screen.getByLabelText('com_mindstone_confirmation'), {
+    target: { value: 'enable advanced settings' },
+  });
+  const held = holdNextGrant(mockPost);
+  fireEvent.click(screen.getByText('com_mindstone_turn_on_and_save'));
+  expectGrantWaits(
+    panel,
+    'com_mindstone_turn_on_and_save',
+    'com_mindstone_cancel',
+    'com_mindstone_advanced_turning_on',
+  );
+  await held.release();
 });
 
 it('In the sandbox is not offered when the gateway has no sandbox', async () => {
@@ -394,6 +422,25 @@ describe('keyboard focus through the in-place unlock (#178)', () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByTestId('ms-shell-mode-off')),
     );
+  });
+
+  it('while the unlock grant runs, Turn on and Cancel say why they wait', async () => {
+    render(<ShellTools advanced={false} />);
+    await waitFor(() => expect(screen.getByTestId('ms-shell-mode-off')).toBeChecked());
+    fireEvent.click(screen.getByTestId('ms-shell-tools-unlock'));
+    const form = screen.getByTestId('ms-shell-tools-unlock-form');
+    fireEvent.change(screen.getByLabelText('com_mindstone_confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    const held = holdNextGrant(mockPost);
+    fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_turn_on' }));
+    expectGrantWaits(
+      form,
+      'com_mindstone_turn_on',
+      'com_mindstone_cancel',
+      'com_mindstone_advanced_turning_on',
+    );
+    await held.release();
   });
 
   it('when the page still reads them off after the grant, focus goes back to the button', async () => {

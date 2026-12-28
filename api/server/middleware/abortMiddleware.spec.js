@@ -29,10 +29,12 @@ jest.mock('@librechat/api', () => ({
   /** Real implementation: these tests exist to verify abort classification
    *  itself, so mocking it would assert the mock rather than the behavior. */
   isAbortError: jest.requireActual('@librechat/api').isAbortError,
+  abortOwnedGeneration: jest.requireActual('@librechat/api').abortOwnedGeneration,
   countTokens: jest.fn().mockResolvedValue(100),
   isEnabled: jest.fn().mockReturnValue(false),
   sendEvent: jest.fn(),
   GenerationJobManager: {
+    getJob: jest.fn(),
     abortJob: jest.fn(),
   },
   recordCollectedUsage: mockRecordCollectedUsage,
@@ -193,6 +195,39 @@ describe('abortMiddleware - handleAbort billing', () => {
     mockGetTransactionsConfig.mockReturnValue({ enabled: false });
     mockRecordCollectedUsage.mockResolvedValue({ input_tokens: 100, output_tokens: 50 });
     db.getConvo.mockResolvedValue({ title: 'Test Chat' });
+    GenerationJobManager.getJob.mockResolvedValue({
+      createdAt: 1,
+      metadata: { userId: 'user-123' },
+    });
+  });
+
+  it.each([
+    ['another user', { userId: 'user-456' }],
+    ['another tenant', { userId: 'user-123', tenantId: 'tenant-b' }],
+  ])('does not stop or persist a run owned by %s', async (_case, metadata) => {
+    GenerationJobManager.getJob.mockResolvedValue({ createdAt: 1, metadata });
+    const res = { ...buildRes(), status: jest.fn().mockReturnThis() };
+
+    await handleAbort()({ ...buildReq(), user: { id: 'user-123', tenantId: 'tenant-a' } }, res);
+
+    expect(GenerationJobManager.abortJob).not.toHaveBeenCalled();
+    expect(db.saveMessage).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(204);
+  });
+
+  it("stops the caller's own run fenced to the epoch the owner check read", async () => {
+    GenerationJobManager.abortJob.mockResolvedValue({
+      success: true,
+      jobData: buildJobData(),
+      content: [],
+      text: 'partial',
+    });
+
+    await handleAbort()(buildReq(), buildRes());
+
+    expect(GenerationJobManager.abortJob).toHaveBeenCalledWith('convo-123', {
+      expectedCreatedAt: 1,
+    });
   });
 
   it('leaves billing to the run even when the stopped job collected usage', async () => {

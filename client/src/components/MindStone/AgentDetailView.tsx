@@ -1,30 +1,41 @@
 /**
- * One configured agent's details (console #203), read-only for now. The gateway has no single-agent
- * route, so this reads the same admin list as the Agents page (GET /api/mindstone/admin/agents) and
- * picks the agent whose id is in the path. Whether its model reads images comes from the agents
- * options read (GET /api/mindstone/admin/agents/options), since the list doesn't say. Edit and
- * Remove arrive with the agent editor, so the page has neither yet and sends no write at all. The
- * path names the agent through agentPathSegment, the same helper the card's link uses.
+ * One configured agent's details (console #203, #249). The gateway has no single-agent route, so
+ * this reads the same admin list as the Agents page (GET /api/mindstone/admin/agents) and picks the
+ * agent whose id is in the path. Whether its model reads images comes from the agents options read
+ * (GET /api/mindstone/admin/agents/options), since the list doesn't say. Both are read with the
+ * Agents page's shared hook (useAgentsApi), so a change saved on the page reads them again. The path
+ * names the agent through agentPathSegment, the same helper the card's link uses.
+ *
+ * An agent the Console can change (canChangeAgent) has **Edit**, which opens the agent form in edit
+ * mode on the same route (a card's Edit opens the page that way through router state), and
+ * **Remove**, which opens the Remove dialog and, once the agent is gone, returns to the list. The
+ * form's **Change model** opens the Change model dialog. The form is keyed on the agent's etag, so
+ * a Reload after a stale save, or a model change, starts it again from the agent as it is now. The
+ * page writes only through Save, Confirm and Remove.
  */
-import { useCallback, useEffect, useState } from 'react';
-import { request } from 'librechat-data-provider';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import type { TranslationKeys } from '~/hooks';
 import {
   accessText,
   agentIdFromPathSegment,
   lastPathSegment,
+  canChangeAgent,
   canOpenChat,
   chatUrl,
   defaultBadgeText,
   modelHead,
+  removeBlockedText,
+  type AgentPageState,
   type AgentPairView,
   type AgentView,
 } from './AgentsView';
+import RemoveAgentDialog from './agents/RemoveAgentDialog';
+import ChangeModelDialog from './agents/ChangeModelDialog';
+import useAgentsApi from './agents/useAgentsApi';
 import { visibleText } from './visibleText';
+import AgentForm from './agents/AgentForm';
 import { useLocalize } from '~/hooks';
-
-const BASE = '/api/mindstone/admin';
 
 type Localize = ReturnType<typeof useLocalize>;
 
@@ -144,35 +155,49 @@ export default function MindStoneAgentDetailView() {
   // a segment no card writes, that one included, names no agent.
   const segment = param === undefined ? undefined : lastPathSegment(location.pathname);
   const agentId = segment === undefined ? null : agentIdFromPathSegment(segment);
-  const [agents, setAgents] = useState<AgentView[] | null>(null);
-  const [models, setModels] = useState<ModelOptionView[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const [result, options] = await Promise.all([
-        request.get<{ ok?: boolean; agents?: AgentView[] }>(`${BASE}/agents`),
-        request
-          .get<{ ok?: boolean; models?: ModelOptionView[] }>(`${BASE}/agents/options`)
-          .catch(() => null),
-      ]);
-      setAgents(Array.isArray(result?.agents) ? result.agents : []);
-      setModels(Array.isArray(options?.models) ? options.models : []);
-      setLoadError(null);
-    } catch (error) {
-      setAgents(null);
-      setLoadError(errorText(error) ?? localize('com_mindstone_gateway_unreachable'));
-    }
-  }, [localize]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const { list, options } = useAgentsApi('admin');
+  const loadError = list.isError
+    ? (errorText(list.error) ?? localize('com_mindstone_gateway_unreachable'))
+    : null;
+  const agents = loadError === null ? ((list.data as AgentView[] | undefined) ?? null) : null;
+  // An options read that failed only leaves out whether the model reads images.
+  const models = (options.data?.models ?? []) as ModelOptionView[];
+  const load = () => Promise.all([list.refetch(), options.refetch()]);
 
   const agent = agentId === null ? null : (agents?.find((item) => item.id === agentId) ?? null);
   const name = agent ? visibleText(agent.name) : '';
   const chatEnabled = agent !== null && canOpenChat(agent);
   const badge = agent ? defaultBadgeText(agent, localize) : null;
+  const changeable = agent !== null && canChangeAgent(agent);
+  const removeBlocked = agent ? removeBlockedText(agent, localize) : null;
+
+  /** The form is open: from Edit here, or a card's Edit (router state). */
+  const [editing, setEditing] = useState(
+    () => (location.state as AgentPageState | null)?.edit === true,
+  );
+  const [saved, setSaved] = useState(false);
+  const [changingModel, setChangingModel] = useState(false);
+  /** The agent whose Remove dialog is open, as it was when Remove was clicked. */
+  const [removing, setRemoving] = useState<AgentView | null>(null);
+  const showForm = editing && changeable && agent !== null;
+  /** The form's heading, where focus goes once a model change is saved (the form starts again). */
+  const editHeading = useRef<HTMLHeadingElement>(null);
+  const [modelChanged, setModelChanged] = useState(false);
+
+  // Edit mode from a card is read once: a reload or Back opens the read view.
+  useEffect(() => {
+    if ((location.state as AgentPageState | null)?.edit !== undefined) {
+      navigate(location.pathname, { replace: true, state: null });
+    }
+    // Only the state the page opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!modelChanged) return;
+    setModelChanged(false);
+    editHeading.current?.focus();
+  }, [modelChanged]);
 
   const chip = 'rounded-full border border-border-medium px-2 py-0.5 text-xs';
   const primary = 'rounded bg-surface-submit px-3 py-1 text-sm text-white disabled:opacity-50';
@@ -261,8 +286,42 @@ export default function MindStoneAgentDetailView() {
           </div>
         )}
 
-        {loadError === null && agent !== null && (
+        {loadError === null && agent !== null && showForm && (
+          <section
+            className="rounded-xl border border-border-medium bg-surface-primary p-4"
+            data-testid="ms-agent-detail-edit-form"
+          >
+            <h2
+              ref={editHeading}
+              tabIndex={-1}
+              className="mb-3 text-lg font-medium"
+              data-testid="ms-agent-detail-edit-heading"
+            >
+              {localize('com_mindstone_agents_detail_edit')}
+            </h2>
+            <AgentForm
+              key={agent.etag}
+              scope="admin"
+              mode="edit"
+              agent={agent}
+              onSaved={() => {
+                setEditing(false);
+                setSaved(true);
+              }}
+              onCancel={() => setEditing(false)}
+              onChangeModel={() => setChangingModel(true)}
+              onReload={() => void load()}
+            />
+          </section>
+        )}
+
+        {loadError === null && agent !== null && !showForm && (
           <>
+            {saved && (
+              <p role="status" className="text-sm" data-testid="ms-agent-detail-saved">
+                {localize('com_mindstone_agents_saved')}
+              </p>
+            )}
             <section className="rounded-xl border border-border-medium bg-surface-primary p-4">
               <h2 className="text-lg font-medium">
                 {localize('com_mindstone_agents_detail_details')}
@@ -385,7 +444,11 @@ export default function MindStoneAgentDetailView() {
                 </p>
               )}
             </section>
+          </>
+        )}
 
+        {loadError === null && agent !== null && (
+          <>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -398,8 +461,72 @@ export default function MindStoneAgentDetailView() {
               >
                 {localize('com_mindstone_agents_chat')}
               </button>
+              {changeable && !showForm && (
+                <button
+                  type="button"
+                  className={secondary}
+                  aria-label={localize('com_mindstone_agents_edit_named', { 0: name })}
+                  onClick={() => {
+                    setSaved(false);
+                    setEditing(true);
+                  }}
+                  data-testid="ms-agent-detail-edit"
+                >
+                  {localize('com_mindstone_agents_edit')}
+                </button>
+              )}
+              {changeable && removeBlocked === null && (
+                <button
+                  type="button"
+                  className={secondary}
+                  aria-label={localize('com_mindstone_agents_remove_named', { 0: name })}
+                  onClick={() => setRemoving(agent)}
+                  data-testid="ms-agent-detail-remove"
+                >
+                  {localize('com_mindstone_agents_remove')}
+                </button>
+              )}
+              {changeable && removeBlocked !== null && (
+                <p
+                  className="text-xs text-text-secondary"
+                  data-testid="ms-agent-detail-remove-blocked"
+                >
+                  {removeBlocked}
+                </p>
+              )}
+              {!changeable && chatEnabled && (
+                <p
+                  className="text-xs text-text-secondary"
+                  data-testid="ms-agent-detail-write-blocked"
+                >
+                  {localize('com_mindstone_agents_readonly_write_note')}
+                </p>
+              )}
             </div>
+            {changingModel && showForm && (
+              <ChangeModelDialog
+                agent={agent}
+                onClose={() => setChangingModel(false)}
+                onChanged={() => {
+                  setChangingModel(false);
+                  setModelChanged(true);
+                }}
+                onReload={() => void load()}
+              />
+            )}
           </>
+        )}
+        {removing !== null && (
+          <RemoveAgentDialog
+            scope="admin"
+            agent={agent ?? removing}
+            onClose={() => setRemoving(null)}
+            onReload={() => void load()}
+            onRemoved={(removed) => {
+              const state: AgentPageState = { removed };
+              navigate('/mindstone/agents', { state });
+            }}
+          />
         )}
       </div>
     </div>

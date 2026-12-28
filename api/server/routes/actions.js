@@ -16,6 +16,7 @@ const { findToken, updateToken, createToken } = require('~/models');
 const { requireJwtAuth } = require('~/server/middleware');
 const { getActionFlowStateManager } = require('~/config');
 const { getLogStores } = require('~/cache');
+const accountIsBanned = require('~/cache/accountBan');
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -97,6 +98,19 @@ router.get('/:action_id/oauth/callback', async (req, res) => {
     const flowState = await flowManager.getFlowState(identifier, 'oauth');
     if (!flowState) {
       throw new Error('OAuth flow not found');
+    }
+
+    /**
+     * Console #333: the account is the one the state was signed for. A banned account's code is
+     * not exchanged and nothing is stored; the flow fails, with the answer for a state this
+     * callback doesn't accept.
+     */
+    if (await accountIsBanned(decodedState.user)) {
+      logger.warn('[Action OAuth] Refusing callback for an account that cannot use it', {
+        action_id,
+      });
+      await flowManager.failFlow(identifier, 'oauth', 'Authorization refused');
+      return res.redirect(`${basePath}/oauth/error?error=invalid_state`);
     }
 
     const tokenData = await getAccessToken(

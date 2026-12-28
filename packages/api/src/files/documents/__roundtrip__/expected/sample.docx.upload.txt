@@ -1,0 +1,7 @@
+{
+  "filename": "sample.docx",
+  "bytes": 29,
+  "filepath": "document_parser",
+  "text": "This is a sample DOCX file.\n\n",
+  "images": []
+}

@@ -1,6 +1,9 @@
 import React, { createContext, useContext, useState, useMemo, useCallback } from 'react';
 import debounce from 'lodash/debounce';
+import { useToastContext } from '@librechat/client';
+import { useQueryClient } from '@tanstack/react-query';
 import {
+  QueryKeys,
   EModelEndpoint,
   PermissionBits,
   isAgentsEndpoint,
@@ -10,10 +13,15 @@ import type * as t from 'librechat-data-provider';
 import type { Endpoint, SelectedValues } from '~/common';
 import { useAgentsMapContext, useAssistantsMapContext, useLiveAnnouncer } from '~/Providers';
 import { useSelectorEffects, useKeyDialog, useEndpoints, useLocalize } from '~/hooks';
+import { MINDSTONE_ENDPOINT } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { useGetEndpointsQuery, useListAgentsQuery } from '~/data-provider';
 import { useModelSelectorChatContext } from './ModelSelectorChatContext';
+import { visibleText } from '~/components/MindStone/visibleText';
 import useSelectMention from '~/hooks/Input/useSelectMention';
 import { filterItems } from './utils';
+
+/** How long the saved message stays up: the User acts on it, opening the agent from the menu. */
+const SAVED_MESSAGE_MS = 8000;
 
 type ModelSelectorContextType = {
   // State
@@ -36,6 +44,11 @@ type ModelSelectorContextType = {
   handleSelectSpec: (spec: t.TModelSpec) => void;
   handleSelectEndpoint: (endpoint: Endpoint) => void;
   handleSelectModel: (endpoint: Endpoint, model: string) => void;
+  /** The New agent dialog of the MindStone agent picker (#250), kept outside the menu. */
+  newAgentOpen: boolean;
+  openNewAgent: () => void;
+  closeNewAgent: () => void;
+  handleNewAgentCreated: (agent: { id: string; name?: string }) => void;
 } & ReturnType<typeof useKeyDialog>;
 
 const ModelSelectorContext = createContext<ModelSelectorContextType | undefined>(undefined);
@@ -57,8 +70,16 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
   const agentsMap = useAgentsMapContext();
   const assistantsMap = useAssistantsMapContext();
   const { data: endpointsConfig } = useGetEndpointsQuery();
-  const { endpoint, model, spec, agent_id, assistant_id, getConversation, newConversation } =
-    useModelSelectorChatContext();
+  const {
+    endpoint,
+    model,
+    spec,
+    agent_id,
+    assistant_id,
+    getConversation,
+    newConversation,
+    newConversationAfterRender,
+  } = useModelSelectorChatContext();
   const localize = useLocalize();
   const { announcePolite } = useLiveAnnouncer();
   const modelSpecs = useMemo(() => {
@@ -244,6 +265,47 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
     [agentsMap, announcePolite, assistantsMap, getModelDisplayName, localize, onSelectEndpoint],
   );
 
+  const [newAgentOpen, setNewAgentOpen] = useState(false);
+  const openNewAgent = useCallback(() => setNewAgentOpen(true), []);
+  const closeNewAgent = useCallback(() => setNewAgentOpen(false), []);
+  const queryClient = useQueryClient();
+  const { showToast } = useToastContext();
+  /**
+   * A new agent opens a new chat on its own model, as Try it's Chat with does. The create has
+   * already read the models list again, or failed to, so the query's data says now whether the
+   * list names the agent. When it does, the chat starts after the chat provider renders that
+   * read: started from the list as last rendered, it would run on another model. When it
+   * doesn't, no chat opens on any other agent: the User stays where they are and is told the
+   * agent was saved. The dialog can't be dismissed while a save runs, so this always answers
+   * the dialog that is open. The header names the new agent from the moment its chat renders:
+   * the selection is set here, as a row click sets it, not left to the selection effects, which
+   * follow the chat only after a wait. Its name is in the names the create read again: the admin
+   * proxy clears the names route's kept answer when an agent is written. That holds when the
+   * names can be read; while they can't, the header shows the model id, mindstone/<id>, as it
+   * does for every agent then.
+   */
+  const handleNewAgentCreated = useCallback(
+    (agent: { id: string; name?: string }) => {
+      setNewAgentOpen(false);
+      const model = `mindstone/${agent.id}`;
+      const models = queryClient.getQueryData<t.TModelsConfig>([QueryKeys.models]);
+      const listed = models?.[MINDSTONE_ENDPOINT]?.includes(model) === true;
+      if (!listed) {
+        showToast({
+          message: localize('com_mindstone_agents_saved_not_listed', {
+            0: visibleText(agent.name ?? agent.id),
+          }),
+          status: 'info',
+          duration: SAVED_MESSAGE_MS,
+        });
+        return;
+      }
+      setSelectedValues({ endpoint: MINDSTONE_ENDPOINT, model, modelSpec: '' });
+      newConversationAfterRender({ preset: { endpoint: MINDSTONE_ENDPOINT, model } });
+    },
+    [queryClient, showToast, localize, newConversationAfterRender],
+  );
+
   const value = useMemo(
     () => ({
       searchValue,
@@ -262,6 +324,10 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
       setEndpointSearchValue,
       endpointRequiresUserKey,
       setSearchValue: setDebouncedSearchValue,
+      newAgentOpen,
+      openNewAgent,
+      closeNewAgent,
+      handleNewAgentCreated,
       ...keyProps,
     }),
     [
@@ -281,6 +347,10 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
       setEndpointSearchValue,
       endpointRequiresUserKey,
       setDebouncedSearchValue,
+      newAgentOpen,
+      openNewAgent,
+      closeNewAgent,
+      handleNewAgentCreated,
       keyProps,
     ],
   );

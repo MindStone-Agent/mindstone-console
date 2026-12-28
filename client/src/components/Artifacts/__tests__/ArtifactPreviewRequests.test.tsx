@@ -38,12 +38,10 @@ const isStaticBundlerHost = (host: string) =>
   host.endsWith(STATIC_BUNDLER) && /^[a-z0-9]+-$/.test(host.slice(0, -STATIC_BUNDLER.length));
 const SOURCE_HOSTS = ['cdn.example.org', 'img.example.net', 'api.example.com'];
 /**
- * The panel shows the Code tab while a reply streams, and the code editor there (Monaco, through
- * @monaco-editor/react's default loader) loads its own scripts from this CDN. No artifact code goes
- * with them, but it is a request to another host before Run; the tests name it rather than hide it.
+ * The panel shows the Code tab while a reply streams. Its code editor comes from the Console's own
+ * build, so opening it adds no request to any other host, the editor's CDN included.
  */
-const isCodeEditorScript = (url: string) =>
-  /^https:\/\/cdn\.jsdelivr\.net\/npm\/monaco-editor@[\d.]+\/min\/vs\//.test(url);
+const CODE_EDITOR_CDN = 'cdn.jsdelivr.net';
 
 const htmlArtifact = (title: string, body: string) =>
   [
@@ -281,7 +279,8 @@ describe('requests an artifact preview makes', () => {
     expect(hostsOf(before)).not.toContain(RUNTIME_BUNDLER);
     expect(hostsOf(before).filter((host) => SOURCE_HOSTS.includes(host))).toEqual([]);
     expect(document.querySelector('iframe')).toBeNull();
-    expect(before.filter((request) => !isCodeEditorScript(request.url))).toEqual([]);
+    expect(hostsOf(before)).not.toContain(CODE_EDITOR_CDN);
+    expect(before).toEqual([]);
     expect(cardText()).toContain('<h1>Streamed</h1>');
 
     await user.click(screen.getByRole('button', { name: 'Run preview' }));
@@ -317,11 +316,7 @@ describe('requests an artifact preview makes', () => {
     await sleep(80);
     await recorder.flush();
 
-    expect(
-      remote()
-        .slice(ran)
-        .filter((request) => !isCodeEditorScript(request.url)),
-    ).toEqual([]);
+    expect(remote().slice(ran)).toEqual([]);
     expect(document.querySelector('iframe')).toBeNull();
     expect(cardText()).toContain('<h1>Next</h1>');
   });

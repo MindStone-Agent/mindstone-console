@@ -61,9 +61,33 @@ function renderSearchReply(names: Record<string, string> | undefined, message = 
 
 const label = () => screen.getByTestId('message-sender-label');
 
+/** A User's names answer that carries the rule for who answered (#250). */
+const USER_NAMES = { 'mindstone/default': 'Juniper', 'mindstone/analyst': 'Threat Analyst' };
+/**
+ * What the names route sends a User (console #250): their own agents' names, and `answeredBy` over their own list,
+ * which the chat no longer reads (console #263).
+ */
+const USER_ANSWERED_BY = {
+  otherwise: 'mindstone/default',
+  listed: ['mindstone/default', 'mindstone/analyst'],
+};
+/** Lets the names answer land, so a label that would change on it has changed. */
+const namesSettled = async () => {
+  await waitFor(() => expect(mockGet).toHaveBeenCalled());
+  await new Promise((resolve) => setTimeout(resolve, 50));
+};
+
 beforeEach(() => mockGet.mockReset());
 
 describe('a MindStone reply in search results', () => {
+  it("a reply on an agent the names don't hold reads as the sender, never default's name (console #263)", async () => {
+    mockGet.mockResolvedValueOnce({ names: USER_NAMES, answeredBy: USER_ANSWERED_BY });
+    renderSearchReply(USER_NAMES, { ...reply, model: 'mindstone/ops' } as TMessage);
+    await namesSettled();
+    expect(label().textContent).toBe('MindStone');
+    expect(screen.queryByText(/ops/)).toBeNull();
+  });
+
   it("is headed by the agent's own name, with no model revealed on hover", async () => {
     renderSearchReply({ 'mindstone/default': 'Juniper' });
     await waitFor(() => expect(label().textContent).toBe('Juniper'));

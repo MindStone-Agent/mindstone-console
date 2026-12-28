@@ -12,6 +12,8 @@
  */
 import { useEffect, useState } from 'react';
 import { request } from 'librechat-data-provider';
+import { useQueryClient } from '@tanstack/react-query';
+import { NAMES_KEY } from './agents/useAgentsApi';
 import { visibleText } from './visibleText';
 import { useLocalize } from '~/hooks';
 
@@ -136,6 +138,7 @@ function DescriptionField({
   onSaved: () => Promise<void> | void;
 }) {
   const localize = useLocalize();
+  const queryClient = useQueryClient();
   const [draft, setDraft] = useState(agent.description);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -162,6 +165,8 @@ function DescriptionField({
       await request.patch(`${BASE}/config/agents${query}`, {
         [agent.id]: { description: check.value },
       });
+      // The chat's agent names (and descriptions) are read again after a save.
+      await queryClient.invalidateQueries(NAMES_KEY);
       setMessage({
         ok: true,
         text: localize(check.value ? 'com_mindstone_ad_saved' : 'com_mindstone_ad_removed'),

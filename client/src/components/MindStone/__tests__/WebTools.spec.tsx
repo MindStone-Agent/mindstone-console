@@ -9,6 +9,7 @@
 import { join } from 'path';
 import { readFileSync } from 'fs';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
 import WebTools, { BRAVE_TOKEN_FILE } from '../WebTools';
 import english from '~/locales/en/translation.json';
 
@@ -24,6 +25,11 @@ let advanced: boolean;
 /** The config's etag in the stand-in gateway; the page's is '"e1"'. */
 let gatewayEtag: string;
 let secretFails: boolean;
+/** A refusal the stand-in gives the next secret store, or none. */
+let secretRefusal: { status: number; data: Json } | null;
+/** The gateway's 409 (name_folded) when storing a secret whose name another stored secret's name folds onto. */
+const nameFolded = (name: string) =>
+  `another stored secret's name differs from ${name} only in case or in letters the gateway host's filesystem treats as the same; remove or rename that one on the gateway host, then store this one`;
 let patchTimesOut: boolean;
 const secrets: Record<string, string> = {};
 
@@ -40,6 +46,7 @@ const mockPost = jest.fn(async (url: string, body: Json) => {
   }
   const secret = /\/secrets\/([^/]+)$/.exec(url);
   if (secret && secretFails) throw { response: { status: 500, data: { error: 'disk full' } } };
+  if (secret && secretRefusal) throw { response: secretRefusal };
   if (secret) {
     secrets[decodeURIComponent(secret[1])] = String(body.value);
     return { ok: true, tokenFile: `secrets/${decodeURIComponent(secret[1])}` };
@@ -142,6 +149,7 @@ beforeEach(() => {
   config = {};
   gatewayEtag = '"e1"';
   secretFails = false;
+  secretRefusal = null;
   patchTimesOut = false;
   for (const key of Object.keys(secrets)) delete secrets[key];
   mockGet.mockClear();
@@ -215,6 +223,27 @@ it('turning them back on asks for advanced settings inline, then saves', async (
   expect(mockPatch).toHaveBeenLastCalledWith(`${BASE}/config/tools?ifMatch=%22e1%22`, {
     web: { enabled: true },
   });
+});
+
+it('while the grant runs, Turn on and Cancel say why they wait', async () => {
+  config = { tools: { web: { enabled: false } } };
+  const held = holdNextGrant(mockPost);
+  renderCard();
+  fireEvent.click(screen.getByTestId('ms-web-switch'));
+  const panel = await screen.findByTestId('ms-web-advanced');
+  fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
+    target: { value: 'enable advanced settings' },
+  });
+  const turnOn = within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' });
+  expect(turnOn).toBeEnabled();
+  fireEvent.click(turnOn);
+  expectGrantWaits(
+    panel,
+    'com_mindstone_turn_on_and_save',
+    'com_mindstone_cancel',
+    'com_mindstone_advanced_turning_on',
+  );
+  await held.release();
 });
 
 it('a Brave key goes to the secrets endpoint and the config refers to it by tokenFile, never by value', async () => {
@@ -423,4 +452,20 @@ it('a key the secrets endpoint refuses is not referred to by the config', async 
   expect(mockPatch).not.toHaveBeenCalled();
   expect(config).toEqual({});
   expect(screen.getByTestId('ms-web-brave-key')).toHaveValue('KEY');
+});
+
+it("shows the gateway's sentence when it refuses to store the Brave key (409), and changes no settings", async () => {
+  secretRefusal = { status: 409, data: { ok: false, error: nameFolded('web-search-brave') } };
+  renderCard(true);
+  fireEvent.change(screen.getByTestId('ms-web-provider-select'), { target: { value: 'brave' } });
+  fireEvent.change(screen.getByTestId('ms-web-brave-key'), { target: { value: 'KEY' } });
+  fireEvent.click(screen.getByTestId('ms-web-provider-save'));
+  await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+  await waitFor(() =>
+    expect(screen.getByTestId('ms-web-result')).toHaveTextContent(nameFolded('web-search-brave')),
+  );
+  expect(screen.getByTestId('ms-web-result')).not.toHaveTextContent(
+    'com_mindstone_web_key_stored_only',
+  );
+  expect(mockPatch).not.toHaveBeenCalled();
 });

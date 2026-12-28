@@ -96,6 +96,7 @@ const { getAppConfig } = require('./services/Config');
 const staticCache = require('./utils/staticCache');
 const noIndex = require('./middleware/noIndex');
 const routes = require('./routes');
+const { mountMindStoneRoutes } = require('./routes/mindstoneMounts');
 const agentEventMethods = require('~/models');
 
 /** Route admin file-config MIME patterns through a linear-time engine (ReDoS-safe) on upload. */
@@ -414,7 +415,8 @@ const startServer = async () => {
   app.use('/api/code-environments', routes.codeEnvironments);
   app.use('/api/admin/langfuse', routes.adminLangfuse);
   app.use('/api/admin/grants', routes.adminGrants);
-  app.use('/api/mindstone', routes.mindstone);
+  /** A User's own agents (#267) ahead of the Admin pages, whose role check would take the path. */
+  mountMindStoneRoutes(app, routes);
   /** Display names for MindStone's models, for every signed-in user (#53). */
   app.use('/api/mindstone-model-names', routes.mindstoneModelNames);
   /* The usage and cost report (MindStone-Agent #323): every signed-in user, their own usage; admins everyone's. */

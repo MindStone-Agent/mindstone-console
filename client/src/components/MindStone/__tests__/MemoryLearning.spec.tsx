@@ -9,6 +9,7 @@
 import { MemoryRouter } from 'react-router-dom';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { LearnedMemory } from '../MemoryLearning';
+import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
 import english from '~/locales/en/translation.json';
 import MemoryLearning from '../MemoryLearning';
 
@@ -395,6 +396,27 @@ describe('the learning switch (MindStone-Agent #317)', () => {
     expect(((config.memory as Json).learning as Json).enabled).toBe(true);
     expect(screen.queryByTestId('ms-learn-advanced')).toBeNull();
     expect(onConfigSaved).toHaveBeenCalledTimes(1);
+  });
+
+  it('while the grant runs, Turn on and Cancel say why they wait', async () => {
+    config = { ...config, memory: { learning: { enabled: false } } };
+    renderLearning();
+    fireEvent.click(await screen.findByTestId('ms-learn-switch'));
+    const panel = await screen.findByTestId('ms-learn-advanced');
+    fireEvent.change(within(panel).getByLabelText('com_mindstone_confirmation'), {
+      target: { value: 'enable advanced settings' },
+    });
+    const held = holdNextGrant(mockPost);
+    const turnOn = within(panel).getByRole('button', { name: 'com_mindstone_turn_on_and_save' });
+    expect(turnOn).toBeEnabled();
+    fireEvent.click(turnOn);
+    expectGrantWaits(
+      panel,
+      'com_mindstone_turn_on_and_save',
+      'com_mindstone_cancel',
+      'com_mindstone_advanced_turning_on',
+    );
+    await held.release();
   });
 
   it("a 403 that doesn't name the setting (the Console's own) says Not changed, with no prompt", async () => {

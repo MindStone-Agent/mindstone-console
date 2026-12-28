@@ -14,6 +14,7 @@ import TeamsConnector, {
   parseIds,
   type TeamsStatusRow,
 } from '../TeamsConnector';
+import { expectGrantWaits, holdNextGrant } from 'test/advancedGranting';
 import english from '~/locales/en/translation.json';
 
 jest.mock('~/hooks', () => ({
@@ -33,6 +34,11 @@ let advanced: boolean;
 let testAnswer: { status: number; body: Json };
 /** A refusal the stand-in gives the next settings save (after the permission check), or none. */
 let patchRefusal: { status: number; data: Json } | null;
+/** A refusal the stand-in gives the next secret store, or none. */
+let secretRefusal: { status: number; data: Json } | null;
+/** The gateway's 409 (name_folded) when storing a secret whose name another stored secret's name folds onto. */
+const nameFolded = (name: string) =>
+  `another stored secret's name differs from ${name} only in case or in letters the gateway host's filesystem treats as the same; remove or rename that one on the gateway host, then store this one`;
 const secrets: Record<string, string> = {};
 const patches: Array<{ url: string; body: Json }> = [];
 
@@ -48,6 +54,7 @@ const mockPost = jest.fn(async (url: string, body: Json) => {
     return { ok: true };
   }
   if (url === `${BASE}/secrets/teams-app.secret`) {
+    if (secretRefusal) throw { response: secretRefusal };
     // The gateway's rule: replacing a stored secret needs the advanced-settings permission.
     if (secrets['teams-app.secret'] !== undefined && !advanced) {
       throw {
@@ -147,6 +154,7 @@ beforeEach(() => {
   };
   patches.length = 0;
   patchRefusal = null;
+  secretRefusal = null;
   delete secrets['teams-app.secret'];
   jest.clearAllMocks();
 });
@@ -360,6 +368,109 @@ describe('saved settings', () => {
     expect(screen.getByTestId('ms-teams-ids-on-host')).toBeTruthy();
   });
 
+  it('with a certificate on the gateway host (MindStone-Agent #480): says so, asks for no secret, and has no secret field', () => {
+    renderCard(
+      savedConfig({
+        tokenFile: undefined,
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    expect(screen.getByTestId('ms-teams-secret-state').textContent).toBe(
+      'com_mindstone_teams_certificate_on_host',
+    );
+    expect(screen.queryByTestId('ms-teams-secret')).toBeNull();
+    expect(screen.queryByText('com_mindstone_teams_secret_needed')).toBeNull();
+    expect(screen.getByTestId('ms-teams-save')).not.toBeDisabled();
+    expect(screen.getByTestId('ms-teams-test').textContent).toBe(
+      'com_mindstone_teams_test_certificate',
+    );
+  });
+
+  it('with a certificate on the gateway host, a save stores no secret and refers to none', async () => {
+    const { onSaved } = renderCard(
+      savedConfig({
+        tokenFile: undefined,
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    type('ms-teams-allowed', '');
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(mockPost).not.toHaveBeenCalled();
+    const teams = patches[0].body.teams as Json;
+    expect(teams).not.toHaveProperty('tokenFile');
+    expect(teams).not.toHaveProperty('tokenEnv');
+    expect(teams).not.toHaveProperty('certificateFile');
+    expect(teams).not.toHaveProperty('certificateKeyFile');
+  });
+
+  it('with a certificate and a secret both on the host, says the gateway refuses them together', () => {
+    renderCard(
+      savedConfig({
+        tokenFile: 'secrets/teams-app.secret',
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    expect(screen.getByTestId('ms-teams-secret-and-certificate').textContent).toBe(
+      'com_mindstone_teams_secret_and_certificate',
+    );
+  });
+
+  it('counts an empty tokenFile beside the certificate as the gateway does', () => {
+    renderCard(
+      savedConfig({
+        tokenFile: '',
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    expect(screen.getByTestId('ms-teams-secret-and-certificate')).toBeTruthy();
+  });
+
+  it('counts a tokenEnv beside the certificate', () => {
+    renderCard(
+      savedConfig({
+        tokenEnv: 'TEAMS_SECRET',
+        tokenFile: undefined,
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    expect(screen.getByTestId('ms-teams-secret-and-certificate')).toBeTruthy();
+  });
+
+  it('counts an empty tokenEnv beside the certificate too', () => {
+    renderCard(
+      savedConfig({
+        tokenEnv: '',
+        tokenFile: undefined,
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    expect(screen.getByTestId('ms-teams-secret-and-certificate')).toBeTruthy();
+  });
+
+  it('with only a certificate, says nothing about a conflict', () => {
+    renderCard(
+      savedConfig({
+        tokenFile: undefined,
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    expect(screen.queryByTestId('ms-teams-secret-and-certificate')).toBeNull();
+  });
+
+  it('without a certificate, the secret field and the secret test are as before', () => {
+    renderCard(savedConfig());
+    expect(screen.getByTestId('ms-teams-secret')).toBeTruthy();
+    expect(screen.getByTestId('ms-teams-test').textContent).toBe('com_mindstone_teams_test');
+  });
+
   it('saves without a new secret: no secret write, and the stored one is kept', async () => {
     const { onSaved } = renderCard(savedConfig());
     type('ms-teams-allowed', '');
@@ -407,6 +518,20 @@ describe('saved settings', () => {
     );
     expect(screen.getByRole('alert').textContent).toContain('com_mindstone_not_saved');
     expect(secrets['teams-app.secret']).toBe(SECRET);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("shows the gateway's sentence when it refuses to store the secret (409), and saves no settings", async () => {
+    secretRefusal = { status: 409, data: { ok: false, error: nameFolded('teams-app.secret') } };
+    const { onSaved } = renderCard(savedConfig());
+    type('ms-teams-secret', SECRET);
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    // The result region is always there: wait on the refusal's text, not on the region.
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent('com_mindstone_teams_secret_again'),
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(nameFolded('teams-app.secret'));
+    expect(patches).toHaveLength(0);
     expect(onSaved).not.toHaveBeenCalled();
   });
 
@@ -588,6 +713,27 @@ describe('on and off', () => {
     );
   });
 
+  it('while the grant runs, Turn on and Cancel say why they wait', async () => {
+    advanced = false;
+    renderCard(savedConfig({ enabled: false }));
+    fireEvent.click(screen.getByTestId('ms-teams-switch'));
+    const retry = await screen.findByTestId('ms-teams-retry');
+    fireEvent.change(within(retry).getByRole('textbox'), {
+      target: { value: 'enable advanced settings' },
+    });
+    const held = holdNextGrant(mockPost);
+    const turnOn = within(retry).getByText('com_mindstone_turn_on_and_save');
+    expect(turnOn).toBeEnabled();
+    fireEvent.click(turnOn);
+    expectGrantWaits(
+      retry,
+      'com_mindstone_turn_on_and_save',
+      'com_mindstone_cancel',
+      'com_mindstone_advanced_turning_on',
+    );
+    await held.release();
+  });
+
   it('asks for advanced settings to turn it on, then turns it on', async () => {
     advanced = false;
     const { onSaved } = renderCard(savedConfig({ enabled: false }));
@@ -611,6 +757,19 @@ describe('Test', () => {
     const shown = await screen.findByTestId('ms-teams-test-result');
     expect(shown.textContent).toBe('com_mindstone_teams_test_ok bot token acquired');
     expect(mockPost).toHaveBeenCalledWith(`${BASE}/connectors/teams/test`, {});
+  });
+
+  it('says the pass was for the certificate when one is on the host', async () => {
+    renderCard(
+      savedConfig({
+        tokenFile: undefined,
+        certificateFile: 'certs/teams.crt',
+        certificateKeyFile: 'certs/teams.key',
+      }),
+    );
+    fireEvent.click(screen.getByTestId('ms-teams-test'));
+    const shown = await screen.findByTestId('ms-teams-test-result');
+    expect(shown.textContent).toBe('com_mindstone_teams_test_ok_certificate bot token acquired');
   });
 
   it("shows a failure with the gateway's detail, masked", async () => {

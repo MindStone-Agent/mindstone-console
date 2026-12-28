@@ -33,6 +33,7 @@ jest.mock('@librechat/api', () => ({
   sendFeedbackScore: jest.fn().mockResolvedValue(undefined),
   traceIdForMessage: jest.fn((messageId) => `trace-${messageId}`),
   mergeQuotedTextForCount: jest.fn((text) => text),
+  getOwnedGeneration: jest.requireActual('@librechat/api').getOwnedGeneration,
   GenerationJobManager: {
     getJob: jest.fn(),
   },
@@ -200,5 +201,46 @@ describe('GET /api/messages/:conversationId with real validation middleware', ()
     const response = await request(app).head('/api/messages/child-convo');
 
     expect(response.status).toBe(404);
+  });
+
+  describe("a conversation with no saved row whose live generation is someone else's", () => {
+    const { GenerationJobManager } = require('@librechat/api');
+    const liveJob = (userId, tenantId) => ({
+      status: 'running',
+      createdAt: 1000,
+      metadata: { userId, ...(tenantId && { tenantId }) },
+    });
+    const answerOf = (response) => ({
+      status: response.status,
+      contentType: response.headers['content-type'],
+      body: response.text,
+    });
+
+    it.each([
+      ['another user', liveJob('user-a')],
+      ["the caller's own id in another tenant", liveJob(authenticatedUserId, 'tenant-a')],
+    ])('reads as a missing conversation for %s, and reads no messages', async (_case, job) => {
+      getConvoOwnership.mockResolvedValue(null);
+      getMessages.mockResolvedValue([{ messageId: 'a-message', text: "A's words" }]);
+      GenerationJobManager.getJob.mockResolvedValueOnce(job);
+      const other = answerOf(await request(app).get('/api/messages/live-convo'));
+      GenerationJobManager.getJob.mockResolvedValueOnce(undefined);
+      const missing = answerOf(await request(app).get('/api/messages/live-convo'));
+
+      expect(other).toEqual(missing);
+      expect(other.status).toBe(404);
+      expect(other.body).not.toContain("A's words");
+    });
+
+    it("the owner's own live generation still opens its messages", async () => {
+      getConvoOwnership.mockResolvedValue(null);
+      getMessages.mockResolvedValue([{ messageId: 'own-message', text: 'own words' }]);
+      GenerationJobManager.getJob.mockResolvedValueOnce(liveJob(authenticatedUserId));
+
+      const response = await request(app).get('/api/messages/live-convo');
+
+      expect(response.status).toBe(200);
+      expect(response.text).toContain('own words');
+    });
   });
 });

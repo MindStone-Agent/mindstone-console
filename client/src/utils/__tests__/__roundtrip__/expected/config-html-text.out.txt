@@ -1,0 +1,49 @@
+Plain bold & link
+----
+after
+----
+CDATA ]]> end
+----
+t
+----
+Entity-like &abcdefghijklmnopqrstuvwxyz; and & and ©
+----
+
+----
+{{constructor.constructor('alert(1)')()}}
+----
+cell
+----
+d
+----
+x
+----
+
+----
+ab
+----
+m
+----
+
+----
+
+----
+a
+----
+{{a}}
+----
+
+----
+clobber
+----
+
+----
+j
+----
+
+----
+text b
+----
+
+----
+

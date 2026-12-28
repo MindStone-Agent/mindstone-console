@@ -1,9 +1,9 @@
 /**
  * MindStone Console: a per-user limit on the routes any signed-in user can use to reach the MindStone
- * gateway (usage, plan and model names; MindStone-Agent #394). Each signed request the gateway accepts
- * is held for a short time so it can't be used twice, and this keeps one user's share of that small:
- * at most 10 requests a second per user, counted across those routes, with 429 past it. The Admin
- * pages' proxy is not limited here.
+ * gateway (usage, plan and model names, MindStone-Agent #394; a User's own agents, console #267). Each
+ * signed request the gateway accepts is held for a short time so it can't be used twice, and this keeps
+ * one user's share of that small: at most 10 requests a second per user, counted across those routes,
+ * with 429 past it. The Admin pages' proxy is not limited here.
  */
 const rateLimit = require('express-rate-limit');
 const { limiterCache } = require('@librechat/api');
