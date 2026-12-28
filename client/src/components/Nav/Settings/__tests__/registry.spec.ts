@@ -23,6 +23,7 @@ const settingsContext: SettingsContextValue = {
   engineTTS: 'browser',
   langfuseConnectionAccess: false,
   adminPanelURL: '',
+  teamsLinkAvailable: false,
 };
 
 describe('settings registry', () => {

@@ -338,6 +338,16 @@ describe('a first setup', () => {
 });
 
 describe('saved settings', () => {
+  it('says what holding replies for approval does to people who linked Teams, only when it is on (#491)', () => {
+    const { unmount } = renderCard(savedConfig({ sendPolicy: 'approval_required' }));
+    expect(screen.getByTestId('ms-teams-held-users').textContent).toBe(
+      'com_mindstone_teams_held_users',
+    );
+    unmount();
+    renderCard(savedConfig());
+    expect(screen.queryByTestId('ms-teams-held-users')).toBeNull();
+  });
+
   it('fills the form from what is saved, says a secret is set, and never shows it', () => {
     const { container } = renderCard(savedConfig());
     expect((screen.getByTestId('ms-teams-app-id') as HTMLInputElement).value).toBe(APP);

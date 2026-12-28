@@ -10,12 +10,15 @@ const mockGet = jest.fn();
 const mockPost = jest.fn();
 const mockPatch = jest.fn();
 const mockDelete = jest.fn();
+/** request.delete: the Teams link revoke (#491); an account delete is deleteWithOptions. */
+const mockRequestDelete = jest.fn();
 jest.mock('librechat-data-provider', () => ({
   request: {
     get: (...args: unknown[]) => mockGet(...args),
     post: (...args: unknown[]) => mockPost(...args),
     patch: (...args: unknown[]) => mockPatch(...args),
     deleteWithOptions: (...args: unknown[]) => mockDelete(...args),
+    delete: (...args: unknown[]) => mockRequestDelete(...args),
   },
 }));
 
@@ -45,18 +48,61 @@ const person = (over: Partial<UserItem>): UserItem => ({
 const ME = person({ id: 'me', name: 'Me Admin', email: 'me@example.com', role: 'ADMIN' });
 const PAT = person({ id: 'pat', name: 'Pat', email: 'pat@example.com', mustChangePassword: true });
 
+/** The Teams links the gateway lists (MindStone-Agent #491). */
+let teamsLinks: { userId: string; linkedAt: string }[] = [];
 function serve(users: UserItem[], enabledAdmins = 1, entries: unknown[] = []) {
-  mockGet.mockImplementation(async (url: string) =>
-    url.includes('/audit') ? { entries } : { users, total: users.length, enabledAdmins },
-  );
+  mockGet.mockImplementation(async (url: string) => {
+    if (url === '/api/mindstone/admin/teams/links') return { ok: true, links: teamsLinks };
+    return url.includes('/audit') ? { entries } : { users, total: users.length, enabledAdmins };
+  });
 }
+const usersGets = () =>
+  mockGet.mock.calls.filter(([url]) => String(url).startsWith('/api/mindstone-users')).length;
 
 const row = (email: string) => screen.getByTestId(`ms-user-${email}`);
 const button = (email: string, name: string) => within(row(email)).queryByRole('button', { name });
 
 beforeEach(() => {
   jest.clearAllMocks();
+  teamsLinks = [];
   serve([ME, PAT]);
+});
+
+describe('Teams links on the Users page (MindStone-Agent #491)', () => {
+  it("shows a linked account's link and revokes it with one DELETE through the admin proxy", async () => {
+    teamsLinks = [{ userId: 'pat', linkedAt: '2026-12-25T09:00:00.000Z' }];
+    mockRequestDelete.mockResolvedValue({ ok: true, removed: true });
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    expect(within(row('pat@example.com')).getByTestId('ms-user-teams-link')).toHaveTextContent(
+      /^Linked to Teams/,
+    );
+    expect(within(row('me@example.com')).queryByTestId('ms-user-teams-link')).toBeNull();
+    teamsLinks = [];
+    fireEvent.click(within(row('pat@example.com')).getByTestId('ms-user-teams-revoke'));
+    await waitFor(() =>
+      expect(mockRequestDelete).toHaveBeenCalledWith('/api/mindstone/admin/teams/links/pat'),
+    );
+    expect(mockDelete).not.toHaveBeenCalled();
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      "pat@example.com's Teams link is revoked.",
+    );
+    await waitFor(() =>
+      expect(within(row('pat@example.com')).queryByTestId('ms-user-teams-link')).toBeNull(),
+    );
+  });
+
+  it('shows no links when they cannot be read, and the page still works', async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url === '/api/mindstone/admin/teams/links') throw { response: { status: 404 } };
+      return url.includes('/audit')
+        ? { entries: [] }
+        : { users: [ME, PAT], total: 2, enabledAdmins: 1 };
+    });
+    render(<MindStoneUsersView />);
+    await screen.findByTestId('ms-user-pat@example.com');
+    expect(screen.queryByTestId('ms-user-teams-link')).toBeNull();
+  });
 });
 
 describe('MindStone > Users (console #160)', () => {
@@ -241,7 +287,8 @@ describe('MindStone > Users (console #160)', () => {
       { target: { value: 'pat@example.com' } },
     );
     fireEvent.click(within(row('pat@example.com')).getByRole('button', { name: 'Delete account' }));
-    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(4));
+    // The list and the audit, then both again (the Teams links read, #491, is counted apart).
+    await waitFor(() => expect(usersGets()).toBe(4));
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Deleted pat@example.com and everything the account owned.',
     );
@@ -263,7 +310,8 @@ describe('MindStone > Users (console #160)', () => {
       { target: { value: 'pat@example.com' } },
     );
     fireEvent.click(within(row('pat@example.com')).getByRole('button', { name: 'Delete account' }));
-    await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(4));
+    // The list and the audit, then both again (the Teams links read, #491, is counted apart).
+    await waitFor(() => expect(usersGets()).toBe(4));
     expect(await screen.findByRole('status')).toHaveTextContent("The delete didn't finish.");
     expect(screen.getByRole('status')).not.toHaveTextContent('Could not list the users.');
   });

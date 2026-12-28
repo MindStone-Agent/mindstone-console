@@ -21,6 +21,7 @@ const ctx: SettingsContextValue = {
   engineTTS: 'browser',
   langfuseConnectionAccess: false,
   adminPanelURL: '',
+  teamsLinkAvailable: false,
 };
 
 function setup(extra: Partial<SettingsContextValue> = {}, query = '') {
