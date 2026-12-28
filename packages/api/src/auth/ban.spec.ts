@@ -69,6 +69,31 @@ describe('runBanCheck and passSignInBanCheck (console #376)', () => {
     await expect(bans.delete('abc')).resolves.toBe(false);
   });
 
+  it('the error event of a ban store carries the store error kind only', async () => {
+    const failing = Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:27999'), {
+      name: 'MongoNetworkError',
+    });
+    const store = {
+      get: jest.fn().mockRejectedValue(failing),
+      set: jest.fn().mockRejectedValue(failing),
+      delete: jest.fn().mockRejectedValue(failing),
+      clear: jest.fn(),
+      on: jest.fn(),
+    };
+    const bans = createBanStore({ store, namespace: 'BANS' });
+    const seen: unknown[] = [];
+    bans.on('error', (error: unknown) => seen.push(error));
+    await expect(bans.set('abc', 1)).rejects.toBeInstanceOf(BanStoreError);
+    await expect(bans.delete('abc')).resolves.toBe(false);
+    expect(seen.length).toBeGreaterThan(0);
+    for (const error of seen) {
+      expect(error).toBeInstanceOf(BanStoreError);
+      expect(String((error as Error).stack)).not.toContain('27999');
+      expect((error as Error).message).not.toContain('27999');
+      expect(describeBanStoreError(error)).toEqual({ error_type: 'MongoNetworkError' });
+    }
+  });
+
   it('a store error is described by its kind and status only', () => {
     const error = Object.assign(new Error('what the store said'), { status: 503 });
     expect(describeBanStoreError(error)).toEqual({ error_type: 'Error', status: 503 });

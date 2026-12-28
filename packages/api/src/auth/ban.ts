@@ -150,6 +150,12 @@ export function createBanStore({ store, namespace, ttl }: BanStoreOptions): Keyv
       return false;
     }
   }) as Keyv['delete'];
+  /** Keyv emits a failed write's own error; it leaves the ban store with its kind and status only. */
+  const emit = banStore.emit.bind(banStore);
+  banStore.emit = ((event: string, ...args: unknown[]) =>
+    event === 'error'
+      ? emit('error', new BanStoreError(describeBanStoreError(args[0])))
+      : emit(event, ...args)) as Keyv['emit'];
   return banStore;
 }
 

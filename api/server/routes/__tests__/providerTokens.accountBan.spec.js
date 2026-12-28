@@ -737,8 +737,13 @@ describe('GET /api/actions/:action_id/oauth/callback (console #333)', () => {
     const res = await actionCallback(userId, identifier);
     mendBanStore();
     /** The generic answer for a callback that fails, not the refused state's (Q7). */
-    expect(res.status).toBe(302);
     expect(res.headers.location).toBe('/oauth/error?error=callback_failed');
+    expect({ ...answer(res), setCookies: res.headers['set-cookie'] }).toEqual({
+      status: 302,
+      body: 'Found. Redirecting to /oauth/error?error=callback_failed',
+      contentType: 'text/plain; charset=utf-8',
+      setCookies: ['oauth_csrf=; Path=/api/actions; Expires=Thu, 01 Jan 1970 00:00:00 GMT'],
+    });
     expect((await mockFlows.getFlowState(identifier, 'oauth')).status).toBe('FAILED');
     expect(actionTokenCalls()).toEqual([]);
     expect(await storedTokens(userId)).toBe(0);
@@ -800,8 +805,13 @@ describe('provider tokens with the ban store failing (console #378)', () => {
     const res = await callback(attempt);
     mendBanStore();
     /** The generic answer for a callback that fails, not the refused state's (Q7). */
-    expect(res.status).toBe(302);
     expect(res.headers.location).toBe('/oauth/error?error=callback_failed');
+    expect({ ...answer(res), setCookies: res.headers['set-cookie'] }).toEqual({
+      status: 302,
+      body: 'Found. Redirecting to /oauth/error?error=callback_failed',
+      contentType: 'text/plain; charset=utf-8',
+      setCookies: ['oauth_csrf=; Path=/api/mcp; Expires=Thu, 01 Jan 1970 00:00:00 GMT'],
+    });
     expect(provider).toEqual([]);
     expect(await storedTokens(userId)).toBe(0);
     /** The callback's catch logs the error it was handed: the store's kind only. */

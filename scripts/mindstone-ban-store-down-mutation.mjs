@@ -113,6 +113,10 @@ const REMOTE_AGENT = {
   spec: 'src/middleware/remoteAgentAuth.spec.ts',
 };
 
+const BAN_STORE = { cwd: join(ROOT, 'packages/api'), spec: 'src/auth/ban.spec.ts' };
+const BAN_EMIT =
+  'runBanCheck and passSignInBanCheck (console #376) the error event of a ban store carries the store error kind only';
+
 const PT_SD_C =
   "provider tokens with the ban store failing (console #378) PT-SD-C: an MCP server's OAuth callback exchanges nothing and stores nothing";
 const PT_SD_AC =
@@ -166,6 +170,15 @@ const MUTANTS = [
       { run: OPENID_REFRESH, kills: [B2_SD, I_SD, A3_SD] },
       { run: REMOTE_AGENT, kills: [RA_SD] },
     ],
+  },
+  {
+    id: 'M-EMIT',
+    name: "the ban store's error event carries the store's own error",
+    file: 'packages/api/src/auth/ban.ts',
+    find: `      ? emit('error', new BanStoreError(describeBanStoreError(args[0])))`,
+    replace: `      ? emit('error', args[0])`,
+    run: BAN_STORE,
+    kills: [BAN_EMIT],
   },
   {
     id: 'M-F1',

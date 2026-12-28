@@ -437,6 +437,7 @@ describe('ban writes that fail are logged and the request goes on (console #378)
     expect(logger.warn).toHaveBeenCalledWith('[BAN] Failed to remove an expired ban:', {
       error_type: 'MongoNetworkError',
     });
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it("W-3: the store's own removal of an expired record fails during a read: the sign-in goes on", async () => {
@@ -456,6 +457,7 @@ describe('ban writes that fail are logged and the request goes on (console #378)
     expect(logger.warn).toHaveBeenCalledWith('[BAN] Failed to remove an expired ban:', {
       error_type: 'MongoNetworkError',
     });
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it('W-2: writing a new ban fails: the violation is answered as before, and the failure is logged by kind', async () => {
@@ -478,5 +480,6 @@ describe('ban writes that fail are logged and the request goes on (console #378)
     expect(logger.warn).toHaveBeenCalledWith('[BAN] Failed to write a ban:', {
       error_type: 'MongoNetworkError',
     });
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 });

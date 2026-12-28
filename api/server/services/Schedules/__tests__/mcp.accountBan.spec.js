@@ -129,7 +129,8 @@ describe('the schedules MCP preflight (console #333)', () => {
   });
 
   it("SP-SD: the owner's ban can't be read from the store: the preflight stops before any connection (console #378)", async () => {
-    const { breakBanStore, mendBanStore } = require('~/test/banStoreDown');
+    const { breakBanStore, mendBanStore, storeDetailsLogged } = require('~/test/banStoreDown');
+    const { logger } = require('@librechat/data-schemas');
     const principal = await owner('sched-down@example.com');
     breakBanStore();
     const refused = await createMCPPreflight()('agent', principal, { concurrency: 1 }).then(
@@ -141,5 +142,6 @@ describe('the schedules MCP preflight (console #333)', () => {
     expect(refused.name).toBe('BanStoreError');
     expect(refused.errorType).toBe('MongoNetworkError');
     expect(mockConnect).not.toHaveBeenCalled();
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 });

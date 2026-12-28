@@ -131,13 +131,15 @@ describe('agent API keys and the ban (console #316)', () => {
   });
 
   it("K-SD1: the account's ban can't be read from the store: no key is made (console #378)", async () => {
-    const { breakBanStore, mendBanStore } = require('~/test/banStoreDown');
+    const { breakBanStore, mendBanStore, storeDetailsLogged } = require('~/test/banStoreDown');
+    const { logger } = require('@librechat/data-schemas');
     const { userId, token } = await createUser('keys-down@example.com');
     breakBanStore();
     const refused = await makeKey(token);
     mendBanStore();
     expect(answer(refused)).toEqual({ status: 500, body: 'An unknown error occurred.' });
     expect(await listAgentApiKeys(userId)).toEqual([]);
+    expect(storeDetailsLogged(logger)).toEqual([]);
   });
 
   it("K-SD2: the owner's ban can't be read from the store: an existing key is refused (console #378)", async () => {
