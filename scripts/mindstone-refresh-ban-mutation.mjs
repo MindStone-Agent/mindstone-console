@@ -8,6 +8,8 @@
  * the MCP and action OAuth callbacks, the schedules' MCP preflight and OpenID sign-in's exchanges.
  * Console #364 adds CloudFront signed cookies: the sign-in check's cookie step and the cookie
  * refresh route read the ban before they write, and a banned account gets no new cookie.
+ * Console #345 puts the agent API key route on the shared ban refusal, and every ban refusal, account
+ * and IP, the password change's included, sends no CloudFront cookie set before it.
  * Each mutant breaks one part in the real code; a row named for it must then fail on an assertion.
  * A mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -57,6 +59,7 @@ const AUTH_ROUTES = 'api/server/routes/auth.js';
 const MCP_ROUTES = 'api/server/routes/mcp.js';
 const ACTION_ROUTES = 'api/server/routes/actions.js';
 const REFUSE = 'api/server/middleware/refuseBannedAccount.js';
+const CHECK_BAN = 'api/server/middleware/checkBan.js';
 const SCHEDULE_WIRING = 'api/server/services/Schedules/mcp.js';
 const OPENID_STRATEGY = 'api/strategies/openidStrategy.js';
 const OPENID_CALLBACK = 'packages/api/src/oauth/callback.ts';
@@ -595,8 +598,9 @@ const MUTANTS = [
     kills: ['SA2'],
   },
   /**
-   * Since #364 the sign-in check sets no CloudFront cookie for a banned account, so no cookie
-   * reaches this refusal through the routers; C9 sets one below them.
+   * Since #364 the sign-in check sets no CloudFront cookie for a banned account, unless the ban
+   * lands after the cookie step read it: C11 sets that up through the routers, and C9 sets a cookie
+   * below them.
    */
   {
     id: 'MP-M-cookie',
@@ -605,7 +609,64 @@ const MUTANTS = [
     find: "      res.removeHeader('Set-Cookie');\n",
     replace: '',
     run: CLOUDFRONT,
-    kills: ['C9'],
+    kills: ['C9', 'C11'],
+  },
+  // Console #345: one shared ban refusal, and no CloudFront cookie on any ban refusal.
+  {
+    id: 'MK-copy',
+    name: 'the agent API key route refuses a ban through the shared refusal',
+    file: API_KEYS,
+    find: "const refuseBannedAccount = require('~/server/middleware/refuseBannedAccount');",
+    replace:
+      "const accountIsBanned = require('~/cache/accountBan');\nconst refuseBannedAccount = async (req, res, next) => {\n  try {\n    if (await accountIsBanned(req.user?.id ?? req.user?._id)) {\n      return res.status(401).json({ message: 'Unauthorized' });\n    }\n    return next();\n  } catch (error) {\n    return next(error);\n  }\n};",
+    run: CLOUDFRONT,
+    kills: ['C11'],
+  },
+  {
+    id: 'MB-cookie',
+    name: "checkBan's ban refusal sends no cookie set before it",
+    file: CHECK_BAN,
+    find: "  res.removeHeader('Set-Cookie');\n  if (isOAuthNavigation(req)) {",
+    replace: '  if (isOAuthNavigation(req)) {',
+    run: CLOUDFRONT,
+    kills: ['C11', 'C12'],
+  },
+  {
+    id: 'MR-shared-keys',
+    name: 'the shared ban refusal refuses a banned account an agent API key',
+    file: REFUSE,
+    find: 'if (await accountIsBanned(req.user?.id ?? req.user?._id)) {',
+    replace: 'if (false) {',
+    run: KEYS,
+    kills: ['K1'],
+  },
+  {
+    id: 'MR-shared-cf',
+    name: 'the shared ban refusal gives a banned agent API key maker the deleted-account answer',
+    file: REFUSE,
+    find: 'if (await accountIsBanned(req.user?.id ?? req.user?._id)) {',
+    replace: 'if (false) {',
+    run: CLOUDFRONT,
+    kills: ['C4'],
+  },
+  {
+    id: 'MW-cookie',
+    name: "the password change's ban refusal sends no cookie set before it",
+    file: PASSWORD,
+    find: "  res.removeHeader('Set-Cookie');\n  return res.status(404)",
+    replace: '  return res.status(404)',
+    run: CLOUDFRONT,
+    kills: ['C13'],
+  },
+  {
+    id: 'MW-cookie-door',
+    name: "the password change's refusal of the new session sends no cookie set before it",
+    file: PASSWORD,
+    find: 'if (isAccountBannedError(error)) {\n      return answerAccountNotFound(res);',
+    replace:
+      'if (isAccountBannedError(error)) {\n      return res.status(404).json({ message: ACCOUNT_NOT_FOUND });',
+    run: CLOUDFRONT,
+    kills: ['C14'],
   },
   // CloudFront signed cookies (console #364).
   {
