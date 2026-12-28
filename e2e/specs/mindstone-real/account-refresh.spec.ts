@@ -1093,7 +1093,8 @@ test.describe('the default token life', () => {
     // first pane's setup as she opens her conversation in the app.
     await page.getByTestId('text-input').fill('DOOR-ONE-DRAFT');
     await page.waitForTimeout(3_000);
-    await page.locator(`[data-testid="convo-item"] a[href$="${herConvo}"]`).first().click();
+    // Her one conversation, from her list.
+    await page.locator('[data-testid="convo-item"]').first().click({ timeout: 10_000 });
     await page.waitForURL(new RegExp(`/c/${herConvo}$`), { timeout: 30_000 });
     await page.waitForTimeout(3_000);
     expect(await sameDocument(page)).toBe(true);
