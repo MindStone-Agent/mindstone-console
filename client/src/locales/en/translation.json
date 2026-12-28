@@ -3781,6 +3781,8 @@
   "com_mindstone_ua_restart_refused": "The change is saved, and applies once the gateway restarts on its host.",
   "com_mindstone_ua_check_again": "Check again",
   "com_mindstone_ua_not_restarted": "The gateway hasn't restarted yet.",
+  "com_mindstone_ua_unconfirmed": "The gateway was asked to restart, but its answer doesn't say which process it came from, so this page can't confirm the restart. Reload the page once the gateway is back.",
+  "com_mindstone_ua_reload": "Reload",
   "com_mindstone_ua_doctor_title": "The doctor's answer, from the new process: {{0}} pass, {{1}} warn, {{2}} fail. Its lines for Users' agents:",
   "com_mindstone_ua_doctor_pass": "Pass",
   "com_mindstone_ua_doctor_warn": "Warning",

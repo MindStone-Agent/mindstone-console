@@ -387,6 +387,97 @@ it('UA-C8 while off, the count of people over the limit is said to come once the
   expect(saved).not.toHaveTextContent('com_mindstone_ua_over_cap 0');
 });
 
+it("UA-C8 a refused limit shows the gateway's sentence as sent, as plain text, and nothing restarts", async () => {
+  usersAgents = state({ enabled: true });
+  const refusals: Array<[number, Json]> = [
+    [
+      412,
+      {
+        ok: false,
+        code: 'etag',
+        error: 'the config changed since you read it; reload and try again',
+      },
+    ],
+    [
+      409,
+      {
+        ok: false,
+        code: 'console_key_missing',
+        error:
+          "Users' agents need the Console's signing key, and this gateway has none. On the Docker stack, run the installer again with a Console release that signs; it sets up the key. On a native install, follow step B5.7 in the README. Nothing was changed.",
+      },
+    ],
+    [
+      422,
+      {
+        ok: false,
+        code: 'cap_invalid',
+        error: 'multiUser.maxAgentsPerUser must be a whole number from 1 to 1000',
+      },
+    ],
+    // Markup in a sentence stays text.
+    [422, { ok: false, code: 'invalid_config', error: 'the change <b>doesn&#39;t</b> validate' }],
+  ];
+  await openCard();
+  const field = screen.getByTestId('ms-users-agents-cap');
+  const save = screen.getByTestId('ms-users-agents-cap-save') as HTMLButtonElement;
+  for (const [status, data] of refusals) {
+    putAnswer = refusal(status, data);
+    const puts = mockPut.mock.calls.length;
+    fireEvent.change(field, { target: { value: '3' } });
+    await waitFor(() => expect(save.disabled).toBe(false));
+    fireEvent.click(save);
+    await waitFor(() => expect(mockPut.mock.calls.length).toBe(puts + 1));
+    await waitFor(() => expect(failure().textContent).toBe(data.error));
+    expect(failure().querySelector('b')).toBeNull();
+    expect(screen.queryByTestId('ms-users-agents-cap-result')).toBeNull();
+  }
+  expect(mockPost).not.toHaveBeenCalled();
+});
+
+it('UA-C4 a turn the gateway answers as already done restarts nothing and waits for nothing', async () => {
+  putAnswer = { ...TURNED_ON, actions: [], restartRequired: false };
+  await openCard();
+  await switchAndConfirm();
+  await waitFor(() => expect(result()).toHaveTextContent('com_mindstone_ua_no_change_on'));
+  expect(mockPost).not.toHaveBeenCalled();
+  expect(reads(`${BASE}/status`)).toBe(0);
+  expect(reads(`${BASE}/doctor`)).toBe(0);
+  expect(result()).not.toHaveTextContent('com_mindstone_ua_restarting');
+});
+
+it("UA-C4 an answer with no bootId: the restart is asked for, nothing is waited for, the doctor isn't read, and the card offers a reload", async () => {
+  const noBoot: Json = { ...TURNED_ON };
+  delete noBoot.bootId;
+  putAnswer = noBoot;
+  await openCard();
+  await switchAndConfirm();
+  await waitFor(() => expect(screen.queryByTestId('ms-users-agents-unconfirmed')).not.toBeNull());
+  expect(screen.getByTestId('ms-users-agents-unconfirmed')).toHaveTextContent(
+    'com_mindstone_ua_unconfirmed',
+  );
+  expect(screen.getByTestId('ms-users-agents-reload')).toHaveTextContent('com_mindstone_ua_reload');
+  expect(mockPost).toHaveBeenCalledWith(`${BASE}/restart`, {});
+  expect(reads(`${BASE}/status`)).toBe(0);
+  expect(reads(`${BASE}/doctor`)).toBe(0);
+  expect(screen.queryByTestId('ms-users-agents-doctor')).toBeNull();
+  expect(result()).not.toHaveTextContent('com_mindstone_ua_back_on');
+
+  // A refused restart with no bootId: its sentence, and no Check again (there is nothing to compare).
+  postAnswer = refusal(409, { ok: false, code: 'no_supervisor', error: 'no supervisor' });
+  usersAgents = state({ enabled: false });
+  await waitFor(() =>
+    expect((screen.getByTestId('ms-users-agents-switch') as HTMLButtonElement).disabled).toBe(
+      false,
+    ),
+  );
+  await switchAndConfirm();
+  await waitFor(() =>
+    expect(failure().textContent).toBe('no supervisor com_mindstone_ua_restart_refused'),
+  );
+  expect(screen.queryByTestId('ms-users-agents-check-again')).toBeNull();
+});
+
 it('UA-C9 a refused restart shows its sentence and Check again, which compares the bootId', async () => {
   const sentence =
     "no supervisor is declared for this gateway, so it can't restart itself; restart it on the gateway host";

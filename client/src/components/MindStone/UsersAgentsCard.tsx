@@ -54,7 +54,10 @@ export type DoctorLines = {
   checks: DoctorCheck[];
 };
 
-/** What changes when Users' agents are turned on, then off: the gateway's own sentences. */
+/**
+ * What changes when Users' agents are turned on, then off: MindStone-Agent core's own sentences
+ * (USERS_AGENTS_TEXT), copied here.
+ */
 const TURN_ON: TranslationKeys[] = [
   'com_mindstone_ua_on_signing',
   'com_mindstone_ua_on_own',
@@ -142,6 +145,8 @@ export default function UsersAgentsCard({
   const [doctorNote, setDoctorNote] = useState<string | null>(null);
   /** A refused restart: the bootId of the process still running, for Check again. */
   const [pendingBoot, setPendingBoot] = useState<string | null>(null);
+  /** A restart was asked for, but the change's answer named no process, so it can't be confirmed here. */
+  const [unconfirmed, setUnconfirmed] = useState(false);
   const [capDraft, setCapDraft] = useState('');
   const [capResult, setCapResult] = useState<{ ok: boolean; text: string; detail?: string } | null>(
     null,
@@ -204,7 +209,8 @@ export default function UsersAgentsCard({
       );
       return null;
     }
-    const oldBootId = typeof answer.bootId === 'string' ? answer.bootId : undefined;
+    const oldBootId =
+      typeof answer.bootId === 'string' && answer.bootId !== '' ? answer.bootId : undefined;
     try {
       await request.post(`${BASE}/restart`, {});
     } catch (error) {
@@ -212,7 +218,14 @@ export default function UsersAgentsCard({
       setFailure(
         `${reason ? `${visibleText(reason)} ` : ''}${localize('com_mindstone_ua_restart_refused')}`,
       );
-      setPendingBoot(oldBootId ?? '');
+      // Check again compares bootIds, so it is offered only when the answer named this process.
+      if (oldBootId !== undefined) setPendingBoot(oldBootId);
+      return null;
+    }
+    if (oldBootId === undefined) {
+      // The answer doesn't name its process, so a status from a new one can't be told from the old one's: no
+      // wait and no doctor read; the page says it can't confirm the restart and offers a reload.
+      setUnconfirmed(true);
       return null;
     }
     add(localize('com_mindstone_ua_restarting'));
@@ -265,6 +278,7 @@ export default function UsersAgentsCard({
     setDoctor(null);
     setDoctorNote(null);
     setPendingBoot(null);
+    setUnconfirmed(false);
     setCapResult(null);
     try {
       let answer: ChangeAnswer;
@@ -294,7 +308,7 @@ export default function UsersAgentsCard({
     setBusy(true);
     try {
       const status = await request.get(`${BASE}/status`);
-      if (newBootId(status, pendingBoot || undefined) !== undefined) {
+      if (newBootId(status, pendingBoot ?? undefined) !== undefined) {
         setPendingBoot(null);
         setFailure(null);
         add(localize('com_mindstone_ua_back'));
@@ -514,6 +528,22 @@ export default function UsersAgentsCard({
         >
           {localize('com_mindstone_ua_check_again')}
         </button>
+      )}
+      {unconfirmed && (
+        <div
+          className="mt-2 flex flex-wrap items-center gap-2 text-sm"
+          data-testid="ms-users-agents-unconfirmed"
+        >
+          <p>{localize('com_mindstone_ua_unconfirmed')}</p>
+          <button
+            type="button"
+            className={secondary}
+            onClick={() => window.location.reload()}
+            data-testid="ms-users-agents-reload"
+          >
+            {localize('com_mindstone_ua_reload')}
+          </button>
+        </div>
       )}
       {doctor && (
         <div className="mt-2 text-sm" data-testid="ms-users-agents-doctor">

@@ -136,8 +136,13 @@ beforeAll(async () => {
         body: Buffer.concat(chunks),
         headers: req.headers,
       });
-      const { status = 200, body = { ok: true } } =
-        answers[`${req.method} ${req.url.split('?')[0]}`] ?? {};
+      const answer = answers[`${req.method} ${req.url.split('?')[0]}`] ?? {};
+      if (answer.reset) {
+        // No answer: the connection closes, so the Console's request to the gateway fails.
+        req.socket.destroy();
+        return;
+      }
+      const { status = 200, body = { ok: true } } = answer;
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(typeof body === 'string' ? body : JSON.stringify(body));
     });
@@ -450,6 +455,20 @@ describe("who may change Users' agents", () => {
       const res = await send('manage', 'put', `users-agents?${ETAG_QUERY}`, { enabled: true });
       expect([failing.status, res.status]).toEqual([failing.status, 502]);
       expect(res.body.ok).toBe(false);
+      expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual(['GET /admin/permissions']);
+    }
+  });
+
+  it('UA-R8 a permissions read that gets no answer refuses the change, and no PUT is sent', async () => {
+    answers['GET /admin/permissions'] = { reset: true };
+    for (const body of [{ enabled: true }, { enabled: false }, { maxAgentsPerUser: 3 }]) {
+      seen = [];
+      const res = await send('manage', 'put', `users-agents?${ETAG_QUERY}`, body);
+      expect([body, res.status, res.body]).toEqual([
+        body,
+        502,
+        { ok: false, error: "the MindStone gateway didn't answer" },
+      ]);
       expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual(['GET /admin/permissions']);
     }
   });

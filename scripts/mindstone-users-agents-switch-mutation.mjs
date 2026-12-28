@@ -16,7 +16,7 @@
  * (`npm run build:api`). The client's rows run from client/.
  *
  *   node scripts/mindstone-users-agents-switch-mutation.mjs                # every mutant
- *   node scripts/mindstone-users-agents-switch-mutation.mjs --only S4,K6   # mutants with these ids (or names containing them)
+ *   node scripts/mindstone-users-agents-switch-mutation.mjs --only UA-M4,K6   # mutants with these ids (or names containing them)
  *   node scripts/mindstone-users-agents-switch-mutation.mjs --parse-sweep  # each mutant applied, found once and parsed; no rows run
  * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
  */
@@ -66,6 +66,10 @@ const R8_READ_FAILS = [
   'proxy',
   `${WHO} UA-R8 a permissions read that fails refuses the change, and no PUT is sent`,
 ];
+const R8_NO_ANSWER = [
+  'proxy',
+  `${WHO} UA-R8 a permissions read that gets no answer refuses the change, and no PUT is sent`,
+];
 const R9 = ['proxy', `${WHO} UA-R9 no other users-agents path or method reaches the gateway`];
 const C2 = [
   'card',
@@ -95,6 +99,18 @@ const C8 = [
   'card',
   'UA-C8 a lowered limit removes no agents, and the card shows how many people are over it while on',
 ];
+const C8_REFUSED = [
+  'card',
+  "UA-C8 a refused limit shows the gateway's sentence as sent, as plain text, and nothing restarts",
+];
+const C4_ALREADY = [
+  'card',
+  'UA-C4 a turn the gateway answers as already done restarts nothing and waits for nothing',
+];
+const C4_NO_BOOT = [
+  'card',
+  "UA-C4 an answer with no bootId: the restart is asked for, nothing is waited for, the doctor isn't read, and the card offers a reload",
+];
 const W1 = ['wait', "UA-W1 a status from the old process doesn't end the wait"];
 const W3 = [
   'wait',
@@ -105,7 +121,7 @@ const W4 = ['wait', 'UA-W4 the deadline ends it as timeout; a cancel ends it as 
 /** Each mutant: one exact replacement, and the rows ([spec, full name]) any of which must kill it. */
 const MUTANTS = [
   {
-    id: 'S1',
+    id: 'UA-M1',
     name: 'the GET users-agents row left out of the allowlist',
     file: PROXY,
     find: "  { method: 'GET', path: /^users-agents$/ },\n",
@@ -113,7 +129,7 @@ const MUTANTS = [
     kills: [R1],
   },
   {
-    id: 'S2',
+    id: 'UA-M2',
     name: 'the PUT users-agents row left out of the allowlist',
     file: PROXY,
     find: "  { method: 'PUT', path: /^users-agents$/ },\n",
@@ -121,7 +137,7 @@ const MUTANTS = [
     kills: [R2],
   },
   {
-    id: 'S3',
+    id: 'UA-M3',
     name: 'the PUT row widened to a prefix (users-agents/<anything> allowed)',
     file: PROXY,
     find: "  { method: 'PUT', path: /^users-agents$/ },\n",
@@ -129,7 +145,7 @@ const MUTANTS = [
     kills: [R9],
   },
   {
-    id: 'S4',
+    id: 'UA-M4',
     name: 'the advanced-settings read before a change removed',
     file: PROXY,
     find:
@@ -140,7 +156,7 @@ const MUTANTS = [
     kills: [R8_ADVANCED],
   },
   {
-    id: 'S5',
+    id: 'UA-M5',
     name: 'the advanced-settings read fails open when it fails',
     file: PROXY,
     find: '    return { status: 502, body: PERMISSIONS_UNREADABLE };\n',
@@ -148,7 +164,7 @@ const MUTANTS = [
     kills: [R8_READ_FAILS],
   },
   {
-    id: 'S6',
+    id: 'UA-M6',
     name: 'a change needs only read:configs',
     file: PROXY,
     find: "  return (req.method === 'GET' ? requireRead : requireManage)(req, res, next);",
@@ -156,7 +172,7 @@ const MUTANTS = [
     kills: [R8_OTHERS],
   },
   {
-    id: 'S7',
+    id: 'UA-M7',
     name: 'the Admin-role check removed (capabilities alone reach the gateway)',
     file: PROXY,
     find: "  requireMindStoneAdmin({ ok: false, error: 'The MindStone admin pages are for Admins.' }),\n",
@@ -164,7 +180,7 @@ const MUTANTS = [
     kills: [R8_OTHERS],
   },
   {
-    id: 'S8',
+    id: 'UA-M8',
     name: 'the signature header not set on the request to the gateway',
     file: GATEWAY,
     find: '    headers[IDENTITY_SIGNATURE_HEADER] = signature;\n',
@@ -172,7 +188,7 @@ const MUTANTS = [
     kills: [R2],
   },
   {
-    id: 'S9',
+    id: 'UA-M9',
     name: "a refusal of the Console's signature no longer answered as 502 with its words",
     file: GATEWAY,
     find: '  return { status: 502, body: { ok: false, error, code } };',
@@ -180,12 +196,20 @@ const MUTANTS = [
     kills: [R6],
   },
   {
-    id: 'S10',
+    id: 'UA-M10',
     name: 'ifMatch not sent on as If-Match',
     file: PROXY,
     find: "    headers['if-match'] = ifMatch;\n",
     replace: '',
     kills: [R2],
+  },
+  {
+    id: 'UA-M11',
+    name: 'the advanced-settings read fails open when it gets no answer',
+    file: PROXY,
+    find: '    return { status: 502, body: PERMISSIONS_NOT_ANSWERED };\n',
+    replace: '    return undefined;\n',
+    kills: [R8_NO_ANSWER],
   },
   {
     id: 'K1',
@@ -274,6 +298,30 @@ const MUTANTS = [
     find: "localize('com_mindstone_ua_over_cap', { 0: String(count) })",
     replace: "localize('com_mindstone_ua_over_cap', { 0: '' })",
     kills: [C8],
+  },
+  {
+    id: 'K12',
+    name: 'a refused limit shown as a generic sentence instead of its own words',
+    file: CARD,
+    find: "        text: reason ? visibleText(reason) : localize('com_mindstone_not_saved'),",
+    replace: "        text: localize('com_mindstone_not_saved'),",
+    kills: [C8_REFUSED],
+  },
+  {
+    id: 'K13',
+    name: 'a turn the gateway answers as already done restarts the gateway anyway',
+    file: CARD,
+    find: '    if (answer.restartRequired !== true) {',
+    replace: '    if (false) {',
+    kills: [C4_ALREADY],
+  },
+  {
+    id: 'K14',
+    name: 'an answer with no bootId waited on, and the doctor read, as if from the new process',
+    file: CARD,
+    find: '    if (oldBootId === undefined) {',
+    replace: '    if (false) {',
+    kills: [C4_NO_BOOT],
   },
   {
     id: 'W1',
