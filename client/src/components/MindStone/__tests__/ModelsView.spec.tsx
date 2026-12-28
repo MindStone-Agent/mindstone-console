@@ -783,7 +783,7 @@ describe('Models page: available models and the default for new agents (MindSton
     };
     renderPage();
     const select = (await screen.findByTestId('ms-models-default-select')) as HTMLSelectElement;
-    // The stored default stays shown (it keeps working), labelled as outside the list; gemma isn't offered.
+    // The stored default stays shown (it keeps working), labeled as outside the list; gemma isn't offered.
     expect(optionsOf('ms-models-default-select')).toEqual(['', 'ollama/qwen3', 'ollama/llava']);
     expect(select.value).toBe('ollama/qwen3');
     expect(within(select).getAllByRole('option')[1]).toHaveTextContent(

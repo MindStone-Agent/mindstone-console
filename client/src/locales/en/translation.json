@@ -3912,7 +3912,7 @@
   "com_mindstone_models_not_listed": "{{0}} (not offered by your providers now)",
   "com_mindstone_models_not_available": "{{0}} (not in the available models)",
   "com_mindstone_models_each_agent": "Each agent has its own model",
-  "com_mindstone_models_each_agent_hint": "An agent with no model of its own answers on the default model above. Changing an agent's own model is done in the agents section of the configuration in Settings, which needs advanced settings.",
+  "com_mindstone_models_each_agent_hint": "An agent with no model of its own answers on the default model above. To change an agent's own model, open it on the Agents page and choose Edit, then Change model.",
   "com_mindstone_models_agent_line": "{{0}}: {{1}}",
   "com_mindstone_models_agent_uses_default": "uses the default model",
   "com_mindstone_models_agent_uses_unset_default": "uses the default model, which isn't set",
