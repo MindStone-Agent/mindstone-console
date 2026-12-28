@@ -438,6 +438,27 @@ describe('In-request provider refresh (MCP and tools): the minting door (console
     expect(await mongoose.connection.db.collection('sessions').countDocuments({})).toBe(0);
   });
 
+  it("I-SD: the account's ban can't be read from the store: the provider is not asked, nothing is written and no token is returned (console #378)", async () => {
+    const { breakBanStore, mendBanStore } = require('~/test/banStoreDown');
+    const userId = await createOpenIDUser('tool-down');
+    openIdClient.refreshTokenGrant.mockResolvedValue(grantFor('tool-down'));
+    const { req, res, user } = await inRequest(userId, 'tool-down');
+    const before = JSON.stringify(req.session.openidTokens);
+    breakBanStore();
+    const outcome = await refreshOpenIDSession(req, res, user, 'access_token', undefined, {
+      forceRefresh: true,
+    }).then(
+      (tokens) => ({ tokens }),
+      (error) => ({ error }),
+    );
+    mendBanStore();
+    expect(JSON.stringify(req.session.openidTokens)).toBe(before);
+    expect(res.cookie).not.toHaveBeenCalled();
+    expect(outcome.tokens).toBeUndefined();
+    expect(outcome.error?.name).toBe('MongoNetworkError');
+    expect(openIdClient.refreshTokenGrant).not.toHaveBeenCalled();
+  });
+
   it('I2: banned while the provider answers, nothing is written and no token is returned', async () => {
     const userId = await createOpenIDUser('tool-late');
     openIdClient.refreshTokenGrant.mockImplementation(async () => {

@@ -20,6 +20,9 @@
  */
 process.env.CREDS_KEY = 'f'.repeat(64);
 process.env.CREDS_IV = 'e'.repeat(32);
+/** Generous limits, so the rows exercise the ban and not the sign-in limiter. */
+process.env.LOGIN_MAX = '100000';
+process.env.LOGIN_VIOLATION_SCORE = '0';
 process.env.DOMAIN_CLIENT = 'http://client.example';
 process.env.DOMAIN_SERVER = 'http://server.example';
 process.env.OPENID_ISSUER = 'https://issuer.example';
@@ -173,12 +176,24 @@ const expectProviderFailurePage = (res) => {
 };
 
 /**
+ * `checkBan` assigns `req.ip`, a getter in Express 5. In production (CommonJS, not strict) the
+ * assignment is ignored and `req.ip` keeps its value; under this suite's transform the file is
+ * strict and the assignment throws. A writable copy of the same value keeps production's answer,
+ * now that a ban check that can't complete refuses the sign-in (console #376).
+ */
+const writableIp = (req, _res, next) => {
+  Object.defineProperty(req, 'ip', { value: req.ip, writable: true, configurable: true });
+  next();
+};
+
+/**
  * The session middleware as `configureOpenId` mounts it (`express-session` on the OpenID session
  * store, then `passport.session()`), in front of the real `/oauth` and admin routers, with a route
  * that starts a session the way an earlier request in the browser would.
  */
 const sessionApp = () => {
   const withSession = express();
+  withSession.use(writableIp);
   withSession.use(passport.initialize());
   withSession.use(
     session({
@@ -219,6 +234,7 @@ beforeAll(async () => {
     req.session = {};
     next();
   });
+  app.use(writableIp);
   app.use(passport.initialize());
   app.use('/oauth', require('~/server/routes/oauth'));
   app.use('/api/admin', require('~/server/routes/admin/auth'));
@@ -272,6 +288,22 @@ describe('OpenID sign-in on-behalf-of exchanges (console #333)', () => {
     expect(openIdClient.fetchUserInfo).not.toHaveBeenCalled();
     expect(mockGraph).toEqual([]);
     expect(await exchanged('sso-banned')).toEqual([undefined, undefined]);
+  });
+
+  it("SI-SD: the account's ban can't be read from the store: no exchange at all, and no session (console #378)", async () => {
+    const { breakBanStore, mendBanStore } = require('~/test/banStoreDown');
+    await openIDAccount('sso-down');
+    breakBanStore();
+    const res = await signIn('sso-down');
+    mendBanStore();
+    /** The callback's error answer (the app's error handler), not the ban refusal's page (Q7). */
+    expect(res.status).toBe(500);
+    expect(res.headers.location).toBeUndefined();
+    expect(res.headers['set-cookie']).toBeUndefined();
+    expect(grants()).toEqual([]);
+    expect(openIdClient.fetchUserInfo).not.toHaveBeenCalled();
+    expect(mockGraph).toEqual([]);
+    expect(await exchanged('sso-down')).toEqual([undefined, undefined]);
   });
 
   it('SI2: with no userinfo exchange, a banned account gets no group exchange, and no session', async () => {

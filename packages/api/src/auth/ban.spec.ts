@@ -1,10 +1,57 @@
+import type { Response } from 'express';
 import {
   AccountBannedError,
   checkStoredAccountBan,
   createRefreshUserLookup,
+  describeBanStoreError,
   getBanDeadline,
   isActiveBan,
+  passSignInBanCheck,
+  runBanCheck,
 } from './ban';
+
+/** Upstream LibreChat ddbec7227ec0cec7d882fac80c70868938b01ab1's helpers (console #376). */
+describe('runBanCheck and passSignInBanCheck (console #376)', () => {
+  type Req = { banned?: boolean };
+  const buildRes = () =>
+    ({ headersSent: false, redirect: jest.fn() }) as unknown as Response & {
+      redirect: jest.Mock;
+    };
+  const failing = async (_req: Req, _res: unknown, next: (error?: unknown) => void) =>
+    next(new Error('store unavailable'));
+  const passing = async (_req: Req, _res: unknown, next: (error?: unknown) => void) => next();
+
+  it('runBanCheck throws the error the check hands to next', async () => {
+    await expect(runBanCheck(failing, {}, buildRes())).rejects.toThrow('store unavailable');
+    await expect(runBanCheck(passing, {}, buildRes())).resolves.toBeUndefined();
+  });
+
+  it('a check that cannot complete sends the sign-in to the login error page and stops it', async () => {
+    const res = buildRes();
+    await expect(passSignInBanCheck(failing, {}, res, 'http://client.example')).resolves.toBe(
+      false,
+    );
+    expect(res.redirect).toHaveBeenCalledWith(
+      'http://client.example/login?redirect=false&error=auth_failed',
+    );
+  });
+
+  it('a passing check lets the sign-in go on; a banned request does not', async () => {
+    const res = buildRes();
+    await expect(passSignInBanCheck(passing, {}, res, 'http://client.example')).resolves.toBe(true);
+    const banned = async (req: Req) => {
+      req.banned = true;
+    };
+    await expect(passSignInBanCheck(banned, {}, res, 'http://client.example')).resolves.toBe(false);
+    expect(res.redirect).not.toHaveBeenCalled();
+  });
+
+  it('a store error is described by its kind and status only', () => {
+    const error = Object.assign(new Error('what the store said'), { status: 503 });
+    expect(describeBanStoreError(error)).toEqual({ error_type: 'Error', status: 503 });
+    expect(describeBanStoreError(null)).toEqual({ error_type: 'null' });
+  });
+});
 
 /** Upstream LibreChat 98631343fd10fa704e7cd49cf523068f2f184dfc's cases, with the Console's error. */
 describe('createRefreshUserLookup (console #316)', () => {

@@ -2,7 +2,7 @@ const { Keyv } = require('keyv');
 const uap = require('ua-parser-js');
 const { logger } = require('@librechat/data-schemas');
 const { ErrorTypes, ViolationTypes } = require('librechat-data-provider');
-const { isEnabled, keyvMongo, removePorts } = require('@librechat/api');
+const { isEnabled, keyvMongo, removePorts, describeBanStoreError } = require('@librechat/api');
 const { getLogStores } = require('~/cache');
 const { isOAuthNavigation, redirectOAuthFailure } = require('./oauthNavigation');
 const denyRequest = require('./denyRequest');
@@ -11,9 +11,15 @@ const { findUser } = require('~/models');
 /**
  * Each ban is cached only under its own subject's key (`ip:<ip>` or `user:<id>`), and a new
  * namespace drops cache entries written before that, as upstream LibreChat
- * 36d52bb4a6266ec273c2fb6dc7aeaa380ca16349 does. The ban log keeps its raw keys.
+ * 36d52bb4a6266ec273c2fb6dc7aeaa380ca16349 does. The ban log keeps its raw keys. A cache read that
+ * can't reach the store raises the store's error, as the ban log's reads do (console #378).
  */
-const banCache = new Keyv({ store: keyvMongo, namespace: 'ban-cache-v2', ttl: 0 });
+const banCache = new Keyv({
+  store: keyvMongo,
+  namespace: 'ban-cache-v2',
+  ttl: 0,
+  throwOnErrors: true,
+});
 /**
  * No account has this id. An address with no account reads the account keys under it, so the
  * check does the same reads whether or not the address names an account. No account's ban is
@@ -114,7 +120,12 @@ const checkBan = async (req, res, next = () => {}, { readsAddress = true } = {})
     }
 
     req.ip = removePorts(req);
-    let userId = req.user?.id ?? req.user?._id ?? null;
+    /**
+     * The account id is read as a string (console #376): a sign-in strategy or the Admin session
+     * refresh can name the account by its ObjectId, and the ban store keys accounts by string.
+     */
+    const accountId = req.user?.id ?? req.user?._id;
+    let userId = accountId != null ? String(accountId) : null;
 
     /**
      * An e-mail in a request is one string; anything else names no account, and the IP is still
@@ -185,7 +196,10 @@ const checkBan = async (req, res, next = () => {}, { readsAddress = true } = {})
       if (userBan) {
         cleanups.push(banLogs.delete(userId));
       }
-      await Promise.all(cleanups);
+      /** Removing an expired ban is a write; a failed write is logged and the request goes on. */
+      await Promise.all(cleanups).catch((err) =>
+        logger.warn('[checkBan] Failed to remove an expired ban:', describeBanStoreError(err)),
+      );
       return next();
     }
 
@@ -205,13 +219,14 @@ const checkBan = async (req, res, next = () => {}, { readsAddress = true } = {})
       }
     }
     await Promise.all(cacheWrites).catch((err) =>
-      logger.warn('[checkBan] Failed to write ban cache:', err),
+      logger.warn('[checkBan] Failed to write ban cache:', describeBanStoreError(err)),
     );
 
     req.banned = true;
     return await banResponse(req, res);
   } catch (error) {
-    logger.error('Error in checkBan middleware:', error);
+    /** Logged by its kind and status only, so a store error's message stays out of the log. */
+    logger.error('Error in checkBan middleware:', describeBanStoreError(error));
     return next(error);
   }
 };

@@ -36,10 +36,15 @@ const namespaces = {
   [ViolationTypes.VERIFY_EMAIL_LIMIT]: violationCache(ViolationTypes.VERIFY_EMAIL_LIMIT),
   [ViolationTypes.RESET_PASSWORD_LIMIT]: violationCache(ViolationTypes.RESET_PASSWORD_LIMIT),
   [ViolationTypes.ILLEGAL_MODEL_REQUEST]: violationCache(ViolationTypes.ILLEGAL_MODEL_REQUEST),
+  /**
+   * Console #378: a ban read that can't reach the store raises the store's error, so every ban
+   * read treats an unreadable store as an error and refuses (or writes no cookie or token).
+   */
   [ViolationTypes.BAN]: new Keyv({
     store: keyvMongo,
     namespace: CacheKeys.BANS,
     ttl: cacheConfig.BAN_DURATION,
+    throwOnErrors: true,
   }),
 
   [CacheKeys.OPENID_SESSION]: sessionCache(CacheKeys.OPENID_SESSION),

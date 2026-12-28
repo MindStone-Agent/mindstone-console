@@ -128,6 +128,29 @@ describe('agent API keys and the ban (console #316)', () => {
     expect(answer(refused)).toEqual(answer(invalid));
   });
 
+  it("K-SD1: the account's ban can't be read from the store: no key is made (console #378)", async () => {
+    const { breakBanStore, mendBanStore } = require('~/test/banStoreDown');
+    const { userId, token } = await createUser('keys-down@example.com');
+    breakBanStore();
+    const refused = await makeKey(token);
+    mendBanStore();
+    expect(refused.status).toBe(500);
+    expect(refused.body.key).toBeUndefined();
+    expect(await listAgentApiKeys(userId)).toEqual([]);
+  });
+
+  it("K-SD2: the owner's ban can't be read from the store: an existing key is refused (console #378)", async () => {
+    const { breakBanStore, mendBanStore } = require('~/test/banStoreDown');
+    const { token } = await createUser('keys-down-later@example.com');
+    const made = await makeKey(token);
+    expect(made.status).toBe(201);
+    breakBanStore();
+    const refused = await useKey(made.body.key);
+    mendBanStore();
+    expect(refused.status).not.toBe(200);
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+  });
+
   it("K4: a disabled owner's existing key is refused with #160's answer", async () => {
     const { user, token } = await createUser('keys-disabled@example.com');
     const made = await makeKey(token);

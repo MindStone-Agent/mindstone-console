@@ -724,6 +724,85 @@ describe('GET /api/actions/:action_id/oauth/callback (console #333)', () => {
     expect(await storedTokens(userId)).toBe(0);
     expect((await mockFlows.getFlowState(identifier, 'oauth')).status).toBe('FAILED');
   });
+
+  it("PT-SD-AC: the account's ban can't be read from the store: the code is not exchanged and nothing is stored (console #378)", async () => {
+    const { breakBanStore, mendBanStore } = require('~/test/banStoreDown');
+    const userId = await signedIn('act-down');
+    const identifier = await seedActionFlow(userId);
+    breakBanStore();
+    const res = await actionCallback(userId, identifier);
+    mendBanStore();
+    /** The generic answer for a callback that fails, not the refused state's (Q7). */
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe('/oauth/error?error=callback_failed');
+    expect((await mockFlows.getFlowState(identifier, 'oauth')).status).toBe('FAILED');
+    expect(actionTokenCalls()).toEqual([]);
+    expect(await storedTokens(userId)).toBe(0);
+  });
+});
+
+/**
+ * Console #378: with the ban store failing under the real store client, each provider-token read
+ * refuses. Nothing is exchanged, stored or returned, and the request is answered.
+ */
+describe('provider tokens with the ban store failing (console #378)', () => {
+  const { breakBanStore, mendBanStore } = require('~/test/banStoreDown');
+  afterEach(() => mendBanStore());
+
+  it('PT-SD-O: MCP on-behalf-of: no exchange, and no connection is made', async () => {
+    await signedIn('obo-down');
+    mockReinit.mode = 'obo';
+    breakBanStore();
+    const res = await reinitialize();
+    mendBanStore();
+    expect(res.status).toBe(500);
+    expect(openIdClient.genericGrantRequest).not.toHaveBeenCalled();
+    expect(mockReinit.handed).toEqual([]);
+  });
+
+  it("PT-SD-I: an MCP server's OAuth sign-in is not sent to the authorization server, and the flow is unchanged", async () => {
+    const userId = await signedIn('init-down');
+    await seedPendingFlow(userId);
+    const before = JSON.stringify(await mockFlows.getFlowState(flowIdFor(userId), 'mcp_oauth'));
+    breakBanStore();
+    const res = await initiate(userId);
+    mendBanStore();
+    expect(res.status).toBe(500);
+    expect(res.headers.location).toBeUndefined();
+    expect(provider).toEqual([]);
+    expect(JSON.stringify(await mockFlows.getFlowState(flowIdFor(userId), 'mcp_oauth'))).toBe(
+      before,
+    );
+  });
+
+  it("PT-SD-C: an MCP server's OAuth callback exchanges nothing and stores nothing", async () => {
+    const userId = await signedIn('cb-down');
+    const attempt = await authorize(userId);
+    provider.length = 0;
+    mockAuth.user = null;
+    mockAuth.session = undefined;
+    breakBanStore();
+    const res = await callback(attempt);
+    mendBanStore();
+    /** The generic answer for a callback that fails, not the refused state's (Q7). */
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe('/oauth/error?error=callback_failed');
+    expect(provider).toEqual([]);
+    expect(await storedTokens(userId)).toBe(0);
+  });
+
+  it('PT-SD-T: no tokens are returned from a completed MCP OAuth flow', async () => {
+    const userId = await signedIn('tok-down');
+    await mockFlows.initFlow(flowIdFor(userId), 'mcp_oauth', {});
+    await mockFlows.completeFlow(flowIdFor(userId), 'mcp_oauth', { access_token: 'mcp-at-done' });
+    breakBanStore();
+    const res = await request(app).get(
+      `/api/mcp/oauth/tokens/${encodeURIComponent(flowIdFor(userId))}`,
+    );
+    mendBanStore();
+    expect(res.status).toBe(500);
+    expect(res.text).not.toContain('mcp-at-done');
+  });
 });
 
 /**
