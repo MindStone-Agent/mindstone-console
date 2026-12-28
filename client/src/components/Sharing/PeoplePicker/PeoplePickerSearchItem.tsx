@@ -68,13 +68,20 @@ const PeoplePickerSearchItem = forwardRef<HTMLDivElement, PeoplePickerSearchItem
         </div>
 
         <div className="flex-shrink-0">
+          {/* The badge keeps the popover's own surface under its tint, so it reads the same on a
+              hovered or keyboard-active row (surface-tertiary) as on a resting one (#159). */}
           <span
-            className={cn(
-              'inline-flex items-center rounded-full px-2 py-1 text-xs font-medium',
-              badgeConfig.className,
-            )}
+            className="inline-flex rounded-full bg-surface-secondary"
+            data-testid="principal-badge-backing"
           >
-            {badgeConfig.label}
+            <span
+              className={cn(
+                'inline-flex items-center rounded-full px-2 py-1 text-xs font-medium',
+                badgeConfig.className,
+              )}
+            >
+              {badgeConfig.label}
+            </span>
           </span>
         </div>
       </div>
