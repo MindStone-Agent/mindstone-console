@@ -459,7 +459,14 @@ jobs:
         if: always() && steps.paths.outputs.unused_packages == 'true'
         id: extract-used-code
         continue-on-error: true
+        # The scan reads only the repository's own sources (console #180), so it takes seconds; a stall
+        # still fails visibly instead of holding the job.
+        timeout-minutes: 5
         run: |
+          # Installed packages and build outputs aren't the repository's sources: crawling node_modules
+          # (minified files included) is what stalled this step, and its imports aren't ours (console #180).
+          # None of these folder names holds tracked source.
+          SCAN_EXCLUDES=(--exclude-dir=node_modules --exclude-dir=dist --exclude-dir=build --exclude-dir=coverage --exclude-dir=.git)
           extract_deps_from_code() {
             local folder=$1
             local output_file=$2
@@ -469,27 +476,27 @@ jobs:
 
             if [[ -d "$folder" ]]; then
               # Extract require() statements (use explicit includes for portability)
-              grep -rEho "require\\(['\"]([a-zA-Z0-9@/._-]+)['\"]\\)" "$folder" \
+              grep -rEho "require\\(['\"]([a-zA-Z0-9@/._-]+)['\"]\\)" "$folder" "${SCAN_EXCLUDES[@]}" \
                 --include='*.js' --include='*.ts' --include='*.tsx' --include='*.jsx' --include='*.mjs' --include='*.cjs' 2>/dev/null | \
                 sed -E "s/require\\(['\"]([a-zA-Z0-9@/._-]+)['\"]\\)/\1/" >> "$output_file" || true
 
               # Extract ES6 imports - import x from 'module'
-              grep -rEho "import .* from ['\"]([a-zA-Z0-9@/._-]+)['\"]" "$folder" \
+              grep -rEho "import .* from ['\"]([a-zA-Z0-9@/._-]+)['\"]" "$folder" "${SCAN_EXCLUDES[@]}" \
                 --include='*.js' --include='*.ts' --include='*.tsx' --include='*.jsx' --include='*.mjs' --include='*.cjs' 2>/dev/null | \
                 sed -E "s/import .* from ['\"]([a-zA-Z0-9@/._-]+)['\"]/\1/" >> "$output_file" || true
 
               # import 'module' (side-effect imports)
-              grep -rEho "import ['\"]([a-zA-Z0-9@/._-]+)['\"]" "$folder" \
+              grep -rEho "import ['\"]([a-zA-Z0-9@/._-]+)['\"]" "$folder" "${SCAN_EXCLUDES[@]}" \
                 --include='*.js' --include='*.ts' --include='*.tsx' --include='*.jsx' --include='*.mjs' --include='*.cjs' 2>/dev/null | \
                 sed -E "s/import ['\"]([a-zA-Z0-9@/._-]+)['\"]/\1/" >> "$output_file" || true
 
               # export { x } from 'module' or export * from 'module'
-              grep -rEho "export .* from ['\"]([a-zA-Z0-9@/._-]+)['\"]" "$folder" \
+              grep -rEho "export .* from ['\"]([a-zA-Z0-9@/._-]+)['\"]" "$folder" "${SCAN_EXCLUDES[@]}" \
                 --include='*.js' --include='*.ts' --include='*.tsx' --include='*.jsx' --include='*.mjs' --include='*.cjs' 2>/dev/null | \
                 sed -E "s/export .* from ['\"]([a-zA-Z0-9@/._-]+)['\"]/\1/" >> "$output_file" || true
 
               # import type { x } from 'module' (TypeScript)
-              grep -rEho "import type .* from ['\"]([a-zA-Z0-9@/._-]+)['\"]" "$folder" \
+              grep -rEho "import type .* from ['\"]([a-zA-Z0-9@/._-]+)['\"]" "$folder" "${SCAN_EXCLUDES[@]}" \
                 --include='*.ts' --include='*.tsx' 2>/dev/null | \
                 sed -E "s/import type .* from ['\"]([a-zA-Z0-9@/._-]+)['\"]/\1/" >> "$output_file" || true
 
