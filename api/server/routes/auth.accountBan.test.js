@@ -11,7 +11,8 @@
  *
  * A ban "lands after checkBan" in some rows: `checkBan` runs for real and lets the request through,
  * and the ban is written right after it, before the session is minted. That is the case only the
- * minting door (`setAuthTokens`) can refuse, so those rows are the door's.
+ * minting door (`setAuthTokens`) can refuse, so those rows are the door's. Local sign-in reads the
+ * ban once the password matches (console #357), so its door rows write the ban right after that.
  */
 /** Generous limits, so the rows exercise the ban and not the limiters; read when they load. */
 process.env.LOGIN_MAX = '10000';
@@ -28,8 +29,16 @@ const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const { ViolationTypes } = require('librechat-data-provider');
 
-/** Set by a row: write the ban right after the real checkBan lets the request through. */
-const hooks = { banAfterCheckBan: null, banAfterRevoke: null, banAfterVerify: null };
+/**
+ * Set by a row: write the ban right after the real checkBan lets the request through, or (local
+ * sign-in) right after the real password check and its ban read pass (console #357).
+ */
+const hooks = {
+  banAfterCheckBan: null,
+  banAfterPassword: null,
+  banAfterRevoke: null,
+  banAfterVerify: null,
+};
 
 jest.mock('~/server/services/Config', () => ({
   getAppConfig: jest.fn().mockResolvedValue({ fileStrategy: 'local', balance: { enabled: false } }),
@@ -37,14 +46,19 @@ jest.mock('~/server/services/Config', () => ({
 
 jest.mock('~/server/middleware/checkBan', () => {
   const realCheckBan = jest.requireActual('~/server/middleware/checkBan');
-  return async (req, res, next = () => {}) => {
+  return async (req, res, next = () => {}, options) => {
     let passed = false;
-    await realCheckBan(req, res, (error) => {
-      if (error) {
-        throw error;
-      }
-      passed = true;
-    });
+    await realCheckBan(
+      req,
+      res,
+      (error) => {
+        if (error) {
+          throw error;
+        }
+        passed = true;
+      },
+      options,
+    );
     if (!passed) {
       return undefined;
     }
@@ -53,6 +67,17 @@ jest.mock('~/server/middleware/checkBan', () => {
     }
     return next();
   };
+});
+
+jest.mock('~/server/middleware/requireLocalAuth', () => {
+  const realRequireLocalAuth = jest.requireActual('~/server/middleware/requireLocalAuth');
+  return (req, res, next) =>
+    realRequireLocalAuth(req, res, async (error) => {
+      if (!error && hooks.banAfterPassword) {
+        await hooks.banAfterPassword();
+      }
+      return next(error);
+    });
 });
 
 jest.mock('~/server/services/MindStone/users', () => {
@@ -226,6 +251,7 @@ beforeEach(async () => {
   process.env.NODE_ENV = 'test';
   process.env.BAN_VIOLATIONS = 'true';
   hooks.banAfterCheckBan = null;
+  hooks.banAfterPassword = null;
   hooks.banAfterRevoke = null;
   hooks.banAfterVerify = null;
   await Promise.all([
@@ -341,21 +367,10 @@ describe('POST /api/auth/login: the minting door (console #316)', () => {
     expect(await sessionCount(userId)).toBe(1);
   });
 
-  it('L1: a banned account is refused by checkBan, as today, and no session is made', async () => {
+  it("L1: a banned account is refused once its password matches (#357): the answer is an unknown email's, and no session is made", async () => {
     const userId = await createUser('login-banned@example.com');
     await ban(userId);
     const res = await login('login-banned@example.com');
-    expect(res.status).toBe(403);
-    expect(res.body.message).toMatch(/temporarily banned/);
-    expect(await sessionCount(userId)).toBe(0);
-    expect(cookieValue(res, 'refreshToken')).toBeUndefined();
-  });
-
-  it("L2: banned after checkBan, the door refuses: the answer is an unknown email's, and no session is made", async () => {
-    const userId = await createUser('login-late@example.com');
-    hooks.banAfterCheckBan = () => ban(userId);
-    const res = await login('login-late@example.com');
-    hooks.banAfterCheckBan = null;
     expect(await sessionCount(userId)).toBe(0);
     expect(cookieValue(res, 'refreshToken')).toBeUndefined();
     const unknown = await login('nobody-here@example.com');
@@ -363,16 +378,28 @@ describe('POST /api/auth/login: the minting door (console #316)', () => {
     expect(answer(res)).toEqual(answer(unknown));
   });
 
-  it("L3: banned after checkBan with two-factor on, no temporary token is issued: the answer is an unknown email's", async () => {
+  it("L2: banned after the password check, the door refuses: the answer is an unknown email's, and no session is made", async () => {
+    const userId = await createUser('login-late@example.com');
+    hooks.banAfterPassword = () => ban(userId);
+    const res = await login('login-late@example.com');
+    hooks.banAfterPassword = null;
+    expect(await sessionCount(userId)).toBe(0);
+    expect(cookieValue(res, 'refreshToken')).toBeUndefined();
+    const unknown = await login('nobody-here@example.com');
+    expect(unknown.status).toBe(404);
+    expect(answer(res)).toEqual(answer(unknown));
+  });
+
+  it("L3: banned after the password check with two-factor on, no temporary token is issued: the answer is an unknown email's", async () => {
     await createUser('login-tfa-late@example.com', {
       twoFactorEnabled: true,
       totpSecret: 'JBSWY3DPEHPK3PXP',
       backupCodes: [],
     });
     const user = await User.findOne({ email: 'login-tfa-late@example.com' }).lean();
-    hooks.banAfterCheckBan = () => ban(user._id);
+    hooks.banAfterPassword = () => ban(user._id);
     const res = await login('login-tfa-late@example.com');
-    hooks.banAfterCheckBan = null;
+    hooks.banAfterPassword = null;
     expect(res.body.tempToken).toBeUndefined();
     const unknown = await login('nobody-here@example.com');
     expect(answer(res)).toEqual(answer(unknown));

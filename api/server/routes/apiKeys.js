@@ -9,24 +9,13 @@ const {
   getRoleByName,
 } = require('~/models');
 const { requireJwtAuth } = require('~/server/middleware');
-const accountIsBanned = require('~/cache/accountBan');
+/**
+ * MindStone Console #316: a banned account makes no agent API key. Since #345 the route uses the
+ * shared ban refusal, so it answers as every other route behind it does.
+ */
+const refuseBannedAccount = require('~/server/middleware/refuseBannedAccount');
 
 const router = express.Router();
-
-/**
- * MindStone Console #316: a banned account makes no agent API key. It is answered as the sign-in
- * check answers an account it can't find, and no key is created.
- */
-const refuseBannedAccount = async (req, res, next) => {
-  try {
-    if (await accountIsBanned(req.user?.id ?? req.user?._id)) {
-      return res.status(401).json({ message: 'Unauthorized' });
-    }
-    return next();
-  } catch (error) {
-    return next(error);
-  }
-};
 
 const handlers = createApiKeyHandlers({
   createAgentApiKey,

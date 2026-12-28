@@ -77,6 +77,7 @@ jest.mock('~/models', () => {
 
 const { createModels } = require('@librechat/data-schemas');
 const db = require('~/models');
+const { settlePasswordResetDeliveries } = require('~/server/services/AuthService');
 const authRouter = require('./auth');
 
 const OLD = 'old-password-1';
@@ -153,6 +154,8 @@ describe('a reset link is bound to its account', () => {
       .post('/api/auth/requestPasswordReset')
       .send({ email: user.email });
     expect(answer.status).toBe(200);
+    // The lookup, the store and the send run after the answer.
+    await settlePasswordResetDeliveries();
     const { payload } = mockSendEmail.mock.calls.at(-1)[0];
     return new URL(payload.link).searchParams.get('token');
   };
@@ -282,6 +285,19 @@ describe('a reset link is bound to its account', () => {
     expect(await full(admin)).toEqual(adminBefore);
     expect(await Token.countDocuments({ userId: person._id })).toBe(0);
     await expectRefused(await redeem(person, token), person, NEW);
+  });
+
+  it('R4k: a reset link is accepted only before it expires', async () => {
+    await Token.create({
+      userId: person._id,
+      email: person.email,
+      type: 'password_reset',
+      token: bcrypt.hashSync('expired-token', 4),
+      createdAt: new Date(Date.now() - 20 * 60000),
+      expiresAt: new Date(Date.now() - 1000),
+    });
+    await expectRefused(await redeem(person, 'expired-token'));
+    expect(bcrypt.compareSync(OLD, await passwordOf(person))).toBe(true);
   });
 
   it('R4h: an account an Admin creates starts with its credential change recorded', async () => {
