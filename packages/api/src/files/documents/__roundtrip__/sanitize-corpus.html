@@ -1,0 +1,17 @@
+<p>Plain <b>bold</b> &amp; <a href="https://example.com">link</a></p>
+----
+<iframe>fallback <b>markup</b> <a href="https://x.test">x</a></iframe><p>after</p>
+----
+<p>CDATA <![CDATA[ <noscript><p title="</noscript><img src=x onerror=alert(1)>"> ]]> end</p>
+----
+<noscript><p title="</noscript><img src=x onerror=alert(1)>">t</p></noscript>
+----
+<p>Entity-like &abcdefghijklmnopqrstuvwxyz; and &amp; and &copy;</p>
+----
+<svg><a xlink:href:x="javascript:alert(1)"><text>x</text></a></svg>
+----
+<form><form><p>{{constructor.constructor('alert(1)')()}}</p></form></form>
+----
+<table><tr><td style="color:red;text-align:center;width:10px">cell</td></tr></table>
+----
+<img src="data:image/png;base64,iVBORw0KGgo=" alt="i"><a href="data:text/html,<script>alert(1)</script>">d</a>

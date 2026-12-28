@@ -20,6 +20,7 @@ jest.mock('@librechat/api', () => ({
   GenerationJobManager: {
     getJob: jest.fn(),
   },
+  getOwnedGeneration: jest.requireActual('@librechat/api').getOwnedGeneration,
   getSafeErrorMetadata: mockGetSafeErrorMetadata,
 }));
 

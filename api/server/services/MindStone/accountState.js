@@ -8,6 +8,13 @@ const ACCOUNT_DISABLED_MESSAGE = 'This account is disabled. Ask your Admin to en
 /** Equal to ErrorTypes.ACCOUNT_DISABLED, which the client reads (accountState.spec.js holds them equal). */
 const ACCOUNT_DISABLED_CODE = 'account_disabled';
 
+/**
+ * Console #357: the one answer local sign-in and the admin panel's sign-in give a wrong password, an
+ * address with no account, an account without a password here, and a banned account, so the answer
+ * doesn't tell a caller which addresses have an account. Sent with a 404.
+ */
+const SIGN_IN_REFUSED_MESSAGE = 'Incorrect email or password.';
+
 /** Sent with a 403 while the password is a temporary one: change it first. */
 /** Equal to ErrorTypes.PASSWORD_CHANGE_REQUIRED (accountState.spec.js holds them equal). */
 const PASSWORD_CHANGE_REQUIRED_CODE = 'password_change_required';
@@ -21,6 +28,21 @@ class AccountDisabledError extends Error {
     this.code = ACCOUNT_DISABLED_CODE;
   }
 }
+
+/**
+ * Thrown where a session or token would be minted for a banned account (console #316); its caller
+ * answers as it answers an account it can't find. Never sent. `@librechat/api`'s OpenID doors throw
+ * their own error with the same code, so callers test the code, not the class.
+ */
+const ACCOUNT_BANNED_CODE = 'account_banned_internal';
+class AccountBannedError extends Error {
+  constructor() {
+    super('Account is banned');
+    this.name = 'AccountBannedError';
+    this.code = ACCOUNT_BANNED_CODE;
+  }
+}
+const isAccountBannedError = (error) => error?.code === ACCOUNT_BANNED_CODE;
 
 const isDisabled = (user) => user?.disabledAt != null;
 
@@ -43,9 +65,13 @@ const mayUseWithTemporaryPassword = (path) =>
 module.exports = {
   ACCOUNT_DISABLED_MESSAGE,
   ACCOUNT_DISABLED_CODE,
+  SIGN_IN_REFUSED_MESSAGE,
   PASSWORD_CHANGE_REQUIRED_CODE,
   PASSWORD_CHANGE_REQUIRED_MESSAGE,
   AccountDisabledError,
+  ACCOUNT_BANNED_CODE,
+  AccountBannedError,
+  isAccountBannedError,
   isDisabled,
   mayUseWithTemporaryPassword,
 };

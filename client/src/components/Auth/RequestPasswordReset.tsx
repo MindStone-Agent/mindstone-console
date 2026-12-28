@@ -1,27 +1,40 @@
-import { useState, ReactNode } from 'react';
+import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useOutletContext } from 'react-router-dom';
 import { loginPage } from 'librechat-data-provider';
 import { Spinner, Button, Alert, Input } from '@librechat/client';
 import { useRequestPasswordResetMutation } from 'librechat-data-provider/react-query';
-import type { TRequestPasswordReset, TRequestPasswordResetResponse } from 'librechat-data-provider';
-import type { FC } from 'react';
+import type { TRequestPasswordReset } from 'librechat-data-provider';
+import type { FC, ReactNode } from 'react';
 import type { TLoginLayoutContext } from '~/common';
 import { useLocalize } from '~/hooks';
 
-const BodyTextWrapper: FC<{ children: ReactNode }> = ({ children }) => {
+const BodyTextWrapper: FC<{ children: ReactNode; unavailable?: boolean }> = ({
+  children,
+  unavailable,
+}) => {
   return (
-    <Alert variant="success" icon={false} className="mt-6 px-6 py-4 shadow-sm transition-all">
+    <Alert
+      variant={unavailable ? 'info' : 'success'}
+      icon={false}
+      className="mt-6 px-6 py-4 shadow-sm transition-all"
+    >
       {children}
     </Alert>
   );
 };
 
-const ResetPasswordBodyText = () => {
+const ResetPasswordBodyText = ({ unavailable = false }: { unavailable?: boolean }) => {
   const localize = useLocalize();
   return (
     <div className="flex flex-col space-y-4">
-      <p>{localize('com_auth_reset_password_if_email_exists')}</p>
+      <p>
+        {localize(
+          unavailable
+            ? 'com_auth_reset_password_unavailable'
+            : 'com_auth_reset_password_if_email_exists',
+        )}
+      </p>
       <a
         className="inline-flex text-sm font-medium text-accent-primary transition-colors hover:text-accent-primary-hover"
         href={loginPage()}
@@ -47,22 +60,9 @@ function RequestPasswordReset() {
 
   const onSubmit = (data: TRequestPasswordReset) => {
     requestPasswordReset.mutate(data, {
-      onSuccess: (data: TRequestPasswordResetResponse) => {
-        if (data.link && !startupConfig?.emailEnabled) {
-          setHeaderText('com_auth_reset_password');
-          setBodyText(
-            <span>
-              {localize('com_auth_click')}{' '}
-              <a className="text-accent-primary hover:underline" href={data.link}>
-                {localize('com_auth_here')}
-              </a>{' '}
-              {localize('com_auth_to_reset_your_password')}
-            </span>,
-          );
-        } else {
-          setHeaderText('com_auth_reset_password_link_sent');
-          setBodyText(<ResetPasswordBodyText />);
-        }
+      onSuccess: () => {
+        setHeaderText('com_auth_reset_password_link_sent');
+        setBodyText(<ResetPasswordBodyText />);
       },
       onError: () => {
         setHeaderText('com_auth_reset_password_link_sent');
@@ -70,6 +70,19 @@ function RequestPasswordReset() {
       },
     });
   };
+
+  if (!startupConfig) {
+    return null;
+  }
+
+  /** A reset link is only ever sent by e-mail, so without it there is no form to fill in. */
+  if (!startupConfig.emailEnabled) {
+    return (
+      <BodyTextWrapper unavailable>
+        <ResetPasswordBodyText unavailable />
+      </BodyTextWrapper>
+    );
+  }
 
   if (bodyText) {
     return <BodyTextWrapper>{bodyText}</BodyTextWrapper>;

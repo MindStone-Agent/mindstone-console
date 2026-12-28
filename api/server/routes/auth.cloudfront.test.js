@@ -4,9 +4,14 @@ const request = require('supertest');
 const mockForceRefreshCloudFrontAuthCookies = jest.fn();
 
 jest.mock('@librechat/api', () => ({
+  limiterCache: jest.fn(),
+  createTwoFactorManagementLimiter: jest.fn(() => (req, res, next) => next()),
   createSetBalanceConfig: jest.fn(() => (req, res, next) => next()),
   forceRefreshCloudFrontAuthCookies: (...args) => mockForceRefreshCloudFrontAuthCookies(...args),
 }));
+
+/** The route's ban read (console #364) has rows of its own in cloudFrontCookies.accountBan.spec.js. */
+jest.mock('~/server/middleware/refuseBannedAccount', () => (req, res, next) => next());
 
 jest.mock('~/server/controllers/AuthController', () => ({
   refreshController: jest.fn((req, res) => res.status(200).end()),
