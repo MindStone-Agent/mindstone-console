@@ -6,6 +6,12 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### What's new for you
+- **Teams link: honor account bans.** With bans on (`BAN_VIOLATIONS`), a banned account, or a request from a banned address, can't get a Teams link code or change which agent answers its Teams link. It can still see and remove its link. A ban also removes the account's Teams link, the way Disable does. When the gateway can't be reached at that moment, the Console keeps the removal and tries again when it starts and every 30 seconds, until the gateway confirms it or the ban ends. After the ban ends, the person links again with a new code.
+
+### Fixed
+- **Teams link: honor account bans.** `POST /api/mindstone-teams/link-code` and `PUT /api/mindstone-teams/link` run `checkBan` (the account and the address); a ban store that can't be read refuses them, as it refuses the other routes behind `checkBan`. `GET` and `DELETE` on the link are unchanged. A ban queues the end of the account's Teams link (the account's own unlink on the gateway) in a new MongoDB collection, `mindstone_teams_link_revokes`; each queued revoke is sent until the gateway confirms it, and dropped unsent once its ban has ended. A pass that leaves revokes waiting logs how many and how long the oldest has waited, never an account. With MindStone-Agent: its "Linking Teams to MindStone accounts" (TEAMS_SETUP.md) says the same.
+
 ## [0.2.16-beta] - 2026-12-28
 
 Tested with **MindStone-Agent 0.3.21-beta**.

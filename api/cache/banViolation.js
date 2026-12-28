@@ -2,6 +2,7 @@ const { logger } = require('@librechat/data-schemas');
 const { ViolationTypes } = require('librechat-data-provider');
 const { isEnabled, math, removePorts, describeBanStoreError } = require('@librechat/api');
 const { deleteAllUserSessions } = require('~/models');
+const { queueTeamsLinkRevoke } = require('~/server/services/MindStone/teamsLinkRevokes');
 const getLogStores = require('./getLogStores');
 
 const { BAN_VIOLATIONS, BAN_INTERVAL } = process.env ?? {};
@@ -84,6 +85,23 @@ const banViolation = async (req, res, errorMessage) => {
   await writeBan(user_id, { type, violation_count, duration, expiresAt });
   if (req.ip) {
     await writeBan(req.ip, { type, user_id, violation_count, duration, expiresAt });
+  }
+
+  /**
+   * MindStone-Agent #491: the account's Teams link ends with the ban, the way Disable ends it. The revoke
+   * is queued, so a gateway that can't be reached now gets it on a later pass, until it confirms or the
+   * ban ends. This request waits for the queue's write only, never for the gateway, and is never failed
+   * by it.
+   */
+  try {
+    await queueTeamsLinkRevoke({
+      userId: user_id,
+      reason: 'ban',
+      role: req.user?.role,
+      endsAt: expiresAt,
+    });
+  } catch (error) {
+    logger.error('[BAN] The Teams link revoke was not queued:', describeBanStoreError(error));
   }
 
   errorMessage.ban = true;

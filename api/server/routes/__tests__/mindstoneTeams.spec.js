@@ -53,8 +53,11 @@ beforeAll(async () => {
       'MINDSTONE_GATEWAY_TOKEN',
       'MINDSTONE_ADMIN_TOKEN',
       'MINDSTONE_IDENTITY_SIGNING_KEY',
+      'BAN_VIOLATIONS',
     ].map((name) => [name, process.env[name]]),
   );
+  // The wire, with bans off (no ban store here); bans on these routes: mindstoneTeams.accountBan.spec.js.
+  process.env.BAN_VIOLATIONS = 'false';
   gateway = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));

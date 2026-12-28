@@ -86,6 +86,10 @@ const { resumeAgentEventDetachedAction } = require('./services/Agents/detachedAc
 const { initializeScheduleEngine, recordExpiredScheduleApproval } = require('./services/Schedules');
 const { jwtLogin, ldapLogin, passportLogin } = require('~/strategies');
 const { startExpiredFileSweep } = require('./services/Files/process');
+const {
+  startTeamsLinkRevokeDrain,
+  stopTeamsLinkRevokeDrain,
+} = require('./services/MindStone/teamsLinkRevokes');
 const { checkMigrations } = require('./services/start/migration');
 const optionalJwtAuth = require('./middleware/optionalJwtAuth');
 const initializeMCPs = require('./services/initializeMCPs');
@@ -207,6 +211,10 @@ const startServer = async () => {
 
   logger.info('Connected to MongoDB');
   startCodeEnvironmentLifecycleReconciler({ mongoose });
+  /** MindStone-Agent #491: Teams link revokes the gateway hasn't confirmed yet, a pass now and every 30 s. */
+  if (startTeamsLinkRevokeDrain()) {
+    registerShutdownTask('teams link revokes', stopTeamsLinkRevokeDrain);
+  }
   indexSync().catch((err) => {
     logger.error('[indexSync] Background sync failed:', err);
   });
