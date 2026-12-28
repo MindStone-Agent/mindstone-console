@@ -198,11 +198,15 @@ test.describe('a chat link sets no run instructions', () => {
           prompt: prompt(second),
         })}`,
       );
+      await expect.soft(box(page), 'the box, filled by the link').toHaveValue(prompt(second));
+      await box(page).fill(prompt(second));
       await sendAndWaitForAssistant(page, prompt(second), second);
       await page.unroute(ASSISTANT_CHAT, withInstructions);
 
       expect(sends.list, 'two Assistants chat requests').toHaveLength(2);
-      expect(sends.list[1].body.conversationId).toBe(conversationId);
+      expect
+        .soft(sends.list[1].body.conversationId, 'the second turn: the same conversation')
+        .toBe(conversationId);
       expect
         .soft(sends.list[1].body.instructions ?? null, 'the second turn, as the client built it')
         .toBeNull();
@@ -216,7 +220,9 @@ test.describe('a chat link sets no run instructions', () => {
       await box(page).fill(prompt(third));
       await sendAndWaitForAssistant(page, prompt(third), third);
       expect(sends.list, 'three Assistants chat requests').toHaveLength(3);
-      expect(sends.list[2].body.conversationId).toBe(conversationId);
+      expect
+        .soft(sends.list[2].body.conversationId, 'the third turn: the same conversation')
+        .toBe(sends.list[1].body.conversationId);
       expect.soft(sends.list[2].body.instructions ?? null, 'the third turn').toBeNull();
       expectNoLinkText('the third turn', sends.list[2].body);
       const thirdRuns = await runsSince(page, fromThird);
