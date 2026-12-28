@@ -6,9 +6,9 @@ import {
   describeBanStoreError,
   getBanDeadline,
   isActiveBan,
-  passSignInBanCheck,
   runBanCheck,
 } from './ban';
+import { passSignInBanCheck } from '~/oauth/callback';
 
 /** Upstream LibreChat ddbec7227ec0cec7d882fac80c70868938b01ab1's helpers (console #376). */
 describe('runBanCheck and passSignInBanCheck (console #376)', () => {

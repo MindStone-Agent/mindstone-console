@@ -197,7 +197,7 @@ const MUTANTS = [
   {
     id: 'M9',
     name: 'passSignInBanCheck lets a sign-in on when the ban check could not complete',
-    file: 'packages/api/src/auth/ban.ts',
+    file: 'packages/api/src/oauth/callback.ts',
     find: `    if (!res.headersSent) {
       redirectToAuthFailure(res, { clientDomain, authFailedError: ErrorTypes.AUTH_FAILED });
     }

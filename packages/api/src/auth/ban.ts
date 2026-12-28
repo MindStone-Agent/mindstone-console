@@ -5,13 +5,9 @@
  * `getBanDeadline`, `isActiveBan` and `checkStoredAccountBan` are ported from upstream LibreChat
  * 36d52bb4a6266ec273c2fb6dc7aeaa380ca16349 (upstream PR 20264). `createRefreshUserLookup` is ported
  * from upstream LibreChat 98631343fd10fa704e7cd49cf523068f2f184dfc (upstream PR 20601).
- * `runBanCheck` and `passSignInBanCheck` are ported from upstream LibreChat
- * ddbec7227ec0cec7d882fac80c70868938b01ab1 (upstream PR 21018).
+ * `runBanCheck` is ported from upstream LibreChat ddbec7227ec0cec7d882fac80c70868938b01ab1
+ * (upstream PR 21018); its sign-in gate, `passSignInBanCheck`, is in `oauth/callback.ts`.
  */
-import { logger } from '@librechat/data-schemas';
-import { ErrorTypes } from 'librechat-data-provider';
-import type { Response } from 'express';
-import { redirectToAuthFailure } from '~/oauth/callback';
 
 /**
  * Thrown where a session or token would be minted for a banned account (console #316). Its caller
@@ -101,27 +97,4 @@ export async function runBanCheck<Req, Res>(
   if (failure) {
     throw failure;
   }
-}
-
-/**
- * Ban gate for a sign-in callback (console #376). Returns whether the sign-in may continue: `check`
- * has already answered a banned user, and a check that cannot complete goes to the login error
- * page. The failure is logged by its kind and status only.
- */
-export async function passSignInBanCheck<Req extends { banned?: boolean }, Res extends Response>(
-  check: (req: Req, res: Res, next: (error?: unknown) => void) => Promise<unknown>,
-  req: Req,
-  res: Res,
-  clientDomain?: string,
-): Promise<boolean> {
-  try {
-    await runBanCheck(check, req, res);
-  } catch (error) {
-    logger.error('[passSignInBanCheck] Ban check failed to complete', describeBanStoreError(error));
-    if (!res.headersSent) {
-      redirectToAuthFailure(res, { clientDomain, authFailedError: ErrorTypes.AUTH_FAILED });
-    }
-    return false;
-  }
-  return !req.banned;
 }
