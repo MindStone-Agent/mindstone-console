@@ -1121,22 +1121,25 @@ describe('a refresh that answers for another account', () => {
       jwtOf({ sub: 'b', iss: 'https://idp.test' }),
       '',
     ],
-  ])('with no user in the answer, the change names the app account the new token is for: %s', async (_name, next, account) => {
-    setTokenHeader(ONE);
-    trackLocation();
-    const accounts: unknown[] = [];
-    const handler = (event: Event) => {
-      event.preventDefault();
-      accounts.push((event as CustomEvent<{ account?: unknown }>).detail.account);
-    };
-    window.addEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, handler);
-    serve(next as string);
+  ])(
+    'with no user in the answer, the change names the app account the new token is for: %s',
+    async (_name, next, account) => {
+      setTokenHeader(ONE);
+      trackLocation();
+      const accounts: unknown[] = [];
+      const handler = (event: Event) => {
+        event.preventDefault();
+        accounts.push((event as CustomEvent<{ account?: unknown }>).detail.account);
+      };
+      window.addEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, handler);
+      serve(next as string);
 
-    await axios.get('/api/messages').catch(() => undefined);
-    window.removeEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, handler);
+      await axios.get('/api/messages').catch(() => undefined);
+      window.removeEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, handler);
 
-    expect(accounts).toEqual([account]);
-  });
+      expect(accounts).toEqual([account]);
+    },
+  );
 
   it('a request sent before the change that answers 401 after it does not send the tab to sign-in: axios', async () => {
     setTokenHeader(ONE);

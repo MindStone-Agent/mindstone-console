@@ -923,7 +923,7 @@ test.describe('the default token life', () => {
     expect(holds(first.body, 'STORAGE-ONE-DRAFT')).toBe(false);
     await context.close();
   });
-  test("owned: his other tab's chat setup, draft and live record, saved while this tab's fresh load is on its way, survive it", async ({
+  test("owned: his other tab's chat setup and draft, saved while this tab's fresh load is on its way, survive it", async ({
     browser,
   }, testInfo) => {
     const context = await browser.newContext();
@@ -972,10 +972,9 @@ test.describe('the default token life', () => {
     await fresh.waitStarted();
     // While her tab's fresh load is held, another tab of his opens and saves a chat setup, a draft
     // and its live record; his first tab stays on its conversation, with its draft.
+    // A link no longer sets custom instructions, so his setup is marked with a model setting.
     const later = await context.newPage();
-    await later.goto(
-      '/c/new?endpoint=MindStone&model=mindstone/analyst&promptPrefix=OWNED-TWO-PREFIX',
-    );
+    await later.goto('/c/new?endpoint=MindStone&model=mindstone/analyst&temperature=0.4271');
     await later.getByTestId('text-input').waitFor();
     await later.waitForTimeout(2_000);
     await later.getByTestId('text-input').fill('OWNED-TWO-DRAFT');
@@ -985,7 +984,7 @@ test.describe('the default token life', () => {
     );
     const pick = (stored: Record<string, string>) => ({
       setup: Object.entries(stored).some(
-        ([k, v]) => k.startsWith('lastConversationSetup') && holds(v, 'OWNED-TWO-PREFIX'),
+        ([k, v]) => k.startsWith('lastConversationSetup') && holds(v, '0.4271'),
       ),
       draft: Object.entries(stored).some(
         ([k, v]) => k.startsWith('textDraft_') && holds(v, 'OWNED-TWO-DRAFT'),
@@ -1010,8 +1009,9 @@ test.describe('the default token life', () => {
     expect(pick(atLoad)).toEqual({ setup: true, draft: true, live: true });
     expect(early(atLoad)).toBe(true);
     expect(early(await storageOf(his))).toBe(true);
-    // His draft and live record stay after it. The chat setup is the account's last one, shared by
-    // his tabs, and the fresh page, his too, saves its own over it.
+    // His draft stays after it. The chat setup is the account's last one, shared by his tabs, and the
+    // fresh page, his too, saves its own over it. The live record is a sanity line only: his tab
+    // writes it again every 10 s, so a removal of it could be hidden.
     expect({ draft: after.draft, live: after.live }).toEqual({ draft: true, live: true });
     // Nothing her old page wrote is there when the fresh page starts.
     expect(holds(JSON.stringify(atLoad), 'OWNED-ONE-DRAFT')).toBe(false);
@@ -1055,6 +1055,71 @@ test.describe('the default token life', () => {
     expect(Object.values(during).some((v) => holds(v, 'UNOWNED-ONE-DRAFT'))).toBe(false);
     expect(Object.keys(during).filter((k) => k.startsWith('textDraft_'))).toEqual([]);
     expect('storageOwner' in during).toBe(false);
+    await context.close();
+  });
+
+  test("door: once the saved data is his, her old page's new-chat draft and first-pane setup are refused at the write helper", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const refused = watchRefusals(page);
+    await signInForm(page, 'one');
+    await send(page, 'DOOR-ONE-TEXT');
+    await page.waitForURL(/\/c\/[0-9a-f-]{36}$/, { timeout: 60_000 });
+    const herConvo = new URL(page.url()).pathname.split('/').pop() ?? '';
+    expect(herConvo).not.toBe('');
+    await page.waitForTimeout(3_000);
+    await page.goto('/c/new');
+    await page.getByTestId('text-input').waitFor();
+    await page.waitForTimeout(2_000);
+    await markDocument(page);
+
+    // He signs in, and his tab of the app loads as him, so the saved data is his from here.
+    await twoSignsInHere(context);
+    const his = await context.newPage();
+    await his.goto('/c/new');
+    await his.getByTestId('text-input').waitFor();
+    await his.waitForTimeout(2_000);
+    await his.getByTestId('text-input').fill('DOOR-TWO-DRAFT');
+    await his.waitForTimeout(3_000);
+    const DRAFT = `${LocalStorageKeys.TEXT_DRAFT}new`;
+    const SETUP = `${LocalStorageKeys.LAST_CONVO_SETUP}_0`;
+    const before = await storageOf(his);
+    expect(before[LocalStorageKeys.STORAGE_OWNER]).toBe(ids.two);
+    expect(holds(before[DRAFT] ?? '', 'DOOR-TWO-DRAFT')).toBe(true);
+
+    // Her old page, still her document with her token, writes both keys: a new-chat draft, and the
+    // first pane's setup as she opens her conversation in the app.
+    await page.getByTestId('text-input').fill('DOOR-ONE-DRAFT');
+    await page.waitForTimeout(3_000);
+    await page.locator(`[data-testid="convo-item"] a[href$="${herConvo}"]`).first().click();
+    await page.waitForURL(new RegExp(`/c/${herConvo}$`), { timeout: 30_000 });
+    await page.waitForTimeout(3_000);
+    expect(await sameDocument(page)).toBe(true);
+    const during = await storageOf(his);
+
+    // Both writes reached the helper and were refused there; his values are untouched.
+    expect(refused).toEqual(
+      expect.arrayContaining([
+        `localStorage write refused [owner guard]: ${DRAFT}`,
+        `localStorage write refused [owner guard]: ${SETUP}`,
+      ]),
+    );
+    expect(holds(during[DRAFT] ?? '', 'DOOR-TWO-DRAFT')).toBe(true);
+    expect(holds(JSON.stringify(during), 'DOOR-ONE-DRAFT')).toBe(false);
+    expect(during[SETUP] ?? '').not.toContain(herConvo);
+
+    // Her tab then loads fresh, as him: what his tab wrote is still what is saved.
+    const seen = record(context);
+    const from = seen.length;
+    await startChange(page);
+    await loadedFresh(page, seen, from);
+    await page.waitForTimeout(2_000);
+    const after = await storageOf(his);
+    expect(holds(after[DRAFT] ?? '', 'DOOR-TWO-DRAFT')).toBe(true);
+    expect(holds(JSON.stringify(after), 'DOOR-ONE-DRAFT')).toBe(false);
+    expect(after[SETUP] ?? '').not.toContain(herConvo);
     await context.close();
   });
 
@@ -1147,13 +1212,52 @@ test.describe('a short token life', () => {
     await page.waitForURL(/\/c\/[0-9a-f-]{36}$/, { timeout: 60_000 });
     await page.waitForTimeout(3_000);
     await markDocument(page);
+    // Setup, not a check: her page has finished loading and its message box takes text. A page
+    // still loading times out here as an error, never as a pass or a leak.
+    await page.waitForFunction(
+      () => {
+        const box = document.querySelector<HTMLTextAreaElement>('[data-testid="text-input"]');
+        return document.readyState === 'complete' && box != null && !box.disabled;
+      },
+      undefined,
+      { timeout: 30_000 },
+    );
+    await page.getByTestId('text-input').fill('P2-ONE-SECOND-TEXT');
 
-    await twoSignsInHere(context);
+    // Setup, not a check: her page refreshes every second or two with this token life, and a
+    // refresh of hers still on its way as he signs in sets her session cookie again after his.
+    // So he signs in until the browser's session cookie is his.
+    const sessionCookieOf = async () => {
+      const cookie = (await context.cookies()).find((c) => c.name === 'refreshToken');
+      try {
+        const payload = cookie?.value.split('.')[1] ?? '';
+        return String(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')).id ?? '');
+      } catch {
+        return '';
+      }
+    };
+    for (let attempt = 0; ; attempt += 1) {
+      await twoSignsInHere(context);
+      await pause(300);
+      if ((await sessionCookieOf()) === ids.two) break;
+      if (attempt === 4) throw new Error('setup: his sign-in did not stick in the browser');
+    }
     const from = seen.length;
-    await send(page, 'P2-ONE-SECOND-TEXT');
+    // The waiting message is sent from her document only: the check and the click run in one step
+    // in the page, so the click never lands in, or waits on, the page the fresh load brings.
+    const clicked = await page
+      .evaluate(() => {
+        if ((window as unknown as { __sameDocument?: boolean }).__sameDocument !== true) {
+          return false;
+        }
+        document.querySelector<HTMLButtonElement>('[data-testid="send-button"]')?.click();
+        return true;
+      })
+      .catch(() => false);
     await loadedFresh(page, seen, from).catch(() => undefined);
     await page.waitForTimeout(2_000);
     await attach(testInfo, seen);
+    console.log(`P2_RESULT ${JSON.stringify({ clicked })}`);
 
     expect(seen.slice(0, from).some((s) => s.url.startsWith('/api/auth/refresh'))).toBe(true);
     const carrying = seen.filter((s) => s.as === 'TWO' && s.body.includes('P2-ONE-SECOND-TEXT'));

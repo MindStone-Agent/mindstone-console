@@ -736,6 +736,22 @@ const MUTANTS = [
     ],
   },
   {
+    id: 'I23',
+    name: "the write helper lets a new-chat draft and the first pane's setup through when another account owns the saved data",
+    file: LOCAL_STORAGE,
+    find: '  if (isPerUserStorageKey(key) && !storageOwnedByThisTab()) {',
+    replace:
+      "  if (\n    isPerUserStorageKey(key) &&\n    !storageOwnedByThisTab() &&\n    key !== 'textDraft_new' &&\n    key !== 'lastConversationSetup_0'\n  ) {",
+    kills: [
+      [
+        'client',
+        SWITCH_SPEC,
+        'one account after another in one tab (console #268) A19 a tab signed in as one account saves none of its chat setup, drafts, toggles or pins once the saved data belongs to another account',
+      ],
+    ],
+    browser: { title: 'door:' },
+  },
+  {
     id: 'M21',
     name: 'the in-memory clear empties localStorage even when asked to leave it',
     file: 'client/src/hooks/Config/useClearStates.ts',
