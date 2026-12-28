@@ -1021,6 +1021,31 @@ describe('Models page: available models and the default for new agents (MindSton
     expect((store.routing as Json).defaultModel).toBe('ollama/qwen3');
   });
 
+  it('a list save resets an unsaved default from the list the gateway saved, not from the checklist', async () => {
+    renderPage();
+    const select = (await screen.findByTestId('ms-models-default-select')) as HTMLSelectElement;
+    fireEvent.change(select, { target: { value: 'ollama/gemma' } });
+    fireEvent.click(screen.getByTestId('ms-models-available-chosen'));
+    fireEvent.click(box('ollama/llava'));
+    // The checklist keeps gemma, but another save lands first and the gateway holds a list without it.
+    const real = mockPatch.getMockImplementation() as typeof mockPatch;
+    mockPatch.mockImplementationOnce(async (url: string, patch: Json) => {
+      const answer = await real(url, patch);
+      store = {
+        ...store,
+        routing: { ...(store.routing as Json), availableModels: ['ollama/qwen3'] },
+      };
+      return answer;
+    });
+    fireEvent.click(screen.getByTestId('ms-models-available-save'));
+    await waitFor(() =>
+      expect(optionsOf('ms-models-default-select')).toEqual(['', 'ollama/qwen3']),
+    );
+    expect((screen.getByTestId('ms-models-default-select') as HTMLSelectElement).value).toBe(
+      'ollama/qwen3',
+    );
+  });
+
   it('keeps an unsaved default the saved list leaves out from being saved, when the list changed elsewhere', async () => {
     renderPage();
     const select = (await screen.findByTestId('ms-models-default-select')) as HTMLSelectElement;
@@ -1159,5 +1184,183 @@ describe('Models page: available models and the default for new agents (MindSton
     const link = await screen.findByTestId('ms-models-agents-link');
     expect(link).toHaveAttribute('href', '/mindstone/agents');
     expect(link).toHaveTextContent('com_mindstone_models_agents_link');
+  });
+
+  it('offers the default only from listed models whose provider has a key', async () => {
+    // A list may name a model of a provider with no key; agents can't use it, so neither can the default.
+    store = {
+      ...store,
+      routing: { defaultModel: 'ollama/qwen3', availableModels: ['ollama/qwen3', 'openai/gpt-x'] },
+    };
+    renderPage();
+    await screen.findByTestId('ms-models-default-select');
+    expect(optionsOf('ms-models-default-select')).toEqual(['', 'ollama/qwen3']);
+  });
+});
+
+describe("Models page: providers and each provider's models (MindStone-Agent #534)", () => {
+  type Listing = { providers: Json[]; models: Json[] };
+  /** Two providers with a key and names, one with a key and no name, and one with no key. */
+  const TWO: Listing = {
+    providers: [
+      { id: 'ollama', name: 'Ollama', configured: true },
+      { id: 'anthropic', name: 'Anthropic', configured: true },
+      { id: 'openai', name: 'OpenAI', configured: false },
+      { id: 'local', configured: true },
+    ],
+    models: [
+      { id: 'ollama/qwen3', provider: 'ollama' },
+      { id: 'anthropic/claude-x', provider: 'anthropic' },
+      { id: 'ollama/llava', provider: 'ollama', input: ['text', 'image'] },
+      { id: 'openai/gpt-x', provider: 'openai' },
+      { id: 'local/tiny', provider: 'local' },
+    ],
+  };
+  async function withListing(listing: Listing, run: () => Promise<void>) {
+    const saved = { providers: MODELS.providers, models: MODELS.models };
+    Object.assign(MODELS, listing);
+    try {
+      await run();
+    } finally {
+      Object.assign(MODELS, saved);
+    }
+  }
+  const groupIds = (container: HTMLElement, prefix: string) =>
+    [...container.querySelectorAll(`[data-testid^="${prefix}"]`)].map((el) =>
+      el.getAttribute('data-testid'),
+    );
+
+  it('always links to the Providers page, with models to use', async () => {
+    renderPage();
+    const link = await screen.findByTestId('ms-models-providers-link');
+    expect(link).toHaveAttribute('href', '/mindstone/providers');
+    expect(link).toHaveTextContent('com_mindstone_models_providers_link');
+    expect(screen.queryByTestId('ms-models-none')).toBeNull();
+  });
+
+  it('links to the Providers page and keeps the no-models line when no provider has a key', async () => {
+    await withListing(
+      { providers: [{ id: 'openai', configured: false }], models: [] },
+      async () => {
+        renderPage();
+        expect(await screen.findByTestId('ms-models-none')).toHaveTextContent(
+          'com_mindstone_models_no_models',
+        );
+        expect(screen.getByTestId('ms-models-providers-link')).toHaveAttribute(
+          'href',
+          '/mindstone/providers',
+        );
+      },
+    );
+  });
+
+  it('with every model, lists what agents can choose, one closed group per provider by name', async () => {
+    await withListing(TWO, async () => {
+      renderPage();
+      const list = await screen.findByTestId('ms-models-available-every-list');
+      expect(groupIds(list, 'ms-models-available-group-')).toEqual([
+        'ms-models-available-group-ollama',
+        'ms-models-available-group-anthropic',
+        'ms-models-available-group-local',
+      ]);
+      const ollama = screen.getByTestId('ms-models-available-group-ollama') as HTMLDetailsElement;
+      expect(ollama.tagName).toBe('DETAILS');
+      expect(ollama.open).toBe(false);
+      expect(ollama.querySelector('summary')).toHaveTextContent(
+        'com_mindstone_models_available_group:Ollama|2',
+      );
+      expect(groupIds(ollama, 'ms-models-available-every-')).toEqual([
+        'ms-models-available-every-ollama/qwen3',
+        'ms-models-available-every-ollama/llava',
+      ]);
+      expect(
+        screen.getByTestId('ms-models-available-group-anthropic').querySelector('summary'),
+      ).toHaveTextContent('com_mindstone_models_available_group:Anthropic|1');
+      // A provider the listing gives no name is shown by its id.
+      expect(
+        screen.getByTestId('ms-models-available-group-local').querySelector('summary'),
+      ).toHaveTextContent('com_mindstone_models_available_group:local|1');
+      // A provider with no key offers agents nothing.
+      expect(screen.queryByTestId('ms-models-available-group-openai')).toBeNull();
+      expect(screen.queryByTestId('ms-models-available-every-openai/gpt-x')).toBeNull();
+      expect(screen.queryByTestId('ms-models-available-list')).toBeNull();
+    });
+  });
+
+  it('groups the checklist the same way, by provider name, with a listed model no provider offers under its own part', async () => {
+    store = {
+      ...store,
+      routing: {
+        defaultModel: 'ollama/qwen3',
+        availableModels: ['ollama/qwen3', 'anthropic/claude-x', 'gone/model'],
+      },
+    };
+    await withListing(TWO, async () => {
+      renderPage();
+      const list = await screen.findByTestId('ms-models-available-list');
+      expect(screen.queryByTestId('ms-models-available-every-list')).toBeNull();
+      expect(groupIds(list, 'ms-models-available-checkgroup-')).toEqual([
+        'ms-models-available-checkgroup-ollama',
+        'ms-models-available-checkgroup-anthropic',
+        'ms-models-available-checkgroup-local',
+        'ms-models-available-checkgroup-gone',
+      ]);
+      const ollama = within(list).getByRole('group', { name: 'Ollama' });
+      expect(
+        within(ollama)
+          .getAllByRole('checkbox')
+          .map((el) => [el.getAttribute('data-testid'), (el as HTMLInputElement).checked]),
+      ).toEqual([
+        ['ms-models-available-ollama/qwen3', true],
+        ['ms-models-available-ollama/llava', false],
+      ]);
+      expect(
+        within(within(list).getByRole('group', { name: 'Anthropic' }))
+          .getAllByRole('checkbox')
+          .map((el) => el.getAttribute('data-testid')),
+      ).toEqual(['ms-models-available-anthropic/claude-x']);
+      expect(
+        within(within(list).getByRole('group', { name: 'local' }))
+          .getAllByRole('checkbox')
+          .map((el) => el.getAttribute('data-testid')),
+      ).toEqual(['ms-models-available-local/tiny']);
+      const gone = within(list).getByRole('group', { name: 'gone' });
+      expect(within(gone).getByRole('checkbox')).toBeChecked();
+      expect(gone).toHaveTextContent('com_mindstone_models_not_listed:gone/model');
+    });
+  });
+
+  it('names the model new agents start on when the stored default is outside the list', async () => {
+    store = {
+      ...store,
+      routing: { defaultModel: 'ollama/qwen3', availableModels: ['ollama/llava', 'ollama/gemma'] },
+    };
+    renderPage();
+    // As the gateway's defaultModelForNew: the first available model, in listing order.
+    expect(await screen.findByTestId('ms-models-default-new-agents')).toHaveTextContent(
+      'com_mindstone_models_default_new_agents:ollama/llava',
+    );
+    expect(screen.getByTestId('ms-models-default-not-available')).toBeInTheDocument();
+  });
+
+  it('names the model new agents start on when no default is set, or its provider has no key, and says nothing when they start on it', async () => {
+    store = { ...store, routing: {} };
+    const first = renderPage();
+    expect(await screen.findByTestId('ms-models-default-new-agents')).toHaveTextContent(
+      'com_mindstone_models_default_new_agents:ollama/qwen3',
+    );
+    first.unmount();
+
+    store = { ...store, routing: { defaultModel: 'openai/gpt-x' } };
+    const second = renderPage();
+    expect(await screen.findByTestId('ms-models-default-new-agents')).toHaveTextContent(
+      'com_mindstone_models_default_new_agents:ollama/qwen3',
+    );
+    second.unmount();
+
+    store = { ...store, routing: { defaultModel: 'ollama/gemma' } };
+    renderPage();
+    await screen.findByTestId('ms-models-default-select');
+    expect(screen.queryByTestId('ms-models-default-new-agents')).toBeNull();
   });
 });

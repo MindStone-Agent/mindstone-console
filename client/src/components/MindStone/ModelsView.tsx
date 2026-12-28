@@ -32,8 +32,11 @@ import {
   lengthPatch,
   modelAllowed,
   usableModels,
+  withProvider,
   lengthProblem,
+  newAgentModel,
   PERCENT_RANGE,
+  providerLabel,
   readResumeCap,
   readBackground,
   BACKGROUND_KEYS,
@@ -49,6 +52,7 @@ import {
   availableModelsProblem,
 } from './modelSettings';
 import AdvancedRetry, { refusalReason, unlocksWithAdvanced } from './AdvancedRetry';
+import { modelsByProvider } from './agents/ModelChoice';
 import { describedAgents, menuAgentName } from './AgentDescriptions';
 import { CONFIRMATION } from './confirmation';
 import { agentsPageLink } from './agentsPage';
@@ -326,13 +330,16 @@ export default function MindStoneModelsView() {
     void load();
   }, [load]);
 
-  const usable = useMemo(() => usableModels(list).map((model) => model.id), [list]);
+  const usableListed = useMemo(() => usableModels(list), [list]);
+  const usable = useMemo(() => usableListed.map((model) => model.id), [usableListed]);
   const readsImages = useMemo(() => imageModels(list).map((model) => model.id), [list]);
   /** The stored list: what the default model may be chosen from. */
   const allowedList = useMemo(() => readAvailableModels(config), [config]);
   const allowed = usable.filter((id) => modelAllowed(allowedList, id));
   const storedDefault = config?.routing?.defaultModel ?? '';
   const defaultOutsideList = storedDefault !== '' && !modelAllowed(allowedList, storedDefault);
+  /** What a new agent starts on, as the gateway picks it, when the stored default can't be that. */
+  const startModel = newAgentModel(allowed, storedDefault);
   /**
    * Each agent, by the name the model menu shows, with its own model, or null when it answers on
    * the default model; flagged when its own model is outside the saved list (it keeps working).
@@ -358,6 +365,12 @@ export default function MindStoneModelsView() {
   const availableOptions = useMemo(
     () => [...new Set([...usable, ...(allowedList ?? []), ...available.ids])],
     [usable, allowedList, available.ids],
+  );
+  /** The lists grouped by provider, as the Agents page groups its model choice. */
+  const everyGroups = useMemo(() => modelsByProvider(usableListed), [usableListed]);
+  const checklistGroups = useMemo(
+    () => modelsByProvider(availableOptions.map((id) => withProvider(id, list))),
+    [availableOptions, list],
   );
   const agentsLink = agentsPageLink();
 
@@ -480,6 +493,15 @@ export default function MindStoneModelsView() {
               <p className="mb-2 text-sm text-text-secondary">
                 {localize('com_mindstone_models_available_hint')}
               </p>
+              <p className="mb-2 text-sm">
+                <Link
+                  to="/mindstone/providers"
+                  data-testid="ms-models-providers-link"
+                  className="text-link underline hover:text-link-hover"
+                >
+                  {localize('com_mindstone_models_providers_link')}
+                </Link>
+              </p>
               <fieldset className="mb-2 flex flex-col gap-1 text-sm">
                 <legend className="sr-only">{localize('com_mindstone_models_available')}</legend>
                 <label className="flex items-center gap-2">
@@ -509,34 +531,83 @@ export default function MindStoneModelsView() {
                   {localize('com_mindstone_models_available_chosen')}
                 </label>
               </fieldset>
-              {!available.every && (
-                <ul className="flex flex-col gap-1 text-sm" data-testid="ms-models-available-list">
-                  {availableOptions.map((id) => (
-                    <li key={id}>
-                      <label className="flex items-center gap-2">
-                        <input
-                          type="checkbox"
-                          data-testid={`ms-models-available-${id}`}
-                          checked={available.ids.includes(id)}
-                          onChange={(event) => {
-                            const on = event.target.checked;
-                            setAvailable((previous) => ({
-                              every: false,
-                              ids: on
-                                ? [...previous.ids.filter((item) => item !== id), id]
-                                : previous.ids.filter((item) => item !== id),
-                            }));
-                          }}
-                        />
-                        <span className="font-mono">
-                          {usable.includes(id)
-                            ? visibleText(id)
-                            : localize('com_mindstone_models_not_listed', { 0: visibleText(id) })}
-                        </span>
-                      </label>
-                    </li>
+              {available.every && everyGroups.length > 0 && (
+                // Every model: what agents can choose from now, read only, one closed group per
+                // provider (a fully keyed install lists hundreds).
+                <div
+                  className="flex flex-col gap-1 text-sm"
+                  data-testid="ms-models-available-every-list"
+                >
+                  <p className="text-text-secondary">
+                    {localize('com_mindstone_models_available_every_intro')}
+                  </p>
+                  {everyGroups.map(([provider, models]) => (
+                    <details key={provider} data-testid={`ms-models-available-group-${provider}`}>
+                      <summary className="cursor-pointer">
+                        {localize('com_mindstone_models_available_group', {
+                          0: visibleText(providerLabel(provider, list)),
+                          1: String(models.length),
+                        })}
+                      </summary>
+                      <ul className="ml-4 mt-1 flex flex-col gap-0.5">
+                        {models.map((model) => (
+                          <li
+                            key={model.id}
+                            className="font-mono"
+                            data-testid={`ms-models-available-every-${model.id}`}
+                          >
+                            {visibleText(model.id)}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
                   ))}
-                </ul>
+                </div>
+              )}
+              {!available.every && (
+                <div className="flex flex-col gap-2 text-sm" data-testid="ms-models-available-list">
+                  {checklistGroups.map(([provider, items]) => (
+                    <div
+                      key={provider}
+                      role="group"
+                      aria-label={visibleText(providerLabel(provider, list))}
+                      data-testid={`ms-models-available-checkgroup-${provider}`}
+                    >
+                      <p className="text-xs text-text-secondary">
+                        {visibleText(providerLabel(provider, list))}
+                      </p>
+                      <ul className="flex flex-col gap-1">
+                        {items.map(({ id }) => (
+                          <li key={id}>
+                            <label className="flex items-center gap-2">
+                              <input
+                                type="checkbox"
+                                data-testid={`ms-models-available-${id}`}
+                                checked={available.ids.includes(id)}
+                                onChange={(event) => {
+                                  const on = event.target.checked;
+                                  setAvailable((previous) => ({
+                                    every: false,
+                                    ids: on
+                                      ? [...previous.ids.filter((item) => item !== id), id]
+                                      : previous.ids.filter((item) => item !== id),
+                                  }));
+                                }}
+                              />
+                              <span className="font-mono">
+                                {usable.includes(id)
+                                  ? visibleText(id)
+                                  : localize('com_mindstone_models_not_listed', {
+                                      0: visibleText(id),
+                                    })}
+                              </span>
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
               )}
               {availableProblem && (
                 <p
@@ -602,6 +673,18 @@ export default function MindStoneModelsView() {
                 >
                   {localize('com_mindstone_models_default_not_available', {
                     0: visibleText(storedDefault),
+                  })}
+                </p>
+              )}
+              {startModel !== null && startModel !== storedDefault && (
+                // The stored default is unset, or not one agents may use: the gateway starts a new
+                // agent on the first available model instead (defaultModelForNew), named here.
+                <p
+                  className="mt-1 text-sm text-text-secondary"
+                  data-testid="ms-models-default-new-agents"
+                >
+                  {localize('com_mindstone_models_default_new_agents', {
+                    0: visibleText(startModel),
                   })}
                 </p>
               )}

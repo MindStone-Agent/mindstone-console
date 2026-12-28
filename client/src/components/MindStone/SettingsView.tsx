@@ -526,7 +526,7 @@ export default function MindStoneSettingsView() {
                     ))}
                   </select>
                 </label>
-                {!advancedOn && (
+                {permissions && !advancedOn && (
                   <p
                     className="mb-2 text-sm text-text-secondary"
                     data-testid="ms-config-agents-locked"

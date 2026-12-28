@@ -18,7 +18,8 @@ export type ListedModel = {
   name?: string;
   input?: Array<'text' | 'image'>;
 };
-export type ListedProvider = { id: string; configured: boolean };
+/** A provider as GET /admin/models lists it; `name` is the one the gateway shows (Pi's provider name). */
+export type ListedProvider = { id: string; configured: boolean; name?: string };
 export type ModelsList = { models?: ListedModel[]; providers?: ListedProvider[]; error?: string };
 
 type AgentConfig = { id?: string; defaultModel?: string };
@@ -81,6 +82,34 @@ export function usableModels(list: ModelsList | null): ListedModel[] {
     (list?.providers ?? []).filter((provider) => provider.configured).map((p) => p.id),
   );
   return (list?.models ?? []).filter((model) => configured.has(model.provider));
+}
+
+/**
+ * A model id with its provider: the provider the listing gives it, or, for an id the providers
+ * don't list (one a saved list still names), the part before its first slash.
+ */
+export function withProvider(
+  id: string,
+  list: ModelsList | null,
+): { id: string; provider: string } {
+  const listed = (list?.models ?? []).find((model) => model.id === id);
+  return { id, provider: listed?.provider ?? id.slice(0, Math.max(0, id.indexOf('/'))) };
+}
+
+/** A provider's name as the listing gives it, or its id when the listing gives none. */
+export function providerLabel(providerId: string, list: ModelsList | null): string {
+  const name = (list?.providers ?? []).find((provider) => provider.id === providerId)?.name;
+  return typeof name === 'string' && name.trim() !== '' ? name : providerId;
+}
+
+/**
+ * The model a new agent starts on, as the gateway picks it (GET /admin/agents/options,
+ * defaultModelForNew): the stored default when agents may use it, else the first model they may
+ * use, in listing order; null when there is none. `allowed` is the usable models on the saved list.
+ */
+export function newAgentModel(allowed: string[], storedDefault: string): string | null {
+  if (storedDefault !== '' && allowed.includes(storedDefault)) return storedDefault;
+  return allowed[0] ?? null;
 }
 
 /** The usable models the gateway records as reading images. */
