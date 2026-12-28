@@ -351,11 +351,9 @@ test("B13a: an account switch in one tab never carries User one's chat and setti
   browser,
 }) => {
   const seen = await switchAccounts(browser, async (page) => {
-    await page.goto(
-      `/c/new?endpoint=MindStone&model=${encodeURIComponent('mindstone/analyst')}&temperature=${MARKER}`,
-    );
-    await page.getByTestId('text-input').waitFor();
-    // Her setting is in her storage, where an account switch could carry it.
+    // Picked from the menu, the chat's address holds her setting once the menu has rewritten it.
+    await oneChatWithSetting(page);
+    // Her setting is in her storage too, where an account switch could carry it.
     await expect
       .poll(() => page.evaluate(() => JSON.stringify(localStorage)), { timeout: 20_000 })
       .toContain(MARKER);
