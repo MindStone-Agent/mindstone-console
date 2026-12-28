@@ -2,7 +2,6 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { v4 } from 'uuid';
 import { SSE } from 'sse.js';
 import { useStore } from 'jotai';
-import { applyMindStoneReplyStatusEvent, clearMindStoneReplyStatus } from './mindstoneReplyStatus';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSetRecoilState, useRecoilCallback } from 'recoil';
 import {
@@ -86,6 +85,7 @@ import useEventHandlers, {
   buildCreatedInitialResponse,
   keepLocalCodeApprovalMode,
 } from './useEventHandlers';
+import { applyMindStoneReplyStatusEvent, clearMindStoneReplyStatus } from './mindstoneReplyStatus';
 import { pendingApprovalActionFamily } from '~/components/Chat/approval/state';
 import useSteerConvert from '~/hooks/Chat/useSteerConvert';
 import { useAuthContext } from '~/hooks/AuthContext';
@@ -114,6 +114,19 @@ const clearMatchingDrainAfterAbort = (
   armed.generationCreatedAt === generationCreatedAt
     ? false
     : armed;
+
+/**
+ * The start answer each submission got (console #288), keyed by the submission object the pane's
+ * state holds. A chat view that mounts again on a submission it already started (Back, then
+ * Forward, while the reply streams) re-attaches to that stream instead of sending the message
+ * again. A WeakMap, so a cleared submission takes its record with it.
+ */
+type RecordedStart = {
+  streamId: string;
+  generationCreatedAt?: number;
+  generationProtocolVersion: GenerationProtocolVersion;
+};
+const recordedStarts = new WeakMap<TSubmission, RecordedStart>();
 
 const MAX_RETRIES = 5;
 const RECONNECT_BASE_DELAY_MS = 1000;
@@ -864,6 +877,21 @@ export default function useResumableSSE(
   const [streamId, setStreamId] = useState<string | null>(null);
   const setAbortScroll = useSetRecoilState(store.abortScrollFamily(runIndex));
   const setSubmission = useSetRecoilState(store.submissionByIndex(runIndex));
+  /** The pane state's own submission object the current effect runs (for a new chat the stream
+   *  holds a copy with the conversation id filled in, so it can't be compared directly). */
+  const effectSubmissionRef = useRef<TSubmission | null>(null);
+  /**
+   * A finished turn's submission is cleared (console #288): otherwise a later mount of the chat
+   * view (Back, then Forward) starts it again, and after a Console restart that is a second turn.
+   * Only while the pane still holds this turn's own submission, so a newer one is never cleared.
+   */
+  const clearFinishedSubmission = useCallback(() => {
+    const owned = effectSubmissionRef.current;
+    if (owned == null) {
+      return;
+    }
+    setSubmission((current) => (current === owned ? null : current));
+  }, [setSubmission]);
   const setShowStopButton = useSetRecoilState(store.showStopButtonByIndex(runIndex));
   const setLiveAppliedSteerIds = useSetRecoilState(store.liveAppliedSteerIds);
 
@@ -2126,6 +2154,19 @@ export default function useResumableSSE(
             setStreamId(null);
             optimisticStreamIdsRef.current.delete(currentStreamId);
             createdStreamIdsRef.current.delete(currentStreamId);
+            // The turn is over: a later mount of the chat view must not send it again.
+            clearFinishedSubmission();
+            /** A first message's turn also kept its messages under the new-chat key while the page
+             *  was on /c/new. The conversation has its own key now, so a later new chat (Back to it,
+             *  then Forward) starts empty instead of showing this conversation as if it were new. */
+            if (
+              startedAsNewConversation &&
+              data.earlyAbort !== true &&
+              finalConvoId &&
+              finalConvoId !== Constants.NEW_CONVO
+            ) {
+              queryClient.setQueryData<TMessage[]>([QueryKeys.messages, Constants.NEW_CONVO], []);
+            }
             return;
           }
 
@@ -3298,6 +3339,8 @@ export default function useResumableSSE(
           optimisticStreamIdsRef.current.delete(currentStreamId);
           createdStreamIdsRef.current.delete(currentStreamId);
           reconnectAttemptRef.current = 0;
+          // The job is gone: a later mount of the chat view must not send this turn again.
+          clearFinishedSubmission();
           return;
         }
 
@@ -3457,6 +3500,8 @@ export default function useResumableSSE(
           optimisticStreamIdsRef.current.delete(currentStreamId);
           createdStreamIdsRef.current.delete(currentStreamId);
           reconnectAttemptRef.current = 0;
+          // The turn ended in an error: a later mount of the chat view must not send it again.
+          clearFinishedSubmission();
           return;
         }
 
@@ -3630,6 +3675,8 @@ export default function useResumableSSE(
             }
             const fetched = await queryClient.fetchQuery<TMessage[]>({
               queryKey: messageQueryKey,
+              /** A conversation whose `created` frame never arrived has no query of its own to read through. */
+              queryFn: () => dataService.getMessagesByConvoId(recoveryConvoId),
             });
             if (!isCurrentSubscription()) {
               return;
@@ -3688,7 +3735,49 @@ export default function useResumableSSE(
             !createdStreamIdsRef.current.has(currentStreamId) &&
             optimisticStreamIdsRef.current.has(currentStreamId)
           ) {
-            removeConvoFromAllQueries(queryClient, currentStreamId);
+            /** A run that ended with no frame to say so, in a conversation the pane created
+             *  optimistically and whose `created` frame never arrived: that proves neither that the
+             *  conversation was saved nor that it was not, so the server is asked. A saved one is
+             *  taken into the caches and the pane, and only one the server says it does not have
+             *  is removed. An inconclusive read leaves it, and the lists are read again either way. */
+            try {
+              const persisted = await dataService.getConversationById(recoveryConvoId);
+              if (!isCurrentSubscription()) {
+                return;
+              }
+              if (persisted?.conversationId === recoveryConvoId) {
+                queryClient.setQueryData([QueryKeys.conversation, recoveryConvoId], persisted);
+                upsertConvoInAllQueries(queryClient, persisted);
+                if (!isAddedRequest) {
+                  setConversation?.((current) => {
+                    if (
+                      current?.conversationId != null &&
+                      current.conversationId !== Constants.NEW_CONVO &&
+                      current.conversationId !== recoveryConvoId
+                    ) {
+                      return current;
+                    }
+                    return keepLocalCodeApprovalMode(
+                      { ...current, ...persisted },
+                      current,
+                      current?.conversationId,
+                    );
+                  });
+                }
+              }
+            } catch (error) {
+              if (!isCurrentSubscription()) {
+                return;
+              }
+              if (toStartGenerationError(error)?.response?.status === 404) {
+                removeConvoFromAllQueries(queryClient, currentStreamId);
+              }
+            }
+            invalidateConversationLists(queryClient);
+            queryClient.invalidateQueries({ queryKey: [QueryKeys.pinnedConversations] });
+          }
+          if (persistedMessages) {
+            setMessages(persistedMessages);
           }
           subscriptionRetired = true;
           setIsSubmitting(false);
@@ -3866,6 +3955,9 @@ export default function useResumableSSE(
       setSubmission,
       updateActiveGenerationCreatedAt,
       jotaiStore,
+      clearFinishedSubmission,
+      isAddedRequest,
+      setConversation,
     ],
   );
 
@@ -4104,6 +4196,7 @@ export default function useResumableSSE(
       setStreamId(null);
       reconnectAttemptRef.current = 0;
       submissionRef.current = null;
+      effectSubmissionRef.current = null;
       return;
     }
 
@@ -4124,6 +4217,7 @@ export default function useResumableSSE(
     });
 
     submissionRef.current = submission;
+    effectSubmissionRef.current = submission;
     const startController = new AbortController();
     const { signal } = startController;
     const isCurrentEffect = () => !signal.aborted && submissionRef.current === submission;
@@ -4164,9 +4258,38 @@ export default function useResumableSSE(
           signal,
         );
       } else {
-        // New generation: start and then subscribe
-        logger.log('ResumableSSE', 'Starting NEW generation');
-        const startResult = await startGeneration(submission, signal);
+        /** A submission this pane already started (the chat view mounted again, as after Back
+         *  then Forward, while its reply streams) re-attaches to its own stream: sending it again
+         *  would rely on the server's in-memory duplicate check, which a restart loses. */
+        const recordedStart = recordedStarts.get(submission);
+        if (recordedStart) {
+          logger.log('ResumableSSE', 'Re-attaching to the stream this submission started:', {
+            streamId: recordedStart.streamId,
+          });
+        } else {
+          // New generation: start and then subscribe
+          logger.log('ResumableSSE', 'Starting NEW generation');
+        }
+        let startResult: StartGenerationResult | null;
+        if (recordedStart) {
+          /** The stream id is the conversation id (request.js). A turn that ended while the view
+           *  was away is read back as a settled start would be; a live one is re-attached. A
+           *  status read that fails re-attaches, and a gone stream then settles through its 404. */
+          const status = await fetchStreamStatus(recordedStart.streamId).catch(() => null);
+          if (!isCurrentEffect()) {
+            return;
+          }
+          startResult =
+            status != null && status.active === false
+              ? {
+                  status: 'settled',
+                  conversationId: recordedStart.streamId,
+                  generationProtocolVersion: GENERATION_PROTOCOL_VERSION,
+                }
+              : { status: 'stream', resumed: true, ...recordedStart };
+        } else {
+          startResult = await startGeneration(submission, signal);
+        }
         if (!isCurrentEffect()) {
           return;
         }
@@ -4575,6 +4698,11 @@ export default function useResumableSSE(
             generationCreatedAt,
             generationProtocolVersion,
           } = startResult;
+          recordedStarts.set(submission, {
+            streamId: newStreamId,
+            ...(generationCreatedAt != null && { generationCreatedAt }),
+            generationProtocolVersion,
+          });
           setStreamId(newStreamId);
           // Optimistically add to active jobs
           addActiveJob(newStreamId);

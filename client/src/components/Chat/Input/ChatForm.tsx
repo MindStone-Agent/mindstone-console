@@ -14,6 +14,7 @@ import {
   useRequiresKey,
   useHandleKeyUp,
   useQueryParams,
+  useSetupHello,
   useSubmitMessage,
   useFocusChatEffect,
   useCodeWorkspace,
@@ -633,6 +634,14 @@ const ChatForm = memo(function ChatForm({
       ),
     [answerMode, steering, submitMessage, methods],
   );
+
+  // Setup's Start a chat: its first hello, sent once through the same route as a Send click.
+  useSetupHello({
+    index,
+    textAreaRef,
+    conversationId: conversation?.conversationId,
+    submit: submitComposerText,
+  });
 
   return (
     <form
