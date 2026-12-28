@@ -22,7 +22,7 @@ function harness(reads: Array<() => unknown>) {
       },
       pollMs: 2000,
       deadlineMs: 10_000,
-      // A guard: a wait that would never end stops here, as cancelled, which every row refuses.
+      // A guard: a wait without an end stops here, as cancelled, which every row refuses.
       cancelled: () => calls >= 200,
       read: async () => {
         const answer = reads[Math.min(calls, reads.length - 1)];
@@ -37,7 +37,7 @@ const refusal = (status: number, code?: string) => () => {
   throw { response: { status, data: { ok: false, code, error: 'refused' } } };
 };
 
-it('UA-W1 a status from the old process never ends the wait', async () => {
+it("UA-W1 a status from the old process doesn't end the wait", async () => {
   const run = harness([() => ({ ok: true, bootId: OLD })]);
   const result = await waitForNewBoot(run.options);
   expect(result).toEqual({ outcome: 'timeout' });

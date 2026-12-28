@@ -229,7 +229,7 @@ describe('users-agents reads and changes', () => {
 
   it('UA-R2 turning on: the permissions are read first, then the PUT is sent signed over its bytes with If-Match', async () => {
     const res = await send('manage', 'put', `users-agents?${ETAG_QUERY}`, { enabled: true })
-      // The browser's own header is never what the gateway gets.
+      // The browser's own header is not what the gateway gets.
       .set('if-match', '"ffffffffffffffffffffffffffffffff"');
     expect(res.status).toBe(200);
     expect(res.body).toEqual(TURNED_ON);

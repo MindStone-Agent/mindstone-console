@@ -48,7 +48,7 @@
  *   folder and processes.
  *
  * Holding turns: the gateway gets MINDSTONE_TEST_TURN_PAUSE_FILE only in a run started with E2E_REAL_HOLD_TURNS=1
- * (a variable of that name in this process's own environment is never passed on). The gateway refuses to turn
+ * (a variable of that name in this process's own environment isn't passed on). The gateway refuses to turn
  * Users' agents on while that variable is set, so a run that turns them on from the Console starts without it.
  *
  * Restarts (console #387): the gateway is started under a declared supervisor (MINDSTONE_AGENT_SUPERVISOR=systemd,

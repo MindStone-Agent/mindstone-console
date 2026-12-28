@@ -371,7 +371,7 @@ it('UA-C8 a lowered limit removes no agents, and the card shows how many people 
   expect(mockPost).not.toHaveBeenCalled();
 });
 
-it('UA-C8 while off, the count of people over the limit is said to come once they are on, never as 0', async () => {
+it('UA-C8 while off, the count of people over the limit is said to come once they are on, not as 0', async () => {
   putAnswer = {
     ...TURNED_OFF,
     maxAgentsPerUser: 1,

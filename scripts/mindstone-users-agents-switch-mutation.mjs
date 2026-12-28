@@ -95,7 +95,7 @@ const C8 = [
   'card',
   'UA-C8 a lowered limit removes no agents, and the card shows how many people are over it while on',
 ];
-const W1 = ['wait', 'UA-W1 a status from the old process never ends the wait'];
+const W1 = ['wait', "UA-W1 a status from the old process doesn't end the wait"];
 const W3 = [
   'wait',
   'UA-W3 errors keep it polling: no answer, a signature from before the start, a timeout',
