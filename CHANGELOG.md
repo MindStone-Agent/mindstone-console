@@ -29,6 +29,7 @@ Needs **MindStone-Agent** with #491 (Teams links); with an older gateway, the Te
   - **`config/ban-user.js` removes the banned account's Teams link** and sends the list. The ban stands either way; the script exits non-zero when the link's removal can't be confirmed, or when the gateway's settings aren't set here, unless `--no-gateway` says this Console has no gateway.
   - No person can be signed as `mindstone-console`: the Console signs that id only for its own calls, and refuses (in any capitalization) a person's request or model call that carries it.
   - LibreChat's Roles page still can't give or take the Admin role (it says to use the Users page), and tests now pin that, since a change there wouldn't reach Teams.
+
 ## [0.2.15-beta] - 2026-12-28
 
 Tested with **MindStone-Agent 0.3.20-beta**.
