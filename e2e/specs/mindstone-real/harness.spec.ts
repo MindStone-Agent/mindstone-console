@@ -1,7 +1,9 @@
 /**
  * The real-gateway harness's controls, each shown making the gateway give the answer a page will have to show
  * (console #268). Read through the Console's user agents router as a signed-in User, as a page reads them, so a page
- * spec can rely on each control. The pages that show these answers add their own rows on top.
+ * spec can rely on each control. The pages that show these answers add their own rows on top. Every row resets or
+ * uses the turn pause, so this spec runs with e2e/playwright.config.mindstone-real-hold.ts
+ * (`npm run e2e:mindstone-real-hold`), which starts the harness with E2E_REAL_HOLD_TURNS=1.
  *
  *   H1  signing refused: the router answers 502 with the gateway's code and sentence, never 401; restored, 200
  *   H2  the gateway stopped past the router's 15 s: 504 gateway_timeout; resumed, 200
