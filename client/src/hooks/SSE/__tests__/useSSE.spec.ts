@@ -1,4 +1,5 @@
 import { getDefaultStore } from 'jotai';
+import { request } from 'librechat-data-provider';
 import { act, renderHook } from '@testing-library/react';
 import type { TSubmission } from 'librechat-data-provider';
 import { MINDSTONE_REPLY_STATUS_EVENT, mindstoneReplyStatusAtom } from '~/store/replyStatus';
@@ -91,6 +92,7 @@ jest.mock('librechat-data-provider', () => ({
 }));
 
 import useSSE from '~/hooks/SSE/useSSE';
+import useEventHandlers from '~/hooks/SSE/useEventHandlers';
 
 const submission = {
   conversation: { conversationId: 'conv-1' },
@@ -178,6 +180,83 @@ describe('useSSE', () => {
     });
     expect(getDefaultStore().get(mindstoneReplyStatusAtom)).toBeNull();
     unmount();
+  });
+
+  describe('a 401 on the stream', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    it('a refresh that answers for another account does not send the stream again', async () => {
+      // The session now answers for another account, and the tab is on its way to a fresh load.
+      jest
+        .spyOn(request, 'refreshToken')
+        .mockResolvedValue({ token: 'another-account-token' } as Awaited<
+          ReturnType<typeof request.refreshToken>
+        >);
+      const dispatch = jest
+        .spyOn(request, 'dispatchTokenUpdatedEvent')
+        .mockImplementation(() => {});
+      let pending = false;
+      jest.spyOn(request, 'isFreshLoadPending').mockImplementation(() => pending);
+      const forTab = jest.spyOn(request, 'refreshTokenForTab').mockImplementation(async () => {
+        pending = true;
+        return null;
+      });
+      const { unmount } = renderHook(() => useSSE(submission, chatHelpers));
+      const sse = mockSSEInstances.at(-1)!;
+      expect(sse.stream).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await sse.listeners.error({ responseCode: 401 } as unknown as MessageEvent);
+      });
+
+      expect(forTab).toHaveBeenCalledTimes(1);
+      expect(dispatch).not.toHaveBeenCalled();
+      expect(sse.stream).toHaveBeenCalledTimes(1);
+      unmount();
+    });
+
+    it('while the tab loads fresh, a 401 on the stream shows no error', async () => {
+      let pending = false;
+      jest.spyOn(request, 'isFreshLoadPending').mockImplementation(() => pending);
+      jest.spyOn(request, 'refreshTokenForTab').mockImplementation(async () => {
+        pending = true;
+        return null;
+      });
+      const { unmount } = renderHook(() => useSSE(submission, chatHelpers));
+      const sse = mockSSEInstances.at(-1)!;
+      const handlers = (useEventHandlers as jest.Mock).mock.results.at(-1)?.value as {
+        errorHandler: jest.Mock;
+      };
+      chatHelpers.setIsSubmitting.mockClear();
+
+      await act(async () => {
+        await sse.listeners.error({ responseCode: 401 } as unknown as MessageEvent);
+      });
+
+      expect(sse.stream).toHaveBeenCalledTimes(1);
+      expect(chatHelpers.setIsSubmitting).not.toHaveBeenCalled();
+      expect(handlers.errorHandler).not.toHaveBeenCalled();
+      unmount();
+    });
+
+    it('a refresh for the same account sends the stream again with the new token', async () => {
+      jest.spyOn(request, 'isFreshLoadPending').mockReturnValue(false);
+      jest.spyOn(request, 'refreshTokenForTab').mockResolvedValue('same-account-token');
+      const { unmount } = renderHook(() => useSSE(submission, chatHelpers));
+      const sse = mockSSEInstances.at(-1)! as unknown as {
+        stream: jest.Mock;
+        headers?: Record<string, string>;
+        listeners: Record<string, Listener>;
+      };
+
+      await act(async () => {
+        await sse.listeners.error({ responseCode: 401 } as unknown as MessageEvent);
+      });
+
+      expect(sse.stream).toHaveBeenCalledTimes(2);
+      expect(sse.headers?.Authorization).toBe('Bearer same-account-token');
+      unmount();
+    });
   });
 
   it('a cancel or unmount clears the status', () => {

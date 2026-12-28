@@ -20,6 +20,7 @@ import {
   useState,
 } from 'react';
 import { useTheme } from '@librechat/client';
+import type { LocalStorageKey } from 'librechat-data-provider';
 import type { ReactNode } from 'react';
 import type { Appearance, AppearanceField, ModeChoice, ThemeChoice } from './appearance';
 import {
@@ -31,6 +32,7 @@ import {
   providerAppearance,
   readStored,
 } from './appearance';
+import { saveLocalStorageItem } from '~/utils/localStorage';
 import { useGetStartupConfig } from '~/data-provider';
 
 type Source = 'user' | 'server';
@@ -68,9 +70,9 @@ const storage = {
       return null;
     }
   },
-  set: (key: string, value: string) => {
+  set: (key: LocalStorageKey, value: string) => {
     try {
-      window.localStorage.setItem(key, value);
+      saveLocalStorageItem(key, value);
     } catch {
       // Storage is optional; the server keeps a signed-in person's choice.
     }

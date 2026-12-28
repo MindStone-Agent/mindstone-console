@@ -3430,11 +3430,10 @@ export default function useResumableSSE(
         // Check for 401 and try to refresh token (same pattern as useSSE)
         if (responseCode === 401) {
           try {
-            const refreshResponse = await request.refreshToken();
-            if (!isCurrentSubscription()) {
+            const newToken = await request.refreshTokenForTab();
+            if (!isCurrentSubscription() || request.isFreshLoadPending()) {
               return;
             }
-            const newToken = refreshResponse?.token ?? '';
             if (!newToken) {
               throw new Error('Token refresh failed.');
             }
@@ -3443,7 +3442,6 @@ export default function useResumableSSE(
               ...generationProtocolHeaders(),
               Authorization: `Bearer ${newToken}`,
             };
-            request.dispatchTokenUpdatedEvent(newToken);
             sse.stream();
             return;
           } catch (error) {

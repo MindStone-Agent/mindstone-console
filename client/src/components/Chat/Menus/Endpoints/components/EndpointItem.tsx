@@ -11,7 +11,11 @@ import {
 } from 'librechat-data-provider';
 import type { TModelSpec } from 'librechat-data-provider';
 import type { Endpoint } from '~/common';
-import { MINDSTONE_ENDPOINT, mindStoneOnlyModel } from '~/hooks/Endpoint/useMindStoneModelNames';
+import {
+  MINDSTONE_ENDPOINT,
+  isOwnAgentModel,
+  mindStoneOnlyModel,
+} from '~/hooks/Endpoint/useMindStoneModelNames';
 import { renderEndpointModels, VIRTUALIZE_THRESHOLD } from './EndpointModelItem';
 import { CustomMenu as Menu, CustomMenuItem as MenuItem } from '../CustomMenu';
 import { useAuthContext, useFavorites, useLocalize } from '~/hooks';
@@ -235,17 +239,51 @@ function EndpointMenuContent({
   const precedingOptionCount = endpointSpecs.length;
   const isVirtualized = renderedModels.length > VIRTUALIZE_THRESHOLD;
   const listboxSetSize = isVirtualized ? precedingOptionCount + renderedModels.length : undefined;
-  const agentPicker = isAdmin && endpoint.value === MINDSTONE_ENDPOINT;
+  const isMindStone = endpoint.value === MINDSTONE_ENDPOINT;
+  const agentPicker = isAdmin && isMindStone;
+  /**
+   * The caller's own agents (console #268), which the gateway lists to their owner only. For an Admin they follow
+   * the configured agents in "Your agents"; for anyone else they are the "Your agents" group, after the agents
+   * the caller may use that aren't theirs. A list long enough to be windowed is kept as one list.
+   */
+  const ownModels = isMindStone ? renderedModels.filter(isOwnAgentModel) : [];
+  const otherModels =
+    ownModels.length > 0
+      ? renderedModels.filter((model) => !isOwnAgentModel(model))
+      : renderedModels;
+  const ownGroup = !agentPicker && ownModels.length > 0 && !isVirtualized;
 
-  const models = (
+  const yourAgents = (rows: React.ReactNode) => (
+    <ComboboxGroup data-testid="mindstone-your-agents">
+      <ComboboxGroupLabel className="cursor-default px-2 pb-1 pt-2 text-xs font-medium text-text-secondary">
+        {localize('com_mindstone_picker_your_agents')}
+      </ComboboxGroupLabel>
+      {rows}
+    </ComboboxGroup>
+  );
+  const modelRows = (rows: string[], preceding: number) => (
     <EndpointModels
       endpoint={endpoint}
-      renderedModels={renderedModels}
+      renderedModels={rows}
       endpointIndex={endpointIndex}
       searchValue={searchValue}
-      precedingOptionCount={precedingOptionCount}
+      precedingOptionCount={preceding}
     />
   );
+
+  let models: React.ReactNode;
+  if (agentPicker) {
+    models = yourAgents(modelRows([...otherModels, ...ownModels], precedingOptionCount));
+  } else if (ownGroup) {
+    models = (
+      <>
+        {modelRows(otherModels, precedingOptionCount)}
+        {yourAgents(modelRows(ownModels, precedingOptionCount + otherModels.length))}
+      </>
+    );
+  } else {
+    models = modelRows(renderedModels, precedingOptionCount);
+  }
 
   return (
     <>
@@ -258,16 +296,7 @@ function EndpointMenuContent({
           setSize={listboxSetSize}
         />
       ))}
-      {agentPicker ? (
-        <ComboboxGroup data-testid="mindstone-your-agents">
-          <ComboboxGroupLabel className="cursor-default px-2 pb-1 pt-2 text-xs font-medium text-text-secondary">
-            {localize('com_mindstone_picker_your_agents')}
-          </ComboboxGroupLabel>
-          {models}
-        </ComboboxGroup>
-      ) : (
-        models
-      )}
+      {models}
       {/* Last, whatever the search: it is not an agent, so the search never hides it. */}
       {agentPicker && <MindStoneNewAgentRow />}
     </>
@@ -380,9 +409,15 @@ export function EndpointItem({ endpoint, endpointIndex }: EndpointItemProps) {
 
   // MindStone with one agent: the row selects it, with no menu of one inside (#56).
   // Specs grouped under the endpoint are listed in that menu, so it stays when there are any.
-  // An Admin keeps the menu too: New agent is in it (#250).
+  // An Admin keeps the menu too: New agent is in it (#250). So does a caller with an agent of
+  // their own: it is listed under "Your agents" (console #268).
   const hasGroupedSpecs = (modelSpecs ?? []).some((spec) => spec.group === endpoint.value);
-  const onlyModel = hasGroupedSpecs || isAdmin ? undefined : mindStoneOnlyModel(endpoint);
+  // From the whole list, not only the named rows: before the first names answer an owner still gets the menu.
+  const ownsAgent =
+    endpoint.ownsAgent === true ||
+    (endpoint.models ?? []).some((model) => isOwnAgentModel(model.name));
+  const onlyModel =
+    hasGroupedSpecs || isAdmin || ownsAgent ? undefined : mindStoneOnlyModel(endpoint);
   // That row is the agent's: its name, as on the selected-model button, and its description.
   const onlyName = onlyModel ? (endpoint.modelNames?.[onlyModel] ?? endpoint.label) : undefined;
   /** Plain text, shown as text: never parsed as markup. */

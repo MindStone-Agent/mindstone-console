@@ -6,6 +6,7 @@ import { RecoilRoot, useRecoilState, useRecoilValue, useSetRecoilState } from 'r
 import { MCPServerDefinition } from '../useMCPServerManager';
 import { ephemeralAgentByConvoId } from '~/store';
 import { setTimestamp } from '~/utils/timestamps';
+import { ownTabStorage } from 'test/storageOwner';
 import { useMCPSelect } from '../useMCPSelect';
 
 // Mock dependencies
@@ -57,6 +58,7 @@ describe('useMCPSelect', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
+    ownTabStorage();
     mockStartupConfig = undefined;
   });
 

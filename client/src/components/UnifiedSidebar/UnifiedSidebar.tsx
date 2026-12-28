@@ -1,6 +1,7 @@
 import { useCallback, useState, useEffect, useRef, memo } from 'react';
 import { useForm } from 'react-hook-form';
 import { useMediaQuery } from '@librechat/client';
+import { LocalStorageKeys } from 'librechat-data-provider';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import type { ChatFormValues } from '~/common';
@@ -19,6 +20,7 @@ import { MobileHeader, MobileBottomBar, MobileShortcutTargets } from './mobile';
 import useUnifiedSidebarLinks from '~/hooks/Nav/useUnifiedSidebarLinks';
 import MindStonePanelSync from '~/components/MindStone/PanelSync';
 import useSidebarToggle from '~/hooks/Nav/useSidebarToggle';
+import { saveLocalStorageItem } from '~/utils/localStorage';
 import useSidebarState from '~/hooks/Nav/useSidebarState';
 import { useChatHelpers, useLocalize } from '~/hooks';
 import SidePanelNav from '~/components/SidePanel/Nav';
@@ -26,7 +28,7 @@ import Sidebar from './Sidebar';
 import { cn } from '~/utils';
 
 function getInitialWidth(): number {
-  const saved = localStorage.getItem('side:width');
+  const saved = localStorage.getItem(LocalStorageKeys.SIDEBAR_WIDTH);
   return saved ? Math.max(Number(saved), EXPANDED_MIN) : EXPANDED_MIN;
 }
 
@@ -126,7 +128,7 @@ function UnifiedSidebar() {
       setIsResizing(false);
       resizeHandlers.current = null;
       setSidebarWidth((w) => {
-        localStorage.setItem('side:width', String(Math.round(w)));
+        saveLocalStorageItem(LocalStorageKeys.SIDEBAR_WIDTH, String(Math.round(w)));
         return w;
       });
       document.removeEventListener('mousemove', move);
@@ -144,7 +146,7 @@ function UnifiedSidebar() {
         direction === 'shrink'
           ? Math.max(w - 20, EXPANDED_MIN)
           : Math.min(w + 20, window.innerWidth * 0.4);
-      localStorage.setItem('side:width', String(Math.round(next)));
+      saveLocalStorageItem(LocalStorageKeys.SIDEBAR_WIDTH, String(Math.round(next)));
       return next;
     });
   }, []);

@@ -1,12 +1,15 @@
 import { Provider } from 'jotai';
 import { act, renderHook } from '@testing-library/react';
 import { useWorkspacePreferences } from '../workspacePreferences';
+import { ownTabStorage } from 'test/storageOwner';
 
 const mockUser = { id: 'user-a', tenantId: 'tenant-a' };
 jest.mock('~/hooks/AuthContext', () => ({ useAuthContext: () => ({ user: mockUser }) }));
 
 beforeEach(() => {
   localStorage.clear();
+  /** The preferences are kept for one account: saved while this tab owns the browser's saved data. */
+  ownTabStorage();
   mockUser.id = 'user-a';
   mockUser.tenantId = 'tenant-a';
 });

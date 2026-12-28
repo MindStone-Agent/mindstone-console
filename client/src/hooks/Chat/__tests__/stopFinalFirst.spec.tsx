@@ -8,6 +8,7 @@ import type { TConversation, TMessage, TSubmission } from 'librechat-data-provid
 import type { QueuedMessage, RunEnd } from '~/store/families';
 import { getDraft, getConversationDraftId } from '~/utils/drafts';
 import useEventHandlers from '~/hooks/SSE/useEventHandlers';
+import { ownTabStorage } from 'test/storageOwner';
 import { buildFinalRunEnd } from '~/utils/steer';
 import useChatHelpers from '../useChatHelpers';
 import useQueueDrain from '../useQueueDrain';
@@ -357,6 +358,7 @@ describe('early abort with the FINAL handled before the abort response (#100)', 
     mockAbortMutateAsync.mockReset();
     mockLoggerWarn.mockReset();
     localStorage.clear();
+    ownTabStorage();
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
   });
 

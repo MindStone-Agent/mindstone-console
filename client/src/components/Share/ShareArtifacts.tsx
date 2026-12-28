@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, useMemo } from 'react';
 import { useRecoilValue } from 'recoil';
+import { LocalStorageKeys } from 'librechat-data-provider';
 import {
   useMediaQuery,
   ResizablePanel,
@@ -9,14 +10,15 @@ import {
 import type { TMessage } from 'librechat-data-provider';
 import type { ArtifactsContextValue } from '~/Providers';
 import { ArtifactsProvider, EditorProvider } from '~/Providers';
+import { saveLocalStorageItem } from '~/utils/localStorage';
 import { getLatestText } from '~/utils';
 import store from '~/store';
 
 const Artifacts = lazy(() => import('~/components/Artifacts/Artifacts'));
 
 const DEFAULT_ARTIFACT_PANEL_SIZE = 40;
-const SHARE_ARTIFACT_PANEL_STORAGE_KEY = 'share:artifacts-panel-size';
-const SHARE_ARTIFACT_PANEL_DEFAULT_KEY = 'share:artifacts-panel-size-default';
+const SHARE_ARTIFACT_PANEL_STORAGE_KEY = LocalStorageKeys.SHARE_ARTIFACTS_PANEL_SIZE;
+const SHARE_ARTIFACT_PANEL_DEFAULT_KEY = LocalStorageKeys.SHARE_ARTIFACTS_PANEL_SIZE_DEFAULT;
 
 /**
  * Gets the initial artifact panel size from localStorage or returns default
@@ -30,7 +32,7 @@ const getInitialArtifactPanelSize = () => {
   const storedDefault = window.localStorage.getItem(SHARE_ARTIFACT_PANEL_DEFAULT_KEY);
 
   if (storedDefault !== defaultSizeString) {
-    window.localStorage.setItem(SHARE_ARTIFACT_PANEL_DEFAULT_KEY, defaultSizeString);
+    saveLocalStorageItem(SHARE_ARTIFACT_PANEL_DEFAULT_KEY, defaultSizeString);
     window.localStorage.removeItem(SHARE_ARTIFACT_PANEL_STORAGE_KEY);
     return DEFAULT_ARTIFACT_PANEL_SIZE;
   }
@@ -93,7 +95,7 @@ export function ShareArtifactsContainer({
     }
     setArtifactPanelSize(newSize);
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem(SHARE_ARTIFACT_PANEL_STORAGE_KEY, newSize.toString());
+      saveLocalStorageItem(SHARE_ARTIFACT_PANEL_STORAGE_KEY, newSize.toString());
     }
   };
 

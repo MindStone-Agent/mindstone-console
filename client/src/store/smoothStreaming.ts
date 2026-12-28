@@ -1,3 +1,4 @@
+import { LocalStorageKeys } from 'librechat-data-provider';
 import { createStorageAtom } from './jotai-utils';
 
 const DEFAULT_SMOOTH_STREAMING = true;
@@ -8,6 +9,6 @@ const DEFAULT_SMOOTH_STREAMING = true;
  * animation is disabled under `prefers-reduced-motion`.
  */
 export const smoothStreamingAtom = createStorageAtom<boolean>(
-  'smoothStreaming',
+  LocalStorageKeys.SMOOTH_STREAMING,
   DEFAULT_SMOOTH_STREAMING,
 );
