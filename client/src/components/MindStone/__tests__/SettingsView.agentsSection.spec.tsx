@@ -3,7 +3,8 @@
  * (MindStone-Agent #534); the Models page shows each agent's model and sets the available models.
  */
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient } from 'test/queryClient';
 import SettingsView from '../SettingsView';
 
 const mockLocalize = (key: string) => key;
@@ -49,7 +50,7 @@ afterEach(() => {
 });
 
 function renderPage() {
-  return render(
+  return renderWithQueryClient(
     <MemoryRouter>
       <SettingsView />
     </MemoryRouter>,
