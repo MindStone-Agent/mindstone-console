@@ -1213,6 +1213,7 @@ test.describe('a short token life', () => {
     await page.waitForURL(/\/c\/[0-9a-f-]{36}$/, { timeout: 60_000 });
     await page.waitForTimeout(3_000);
     await markDocument(page);
+    // Her text is typed after a setup wait, and Send is clicked only while the page is still hers.
     // Setup, not a check: her page has finished loading and its message box takes text. A page
     // still loading times out here as an error, never as a pass or a leak.
     await page.waitForFunction(
