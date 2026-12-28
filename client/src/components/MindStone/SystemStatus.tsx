@@ -104,6 +104,10 @@ const SECRET_SHAPES: RegExp[] = [
   /\bxox[abprs]-[A-Za-z0-9-]{10,}/g, // Slack tokens
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g, // GitHub tokens
   /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
+  // No boundaries on these two: a secret before a full stop, or a JWT after "_" or a digit, is still masked, and
+  // masking a longer run around one is safe.
+  /[A-Za-z0-9_~.-]{3}\dQ~[A-Za-z0-9_~.-]{31,34}/g, // Microsoft Entra client secret
+  /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, // a JWT (a Bot Connector token)
 ];
 const masked = (value: unknown): string => {
   let out = text(value).replace(/(\/\/)[^/\s@]+@/g, '$1***@'); // URL user info
@@ -114,6 +118,8 @@ const masked = (value: unknown): string => {
   }
   return out;
 };
+/** The same masking, for other cards that show gateway text (the Teams card, MindStone-Agent #405). */
+export const maskedStatusText = masked;
 const count = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : 0;
 const n = (value: unknown) => new Intl.NumberFormat().format(count(value));

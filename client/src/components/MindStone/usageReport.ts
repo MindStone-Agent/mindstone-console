@@ -265,16 +265,61 @@ export async function downloadExport(
 /** At most this many day pages (500 days each) are read for a week or month view. */
 export const MAX_DAY_PAGES = 20;
 
-/** Every day group within the filter, newest first, following the gateway's cursor. */
-export async function fetchAllDays(filter: UsageFilter): Promise<{
+/**
+ * Day pages started in any one second. The page's requests share the signed-in user's 10 a second
+ * (api/server/middleware/limiters/mindstoneUserLimiter.js); 500 is the gateway's largest page, so a long
+ * range is paced instead: at most half the budget, leaving the rest for the page's other requests.
+ */
+export const DAY_PAGES_PER_SECOND = 5;
+
+/** True when the Console's per-user limit refused the request (429, or its own code). */
+export function isRateLimited(error: unknown): boolean {
+  const response = (error as { response?: { status?: number; data?: { code?: unknown } } })
+    ?.response;
+  return response?.status === 429 || response?.data?.code === 'rate_limited';
+}
+
+/**
+ * Waits until a day page may start, then logs its start in `started`: no more than DAY_PAGES_PER_SECOND
+ * starts in any second, across every read that shares the log. True when the page may be asked for; false,
+ * without logging a start, for a read that is no longer wanted, so it takes no slot.
+ */
+async function startPage(started: number[], superseded: () => boolean): Promise<boolean> {
+  for (;;) {
+    // A read no longer wanted neither asks nor takes a start from the reads that are.
+    if (superseded()) return false;
+    const now = Date.now();
+    while (started.length > 0 && started[0] <= now - 1000) started.shift();
+    if (started.length < DAY_PAGES_PER_SECOND) {
+      started.push(now);
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, started[0] + 1000 - now));
+  }
+}
+
+/**
+ * Every day group within the filter, newest first, following the gateway's cursor. `started` is the log
+ * of page starts the pace is kept by; reads that share one share the pace.
+ * Null when the read was superseded before its first page; a read superseded later returns the pages it
+ * had, which the caller drops.
+ */
+export async function fetchAllDays(
+  filter: UsageFilter,
+  /** True once the answer is no longer wanted (another view was chosen): no further page is asked for. */
+  superseded: () => boolean = () => false,
+  started: number[] = [],
+): Promise<{
   summary: UsageSummary;
   groups: UsageGroup[];
   truncated: boolean;
-}> {
+} | null> {
+  if (!(await startPage(started, superseded))) return null;
   let summary = await fetchSummary(filter, 'day', { sort: 'key', limit: 500 });
   const groups = [...(summary.groups ?? [])];
   let pages = 1;
   while (summary.next && pages < MAX_DAY_PAGES) {
+    if (!(await startPage(started, superseded))) break;
     const page = await fetchSummary(filter, 'day', {
       sort: 'key',
       limit: 500,

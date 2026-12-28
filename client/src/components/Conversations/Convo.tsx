@@ -12,6 +12,7 @@ import {
   usePinConversationMutation,
   useUpdateConversationMutation,
 } from '~/data-provider';
+import { useMindStoneAgentName } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { useNavigateToConvo, useLocalize, useShiftKey } from '~/hooks';
 import ConversationEndpointIcon from './ConversationEndpointIcon';
 import { focusableInRow, resolveRowBeside } from './focus';
@@ -52,6 +53,8 @@ function Conversation({
 }: ConversationProps) {
   const params = useParams();
   const localize = useLocalize();
+  /** The agent a MindStone conversation is with, read out with the row (MindStone-Agent #417). */
+  const agentName = useMindStoneAgentName(conversation.endpoint, conversation.model);
   const { showToast } = useToastContext();
   const { navigateToConvo } = useNavigateToConvo();
   const currentConvoId = useMemo(() => params.conversationId, [params.conversationId]);
@@ -356,6 +359,7 @@ function Conversation({
           isSmallScreen={isSmallScreen}
           localize={localize}
           keyShortcuts={keyShortcuts}
+          agentName={agentName?.full}
         >
           <ConversationEndpointIcon conversation={conversation} size={20} context="menu-item" />
         </ConvoLink>

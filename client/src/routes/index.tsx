@@ -8,7 +8,9 @@ import {
   RequestPasswordReset,
 } from '~/components/Auth';
 import AppearanceServerSync from '~/components/MindStone/appearance/AppearanceServerSync';
+import MindStoneNewAgentView from '~/components/MindStone/agents/NewAgentView';
 import MindStoneDiagnosticsView from '~/components/MindStone/DiagnosticsView';
+import MindStoneAgentDetailView from '~/components/MindStone/AgentDetailView';
 import MindStoneOnboardingView from '~/components/MindStone/OnboardingView';
 import MindStoneApprovalsView from '~/components/MindStone/ApprovalsView';
 import MindStoneDocumentsView from '~/components/MindStone/DocumentsView';
@@ -16,6 +18,7 @@ import MindStoneProvidersView from '~/components/MindStone/ProvidersView';
 import MindStoneSettingsView from '~/components/MindStone/SettingsView';
 import MindStonePersonasView from '~/components/MindStone/PersonasView';
 import MindStoneSecretsView from '~/components/MindStone/SecretsView';
+import MindStoneAgentsView from '~/components/MindStone/AgentsView';
 import MindStoneModelsView from '~/components/MindStone/ModelsView';
 import MindStoneSkillsView from '~/components/MindStone/SkillsView';
 import MindStoneMemoryView from '~/components/MindStone/MemoryView';
@@ -242,6 +245,39 @@ export const router = createBrowserRouter(
               element: (
                 <MindStoneAdminRoute>
                   <MindStoneMcpView />
+                </MindStoneAdminRoute>
+              ),
+            },
+            {
+              /** MindStone agents (console #203, #249): the configured agents, with New agent, Edit and Remove. The server routes enforce admin. */
+              path: 'mindstone/agents',
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneAgentsView />
+                </MindStoneAdminRoute>
+              ),
+            },
+            {
+              /**
+               * MindStone > Agents > New agent (console #249): the agent form in the Admin scope. Only the exact
+               * path opens it (React Router would match "New" and "NEW" too), and an agent whose id is "new" in
+               * any case gets an encoded segment (agentPathSegment), so its own page stays reachable. The server
+               * routes enforce admin.
+               */
+              path: 'mindstone/agents/new',
+              caseSensitive: true,
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneNewAgentView />
+                </MindStoneAdminRoute>
+              ),
+            },
+            {
+              /** MindStone agent detail (console #203, #249): one configured agent, with Edit, Change model and Remove. The server routes enforce admin. */
+              path: 'mindstone/agents/:agentId',
+              element: (
+                <MindStoneAdminRoute>
+                  <MindStoneAgentDetailView />
                 </MindStoneAdminRoute>
               ),
             },

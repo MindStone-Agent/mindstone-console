@@ -235,6 +235,8 @@ export default function MindStoneMcpView() {
       // nor another one that sends this secret. A save that may have gone through (no answer, a
       // gateway fault) leaves the token where it is, and the admin is told it is there.
       let kept = stored;
+      // Why the gateway refused to delete the token, in its own words, shown with the note that it is kept.
+      let keptBecause: string | undefined;
       if (stored && refused) {
         try {
           const current = await request.get<McpInfo>(`${BASE}/mcp`);
@@ -242,14 +244,23 @@ export default function MindStoneMcpView() {
           if (
             !current.servers.some((server) => server.id === serverName || server.secret === secret)
           ) {
-            await request.delete(`${BASE}/secrets/${encodeURIComponent(secret)}`);
-            kept = false;
+            try {
+              await request.delete(`${BASE}/secrets/${encodeURIComponent(secret)}`);
+              kept = false;
+            } catch (removeError) {
+              keptBecause = errorText(removeError);
+            }
           }
         } catch {
           kept = true;
         }
       }
-      fail(error, kept ? localize('com_mindstone_mcp_token_kept', { 0: secret }) : undefined);
+      // Left out when it repeats the server save's refusal.
+      const keptWhy = keptBecause && keptBecause !== errorText(error) ? ` ${keptBecause}` : '';
+      fail(
+        error,
+        kept ? `${localize('com_mindstone_mcp_token_kept', { 0: secret })}${keptWhy}` : undefined,
+      );
       if (!refused) {
         // What happened isn't known: show the list as it is now.
         await load(true);

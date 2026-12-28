@@ -27,6 +27,7 @@ const {
   apiNotFound,
   applyCspNonce,
   createCspPolicy,
+  configuredIconUrls,
   shellCacheHeaders,
   escapeHtmlAttribute,
   ErrorController,
@@ -56,7 +57,16 @@ const {
   createCodeApiUploadRegistry,
   cacheConfig,
   createClusteredFileSweep,
+  loadMindStoneIdentityKey,
 } = require('@librechat/api');
+
+/**
+ * The MindStone identity signing key (MindStone-Agent #394): read here, before any worker is forked, and the variable
+ * is left empty in process.env. Each worker inherits the empty variable; its own dotenv loads don't override a variable
+ * that is set, so a worker has no key and signs nothing, and a gateway that checks signed identity refuses its requests.
+ * MindStone installs run api/server/index.js.
+ */
+const identityKeyAtStart = loadMindStoneIdentityKey();
 const { connectDb, indexSync } = require('~/db');
 const initializeOAuthReconnectManager = require('./services/initializeOAuthReconnectManager');
 const { capabilityContextMiddleware } = require('./middleware/roles/capabilities');
@@ -87,6 +97,7 @@ const staticCache = require('./utils/staticCache');
 const optionalJwtAuth = require('./middleware/optionalJwtAuth');
 const noIndex = require('./middleware/noIndex');
 const routes = require('./routes');
+const { mountMindStoneRoutes } = require('./routes/mindstoneMounts');
 const agentEventMethods = require('~/models');
 
 /** Route admin file-config MIME patterns through a linear-time engine (ReDoS-safe) on upload. */
@@ -190,6 +201,11 @@ const flushRedisCache = async () => {
  */
 if (cluster.isMaster) {
   logger.info(wrapLogMessage(`Master ${process.pid} is starting...`));
+  if (identityKeyAtStart === 'loaded') {
+    logger.warn(
+      "[mindstone] this cluster entry's workers get an empty MINDSTONE_IDENTITY_SIGNING_KEY, so their requests to the MindStone gateway are not signed. Run api/server/index.js to sign.",
+    );
+  }
   logger.info(`Spawning ${workers} workers to simulate multi-pod environment`);
 
   let activeWorkers = 0;
@@ -547,7 +563,9 @@ if (cluster.isMaster) {
 
     indexHTML = injectAppTitle(indexHTML, process.env.APP_TITLE);
 
-    const cspPolicy = createCspPolicy();
+    const cspPolicy = createCspPolicy(process.env, {
+      imageUrls: configuredIconUrls(baseAppConfig),
+    });
     const shellCache = shellCacheHeaders(cspPolicy != null);
 
     const sendIndexHtml = (req, res) => {
@@ -667,7 +685,8 @@ if (cluster.isMaster) {
     app.use('/api/roles', routes.roles);
     app.use('/api/agents', routes.agents);
     app.use('/api/banner', routes.banner);
-    app.use('/api/mindstone', routes.mindstone);
+    /** A User's own agents (#267) ahead of the Admin pages, whose role check would take the path. */
+    mountMindStoneRoutes(app, routes);
     app.use('/api/memories', routes.memories);
     app.use('/api/schedules', rejectScheduleWritesUntilReady, routes.schedules);
     app.use('/api/permissions', routes.accessPermissions);

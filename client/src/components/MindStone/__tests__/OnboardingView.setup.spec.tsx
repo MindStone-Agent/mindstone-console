@@ -25,11 +25,20 @@ const mockLocalize = (key: string, values?: Record<string, string>) =>
 jest.mock('~/hooks', () => ({
   useLocalize: () => mockLocalize,
 }));
+/** The chat page's conversation, which Start a chat clears so it opens a new chat. */
+const mockClearChat = jest.fn();
+jest.mock('../setupChatReady', () => ({
+  useSetupChatLists: () => undefined,
+  useClearSetupChat: () => mockClearChat,
+}));
 
 const BASE = '/api/mindstone/admin';
 const DONE = { done: true, detail: 'done' };
 const NOT_DONE = { done: false, detail: 'not done' };
 const CHECK_OK = { ok: true, providerId: 'ollama', model: 'nomic-embed-text', dimensions: 768 };
+/** The gateway's 409 (name_folded) when storing a secret whose name another stored secret's name folds onto. */
+const nameFolded = (name: string) =>
+  `another stored secret's name differs from ${name} only in case or in letters the gateway host's filesystem treats as the same; remove or rename that one on the gateway host, then store this one`;
 
 let steps: Record<string, { done: boolean; detail: string; skipped?: boolean }>;
 let advancedSettings: boolean;
@@ -38,7 +47,12 @@ let statusFails: boolean;
 
 function ChatProbe() {
   const location = useLocation();
-  return <p data-testid="chat-page">{location.search}</p>;
+  return (
+    <>
+      <p data-testid="chat-page">{location.search}</p>
+      <p data-testid="chat-state">{JSON.stringify(location.state ?? null)}</p>
+    </>
+  );
 }
 
 function renderAt(step?: string) {
@@ -559,6 +573,23 @@ describe('connectors step', () => {
     expect(screen.getByLabelText('com_mindstone_onb_bot_token')).toHaveValue('');
   });
 
+  it("shows the gateway's sentence when it refuses to store the token (409), and saves nothing more", async () => {
+    mockPost.mockRejectedValue({
+      response: { status: 409, data: { ok: false, error: nameFolded('telegram-bot.token') } },
+    });
+    await openTelegram();
+    fireEvent.click(button('com_mindstone_onb_save_next'));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent(nameFolded('telegram-bot.token'));
+    expect(status).not.toHaveTextContent('com_mindstone_not_saved');
+    expect(mockPost.mock.calls[0][0]).toBe(`${BASE}/secrets/telegram-bot.token`);
+    expect(mockPatch).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('heading', { name: 'com_mindstone_onb_connectors_title' }),
+    ).toBeInTheDocument();
+  });
+
   it('Slack stores the bot and app-level tokens and references both', async () => {
     mockPost.mockResolvedValue({ ok: true });
     renderAt('connectors');
@@ -616,12 +647,66 @@ describe('connectors step', () => {
     renderAt('connectors');
     await screen.findByRole('heading', { name: 'com_mindstone_onb_connectors_title' });
     expect(screen.getByText('com_mindstone_onb_email_calendar')).toBeInTheDocument();
+    const docs = 'https://github.com/MindStone-Agent/MindStone-Agent/blob/main/docs/operations';
+    for (const [name, file] of [
+      ['com_mindstone_onb_test_steps', 'LIVE_UAT_RUNBOOK.md'],
+      ['com_mindstone_onb_email_docs', 'EMAIL_CONNECTOR.md'],
+      ['com_mindstone_onb_calendar_docs', 'CALENDAR_CONNECTOR.md'],
+    ]) {
+      const link = screen.getByRole('link', { name });
+      expect(link).toHaveAttribute('href', `${docs}/${file}`);
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noreferrer');
+    }
+    expect(screen.getByText('com_mindstone_onb_email_calendar')).toHaveTextContent(
+      'com_mindstone_onb_test_steps, com_mindstone_onb_email_docs, com_mindstone_onb_calendar_docs',
+    );
     fireEvent.click(button('com_mindstone_onb_skip'));
     expect(
       await screen.findByRole('heading', { name: 'com_mindstone_onb_about_title' }),
     ).toBeInTheDocument();
     expect(mockPost).not.toHaveBeenCalled();
     expect(mockPatch).not.toHaveBeenCalled();
+  });
+
+  it('offers Microsoft Teams with its own card: saving it stores the secret, moves on, and names it for the restart', async () => {
+    mockPost.mockResolvedValue({ ok: true });
+    mockPatch.mockResolvedValue({
+      ok: true,
+      changed: ['channels.teams.enabled'],
+      restartRequired: true,
+    });
+    renderAt('connectors');
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_connectors_title' });
+    fireEvent.click(screen.getByRole('radio', { name: 'com_mindstone_onb_connector_teams' }));
+    // The token connectors' fields and save are replaced by the Teams card.
+    expect(screen.queryByLabelText('com_mindstone_onb_bot_token')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'com_mindstone_onb_save_next' })).toBeNull();
+    const change = (testId: string, value: string) =>
+      fireEvent.change(screen.getByTestId(testId), { target: { value } });
+    change('ms-teams-app-id', '11111111-2222-3333-4444-555555555555');
+    change('ms-teams-tenant-id', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
+    change('ms-teams-secret', 'FAKE-teams-secret');
+    change('ms-teams-owners', '0f0f0f0f-1111-2222-3333-444444444444');
+    fireEvent.click(screen.getByTestId('ms-teams-save'));
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_about_title' });
+    expect(postsTo('secrets/teams-app.secret')).toEqual([
+      [`${BASE}/secrets/teams-app.secret`, { value: 'FAKE-teams-secret' }],
+    ]);
+    const [url, body] = mockPatch.mock.calls.at(-1) as [string, { teams: Record<string, unknown> }];
+    expect(url.startsWith(`${BASE}/config/channels`)).toBe(true);
+    expect(body.teams).toMatchObject({
+      enabled: true,
+      appId: '11111111-2222-3333-4444-555555555555',
+      tokenFile: 'secrets/teams-app.secret',
+      ownerSenders: ['0f0f0f0f-1111-2222-3333-444444444444'],
+    });
+    expect(JSON.stringify(body)).not.toContain('FAKE-teams-secret');
+    fireEvent.click(button('com_mindstone_onb_save_next'));
+    await screen.findByRole('heading', { name: 'com_mindstone_onb_done_title' });
+    expect(screen.getByTestId('ms-onb-finish-restart')).toHaveTextContent(
+      /^com_mindstone_onb_finish_restart com_mindstone_onb_connector_teams$/,
+    );
   });
 });
 
@@ -708,18 +793,23 @@ describe('about step and finish', () => {
     expect(screen.queryByRole('heading', { name: 'com_mindstone_onb_done_title' })).toBeNull();
   });
 
-  it('Start a chat opens a new chat that sends the first hello itself', async () => {
+  it('Start a chat opens a new chat that sends the first hello, from navigation state and not the address', async () => {
     mockPost.mockResolvedValue({ ok: true });
     renderAt('about');
     await screen.findByRole('heading', { name: 'com_mindstone_onb_about_title' });
     fireEvent.click(button('com_mindstone_onb_save_next'));
     await screen.findByRole('heading', { name: 'com_mindstone_onb_done_title' });
     expect(screen.getByText('com_mindstone_onb_say_hello')).toBeInTheDocument();
+    mockClearChat.mockClear();
     fireEvent.click(button('com_mindstone_onb_start_chat'));
     const chat = await screen.findByTestId('chat-page');
-    const query = new URLSearchParams(chat.textContent ?? '');
-    expect(query.get('prompt')).toBe('com_mindstone_onb_first_message');
-    expect(query.get('submit')).toBe('true');
+    // Nothing in the address: no prompt, no q, no submit.
+    expect(chat.textContent).toBe('');
+    expect(JSON.parse(screen.getByTestId('chat-state').textContent ?? 'null')).toEqual({
+      mindstoneSetupHello: true,
+    });
+    // The chat page's own conversation was cleared, so the chat it opened is a new one.
+    expect(mockClearChat).toHaveBeenCalledTimes(1);
     expect(postsTo('permissions/advanced')).toEqual([
       [`${BASE}/permissions/advanced`, { enabled: false }],
     ]);
@@ -907,6 +997,53 @@ describe('advanced settings running out mid-setup', () => {
 });
 
 describe('provider step', () => {
+  /** A hosted preset that takes a key, on top of the default stand-in. */
+  function withHostedPreset() {
+    const base = mockGet.getMockImplementation();
+    mockGet.mockImplementation(async (url: string) =>
+      url === `${BASE}/models`
+        ? {
+            presets: [
+              {
+                presetId: 'hosted',
+                providerId: 'hosted',
+                name: 'Hosted models',
+                baseUrl: 'https://models.example.test/v1',
+                needsKey: true,
+              },
+            ],
+            providers: [],
+            models: [],
+          }
+        : base?.(url),
+    );
+  }
+
+  it("shows the gateway's sentence when it refuses to store the key (409), and connects nothing", async () => {
+    withHostedPreset();
+    mockPost.mockRejectedValue({
+      response: { status: 409, data: { ok: false, error: nameFolded('hosted.key') } },
+    });
+    renderAt();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_onb_next' }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Hosted models' }));
+    fireEvent.change(screen.getByLabelText('com_mindstone_onb_api_key'), {
+      target: { value: 'sk-FAKE-key' },
+    });
+    fireEvent.click(button('com_mindstone_onb_connect'));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(1));
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent(nameFolded('hosted.key'));
+    expect(status).not.toHaveTextContent('com_mindstone_not_saved');
+    expect(mockPost.mock.calls[0]).toEqual([
+      `${BASE}/secrets/hosted.key`,
+      { value: 'sk-FAKE-key' },
+    ]);
+    expect(
+      screen.getByRole('heading', { name: 'com_mindstone_onb_provider_title' }),
+    ).toBeInTheDocument();
+  });
+
   it('clears a typed API key once the step is left without connecting', async () => {
     const base = mockGet.getMockImplementation();
     mockGet.mockImplementation(async (url: string) =>
@@ -938,6 +1075,39 @@ describe('provider step', () => {
     expect(screen.getByRole('radio', { name: 'Hosted models' })).toBeChecked();
     expect(key()).toHaveValue('');
     expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it('suggests MINDSTONE_OLLAMA_CLOUD_API_KEY for Ollama Cloud, as `mindstone config` does, and names OLLAMA_API_KEY too', async () => {
+    const base = mockGet.getMockImplementation();
+    mockGet.mockImplementation(async (url: string) =>
+      url === `${BASE}/models`
+        ? {
+            presets: [
+              {
+                presetId: 'ollama-cloud',
+                providerId: 'ollama-cloud',
+                name: 'Ollama Cloud',
+                baseUrl: 'https://ollama.com/v1',
+                needsKey: true,
+              },
+            ],
+            providers: [],
+            models: [],
+          }
+        : base?.(url),
+    );
+    renderAt();
+    fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_onb_next' }));
+    fireEvent.click(await screen.findByRole('radio', { name: 'Ollama Cloud' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'com_mindstone_onb_key_env' }));
+    expect(screen.getByLabelText('com_mindstone_onb_env_name')).toHaveAttribute(
+      'placeholder',
+      'MINDSTONE_OLLAMA_CLOUD_API_KEY',
+    );
+    const strings = english as Record<string, string>;
+    expect(strings.com_mindstone_onb_key_env).toBe(
+      'Use an environment variable on the gateway (MINDSTONE_OLLAMA_CLOUD_API_KEY or OLLAMA_API_KEY)',
+    );
   });
 });
 

@@ -89,6 +89,7 @@ const MessageRender = memo(function MessageRender({
     enterEdit,
     conversation,
     messageLabel,
+    messageLabelTitle,
     handleFeedback,
     handleContinue,
     latestMessageId,
@@ -158,6 +159,7 @@ const MessageRender = memo(function MessageRender({
       id={msg.messageId}
       icon={<MessageIcon iconData={iconData} assistant={assistant} agent={agent} />}
       label={messageLabel ?? ''}
+      labelTitle={messageLabelTitle}
       hoverLabel={getHeaderHoverLabel(
         hasConfiguredSender,
         agent?.model,

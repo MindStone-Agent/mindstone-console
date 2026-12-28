@@ -66,6 +66,7 @@ jest.mock('@librechat/api', () => {
     normalizeContextValue(req.id) ??
     normalizeContextValue(req.headers?.['x-request-id']) ??
     normalizeContextValue(req.headers?.['x-correlation-id']);
+  const refreshCloudFrontCookies = jest.fn((req, res, next) => next());
   return {
     isEnabled: jest.fn(() => false),
     recordRumProxyRequest: jest.fn(),
@@ -84,7 +85,9 @@ jest.mock('@librechat/api', () => {
         return null;
       }
     },
-    maybeRefreshCloudFrontAuthCookiesMiddleware: jest.fn((req, res, next) => next()),
+    /** The cookie step the sign-in check builds (console #364) is this one stand-in. */
+    maybeRefreshCloudFrontAuthCookiesMiddleware: refreshCloudFrontCookies,
+    createCloudFrontAuthCookieRefreshMiddleware: jest.fn(() => refreshCloudFrontCookies),
     tenantContextMiddleware: (req, res, next) => {
       const context = {
         tenantId: normalizeContextValue(req.user?.tenantId),

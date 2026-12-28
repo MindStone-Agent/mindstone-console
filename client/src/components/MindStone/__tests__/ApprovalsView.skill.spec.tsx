@@ -1,5 +1,6 @@
 import { MemoryRouter } from 'react-router-dom';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { renderWithQueryClient } from 'test/queryClient';
 import ApprovalsView from '../ApprovalsView';
 
 jest.mock('~/hooks', () => ({
@@ -60,7 +61,7 @@ describe('MindStone approvals: a skill the agent proposed in chat', () => {
   });
 
   async function openIt(shownSummary = SUMMARY.summary) {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <ApprovalsView />
       </MemoryRouter>,

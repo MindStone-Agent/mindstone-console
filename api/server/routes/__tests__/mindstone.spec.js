@@ -48,14 +48,25 @@ const ADMIN = 'access:admin';
 const READ = 'read:configs';
 const MANAGE = 'manage:configs';
 
+/**
+ * The callers. The Admin ones have the Admin role and differ in capabilities, which these tests pin; the role
+ * check (#391, C-1) is pinned by `userWithAdminCaps` and `customRoleWithAdminCaps`, who hold every capability
+ * but not the Admin role, and must never reach the gateway.
+ */
 const CALLERS = {
   none: undefined,
-  user: { id: 'u-user', capabilities: [] },
-  adminOnly: { id: 'u-admin-only', capabilities: [ADMIN] },
-  readOnly: { id: 'u-read', capabilities: [ADMIN, READ] },
-  manage: { id: 'u-manage', capabilities: [ADMIN, READ, MANAGE] },
-  noAdminAccess: { id: 'u-no-admin', capabilities: [READ, MANAGE] },
-  tenant: { id: 'u-tenant', tenantId: 't1', capabilities: [ADMIN, READ, MANAGE] },
+  user: { id: 'u-user', role: 'USER', capabilities: [] },
+  adminOnly: { id: 'u-admin-only', role: 'ADMIN', capabilities: [ADMIN] },
+  readOnly: { id: 'u-read', role: 'ADMIN', capabilities: [ADMIN, READ] },
+  manage: { id: 'u-manage', role: 'ADMIN', capabilities: [ADMIN, READ, MANAGE] },
+  noAdminAccess: { id: 'u-no-admin', role: 'ADMIN', capabilities: [READ, MANAGE] },
+  tenant: { id: 'u-tenant', role: 'ADMIN', tenantId: 't1', capabilities: [ADMIN, READ, MANAGE] },
+  userWithAdminCaps: { id: 'u-user-caps', role: 'USER', capabilities: [ADMIN, READ, MANAGE] },
+  customRoleWithAdminCaps: {
+    id: 'u-custom',
+    role: 'OPERATORS',
+    capabilities: [ADMIN, READ, MANAGE],
+  },
 };
 
 const ENDPOINTS = [
@@ -90,6 +101,7 @@ const ENDPOINTS = [
   { method: 'get', path: 'doctor', write: false },
   { method: 'get', path: 'tools/shell', write: false },
   { method: 'put', path: 'tools/shell', write: true },
+  { method: 'post', path: 'connectors/teams/test', write: true },
   { method: 'get', path: 'logs', write: false },
   { method: 'get', path: 'approvals', write: false },
   { method: 'get', path: 'approvals/0b5e7c1a-1111-4222-8333-444455556666', write: false },
@@ -111,6 +123,10 @@ const ENDPOINTS = [
   { method: 'post', path: 'skills/weekly-report/disable', write: true },
   { method: 'post', path: 'skills/weekly-report/enable', write: true },
   { method: 'post', path: `skills/${'a'.repeat(64)}/disable`, write: true },
+  // The upgraded install's skills note (MindStone-Agent #462): read it, trim or keep.
+  { method: 'get', path: 'skill-defaults', write: false },
+  { method: 'post', path: 'skill-defaults/trim', write: true },
+  { method: 'post', path: 'skill-defaults/keep', write: true },
   { method: 'post', path: 'onboarding/complete', write: true },
   { method: 'post', path: 'memory/check', write: true },
   { method: 'post', path: 'memory/pull', write: true },
@@ -170,6 +186,12 @@ const ENDPOINTS = [
   // USER.md from Settings (MindStone-Agent #140).
   { method: 'get', path: 'user', write: false },
   { method: 'patch', path: 'user', write: true },
+  // The Agents page (MindStone-Agent #534); the id rule and the rest are in mindstoneAgentsProxy.spec.js.
+  { method: 'get', path: 'agents', write: false },
+  { method: 'get', path: 'agents/options', write: false },
+  { method: 'post', path: 'agents', write: true },
+  { method: 'patch', path: 'agents/research_bot', write: true },
+  { method: 'delete', path: 'agents/research_bot', write: true },
 ];
 
 /** What each caller should get from an allowlisted endpoint. */
@@ -181,7 +203,10 @@ function expectedStatus(caller, endpoint) {
     caller === 'user' ||
     caller === 'adminOnly' ||
     caller === 'noAdminAccess' ||
-    caller === 'tenant'
+    caller === 'tenant' ||
+    // Every capability, but not the Admin role (#391, C-1): refused before the gateway.
+    caller === 'userWithAdminCaps' ||
+    caller === 'customRoleWithAdminCaps'
   ) {
     return 403;
   }
@@ -201,9 +226,18 @@ function gatewayAnswer(status, body, headers = {}) {
 
 describe('MindStone admin proxy', () => {
   let app;
+  /**
+   * One server for the requests below, bound to 127.0.0.1: supertest's own listen(0) per request binds "::", and
+   * with another local process on the same port number a request could reach that one instead (405s, hang-ups).
+   */
+  let proxyServer;
+  let savedAgent;
   let fetchMock;
   /** How much of the last request's body had been read when its answer was finished. */
   let bodyAtAnswer;
+  /** The last request the app saw, and how many listeners of each kind it had before the router ran. */
+  let lastRequest;
+  let listenersBefore;
   const savedEnv = {};
   const ENV = {
     MINDSTONE_GATEWAY_URL: 'http://gateway.test:19790/v1',
@@ -211,7 +245,7 @@ describe('MindStone admin proxy', () => {
     MINDSTONE_ADMIN_TOKEN: 'admin-token-synthetic',
   };
 
-  beforeAll(() => {
+  beforeAll(async () => {
     for (const [key, value] of Object.entries(ENV)) {
       savedEnv[key] = process.env[key];
       process.env[key] = value;
@@ -225,6 +259,10 @@ describe('MindStone admin proxy', () => {
       res.on('finish', () => {
         bodyAtAnswer = { complete: req.complete, parsed: req.body !== undefined };
       });
+      lastRequest = req;
+      listenersBefore = Object.fromEntries(
+        ['data', 'end', 'aborted', 'close', 'error'].map((name) => [name, req.listenerCount(name)]),
+      );
       const caller = req.get('x-test-caller');
       if (caller && CALLERS[caller]) {
         req.user = CALLERS[caller];
@@ -232,14 +270,27 @@ describe('MindStone admin proxy', () => {
       next();
     });
     app.use('/api/mindstone', router);
+    // Node's global agent keeps sockets alive, so a request could go out on a socket the server had just closed after
+    // an early answer (a refusal before the body arrived): a socket hang-up. Each request gets its own connection.
+    savedAgent = http.globalAgent;
+    http.globalAgent = new http.Agent({ keepAlive: false });
+    await new Promise((resolve) => {
+      proxyServer = app.listen(0, '127.0.0.1', resolve);
+    });
   });
 
-  afterAll(() => {
-    for (const [key, value] of Object.entries(savedEnv)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
+  afterAll(async () => {
+    // The agent and the env are put back even if the server never listened (close() would throw).
+    http.globalAgent = savedAgent;
+    try {
+      await new Promise((resolve) => proxyServer.close(resolve));
+    } finally {
+      for (const [key, value] of Object.entries(savedEnv)) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
       }
     }
   });
@@ -255,7 +306,7 @@ describe('MindStone admin proxy', () => {
   });
 
   function call(caller, { method, path }) {
-    const req = request(app)[method](`/api/mindstone/admin/${path}`);
+    const req = request(proxyServer)[method](`/api/mindstone/admin/${path}`);
     if (caller !== 'none') {
       req.set('x-test-caller', caller);
     }
@@ -420,6 +471,13 @@ describe('MindStone admin proxy', () => {
       ['put', 'tools/shellx'],
       ['put', 'tools/shell/x'],
       ['get', 'tools'],
+      // Microsoft Teams (MindStone-Agent #405): POST connectors/teams/test only; no other connector route.
+      ['get', 'connectors/teams/test'],
+      ['post', 'connectors/telegram/test'],
+      ['post', 'connectors/teams'],
+      ['post', 'connectors/teams/testx'],
+      ['post', 'connectors/teams/test/x'],
+      ['get', 'connectors'],
       // Diagnostics: GET doctor and logs only.
       ['get', 'doctorx'],
       ['get', 'doctor/x'],
@@ -496,6 +554,14 @@ describe('MindStone admin proxy', () => {
       ['post', 'skills/..%2Fconfig/enable'],
       ['post', `skills/${'a'.repeat(65)}/disable`],
       ['post', 'skills/drafts/x/disable'],
+      // The skills note (#462): GET the note, POST trim or keep, nothing else.
+      ['post', 'skill-defaults'],
+      ['get', 'skill-defaults/trim'],
+      ['delete', 'skill-defaults/keep'],
+      ['post', 'skill-defaults/trimx'],
+      ['post', 'skill-defaults/trim/x'],
+      ['post', 'skill-defaults/other'],
+      ['post', 'skill-defaults%2Ftrim'],
       ['patch', 'skills/drafts'],
       ['patch', 'skills/weekly-report'],
       ['delete', 'skills'],
@@ -773,8 +839,8 @@ describe('MindStone admin proxy', () => {
       expect(url).toBe(
         'http://gateway.test:19790/admin/personas/analyst/knowledgebases/notes/sources',
       );
-      expect(init.body.length).toBe(JSON.stringify(body).length);
-      expect(init.body === JSON.stringify(body)).toBe(true);
+      expect(init.body.length).toBe(Buffer.byteLength(JSON.stringify(body)));
+      expect(Buffer.from(JSON.stringify(body)).equals(init.body)).toBe(true);
     });
 
     it('takes its limit from the one constant, the gateway request limit', () => {
@@ -856,6 +922,374 @@ describe('MindStone admin proxy', () => {
       );
       expect(small.status).toBe(200);
       expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('a skill draft with files and its larger body (MindStone-Agent #403)', () => {
+    const DRAFTS = '/api/mindstone/admin/skills/drafts';
+    const MIB = 1024 * 1024;
+    const LIMIT = 12 * MIB;
+    /** A draft whose one file is `bytes` long once in base64 (the gateway decodes and checks it). */
+    const draft = (bytes) => ({
+      id: 'receipts',
+      label: 'Receipts',
+      description: 'Checks receipts',
+      instructions: '# Receipts',
+      files: [{ path: 'references/big.md', contentBase64: 'QUJD'.repeat(Math.ceil(bytes / 4)) }],
+    });
+
+    let server;
+    beforeAll(
+      () =>
+        new Promise((resolve) => {
+          server = app.listen(0, '127.0.0.1', resolve);
+        }),
+    );
+    // Kept alive, as a browser sends it: an answer that comes before the whole body has gone (401, 403,
+    // 413) is read while the proxy drops the rest.
+    const agent = new http.Agent({ keepAlive: true });
+    afterAll(() => {
+      agent.destroy();
+      return new Promise((resolve) => server.close(resolve));
+    });
+
+    /**
+     * A POST to the proxy. `chunked` sends no length, so only the running count can stop the read;
+     * `bytes` sends that many bytes of the given text; an answer before the whole body went is kept.
+     */
+    function post(path, caller, body, { chunked = false, bytes } = {}) {
+      const text = typeof body === 'string' ? body : JSON.stringify(body);
+      const payload = bytes === undefined ? Buffer.from(text) : Buffer.alloc(bytes, 'a');
+      return new Promise((resolve, reject) => {
+        let answered;
+        const req = http.request(
+          {
+            host: '127.0.0.1',
+            port: server.address().port,
+            path,
+            method: 'POST',
+            agent,
+            headers: {
+              'content-type': 'application/json',
+              ...(chunked ? {} : { 'content-length': payload.length }),
+              ...(caller === 'none' ? {} : { 'x-test-caller': caller }),
+            },
+          },
+          (res) => {
+            const chunks = [];
+            res.on('data', (chunk) => chunks.push(chunk));
+            res.on('end', () => {
+              let json;
+              try {
+                json = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+              } catch {
+                json = undefined;
+              }
+              answered = { status: res.statusCode, body: json };
+              resolve(answered);
+            });
+          },
+        );
+        // A refused upload can be cut off under the sender once the answer is out.
+        req.on('error', (error) => (answered ? resolve(answered) : reject(error)));
+        if (chunked) {
+          for (let at = 0; at < payload.length; at += 256 * 1024) {
+            req.write(payload.subarray(at, at + 256 * 1024));
+          }
+          req.end();
+        } else {
+          req.end(payload);
+        }
+      });
+    }
+
+    const until = async (check, ms = 3000) => {
+      const started = Date.now();
+      while (!check()) {
+        if (Date.now() - started > ms) {
+          throw new Error('timed out waiting');
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+    /** How the last request's draft read went (the reader keeps it on that request's res.locals). */
+    const draftRead = () => lastRequest?.res?.locals?.skillDraftRead;
+    /** This reader's listeners are gone from the request: none more than before the router ran. */
+    const listenersReleased = () =>
+      ['data', 'aborted', 'close', 'error'].every(
+        (name) => lastRequest.listenerCount(name) <= listenersBefore[name],
+      );
+
+    it('takes its limit from the one constant, the gateway request limit', () => {
+      expect(require('../mindstone').SKILL_DRAFT_BODY_BYTES).toBe(12582912);
+    });
+
+    it('forwards a draft with about 6 MiB of files intact (S1)', async () => {
+      const body = draft(6 * MIB);
+      const response = await post(DRAFTS, 'manage', body);
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(url).toBe('http://gateway.test:19790/admin/skills/drafts');
+      expect(init.method).toBe('POST');
+      expect(Buffer.from(JSON.stringify(body)).equals(init.body)).toBe(true);
+    });
+
+    it('forwards a small draft read by the same reader, and its answer', async () => {
+      const response = await post(DRAFTS, 'manage', draft(16));
+      expect(response.status).toBe(200);
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).files[0].path).toBe('references/big.md');
+      expect(draftRead().outcome).toBe('read');
+    });
+
+    it('refuses a declared length over the limit at once, reading none of it (S2)', async () => {
+      bodyAtAnswer = undefined;
+      const response = await post(DRAFTS, 'manage', '', { bytes: LIMIT + 1 });
+      expect(response.status).toBe(413);
+      expect(response.body).toEqual({
+        ok: false,
+        error:
+          'This skill is too large to send: a draft with files is at most 12 MiB as JSON (its files at most 8 MiB).',
+        code: 'request_too_large',
+      });
+      expect(bodyAtAnswer).toEqual({ complete: false, parsed: false });
+      expect(draftRead().maxHeld).toBe(0);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('stops a body sent without a length at 12 MiB + 1 byte, holding no more than the cap and one chunk (S2b)', async () => {
+      const response = await post(DRAFTS, 'manage', '', { bytes: LIMIT + 1, chunked: true });
+      expect(response.status).toBe(413);
+      expect(response.body.code).toBe('request_too_large');
+      const reads = draftRead();
+      expect(reads.outcome).toBe('too_large');
+      // The count ran up to the cap: it stopped there, not at a declared length.
+      expect(reads.maxHeld).toBeGreaterThan(LIMIT);
+      expect(reads.maxHeld).toBeLessThanOrEqual(LIMIT + 256 * 1024);
+      expect(fetchMock).toHaveBeenCalledTimes(0);
+      expect(listenersReleased()).toBe(true);
+    });
+
+    it('drops a body whose sender goes away part-way: no gateway request and no error (S2c)', async () => {
+      const unhandled = [];
+      const onError = (error) => unhandled.push(error);
+      process.on('unhandledRejection', onError);
+      process.on('uncaughtException', onError);
+      try {
+        lastRequest = undefined;
+        await new Promise((resolve) => {
+          const req = http.request({
+            host: '127.0.0.1',
+            port: server.address().port,
+            path: DRAFTS,
+            method: 'POST',
+            agent: false,
+            headers: {
+              'content-type': 'application/json',
+              'content-length': 8 * MIB,
+              'x-test-caller': 'manage',
+            },
+          });
+          req.on('error', () => resolve());
+          req.write(Buffer.alloc(MIB, 'a'), () => {
+            // Part of the body has gone: wait until the proxy is reading it, then go away.
+            until(() => (draftRead()?.maxHeld ?? 0) > 0).then(() => {
+              req.destroy();
+              resolve();
+            });
+          });
+        });
+        await until(() => draftRead()?.outcome === 'gone');
+        // A moment for anything that would come after: a forward, an error.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(listenersReleased()).toBe(true);
+        expect(unhandled).toEqual([]);
+      } finally {
+        process.removeListener('unhandledRejection', onError);
+        process.removeListener('uncaughtException', onError);
+      }
+    });
+
+    it.each([
+      ['none', 401],
+      ['user', 403],
+      ['adminOnly', 403],
+      ['readOnly', 403],
+      ['noAdminAccess', 403],
+      ['tenant', 403],
+      ['userWithAdminCaps', 403],
+      ['customRoleWithAdminCaps', 403],
+    ])(
+      'refuses a large draft from the caller "%s" with %i, without reading it (S3)',
+      async (caller, status) => {
+        bodyAtAnswer = undefined;
+        const response = await post(DRAFTS, caller, draft(6 * MIB));
+        expect([response.status, bodyAtAnswer]).toEqual([
+          status,
+          { complete: false, parsed: false },
+        ]);
+        expect(fetchMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it("passes the gateway's file refusal through as it came (S4)", async () => {
+      const refusal = {
+        ok: false,
+        error: 'the path "a/-rf" has a part that isn\'t allowed',
+        code: 'invalid_files',
+        path: 'a/-rf',
+      };
+      fetchMock.mockImplementationOnce(async () => gatewayAnswer(400, JSON.stringify(refusal)));
+      const response = await post(DRAFTS, 'manage', draft(16));
+      expect([response.status, response.body]).toEqual([400, refusal]);
+    });
+
+    it("passes the gateway's 403 on install through as it came (S4)", async () => {
+      const refusal = {
+        ok: false,
+        error: 'installing a skill needs the advanced-settings permission',
+      };
+      fetchMock.mockImplementationOnce(async () => gatewayAnswer(403, JSON.stringify(refusal)));
+      const response = await request(proxyServer)
+        .post('/api/mindstone/admin/skills/receipts/install')
+        .set('x-test-caller', 'manage')
+        .send({});
+      expect([response.status, response.body]).toEqual([403, refusal]);
+    });
+
+    it('keeps the app-wide limit on other spellings of the path (S5)', async () => {
+      for (const path of [
+        'skills/%64rafts',
+        'skills/drafts/',
+        'Skills/drafts',
+        'skills/drafts/x',
+      ]) {
+        const response = await post(`/api/mindstone/admin/${path}`, 'manage', draft(4 * MIB));
+        expect([path, response.status]).toEqual([path, 413]);
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("writes nothing to the Console's disk while it carries a draft (S6)", async () => {
+      const fs = require('fs');
+      const spies = [
+        jest.spyOn(fs, 'writeFile'),
+        jest.spyOn(fs, 'writeFileSync'),
+        jest.spyOn(fs, 'appendFile'),
+        jest.spyOn(fs, 'appendFileSync'),
+        jest.spyOn(fs, 'createWriteStream'),
+        jest.spyOn(fs, 'mkdir'),
+        jest.spyOn(fs, 'mkdirSync'),
+        jest.spyOn(fs, 'openSync'),
+        jest.spyOn(fs.promises, 'writeFile'),
+        jest.spyOn(fs.promises, 'mkdir'),
+        jest.spyOn(fs.promises, 'open'),
+      ];
+      try {
+        const response = await post(DRAFTS, 'manage', draft(2 * MIB));
+        expect(response.status).toBe(200);
+        for (const spy of spies) {
+          expect(spy).not.toHaveBeenCalled();
+        }
+      } finally {
+        for (const spy of spies) {
+          spy.mockRestore();
+        }
+      }
+    });
+
+    it('answers a body that is not JSON with fixed words, never the body', async () => {
+      const response = await post(DRAFTS, 'manage', '{"id":"<script>x</script>"');
+      expect(response.status).toBe(400);
+      expect(response.body).toEqual({
+        ok: false,
+        error: 'the request body is not valid JSON',
+        code: 'invalid_json',
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    describe('the reader on its own, for each way a sender can go away (S2c)', () => {
+      const { EventEmitter } = require('events');
+      /** A request as the reader sees one: a POST to skills/drafts, its body still arriving. */
+      function arriving() {
+        const req = new EventEmitter();
+        Object.assign(req, {
+          method: 'POST',
+          params: { path: ['skills', 'drafts'] },
+          headers: {},
+          complete: false,
+          body: undefined,
+          resume: jest.fn(),
+          destroy: jest.fn(),
+        });
+        const res = {
+          status: jest.fn(() => res),
+          json: jest.fn(() => res),
+          set: jest.fn(() => res),
+          locals: {},
+        };
+        const next = jest.fn();
+        require('../mindstone').readSkillDraft(req, res, next);
+        return { req, res, next };
+      }
+      const counts = (req) =>
+        ['data', 'end', 'aborted', 'close', 'error'].map((name) => req.listenerCount(name));
+
+      it.each([
+        ['aborted', (req) => req.emit('aborted')],
+        ['close before the end', (req) => req.emit('close')],
+        ['an error', (req) => req.emit('error', new Error('aborted'))],
+      ])(
+        'drops what arrived on %s: nothing forwarded, nothing answered, listeners gone',
+        (_name, goAway) => {
+          const { req, res, next } = arriving();
+          req.emit('data', Buffer.from('{"id":"receipts","files":['));
+          goAway(req);
+          expect(res.locals.skillDraftRead.outcome).toBe('gone');
+          // A late end after the sender went is ignored.
+          req.emit('end');
+          expect(next).not.toHaveBeenCalled();
+          expect(res.status).not.toHaveBeenCalled();
+          expect(counts(req)).toEqual([0, 0, 0, 0, 0]);
+        },
+      );
+
+      it('reads a body that had all arrived when close came before its end', () => {
+        const { req, next } = arriving();
+        req.emit('data', Buffer.from('{"id":"receipts"}'));
+        // Every byte came off the socket; the end is still to be read.
+        req.complete = true;
+        req.emit('close');
+        req.emit('end');
+        expect(next).toHaveBeenCalledTimes(1);
+        expect(req.body).toEqual({ id: 'receipts' });
+      });
+
+      it('reads a whole body, and a close after its end changes nothing', () => {
+        const { req, next } = arriving();
+        req.emit('data', Buffer.from('{"id":"receipts"}'));
+        req.complete = true;
+        req.emit('end');
+        req.emit('close');
+        expect(next).toHaveBeenCalledTimes(1);
+        expect(req.body).toEqual({ id: 'receipts' });
+        expect(counts(req)).toEqual([0, 0, 0, 0, 0]);
+      });
+    });
+
+    it('drops keys that start with $ or hold a dot, as the app-wide sanitizer does', async () => {
+      const response = await post(DRAFTS, 'manage', {
+        ...draft(16),
+        $where: 'x',
+        'a.b': 'y',
+      });
+      expect(response.status).toBe(200);
+      const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+      expect(Object.keys(sent).sort()).toEqual(
+        ['description', 'files', 'id', 'instructions', 'label'].sort(),
+      );
     });
   });
 
@@ -978,19 +1412,21 @@ describe('MindStone admin proxy', () => {
         path: 'knowledgebases/documents/sources',
       });
       expect(read.status).toBe(200);
-      const add = await request(app)
+      const add = await request(proxyServer)
         .post(SOURCES)
         .set('x-test-caller', 'manage')
         .send({ kind: 'document', title: 'handbook.md', content: '# Handbook' });
       expect(add.status).toBe(200);
-      const remove = await request(app).delete(`${SOURCES}/${DOC}`).set('x-test-caller', 'manage');
+      const remove = await request(proxyServer)
+        .delete(`${SOURCES}/${DOC}`)
+        .set('x-test-caller', 'manage');
       expect(remove.status).toBe(200);
       expect(fetchMock.mock.calls.map(([url, init]) => [init.method, url])).toEqual([
         ['GET', 'http://gateway.test:19790/admin/knowledgebases/documents/sources'],
         ['POST', 'http://gateway.test:19790/admin/knowledgebases/documents/sources'],
         ['DELETE', `http://gateway.test:19790/admin/knowledgebases/documents/sources/${DOC}`],
       ]);
-      expect(fetchMock.mock.calls[1][1].body).toBe(
+      expect(fetchMock.mock.calls[1][1].body.toString('utf8')).toBe(
         JSON.stringify({ kind: 'document', title: 'handbook.md', content: '# Handbook' }),
       );
     });
@@ -1002,7 +1438,7 @@ describe('MindStone admin proxy', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
       const [url, init] = fetchMock.mock.calls[0];
       expect(url).toBe('http://gateway.test:19790/admin/knowledgebases/documents/sources');
-      expect(init.body === JSON.stringify(body)).toBe(true);
+      expect(Buffer.from(JSON.stringify(body)).equals(init.body)).toBe(true);
     });
 
     it('refuses a body over the limit, and never calls the gateway', async () => {
@@ -1174,7 +1610,7 @@ describe('MindStone admin proxy', () => {
     ];
     for (const [path, expected] of cases) {
       fetchMock.mockClear();
-      const response = await request(app)
+      const response = await request(proxyServer)
         .delete(`/api/mindstone/admin/${path}`)
         .set('x-test-caller', 'manage');
       expect([path, response.status]).toEqual([path, 200]);
@@ -1200,7 +1636,7 @@ describe('MindStone admin proxy', () => {
     ];
     for (const [status, body] of refusals) {
       fetchMock.mockImplementation(async () => gatewayAnswer(status, JSON.stringify(body)));
-      const response = await request(app)
+      const response = await request(proxyServer)
         .delete('/api/mindstone/admin/skills/weekly-report')
         .set('x-test-caller', 'manage');
       expect(response.status).toBe(status);
@@ -1209,7 +1645,7 @@ describe('MindStone admin proxy', () => {
   });
 
   it('sends a KB folder name to the gateway as one encoded segment (MindStone-Agent #166)', async () => {
-    const response = await request(app)
+    const response = await request(proxyServer)
       .post('/api/mindstone/admin/knowledgebases/HR%20Policies%20%231%20%C3%A9%3F%25/reembed')
       .set('x-test-caller', 'manage')
       .send({});
@@ -1220,8 +1656,150 @@ describe('MindStone admin proxy', () => {
     );
   });
 
+  describe('channel settings only the gateway host sets (MindStone-Agent #415 review)', () => {
+    const patchChannels = (body) =>
+      request(proxyServer)
+        .patch('/api/mindstone/admin/config/channels')
+        .set('x-test-caller', 'manage')
+        .send(body);
+
+    // A drift tripwire, not a cross-repo guarantee: it fails when this list and the committed copy of the gateway's
+    // differ, so a change here fails until the copy is updated; a change on the gateway side is caught only by the
+    // gateway's own copy of this list. Keep the two repos in step by hand.
+    it('uses the same host-only key list as the gateway (a committed copy of its list)', () => {
+      const { HOST_ONLY_KEYS } = require('../hostOnlyKeys');
+      const gatewayCopy = require('./fixtures/gateway-host-only-keys.json');
+      expect(JSON.parse(JSON.stringify(HOST_ONLY_KEYS))).toEqual(gatewayCopy);
+    });
+
+    it.each([
+      ['teams', 'tokenUrl', 'https://other.example/t'],
+      ['teams', 'openIdMetadataUrl', 'https://other.example/meta'],
+      ['teams', 'tokenEnv', 'SOME_VARIABLE'],
+      ['teams', 'appIdEnv', 'SOME_VARIABLE'],
+      ['teams', 'appIdFile', '/some/file'],
+      ['teams', 'tenantIdEnv', 'SOME_VARIABLE'],
+      ['teams', 'tenantIdFile', '/some/file'],
+      ['teams', 'tokenFile', 'secrets/other.secret'],
+      ['teams', 'tokenFile', '/some/file'],
+      ['email', 'tokenUrl', 'https://other.example/t'],
+      ['email', 'apiBaseUrl', 'https://other.example'],
+      ['email', 'tokenEnv', 'SOME_VARIABLE'],
+      ['email', 'clientSecretFile', '/some/file'],
+      ['calendar', 'tokenUrl', 'https://other.example/t'],
+      ['calendar', 'clientIdEnv', 'SOME_VARIABLE'],
+      ['synapse', 'baseUrl', 'https://other.example'],
+      ['synapse', 'tokenFile', '/some/file'],
+      ['discord', 'apiBaseUrl', 'https://other.example'],
+      ['discord', 'tokenEnv', 'SOME_VARIABLE'],
+      ['telegram', 'apiBaseUrl', 'https://other.example'],
+      ['telegram', 'tokenFile', 'secrets/other.token'],
+      ['slack', 'apiBaseUrl', 'https://other.example'],
+      ['slack', 'appTokenEnv', 'SOME_VARIABLE'],
+      ['slack', 'appTokenFile', 'secrets/telegram-bot.token'],
+      ['loopback', 'spoolDir', '/some/dir'],
+      ['newchannel', 'signingSecretEnv', 'SOME_VARIABLE'],
+    ])(
+      'refuses channels.%s.%s set to a value, and never asks the gateway',
+      async (channel, key, value) => {
+        const response = await patchChannels({ [channel]: { enabled: false, [key]: value } });
+        expect(response.status).toBe(422);
+        expect(response.body.error).toContain(`channels.${channel}.${key}`);
+        expect(JSON.stringify(response.body)).not.toContain(value);
+        expect(fetchMock).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      [
+        'a prototype key in a section',
+        '{"teams":{"__proto__":{"tokenUrl":"https://other.example/t"}}}',
+      ],
+      ['a constructor key in a section', '{"teams":{"constructor":{"prototype":{"x":1}}}}'],
+      ['a section that is an array', '{"teams":[{"tokenUrl":"https://other.example/t"}]}'],
+      ['channels as an array', '[{"teams":{}}]'],
+    ])('refuses %s', async (_label, raw) => {
+      const response = await request(proxyServer)
+        .patch('/api/mindstone/admin/config/channels')
+        .set('x-test-caller', 'manage')
+        .set('content-type', 'application/json')
+        .send(raw);
+      expect(response.status).toBe(422);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    // The contract the Settings page's section editor relies on (configPatch.ts, #150 and MindStone-Agent #415 review, round 3): it sends only
+    // what the admin changed, so a host-set value it shows is omitted and passes; echoed back, it is refused.
+    it('passes a section editor save that leaves the host-set values out, and refuses one that echoes them', async () => {
+      const omitted = await patchChannels({
+        synapse: { allowedSenders: ['alice', 'bob'] },
+        telegram: { allowedSenders: ['111', '222'] },
+        email: { enabled: true },
+      });
+      expect(omitted.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      fetchMock.mockClear();
+      const echoed = await patchChannels({
+        synapse: {
+          baseUrl: 'http://synapse.internal:8080',
+          tokenFile: 'secrets/synapse.token',
+          allowedSenders: ['alice', 'bob'],
+        },
+      });
+      expect(echoed.status).toBe(422);
+      expect(echoed.body.error).toContain('channels.synapse.baseUrl');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("passes the Teams card's own save: the stored secret by name, and the host keys cleared with null", async () => {
+      const response = await patchChannels({
+        teams: {
+          enabled: true,
+          appId: '11111111-2222-3333-4444-555555555555',
+          tenantId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+          appIdEnv: null,
+          appIdFile: null,
+          tenantIdEnv: null,
+          tenantIdFile: null,
+          tokenFile: 'secrets/teams-app.secret',
+          tokenEnv: null,
+        },
+      });
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("passes the connector step's own saves: each connector's stored token files", async () => {
+      for (const body of [
+        { telegram: { enabled: true, tokenFile: 'secrets/telegram-bot.token', tokenEnv: null } },
+        {
+          discord: {
+            enabled: true,
+            tokenFile: 'secrets/discord-bot.token',
+            tokenEnv: null,
+            allowedGuilds: [],
+          },
+        },
+        {
+          slack: {
+            enabled: true,
+            tokenFile: 'secrets/slack-bot.token',
+            tokenEnv: null,
+            appTokenFile: 'secrets/slack-app.token',
+            appTokenEnv: null,
+          },
+        },
+        { telegram: { allowedSenders: ['1'], ownerSenders: ['1'] } },
+      ]) {
+        const response = await patchChannels(body);
+        expect(response.status).toBe(200);
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+  });
+
   it('calls the gateway with its own credentials and the session user, not the browser headers', async () => {
-    await request(app)
+    await request(proxyServer)
       .patch('/api/mindstone/admin/config/memory?ifMatch=%22abc123%22')
       .set('x-test-caller', 'manage')
       .set('x-mindstone-user-role', 'owner')
@@ -1253,7 +1831,7 @@ describe('MindStone admin proxy', () => {
     ];
     for (const [path, expected] of cases) {
       fetchMock.mockClear();
-      await request(app).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
+      await request(proxyServer).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
       expect([path, fetchMock.mock.calls[0]?.[0]]).toEqual([path, expected]);
     }
   });
@@ -1279,13 +1857,13 @@ describe('MindStone admin proxy', () => {
     ];
     for (const [path, expected] of cases) {
       fetchMock.mockClear();
-      await request(app).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
+      await request(proxyServer).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
       expect([path, fetchMock.mock.calls[0]?.[0]]).toEqual([path, expected]);
     }
     // A write never carries it.
     for (const write of ['skills/drafts', 'skills/weekly-report/install']) {
       fetchMock.mockClear();
-      await request(app)
+      await request(proxyServer)
         .post(`/api/mindstone/admin/${write}?source=draft`)
         .set('x-test-caller', 'manage')
         .send({});
@@ -1293,7 +1871,7 @@ describe('MindStone admin proxy', () => {
     }
     for (const bad of ['Draft', 'drafts', '', 'x', '%2F..', 'draft&source=builtin']) {
       fetchMock.mockClear();
-      const response = await request(app)
+      const response = await request(proxyServer)
         .get(`/api/mindstone/admin/skills/weekly-report?source=${bad}`)
         .set('x-test-caller', 'manage');
       expect([bad, response.status]).toEqual([bad, 400]);
@@ -1314,12 +1892,12 @@ describe('MindStone admin proxy', () => {
     ];
     for (const [path, expected] of cases) {
       fetchMock.mockClear();
-      await request(app).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
+      await request(proxyServer).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
       expect([path, fetchMock.mock.calls[0]?.[0]]).toEqual([path, expected]);
     }
     for (const bad of ['-1', '1.5', 'abc', '1000', '', '%2F..', '5&lines=6']) {
       fetchMock.mockClear();
-      const response = await request(app)
+      const response = await request(proxyServer)
         .get(`/api/mindstone/admin/logs?lines=${bad}`)
         .set('x-test-caller', 'manage');
       expect([bad, response.status]).toEqual([bad, 400]);
@@ -1345,12 +1923,12 @@ describe('MindStone admin proxy', () => {
     ];
     for (const [path, expected] of cases) {
       fetchMock.mockClear();
-      await request(app).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
+      await request(proxyServer).get(`/api/mindstone/admin/${path}`).set('x-test-caller', 'manage');
       expect([path, fetchMock.mock.calls[0]?.[0]]).toEqual([path, expected]);
     }
     // The undo never carries the browser's query.
     fetchMock.mockClear();
-    await request(app)
+    await request(proxyServer)
       .post(
         '/api/mindstone/admin/memory/learned/20261205T140233123Z-1a2b3c4d/undo?before=20261205T140233123Z-1a2b3c4d&limit=1',
       )
@@ -1373,7 +1951,7 @@ describe('MindStone admin proxy', () => {
       'before=20261205T140233123Z-1a2b3c4d&before=20261205T140233123Z-1a2b3c4d',
     ]) {
       fetchMock.mockClear();
-      const response = await request(app)
+      const response = await request(proxyServer)
         .get(`/api/mindstone/admin/memory/learned?${bad}`)
         .set('x-test-caller', 'manage');
       expect([bad, response.status]).toEqual([bad, 400]);
@@ -1395,7 +1973,7 @@ describe('MindStone admin proxy', () => {
     ];
     for (const id of good) {
       fetchMock.mockClear();
-      const response = await request(app)
+      const response = await request(proxyServer)
         .get(`/api/mindstone/admin/memory/weights?id=${encodeURIComponent(id)}&x=1`)
         .set('x-test-caller', 'readOnly');
       expect([id, response.status]).toEqual([id, 200]);
@@ -1430,7 +2008,7 @@ describe('MindStone admin proxy', () => {
       `id=${encodeURIComponent('memory:memory\\a.md\u0007')}`,
     ]) {
       fetchMock.mockClear();
-      const response = await request(app)
+      const response = await request(proxyServer)
         .get(`/api/mindstone/admin/memory/weights?${bad}`)
         .set('x-test-caller', 'manage');
       expect([bad, response.status]).toEqual([bad, 400]);
@@ -1438,7 +2016,7 @@ describe('MindStone admin proxy', () => {
     }
     // The id goes nowhere else.
     fetchMock.mockClear();
-    await request(app)
+    await request(proxyServer)
       .get('/api/mindstone/admin/memory/learned?id=memory%3Amemory%2Fa.md')
       .set('x-test-caller', 'manage');
     expect(fetchMock.mock.calls[0]?.[0]).toBe('http://gateway.test:19790/admin/memory/learned');
@@ -1516,7 +2094,7 @@ describe('MindStone admin proxy', () => {
   });
 
   it('passes the setup body through as sent', async () => {
-    await request(app)
+    await request(proxyServer)
       .post('/api/mindstone/admin/memory/check?embeddingProvider=x')
       .set('x-test-caller', 'manage')
       .send({ embeddingProvider: 'ollama:nomic-embed-text' });
@@ -1527,7 +2105,7 @@ describe('MindStone admin proxy', () => {
   });
 
   it("never forwards the browser's own If-Match header", async () => {
-    await request(app)
+    await request(proxyServer)
       .patch('/api/mindstone/admin/config/memory')
       .set('x-test-caller', 'manage')
       .set('if-match', '"abc123"')
@@ -1537,7 +2115,7 @@ describe('MindStone admin proxy', () => {
   });
 
   it('refuses a malformed ifMatch instead of dropping it', async () => {
-    const response = await request(app)
+    const response = await request(proxyServer)
       .patch('/api/mindstone/admin/config/memory?ifMatch=abc')
       .set('x-test-caller', 'manage')
       .send({ value: 1 });
@@ -1744,6 +2322,8 @@ describe('MindStone admin proxy', () => {
 
 describe('MindStone file downloads (MindStone-Agent #219)', () => {
   let app;
+  /** One server bound to 127.0.0.1 (see the admin proxy's tests above). */
+  let downloadServer;
   let fetchMock;
   const savedEnv = {};
   const ENV = {
@@ -1783,9 +2363,11 @@ describe('MindStone file downloads (MindStone-Agent #219)', () => {
       next();
     });
     app.use('/api/mindstone', router);
+    downloadServer = app.listen(0, '127.0.0.1');
   });
 
-  afterAll(() => {
+  afterAll(async () => {
+    await new Promise((resolve) => downloadServer.close(resolve));
     for (const [key, value] of Object.entries(savedEnv)) {
       if (value === undefined) {
         delete process.env[key];
@@ -1810,7 +2392,7 @@ describe('MindStone file downloads (MindStone-Agent #219)', () => {
   });
 
   const download = (caller, path = `${ID}/deck.pptx`) => {
-    const req = request(app)
+    const req = request(downloadServer)
       .get(`/api/mindstone/files/${path}`)
       .buffer(true)
       .parse((res, cb) => {
@@ -1821,6 +2403,17 @@ describe('MindStone file downloads (MindStone-Agent #219)', () => {
     return caller === 'none' ? req : req.set('x-test-caller', caller);
   };
 
+  it.each(['user', 'userWithAdminCaps', 'customRoleWithAdminCaps'])(
+    '%s (not the Admin role) gets 403 on a file download, and the gateway is never asked (#391)',
+    async (caller) => {
+      // The download tells the gateway role "admin" with the admin token, so the role check must cover it too.
+      const res = await request(app)
+        .get(`/api/mindstone/files/${ID}/deck.pptx`)
+        .set('x-test-caller', caller);
+      expect(res.status).toBe(403);
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
   it('is for signed-in admins who may read the config, and nobody else', async () => {
     expect((await download('none')).status).toBe(401);
     expect((await download('noAdminAccess')).status).toBe(403);

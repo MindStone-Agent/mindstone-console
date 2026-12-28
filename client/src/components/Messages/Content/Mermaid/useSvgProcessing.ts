@@ -11,6 +11,8 @@ interface UseSvgProcessingOptions {
   theme?: string;
   retryCount: number;
   containerRef: React.RefObject<HTMLDivElement | null>;
+  /** Diagrams with the same scope (their assistant message) share a renderer frame. */
+  scope?: string;
 }
 
 export default function useSvgProcessing({
@@ -19,6 +21,7 @@ export default function useSvgProcessing({
   theme,
   retryCount,
   containerRef,
+  scope,
 }: UseSvgProcessingOptions) {
   const [blobUrl, setBlobUrl] = useState('');
   const [svgDimensions, setSvgDimensions] = useState<{ width: number; height: number } | null>(
@@ -33,6 +36,7 @@ export default function useSvgProcessing({
     id,
     theme,
     key: retryCount,
+    scope,
   });
 
   useEffect(() => {

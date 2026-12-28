@@ -39,6 +39,11 @@ jest.mock('~/server/services/AuthService', () => ({
 }));
 jest.mock('~/strategies', () => ({ getOpenIdConfig: jest.fn(), getOpenIdEmail: jest.fn() }));
 jest.mock('openid-client', () => ({ refreshTokenGrant: jest.fn() }));
+/**
+ * This file runs with no database. The account ban read raises the store's error when the store
+ * can't be read (console #378), so it stands in here for an account with no ban.
+ */
+jest.mock('~/cache/accountBan', () => jest.fn().mockResolvedValue(false));
 jest.mock('~/models', () => ({
   deleteSession: jest.fn(),
   deleteAllUserSessions: jest.fn(),

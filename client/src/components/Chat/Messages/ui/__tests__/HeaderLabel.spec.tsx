@@ -87,3 +87,23 @@ describe('HeaderLabel', () => {
     expect(announced).not.toHaveAttribute('aria-hidden');
   });
 });
+
+describe('HeaderLabel tooltip (MindStone-Agent #417)', () => {
+  it('gives the whole label as a tooltip when it is shown cut, and none otherwise', () => {
+    const { rerender } = render(<HeaderLabel label="Juniper…" title="Juniper the long name" />);
+    expect(screen.getByTestId('message-sender-label')).toHaveAttribute(
+      'title',
+      'Juniper the long name',
+    );
+    rerender(<HeaderLabel label="Juniper" />);
+    expect(screen.getByTestId('message-sender-label')).not.toHaveAttribute('title');
+  });
+
+  it('keeps the tooltip and the test id when the label crossfades to a model', () => {
+    const { container } = render(
+      <HeaderLabel label="Juniper…" hoverLabel="some-model" title="Juniper the long name" />,
+    );
+    expect(screen.getByTestId('message-sender-label').textContent).toBe('Juniper…');
+    expect(container.querySelector('[title="Juniper the long name"]')).not.toBeNull();
+  });
+});

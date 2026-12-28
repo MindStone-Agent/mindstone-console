@@ -81,6 +81,9 @@ stack_check_installed() {
 
 # stack_compose <args…>: docker compose for this run's project only: -p, and the stack's own compose file, plus its
 # compose.override.yml when there is one (as install-stack.sh and a plain `docker compose` in the folder use it).
+# shellcheck disable=SC1091
+source "${HERE}/lib/setup-module-state.sh"
+
 stack_compose() {
   local files=(-f "${STACK_DIR}/compose.yml")
   [[ -f "${STACK_DIR}/compose.override.yml" ]] && files+=(-f "${STACK_DIR}/compose.override.yml")
@@ -327,12 +330,19 @@ stack_install_steps() {
     "${STACK_GATEWAY_DATA_DIR}/config.json" 2>/dev/null | tr -d '\r')
   [[ "${routing_mode}" == placeholder ]] || problems+=("the fresh config's routing.mode is ${routing_mode:-(none)}, not placeholder")
   mindstone doctor >"${LOG_DIR}/msa-doctor.log" 2>&1 || true
-  grep -q 'Result: ok' "${LOG_DIR}/msa-doctor.log" || problems+=("\`mindstone doctor\` in the container doesn't end with Result: ok")
+  # Before setup the doctor ends with Result: failed and ONE failure, routing.mode: No model configured (MindStone-Agent #561).
+  # Nothing else may fail (lib/doctor-before-setup.js, self-tested in X5); a Result: ok is accepted, labelled, only when the running gateway has no routing/setup-incomplete module.
+  # The doctor's output is judged first (lib/doctor-before-setup.js): the documented failure passes. Whether the gateway under test has
+  # #569's module matters only for a Result: ok, so it is read from the RUNNING gateway container (the stack has no host checkout;
+  # lib/setup-module-state.sh, self-tested in X5) and only an unknown answer there fails closed.
+  local doctor_verdict setup_module
+  setup_module=$(setup_module_state_stack)
+  doctor_verdict=$(node "${HERE}/lib/doctor-before-setup.js" "${LOG_DIR}/msa-doctor.log" "${setup_module}" 2>&1) || problems+=("\`mindstone doctor\` in the container, before setup: ${doctor_verdict}")
   if [[ ${#problems[@]} -eq 0 ]]; then
-    record S2 PASS "Stack A4 (before setup): not onboarded (routing.mode placeholder); \`docker compose exec gateway ./scripts/mindstone doctor\` ends with Result: ok" \
+    record S2 PASS "Stack A4 (before setup): not onboarded (routing.mode placeholder); \`docker compose exec gateway ./scripts/mindstone doctor\` ends as the README says: ${doctor_verdict#ok }" \
       "${LOG_DIR}/msa-doctor.log" "$(grep -i 'routing' "${LOG_DIR}/msa-doctor.log" | head -n 1 | tr -s ' ')"
   else
-    record S2 FAIL "Stack A4 (before setup): not onboarded, doctor ok" "${LOG_DIR}/msa-doctor.log" "$(IFS=';'; echo "${problems[*]}")"
+    record S2 FAIL "Stack A4 (before setup): not onboarded, doctor shows only the pre-setup failure" "${LOG_DIR}/msa-doctor.log" "$(IFS=';'; echo "${problems[*]}")"
   fi
   CURRENT_STEP=""
 
@@ -408,10 +418,7 @@ YAML
   with=$(curl -s -o /dev/null -w '%{http_code}' -H @"${SECRETS_DIR}/h-auth" "${GW_URL}/v1/models")
   without=$(curl -s -o /dev/null -w '%{http_code}' "${GW_URL}/v1/models")
   [[ "${with}" == 200 && "${without}" == 401 ]] || problems+=("/v1/models with the token ${with} (want 200), without ${without} (want 401)")
-  admin_status=$(curl -s -o "${SCRATCH}/admin-status.json" -w '%{http_code}' \
-    -H @"${SECRETS_DIR}/h-auth" -H @"${SECRETS_DIR}/h-admin" \
-    -H "x-mindstone-user-id: uat-harness" -H "x-mindstone-user-role: admin" \
-    "${GW_URL}/admin/status" 2>/dev/null || true)
+  admin_status=$(signed_admin_status "${SCRATCH}/admin-status.json")
   onboarded=$(node -e 'try{const s=require(process.argv[1]);process.stdout.write(String(s.onboarded))}catch{process.stdout.write("unknown")}' "${SCRATCH}/admin-status.json" 2>/dev/null)
   echo "gateway_onboarded_before_console=${onboarded}" >>"${EVIDENCE}/run.env"
   if [[ ${#problems[@]} -eq 0 ]]; then

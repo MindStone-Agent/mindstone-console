@@ -15,14 +15,17 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { request } from 'librechat-data-provider';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import type { EnterpriseKind, EnterpriseRegistered, ProviderTest } from './EnterpriseEndpointForm';
 import type { TranslationKeys } from '~/hooks';
 import type { ChangeableStep } from './steps';
 import type { StatusSteps } from './steps';
 import EnterpriseEndpointForm, { TestResult, testProvider } from './EnterpriseEndpointForm';
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
+import { useClearSetupChat, useSetupChatLists } from './setupChatReady';
+import TeamsConnector, { type TeamsStatusRow } from './TeamsConnector';
 import { changeableStep, linkableStep, returnPage } from './steps';
+import { setupHelloState } from './setupHello';
 import { useLocalize } from '~/hooks';
 
 type Preset = {
@@ -47,7 +50,13 @@ type ModelsInfo = {
 /** The provider step's choice for an enterprise endpoint: `enterprise:<kind>`. */
 const ENTERPRISE_PREFIX = 'enterprise:';
 type Profile = { id: string; label: string; description: string };
-type Status = { onboarded: boolean; profiles?: Profile[]; steps?: StatusSteps };
+type Status = {
+  onboarded: boolean;
+  profiles?: Profile[];
+  steps?: StatusSteps;
+  /** The connectors' runtime rows: the Teams card shows its own (MindStone-Agent #405). */
+  system?: { connectors?: unknown };
+};
 type Permissions = { advancedSettings: boolean; expiresAt?: string };
 type Config = {
   routing?: { mode?: string; defaultAgentId?: string; defaultModel?: string };
@@ -70,6 +79,8 @@ type EmbedKind = 'ollama' | 'openai' | 'openai-compatible' | EnterpriseEmbedKind
 /** Embeddings through an enterprise endpoint registered in the provider step (MindStone-Agent #126). */
 type EnterpriseEmbedKind = 'enterprise-azure' | 'enterprise-openai';
 type Connector = 'telegram' | 'slack' | 'discord';
+/** Teams has its own card (MindStone-Agent #405): an app ID, tenant ID and client secret, not a bot token. */
+type ConnectorChoice = Connector | 'teams';
 type MemoryCheck = {
   spec: string;
   ok: boolean;
@@ -153,6 +164,14 @@ const CONNECTORS: Array<{
   },
   { id: 'discord', label: 'com_mindstone_onb_connector_discord', bot: 'discord-bot.token' },
 ];
+/** Gmail and Google Calendar have no card yet (MindStone-Agent #489): they are set up on the gateway host. */
+const CONNECTOR_DOCS =
+  'https://github.com/MindStone-Agent/MindStone-Agent/blob/main/docs/operations';
+const CONNECTOR_DOC_LINKS: Array<{ file: string; label: TranslationKeys }> = [
+  { file: 'LIVE_UAT_RUNBOOK.md', label: 'com_mindstone_onb_test_steps' },
+  { file: 'EMAIL_CONNECTOR.md', label: 'com_mindstone_onb_email_docs' },
+  { file: 'CALENDAR_CONNECTOR.md', label: 'com_mindstone_onb_calendar_docs' },
+];
 const PURPOSE_MAX = 2000;
 const USER_CONTEXT_MAX = 4000;
 
@@ -205,6 +224,20 @@ function errorText(error: unknown): string | undefined {
 export default function MindStoneOnboardingView() {
   const localize = useLocalize();
   const navigate = useNavigate();
+  const clearChat = useClearSetupChat();
+  // Start a chat goes on only while this page is open and still at the address it was clicked on.
+  const location = useLocation();
+  const currentLocation = useRef(location.key);
+  currentLocation.current = location.key;
+  const onSetup = useRef(true);
+  useEffect(() => {
+    onSetup.current = true;
+    return () => {
+      onSetup.current = false;
+    };
+  }, []);
+  // The chat's lists, so the first chat opens ready to send.
+  useSetupChatLists();
   const [searchParams] = useSearchParams();
   const [step, setStep] = useState<Step>('access');
   // Where the access step continues to: a step the settings page linked to, or the provider.
@@ -251,14 +284,14 @@ export default function MindStoneOnboardingView() {
   const [pulling, setPulling] = useState(false);
   const memoryPrefilled = useRef(false);
   // Connectors step.
-  const [connector, setConnector] = useState<Connector | ''>('');
+  const [connector, setConnector] = useState<ConnectorChoice | ''>('');
   const [botToken, setBotToken] = useState('');
   const [appToken, setAppToken] = useState('');
   const [owners, setOwners] = useState('');
   const [allowed, setAllowed] = useState('');
   const [allowedEdited, setAllowedEdited] = useState(false);
   // Connectors saved in this setup that start only after a gateway restart.
-  const [restartFor, setRestartFor] = useState<Connector[]>([]);
+  const [restartFor, setRestartFor] = useState<ConnectorChoice[]>([]);
   // About step.
   const [purpose, setPurpose] = useState('');
   const [userContext, setUserContext] = useState('');
@@ -412,8 +445,8 @@ export default function MindStoneOnboardingView() {
   };
 
   /** The connector's saved section, if any. */
-  const savedConnector = (id: Connector | ''): SavedConnector | undefined => {
-    const saved = id ? config?.channels?.[id] : undefined;
+  const savedConnector = (id: ConnectorChoice | ''): SavedConnector | undefined => {
+    const saved = id && id !== 'teams' ? config?.channels?.[id] : undefined;
     return saved && typeof saved === 'object' ? saved : undefined;
   };
   const idsText = (value: unknown) =>
@@ -434,6 +467,21 @@ export default function MindStoneOnboardingView() {
     setAllowedEdited(saved !== undefined);
   };
 
+  /** Teams: its card keeps its own fields, and a token typed for another connector is dropped. */
+  const chooseTeams = () => {
+    setConnector('teams');
+    setBotToken('');
+    setAppToken('');
+  };
+  /** A connector's name, Teams included. */
+  const connectorLabel = (id: ConnectorChoice): string =>
+    id === 'teams'
+      ? localize('com_mindstone_onb_connector_teams')
+      : localize(
+          CONNECTORS.find((candidate) => candidate.id === id)?.label ??
+            'com_mindstone_onb_connector_telegram',
+        );
+
   // A change of connectors opens on the first one already saved.
   const connectorPrefilled = useRef(false);
   useEffect(() => {
@@ -444,6 +492,10 @@ export default function MindStoneOnboardingView() {
       return saved && typeof saved === 'object' && saved.enabled !== false;
     });
     if (first) chooseConnector(first.id);
+    else {
+      const teams = config.channels?.teams;
+      if (teams && typeof teams === 'object' && teams.enabled !== false) chooseTeams();
+    }
     // chooseConnector reads only config, which this effect waits for.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [changing, config]);
@@ -790,14 +842,18 @@ export default function MindStoneOnboardingView() {
    * a read-only admin, who can't change them, still gets to the chat.
    */
   const startChat = async () => {
+    const clickedAt = currentLocation.current;
     if (!(await turnOffAccess()) && permissions?.advancedSettings !== false) return;
-    // The chat form sends ?prompt= itself when submit=true (hooks/Input/useQueryParams),
-    // so the first chat opens with a hello and the agent's answer.
-    const query = new URLSearchParams({
-      prompt: localize('com_mindstone_onb_first_message'),
-      submit: 'true',
-    });
-    navigate(`/c/new?${query.toString()}`);
+    // Turning access off waits for the gateway. If the person left setup meanwhile, or setup is no longer at
+    // the address it was clicked on, Start a chat stops here: no chat is opened and no hello is sent.
+    if (!onSetup.current || currentLocation.current !== clickedAt) return;
+    // Then the chat opens, as a new chat (the chat page's own conversation is cleared first). If its
+    // lists are in by then (setupChatReady), the chat page sends the first hello itself, once, so the
+    // agent answers first; if they aren't, or they failed, the hello is in the message box for the
+    // person to send. It comes from this navigation's state (hooks/Input/useSetupHello), never from the
+    // address: a link only fills the box.
+    clearChat();
+    navigate('/c/new', { state: setupHelloState() });
   };
 
   const card = 'rounded-xl border border-border-medium bg-surface-primary p-4';
@@ -1060,7 +1116,7 @@ export default function MindStoneOnboardingView() {
                         value={envName}
                         onChange={(e) => setEnvName(e.target.value)}
                         aria-label={localize('com_mindstone_onb_env_name')}
-                        placeholder="OLLAMA_API_KEY"
+                        placeholder="MINDSTONE_OLLAMA_CLOUD_API_KEY"
                       />
                     )}
                   </div>
@@ -1409,6 +1465,16 @@ export default function MindStoneOnboardingView() {
                   {localize(candidate.label)}
                 </label>
               ))}
+              <label className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name="ms-onb-connector"
+                  checked={connector === 'teams'}
+                  onChange={chooseTeams}
+                  data-testid="ms-onb-connector-teams"
+                />
+                {localize('com_mindstone_onb_connector_teams')}
+              </label>
             </fieldset>
             {chosenConnector && (
               <div className="mb-3 flex flex-col gap-2">
@@ -1490,7 +1556,30 @@ export default function MindStoneOnboardingView() {
                 </div>
               </div>
             )}
-            {wildcard && (
+            {connector === 'teams' && (
+              <div className="mb-3">
+                <TeamsConnector
+                  framed={false}
+                  config={config as Record<string, unknown> | null}
+                  etag={null}
+                  status={(Array.isArray(status?.system?.connectors)
+                    ? (status?.system?.connectors as TeamsStatusRow[])
+                    : []
+                  ).find((row) => row && typeof row === 'object' && row.connectorId === 'teams')}
+                  onSaved={async ({ restartRequired, kind }) => {
+                    if (restartRequired) {
+                      setRestartFor((saved) =>
+                        saved.includes('teams') ? saved : [...saved, 'teams'],
+                      );
+                    }
+                    await load();
+                    // Saving the settings finishes this step, as the other connectors' save does.
+                    if (kind === 'settings') advance('about');
+                  }}
+                />
+              </div>
+            )}
+            {wildcard && connector !== 'teams' && (
               <p role="alert" className="mb-3 text-sm text-status-error">
                 {localize('com_mindstone_onb_no_wildcard')}
               </p>
@@ -1501,7 +1590,22 @@ export default function MindStoneOnboardingView() {
               </p>
             )}
             <p className="mb-3 text-sm text-text-secondary">
-              {localize('com_mindstone_onb_email_calendar')}
+              {localize('com_mindstone_onb_email_calendar')}{' '}
+              <span>
+                {CONNECTOR_DOC_LINKS.map(({ file, label }, index) => (
+                  <span key={file}>
+                    {index > 0 && ', '}
+                    <a
+                      className="text-link underline hover:text-link-hover"
+                      href={`${CONNECTOR_DOCS}/${file}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {localize(label)}
+                    </a>
+                  </span>
+                ))}
+              </span>
             </p>
             <div className="flex gap-2">
               {!changing && (
@@ -1524,14 +1628,16 @@ export default function MindStoneOnboardingView() {
                   </button>
                 </>
               )}
-              <button
-                type="button"
-                className={primary}
-                disabled={busy || !connectorReady}
-                onClick={() => void saveConnector()}
-              >
-                {localize(saveLabel)}
-              </button>
+              {connector !== 'teams' && (
+                <button
+                  type="button"
+                  className={primary}
+                  disabled={busy || !connectorReady}
+                  onClick={() => void saveConnector()}
+                >
+                  {localize(saveLabel)}
+                </button>
+              )}
             </div>
           </section>
         )}
@@ -1601,9 +1707,7 @@ export default function MindStoneOnboardingView() {
             {restartFor.length > 0 && (
               <p className="mb-2 text-sm" data-testid="ms-onb-finish-restart">
                 {localize('com_mindstone_onb_finish_restart', {
-                  0: CONNECTORS.filter((candidate) => restartFor.includes(candidate.id))
-                    .map((candidate) => localize(candidate.label))
-                    .join(', '),
+                  0: restartFor.map(connectorLabel).join(', '),
                 })}
               </p>
             )}

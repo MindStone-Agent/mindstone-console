@@ -10,10 +10,13 @@ import { request } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
 import type { StatusSteps } from './steps';
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
+import TeamsConnector, { type TeamsStatusRow } from './TeamsConnector';
 import SystemStatus, { type SystemStatusData } from './SystemStatus';
 import { useAuthContext, useLocalize } from '~/hooks';
 import AgentDescriptions from './AgentDescriptions';
+import UsersAgentsCard from './UsersAgentsCard';
 import RestartGateway from './RestartGateway';
+import { changedOnly } from './configPatch';
 import UpdatesCard from './UpdatesCard';
 import { linkableStep } from './steps';
 import ShellTools from './ShellTools';
@@ -151,11 +154,12 @@ export default function MindStoneSettingsView() {
   const save = async () => {
     if (draftError) return;
     try {
-      // The gateway refuses the save (412) if the config changed since this page read it.
+      // The gateway refuses the save (412) if the config changed since this page read it. Only what the admin
+      // changed is sent (configPatch.ts), so the host's own settings shown in the section aren't sent back.
       const query = etag ? `?ifMatch=${encodeURIComponent(etag)}` : '';
       const result = (await request.patch(
         `${BASE}/config/${section}${query}`,
-        JSON.parse(draft),
+        changedOnly(config?.[section], JSON.parse(draft)),
       )) as {
         changed: string[];
         restartRequired: boolean;
@@ -342,6 +346,23 @@ export default function MindStoneSettingsView() {
           />
         )}
 
+        {/* Microsoft Teams (MindStone-Agent #405): the connector's settings, its switch and its status. */}
+        {status && config && (
+          <TeamsConnector
+            config={config}
+            etag={etag}
+            status={
+              (status.system?.connectors ?? []).find(
+                (row) => row && typeof row === 'object' && row.connectorId === 'teams',
+              ) as TeamsStatusRow | undefined
+            }
+            onSaved={async ({ restartRequired }) => {
+              if (restartRequired) setRestartNeeded(true);
+              await load();
+            }}
+          />
+        )}
+
         {/* Web tools (MindStone-Agent #342): on for the owner by default; the switch turns them off. */}
         {status && (
           <WebTools
@@ -354,7 +375,19 @@ export default function MindStoneSettingsView() {
 
         {/* The plan tool (MindStone-Agent #342 item 3): on for the owner by default; the switch turns it off or on. */}
         {status && <PlanTool config={config} etag={etag} onSaved={load} />}
-        {status && <ShellTools />}
+        {status && (
+          <ShellTools
+            advanced={permissions ? permissions.advancedSettings === true : undefined}
+            onUnlocked={load}
+          />
+        )}
+        {/* Users' agents (MindStone-Agent #555): on or off and each person's limit; changes need advanced settings. */}
+        {status && (
+          <UsersAgentsCard
+            advanced={permissions ? permissions.advancedSettings === true : undefined}
+            onUnlocked={load}
+          />
+        )}
 
         {/* Updates (MindStone-Agent #322): versions, the newest release and its notes. */}
         {status && <UpdatesCard className={card} />}

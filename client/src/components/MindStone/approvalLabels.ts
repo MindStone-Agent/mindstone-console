@@ -12,7 +12,8 @@ export type ApprovalKind =
   | 'skill_install'
   | 'workflow_create'
   | 'persona_kb_create'
-  | 'sandbox_egress';
+  | 'sandbox_egress'
+  | 'agent_rename';
 
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
@@ -25,6 +26,7 @@ export const KIND_LABELS: Record<ApprovalKind, TranslationKeys> = {
   workflow_create: 'com_mindstone_appr_kind_workflow_create',
   persona_kb_create: 'com_mindstone_appr_kind_persona_kb_create',
   sandbox_egress: 'com_mindstone_appr_kind_sandbox_egress',
+  agent_rename: 'com_mindstone_appr_kind_agent_rename',
 };
 
 export const STATUS_LABELS: Record<ApprovalStatus, TranslationKeys> = {
@@ -66,6 +68,7 @@ const OWNER_ONLY: ReadonlySet<ApprovalKind> = new Set([
   'workflow_create',
   'persona_kb_create',
   'sandbox_egress',
+  'agent_rename',
 ]);
 
 export type SourceLabel = { key: TranslationKeys } | { raw: string };
@@ -87,7 +90,11 @@ export function sourceLabel(connectorId: string, kind: ApprovalKind): SourceLabe
  * opening when that names the card's own channel, since the row shows both.
  */
 export function plainSummary(summary: string, connectorId: string): string {
-  for (const opening of ['persona proposal from ', 'memory write proposal from ']) {
+  for (const opening of [
+    'persona proposal from ',
+    'memory write proposal from ',
+    'name change proposal from ',
+  ]) {
     const prefix = `${opening}${connectorId}: `;
     if (summary.startsWith(prefix) && summary.length > prefix.length) {
       return summary.slice(prefix.length);

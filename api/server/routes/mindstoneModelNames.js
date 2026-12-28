@@ -15,10 +15,32 @@
  * fails is left out whole, never repaired and shown: the menu then shows the
  * agent's name alone. Names keep their own handling (hidden characters taken
  * out, cut to 80).
+ *
+ * Who gets which names (#204): the admin status lists every agent, including
+ * those the gateway keeps for Admins (`routing.nonOwnerAgents`). An Admin gets
+ * them all. Anyone else gets the names and descriptions of the agents in their
+ * own model list only: the gateway's `/v1/models` asked with their own user id
+ * and role, as the MindStone endpoint asks it for the model menu. The gateway
+ * decides who may address which agent; the Console only keeps what it lists.
+ * That list is read on each request and never kept, so one user's list can't
+ * reach another. A list that can't be read gives no names, never an error.
+ * Both reads are signed by the Console (MindStone-Agent #394), with the identity each names.
+ *
+ * Who answered (#250): anyone else's answer also carries `answeredBy`, the rule for which agent
+ * answers their replies, made by `answeredByFor` (packages/api) from the list read for this
+ * request. An Admin gets none, and neither does a User whose list couldn't be read.
  */
 const express = require('express');
+const { answeredByFor } = require('@librechat/api');
 const { logger } = require('@librechat/data-schemas');
 const { requireJwtAuth } = require('~/server/middleware');
+const { isMindStoneAdmin } = require('~/server/services/MindStone/admin');
+const {
+  gatewayBase,
+  gatewayRequest,
+  identityRefusal,
+} = require('~/server/services/MindStone/gateway');
+const { mindStoneUserLimiter } = require('~/server/middleware/limiters/mindstoneUserLimiter');
 
 const router = express.Router();
 
@@ -33,6 +55,8 @@ const NOTHING = { names: {}, descriptions: {} };
 let cached = { at: 0, value: null, ttl: CACHE_MS };
 /** One gateway read at a time, shared by the requests that arrive while it runs. */
 let pending = null;
+/** Moves on each clear, so a read started before a clear never fills the cache after it. */
+let generation = 0;
 
 /**
  * What a description may not hold, as on the gateway and in the Settings card: control,
@@ -45,14 +69,28 @@ const NOT_PLAIN = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u034F\u115F\u1160\u3164\uFFA0
 // eslint-disable-next-line no-control-regex -- stripping control characters is the point
 const HIDDEN = /[\u0000-\u001F\u007F-\u009F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g;
 
-/** Gateway base URL: MINDSTONE_GATEWAY_URL is the OpenAI base (…/v1); the admin API sits at the root. */
-function gatewayBase() {
-  const url = process.env.MINDSTONE_GATEWAY_URL ?? '';
-  return url.replace(/\/+$/, '').replace(/\/v1$/, '');
+/**
+ * The error for a gateway answer that isn't OK: its status, and the code when the gateway refused the Console's
+ * signed identity, so the log says which (a clock out of step, a request to send again). The names stay empty either
+ * way: this route gives no names rather than an error.
+ */
+async function gatewayError(what, response) {
+  let code = '';
+  try {
+    code = identityRefusal(response.status, await response.json())?.body.code ?? '';
+  } catch {
+    code = '';
+  }
+  return new Error(`gateway ${what} ${response.status}${code ? ` ${code}` : ''}`);
 }
 
-/** The titles setup gives an agent before its identity has a name of its own: "MindStone Agent" on a fresh install, "MindStone Agent Identity Pending" before that. */
-const PLACEHOLDER_TITLE = /^mindstone agent(?: identity pending)?$/i;
+/**
+ * The titles setup gives an agent before its identity has a name of its own. The gateway sends the
+ * identity file's heading as the name with no placeholder flag, so the Console decides: "Default
+ * MindStone Agent" is the heading MindStone-Agent's installer writes (scripts/init-runtime.sh), and
+ * "MindStone Agent" and "MindStone Agent Identity Pending" are the titles earlier setups used.
+ */
+const PLACEHOLDER_TITLE = /^(?:default )?mindstone agent(?: identity pending)?$/i;
 
 /** An agent without a name of its own reads as MindStone, not as its id or setup's placeholder. */
 function fallbackName(id) {
@@ -117,17 +155,14 @@ async function readNames() {
   const token = process.env.MINDSTONE_GATEWAY_TOKEN;
   const adminToken = process.env.MINDSTONE_ADMIN_TOKEN;
   if (!base || !token || !adminToken) return NOTHING;
-  const response = await fetch(`${base}/admin/status`, {
-    headers: {
-      authorization: `Bearer ${token}`,
-      'x-mindstone-admin-token': adminToken,
-      // The Console itself asks, not a user.
-      'x-mindstone-user-id': 'mindstone-console',
-      'x-mindstone-user-role': 'admin',
-    },
+  const response = await gatewayRequest({
+    path: '/admin/status',
+    // The Console itself asks, not a user.
+    identity: { userId: 'mindstone-console', role: 'admin' },
+    admin: true,
     signal: AbortSignal.timeout(5_000),
   });
-  if (!response.ok) throw new Error(`gateway status ${response.status}`);
+  if (!response.ok) throw await gatewayError('status', response);
   const body = await response.json();
   return { names: namesFromStatus(body), descriptions: descriptionsFromStatus(body) };
 }
@@ -136,9 +171,12 @@ async function readNames() {
 function currentNames() {
   if (cached.value && Date.now() - cached.at < cached.ttl) return Promise.resolve(cached.value);
   if (!pending) {
-    pending = readNames()
+    const started = generation;
+    const read = readNames()
       .then((value) => {
-        cached = { at: Date.now(), value, ttl: CACHE_MS };
+        if (started === generation) {
+          cached = { at: Date.now(), value, ttl: CACHE_MS };
+        }
         return value;
       })
       .catch((error) => {
@@ -146,27 +184,97 @@ function currentNames() {
           '[mindstone] could not read agent names for the model menu:',
           error?.message ?? error,
         );
-        cached = { at: Date.now(), value: NOTHING, ttl: FAILURE_CACHE_MS };
+        if (started === generation) {
+          cached = { at: Date.now(), value: NOTHING, ttl: FAILURE_CACHE_MS };
+        }
         return NOTHING;
       })
       .finally(() => {
-        pending = null;
+        if (pending === read) {
+          pending = null;
+        }
       });
+    pending = read;
   }
   return pending;
 }
 
-router.get('/', requireJwtAuth, async (req, res) => {
+/**
+ * Drops the kept names, and any read still in flight, so the next request reads the gateway
+ * again. The admin proxy calls it after a write that can change the agents' names or descriptions,
+ * when the gateway accepted it (the rule is `agentWriteChangesNames` in packages/api): a configured
+ * agent created, changed or removed (console #250), an approved agent name change (MindStone-Agent
+ * #543), and an agents config change (such as a description saved in Settings). A names read right
+ * after the write then lists the agent as it now is.
+ */
+function clearNamesCache() {
+  generation += 1;
+  cached = { at: 0, value: null, ttl: CACHE_MS };
+  pending = null;
+}
+
+/**
+ * The model ids the gateway lists for this user: its `/v1/models` at the MindStone endpoint's
+ * base URL, with the headers the endpoint sends for it. The role header is always sent, empty
+ * when the user has none, as the endpoint sends it: the gateway reads a request with no role
+ * header as its owner's own client. Throws when the list can't be read.
+ */
+async function readUserModelIds(user) {
+  const base = gatewayBase();
+  const token = process.env.MINDSTONE_GATEWAY_TOKEN;
+  if (!base || !token) throw new Error('gateway not configured');
+  const userId = user?.id ?? user?._id?.toString?.() ?? '';
+  // MINDSTONE_GATEWAY_URL's own /models (the endpoint's model list), as a path from the gateway's root.
+  const endpointPath = (process.env.MINDSTONE_GATEWAY_URL ?? '')
+    .replace(/\/+$/, '')
+    .slice(base.length);
+  const response = await gatewayRequest({
+    path: `${endpointPath}/models`,
+    identity: { userId, role: typeof user?.role === 'string' ? user.role : '' },
+    signal: AbortSignal.timeout(5_000),
+  });
+  if (!response.ok) throw await gatewayError('models', response);
+  const body = await response.json();
+  if (!Array.isArray(body?.data)) throw new Error('gateway models: no list');
+  return new Set(body.data.map((model) => model?.id).filter((id) => typeof id === 'string'));
+}
+
+/** Only the entries whose model id is in `ids`. */
+function only(map, ids) {
+  return Object.fromEntries(Object.entries(map).filter(([model]) => ids.has(model)));
+}
+
+/** The names and descriptions this user may see, and who answers their replies; never throws. */
+async function namesFor(user) {
+  const all = await currentNames();
+  if (isMindStoneAdmin(user)) return all;
+  // No names to keep: the gateway isn't asked.
+  if (Object.keys(all.names).length === 0) return NOTHING;
+  let ids;
+  try {
+    ids = await readUserModelIds(user);
+  } catch (error) {
+    logger.warn(
+      "[mindstone] could not read the user's model list for the model menu's names:",
+      error?.message ?? error,
+    );
+    return NOTHING;
+  }
+  const answeredBy = answeredByFor({ isAdmin: isMindStoneAdmin(user), ids });
+  return { names: only(all.names, ids), descriptions: only(all.descriptions, ids), answeredBy };
+}
+
+// Each signed-in user: at most 10 requests a second across usage, plan and model names (MindStone-Agent #394).
+router.get('/', requireJwtAuth, mindStoneUserLimiter, async (req, res) => {
   res.set('Cache-Control', 'private, no-store');
-  const { names, descriptions } = await currentNames();
-  return res.json({ names, descriptions });
+  const { names, descriptions, answeredBy } = await namesFor(req.user);
+  return res.json(answeredBy ? { names, descriptions, answeredBy } : { names, descriptions });
 });
 
 router.namesFromStatus = namesFromStatus;
 router.descriptionsFromStatus = descriptionsFromStatus;
-router.resetCache = () => {
-  cached = { at: 0, value: null, ttl: CACHE_MS };
-  pending = null;
-};
+router.clearNamesCache = clearNamesCache;
+/** The specs' name for the same clear. */
+router.resetCache = clearNamesCache;
 
 module.exports = router;

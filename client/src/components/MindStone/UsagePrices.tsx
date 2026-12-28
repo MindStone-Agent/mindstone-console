@@ -14,7 +14,7 @@ import { request } from 'librechat-data-provider';
 import type { DraftProblem, PriceDraft, SeenModel, UsagePrice } from './priceTable';
 import type { TranslationKeys } from '~/hooks';
 import { draftFor, draftToPrice, priceRows, withPrice, withoutPrice } from './priceTable';
-import { USAGE_BASE, count, money } from './usageReport';
+import { USAGE_BASE, count, isRateLimited, money } from './usageReport';
 import { useLocalize } from '~/hooks';
 
 /** The price table's own route: read and saved whole, unmasked (MindStone-Agent #323). */
@@ -64,6 +64,7 @@ export default function UsagePrices({ onSaved }: { onSaved: () => void }) {
   const [prices, setPrices] = useState<UsagePrice[]>([]);
   const [etag, setEtag] = useState<string | undefined>(undefined);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadLimited, setLoadLimited] = useState(false);
   const [editing, setEditing] = useState<PriceDraft | null>(null);
   const [problems, setProblems] = useState<DraftProblem[]>([]);
   const [saving, setSaving] = useState(false);
@@ -81,7 +82,10 @@ export default function UsagePrices({ onSaved }: { onSaved: () => void }) {
       setPrices(Array.isArray(table?.prices) ? table.prices : []);
       setEtag(table?.etag);
       setLoadError(null);
+      setLoadLimited(false);
     } catch (error) {
+      // The table and the models last read stay on screen: only the refusal is added.
+      setLoadLimited(isRateLimited(error));
       setLoadError(errorText(error) ?? '');
     }
   }, []);
@@ -136,7 +140,9 @@ export default function UsagePrices({ onSaved }: { onSaved: () => void }) {
       <p className="mb-3 text-sm text-text-secondary">{localize('com_mindstone_prices_hint')}</p>
       {loadError !== null && (
         <p role="alert" className="text-status-error" data-testid="ms-prices-error">
-          {loadError || localize('com_mindstone_prices_load_failed')}
+          {loadLimited
+            ? localize('com_mindstone_usage_rate_limited')
+            : loadError || localize('com_mindstone_prices_load_failed')}
         </p>
       )}
       {result && (
