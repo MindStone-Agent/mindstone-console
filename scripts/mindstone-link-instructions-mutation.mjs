@@ -3,11 +3,14 @@
  * Mutation check for console #381, a chat link sets no run instructions on any endpoint:
  * - a link's settings leave out `promptPrefix` and `instructions` (`LINK_INSTRUCTION_FIELDS` in
  *   client/src/utils/createChatSearchParams.ts), for every endpoint;
- * - the Assistants v1 and v2 chat controllers take no `instructions` from the request, so the run keeps the
- *   assistant's own, and the conversation they send back carries none
+ * - the Assistants v1 and v2 chat controllers take no `instructions` from the request, neither its own field
+ *   nor the copy in its endpoint options, so the run keeps the assistant's own, and the conversation they send
+ *   back carries none
  *   (api/server/controllers/assistants/chatV1.js, chatV2.js);
  * - the agents endpoint leaves a request's `instructions` out of its model parameters
- *   (api/server/services/Endpoints/agents/build.js).
+ *   (api/server/services/Endpoints/agents/build.js);
+ * - the Assistants preset editor shows no field for a preset's run instructions
+ *   (client/src/components/Endpoints/Settings/Assistants.tsx).
  *
  * Each mutant breaks one guarantee (its name), and its named tests must then fail on an assertion. A mutant
  * counts as killed only when all of this holds:
@@ -24,7 +27,7 @@
  *
  * The browser layer runs Playwright with e2e/playwright.config.mock.ts, Chromium only, and this process's
  * environment (the config's `E2E_*_PORT` variables, `E2E_BASE_URL`). Build the tree first (`npm run frontend`).
- * The mock config runs Assistants v2, so the v1 controller's mutant is killed by jest alone.
+ * The mock config runs Assistants v2, so the v1 controller's mutants are killed by jest alone.
  *
  *   node scripts/mindstone-link-instructions-mutation.mjs                # every mutant
  *   node scripts/mindstone-link-instructions-mutation.mjs --only M1      # mutants with these ids (or names containing them)
@@ -46,10 +49,12 @@ const SETTINGS = 'client/src/utils/createChatSearchParams.ts';
 const CHAT_V1 = 'api/server/controllers/assistants/chatV1.js';
 const CHAT_V2 = 'api/server/controllers/assistants/chatV2.js';
 const AGENTS_BUILD = 'api/server/services/Endpoints/agents/build.js';
+const PRESET_EDITOR = 'client/src/components/Endpoints/Settings/Assistants.tsx';
 
 const SETTINGS_SPEC = 'src/utils/createChatSearchParams.spec.ts';
 const CHAT_SPEC = 'server/controllers/assistants/chat.linkInstructions.spec.js';
 const BUILD_SPEC = 'server/services/Endpoints/agents/build.spec.js';
+const PRESET_EDITOR_SPEC = 'src/components/Endpoints/Settings/__tests__/Assistants.spec.tsx';
 const BROWSER_SPEC = 'e2e/specs/mock/link-instructions.spec.ts';
 
 const RULE = 'processValidSettings: a link sets no run instructions';
@@ -69,11 +74,20 @@ const build = (endpoint) => [
   "agents buildOptions: a request sets no run instructions leaves a request's instructions out of the " +
     `model parameters on ${endpoint}`,
 ];
+const presetEditor = (endpoint, mode) => [
+  'client',
+  PRESET_EDITOR_SPEC,
+  `Assistants preset settings on ${endpoint}: a preset sets no run instructions ` +
+    `shows no instructions field, even for a preset that has instructions (${mode})`,
+];
 /** A browser test, by the start of its title. */
 const browser = (prefix) => ['browser', BROWSER_SPEC, prefix];
 
 const LIST =
   "export const LINK_INSTRUCTION_FIELDS: readonly string[] = ['promptPrefix', 'instructions'];\n";
+const PRESET_EDITOR_NOTE =
+  "        {/* No field for a preset's run instructions: a request sets none, so the run keeps the\n" +
+  "            assistant's own (#381). */}\n";
 const DESTRUCTURE = '    promptPrefix,\n    assistant_id,\n    endpointOption,\n';
 const RUN_BODY = '      promptPrefix,\n      endpointOption,\n      clientTimestamp,\n';
 /** The request's `instructions` read and passed to the run, as before. */
@@ -88,6 +102,15 @@ const takesInstructions = (file) => [
     find: RUN_BODY,
     replace:
       '      promptPrefix,\n      instructions,\n      endpointOption,\n      clientTimestamp,\n',
+  },
+];
+/** The copy of the request's `instructions` in its endpoint options (`modelOptions`) passed to the run. */
+const takesOptionsInstructions = (file) => [
+  {
+    file,
+    find: RUN_BODY,
+    replace:
+      '      promptPrefix,\n      instructions: endpointOption?.modelOptions?.instructions,\n      endpointOption,\n      clientTimestamp,\n',
   },
 ];
 
@@ -161,6 +184,57 @@ const MUTANTS = [
       build('the agents endpoint'),
       build('the agents endpoint with an ephemeral agent'),
       build('a custom endpoint'),
+    ],
+  },
+  {
+    id: 'M7',
+    name: "the Assistants v1 run keeps the assistant's own instructions, whatever the request's options say",
+    edits: takesOptionsInstructions(CHAT_V1),
+    kills: [chat('v1', RUN_ROW)],
+  },
+  {
+    id: 'M8',
+    name: "the Assistants v2 run keeps the assistant's own instructions, whatever the request's options say",
+    edits: takesOptionsInstructions(CHAT_V2),
+    kills: [chat('v2', RUN_ROW), browser('R2:'), browser('R3:')],
+  },
+  {
+    id: 'M9',
+    name: 'the Assistants v1 conversation sent back carries no instructions from the request',
+    edits: [
+      {
+        file: CHAT_V1,
+        find: '        promptPrefix: promptPrefix,\n        assistant_id,\n',
+        replace:
+          '        promptPrefix: promptPrefix,\n        instructions: req.body.instructions,\n        assistant_id,\n',
+      },
+    ],
+    kills: [chat('v1', CONVERSATION_ROW)],
+  },
+  {
+    id: 'M10',
+    name: "the Assistants preset editor shows no field for a preset's run instructions",
+    edits: [
+      {
+        file: PRESET_EDITOR,
+        find: PRESET_EDITOR_NOTE,
+        replace:
+          '        <div className="grid w-full items-center gap-2">\n' +
+          '          <Label htmlFor="instructions">Override Instructions</Label>\n' +
+          '          <TextareaAutosize\n' +
+          '            id="instructions"\n' +
+          '            disabled={readonly}\n' +
+          "            value={(conversation.instructions as string | null | undefined) ?? ''}\n" +
+          "            onChange={(e) => setOption('instructions')(e.target.value)}\n" +
+          '          />\n' +
+          '        </div>\n',
+      },
+    ],
+    kills: [
+      presetEditor('assistants', 'editable'),
+      presetEditor('assistants', 'read-only'),
+      presetEditor('azureAssistants', 'editable'),
+      presetEditor('azureAssistants', 'read-only'),
     ],
   },
 ];

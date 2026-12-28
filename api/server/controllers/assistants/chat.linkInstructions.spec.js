@@ -144,7 +144,8 @@ describe.each([
         endpoint: 'assistants',
         assistant_id: 'asst-1',
         instructions: LINK_INSTRUCTIONS,
-        endpointOption: {},
+        // buildEndpointOption puts a second copy of the request's instructions in the model options.
+        endpointOption: { modelOptions: { instructions: LINK_INSTRUCTIONS } },
         files: [],
       },
     };
@@ -201,6 +202,7 @@ describe.each([
 
   it('keeps the run and the conversation as before for a request with no instructions', async () => {
     delete req.body.instructions;
+    req.body.endpointOption = {};
 
     await chatController(req, res);
 
