@@ -729,7 +729,9 @@ describe('GET /api/actions/:action_id/oauth/callback (console #333)', () => {
 /**
  * Last in this file: CloudFront's configuration stays set once it is made, so no row runs after it
  * (the file's `beforeEach` fails any row that does).
- * The sign-in check sets CloudFront's signed cookies on a signed-in request before the ban read.
+ * The sign-in check sets CloudFront's signed cookies on a signed-in request. Since console #364 it
+ * reads the ban first and sets none for a banned account; the refusal's own drop of a cookie set
+ * before it is pinned below the routers (C9 in cloudFrontCookies.accountBan.spec.js).
  */
 describe('the refused answer with CloudFront signed cookies on (console #333)', () => {
   const cloudFrontEnv = {

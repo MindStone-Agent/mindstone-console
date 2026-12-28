@@ -6,6 +6,8 @@
  * `performIdpRefreshGrant`) reads the ban before it writes; a disabled account keeps its own answer.
  * Console #333 adds the provider-token exchanges: the graph token, every signed-in /api/mcp route,
  * the MCP and action OAuth callbacks, the schedules' MCP preflight and OpenID sign-in's exchanges.
+ * Console #364 adds CloudFront signed cookies: the sign-in check's cookie step and the cookie
+ * refresh route read the ban before they write, and a banned account gets no new cookie.
  * Each mutant breaks one part in the real code; a row named for it must then fail on an assertion.
  * A mutant counts as killed only when all of this holds:
  * - its text is found exactly once and replaced (otherwise the harness fails: the mutant is stale);
@@ -58,6 +60,8 @@ const REFUSE = 'api/server/middleware/refuseBannedAccount.js';
 const SCHEDULE_WIRING = 'api/server/services/Schedules/mcp.js';
 const OPENID_STRATEGY = 'api/strategies/openidStrategy.js';
 const OPENID_CALLBACK = 'packages/api/src/oauth/callback.ts';
+const CDN = 'packages/api/src/cdn/cloudfront-cookies.ts';
+const JWT_AUTH = 'api/server/middleware/requireJwtAuth.js';
 
 const apiSpec = (spec) => ({ cwd: join(ROOT, 'api'), spec });
 const LOCAL = apiSpec('server/routes/auth.accountBan.test.js');
@@ -68,6 +72,7 @@ const KEYS = apiSpec('server/routes/__tests__/apiKeys.accountBan.spec.js');
 const PROVIDER = apiSpec('server/routes/__tests__/providerTokens.accountBan.spec.js');
 const SCHEDULE = apiSpec('server/services/Schedules/__tests__/mcp.accountBan.spec.js');
 const SIGN_IN = apiSpec('strategies/openidStrategy.accountBan.spec.js');
+const CLOUDFRONT = apiSpec('server/routes/__tests__/cloudFrontCookies.accountBan.spec.js');
 const MCP_READ = {
   find: 'const requireJwtAuth = [verifyJwt, refuseBannedAccount];',
   replace: 'const requireJwtAuth = [verifyJwt];',
@@ -297,7 +302,7 @@ const MUTANTS = [
     id: 'MA-L',
     name: "sign-in answers a door's refusal as an error, not as an unknown email",
     file: LOGIN,
-    find: "if (isAccountBannedError(err)) {\n      return res.status(404).send({ message: 'Email does not exist.' });\n    }",
+    find: 'if (isAccountBannedError(err)) {\n      return res.status(404).send({ message: SIGN_IN_REFUSED_MESSAGE });\n    }',
     replace: '',
     run: LOCAL,
     kills: ['L2'],
@@ -589,14 +594,47 @@ const MUTANTS = [
     run: SIGN_IN,
     kills: ['SA2'],
   },
+  /**
+   * Since #364 the sign-in check sets no CloudFront cookie for a banned account, so no cookie
+   * reaches this refusal through the routers; C9 sets one below them.
+   */
   {
     id: 'MP-M-cookie',
     name: 'the route ban read answers with the cookies set before it',
     file: REFUSE,
     find: "      res.removeHeader('Set-Cookie');\n",
     replace: '',
-    run: PROVIDER,
-    kills: ['R-cookies'],
+    run: CLOUDFRONT,
+    kills: ['C9'],
+  },
+  // CloudFront signed cookies (console #364).
+  {
+    id: 'MC1',
+    name: 'the sign-in check sets CloudFront cookies before the ban read',
+    file: CDN,
+    find: '    let banned: boolean;\n    try {\n      banned = Boolean(await isAccountBanned(',
+    replace:
+      '    writeCloudFrontAuthCookies(res, plan.write);\n    let banned: boolean;\n    try {\n      banned = Boolean(await isAccountBanned(',
+    run: CLOUDFRONT,
+    kills: ['C1', 'C2', 'C4'],
+  },
+  {
+    id: 'MC2',
+    name: 'the sign-in check sets CloudFront cookies with no ban read',
+    file: JWT_AUTH,
+    find: 'createCloudFrontAuthCookieRefreshMiddleware({ isAccountBanned: accountIsBanned })',
+    replace: "require('@librechat/api').maybeRefreshCloudFrontAuthCookiesMiddleware",
+    run: CLOUDFRONT,
+    kills: ['C1'],
+  },
+  {
+    id: 'MC3',
+    name: 'the cookie refresh route forces new cookies with no ban read',
+    file: AUTH_ROUTES,
+    find: "router.post('/cloudfront/refresh', middleware.requireJwtAuth, refuseBannedAccount, ",
+    replace: "router.post('/cloudfront/refresh', middleware.requireJwtAuth, ",
+    run: CLOUDFRONT,
+    kills: ['C5'],
   },
 ];
 

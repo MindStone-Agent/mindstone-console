@@ -39,6 +39,14 @@ const getCloudFrontAuthCookieRefreshResult = (req, res) => {
   return forceRefreshCloudFrontAuthCookies(req, res, req.user);
 };
 
+/**
+ * Console #357: sign-in's ban check reads the IP only, not the request's address; the account's
+ * ban is read once its password matches (`localStrategy.js`). The two-factor step's ban check reads
+ * the IP and its temporary token's account, not the address.
+ */
+const checkSignInBan = (req, res, next) =>
+  middleware.checkBan(req, res, next, { readsAddress: false });
+
 const ldapAuth = !!process.env.LDAP_URL && !!process.env.LDAP_USER_SEARCH_BASE;
 //Local
 router.post('/logout', middleware.requireJwtAuth, logoutController);
@@ -47,14 +55,18 @@ router.post(
   middleware.logHeaders,
   middleware.requireSameOrigin,
   middleware.loginLimiter,
-  middleware.checkBan,
+  checkSignInBan,
   middleware.validateEmailLogin,
   ldapAuth ? middleware.requireLdapAuth : middleware.requireLocalAuth,
   setBalanceConfig,
   loginController,
 );
 router.post('/refresh', refreshController);
-router.post('/cloudfront/refresh', middleware.requireJwtAuth, (req, res) => {
+/**
+ * MindStone Console #364: a banned account gets no new CloudFront signed cookies here either. It is
+ * answered as the sign-in check answers an account it can't find, before the forced refresh.
+ */
+router.post('/cloudfront/refresh', middleware.requireJwtAuth, refuseBannedAccount, (req, res) => {
   const result = getCloudFrontAuthCookieRefreshResult(req, res);
   if (!result.enabled) {
     return res.sendStatus(404);
@@ -97,7 +109,7 @@ router.post(
   middleware.requireSameOrigin,
   middleware.setTwoFactorTempUser,
   middleware.twoFactorTempLimiter,
-  middleware.checkBan,
+  checkSignInBan,
   verify2FAWithTempToken,
 );
 router.post('/2fa/confirm', middleware.requireJwtAuth, twoFactorManagementLimiter, confirm2FA);
