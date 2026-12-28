@@ -25,6 +25,12 @@ const mockLocalize = (key: string, values?: Record<string, string>) =>
 jest.mock('~/hooks', () => ({
   useLocalize: () => mockLocalize,
 }));
+/** The chat page's conversation, which Start a chat clears so it opens a new chat. */
+const mockClearChat = jest.fn();
+jest.mock('../setupChatReady', () => ({
+  useSetupChatLists: () => undefined,
+  useClearSetupChat: () => mockClearChat,
+}));
 
 const BASE = '/api/mindstone/admin';
 const DONE = { done: true, detail: 'done' };
@@ -41,7 +47,12 @@ let statusFails: boolean;
 
 function ChatProbe() {
   const location = useLocation();
-  return <p data-testid="chat-page">{location.search}</p>;
+  return (
+    <>
+      <p data-testid="chat-page">{location.search}</p>
+      <p data-testid="chat-state">{JSON.stringify(location.state ?? null)}</p>
+    </>
+  );
 }
 
 function renderAt(step?: string) {
@@ -782,18 +793,23 @@ describe('about step and finish', () => {
     expect(screen.queryByRole('heading', { name: 'com_mindstone_onb_done_title' })).toBeNull();
   });
 
-  it('Start a chat opens a new chat that sends the first hello itself', async () => {
+  it('Start a chat opens a new chat that sends the first hello, from navigation state and not the address', async () => {
     mockPost.mockResolvedValue({ ok: true });
     renderAt('about');
     await screen.findByRole('heading', { name: 'com_mindstone_onb_about_title' });
     fireEvent.click(button('com_mindstone_onb_save_next'));
     await screen.findByRole('heading', { name: 'com_mindstone_onb_done_title' });
     expect(screen.getByText('com_mindstone_onb_say_hello')).toBeInTheDocument();
+    mockClearChat.mockClear();
     fireEvent.click(button('com_mindstone_onb_start_chat'));
     const chat = await screen.findByTestId('chat-page');
-    const query = new URLSearchParams(chat.textContent ?? '');
-    expect(query.get('prompt')).toBe('com_mindstone_onb_first_message');
-    expect(query.get('submit')).toBe('true');
+    // Nothing in the address: no prompt, no q, no submit.
+    expect(chat.textContent).toBe('');
+    expect(JSON.parse(screen.getByTestId('chat-state').textContent ?? 'null')).toEqual({
+      mindstoneSetupHello: true,
+    });
+    // The chat page's own conversation was cleared, so the chat it opened is a new one.
+    expect(mockClearChat).toHaveBeenCalledTimes(1);
     expect(postsTo('permissions/advanced')).toEqual([
       [`${BASE}/permissions/advanced`, { enabled: false }],
     ]);
