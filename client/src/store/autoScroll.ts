@@ -1,3 +1,4 @@
+import { LocalStorageKeys } from 'librechat-data-provider';
 import { createStorageAtom } from './jotai-utils';
 
 const DEFAULT_AUTO_SCROLL = false;
@@ -7,4 +8,7 @@ const DEFAULT_AUTO_SCROLL = false;
  * Persisted under the same `autoScroll` key the Recoil atom used, so a stored
  * preference survives the migration.
  */
-export const autoScrollAtom = createStorageAtom<boolean>('autoScroll', DEFAULT_AUTO_SCROLL);
+export const autoScrollAtom = createStorageAtom<boolean>(
+  LocalStorageKeys.AUTO_SCROLL,
+  DEFAULT_AUTO_SCROLL,
+);

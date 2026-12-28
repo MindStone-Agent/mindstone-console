@@ -1,8 +1,9 @@
 import { atom, getDefaultStore } from 'jotai';
 import { RESET, createJSONStorage } from 'jotai/utils';
 import type { SyncStorage } from 'jotai/vanilla/utils/atomWithStorage';
+import type { LocalStorageKey } from 'librechat-data-provider';
 import type { PrimitiveAtom, SetStateAction } from 'jotai';
-import { saveLocalStorageItem } from '~/utils/localStorage';
+import { guardedLocalStorage, saveLocalStorageItem } from '~/utils/localStorage';
 
 /** A storage atom's value before its first read (console #268). */
 const UNREAD = Symbol('unread');
@@ -12,18 +13,27 @@ type Slot<T> = { value: T | typeof UNREAD };
 /** Every storage atom this module makes, `atomFamily` members as they are made (console #268). */
 const storageAtomSlots = new Set<PrimitiveAtom<Slot<unknown>>>();
 
+/** The key of every storage atom this module makes. */
+const storageAtomKeySet = new Set<string>();
+
+/** The key of every storage atom this module made so far. */
+export function jotaiStorageAtomKeys(): string[] {
+  return [...storageAtomKeySet];
+}
+
 /**
  * An atom kept in localStorage that never reads storage when it is made (console #268): a module loads before the
  * page's startup clear, so a read then could hold the last account's value. Its first read, a mount or a `get`,
  * takes storage as it is then; a write sets memory and storage. `resetStorageAtoms` puts it back to unread.
  */
-function createLazyStorageAtom<T>(key: string, defaultValue: T, storage: SyncStorage<T>) {
+function createLazyStorageAtom<T>(key: LocalStorageKey, defaultValue: T, storage: SyncStorage<T>) {
   const slotAtom = atom<Slot<T>>({ value: UNREAD });
   slotAtom.onMount = (setSlot) => {
     setSlot({ value: storage.getItem(key, defaultValue) });
     return storage.subscribe?.(key, (value) => setSlot({ value }), defaultValue);
   };
   storageAtomSlots.add(slotAtom as unknown as PrimitiveAtom<Slot<unknown>>);
+  storageAtomKeySet.add(key);
   const read = (slot: Slot<T>): T =>
     slot.value === UNREAD ? storage.getItem(key, defaultValue) : slot.value;
   return atom(
@@ -57,8 +67,9 @@ const savedJSONStorage = (() => {
   const storage = createJSONStorage<unknown>();
   return {
     ...storage,
+    /** Jotai names the key as text: the helper's checks apply all the same. */
     setItem: (key: string, newValue: unknown): void => {
-      saveLocalStorageItem(key, JSON.stringify(newValue));
+      guardedLocalStorage.setItem(key, JSON.stringify(newValue));
     },
   };
 })();
@@ -70,7 +81,7 @@ const savedJSONStorage = (() => {
  * @param defaultValue - default value if no saved value exists
  * @returns Jotai atom with localStorage persistence
  */
-export function createStorageAtom<T>(key: string, defaultValue: T) {
+export function createStorageAtom<T>(key: LocalStorageKey, defaultValue: T) {
   return createLazyStorageAtom<T>(key, defaultValue, savedJSONStorage as SyncStorage<T>);
 }
 
@@ -84,7 +95,7 @@ export function createStorageAtom<T>(key: string, defaultValue: T) {
  * @returns Jotai atom with localStorage persistence and side effects
  */
 export function createStorageAtomWithEffect<T>(
-  key: string,
+  key: LocalStorageKey,
   defaultValue: T,
   onWrite: (value: T) => void,
 ) {
@@ -130,7 +141,7 @@ export function createTabIsolatedStorage<Value>(): SyncStorage<Value> {
         return;
       }
       try {
-        saveLocalStorageItem(key, JSON.stringify(newValue));
+        guardedLocalStorage.setItem(key, JSON.stringify(newValue));
       } catch {
         // quota exceeded or other write error — silently ignore
       }
@@ -157,7 +168,7 @@ export function createTabIsolatedStorage<Value>(): SyncStorage<Value> {
  * @param defaultValue - default value if no saved value exists
  * @returns Jotai atom with localStorage persistence, isolated per tab
  */
-export function createTabIsolatedAtom<T>(key: string, defaultValue: T) {
+export function createTabIsolatedAtom<T>(key: LocalStorageKey, defaultValue: T) {
   return createLazyStorageAtom<T>(key, defaultValue, createTabIsolatedStorage<T>());
 }
 
@@ -171,7 +182,7 @@ export function createTabIsolatedAtom<T>(key: string, defaultValue: T) {
  * @returns The loaded value (or default if none exists)
  */
 export function initializeFromStorage<T>(
-  key: string,
+  key: LocalStorageKey,
   defaultValue: T,
   onInit?: (value: T) => void,
 ): T {

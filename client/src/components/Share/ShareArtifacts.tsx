@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, useMemo } from 'react';
 import { useRecoilValue } from 'recoil';
+import { LocalStorageKeys } from 'librechat-data-provider';
 import {
   useMediaQuery,
   ResizablePanel,
@@ -16,8 +17,8 @@ import store from '~/store';
 const Artifacts = lazy(() => import('~/components/Artifacts/Artifacts'));
 
 const DEFAULT_ARTIFACT_PANEL_SIZE = 40;
-const SHARE_ARTIFACT_PANEL_STORAGE_KEY = 'share:artifacts-panel-size';
-const SHARE_ARTIFACT_PANEL_DEFAULT_KEY = 'share:artifacts-panel-size-default';
+const SHARE_ARTIFACT_PANEL_STORAGE_KEY = LocalStorageKeys.SHARE_ARTIFACTS_PANEL_SIZE;
+const SHARE_ARTIFACT_PANEL_DEFAULT_KEY = LocalStorageKeys.SHARE_ARTIFACTS_PANEL_SIZE_DEFAULT;
 
 /**
  * Gets the initial artifact panel size from localStorage or returns default

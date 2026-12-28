@@ -1,13 +1,28 @@
 import { atom } from 'recoil';
-import { saveLocalStorageItem } from '~/utils/localStorage';
+import type { LocalStorageKey } from 'librechat-data-provider';
+import type { RecoilState } from 'recoil';
+import { isPerUserStorageKey, saveLocalStorageItem } from '~/utils/localStorage';
+
+/** Every atom `atomWithLocalStorage` made, with its key. */
+const storageAtoms: Array<{ key: LocalStorageKey; atom: RecoilState<unknown> }> = [];
+
+/** The key of every atom `atomWithLocalStorage` made. */
+export function storageAtomKeys(): string[] {
+  return storageAtoms.map(({ key }) => key);
+}
+
+/** The atoms kept under a per-user key: an account change resets them in memory. */
+export function perUserStorageAtoms(): RecoilState<unknown>[] {
+  return storageAtoms.filter(({ key }) => isPerUserStorageKey(key)).map(({ atom }) => atom);
+}
 
 // Improved helper function to create atoms with localStorage
 export function atomWithLocalStorage<T>(
-  key: string,
+  key: LocalStorageKey,
   defaultValue: T,
   normalizeSavedValue: (value: T) => T = (value) => value,
 ) {
-  return atom<T>({
+  const storageAtom = atom<T>({
     key,
     default: defaultValue,
     effects_UNSTABLE: [
@@ -48,10 +63,17 @@ export function atomWithLocalStorage<T>(
           }
         }
 
-        onSet((newValue: T) => {
+        onSet((newValue: T, _oldValue, isReset) => {
+          /** A reset goes back to the default in memory only: writing the default would stand in for the
+           * server's default for the next account (useSpeechSettingsInit skips a key already saved). */
+          if (isReset) {
+            return;
+          }
           saveLocalStorageItem(key, JSON.stringify(newValue));
         });
       },
     ],
   });
+  storageAtoms.push({ key, atom: storageAtom as RecoilState<unknown> });
+  return storageAtom;
 }

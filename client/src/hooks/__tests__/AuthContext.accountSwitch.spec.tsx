@@ -56,6 +56,11 @@
  *       new account's own
  *   A33 her logout, then her own sign-in by the form in the same tab and a reload, keep the mark of a paste she sent
  *       and its pending discard
+ *   A34 a logout, then a form sign-in as another account in the same tab: the speech settings in memory are the new
+ *       account's defaults, and the reset saves nothing
+ *   A35 the prompt settings that act on a save or a choice (a new version made the production one, a chosen prompt
+ *       sent at once) go with a page load as another account and stay with one as the same account
+ *   A36 the custom keyboard shortcuts and the default for a message sent during a run go the same way
  *   TS0 a signed-in tab makes no deletion on its own once a save of its per-user data is refused, for the rest of the
  *       page; a signed-out tab's refused save doesn't stop them
  *
@@ -68,7 +73,7 @@ import React from 'react';
 import { getDefaultStore } from 'jotai';
 import { MemoryRouter } from 'react-router-dom';
 import { render, act } from '@testing-library/react';
-import { RecoilRoot, useSetRecoilState } from 'recoil';
+import { RecoilRoot, useRecoilState, useSetRecoilState } from 'recoil';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   Constants,
@@ -77,6 +82,7 @@ import {
   LOCAL_STORAGE_KEYS_NOT_PER_USER,
 } from 'librechat-data-provider';
 import type { TConversation, TUser } from 'librechat-data-provider';
+import type { RecoilState } from 'recoil';
 import type { ReactNode } from 'react';
 import {
   setDraft,
@@ -506,6 +512,56 @@ describe('one account after another in one tab (console #268)', () => {
         expect([remembered, text, firstRender()?.includes(text)]).toEqual([remembered, text, true]);
         expect([remembered, text, storageText().includes(text)]).toEqual([remembered, text, true]);
       }
+      view.unmount();
+    }
+  });
+
+  it('A35 the prompt settings that act on a save or a choice go with a page load as another account, and stay with one as the same account', async () => {
+    for (const [account, kept] of [
+      ['user-two', false],
+      ['user-one', true],
+    ] as const) {
+      sessionStorage.clear();
+      localStorage.clear();
+      mockRefreshMutate.mockClear();
+      sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+      localStorage.setItem(OWNER_KEY, 'user-one');
+      localStorage.setItem(LocalStorageKeys.ALWAYS_MAKE_PROD, 'false');
+      localStorage.setItem(LocalStorageKeys.AUTO_SEND_PROMPTS, 'false');
+      window.history.replaceState({}, '', '/c/new');
+      const view = renderProvider(true);
+      await refreshAs(account);
+      const left = [LocalStorageKeys.ALWAYS_MAKE_PROD, LocalStorageKeys.AUTO_SEND_PROMPTS].map(
+        (key) => localStorage.getItem(key),
+      );
+      expect([account, left]).toEqual([account, kept ? ['false', 'false'] : [null, null]]);
+      view.unmount();
+    }
+  });
+
+  it('A36 the custom keyboard shortcuts and the default for a message sent during a run go with a page load as another account, and stay with one as the same account', async () => {
+    for (const [account, kept] of [
+      ['user-two', false],
+      ['user-one', true],
+    ] as const) {
+      sessionStorage.clear();
+      localStorage.clear();
+      mockRefreshMutate.mockClear();
+      sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+      localStorage.setItem(OWNER_KEY, 'user-one');
+      localStorage.setItem(LocalStorageKeys.CUSTOM_KEYBOARD_SHORTCUTS, '{"archive":"mod+a"}');
+      localStorage.setItem(LocalStorageKeys.STEER_INTERRUPTS_BY_DEFAULT, 'true');
+      window.history.replaceState({}, '', '/c/new');
+      const view = renderProvider(true);
+      await refreshAs(account);
+      const left = [
+        LocalStorageKeys.CUSTOM_KEYBOARD_SHORTCUTS,
+        LocalStorageKeys.STEER_INTERRUPTS_BY_DEFAULT,
+      ].map((key) => localStorage.getItem(key));
+      expect([account, left]).toEqual([
+        account,
+        kept ? ['{"archive":"mod+a"}', 'true'] : [null, null],
+      ]);
       view.unmount();
     }
   });
@@ -1119,6 +1175,47 @@ describe('one account after another in one tab (console #268)', () => {
     renderProvider(true);
     await refreshAs('user-one');
     kept('after her reload');
+  });
+
+  it('A34 a logout, then a form sign-in as another account in the same tab: the speech settings in memory are his defaults', async () => {
+    sessionStorage.setItem(SIGNED_IN_ACCOUNT_KEY, 'user-one');
+    localStorage.setItem(OWNER_KEY, 'user-one');
+    window.history.replaceState({}, '', '/c/new');
+    const set: Record<string, (value: never) => void> = {};
+    const read: Record<string, unknown> = {};
+    function Speech() {
+      const [voice, setVoice] = useRecoilState(store.voice as RecoilState<unknown>);
+      const [engineTTS, setEngineTTS] = useRecoilState(store.engineTTS as RecoilState<unknown>);
+      const [automaticPlayback, setAutomaticPlayback] = useRecoilState(
+        store.automaticPlayback as RecoilState<unknown>,
+      );
+      Object.assign(read, { voice, engineTTS, automaticPlayback });
+      Object.assign(set, {
+        voice: setVoice,
+        engineTTS: setEngineTTS,
+        automaticPlayback: setAutomaticPlayback,
+      });
+      return null;
+    }
+    renderProvider(true, <Speech />);
+    await refreshAs('user-one');
+    // Her choices, in this page's memory.
+    act(() => {
+      set.voice('her-voice' as never);
+      set.engineTTS('external' as never);
+      set.automaticPlayback(true as never);
+    });
+    expect(read).toEqual({ voice: 'her-voice', engineTTS: 'external', automaticPlayback: true });
+    act(() => {
+      mockLogout.onSuccess(authAnswers.logout);
+    });
+    settle();
+    signIn('user-two');
+    expect(read).toEqual({ voice: undefined, engineTTS: 'browser', automaticPlayback: false });
+    // The reset is in memory only: nothing is saved for him, so the server's defaults still apply.
+    expect(
+      ['voice', 'engineTTS', 'automaticPlayback'].map((key) => localStorage.getItem(key)),
+    ).toEqual([null, null, null]);
   });
 
   it('TS0 a signed-in tab makes no deletion on its own once a save of its per-user data is refused, for the rest of the page', () => {

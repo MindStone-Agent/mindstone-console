@@ -5,14 +5,16 @@
  * single setting it replaces), and how a choice maps onto the ThemeProvider's appearance strings.
  */
 
+import { LocalStorageKeys } from 'librechat-data-provider';
+
 export const THEMES = ['aviator', 'classic', 'high-contrast', 'brand'] as const;
 export const MODES = ['light', 'dark', 'system'] as const;
 export type ThemeChoice = (typeof THEMES)[number];
 export type ModeChoice = (typeof MODES)[number];
 
 /** Where the choice is kept in the browser, for the sign-in page and the first paint. */
-export const THEME_STORAGE_KEY = 'ms-theme';
-export const MODE_STORAGE_KEY = 'ms-theme-mode';
+export const THEME_STORAGE_KEY = LocalStorageKeys.MS_THEME;
+export const MODE_STORAGE_KEY = LocalStorageKeys.MS_THEME_MODE;
 export const LEGACY_STORAGE_KEY = 'color-theme';
 /** The OS asking for more contrast, as packages/client's ThemeProvider reads it (Windows Contrast Themes too). */
 export const CONTRAST_QUERIES = [

@@ -6,6 +6,7 @@ import { renderHook, act } from '@testing-library/react';
 import { Provider as JotaiProvider, createStore } from 'jotai';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Favorite } from '~/store/favorites';
+import { clearLocalStorage, resetRefusedWriteLogForTests } from '~/utils/localStorage';
 import { ownTabStorage } from 'test/storageOwner';
 import useFavorites from '../useFavorites';
 import { favoritesAtom } from '~/store';
@@ -13,6 +14,8 @@ import { favoritesAtom } from '~/store';
 const mockMutateAsync = jest.fn();
 const mockShowToast = jest.fn();
 const mockRefetch = jest.fn();
+/** What the favorites query answers; undefined until a row sets it. */
+let mockFavoritesData: unknown = undefined;
 
 jest.mock('@librechat/client', () => ({
   ...jest.requireActual('@librechat/client'),
@@ -21,7 +24,7 @@ jest.mock('@librechat/client', () => ({
 
 jest.mock('~/data-provider', () => ({
   useGetFavoritesQuery: () => ({
-    data: undefined,
+    data: mockFavoritesData,
     isLoading: false,
     isError: false,
     error: null,
@@ -185,5 +188,37 @@ describe('useFavorites — spec methods', () => {
       });
       expect(mockMutateAsync).toHaveBeenCalledWith([{ agentId: 'a1' }]);
     });
+  });
+});
+
+describe('useFavorites: a sign-out', () => {
+  afterEach(() => {
+    mockFavoritesData = undefined;
+  });
+
+  it('makes no save of the cached favorites once the saved data is cleared, so nothing is refused', () => {
+    localStorage.clear();
+    resetRefusedWriteLogForTests();
+    ownTabStorage();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { rerender } = renderUseFavorites([]);
+    // The sign-out's clear removes the saved data and its owner; then the cached list arrives again.
+    clearLocalStorage();
+    mockFavoritesData = [{ spec: 'cached-spec' }];
+    rerender();
+    const refused = warn.mock.calls
+      .map(([line]) => String(line))
+      .filter((line) => line.startsWith('localStorage write refused'));
+    warn.mockRestore();
+    expect(refused).toEqual([]);
+    expect(localStorage.getItem('favorites')).toBeNull();
+  });
+
+  it('still takes the cached favorites while the tab owns the saved data (control)', () => {
+    localStorage.clear();
+    ownTabStorage();
+    mockFavoritesData = [{ spec: 'cached-spec' }];
+    const { result } = renderUseFavorites([]);
+    expect(result.current.favorites).toEqual([{ spec: 'cached-spec' }]);
   });
 });

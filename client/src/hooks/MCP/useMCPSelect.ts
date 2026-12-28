@@ -172,7 +172,7 @@ export function useMCPSelect({
 
   // Write timestamp when MCP values change
   useEffect(() => {
-    const mcpStorageKey = `${LocalStorageKeys.LAST_MCP_}${mcpAtomKey}`;
+    const mcpStorageKey = `${LocalStorageKeys.LAST_MCP_}${mcpAtomKey}` as const;
     if (mcpValues.length > 0) {
       setTimestamp(mcpStorageKey);
     }
@@ -193,7 +193,7 @@ export function useMCPSelect({
       });
       // Dual-write to environment key for new conversation defaults
       if (storageContextKey) {
-        const envKey = `${LocalStorageKeys.LAST_MCP_}${storageContextKey}`;
+        const envKey = `${LocalStorageKeys.LAST_MCP_}${storageContextKey}` as const;
         saveLocalStorageItem(envKey, JSON.stringify(value));
         setTimestamp(envKey);
       }
