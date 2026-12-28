@@ -31,6 +31,7 @@ import {
   providerAppearance,
   readStored,
 } from './appearance';
+import { saveLocalStorageItem } from '~/utils/localStorage';
 import { useGetStartupConfig } from '~/data-provider';
 
 type Source = 'user' | 'server';
@@ -70,7 +71,7 @@ const storage = {
   },
   set: (key: string, value: string) => {
     try {
-      window.localStorage.setItem(key, value);
+      saveLocalStorageItem(key, value);
     } catch {
       // Storage is optional; the server keeps a signed-in person's choice.
     }

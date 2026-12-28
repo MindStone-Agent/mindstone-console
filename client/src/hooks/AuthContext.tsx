@@ -26,6 +26,15 @@ import {
   SESSION_KEY,
   isSafeRedirect,
   getPostLoginRedirect,
+  accountIdOf,
+  withAccountId,
+  clearLocalStorage,
+  recordStorageOwner,
+  storageOwnerDiffers,
+  setStorageTabAccount,
+  withoutChatSettings,
+  forgetTabFileState,
+  recordSignedInAccount,
   clearComposerDraftStorage,
   clearRetainedFileDeletions,
   openFileDeletionRetention,
@@ -39,6 +48,9 @@ import {
 } from '~/data-provider';
 import { resetChatFilterSessionAtom } from '~/components/Conversations/chatFilters';
 import { TAuthConfig, TUserContext, TAuthContext, TResError } from '~/common';
+import { clearPerUserSessionStorage } from '~/utils/tabSessionStorage';
+import { resetStorageAtoms } from '~/store/jotai-utils';
+import useClearStates from './Config/useClearStates';
 import useTimeout from './useTimeout';
 import store from '~/store';
 
@@ -58,6 +70,24 @@ const endSessionClientState = (): void => {
   getDefaultStore().set(resetChatFilterSessionAtom);
   clearRetainedFileDeletions();
   clearComposerDraftStorage();
+};
+
+/** The work this tab keeps in its sessionStorage for its signed-in account (console #268): dropped, in storage and
+ * in memory, when the tab loads as another account than its last. localStorage is left to its owner's rules. */
+const endTabSession = (): void => {
+  clearRetainedFileDeletions();
+  clearPerUserSessionStorage();
+  forgetTabFileState();
+};
+
+/** The one handler for "this tab's account changed" (console #268). A page load and a sign-in in this tab both reach
+ * it through `setUserContext`: the tab's own session work goes, file-deletion retention reopens for the new session,
+ * the storage atoms read storage again (as it is after the clear), and `target` loses its chat settings. */
+const tabAccountChanged = (target: string | null): string | null => {
+  endTabSession();
+  openFileDeletionRetention();
+  resetStorageAtoms();
+  return target == null ? null : withoutChatSettings(target);
 };
 
 const AuthContextProvider = ({
@@ -95,8 +125,11 @@ const AuthContextProvider = ({
 
   const setUserContext = useMemo(
     () =>
-      debounce((userContext: TUserContext) => {
-        const { token, isAuthenticated, user, redirect } = userContext;
+      debounce((userContext: TUserContext & { signIn?: boolean }) => {
+        const { token, isAuthenticated, redirect, signIn = false } = userContext;
+        const user = withAccountId(userContext.user);
+        /** Per-user data is saved only while the browser's owner is this account (console #268). */
+        setStorageTabAccount(isAuthenticated ? user : undefined);
         setUser(user);
         setToken(token);
         setTokenHeader(token);
@@ -119,14 +152,20 @@ const AuthContextProvider = ({
 
         const searchParams = new URLSearchParams(window.location.search);
         const postLoginRedirect = getPostLoginRedirect(searchParams);
+        /** A model and settings are kept across a sign-in only for the tab's last account (console #268). */
+        const account = isAuthenticated ? recordSignedInAccount(accountIdOf(user)) : 'same';
+        const dropsChatSettings = account === 'other' || (account === 'unknown' && signIn);
+        /** The tab's account changed: another than its last, a sign-in in a tab with none, or no account id. */
+        const changed = dropsChatSettings || (account === 'unknown' && accountIdOf(user) === '');
 
         const logoutRedirect = logoutRedirectRef.current;
         logoutRedirectRef.current = undefined;
 
-        const finalRedirect =
+        const followed =
           logoutRedirect ??
           postLoginRedirect ??
           (redirect && isSafeRedirect(redirect) ? redirect : null);
+        const finalRedirect = changed ? tabAccountChanged(followed) : followed;
 
         if (finalRedirect == null) {
           return;
@@ -146,7 +185,10 @@ const AuthContextProvider = ({
         return;
       }
       setError(undefined);
-      setUserContext({ token, isAuthenticated: true, user, redirect: '/c/new' });
+      /** The per-user data is this account's from here (console #268). Another tab may have saved its own while the
+       * request was out, so `recordStorageOwner` clears again unless the owner is already this account. */
+      recordStorageOwner(user);
+      setUserContext({ token, isAuthenticated: true, user, redirect: '/c/new', signIn: true });
     },
     onError: (error: TResError | unknown) => {
       const resError = error as TResError;
@@ -180,6 +222,8 @@ const AuthContextProvider = ({
         return;
       }
       endSessionClientState();
+      /** Out to a plain sign-in page (console #268): nothing of the open chat's address goes with it. */
+      logoutRedirectRef.current ??= '/login';
       setUserContext({
         token: undefined,
         isAuthenticated: false,
@@ -190,6 +234,7 @@ const AuthContextProvider = ({
     onError: (error) => {
       endSessionClientState();
       doSetError((error as Error).message);
+      logoutRedirectRef.current ??= '/login';
       setUserContext({
         token: undefined,
         isAuthenticated: false,
@@ -199,6 +244,7 @@ const AuthContextProvider = ({
     },
   });
   const refreshToken = useRefreshTokenMutation();
+  const clearStates = useClearStates();
 
   const logout = useCallback(
     (redirect?: string) => {
@@ -242,7 +288,38 @@ const AuthContextProvider = ({
           const fallbackRedirect = isSafeRedirect(currentUrl) ? currentUrl : '/c/new';
           const redirect =
             storedRedirect && isSafeRedirect(storedRedirect) ? storedRedirect : fallbackRedirect;
-          setUserContext({ user, token, isAuthenticated: true, redirect });
+          /** A redirect the sign-in page stored (a sign-in through another site) makes this a sign-in too. */
+          const signIn = storedRedirect != null && isSafeRedirect(storedRedirect);
+          const enter = () =>
+            setUserContext({ user, token, isAuthenticated: true, redirect, signIn });
+          /** One owner record per storage area (console #268). The owner guards localStorage, which every tab
+           * shares. The tab's last account guards this tab's sessionStorage, through `tabAccountChanged` once
+           * the sign-in is entered. */
+          const clears = storageOwnerDiffers(user);
+          if (!clears) {
+            recordStorageOwner(user);
+            enter();
+            return;
+          }
+          /** Another account than the tab's last, or than the one the browser's per-user data belongs to, or an
+           * owner that can't be told (console #268): the chats, saved chat setup and drafts are cleared as a logout
+           * clears them, before anything renders for this account. A clear that fails is logged and the sign-in goes
+           * on, as on the logout path, and the saved data is cleared all the same. */
+          const clearThenEnter = async () => {
+            try {
+              await clearStates();
+            } catch (clearError) {
+              console.error('Clearing the previous account state failed:', clearError);
+            } finally {
+              clearLocalStorage();
+            }
+            endSessionClientState();
+            if (!isExternalRedirectRef.current) {
+              recordStorageOwner(user);
+              enter();
+            }
+          };
+          void clearThenEnter();
           return;
         }
         console.log('Token is not present. User is not authenticated.');

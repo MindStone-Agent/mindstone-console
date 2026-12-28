@@ -27,6 +27,7 @@ import {
 } from '~/utils';
 import { useDeleteFilesMutation, useGetFiles } from '~/data-provider';
 import { useChatContext, useChatFormContext } from '~/Providers';
+import { deferredDeletionsAllowed } from '~/utils/localStorage';
 import useFileUploadRouter from './useFileUploadRouter';
 import { getNewConversationDraftToken } from '~/utils';
 import { useAuthContext } from '~/hooks/AuthContext';
@@ -258,7 +259,8 @@ export default function usePastedTextEdit({
         const claimed = draft.pastedTextIds ?? [];
         return attachmentIds.some((id) => claimed.includes(id));
       });
-      if (draftOwned) {
+      /** Not from a tab whose saves are refused (console #268): the draft record may be missing. */
+      if (draftOwned && deferredDeletionsAllowed()) {
         const deletion = {
           file_id: file.file_id,
           embedded: file.embedded ?? false,

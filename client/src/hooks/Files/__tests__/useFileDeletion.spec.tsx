@@ -9,6 +9,7 @@ import {
   takeRetainedFileDeletions,
 } from '~/utils';
 import FileRow from '~/components/Chat/Input/Files/FileRow';
+import { ownTabStorage } from 'test/storageOwner';
 import useFileDeletion from '../useFileDeletion';
 
 const mockMutateAsync = jest.fn();
@@ -93,6 +94,8 @@ function ConditionalPanel({ initial }: { initial: ExtendedFile[] }) {
 describe('useFileDeletion', () => {
   beforeEach(() => {
     jest.useFakeTimers();
+    // Each tab's presence record is per-user saved data, written only while the tab owns it (console #268).
+    ownTabStorage();
     mockMutateAsync.mockClear();
     /** react-query's `mutateAsync` always hands back a promise, and the hook reads the response
      * to find out what the server could not delete. */

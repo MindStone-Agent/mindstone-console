@@ -2,13 +2,13 @@
  * @jest-environment @happy-dom/jest-environment
  */
 import React from 'react';
-import { Provider as JotaiProvider, createStore } from 'jotai';
 import { renderHook, act } from '@testing-library/react';
+import { Provider as JotaiProvider, createStore } from 'jotai';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-
-import { favoritesAtom } from '~/store';
-import useFavorites from '../useFavorites';
 import type { Favorite } from '~/store/favorites';
+import { ownTabStorage } from 'test/storageOwner';
+import useFavorites from '../useFavorites';
+import { favoritesAtom } from '~/store';
 
 const mockMutateAsync = jest.fn();
 const mockShowToast = jest.fn();
@@ -54,6 +54,9 @@ const renderUseFavorites = (initialFavorites: Favorite[] = []) => {
 
 describe('useFavorites — spec methods', () => {
   beforeEach(() => {
+    localStorage.clear();
+    // The favorites are per-user saved data, written only while the tab owns it (console #268).
+    ownTabStorage();
     mockMutateAsync.mockReset();
     mockShowToast.mockReset();
     mockRefetch.mockReset();

@@ -13,6 +13,7 @@ import type { TStartupConfig, TUser } from 'librechat-data-provider';
 import { useMCPToolsQuery, useMCPServersQuery } from '~/data-provider';
 import { cleanupTimestampedStorage } from '~/utils/timestamps';
 import useSpeechSettingsInit from './useSpeechSettingsInit';
+import { saveLocalStorageItem } from '~/utils/localStorage';
 import { useHasAccess, useCatalogReady } from '~/hooks';
 import store from '~/store';
 
@@ -63,7 +64,7 @@ export default function useAppStartup({
       return;
     }
     document.title = appTitle;
-    localStorage.setItem(LocalStorageKeys.APP_TITLE, appTitle);
+    saveLocalStorageItem(LocalStorageKeys.APP_TITLE, appTitle);
   }, [startupConfig]);
 
   /** Set the default spec's preset as default */

@@ -1,0 +1,64 @@
+{
+  "login": {
+    "token": "<token>",
+    "user": {
+      "_id": "6b2faf0de160934733e78a79",
+      "name": "Fixture User",
+      "username": "fixture.user",
+      "email": "fixture.user@example.com",
+      "emailVerified": true,
+      "provider": "local",
+      "role": "USER",
+      "plugins": [],
+      "twoFactorEnabled": false,
+      "termsAccepted": false,
+      "termsAcceptedAt": null,
+      "disabledAt": null,
+      "mustChangePassword": false,
+      "lastLoginAt": null,
+      "personalization": {
+        "memories": true,
+        "statefulCodeEnvironment": "user",
+        "_id": "6b2faf0de160934733e78a78"
+      },
+      "refreshToken": [],
+      "favorites": [],
+      "skillStates": {},
+      "createdAt": "2026-12-26T12:11:57.805Z",
+      "updatedAt": "2026-12-26T12:11:57.805Z",
+      "id": "6b2faf0de160934733e78a79"
+    }
+  },
+  "refresh": {
+    "token": "<token>",
+    "user": {
+      "_id": "6b2faf0de160934733e78a79",
+      "name": "Fixture User",
+      "username": "fixture.user",
+      "email": "fixture.user@example.com",
+      "emailVerified": true,
+      "provider": "local",
+      "role": "USER",
+      "plugins": [],
+      "twoFactorEnabled": false,
+      "termsAccepted": false,
+      "termsAcceptedAt": null,
+      "disabledAt": null,
+      "mustChangePassword": false,
+      "lastLoginAt": "2026-12-26T12:11:59.620Z",
+      "personalization": {
+        "memories": true,
+        "statefulCodeEnvironment": "user",
+        "_id": "6b2faf0de160934733e78a78"
+      },
+      "refreshToken": [],
+      "favorites": [],
+      "skillStates": {},
+      "createdAt": "2026-12-26T12:11:57.805Z",
+      "updatedAt": "2026-12-26T12:11:59.621Z"
+    }
+  },
+  "logout": {
+    "message": "Logout successful"
+  }
+}

@@ -12,6 +12,7 @@ import {
 } from 'librechat-data-provider';
 import type * as t from 'librechat-data-provider';
 import type { LocalizeFunction } from '~/common';
+import { saveLocalStorageItem } from './localStorage';
 import { getTimestampedValue } from './timestamps';
 import { getAgentAvatarUrl } from './agents';
 
@@ -113,14 +114,14 @@ export function updateLastSelectedModel({
 
   if (lastConversationSetup.endpoint === endpoint) {
     lastConversationSetup.model = model;
-    localStorage.setItem(firstLocalConvoKey, JSON.stringify(lastConversationSetup));
+    saveLocalStorageItem(firstLocalConvoKey, JSON.stringify(lastConversationSetup));
   }
 
   const lastSelectedModels = JSON.parse(
     (localStorage.getItem(LocalStorageKeys.LAST_MODEL) ?? '{}') || '{}',
   );
   lastSelectedModels[endpoint] = model;
-  localStorage.setItem(LocalStorageKeys.LAST_MODEL, JSON.stringify(lastSelectedModels));
+  saveLocalStorageItem(LocalStorageKeys.LAST_MODEL, JSON.stringify(lastSelectedModels));
 }
 
 interface ConversationInitParams {

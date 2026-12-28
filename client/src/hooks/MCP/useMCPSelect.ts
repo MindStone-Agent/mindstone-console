@@ -5,6 +5,7 @@ import { useRecoilState } from 'recoil';
 import { Constants, LocalStorageKeys } from 'librechat-data-provider';
 import type { MCPServerDefinition } from './useMCPServerManager';
 import { ephemeralAgentByConvoId, mcpValuesAtomFamily, mcpPinnedAtom } from '~/store';
+import { saveLocalStorageItem } from '~/utils/localStorage';
 import { useGetStartupConfig } from '~/data-provider';
 import { setTimestamp } from '~/utils/timestamps';
 import { getModelSpec } from '~/utils';
@@ -193,7 +194,7 @@ export function useMCPSelect({
       // Dual-write to environment key for new conversation defaults
       if (storageContextKey) {
         const envKey = `${LocalStorageKeys.LAST_MCP_}${storageContextKey}`;
-        localStorage.setItem(envKey, JSON.stringify(value));
+        saveLocalStorageItem(envKey, JSON.stringify(value));
         setTimestamp(envKey);
       }
     },

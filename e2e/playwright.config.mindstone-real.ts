@@ -55,6 +55,8 @@ const gatewayURL = `http://127.0.0.1:${ports.gateway}`;
 
 export default defineConfig({
   testDir: 'specs/mindstone-real',
+  // Its rows hold a turn, so it runs with the turn pause, in e2e/playwright.config.mindstone-real-hold.ts.
+  testIgnore: 'harness.spec.ts',
   outputDir: 'specs/.test-results/mindstone-real',
   fullyParallel: false,
   workers: 1,
