@@ -118,20 +118,6 @@ test('UA-H1: the harness starts the gateway again when it exits 75 after a reque
 });
 
 test('UA-H2: a gateway the harness starts without the flag has no pause variable, which a turn-on proves', async () => {
-  const info = (await control('GET', '/__control/info')) as { holdTurns: boolean };
-  expect(info.holdTurns).toBe(false);
-  for (const [method, route, body] of [
-    ['POST', '/__control/hold-turns', { on: true }],
-    ['GET', '/__control/turn-held', undefined],
-  ] as const) {
-    const response = await fetch(`${process.env.E2E_REAL_CONTROL_URL}${route}`, {
-      method,
-      headers: { 'content-type': 'application/json' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
-    expect([route, response.status]).toEqual([route, 400]);
-    expect(((await response.json()) as { error: string }).error).toContain('E2E_REAL_HOLD_TURNS=1');
-  }
   // The gateway refuses a turn-on (409 test_pause_set) while the variable is set: here it accepts one. Turned off
   // again at once, before any restart, so the process stays as it was.
   const granted = await admin(page, 'POST', 'permissions/advanced', {
@@ -151,6 +137,21 @@ test('UA-H2: a gateway the harness starts without the flag has no pause variable
   const off = await admin(page, 'PUT', 'users-agents', { enabled: false });
   expect([off.status, off.json.actions]).toEqual([200, ['turned_off']]);
   await admin(page, 'POST', 'permissions/advanced', { enabled: false });
+  // The run says so, and the controls that need the variable refuse, saying how to start the harness.
+  const info = (await control('GET', '/__control/info')) as { holdTurns: boolean };
+  expect(info.holdTurns).toBe(false);
+  for (const [method, route, body] of [
+    ['POST', '/__control/hold-turns', { on: true }],
+    ['GET', '/__control/turn-held', undefined],
+  ] as const) {
+    const response = await fetch(`${process.env.E2E_REAL_CONTROL_URL}${route}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    expect([route, response.status]).toEqual([route, 400]);
+    expect(((await response.json()) as { error: string }).error).toContain('E2E_REAL_HOLD_TURNS=1');
+  }
 });
 
 test('UA-J1: an Admin with advanced settings turns Users agents on from Settings, and the gateway comes back as a new process', async ({
