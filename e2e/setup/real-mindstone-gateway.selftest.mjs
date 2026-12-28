@@ -194,6 +194,9 @@ async function scenario(harness, msa) {
       (await waitFor(has('gateway start 2'), 20_000)) &&
       (await waitFor(health, 20_000)) &&
       child.exitCode === null;
+    // The harness polls a new gateway's /health every 500 ms; let that poll end first, so the next exit reaches
+    // the exit handler and not the start.
+    await sleep(1500);
     await exitWith(3);
     const code = await Promise.race([exited, sleep(15_000).then(() => 'still running')]);
     await sleep(500);
@@ -238,8 +241,9 @@ try {
   const mutated = await scenario(copy, msa);
   check(mutated.started, `the copy starts${mutated.problem ? `: ${mutated.problem}` : ''}`);
   if (mutated.started) {
+    // For the stated reason: the copy starts a third gateway and keeps running.
     check(
-      !mutated.ended,
+      !mutated.ended && mutated.log.includes('gateway start 3') && mutated.code === 'still running',
       `the copy fails the check: an exit with 3 is restarted (${mutated.code})`,
     );
     const lines = mutated.log.split('\n').filter((line) => line.includes('[e2e real gateway]'));

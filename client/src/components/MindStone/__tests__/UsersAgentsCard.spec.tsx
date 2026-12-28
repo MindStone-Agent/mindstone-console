@@ -453,7 +453,8 @@ it("UA-C4 an answer with no bootId: the restart is asked for, nothing is waited 
   await openCard();
   await switchAndConfirm();
   await waitFor(() => expect(screen.queryByTestId('ms-users-agents-unconfirmed')).not.toBeNull());
-  expect(screen.getByTestId('ms-users-agents-unconfirmed')).toHaveTextContent(
+  // The sentence is a status line, in the live region, so it is announced.
+  expect(result().querySelector('[role="status"]')).toHaveTextContent(
     'com_mindstone_ua_unconfirmed',
   );
   expect(screen.getByTestId('ms-users-agents-reload')).toHaveTextContent('com_mindstone_ua_reload');
@@ -476,6 +477,22 @@ it("UA-C4 an answer with no bootId: the restart is asked for, nothing is waited 
     expect(failure().textContent).toBe('no supervisor com_mindstone_ua_restart_refused'),
   );
   expect(screen.queryByTestId('ms-users-agents-check-again')).toBeNull();
+});
+
+it("UA-C4 an empty bootId counts as none: nothing is waited for and the doctor isn't read", async () => {
+  putAnswer = { ...TURNED_ON, bootId: '' };
+  statuses = [{ ok: true, bootId: OLD }];
+  doctors = [doctor(OLD, [{ id: 'multiUser.identity', severity: 'fail', title: 'OLD-REPORT' }])];
+  await openCard();
+  await switchAndConfirm();
+  await waitFor(() => expect(screen.queryByTestId('ms-users-agents-unconfirmed')).not.toBeNull());
+  expect(result().querySelector('[role="status"]')).toHaveTextContent(
+    'com_mindstone_ua_unconfirmed',
+  );
+  expect(mockPost).toHaveBeenCalledWith(`${BASE}/restart`, {});
+  expect(reads(`${BASE}/status`)).toBe(0);
+  expect(reads(`${BASE}/doctor`)).toBe(0);
+  expect(screen.queryByTestId('ms-users-agents-doctor')).toBeNull();
 });
 
 it('UA-C9 a refused restart shows its sentence and Check again, which compares the bootId', async () => {

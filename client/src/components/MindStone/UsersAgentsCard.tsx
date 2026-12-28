@@ -224,7 +224,9 @@ export default function UsersAgentsCard({
     }
     if (oldBootId === undefined) {
       // The answer doesn't name its process, so a status from a new one can't be told from the old one's: no
-      // wait and no doctor read; the page says it can't confirm the restart and offers a reload.
+      // wait and no doctor read; the page says it can't confirm the restart (in the status lines, so it is
+      // announced) and offers a reload.
+      add(localize('com_mindstone_ua_unconfirmed'));
       setUnconfirmed(true);
       return null;
     }
@@ -534,7 +536,6 @@ export default function UsersAgentsCard({
           className="mt-2 flex flex-wrap items-center gap-2 text-sm"
           data-testid="ms-users-agents-unconfirmed"
         >
-          <p>{localize('com_mindstone_ua_unconfirmed')}</p>
           <button
             type="button"
             className={secondary}

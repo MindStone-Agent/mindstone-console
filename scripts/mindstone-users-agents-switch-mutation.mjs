@@ -111,6 +111,10 @@ const C4_NO_BOOT = [
   'card',
   "UA-C4 an answer with no bootId: the restart is asked for, nothing is waited for, the doctor isn't read, and the card offers a reload",
 ];
+const C4_EMPTY_BOOT = [
+  'card',
+  "UA-C4 an empty bootId counts as none: nothing is waited for and the doctor isn't read",
+];
 const W1 = ['wait', "UA-W1 a status from the old process doesn't end the wait"];
 const W3 = [
   'wait',
@@ -322,6 +326,14 @@ const MUTANTS = [
     find: '    if (oldBootId === undefined) {',
     replace: '    if (false) {',
     kills: [C4_NO_BOOT],
+  },
+  {
+    id: 'K15',
+    name: 'an empty bootId taken as the old process, so any status ends the wait',
+    file: CARD,
+    find: "      typeof answer.bootId === 'string' && answer.bootId !== '' ? answer.bootId : undefined;",
+    replace: "      typeof answer.bootId === 'string' ? answer.bootId : undefined;",
+    kills: [C4_EMPTY_BOOT],
   },
   {
     id: 'W1',
