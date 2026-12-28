@@ -10,9 +10,14 @@ const record = {
 };
 
 describe('retained file deletions', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     jest.resetModules();
     sessionStorage.clear();
+    localStorage.clear();
+    // The submitted pastes are per-user saved data, written only while the tab owns it (console #268).
+    const owned = await import('../localStorage');
+    owned.setStorageTabAccount({ id: 'test-account' });
+    owned.recordStorageOwner({ id: 'test-account' });
   });
 
   it('persists a retained deletion so a reload can still clean it up', async () => {

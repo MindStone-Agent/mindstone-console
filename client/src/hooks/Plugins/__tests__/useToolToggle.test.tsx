@@ -4,6 +4,7 @@ import { LocalStorageKeys, Tools } from 'librechat-data-provider';
 import { RecoilRoot, useRecoilValue, useSetRecoilState } from 'recoil';
 import useLocalStorage from '~/hooks/useLocalStorageAlt';
 import { ephemeralAgentByConvoId } from '~/store';
+import { ownTabStorage } from 'test/storageOwner';
 import { useToolToggle } from '../useToolToggle';
 
 /**
@@ -45,6 +46,7 @@ describe('useToolToggle', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
+    ownTabStorage();
     mockStartupConfig = undefined;
   });
 

@@ -1,5 +1,6 @@
 import debounce from 'lodash/debounce';
 import { Constants, LocalStorageKeys } from 'librechat-data-provider';
+import { saveLocalStorageItem } from './localStorage';
 import { isPasteSubmitted } from './files';
 
 export type PendingTextAttachmentDraft = {
@@ -274,7 +275,7 @@ const getLocalStorageItem = (key: string): string | null => {
 
 const setLocalStorageItem = (key: string, value: string): void => {
   try {
-    localStorage.setItem(key, value);
+    saveLocalStorageItem(key, value);
   } catch {
     // Quota or disabled storage must not abort paste/upload recovery.
   }
@@ -507,7 +508,7 @@ const RECENT_ATTACHMENT_WINDOW_MS = 600_000;
 /** One key per tab, never a shared map. Two tabs beating at the same time would otherwise read
  * the same registry and write back rival snapshots, and the loser of that race disappears until
  * its next beat, long enough for another tab to treat its live draft as abandoned. */
-const TAB_PRESENCE_KEY_PREFIX = 'librechat-live-tab:';
+const TAB_PRESENCE_KEY_PREFIX: string = LocalStorageKeys.TAB_PRESENCE_;
 const TAB_HEARTBEAT_MS = 10_000;
 /** A hidden tab has its timers throttled to roughly one tick a minute, so the gap between two
  * heartbeats of a perfectly healthy background composer is far wider than the interval asks for.
@@ -575,7 +576,7 @@ const readTabPresence = (tabId: string): TabPresence | null => {
 
 const writeTabPresence = (tabId: string, presence: TabPresence): void => {
   try {
-    localStorage.setItem(`${TAB_PRESENCE_KEY_PREFIX}${tabId}`, JSON.stringify(presence));
+    saveLocalStorageItem(`${TAB_PRESENCE_KEY_PREFIX}${tabId}`, JSON.stringify(presence));
   } catch {
     // A tab that cannot record a heartbeat reads as gone, which only ever releases its claims.
   }
@@ -1120,7 +1121,7 @@ export const migrateFilesDraft = (fromId: string, toId: string): string => {
 
   removeLocalStorageItem(key);
   try {
-    localStorage.setItem(`${LocalStorageKeys.FILES_DRAFT}${toId}`, record);
+    saveLocalStorageItem(`${LocalStorageKeys.FILES_DRAFT}${toId}`, record);
     return toId;
   } catch {
     /** Storage cannot hold the record even with the source freed, so put it back rather than

@@ -1,4 +1,5 @@
 import { atom } from 'recoil';
+import { saveLocalStorageItem } from '~/utils/localStorage';
 
 // Improved helper function to create atoms with localStorage
 export function atomWithLocalStorage<T>(
@@ -32,7 +33,7 @@ export function atomWithLocalStorage<T>(
             const parsedValue = JSON.parse(savedValue) as T;
             const normalizedValue = normalizeSavedValue(parsedValue);
             if (!Object.is(normalizedValue, parsedValue)) {
-              localStorage.setItem(key, JSON.stringify(normalizedValue));
+              saveLocalStorageItem(key, JSON.stringify(normalizedValue));
             }
             setSelf(normalizedValue);
           } catch (e) {
@@ -42,13 +43,13 @@ export function atomWithLocalStorage<T>(
             );
             /** The stored value is unusable, so the normalized default replaces it. */
             const normalizedDefault = resolveDefault();
-            localStorage.setItem(key, JSON.stringify(normalizedDefault));
+            saveLocalStorageItem(key, JSON.stringify(normalizedDefault));
             setSelf(normalizedDefault);
           }
         }
 
         onSet((newValue: T) => {
-          localStorage.setItem(key, JSON.stringify(newValue));
+          saveLocalStorageItem(key, JSON.stringify(newValue));
         });
       },
     ],

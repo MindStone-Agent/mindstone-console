@@ -42,6 +42,9 @@ export const useLoginUserMutation = (
     onMutate: (vars) => {
       setQueriesEnabled(false);
       resetDefaultPreset();
+      /** Not awaited (console #268): it ends within the current tasks, before the sign-in answer can arrive, so the
+       * owner the answer writes comes after it. Were it ever to end later, the owner would be gone and per-user
+       * saves would be refused until the next page load, which fails closed. */
       clearStates();
       queryClient.removeQueries();
       options?.onMutate?.(vars);

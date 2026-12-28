@@ -5,6 +5,7 @@ import { VisuallyHidden } from '@ariakit/react';
 import { CheckCircle2, EarthIcon } from 'lucide-react';
 import { isAgentsEndpoint, isAssistantsEndpoint } from 'librechat-data-provider';
 import type { Endpoint } from '~/common';
+import { MINDSTONE_ENDPOINT, isOwnAgentModel } from '~/hooks/Endpoint/useMindStoneModelNames';
 import { useModelSelectorContext } from '../ModelSelectorContext';
 import { CustomMenuItem as MenuItem } from '../CustomMenu';
 import useActiveItem from '../useActiveItem';
@@ -65,6 +66,24 @@ function EndpointModelItemComponent({
   }
   /** Plain text, shown as text: never parsed as markup. */
   const description = (modelId && endpoint?.modelDescriptions?.[modelId]) || null;
+  /** One of the caller's own agents (console #268): marked, so it never reads as a configured agent of the same name. */
+  const isOwnAgent = endpoint?.value === MINDSTONE_ENDPOINT && isOwnAgentModel(modelId);
+  const name = (
+    <span className="flex min-w-0 items-center gap-1.5">
+      {/* `auto`: a right-to-left name is laid out as its own text, not reordered by the row around it. */}
+      <span className="truncate text-left" dir="auto">
+        {modelName}
+      </span>
+      {isOwnAgent && (
+        <span
+          className="shrink-0 rounded px-1 text-[10px] font-medium leading-4 text-text-secondary ring-1 ring-inset ring-border-medium"
+          data-testid="own-agent-marker"
+        >
+          {localize('com_mindstone_picker_yours')}
+        </span>
+      )}
+    </span>
+  );
 
   const handleFavoriteClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -114,7 +133,7 @@ function EndpointModelItemComponent({
         {renderAvatar()}
         {description && !singleLine ? (
           <div className="flex min-w-0 flex-col gap-1">
-            <span className="truncate text-left">{modelName}</span>
+            {name}
             {/* Cut to one line by CSS only: the whole text stays in the row for a screen reader. */}
             <span
               className="truncate text-left text-xs font-normal"
@@ -124,7 +143,7 @@ function EndpointModelItemComponent({
             </span>
           </div>
         ) : (
-          <span className="truncate">{modelName}</span>
+          name
         )}
         {description && singleLine && <VisuallyHidden>{description}</VisuallyHidden>}
         {isGlobal && <EarthIcon className="ml-1 size-4 text-surface-submit" />}

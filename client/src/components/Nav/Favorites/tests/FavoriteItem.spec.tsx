@@ -22,6 +22,8 @@ const mockUseMindStoneModelNames = jest.fn(
 jest.mock('~/hooks/Endpoint/useMindStoneModelNames', () => ({
   __esModule: true,
   MINDSTONE_ENDPOINT: 'MindStone',
+  withoutBidiControls: jest.requireActual('~/hooks/Endpoint/useMindStoneModelNames')
+    .withoutBidiControls,
   default: (enabled: boolean) => mockUseMindStoneModelNames(enabled),
 }));
 
@@ -212,6 +214,26 @@ describe('a MindStone agent as a favourite (#56)', () => {
     );
     expect(mockUseMindStoneModelNames).toHaveBeenLastCalledWith(false);
     expect(screen.getByText('mindstone/default')).toBeInTheDocument();
+  });
+
+  it('shows a name holding bidi controls in order without them, in its text and its label', () => {
+    /** Every bidi embedding, override and isolate control (U+202A to U+202E, U+2066 to U+2069). */
+    const controls = '\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069';
+    mockUseMindStoneModelNames.mockImplementation(() => ({
+      'mindstone/analyst': `${controls}Threat\u2067 Analyst\u2069\u202E`,
+    }));
+    const { container } = render(
+      <FavoriteItem
+        type="model"
+        item={{ model: 'mindstone/analyst', endpoint: 'MindStone' } as FavoriteModel}
+        {...kwargs}
+      />,
+    );
+    expect(container.innerHTML).not.toMatch(/[\u202A-\u202E\u2066-\u2069]/);
+    expect(container.textContent).toContain('Threat Analyst');
+    expect(container.querySelector('[role="button"]')?.getAttribute('aria-label')).toBe(
+      'Threat Analyst (com_ui_model)',
+    );
   });
 
   it('falls back to the id when there is no name for it', () => {

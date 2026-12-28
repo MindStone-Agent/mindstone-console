@@ -1,4 +1,5 @@
 import { LocalStorageKeys } from 'librechat-data-provider';
+import { saveLocalStorageItem } from './localStorage';
 
 /** Suffix for timestamp entries */
 const TIMESTAMP_SUFFIX = '_TIMESTAMP';
@@ -24,15 +25,15 @@ const TIMESTAMPED_KEYS = [
  * Set only a timestamp for a key (when the value is handled elsewhere)
  */
 export function setTimestamp(key: string): void {
-  localStorage.setItem(`${key}${TIMESTAMP_SUFFIX}`, Date.now().toString());
+  saveLocalStorageItem(`${key}${TIMESTAMP_SUFFIX}`, Date.now().toString());
 }
 
 /**
  * Set a value in localStorage with an associated timestamp
  */
 export function setTimestampedValue(key: string, value: any): void {
-  localStorage.setItem(key, typeof value === 'string' ? value : JSON.stringify(value));
-  localStorage.setItem(`${key}${TIMESTAMP_SUFFIX}`, Date.now().toString());
+  saveLocalStorageItem(key, typeof value === 'string' ? value : JSON.stringify(value));
+  saveLocalStorageItem(`${key}${TIMESTAMP_SUFFIX}`, Date.now().toString());
 }
 
 /**
@@ -133,7 +134,7 @@ export function migrateExistingEntries(): void {
 
       if (!hasTimestamp) {
         // Add timestamp to existing entry
-        localStorage.setItem(timestampKey, now);
+        saveLocalStorageItem(timestampKey, now);
       }
     }
   }

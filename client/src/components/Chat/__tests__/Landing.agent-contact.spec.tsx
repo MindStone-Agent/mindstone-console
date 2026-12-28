@@ -16,6 +16,11 @@ jest.mock('@react-spring/web', () => ({
 }));
 
 jest.mock('librechat-data-provider', () => ({
+  /** Read when the client's storage helpers load (console #268). */
+  LocalStorageKeys: jest.requireActual('librechat-data-provider').LocalStorageKeys,
+  LOCAL_STORAGE_KEYS_NOT_PER_USER:
+    jest.requireActual('librechat-data-provider').LOCAL_STORAGE_KEYS_NOT_PER_USER,
+  tQueryParamsSchema: jest.requireActual('librechat-data-provider').tQueryParamsSchema,
   EModelEndpoint: {
     azureOpenAI: 'azureOpenAI',
     openAI: 'openAI',

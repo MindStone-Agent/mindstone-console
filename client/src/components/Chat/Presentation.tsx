@@ -8,6 +8,7 @@ import { ParentSubagentsProvider } from '~/components/Chat/Subagents/ParentSubag
 import DragDropWrapper from '~/components/Chat/Input/Files/DragDropWrapper';
 import { activeSubagentPanel } from '~/components/Chat/Subagents/state';
 import { EditorProvider, ArtifactsProvider } from '~/Providers';
+import { deferredDeletionsAllowed } from '~/utils/localStorage';
 import { useDeleteFilesMutation } from '~/data-provider';
 import { SidePanelGroup } from '~/components/SidePanel';
 import AppChatSurface from '~/components/Chat/Surface';
@@ -93,7 +94,8 @@ export default function Presentation({ children }: { children: React.ReactNode }
         embedded: !!(file.embedded ?? false),
       }));
 
-    if (files.length === 0) {
+    /** Not from a tab whose saves are refused (console #268). */
+    if (files.length === 0 || !deferredDeletionsAllowed()) {
       return;
     }
     mutateAsync({ files });

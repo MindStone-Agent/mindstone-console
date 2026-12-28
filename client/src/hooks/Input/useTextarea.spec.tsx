@@ -9,6 +9,7 @@ import {
   getPendingDraftId,
   renewNewConversationDraftToken,
 } from '~/utils/drafts';
+import { ownTabStorage } from 'test/storageOwner';
 
 const mockForceResize = jest.fn();
 const mockInsertTextAtCursor = jest.fn();
@@ -176,6 +177,7 @@ describe('useTextarea long-paste fallback', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
+    ownTabStorage();
     mockActivePrompt = undefined;
     mockPendingComposerText = undefined;
     mockIndex = 0;
@@ -1062,6 +1064,7 @@ describe('useTextarea clipboard routing in unified mode', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     localStorage.clear();
+    ownTabStorage();
     mockIndex = 0;
     mockIsSubmitting = false;
     mockIsUploadConfigPending = false;
