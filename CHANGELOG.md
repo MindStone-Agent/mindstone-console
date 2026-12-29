@@ -6,8 +6,36 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.17-beta] - 2026-12-29
+
+Tested with **MindStone-Agent 0.3.22-beta**.
+
 ### What's new for you
-- **The Teams card mentions `/agent`** (MindStone-Agent #772): in the 1:1 chat, `/agent` lists your agents and `/agent <name>` switches, and the card's choice follows.
+- **Your own agents show by name in the chat's model menu.** With Users' agents on, they showed as raw ids (`mindstone/ua-...`); now they are listed under "Your agents" by name, with their purpose as the description, each marked "Yours" so it never reads the same as a configured agent of the same name. Until a name is known, the model button shows "Your agent", never the id (console #268).
+- **Each conversation in the list names its agent.** A MindStone conversation shows "With <name>" under its title when its agent's name is known, and no caption otherwise, never another agent's name (console #268).
+- **A Console tab starts fresh as the account now signed in on its browser.** An open tab reloads when its session's account changes, so it starts fresh as the account now signed in. A model and its settings are no longer kept across a change of account in the same tab, and a page load as another account, in its tab or a new one, starts without the previous account's saved chat setup and drafts (console #268, #413).
+- **The Teams card mentions `/agent`.** In your 1:1 chat with the bot, `/agent` lists your agents and `/agent <name>` switches, and a switch made there shows on the card after you reload the page (MindStone-Agent #772).
+- **Only a current Admin can decide an approval card in Teams.** The Console sends the gateway a signed list of the accounts its Approvals page lets decide, when it starts, every 60 seconds and right after a role change, Disable, Enable or Delete in the Console. A Teams sender decides a card only while their Teams link's role is admin and they are on that list (MindStone-Agent #786).
+- **A role change away from Admin now has to reach its Teams link.** The gateway must confirm the new role, and when it can't, the Console revokes the link (see Before you upgrade). When an OpenID sign-in removes the Admin role, the Console revokes that account's Teams link and sends the gateway a new list at once, as best effort: a sign-in never waits on, or fails for, the gateway (MindStone-Agent #786).
+
+### Before you upgrade
+- **Upgrade MindStone-Agent to 0.3.22-beta with this Console.** Approval cards in Teams need it: a gateway from before MindStone-Agent #786 has nowhere to take the Console's list, and the Console's log says so once. `/agent`, which the Teams card now mentions, needs it too.
+- **Send or copy any unsent drafts first.** The first time a browser opens the Console after this update, it clears this browser's saved per-account state once: unsent drafts, the saved chat setup, and the settings that signing out now clears (next item), so set those again afterwards (console #268).
+- **Signing out now clears more of the settings this browser keeps for you.** Signing out, and an open tab loading fresh as another account, also clear the saved tool toggles and pins, the custom keyboard shortcuts, the speech settings that pick an engine or a voice, and the other per-account settings the Changed section lists, so set them again after you sign in. The app title, the language, the display and input settings and the other speech settings stay (#413).
+- **Run `config/ban-user.js` where the Console's gateway settings are set.** Unless `MINDSTONE_GATEWAY_URL`, `MINDSTONE_GATEWAY_TOKEN` and `MINDSTONE_ADMIN_TOKEN` are all set, the script still records the ban (with `BAN_VIOLATIONS=true`) but then exits non-zero; on a Console that has no gateway, pass `--no-gateway`.
+- **If a role change says its Teams link couldn't be updated, revoke the link on the Users page.** When the gateway confirms neither an account's new role away from Admin nor the revoke that follows, the Users page says "The role changed, but its Teams link couldn't be updated. Revoke it on the Users page." The role change itself is saved either way (MindStone-Agent #786).
+
+### Known limits
+- **Teams approval cards pause while the gateway has no fresh list from the Console.** While the Console is down, or hasn't sent its list yet, no card is posted in Teams, and approvals are decided on the Console's Approvals page (MindStone-Agent #786).
+- **A change made outside the Console's Users page and scripts reaches Teams within about 3 minutes.** A direct database edit, or `access:admin` or `manage:configs` taken from the Admin role, takes effect in Teams at the Console's next send, or when the gateway's list runs out (MindStone-Agent #786).
+- **A tab left open after another account signs in on the same browser saves no chat state.** It saves none while the browser's saved state belongs to another account, or to none (console #268).
+- **Setup's Start a chat can leave its first hello in the message box.** When the chat's lists haven't loaded yet, or failed to load, the hello waits in the box for you to send, and nothing is sent. If you leave setup before it finishes turning off setup access, no chat opens.
+- **A new chat's reply can stay blank after a network error.** If the page can't fetch a new chat's saved conversation because of a network error, the reply stays blank, and a follow-up typed there isn't sent, until you open the chat again or reload the page.
+- **Users can't create their own agents from the Console's pages yet.** With Users' agents on, the Console's Agents pages are still for Admins only, so no page yet lets a User create an agent of their own. A linked User with no agent of their own is answered in Teams by the install's agent.
+- **The Users' agents card restarts the gateway only where the gateway can restart itself.** The Docker stack can. Elsewhere the change is saved, and applies once you restart the gateway on its host.
+- **Recall isn't checked against classification levels yet.** After you reset your Teams conversation's classification level, recall can still bring earlier messages back.
+- **With bans on, a ban check on a MongoDB that doesn't answer waits 30 seconds before it refuses.** That is the MongoDB driver's server selection time, and no readiness signal reports the ban store yet.
+- **In dark mode, most chart series colors share one lightness band.** They can't be told apart in grayscale, and the token meter has no cue besides color yet.
 
 ### Added
 - **"Your agents" in the model menu for everyone who owns an agent, and a visible agent caption on each conversation row** (console #268). A User's own agents are grouped under "Your agents", after the agents they may use that aren't theirs; an Admin's follow the configured agents in the same group. A User who owns an agent gets the menu rather than the one-agent shortcut, also before the names first arrive. Each own agent's row carries a small "Yours" marker, so it never reads the same as a configured agent of the same name, for Admins and Users. Each MindStone conversation in the list shows "With <name>" under its title when the names know its agent, and no caption otherwise, never another agent's name.
@@ -589,7 +617,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.16-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.17-beta...HEAD
+[0.2.17-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.16-beta...v0.2.17-beta
 [0.2.16-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.15-beta...v0.2.16-beta
 [0.2.15-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.14-beta...v0.2.15-beta
 [0.2.14-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.13-beta...v0.2.14-beta
