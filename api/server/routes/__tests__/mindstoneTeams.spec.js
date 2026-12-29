@@ -755,7 +755,15 @@ describe('which gateway answered (Console #419)', () => {
 
   it('TC12: a version not in SemVer form (a number with a leading zero, an empty or leading-zero pre-release part) is read as older', async () => {
     const got = [];
-    for (const version of ['00.3.24-beta', '0.03.24-beta', '0.3.024-beta', '0.3.24-beta..1', '0.3.24-beta.01', '0.3.24-', '0.3.24+']) {
+    for (const version of [
+      '00.3.24-beta',
+      '0.03.24-beta',
+      '0.3.024-beta',
+      '0.3.24-beta..1',
+      '0.3.24-beta.01',
+      '0.3.24-',
+      '0.3.24+',
+    ]) {
       health = gatewayHealth(version);
       got.push([version, await each(NOT_FOUND)]);
     }

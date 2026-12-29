@@ -786,7 +786,7 @@ describe('Users routes (console #160)', () => {
       }
     });
 
-    it('TC-role-off: with Users\' agents off, a move away from Admin whose refresh gets user_api_disabled ends the link with the Admin\'s revoke, and the change is done', async () => {
+    it("TC-role-off: with Users' agents off, a move away from Admin whose refresh gets user_api_disabled ends the link with the Admin's revoke, and the change is done", async () => {
       linkAnswer = (req) =>
         req.method === 'GET'
           ? { status: 404, body: '{"ok":false,"error":"not found","code":"user_api_disabled"}' }
