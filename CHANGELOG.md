@@ -6,8 +6,32 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.18-beta] - 2026-12-29
+
+Tested with **MindStone-Agent 0.3.23-beta**.
+
 ### What's new for you
-- **Teams link: honor account bans.** With bans on (`BAN_VIOLATIONS`), a banned account, or a request from a banned address, can't get a Teams link code or change which agent answers its Teams link. It can still see and remove its link. A ban also removes the account's Teams link, the way Disable does. When the gateway can't be reached at that moment, the Console keeps the removal and tries again when it starts and every 30 seconds, until the gateway confirms it or the ban ends. After the ban ends, the person links again with a new code.
+- **Bans reach Teams.** With bans on (`BAN_VIOLATIONS`), a banned account, or a request from a banned address, can't get a Teams link code or change which agent answers its Teams link. It can still see and remove its link. A ban also removes the account's Teams link, the way Disable does. When the gateway can't be reached at that moment, the Console keeps the removal and tries again when it starts and every 30 seconds, until the gateway confirms it or the ban ends. After the ban ends, the person links again with a new code.
+- **The `ban-user` script records the ban and says what it did.** With bans on (`BAN_VIOLATIONS`), it records the ban under the account's id, so the Console's ban checks refuse the account. Its last line says what was done: the ban and its length, or that no ban was recorded (with bans off, that bans are off), and whether the gateway confirmed the Teams link's removal. When the link can't be removed, the last line says whether the ban was recorded, that the link wasn't removed, and how to remove it. With bans on, a run that records no ban exits non-zero. With bans off it records no ban, says bans are off, and exits 0 once the Teams link is removed.
+
+### Before you upgrade
+- **Upgrade MindStone-Agent to 0.3.23-beta with this release.** It is the gateway this release is tested with.
+- **If you use the `ban-user` script, run it again after upgrading, with bans on (`BAN_VIOLATIONS`), for each account that should stay banned.** Its last line says whether the ban was recorded, for example "The account is banned for 10 minutes, and the gateway confirmed its Teams link is removed." On the command line the duration is in milliseconds (600000 for 10 minutes); at the prompt it's in minutes. A script that runs `ban-user` sees a non-zero exit when, with bans on, no ban was recorded.
+- **If your MongoDB user has per-collection permissions, allow the new collection `mindstone_teams_link_revokes`,** where the Console queues a ban's Teams link removal.
+- **Teams link changes count as done only when the gateway's admin API confirms them.** A gateway without its admin API enabled answers with a JSON `404`, which counts as unconfirmed for Disable, Delete, a ban, a move away from Admin, a person deleting their own account, and the `ban-user` and `delete-user` scripts, as when the gateway can't be reached. The stack installer sets the admin API up. On a gateway you installed yourself, MindStone-Agent's README, step B5, does.
+
+### Known limits
+- **Teams approval cards pause while the gateway has no fresh list from the Console.** While the Console is down, or hasn't sent its list yet, no card is posted in Teams, and approvals are decided on the Console's Approvals page (MindStone-Agent #786).
+- **A change made outside the Console's Users page and scripts reaches Teams within about 3 minutes.** A direct database edit, or `access:admin` or `manage:configs` taken from the Admin role, takes effect in Teams at the Console's next send, or when the gateway's list runs out (MindStone-Agent #786).
+- **A tab left open after another account signs in on the same browser saves no chat state.** It saves none while the browser's saved state belongs to another account, or to none (console #268).
+- **Setup's Start a chat can leave its first hello in the message box.** When the chat's lists haven't loaded yet, or failed to load, the hello waits in the box for you to send, and nothing is sent. If you leave setup before it finishes turning off setup access, no chat opens.
+- **A new chat's reply can stay blank after a network error.** If the page can't fetch a new chat's saved conversation because of a network error, the reply stays blank, and a follow-up typed there isn't sent, until you open the chat again or reload the page.
+- **Users can't create their own agents from the Console's pages yet.** With Users' agents on, the Console's Agents pages are still for Admins only, so no page yet lets a User create an agent of their own. A linked User with no agent of their own is answered in Teams by the install's agent.
+- **The Users' agents card restarts the gateway only where the gateway can restart itself.** The Docker stack can. Elsewhere the change is saved, and applies once you restart the gateway on its host.
+- **Recall isn't checked against classification levels yet.** After you reset your Teams conversation's classification level, recall can still bring earlier messages back.
+- **With bans on, a ban check on a MongoDB that doesn't answer waits 30 seconds before it refuses,** including when a person asks for a Teams link code or changes which agent answers their link. That is the MongoDB driver's server selection time, and no readiness signal reports the ban store yet.
+- **If the Console can't save a ban's Teams link removal to its database, it tries the removal once and doesn't retry it.**
+- **In dark mode, most chart series colors share one lightness band.** They can't be told apart in grayscale, and the token meter has no cue besides color yet.
 
 ### Added
 - **Journey J27: the agent saves what it's told** (MindStone-Agent #407; test-only). In a new chat, one message with five facts ("Call me Ana." among them) must leave five learned memories the agent saved itself, each the owner's own words, with a saved (or duplicate) `agent_memory_save` event in the conversation's transcript and no call over the per-turn cap. Then a fact typed in an earlier message, and not saved before the ask, must be saved on the ask's turn from that message (`from: "earlier"`, citing that message's id). Read through the Console's admin API (`GET /api/mindstone/admin/memory/learned`, every page). J27 runs in both install modes, is in the gate only with `UAT_EXPECT_MEMORY_SAVE=1`, and is never in the DEMO SUBSET. Judged by `lib/agent-saves-evidence.js`, which X5 self-tests (`lib/agent-saves.selftest.mjs`). `SUMMARY.md` now also leaves a blank line after the J26 line.
@@ -622,7 +646,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.17-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.18-beta...HEAD
+[0.2.18-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.17-beta...v0.2.18-beta
 [0.2.17-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.16-beta...v0.2.17-beta
 [0.2.16-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.15-beta...v0.2.16-beta
 [0.2.15-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.14-beta...v0.2.15-beta
