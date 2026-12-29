@@ -293,10 +293,15 @@ describe('a ban ends the Teams link (Teams link: honor account bans)', () => {
   it("TR7: the ban's own request doesn't wait for the gateway", async () => {
     const user = account();
     mode = 'hold';
+    let timer;
     const outcome = await Promise.race([
       banOf(user).then(() => 'resolved'),
-      sleep(3000).then(() => 'still waiting'),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve('still waiting'), 3000);
+      }),
     ]);
+    // Cleared, so the 3 s timer isn't left open after the run.
+    clearTimeout(timer);
     expect(outcome).toBe('resolved');
     expect(await until(() => held.length === 1)).toBe(true);
     for (const release of held.splice(0)) release();
