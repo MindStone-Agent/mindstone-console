@@ -12,7 +12,8 @@ export default function useClearStates() {
 
   const clearStates = useRecoilCallback(
     ({ reset, snapshot }) =>
-      async (skipFirst?: boolean) => {
+      /** `storage: false` resets the in-memory state only and leaves localStorage as it is. */
+      async (skipFirst?: boolean, options?: { storage?: boolean }) => {
         await clearSubmissions(skipFirst);
         await clearConversations(skipFirst);
 
@@ -57,7 +58,9 @@ export default function useClearStates() {
           jotaiStore.set(siblingIdxFamily(siblingKey(key.toString())), 0);
         }
 
-        clearLocalStorage(skipFirst);
+        if (options?.storage !== false) {
+          clearLocalStorage(skipFirst);
+        }
       },
     [clearConversations, clearSubmissions, jotaiStore],
   );

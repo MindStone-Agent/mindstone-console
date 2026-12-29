@@ -44,6 +44,7 @@ const {
   revokeTeamsLink,
   teamsGatewayConfigured,
 } = require('~/server/services/MindStone/teamsLinks');
+const { pushTeamsAdmins } = require('~/server/services/MindStone/teamsAdmins');
 const connect = require('./connect');
 
 const TRIGGER_DRAIN_TIMEOUT_MS = 35_000;
@@ -317,6 +318,15 @@ async function gracefulExit(code = 0) {
     if (hasSharedGenerationStore) {
       await GenerationJobManager.destroy().catch((error) =>
         console.error('Failed to close generation coordination:', error),
+      );
+    }
+    // MindStone-Agent #786: the Teams Admin list is pushed once at the end, deleted or not.
+    if (
+      teamsGatewayConfigured() &&
+      (await pushTeamsAdmins({ requireLeader: false })) === 'failed'
+    ) {
+      console.yellow(
+        "The Teams Admin list couldn't be sent to the gateway now. The running Console sends it again within a minute.",
       );
     }
   }

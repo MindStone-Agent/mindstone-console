@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
+import { LocalStorageKeys } from 'librechat-data-provider';
 import { useDrag, useDragLayer, useDrop } from 'react-dnd';
 import { Skeleton, useMediaQuery, useToastContext, buttonVariants } from '@librechat/client';
 import type { TConversation, TEndpointsConfig } from 'librechat-data-provider';
@@ -314,7 +315,10 @@ const PinnedSection = ({
   membershipUpdatedAt = 0,
 }: PinnedSectionProps) => {
   const localize = useLocalize();
-  const [isExpanded, setIsExpanded] = useLocalStorage('pinnedSectionExpanded', true);
+  const [isExpanded, setIsExpanded] = useLocalStorage(
+    LocalStorageKeys.PINNED_SECTION_EXPANDED,
+    true,
+  );
   const { data: activeJobsData } = useActiveJobs();
   const favoritesData = useFavoritesData();
   /* Gated on success, not on the fetch having been attempted: a failed GET

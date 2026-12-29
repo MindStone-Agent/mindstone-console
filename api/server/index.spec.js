@@ -135,6 +135,20 @@ describe('Startup readiness wiring', () => {
     ).toHaveLength(1);
   });
 
+  it('starts the Teams Admin list sender once, after the seed and before it listens (MindStone-Agent #786)', () => {
+    const seedIndex = source.indexOf('await runAsSystem(seedDatabase);');
+    const senderIndex = source.indexOf('startTeamsAdminsSender();');
+    const listenIndex = source.indexOf('const server = app.listen');
+
+    expect(source).toContain(
+      "const { startTeamsAdminsSender } = require('./services/MindStone/teamsAdmins');",
+    );
+    expect(seedIndex).toBeGreaterThan(-1);
+    expect(senderIndex).toBeGreaterThan(seedIndex);
+    expect(listenIndex).toBeGreaterThan(senderIndex);
+    expect(source.match(/startTeamsAdminsSender\(\);/g)).toHaveLength(1);
+  });
+
   it('configures social logins with the app config loaded at startup in both server entries', () => {
     const experimental = fs.readFileSync(path.join(__dirname, 'experimental.js'), 'utf8');
 

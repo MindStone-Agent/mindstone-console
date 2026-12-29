@@ -10,7 +10,7 @@ import {
 import { debounce } from 'lodash';
 import { getDefaultStore } from 'jotai';
 import { useNavigate } from 'react-router-dom';
-import { useRecoilState, useSetRecoilState } from 'recoil';
+import { useRecoilCallback, useRecoilState, useSetRecoilState } from 'recoil';
 import {
   apiBaseUrl,
   ErrorTypes,
@@ -18,6 +18,7 @@ import {
   setTokenHeader,
   isSystemRoleName,
   buildLoginRedirectUrl,
+  ACCOUNT_CHANGE_RELOAD_EVENT,
   PASSWORD_CHANGE_REQUIRED_EVENT,
 } from 'librechat-data-provider';
 import type * as t from 'librechat-data-provider';
@@ -29,6 +30,7 @@ import {
   accountIdOf,
   withAccountId,
   clearLocalStorage,
+  storageOwnedBy,
   recordStorageOwner,
   storageOwnerDiffers,
   setStorageTabAccount,
@@ -51,6 +53,7 @@ import { TAuthConfig, TUserContext, TAuthContext, TResError } from '~/common';
 import { clearPerUserSessionStorage } from '~/utils/tabSessionStorage';
 import { resetStorageAtoms } from '~/store/jotai-utils';
 import useClearStates from './Config/useClearStates';
+import { perUserStorageAtoms } from '~/store/utils';
 import useTimeout from './useTimeout';
 import store from '~/store';
 
@@ -67,10 +70,19 @@ if (import.meta.hot) {
  * that reliably sees the transition. Both are cleared together so neither can be added to an exit
  * path the other was wired into. */
 const endSessionClientState = (): void => {
-  getDefaultStore().set(resetChatFilterSessionAtom);
-  clearRetainedFileDeletions();
+  endSessionMemoryState();
   clearComposerDraftStorage();
 };
+
+/** The part of `endSessionClientState` that leaves localStorage alone: the chat filter in memory and this tab's
+ * retained deletions. Alone only where the saved data already belongs to the account now signed in. */
+function endSessionMemoryState(): void {
+  getDefaultStore().set(resetChatFilterSessionAtom);
+  clearRetainedFileDeletions();
+}
+
+/** Resets the recoil settings kept under a per-user key; set by the provider, which has recoil's hook. */
+let resetPerUserSettings: () => void = () => undefined;
 
 /** The work this tab keeps in its sessionStorage for its signed-in account (console #268): dropped, in storage and
  * in memory, when the tab loads as another account than its last. localStorage is left to its owner's rules. */
@@ -87,7 +99,38 @@ const tabAccountChanged = (target: string | null): string | null => {
   endTabSession();
   openFileDeletionRetention();
   resetStorageAtoms();
+  resetPerUserSettings();
   return target == null ? null : withoutChatSettings(target);
+};
+
+/** Removes the sign-in target saved for after sign-in, so a fresh load lands where it was sent. */
+const forgetLoginTarget = (): void => {
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    /** Storage that throws on access holds nothing the fresh load can read either. */
+  }
+};
+
+/** The account this document is loading fresh for, once an account change arrived; null before. */
+let freshLoadAccount: string | null = null;
+
+/** The last moment of a document that is loading fresh for another account. It stays live after the clear until the
+ * next document replaces it. A sign-in target it saves in that time is removed here. What it writes to localStorage
+ * in that time is refused while the saved data belongs to the account now signed in, and that data, its other tabs'
+ * work among it, stays. The clear before the load removed the owner otherwise, so the write guard refuses this
+ * document's writes too, except in one race: another tab of the previous account finishes a page load it began before
+ * the change and writes that account back as the owner while this tab's fresh load is pending. Its writes are then
+ * let through, so the stored state is cleared again here, with what other tabs of this browser wrote since. */
+const leaveForFreshLoad = (): void => {
+  forgetLoginTarget();
+  try {
+    if (!storageOwnedBy(freshLoadAccount ?? '')) {
+      clearLocalStorage();
+    }
+  } catch {
+    /** Storage that throws on access holds nothing the fresh load can read either. */
+  }
 };
 
 const AuthContextProvider = ({
@@ -245,6 +288,16 @@ const AuthContextProvider = ({
   });
   const refreshToken = useRefreshTokenMutation();
   const clearStates = useClearStates();
+  /** The recoil settings atoms kept under a per-user key, reset in memory when this tab's account changes. */
+  const resetSettings = useRecoilCallback(
+    ({ reset }) =>
+      () =>
+        perUserStorageAtoms().forEach((settingAtom) => reset(settingAtom)),
+    [],
+  );
+  useEffect(() => {
+    resetPerUserSettings = resetSettings;
+  }, [resetSettings]);
 
   const logout = useCallback(
     (redirect?: string) => {
@@ -405,6 +458,70 @@ const AuthContextProvider = ({
     return () =>
       window.removeEventListener(PASSWORD_CHANGE_REQUIRED_EVENT, onPasswordChangeRequired);
   }, [setUser]);
+
+  /** A refresh answered for another account: clear this tab's client state as a sign-out does,
+   * then load the new chat page, so the tab starts fresh as the account now signed in. */
+  useEffect(() => {
+    const onAccountChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ href?: string; account?: unknown }>).detail;
+      const href = detail?.href;
+      if (!href) {
+        return;
+      }
+      /** The account now signed in, as the saved-data owner names it; empty when unknown, which clears. */
+      const account = typeof detail?.account === 'string' ? detail.account : '';
+      event.preventDefault();
+      /** A sign-in target saved in this tab's sessionStorage outlives the load, and the fresh load
+       * would follow it. This document stays live until the next one replaces it, and a sign-in
+       * page opened in that time saves one, so it is removed just before the load and again as
+       * this document is hidden for the next, with the stored state written since the clear. */
+      freshLoadAccount = account;
+      window.addEventListener('pagehide', leaveForFreshLoad);
+      /** Going back within this tab's history cancels a load still on its way, and this document can be
+       * shown again (its own first `pageshow`, or a return from the back-forward cache); once the load
+       * has started, each starts it again. */
+      let loadIssued = false;
+      const loadAgain = () => {
+        if (loadIssued) {
+          window.location.assign(href);
+        }
+      };
+      window.addEventListener('popstate', loadAgain);
+      window.addEventListener('pageshow', loadAgain);
+      void (async () => {
+        try {
+          /** Every value this awaits is local state today; anything async that joins it needs a
+           * time bound, or the tab stays latched with nothing sent until it is reloaded. */
+          await clearStates(undefined, { storage: false });
+        } catch (error) {
+          console.error('Clearing client state before the fresh load failed:', error);
+        } finally {
+          /** localStorage outlives the load and the in-memory state does not. When the saved data
+           * already belongs to the account now signed in, it is that account's, its other tabs' work
+           * among it, and stays; otherwise it is cleared here, before the load, even when the step
+           * above failed part way. The owner is read here, in the task that clears. */
+          try {
+            if (storageOwnedBy(account)) {
+              endSessionMemoryState();
+            } else {
+              clearLocalStorage();
+              endSessionClientState();
+            }
+          } catch (error) {
+            /** Storage that throws on access is off for the fresh load too, so it has nothing to
+             * read; the tab still loads. */
+            console.error('Clearing stored client state before the fresh load failed:', error);
+          } finally {
+            forgetLoginTarget();
+            window.location.assign(href);
+            loadIssued = true;
+          }
+        }
+      })();
+    };
+    window.addEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, onAccountChange);
+    return () => window.removeEventListener(ACCOUNT_CHANGE_RELOAD_EVENT, onAccountChange);
+  }, [clearStates]);
 
   useEffect(() => {
     const handleTokenUpdate = (event: CustomEvent<string>) => {

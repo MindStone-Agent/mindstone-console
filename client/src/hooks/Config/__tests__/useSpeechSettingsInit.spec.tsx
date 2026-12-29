@@ -13,6 +13,7 @@ jest.mock('~/utils', () => ({
 }));
 
 import useSpeechSettingsInit from '../useSpeechSettingsInit';
+import { ownTabStorage } from 'test/storageOwner';
 import store from '~/store';
 
 const wrapper = ({ children }: { children: React.ReactNode }) => (
@@ -31,6 +32,8 @@ const useSpeechSettingsHarness = (isAuthenticated = true) => {
 describe('useSpeechSettingsInit', () => {
   beforeEach(() => {
     localStorage.clear();
+    /** The speech engines are kept for one account: saved while this tab owns the browser's saved data. */
+    ownTabStorage();
     mockUseGetCustomConfigSpeechQuery.mockReturnValue({
       data: { sttExternal: true, ttsExternal: true },
       isFetched: true,

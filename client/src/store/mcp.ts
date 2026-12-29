@@ -12,7 +12,7 @@ import { createStorageAtom, createTabIsolatedAtom } from './jotai-utils';
  */
 export const mcpValuesAtomFamily = atomFamily((conversationId: string | null) => {
   const key = conversationId ?? Constants.NEW_CONVO;
-  const storageKey = `${LocalStorageKeys.LAST_MCP_}${key}`;
+  const storageKey = `${LocalStorageKeys.LAST_MCP_}${key}` as const;
 
   return createTabIsolatedAtom<string[]>(storageKey, []);
 });

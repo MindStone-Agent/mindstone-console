@@ -6,10 +6,11 @@
  */
 
 import { useEffect, useState, useCallback } from 'react';
+import type { LocalStorageKey } from 'librechat-data-provider';
 import { saveLocalStorageItem } from '~/utils/localStorage';
 
 export default function useLocalStorage<T>(
-  key: string,
+  key: LocalStorageKey,
   defaultValue: T,
   globalSetState?: (value: T) => void,
   storageCondition?: (value: T, rawCurrentValue?: string | null) => boolean,

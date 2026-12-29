@@ -37,6 +37,21 @@ export type ForwardedIdentityHeader = (typeof FORWARDED_IDENTITY_HEADERS)[number
 export type ForwardedIdentityValues = Record<ForwardedIdentityHeader, string | null>;
 export type IdentityScope = 'chat' | 'request';
 
+/**
+ * The Console's own user id on the gateway (MindStone-Agent #786), for the calls the Console makes as
+ * itself: the agent names read and the Teams Admin list. The gateway takes a Teams Admin list only from
+ * a `request`-scope signature for this id, so a person must never be signed as it. A person's id is a
+ * Mongo ObjectId's 24 hex characters and can't equal it; the signers below refuse it all the same
+ * (in any case) unless the caller says it is the Console itself (`system: true`), so no header
+ * template or later change can make a person's request carry it.
+ */
+export const CONSOLE_SYSTEM_USER_ID = 'mindstone-console';
+
+/** Whether a user id is the Console's own, in any case. */
+export function isConsoleSystemUserId(userId: string | null | undefined): boolean {
+  return typeof userId === 'string' && userId.toLowerCase() === CONSOLE_SYSTEM_USER_ID;
+}
+
 /** The DER prefix that makes a 32-byte Ed25519 seed a PKCS#8 private key. */
 const PKCS8_ED25519_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
 const PRIVATE_KEY_FORMAT = /^ed25519-priv:([A-Za-z0-9+/]{43}=)$/;
@@ -274,6 +289,19 @@ function forwardsIdentity(headers: Record<string, string>): boolean {
   });
 }
 
+let warnedReserved = 0;
+/** Logged at most once a minute, never with a value. */
+function warnReserved(): void {
+  const now = Date.now();
+  if (now - warnedReserved < 60_000) {
+    return;
+  }
+  warnedReserved = now;
+  logger.error?.(
+    `[mindstone] forwarded identity not signed: the user id is the Console's own (${CONSOLE_SYSTEM_USER_ID}), which only the Console's own calls may use (MindStone-Agent #786).`,
+  );
+}
+
 let warnedUnsignable = 0;
 /** Logged at most once a minute, never with a value. */
 function warnUnsignable(): void {
@@ -310,6 +338,11 @@ export function signMindStoneIdentity(
     warnUnsignable();
     return out;
   }
+  // A model call is always a person's (MindStone-Agent #786): the Console's own id is never signed here.
+  if (isConsoleSystemUserId(values['x-mindstone-user-id'])) {
+    warnReserved();
+    return out;
+  }
   out[IDENTITY_SIGNATURE_HEADER] = identitySignatureHeader({
     key,
     ts: Math.floor(now() / 1000),
@@ -341,7 +374,9 @@ export function identityTarget(url: URL, root: URL | string): string {
  * A `request` signature for one of the Console's own calls to the gateway, made right before it is
  * sent: bound to the method, the target `url` as fetch sends it (relative to `root`), the exact
  * `body` bytes, a fresh nonce and the five headers in `headers`. Null without a key, or when the
- * values can't be signed (the gateway, where it enforces, then refuses the call).
+ * values can't be signed (the gateway, where it enforces, then refuses the call). The Console's own
+ * user id (`CONSOLE_SYSTEM_USER_ID`) is signed only with `system: true`, which only the Console's own
+ * calls pass (MindStone-Agent #786).
  */
 export function signMindStoneRequest({
   method,
@@ -349,6 +384,7 @@ export function signMindStoneRequest({
   root,
   body,
   headers,
+  system = false,
   now = Date.now,
 }: {
   method: string;
@@ -356,6 +392,7 @@ export function signMindStoneRequest({
   root: URL | string;
   body: Buffer | null;
   headers: Record<string, string>;
+  system?: boolean;
   now?: () => number;
 }): string | null {
   const key = signingKey();
@@ -365,6 +402,10 @@ export function signMindStoneRequest({
   const values = identityValuesOf(headers);
   if (!values || !identityValuesSignable(values)) {
     warnUnsignable();
+    return null;
+  }
+  if (system !== true && isConsoleSystemUserId(values['x-mindstone-user-id'])) {
+    warnReserved();
     return null;
   }
   return identitySignatureHeader({

@@ -1,5 +1,6 @@
 import debounce from 'lodash/debounce';
 import { Constants, LocalStorageKeys } from 'librechat-data-provider';
+import type { LocalStorageKey } from 'librechat-data-provider';
 import { saveLocalStorageItem } from './localStorage';
 import { isPasteSubmitted } from './files';
 
@@ -273,7 +274,7 @@ const getLocalStorageItem = (key: string): string | null => {
   }
 };
 
-const setLocalStorageItem = (key: string, value: string): void => {
+const setLocalStorageItem = (key: LocalStorageKey, value: string): void => {
   try {
     saveLocalStorageItem(key, value);
   } catch {
@@ -508,7 +509,7 @@ const RECENT_ATTACHMENT_WINDOW_MS = 600_000;
 /** One key per tab, never a shared map. Two tabs beating at the same time would otherwise read
  * the same registry and write back rival snapshots, and the loser of that race disappears until
  * its next beat, long enough for another tab to treat its live draft as abandoned. */
-const TAB_PRESENCE_KEY_PREFIX: string = LocalStorageKeys.TAB_PRESENCE_;
+const TAB_PRESENCE_KEY_PREFIX = LocalStorageKeys.TAB_PRESENCE_;
 const TAB_HEARTBEAT_MS = 10_000;
 /** A hidden tab has its timers throttled to roughly one tick a minute, so the gap between two
  * heartbeats of a perfectly healthy background composer is far wider than the interval asks for.
@@ -875,7 +876,7 @@ export const addPastedTextDraftFile = ({ id, fileId }: { id: string; fileId: str
 };
 
 export const setFilesDraft = (id: string, draft: FilesDraft): void => {
-  const key = `${LocalStorageKeys.FILES_DRAFT}${id}`;
+  const key = `${LocalStorageKeys.FILES_DRAFT}${id}` as const;
   const pendingPasteEntries = Object.entries(draft.pendingPastes);
   /** Stamp only the first writer, and only for as long as that writer is still open. A later
    * restore or autosave from another live tab must not steal ownership: that stamp is what keeps
@@ -1095,7 +1096,7 @@ export const releaseComposerDraftTab = (id: string): void => {
 
 /** Moves a text draft between keys, reporting whether there was one to move. */
 export const migrateTextDraft = (fromId: string, toId: string): boolean => {
-  const key = `${LocalStorageKeys.TEXT_DRAFT}${fromId}`;
+  const key = `${LocalStorageKeys.TEXT_DRAFT}${fromId}` as const;
   const draftText = getLocalStorageItem(key);
   removeLocalStorageItem(key);
   if (!draftText) {
@@ -1113,7 +1114,7 @@ export const migrateTextDraft = (fromId: string, toId: string): boolean => {
  * it can still recover from the key that kept it.
  */
 export const migrateFilesDraft = (fromId: string, toId: string): string => {
-  const key = `${LocalStorageKeys.FILES_DRAFT}${fromId}`;
+  const key = `${LocalStorageKeys.FILES_DRAFT}${fromId}` as const;
   const record = getLocalStorageItem(key);
   if (!record) {
     return toId;

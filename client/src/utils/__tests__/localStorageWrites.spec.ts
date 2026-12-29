@@ -8,8 +8,9 @@
  *   S1 no file under client/src, tests aside, writes localStorage or hands it to a library except through the helper
  *   S1 the check finds each way of writing localStorage directly, and passes the reads
  *   S3 the owner of the saved data is written only by `recordStorageOwner`, after it reads the owner and clears when
- *      the owner is another account or none; the helper refuses the owner key
- *   S3 the check finds a second writer of the owner, a write before the clear, and the owner named elsewhere
+ *      the owner is another account or none; the helper refuses the owner key; only `readStorageOwner` reads it
+ *   S3 the check finds a second writer of the owner, a write before the clear, and the owner named elsewhere, or
+ *      read outside `readStorageOwner`
  */
 import ts from 'typescript';
 import { join, relative, sep } from 'path';
@@ -121,6 +122,15 @@ function directWrites(file: string, text: string): string[] {
 const OWNER = LocalStorageKeys.STORAGE_OWNER;
 /** The owner's only writer. */
 const OWNER_WRITER = 'recordStorageOwner';
+/** The owner's only reader. */
+const OWNER_READER = 'readStorageOwner';
+
+/** The name of the function declaration `node` sits in, if any. */
+const enclosingFunctionName = (node: ts.Node): string | undefined => {
+  let fn: ts.Node | undefined = node.parent;
+  while (fn != null && !ts.isFunctionDeclaration(fn)) fn = fn.parent;
+  return (fn as ts.FunctionDeclaration | undefined)?.name?.text;
+};
 
 /** Whether `node` names the owner key: `LocalStorageKeys.STORAGE_OWNER` or its text. */
 const namesOwner = (node: ts.Node): boolean =>
@@ -157,6 +167,9 @@ function ownerWrites(file: string, text: string): string[] {
       if (!isCallArgument('getItem') && !isCallArgument('setItem') && !isCompared) {
         at(node, 'names the owner key other than to read, compare or write it');
       }
+      if (isCallArgument('getItem') && enclosingFunctionName(node) !== OWNER_READER) {
+        at(node, 'reads the owner outside readStorageOwner');
+      }
     }
     if (
       file === HELPER &&
@@ -182,9 +195,7 @@ function ownerWrites(file: string, text: string): string[] {
         const checked = ifs.some(
           (statement) =>
             statement.end <= node.pos &&
-            /getItem\(LocalStorageKeys\.STORAGE_OWNER\)/.test(
-              statement.expression.getText(source),
-            ) &&
+            /\breadStorageOwner\(\)/.test(statement.expression.getText(source)) &&
             /\bclearLocalStorage\(\)/.test(statement.thenStatement.getText(source)),
         );
         if (!checked) at(node, 'writes the owner without reading it and clearing first');
@@ -270,17 +281,18 @@ describe('the client writes localStorage only through the guarded helper (consol
 
   it('S3 the check finds a second writer of the owner, a write before the clear, and the owner named elsewhere', () => {
     const writer = (body: string) => `export function ${OWNER_WRITER}(user) {\n${body}\n}`;
-    const checked = `if (localStorage.getItem(LocalStorageKeys.STORAGE_OWNER) !== id) {\n  clearLocalStorage();\n}`;
+    const read = 'localStorage.getItem(LocalStorageKeys.STORAGE_OWNER)';
+    const reader = `function ${OWNER_READER}() {\n  return ${read};\n}`;
+    const checked = `if (${OWNER_READER}() !== id) {\n  clearLocalStorage();\n}`;
     const write = 'localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, id);';
-    expect(ownerWrites(HELPER, writer(`${checked}\n${write}`))).toEqual([]);
+    expect(ownerWrites(HELPER, `${reader}\n${writer(`${checked}\n${write}`)}`)).toEqual([]);
     const failing: [string, string][] = [
       [HELPER, writer(write)],
       [HELPER, writer(`${write}\n${checked}`)],
       [HELPER, `${writer(`${checked}\n${write}`)}\nexport function other() {\n${write}\n}`],
-      [
-        HELPER,
-        writer(`if (localStorage.getItem(LocalStorageKeys.STORAGE_OWNER) !== id) {}\n${write}`),
-      ],
+      [HELPER, writer(`if (${OWNER_READER}() !== id) {}\n${write}`)],
+      [HELPER, writer(`if (${read} !== id) {\n  clearLocalStorage();\n}\n${write}`)],
+      [HELPER, `${reader}\nexport function other() {\n  return ${read} === 'x';\n}`],
       ['hooks/Example.ts', 'saveLocalStorageItem(LocalStorageKeys.STORAGE_OWNER, id);'],
       ['hooks/Example.ts', `localStorage.removeItem('${OWNER}');`],
       [

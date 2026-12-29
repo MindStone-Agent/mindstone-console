@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { v4 } from 'uuid';
 import { SSE } from 'sse.js';
 import { useStore } from 'jotai';
-import { applyMindStoneReplyStatusEvent, clearMindStoneReplyStatus } from './mindstoneReplyStatus';
 import { useSetRecoilState } from 'recoil';
 import {
   request,
@@ -21,6 +20,7 @@ import type {
 } from 'librechat-data-provider';
 import type { EventHandlerParams } from './useEventHandlers';
 import type { TResData } from '~/common';
+import { applyMindStoneReplyStatusEvent, clearMindStoneReplyStatus } from './mindstoneReplyStatus';
 import { clearComposerDrafts, applyPendingAction, findPendingActionMessageIndex } from '~/utils';
 import { pendingApprovalActionFamily } from '~/components/Chat/approval/state';
 import { useGetStartupConfig, useGetUserBalance } from '~/data-provider';
@@ -272,8 +272,10 @@ export default function useSSE(
       if (e.responseCode === 401) {
         /* token expired, refresh and retry */
         try {
-          const refreshResponse = await request.refreshToken();
-          const token = refreshResponse?.token ?? '';
+          const token = await request.refreshTokenForTab();
+          if (request.isFreshLoadPending()) {
+            return;
+          }
           if (!token) {
             throw new Error('Token refresh failed.');
           }
@@ -282,7 +284,6 @@ export default function useSSE(
             Authorization: `Bearer ${token}`,
           };
 
-          request.dispatchTokenUpdatedEvent(token);
           sse.stream();
           return;
         } catch (error) {

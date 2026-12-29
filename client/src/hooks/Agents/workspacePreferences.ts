@@ -1,4 +1,5 @@
 import { useAtom } from 'jotai';
+import { LocalStorageKeys } from 'librechat-data-provider';
 import { createStorageAtom } from '~/store/jotai-utils';
 import { useAuthContext } from '~/hooks/AuthContext';
 
@@ -7,7 +8,10 @@ interface WorkspacePreference {
   workspaceId: string;
 }
 
-const preferences = createStorageAtom<WorkspacePreference[]>('codeWorkspacePreferences', []);
+const preferences = createStorageAtom<WorkspacePreference[]>(
+  LocalStorageKeys.CODE_WORKSPACE_PREFERENCES,
+  [],
+);
 
 function validEntries(saved: WorkspacePreference[]): WorkspacePreference[] {
   return Array.isArray(saved)

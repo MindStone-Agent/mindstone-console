@@ -1,5 +1,5 @@
-import { LocalStorageKeys } from 'librechat-data-provider';
-import { clearAllConversationStorage, clearLocalStorage } from '../localStorage';
+import { LocalStorageKeys, LOCAL_STORAGE_KEYS_NOT_PER_USER } from 'librechat-data-provider';
+import { clearAllConversationStorage, clearLocalStorage, storageOwnedBy } from '../localStorage';
 
 describe('clearAllConversationStorage', () => {
   beforeEach(() => {
@@ -51,6 +51,48 @@ describe('clearLocalStorage', () => {
     expect(localStorage.getItem('unrelated-key')).toBe('keep-me');
   });
 
+  it('clears every key kept for one account, read from LocalStorageKeys, and keeps the rest', () => {
+    const perUser = (Object.values(LocalStorageKeys) as string[]).filter(
+      (key) => !(key in LOCAL_STORAGE_KEYS_NOT_PER_USER),
+    );
+    const kept = Object.keys(LOCAL_STORAGE_KEYS_NOT_PER_USER);
+    expect(perUser.length).toBeGreaterThan(0);
+    for (const key of perUser) {
+      localStorage.setItem(key, 'ONE');
+      localStorage.setItem(`${key}conv-1`, 'ONE');
+    }
+    for (const key of kept) {
+      localStorage.setItem(key, 'kept');
+    }
+    localStorage.setItem('unrelated-key', 'keep-me');
+
+    clearLocalStorage();
+
+    expect(Object.keys(localStorage).filter((k) => perUser.some((p) => k.startsWith(p)))).toEqual(
+      [],
+    );
+    expect(kept.map((key) => localStorage.getItem(key))).toEqual(kept.map(() => 'kept'));
+    expect(localStorage.getItem('unrelated-key')).toBe('keep-me');
+  });
+
+  it('clears the speech settings that choose a voice or speak or send on their own', () => {
+    const speech = [
+      'cloudBrowserVoices',
+      'voice',
+      'automaticPlayback',
+      'conversationMode',
+      'autoSendText',
+      'autoTranscribeAudio',
+    ];
+    for (const key of speech) {
+      localStorage.setItem(key, 'true');
+    }
+
+    clearLocalStorage();
+
+    expect(speech.filter((key) => localStorage.getItem(key) != null)).toEqual([]);
+  });
+
   it('drops them even for the pane skipFirst would otherwise spare', () => {
     localStorage.setItem(`${LocalStorageKeys.FILES_DRAFT}new:0`, JSON.stringify({ fileIds: [] }));
     localStorage.setItem(`${LocalStorageKeys.TEXT_DRAFT}new:0`, 'first pane text');
@@ -59,5 +101,38 @@ describe('clearLocalStorage', () => {
 
     expect(localStorage.getItem(`${LocalStorageKeys.FILES_DRAFT}new:0`)).toBeNull();
     expect(localStorage.getItem(`${LocalStorageKeys.TEXT_DRAFT}new:0`)).toBeNull();
+  });
+});
+
+describe('storageOwnedBy', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('is true only when the owner recorded is that account', () => {
+    localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, 'user-two');
+
+    expect(storageOwnedBy('user-two')).toBe(true);
+    expect(storageOwnedBy('user-one')).toBe(false);
+    expect(storageOwnedBy('')).toBe(false);
+    expect(storageOwnedBy(undefined)).toBe(false);
+  });
+
+  it('is false with no owner recorded, or an empty one', () => {
+    expect(storageOwnedBy('user-two')).toBe(false);
+    localStorage.setItem(LocalStorageKeys.STORAGE_OWNER, '');
+    expect(storageOwnedBy('')).toBe(false);
+    expect(storageOwnedBy('user-two')).toBe(false);
+  });
+
+  it('is false when storage throws on access', () => {
+    const getItem = jest.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('storage is off');
+    });
+    try {
+      expect(storageOwnedBy('user-two')).toBe(false);
+    } finally {
+      getItem.mockRestore();
+    }
   });
 });

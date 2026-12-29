@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo } from 'react';
 import copy from 'copy-to-clipboard';
 import { useToastContext } from '@librechat/client';
 import { useMatch, useNavigate } from 'react-router-dom';
-import { PermissionTypes, Permissions } from 'librechat-data-provider';
 import { useRecoilState, useRecoilValue, useSetRecoilState } from 'recoil';
+import { PermissionTypes, Permissions, LocalStorageKeys } from 'librechat-data-provider';
 import type { ShortcutBinding } from '~/utils/shortcuts';
 import type { ShortcutOverride } from '~/store/misc';
 import {
@@ -22,7 +22,7 @@ import useNewChat from '~/hooks/Chat/useNewChat';
 import store from '~/store';
 
 const isMac = isMacPlatform;
-const CUSTOM_STORAGE_KEY = 'customKeyboardShortcuts';
+const CUSTOM_STORAGE_KEY = LocalStorageKeys.CUSTOM_KEYBOARD_SHORTCUTS;
 
 export type ShortcutDefinition = {
   labelKey: string;

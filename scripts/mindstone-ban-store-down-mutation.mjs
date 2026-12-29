@@ -114,6 +114,14 @@ const REMOTE_AGENT = {
 };
 
 const BAN_STORE = { cwd: join(ROOT, 'packages/api'), spec: 'src/auth/ban.spec.ts' };
+
+/** The Teams Admin list (MindStone-Agent #786): a ban read that can't be made fails the push. */
+const TEAMS_ADMINS = spec('server/services/MindStone/__tests__/teamsAdmins.spec.js');
+const CHECKBAN_UNIT = spec('test/server/middleware/checkBan.test.js');
+const TA_SD =
+  'the push (MindStone-Agent #786) a ban store that cannot be read fails the push and sends nothing, for the ban cache and the ban log (console #376, #378)';
+const IUB_SD =
+  'isUserBanned (MindStone-Agent #786) a ban store that cannot be read raises, from the ban cache or the ban log, never "not banned" (console #376, #378)';
 const BAN_EMIT =
   'runBanCheck and passSignInBanCheck (console #376) the error event of a ban store carries the store error kind only';
 
@@ -498,6 +506,35 @@ const MUTANTS = [
     replace: `    logger.error('Error in checkBan middleware:', error);`,
     run: AUTH,
     kills: [SD_CB_1],
+  },
+  {
+    id: 'M-TA1',
+    name: "isUserBanned reads an unreadable ban cache as no ban (the Teams Admin list, MindStone-Agent #786)",
+    file: 'api/server/middleware/checkBan.js',
+    find: `  if (userKey && (await getBanCache().get(userKey))) {`,
+    replace: `  if (userKey && (await getBanCache().get(userKey).catch(() => undefined))) {`,
+    run: TEAMS_ADMINS,
+    kills: [TA_SD],
+    also: [{ run: CHECKBAN_UNIT, kills: [IUB_SD] }],
+  },
+  {
+    id: 'M-TA2',
+    name: "isUserBanned reads an unreadable ban log as no ban (the Teams Admin list, MindStone-Agent #786)",
+    file: 'api/server/middleware/checkBan.js',
+    find: `  const banData = await banLogs.get(id);`,
+    replace: `  const banData = await banLogs.get(id).catch(() => undefined);`,
+    run: TEAMS_ADMINS,
+    kills: [TA_SD],
+    also: [{ run: CHECKBAN_UNIT, kills: [IUB_SD] }],
+  },
+  {
+    id: 'M-TA3',
+    name: 'the Teams Admin list counts an Admin whose ban check failed as not banned (MindStone-Agent #786)',
+    file: 'api/server/services/MindStone/teamsAdmins.js',
+    find: `    if (await isUserBanned(id)) continue;`,
+    replace: `    if (await isUserBanned(id).catch(() => false)) continue;`,
+    run: TEAMS_ADMINS,
+    kills: [TA_SD],
   },
 ];
 
