@@ -204,7 +204,9 @@ describe('the ban-user CLI at each BAN_INTERVAL (BAN_VIOLATIONS on)', () => {
     expect(code).toBe(1);
     const said = JSON.stringify(console.log.mock.calls);
     expect(said).toContain("The ban couldn't be recorded");
-    expect(said).toContain('No ban was recorded, and no Teams link was removed (--no-gateway).');
+    expect(said).toContain(
+      'No ban was recorded, so the account keeps its Console access; no Teams link was removed (--no-gateway).',
+    );
     expect(said.includes('The account is banned')).toBe(false);
     expect(await isUserBanned(userId)).toBe(false);
   });

@@ -213,7 +213,9 @@ describe('Ban user CLI and the Teams link (MindStone-Agent #786)', () => {
     const said = JSON.stringify(console.log.mock.calls);
     expect([
       said.includes("The ban wasn't recorded: no ban was decided for this account"),
-      said.includes('No ban was recorded, and the gateway confirmed its Teams link is removed.'),
+      said.includes(
+        'No ban was recorded, so the account keeps its Console access; the gateway confirmed its Teams link is removed.',
+      ),
       said.includes('The account is banned'),
     ]).toEqual([true, true, false]);
   });
@@ -225,15 +227,26 @@ describe('Ban user CLI and the Teams link (MindStone-Agent #786)', () => {
     );
   });
 
-  it('BI8: with bans off, the last line says no ban was recorded and the link was removed, and the script exits 0', async () => {
+  it('BI8: with bans off, the last line says plainly that no ban was recorded because bans are off, and the script exits 0', async () => {
     mockBanViolation.mockResolvedValueOnce(undefined);
     expect(await withBans(undefined)).toBe(0);
     const said = JSON.stringify(console.log.mock.calls);
     expect([
       said.includes(
-        'No ban was recorded (BAN_VIOLATIONS is not true), and the gateway confirmed its Teams link is removed.',
+        'No ban was recorded: bans are off (BAN_VIOLATIONS), so the account keeps its Console access; the gateway confirmed its Teams link is removed.',
       ),
       said.includes('The account is banned'),
     ]).toEqual([true, false]);
+  });
+
+  it('BI9: with bans off and --no-gateway, the last line says no ban was recorded and no Teams link was removed, and the script exits 0', async () => {
+    mockTeamsGatewayConfigured.mockReturnValue(false);
+    process.argv = ['node', 'ban-user.js', 'banned@example.com', '600000', '--no-gateway'];
+    mockBanViolation.mockResolvedValueOnce(undefined);
+    expect(await withBans(undefined)).toBe(0);
+    expect(mockRevokeTeamsLink).not.toHaveBeenCalled();
+    expect(JSON.stringify(console.log.mock.calls)).toContain(
+      'No ban was recorded: bans are off (BAN_VIOLATIONS), so the account keeps its Console access; no Teams link was removed (--no-gateway).',
+    );
   });
 });

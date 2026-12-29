@@ -117,6 +117,7 @@ const BI4 = `${BI} BI4: BAN_INTERVAL 100: the ban is written, the account refuse
 const BUM = 'Ban user CLI and the Teams link (MindStone-Agent #786)';
 const BI6 = `${BUM} BI6: with bans on, a ban that was not decided says so plainly, still removes the Teams link, and exits non-zero`;
 const BI7 = `${BUM} BI7: a written ban whose Teams link the gateway confirmed removed ends with one line saying both, and exits 0`;
+const BI8 = `${BUM} BI8: with bans off, the last line says plainly that no ban was recorded because bans are off, and the script exits 0`;
 const DR1 =
   "banViolation DR1: answers 'written' once the account's ban is written, 'failed' when that write fails, and nothing when it bans no one";
 const DR2 =
@@ -428,10 +429,19 @@ const MUTANTS = [
     id: 'MBI3',
     name: "ban-user's last line is left out when the ban was written",
     file: BAN_USER,
-    find: '    console.green(`The account is banned for ${minutes} minutes, ${linkDone}`);\n',
+    find: '    console.green(`The account is banned for ${minutes} minutes, and ${linkDone}`);\n',
     replace: '',
     run: BAN_USER_MOCKED_SPEC,
     kills: [BI7],
+  },
+  {
+    id: 'MBI4',
+    name: "ban-user's last line with bans off doesn't say bans are off",
+    file: BAN_USER,
+    find: 'No ban was recorded: bans are off (BAN_VIOLATIONS), so the account keeps its Console access; ${linkDone}',
+    replace: 'No ban was recorded, so the account keeps its Console access; ${linkDone}',
+    run: BAN_USER_MOCKED_SPEC,
+    kills: [BI8],
   },
   {
     id: 'MHM1',

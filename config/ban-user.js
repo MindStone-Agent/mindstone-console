@@ -142,15 +142,17 @@ const connect = require('./connect');
 
   // One line that says what was done, whatever happened before it.
   const linkDone = teamsGatewayConfigured()
-    ? 'and the gateway confirmed its Teams link is removed.'
-    : 'and no Teams link was removed (--no-gateway).';
+    ? 'the gateway confirmed its Teams link is removed.'
+    : 'no Teams link was removed (--no-gateway).';
   const minutes = Number((duration / 60000).toFixed(2));
   if (banWritten) {
-    console.green(`The account is banned for ${minutes} minutes, ${linkDone}`);
+    console.green(`The account is banned for ${minutes} minutes, and ${linkDone}`);
   } else if (!bansOn) {
-    console.yellow(`No ban was recorded (BAN_VIOLATIONS is not true), ${linkDone}`);
+    console.yellow(
+      `No ban was recorded: bans are off (BAN_VIOLATIONS), so the account keeps its Console access; ${linkDone}`,
+    );
   } else {
-    console.red(`No ban was recorded, ${linkDone}`);
+    console.red(`No ban was recorded, so the account keeps its Console access; ${linkDone}`);
   }
 
   // With bans on, a ban that wasn't written (for any reason) ends the script non-zero, after the Teams link went.
