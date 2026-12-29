@@ -49,6 +49,8 @@ export * from './accessPermissions';
 export * from './keys';
 /* api call helpers */
 export * from './headers-helpers';
+/* MindStone Console: which models a MindStone chat may send (console #263) */
+export * from './mindstone';
 export {
   loginPage,
   registerPage,
@@ -57,7 +59,7 @@ export {
   buildLoginRedirectUrl,
 } from './api-endpoints';
 export { default as request } from './request';
-export { PASSWORD_CHANGE_REQUIRED_EVENT } from './request';
+export { PASSWORD_CHANGE_REQUIRED_EVENT, ACCOUNT_CHANGE_RELOAD_EVENT } from './request';
 export { dataService };
 import * as dataService from './data-service';
 /* provider identity */

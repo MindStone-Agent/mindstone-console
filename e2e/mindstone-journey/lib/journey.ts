@@ -22,6 +22,43 @@ export const CHAT_MODEL = process.env.UAT_CHAT_MODEL ?? 'mindstone/default';
 /** The Console's endpoint label (mindstone/librechat.yaml). */
 export const ENDPOINT_LABEL = process.env.UAT_ENDPOINT_LABEL ?? 'MindStone';
 
+/** How many characters of an agent's name the Console shows on a reply (MindStone-Agent #417, AGENT_NAME_DISPLAY_MAX). */
+export const AGENT_NAME_DISPLAY_MAX = 40;
+
+/**
+ * What a reply's sender label shows for an agent name from /api/mindstone-model-names: the name
+ * whole when it fits the cap, else its first 39 characters and an ellipsis, with the whole name as
+ * the label's tooltip. White space reads as single spaces, as Playwright compares text.
+ */
+export function shownAgentName(name: string): { text: string; title: string | null } {
+  const full = name.replace(/\s+/g, ' ').trim();
+  const chars = Array.from(full);
+  if (chars.length <= AGENT_NAME_DISPLAY_MAX) return { text: full, title: null };
+  return { text: `${chars.slice(0, AGENT_NAME_DISPLAY_MAX - 1).join('').trimEnd()}…`, title: full };
+}
+
+/**
+ * Asserts the assistant row with this message id is headed by the agent's own name (MindStone-Agent #417).
+ * The positive control comes first: the names route must know the agent, and the row must then
+ * show exactly what it gave (cut to the cap, whole in the tooltip). Returns the name.
+ */
+export async function expectReplyLabel(page: Page, messageId: string, model: string = CHAT_MODEL): Promise<string> {
+  const names = await consoleApi<{ names?: Record<string, string> }>(page, 'GET', '/api/mindstone-model-names');
+  expect(names.status, 'GET /api/mindstone-model-names').toBe(200);
+  const name = names.json.names?.[model];
+  expect(name, `the names route knows ${model} (the positive control for the reply label)`).toBeTruthy();
+  const shown = shownAgentName(name!);
+  const label = page.locator(`[id="${messageId}"]`).getByTestId('message-sender-label');
+  await expect(label, `the reply ${messageId} is headed by the agent's name from the names route`).toHaveText(shown.text, {
+    timeout: 30_000,
+  });
+  if (shown.title) {
+    const title = await label.evaluate((el) => el.closest('[title]')?.getAttribute('title') ?? null);
+    expect(title, "the cut name's tooltip is the whole name").toBe(shown.title);
+  }
+  return name!;
+}
+
 /** State that later steps need, kept on disk: a failed step restarts the worker. */
 export type JourneyState = {
   setupSteps?: string[];
@@ -134,7 +171,9 @@ const stackFiles = require('./stack-files.js') as {
   refresh: (what: 'data' | 'sessions' | 'log') => boolean;
   hostPath: (file: string) => string;
   removeInGateway: (relative: string) => boolean;
+  writeInGateway: (relative: string, content: string) => boolean;
   doctorInGateway: () => { ok: boolean; output: string } | undefined;
+  stackMode: () => boolean;
 };
 
 /**
@@ -218,6 +257,40 @@ const stall = require('./stall.js') as {
   responseOrStall: (page: Page, request: { method: string; path: string; timeoutMs?: number }, action: () => Promise<unknown>) => Promise<{ status: number }>;
 };
 export const isStall = stall.isStall;
+
+// The harness's own signer (MindStone-Agent #394), shared with run-journey.sh's probes and checked by
+// lib/sign-identity.selftest.mjs against the contract's test vectors.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const identity = require('./sign-identity.js') as {
+  signedRequestHeaders: (request: {
+    keyFile: string | undefined;
+    method: string;
+    url: string;
+    root: string;
+    body?: string | null;
+    headers: Record<string, string>;
+  }) => Record<string, string>;
+};
+
+/**
+ * `headers` with a request-scope identity signature for this exact request, made right before it is
+ * sent, with the Console's key (UAT_IDENTITY_KEY_FILE); unchanged when the install has no key.
+ */
+function signedForGateway(
+  method: string,
+  url: string,
+  headers: Record<string, string>,
+  body?: string,
+): Record<string, string> {
+  return identity.signedRequestHeaders({
+    keyFile: process.env.UAT_IDENTITY_KEY_FILE,
+    method,
+    url,
+    root: process.env.UAT_GATEWAY_URL ?? url,
+    body: body ?? null,
+    headers,
+  });
+}
 /** Each harness request's timeout (UAT_API_TIMEOUT_MS, default 30 s): a request with no answer by then is a STALL. */
 export const API_TIMEOUT_MS = stall.apiTimeoutMs();
 /** Every STALL of the run, one `<step>\t<message>` line each, for SUMMARY's stalls line. */
@@ -390,7 +463,7 @@ export async function consoleApi<T = unknown>(
   method: string,
   url: string,
   body?: unknown,
-  options: { deadline?: number } = {},
+  options: { deadline?: number; headers?: Record<string, string> } = {},
 ): Promise<{ status: number; json: T }> {
   const token = await accessToken(page, options);
   const { status, text } = await pageRequest(
@@ -398,7 +471,7 @@ export async function consoleApi<T = unknown>(
     {
       method,
       url,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      headers: { ...options.headers, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     },
     options.deadline,
@@ -414,6 +487,7 @@ export async function consoleApi<T = unknown>(
 
 export type StoredMessage = {
   messageId: string;
+  createdAt?: string;
   parentMessageId?: string;
   isCreatedByUser?: boolean;
   unfinished?: boolean;
@@ -446,7 +520,7 @@ export function conversationId(url: string): string | undefined {
 
 /** Makes sure the MindStone endpoint and agent are selected in the composer. */
 export async function ensureMindStoneModel(page: Page, testInfo: TestInfo): Promise<void> {
-  const trigger = page.getByRole('button', { name: 'Select a model' }).first();
+  const trigger = page.getByRole('button', { name: 'Select a model', exact: true }).first();
   await expect(trigger).toBeVisible({ timeout: 30_000 });
   const current = (await trigger.textContent())?.trim() ?? '';
   if (current && !/select a model/i.test(current)) {
@@ -481,10 +555,36 @@ export async function sendAndWaitForReply(
 ): Promise<Reply> {
   const input = page.getByRole('textbox', { name: 'Message input' });
   await expect(input).toBeVisible({ timeout: 30_000 });
+  // The user turns already in this conversation (console #198): an earlier turn with the same text is never this one.
+  const before = conversationId(page.url());
+  let priorUserIds: string[] = [];
+  if (before) {
+    const startedAt = new Date().toISOString();
+    try {
+      priorUserIds = await consoleApi<StoredMessage[]>(page, 'GET', `/api/messages/${encodeURIComponent(before)}`).then(({ status, json }) => {
+        if (status !== 200 || !Array.isArray(json)) throw new Error(`GET /api/messages answered ${status}`);
+        return json.filter((m) => m.isCreatedByUser).map((m) => m.messageId);
+      });
+    } catch (error) {
+      // Recorded like a wait that stalled, before anything is sent: the evidence says why the step never sent.
+      const record = replyWait.describeEnd({
+        turn: text,
+        conversationId: before,
+        endedBy: 'stall',
+        state: "before the send: the conversation's earlier turns could not be read",
+        startedAt,
+        endedAt: new Date().toISOString(),
+        polls: 0,
+        error,
+      });
+      recordReplyWait(record);
+      throw new Error(`reply wait ended by stall, before sending ${JSON.stringify(text.slice(0, 120))}: ${String(record.errorMessage)} (${JSON.stringify(record)})`);
+    }
+  }
   await input.click();
   await input.fill(text);
   await input.press('Enter');
-  return waitForReplyTo(page, text, timeoutMs);
+  return waitForReplyTo(page, text, timeoutMs, { priorUserIds });
 }
 
 export type Reply = {
@@ -497,74 +597,169 @@ export type Reply = {
   errorText?: string;
   contentTypes: string[];
   conversationId: string;
+  /** The rule that ended the wait (console #198): always 'completed' for a returned reply. */
+  endedBy: string;
+};
+
+// The reply wait (console #198), shared with lib/reply-wait.selftest.mjs so the self-test runs the same code.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const replyWait = require('./reply-wait.js') as {
+  STATUS_HEADERS: Record<string, string>;
+  statusPath: (conversationId: string) => string;
+  createReplyWait: () => {
+    step: (poll: ReplyPoll, nowMs: number) => ReplyVerdict;
+    readonly last: ReplyVerdict | undefined;
+  };
+  pollOnce: <S, M>(read: { status: () => Promise<S>; messages: () => Promise<M> }) => Promise<{ status: S; messages: M }>;
+  describeEnd: (input: Record<string, unknown>) => Record<string, unknown> & { endedBy: string };
+};
+type ReplyPoll = {
+  messages?: Array<{ messageId: string; parentMessageId?: string; isCreatedByUser?: boolean; unfinished?: boolean; text: string; errorText?: string; createdAt?: string }>;
+  messagesStatus?: number;
+  userText?: string;
+  priorUserIds?: string[];
+  status?: { httpStatus: number; json?: unknown };
+};
+type ReplyVerdict = {
+  done: boolean;
+  endedBy?: string;
+  user?: { messageId: string; text: string };
+  reply?: { messageId: string; text: string; unfinished?: boolean; errorText?: string };
+  replies: number;
+  state: string;
+  timeoutRule: string;
 };
 
 /**
- * Waits until the Console has stored the assistant's finished reply to a
- * user turn, then requires both turns to be visible on screen. `text` is the
- * user turn; without it, the conversation's first user turn is used (the one
- * Start a chat sends by itself in the #102 flow). Returns the reply as stored.
+ * One line per reply wait in logs/<step>-reply-waits.jsonl (console #198): which turn, the reply's id, the
+ * status answer that ended the wait and when, and the rule. A chat step's failure can be traced from it alone.
  */
-export async function waitForReplyTo(page: Page, text: string | undefined, timeoutMs = 240_000): Promise<Reply> {
+function recordReplyWait(entry: Record<string, unknown>): void {
+  let step = 'j';
+  try {
+    step = test.info().title.match(/^(J\d+)/)?.[1]?.toLowerCase() ?? step;
+  } catch {
+    // not inside a test: the line still goes to j-reply-waits.jsonl
+  }
+  const dir = path.join(EVIDENCE, 'logs');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.appendFileSync(path.join(dir, `${step}-reply-waits.jsonl`), `${JSON.stringify(entry)}\n`);
+}
+
+/**
+ * Waits until the assistant's reply to a user turn is done, then requires both turns to be visible on screen.
+ * `text` is the user turn; without it, the conversation's first user turn is used (the one Start a chat sends by
+ * itself in the #102 flow). `priorUserIds`: the user turns stored before the send, never this one (an earlier turn
+ * with the same text). Returns the reply as stored.
+ *
+ * Done is read from the Console's generation state as well as the stored rows (lib/reply-wait.js): each poll reads
+ * GET /api/agents/chat/status first, then GET /api/messages. The wait ends by one rule: completed (returned);
+ * ended-unfinished, stopped or error (thrown: the reply was stored unfinished with no turn running, on two polls
+ * in a row); at the limit timeout-active, timeout-no-reply or timeout-status; or stall (a call threw). Every wait
+ * is recorded in logs/<step>-reply-waits.jsonl, and a thrown wait's message carries the same evidence.
+ */
+export async function waitForReplyTo(
+  page: Page,
+  text: string | undefined,
+  timeoutMs = 240_000,
+  options: { priorUserIds?: string[] } = {},
+): Promise<Reply> {
   await page.waitForURL((url) => conversationId(url.toString()) !== undefined, { timeout: 60_000 });
   const convo = conversationId(page.url())!;
   const turn = text === undefined ? 'the first turn' : `"${text}"`;
-  let lastSeen = '';
-  let stableSince = 0;
-  // What the last poll saw, for the timeout's message: a reply that never finished isn't a missing one.
-  let lastState = 'no poll answered';
-  // Each call is bounded by the loop's own deadline, so a stalled request can't outlive the reply limit; one the
-  // deadline cut short ends the loop as the reply limit, not as a stall (lib/stall.js pollBefore).
-  const result = await stall.pollBefore<Reply>(timeoutMs, async (deadline, started) => {
-    const { status, json } = await consoleApi<StoredMessage[]>(
-      page,
-      'GET',
-      `/api/messages/${encodeURIComponent(convo)}`,
-      undefined,
-      { deadline },
-    ).catch((error: unknown) => {
-      if (!isStall(error)) throw error;
-      throw new Error(
-        `${(error as Error).message}, polling for the reply to ${turn} (${Math.round((stall.now() - started) / 1000)}s into its ${Math.round(timeoutMs / 1000)}s limit)`,
-      );
+  const wait = replyWait.createReplyWait();
+  const startedAt = new Date().toISOString();
+  let polls = 0;
+  let lastStatus: ReplyPoll['status'];
+  let lastStatusAt = '';
+  let lastStored: StoredMessage[] | undefined;
+  const end = (endedBy: string, verdict: ReplyVerdict | undefined, error?: unknown) => {
+    const record = replyWait.describeEnd({
+      turn: text,
+      conversationId: convo,
+      verdict,
+      endedBy,
+      lastStatus,
+      lastStatusAt,
+      startedAt,
+      endedAt: new Date().toISOString(),
+      polls,
+      error,
     });
-    lastState = `GET /api/messages answered ${status}`;
-    if (status !== 200 || !Array.isArray(json)) return undefined;
-    const users = json.filter((m) => m.isCreatedByUser && (text === undefined || messageText(m) === text));
-    const user = text === undefined ? users[0] : users[users.length - 1];
-    const reply = user && json.find((m) => !m.isCreatedByUser && m.parentMessageId === user.messageId);
-    lastState = !user ? 'the user turn not stored' : !reply ? 'no reply stored' : reply.unfinished ? 'the reply stored but still unfinished' : 'the reply finished, waiting for it to settle';
-    if (!user || !reply || reply.unfinished) return undefined;
-    const replyText = messageText(reply);
-    const errorText = messageError(reply);
-    const signature = `${errorText}|${replyText}`;
-    if (signature === lastSeen && Date.now() - stableSince > 2_000) {
-      // Stored is not enough: the user must see it. Both turns must be on the screen.
-      const shown =
-        errorText === undefined && replyText
-          ? await expectOnScreen(page, replyText, 'the stored reply', { role: 'assistant', messageId: reply.messageId })
-          : '';
-      await expectOnScreen(page, messageText(user), 'the user turn', { role: 'user' });
-      return {
-        messageId: reply.messageId,
-        shownBy: shown,
-        userText: messageText(user),
-        text: replyText,
-        error: errorText !== undefined,
-        errorText,
-        contentTypes: (reply.content ?? []).map((part) => part?.type ?? '?'),
-        conversationId: convo,
-      };
-    }
-    if (signature !== lastSeen) {
-      lastSeen = signature;
-      stableSince = Date.now();
-    }
-    return undefined;
-  });
-  if (result.value) return result.value;
-  const cut = result.cut ? `; the final poll got no answer before the limit: ${result.cut}` : '';
-  throw new Error(`no finished reply to ${turn} within ${Math.round(timeoutMs / 1000)}s (last poll: ${lastState}${cut})`);
+    recordReplyWait(record);
+    return record;
+  };
+  let result: { value?: ReplyVerdict; cut?: string };
+  try {
+    // Each call is bounded by the loop's own deadline, so a stalled request can't outlive the reply limit; one the
+    // deadline cut short ends the loop as the reply limit, not as a stall (lib/stall.js pollBefore).
+    result = await stall.pollBefore<ReplyVerdict>(timeoutMs, async (deadline) => {
+      const read = await replyWait.pollOnce({
+        status: () => consoleApi<unknown>(page, 'GET', replyWait.statusPath(convo), undefined, { deadline, headers: replyWait.STATUS_HEADERS }),
+        messages: () => consoleApi<StoredMessage[]>(page, 'GET', `/api/messages/${encodeURIComponent(convo)}`, undefined, { deadline }),
+      });
+      polls += 1;
+      lastStatus = { httpStatus: read.status.status, json: read.status.json };
+      lastStatusAt = new Date().toISOString();
+      const stored = read.messages.status === 200 && Array.isArray(read.messages.json) ? read.messages.json : undefined;
+      lastStored = stored;
+      const verdict = wait.step(
+        {
+          messagesStatus: read.messages.status,
+          messages: stored?.map((m) => ({
+            messageId: m.messageId,
+            parentMessageId: m.parentMessageId,
+            isCreatedByUser: m.isCreatedByUser,
+            unfinished: m.unfinished,
+            text: messageText(m),
+            errorText: messageError(m),
+            createdAt: m.createdAt,
+          })),
+          userText: text,
+          priorUserIds: options.priorUserIds,
+          status: lastStatus,
+        },
+        Date.now(),
+      );
+      return verdict.done ? verdict : undefined;
+    });
+  } catch (error) {
+    // A STALL, a token failure, a closed page: the evidence is written all the same, and the error carries it.
+    const record = end('stall', wait.last, error);
+    // No `cause`: the raw error may carry what the record redacts, and the report prints a cause.
+    throw new Error(`reply wait ended by stall, polling for the reply to ${turn}: ${String(record.errorMessage)} (${JSON.stringify(record)})`);
+  }
+  const verdict = result.value ?? wait.last;
+  const endedBy = result.value?.endedBy ?? wait.last?.timeoutRule ?? 'timeout-no-reply';
+  const record = end(endedBy, verdict);
+  const why = `(${JSON.stringify(record)})`;
+  if (!result.value) {
+    const cut = result.cut ? `; the final poll got no answer before the limit: ${result.cut}` : '';
+    throw new Error(`reply wait ended by ${endedBy}: no finished reply to ${turn} within ${Math.round(timeoutMs / 1000)}s (last poll: ${verdict?.state ?? 'none answered'}${cut}) ${why}`);
+  }
+  if (endedBy !== 'completed') {
+    throw new Error(`reply wait ended by ${endedBy}: the reply to ${turn} was stored unfinished with no turn running, on two polls in a row ${why}`);
+  }
+  const user = verdict!.user!;
+  const reply = verdict!.reply!;
+  const errorText = reply.errorText;
+  // Stored is not enough: the user must see it. Both turns must be on the screen.
+  const shown =
+    errorText === undefined && reply.text
+      ? await expectOnScreen(page, reply.text, 'the stored reply', { role: 'assistant', messageId: reply.messageId })
+      : '';
+  await expectOnScreen(page, user.text, 'the user turn', { role: 'user' });
+  return {
+    messageId: reply.messageId,
+    shownBy: shown,
+    userText: user.text,
+    text: reply.text,
+    error: errorText !== undefined,
+    errorText,
+    contentTypes: (lastStored?.find((m) => m.messageId === reply.messageId)?.content ?? []).map((part) => part?.type ?? '?'),
+    conversationId: convo,
+    endedBy,
+  };
 }
 
 /** Text as it reads on screen: markdown markers and list bullets gone, whitespace collapsed. */
@@ -669,7 +864,12 @@ export async function probeGatewayAdmin(route: string): Promise<{ route: string;
     ['x-mindstone-user-role', 'admin'],
   ]);
   // Times out like consoleApi: no answer in API_TIMEOUT_MS is "STALL: GET <route> no response in Ns", recorded.
-  const response = await stall.nodeFetch(`${base}${route}`, { headers, timeoutMs: API_TIMEOUT_MS }).catch(stallRecorded);
+  const response = await stall
+    .nodeFetch(`${base}${route}`, {
+      headers: signedForGateway('GET', `${base}${route}`, headers),
+      timeoutMs: API_TIMEOUT_MS,
+    })
+    .catch(stallRecorded);
   let body: { error?: string } = {};
   try {
     body = JSON.parse(response.text) as { error?: string };
@@ -697,7 +897,12 @@ export async function gatewayJson<T = unknown>(
     ['x-mindstone-user-id', caller.userId],
     ['x-mindstone-user-role', caller.role],
   ]);
-  const response = await stall.nodeFetch(`${base}${route}`, { headers, timeoutMs: API_TIMEOUT_MS }).catch(stallRecorded);
+  const response = await stall
+    .nodeFetch(`${base}${route}`, {
+      headers: signedForGateway('GET', `${base}${route}`, headers),
+      timeoutMs: API_TIMEOUT_MS,
+    })
+    .catch(stallRecorded);
   let json: unknown;
   try {
     json = JSON.parse(response.text);
@@ -726,11 +931,12 @@ export async function gatewayPostJson<T = unknown>(
     ['x-mindstone-user-role', caller.role],
     ['content-type', 'application/json'],
   ]);
+  const text = JSON.stringify(body);
   const response = await stall
     .nodeFetch(`${base}${route}`, {
       method: 'POST',
-      headers,
-      body: JSON.stringify(body),
+      headers: signedForGateway('POST', `${base}${route}`, headers, text),
+      body: text,
       timeoutMs: API_TIMEOUT_MS,
     })
     .catch(stallRecorded);
@@ -1002,6 +1208,33 @@ export function gatewayDataDir(): string {
 }
 
 /**
+ * J26 (MindStone-Agent #415 review): what the gateway host sets for Teams, read and written in the native install's
+ * own config.json, as an operator would. The admin API refuses these settings (the stub's token, signing-key and
+ * service URLs; where the secret is read from), so J26 never sends them through the Console. `snapshot` is the raw
+ * `channels.teams` section and the stored client secret's bytes, or undefined for each that wasn't there.
+ */
+export type TeamsHostSnapshot = { section: unknown; secret: string | undefined };
+
+function nativeDataDir(): string {
+  if (stackFiles.stackMode()) throw new Error("J26 writes the gateway host's config.json, which only the native install has");
+  return dataDir();
+}
+
+export function teamsHostSnapshot(): TeamsHostSnapshot {
+  return teamsSetup.teamsHostSnapshotAt(nativeDataDir());
+}
+
+/** Merges `settings` into the host's channels.teams (null removes a key); written through a temporary file. */
+export function setTeamsHostSettings(settings: Record<string, unknown>): void {
+  teamsSetup.setTeamsHostSettingsAt(nativeDataDir(), settings);
+}
+
+/** Puts channels.teams and the stored client secret back exactly as the snapshot had them; throws when it can't. */
+export function restoreTeamsHost(snapshot: TeamsHostSnapshot): void {
+  teamsSetup.restoreTeamsHostAt(nativeDataDir(), snapshot);
+}
+
+/**
  * Deletes an agent's USER.md from the gateway's data dir (J12's restore, when there was none before: no admin route
  * removes USER.md). `userPath` is the agent's config value, relative to the config; only a file named USER.md under
  * <dataDir>/agents/ is ever removed. Returns the removed file's path relative to the data dir, or undefined when
@@ -1018,6 +1251,53 @@ export function removeAgentUserFile(userPath: string): string | undefined {
   // Stack mode: the file is in the gateway container (dataDir() is a copy of it), so it goes there.
   if (!stackFiles.removeInGateway(path.relative(root, file))) fs.rmSync(file);
   return path.relative(root, file);
+}
+
+/**
+ * An agent's IDENTITY.md in the gateway's data dir (J13, MindStone-Agent #417): the config's
+ * `agents.<id>.identityPath` (relative to the config, as the gateway resolves it), else agents/<id>/IDENTITY.md.
+ * Must exist and be under the data dir. `file` is readable now (stack mode: the mirror); `rel` is for writeAgentFile.
+ */
+export function agentIdentityFile(agentId: string): { file: string; rel: string } {
+  const root = dataDir();
+  let configured: string | undefined;
+  try {
+    const config = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8')) as {
+      agents?: Record<string, { identityPath?: unknown }>;
+    };
+    const value = config.agents?.[agentId]?.identityPath;
+    if (typeof value === 'string' && value) configured = value;
+  } catch {
+    // no readable config: the default place
+  }
+  const file = configured ? path.resolve(root, configured) : path.join(root, 'agents', agentId, 'IDENTITY.md');
+  const rel = path.relative(root, file);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) throw new Error(`the identity file for ${agentId} is outside the data dir (${configured})`);
+  if (!fs.existsSync(file)) throw new Error(`no IDENTITY.md for agent ${agentId} at ${rel} (setup writes one)`);
+  return { file, rel };
+}
+
+/**
+ * The markdown with its name set as the gateway reads it: the first line starting "# " is the name
+ * (MindStone-Agent packages/mindstone-core/src/identity/load.ts, extractMarkdownTitle). That line is replaced, or
+ * one is put first when there is none; everything else is kept as it was.
+ */
+export function withIdentityTitle(markdown: string, name: string): string {
+  if (/[\r\n]/.test(name)) throw new Error('an agent name is one line');
+  const lines = markdown.split('\n');
+  const at = lines.findIndex((line) => line.trim().startsWith('# '));
+  if (at < 0) return `# ${name}\n\n${markdown}`;
+  lines[at] = `# ${name}${lines[at].endsWith('\r') ? '\r' : ''}`;
+  return lines.join('\n');
+}
+
+/** Writes a file that exists under the gateway's data dir: in place natively, inside the gateway container in stack mode. */
+export function writeAgentFile(rel: string, content: string): void {
+  const root = dataDir();
+  const file = path.resolve(root, rel);
+  const inside = path.relative(root, file);
+  if (inside.startsWith('..') || path.isAbsolute(inside)) throw new Error(`refusing to write ${rel}: outside the data dir`);
+  if (!stackFiles.writeInGateway(inside, content)) fs.writeFileSync(file, content);
 }
 
 /**
@@ -1270,6 +1550,34 @@ export function toolCallsForConversation(conversationId: string): string[] | und
   for (const record of session.records) visit(record, 0);
   return names;
 }
+
+// A clean-up write the gateway may refuse for advanced settings (lib/advanced-restore.js), shared with
+// lib/advanced-restore.selftest.mjs (#178): written under a grant that is undone after.
+type RestoreWrite = { status: number; json?: unknown };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+export const { restoreUnderGrant } = require('./advanced-restore.js') as {
+  restoreUnderGrant: (io: {
+    write: () => Promise<RestoreWrite>;
+    advancedOn: () => Promise<boolean>;
+    setAdvanced: (on: boolean) => Promise<{ status: number }>;
+  }) => Promise<{ result: RestoreWrite; granted: boolean; advancedRestored: boolean; log: string[] }>;
+};
+
+// J15's restore plan (lib/shell-restore.js), shared with lib/shell-restore.selftest.mjs (#178).
+export type J15RestoreAction =
+  | { do: 'grant'; why: string }
+  | { do: 'put'; mode: string }
+  | { do: 'revoke'; why: string }
+  | { do: 'report'; what: string };
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+export const { j15RestorePlan } = require('./shell-restore.js') as {
+  j15RestorePlan: (state: {
+    previous: string;
+    advancedBefore: boolean;
+    advancedNow: boolean;
+    modeNow: string | undefined;
+  }) => J15RestoreAction[];
+};
 
 // J15's turn classification (lib/shell-evidence.js), shared with lib/shell-evidence.selftest.mjs.
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -1657,6 +1965,21 @@ export function stoppedReplyEvidence(
     ),
   };
 }
+
+// J26's judging (MindStone-Agent #405 part 1, Microsoft Teams set up in the Console), shared with
+// lib/teams-setup.selftest.mjs.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const teamsSetup = require('./teams-setup-evidence.js') as {
+  teamsDecision: (arg: { installMode?: string; flagOn: boolean; stubUrl: string }) => { verdict: 'run' | 'fail' | 'pending'; why: string };
+  savedTeamsReasons: (arg: { json: unknown; appId: string; tenantId: string; owner: string; secret: string }) => string[];
+  repliesReasons: (arg: { sent: unknown; allowedConversation: string; deniedConversation: string }) => string[];
+  statusReasons: (arg: { row: unknown; inbound: number; denied: number; rejected: number }) => string[];
+  panelReasons: (arg: { shown: Record<string, string>; row: unknown }) => string[];
+  teamsHostSnapshotAt: (dataDir: string) => { section: unknown; secret: string | undefined };
+  setTeamsHostSettingsAt: (dataDir: string, settings: Record<string, unknown>) => void;
+  restoreTeamsHostAt: (dataDir: string, snapshot: { section: unknown; secret: string | undefined }) => void;
+};
+export const { teamsDecision, savedTeamsReasons, repliesReasons, statusReasons, panelReasons } = teamsSetup;
 
 // J27's judging (MindStone-Agent #407), shared with lib/agent-saves.selftest.mjs.
 // eslint-disable-next-line @typescript-eslint/no-require-imports

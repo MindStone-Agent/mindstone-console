@@ -25,11 +25,15 @@ const {
   getOpenIdRolesForOpenIdSync,
   getLibreChatRolesForOpenIdSync,
   DEFAULT_OAUTH_TOKEN_TTL_SECONDS,
+  AccountBannedError,
 } = require('@librechat/api');
+const accountIsBanned = require('~/cache/accountBan');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { resizeAvatar } = require('~/server/services/Files/images/avatar');
 const { findUser, createUser, updateUser, findRolesByNames } = require('~/models');
 const { getAppConfig } = require('~/server/services/Config');
+const { revokeTeamsLink } = require('~/server/services/MindStone/teamsLinks');
+const { requestTeamsAdminsPush } = require('~/server/services/MindStone/teamsAdmins');
 const getLogStores = require('~/cache/getLogStores');
 
 /**
@@ -550,6 +554,17 @@ async function applyOpenIdRoleSync({
 }
 
 /**
+ * Console #333: a banned account gets no on-behalf-of exchange at sign-in. The sign-in answers it
+ * as #316's sign-in door does (the provider-failure page), and no session is made.
+ * @param {{ _id?: unknown } | null | undefined} user
+ */
+async function refuseBannedSignIn(user) {
+  if (user?._id != null && (await accountIsBanned(user._id))) {
+    throw new AccountBannedError();
+  }
+}
+
+/**
  * Process OpenID authentication tokenset and userinfo
  * This is the core logic extracted from the passport strategy callback
  * Can be reused by both the passport strategy and proxy authentication
@@ -558,13 +573,65 @@ async function applyOpenIdRoleSync({
  * @param {boolean} existingUsersOnly - If true, only existing users will be processed
  * @returns {Promise<Object>} The authenticated user object with tokenset
  */
+/**
+ * MindStone-Agent #786: after a sign-in saved an Admin's demotion (the admin role gone from the token, or
+ * role sync moving them), the account's Teams link is revoked as the account itself and the Teams Admin
+ * list is pushed at once. The push is what closes it on the gateway (the person is no longer on the
+ * list), and the gateway drops a list that isn't refreshed within 3 minutes in any case. Both are best
+ * effort and never awaited: a sign-in never waits on, or fails for, the gateway.
+ *
+ * @param {{ userId: string, role: string }} account
+ * @returns {Promise<unknown>} settled when both have finished (for tests; never rejects)
+ */
+function endTeamsAdminAfterDemotion({ userId, role }) {
+  const revoke = Promise.resolve()
+    .then(() => revokeTeamsLink({ targetId: userId, targetRole: role }))
+    .then((confirmed) => {
+      if (!confirmed) {
+        logger.warn(
+          '[openidStrategy] the Teams link revoke after an Admin demotion was not confirmed; the Admin list push removes the person from Teams approvals',
+        );
+      }
+    });
+  const push = Promise.resolve().then(() => requestTeamsAdminsPush());
+  return Promise.allSettled([revoke, push]).then((results) => {
+    for (const result of results) {
+      if (result.status === 'rejected') {
+        logger.error(
+          '[openidStrategy] the Teams clean-up after an Admin demotion failed',
+          result.reason?.message ?? result.reason,
+        );
+      }
+    }
+  });
+}
+
 async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
   const claims = tokenset.claims ? tokenset.claims() : tokenset;
   const userinfo = {
     ...claims,
   };
 
+  /** Console #333: the lookup of the account the ID token names, and what it found. */
+  let named;
   if (tokenset.access_token) {
+    if (isEnabled(process.env.OPENID_ON_BEHALF_FLOW_FOR_USERINFO_REQUIRED)) {
+      /**
+       * Console #333: the userinfo exchange runs before the account is resolved, so the account
+       * the ID token names is read first, and a banned one gets no exchange.
+       */
+      const namedLookup = {
+        email: getOpenIdEmail(claims),
+        openidId: claims.sub,
+        openidIssuer: getOpenIdIssuer(claims, openidConfig),
+        idOnTheSource: claims.oid,
+      };
+      named = {
+        lookup: namedLookup,
+        found: await findOpenIDUser({ findUser, ...namedLookup, strategyName: 'openidStrategy' }),
+      };
+      await refuseBannedSignIn(named.found.user);
+    }
     const providerUserinfo = await getUserInfo(openidConfig, tokenset.access_token, claims.sub);
     Object.assign(userinfo, providerUserinfo);
   }
@@ -580,20 +647,28 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
     throw new Error('Email domain not allowed');
   }
 
-  const result = await findOpenIDUser({
-    findUser,
-    email: email,
+  const lookup = {
+    email,
     openidId: claims.sub || userinfo.sub,
     openidIssuer,
     idOnTheSource: claims.oid || userinfo.oid,
-    strategyName: 'openidStrategy',
-  });
+  };
+  /** Console #333: a lookup the sign-in already ran, with the same inputs, is not run again. */
+  const result =
+    named && Object.keys(lookup).every((key) => lookup[key] === named.lookup[key])
+      ? named.found
+      : await findOpenIDUser({ findUser, ...lookup, strategyName: 'openidStrategy' });
   let user = result.user;
   const error = result.error;
+  /** The role the account had before this sign-in (MindStone-Agent #786): a move away from Admin ends its Teams Admin standing. */
+  const roleBeforeSignIn = user?.role;
 
   if (error) {
     throw new Error(ErrorTypes.AUTH_FAILED);
   }
+
+  /** Console #333: read before the group-overage and avatar exchanges below. */
+  await refuseBannedSignIn(user);
 
   const appConfig = user?.tenantId ? await resolveAppConfigForUser(getAppConfig, user) : baseConfig;
 
@@ -812,7 +887,12 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
     }
   }
 
+  const roleSaved = user.role;
+  const savedUserId = user._id?.toString();
   user = await updateUser(user._id, user);
+  if (roleBeforeSignIn === SystemRoles.ADMIN && roleSaved !== SystemRoles.ADMIN && savedUserId) {
+    endTeamsAdminAfterDemotion({ userId: savedUserId, role: String(roleSaved ?? '') });
+  }
 
   logger.info(
     `[openidStrategy] login success openidId: ${user.openidId} | email: ${user.email} | username: ${user.username} `,

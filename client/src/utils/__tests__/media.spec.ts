@@ -3,6 +3,7 @@ import {
   attachmentIdentity,
   attachmentRenderKey,
   buildAttachmentsByName,
+  classifyImageSource,
   resolveInlineMedia,
   toAbsoluteFilePath,
 } from '~/utils/media';
@@ -264,5 +265,67 @@ describe('attachmentRenderKey', () => {
     expect(
       attachmentRenderKey(attachment({ file_id: undefined, filepath: undefined })),
     ).toBeUndefined();
+  });
+});
+
+describe('classifyImageSource', () => {
+  const page = 'https://console.example.org/c/abc';
+
+  it.each([
+    ['a root-relative path', '/images/u/a.png'],
+    ['a relative name', 'chart.png'],
+    ['an absolute URL on the page origin', 'https://console.example.org/api/files/a.png'],
+    ['a data: image', 'data:image/gif;base64,R0lGODlhAQABAAAAACw='],
+    ['a blob: from the page origin', 'blob:https://console.example.org/6c1f0a8e'],
+  ])('treats %s as served by the install', (_label, src) => {
+    expect(classifyImageSource(src, '', page)).toEqual({ kind: 'install' });
+  });
+
+  it('treats the API base origin as the install too', () => {
+    expect(
+      classifyImageSource('https://api.example.org/images/a.png', 'https://api.example.org', page),
+    ).toEqual({ kind: 'install' });
+  });
+
+  it('gives another host as remote, with its full address to open and only its host to show', () => {
+    expect(classifyImageSource('https://x.example.net/p/q.png?t=1#f', '', page)).toEqual({
+      kind: 'remote',
+      href: 'https://x.example.net/p/q.png?t=1#f',
+      host: 'x.example.net',
+    });
+  });
+
+  it.each([
+    [
+      'a different scheme on the same host',
+      'http://console.example.org/a.png',
+      'console.example.org',
+    ],
+    [
+      'a different port on the same host',
+      'https://console.example.org:8443/a.png',
+      'console.example.org:8443',
+    ],
+    ['a protocol-relative URL', '//x.example.net/a.png', 'x.example.net'],
+    ['a backslash the URL parser turns into a host', '/\\x.example.net/a.png', 'x.example.net'],
+    [
+      'credentials before the host',
+      'https://console.example.org@x.example.net/a.png',
+      'x.example.net',
+    ],
+    ['an uppercase non-ASCII host', 'https://BÜCHER.example/a.png', 'xn--bcher-kva.example'],
+  ])('treats %s as remote and shows its real host', (_label, src, host) => {
+    expect(classifyImageSource(src, '', page)).toMatchObject({ kind: 'remote', host });
+  });
+
+  it.each([
+    ['nothing', undefined],
+    ['an empty string', ''],
+    ['an unparseable host', 'https://exa mple.net/a.png'],
+    ['javascript:', 'javascript:alert(1)'],
+    ['file:', 'file:///etc/hosts'],
+    ['a blob: from another origin', 'blob:https://x.example.net/6c1f0a8e'],
+  ])('treats %s as unavailable', (_label, src) => {
+    expect(classifyImageSource(src, '', page)).toEqual({ kind: 'unavailable' });
   });
 });

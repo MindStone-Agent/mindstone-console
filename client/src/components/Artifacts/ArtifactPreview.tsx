@@ -7,6 +7,7 @@ import type {
 import type { SandpackStartupConfig } from '~/utils/artifacts';
 import type { ArtifactFiles } from '~/common';
 import { sharedFiles, buildSandpackOptions } from '~/utils/artifacts';
+import { withEditedCode } from '~/utils/bundler';
 
 export const ArtifactPreview = memo(function ({
   files,
@@ -25,19 +26,10 @@ export const ArtifactPreview = memo(function ({
   currentCode?: string;
   startupConfig?: SandpackStartupConfig;
 }) {
-  const artifactFiles = useMemo(() => {
-    if (Object.keys(files).length === 0) {
-      return files;
-    }
-    const code = currentCode ?? '';
-    if (!code) {
-      return files;
-    }
-    return {
-      ...files,
-      [fileKey]: { code },
-    };
-  }, [currentCode, files, fileKey]);
+  const artifactFiles = useMemo(
+    () => withEditedCode(files, fileKey, currentCode),
+    [currentCode, files, fileKey],
+  );
 
   const options: SandpackProviderProps['options'] = useMemo(
     () => buildSandpackOptions(template, startupConfig),

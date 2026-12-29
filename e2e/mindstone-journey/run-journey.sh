@@ -74,11 +74,14 @@ EXPECT_PERSONA_BUILDER="${UAT_EXPECT_PERSONA_BUILDER:-0}"
 EXPECT_SETTINGS_PARITY="${UAT_EXPECT_SETTINGS_PARITY:-0}"
 # J14 (the usage and cost report, MindStone-Agent #323) is in the gate only with UAT_EXPECT_USAGE=1.
 EXPECT_USAGE="${UAT_EXPECT_USAGE:-0}"
-# J27 (the agent's own saves, MindStone-Agent #407) is in the gate only with UAT_EXPECT_MEMORY_SAVE=1.
-EXPECT_MEMORY_SAVE="${UAT_EXPECT_MEMORY_SAVE:-0}"
 # J15 (shell tools: the Admin turns them on in Settings and the agent runs a command) is in the gate only with
 # UAT_EXPECT_SHELL_TOOLS=1.
 EXPECT_SHELL_TOOLS="${UAT_EXPECT_SHELL_TOOLS:-0}"
+# J26 (Microsoft Teams set up in the Console, MindStone-Agent #405 part 1) is in the gate only with
+# UAT_EXPECT_TEAMS_SETUP=1. It runs natively only, against the stub Bot Connector this script starts.
+EXPECT_TEAMS_SETUP="${UAT_EXPECT_TEAMS_SETUP:-0}"
+# J27 (the agent's own saves, MindStone-Agent #407) is in the gate only with UAT_EXPECT_MEMORY_SAVE=1.
+EXPECT_MEMORY_SAVE="${UAT_EXPECT_MEMORY_SAVE:-0}"
 # The user journeys (MindStone-Agent #387, scaffolding #388): J17 to J25, each in the gate only with its flag, run on
 # the stack install only (lib/gate.sh GATE_USER_JOURNEYS). J0, the scaffolding's own journey, is required on the stack
 # install, and so is J16, the Users journey (console #160), which UAT_EXPECT_USERS=1 requires on any install
@@ -88,19 +91,21 @@ USER_JOURNEY_VALUES=()
 for f in ${USER_JOURNEY_FLAGS}; do USER_JOURNEY_VALUES+=("${!f:-0}"); done
 EXPECT_USERS="${UAT_EXPECT_USERS:-0}"
 # Every row the gate needs, each exactly once and each PASS.
-REQUIRED_STEPS="$(gate_required_steps "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_required "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_required "${INSTALL_MODE}" "${EXPECT_USERS}")$(gate_memory_save_required "${EXPECT_MEMORY_SAVE}")"
+REQUIRED_STEPS="$(gate_required_steps "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_required "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_required "${INSTALL_MODE}" "${EXPECT_USERS}")$(gate_teams_setup_required "${EXPECT_TEAMS_SETUP}")$(gate_memory_save_required "${EXPECT_MEMORY_SAVE}")"
 # The demo subset: everything but the features still being built (J7 Skill Builder, J8 persona drafting).
 # J9 (memory recall across chats) is on the demo path, so it stays in: while it is PENDING, the subset is NOT PASSED.
 DEMO_STEPS="$(gate_demo_steps)"
 OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS}"
 # The steps each verdict leaves out, Playwright's exit and stalls included.
-GATE_UNCOUNTED="$(gate_uncounted "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_uncounted "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_uncounted "${INSTALL_MODE}" "${EXPECT_USERS}")$(gate_memory_save_uncounted "${EXPECT_MEMORY_SAVE}")"
+GATE_UNCOUNTED="$(gate_uncounted "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_uncounted "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_uncounted "${INSTALL_MODE}" "${EXPECT_USERS}")$(gate_teams_setup_uncounted "${EXPECT_TEAMS_SETUP}")$(gate_memory_save_uncounted "${EXPECT_MEMORY_SAVE}")"
 DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED}"
 T0=$(date +%s)
 GW_PORT=""
 CONSOLE_PORT=""
 ENT_STUB_PORT=""
 ENT_STUB_PID=""
+TEAMS_STUB_PORT=""
+TEAMS_STUB_PID=""
 COMPOSE_STARTED=0
 CURRENT_STEP=""
 FATAL=""
@@ -170,8 +175,9 @@ esac
 [[ "${EXPECT_PERSONA_BUILDER}" == 0 || "${EXPECT_PERSONA_BUILDER}" == 1 ]] || die "UAT_EXPECT_PERSONA_BUILDER must be 0 or 1, not ${EXPECT_PERSONA_BUILDER}"
 [[ "${EXPECT_SETTINGS_PARITY}" == 0 || "${EXPECT_SETTINGS_PARITY}" == 1 ]] || die "UAT_EXPECT_SETTINGS_PARITY must be 0 or 1, not ${EXPECT_SETTINGS_PARITY}"
 [[ "${EXPECT_USAGE}" == 0 || "${EXPECT_USAGE}" == 1 ]] || die "UAT_EXPECT_USAGE must be 0 or 1, not ${EXPECT_USAGE}"
-[[ "${EXPECT_MEMORY_SAVE}" == 0 || "${EXPECT_MEMORY_SAVE}" == 1 ]] || die "UAT_EXPECT_MEMORY_SAVE must be 0 or 1, not ${EXPECT_MEMORY_SAVE}"
 [[ "${EXPECT_SHELL_TOOLS}" == 0 || "${EXPECT_SHELL_TOOLS}" == 1 ]] || die "UAT_EXPECT_SHELL_TOOLS must be 0 or 1, not ${EXPECT_SHELL_TOOLS}"
+[[ "${EXPECT_TEAMS_SETUP}" == 0 || "${EXPECT_TEAMS_SETUP}" == 1 ]] || die "UAT_EXPECT_TEAMS_SETUP must be 0 or 1, not ${EXPECT_TEAMS_SETUP}"
+[[ "${EXPECT_MEMORY_SAVE}" == 0 || "${EXPECT_MEMORY_SAVE}" == 1 ]] || die "UAT_EXPECT_MEMORY_SAVE must be 0 or 1, not ${EXPECT_MEMORY_SAVE}"
 for f in ${USER_JOURNEY_FLAGS}; do
   [[ "${!f:-0}" == 0 || "${!f:-0}" == 1 ]] || die "${f} must be 0 or 1, not ${!f}"
 done
@@ -248,7 +254,10 @@ mindstone() { (cd "${MSA_DIR}" && msa_env ./node_modules/.bin/mindstone "$@"); }
 # environment has MINDSTONE_ENTERPRISE_PRIVATE_HOSTS=1, never from the Console. J11's stub Azure endpoint is
 # on 127.0.0.1, so the gateway the harness starts has it; no other command gets it. The CLI passes its
 # environment to the gateway it spawns. (A gateway without #126 ignores it.)
-gateway_cmd() { (cd "${MSA_DIR}" && msa_env MINDSTONE_ENTERPRISE_PRIVATE_HOSTS=1 ./node_modules/.bin/mindstone gateway "$@"); }
+# J26 likewise: MindStone-Agent #415 accepts a loopback stand-in for Microsoft (the stub Bot Connector's token,
+# signing-key and service URLs) only when the gateway's environment has MINDSTONE_TEAMS_ALLOW_STUB=1. A gateway
+# without #415 ignores it.
+gateway_cmd() { (cd "${MSA_DIR}" && msa_env MINDSTONE_ENTERPRISE_PRIVATE_HOSTS=1 MINDSTONE_TEAMS_ALLOW_STUB=1 ./node_modules/.bin/mindstone gateway "$@"); }
 
 # stop_ent_stub: stops J11's stub Azure endpoint, if this run started it (only that process: its PID, and only
 # while that PID is still the stub from this checkout), then anything left listening on its port that is.
@@ -261,6 +270,22 @@ stop_ent_stub() {
   if [[ -n "${ENT_STUB_PORT}" ]] && command -v lsof >/dev/null 2>&1; then
     for pid in $(lsof -nP -t -iTCP:"${ENT_STUB_PORT}" -sTCP:LISTEN 2>/dev/null); do
       if ps -o command= -p "${pid}" 2>/dev/null | grep -qF "${HERE}/lib/azure-stub.mjs"; then kill "${pid}" 2>/dev/null; fi
+    done
+  fi
+  return 0
+}
+
+# stop_teams_stub: stops J26's stub Bot Connector, if this run started it (its PID, while that PID is still the stub
+# from this run's MindStone-Agent checkout), then anything of that stub left listening on its port.
+stop_teams_stub() {
+  local pid
+  if [[ "${TEAMS_STUB_PID:-}" =~ ^[0-9]+$ ]] && ps -o command= -p "${TEAMS_STUB_PID}" 2>/dev/null | grep -qF "${MSA_DIR}/scripts/stub-teams-server.mjs"; then
+    kill "${TEAMS_STUB_PID}" 2>/dev/null
+    for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "${TEAMS_STUB_PID}" 2>/dev/null || break; sleep 0.3; done
+  fi
+  if [[ -n "${TEAMS_STUB_PORT:-}" ]] && command -v lsof >/dev/null 2>&1; then
+    for pid in $(lsof -nP -t -iTCP:"${TEAMS_STUB_PORT}" -sTCP:LISTEN 2>/dev/null); do
+      if ps -o command= -p "${pid}" 2>/dev/null | grep -qF "${MSA_DIR}/scripts/stub-teams-server.mjs"; then kill "${pid}" 2>/dev/null; fi
     done
   fi
   return 0
@@ -298,6 +323,39 @@ write_header_files() {
     printf 'Authorization: Bearer %s\n' "$(cat "${GW_TOKEN_FILE}")" >"${SECRETS_DIR}/h-auth"
     printf 'x-mindstone-admin-token: %s\n' "$(cat "${SECRETS_DIR}/admin-credential")" >"${SECRETS_DIR}/h-admin"
   )
+}
+
+# The Console's identity signing key (MindStone-Agent #394), for the harness's own signed calls to the gateway: copied
+# from the install's Console env file (console.env on a stack, the Console's .env on a source install) to a 600 file,
+# empty when the install has none (then nothing is signed, as on a Console without a key). The value is trimmed of
+# spaces, tabs and a CR, as compose's env_file and dotenv trim it before the Console sees it.
+write_identity_key_file() {
+  local env_file="${COMPOSE_DIR}/.env"
+  [[ "${INSTALL_MODE}" == stack ]] && env_file="${STACK_DIR}/console.env"
+  (
+    umask 077
+    K=MINDSTONE_IDENTITY_SIGNING_KEY awk -F= '$1 == ENVIRON["K"] { sub(/^[^=]*=/, ""); sub(/^[ \t]+/, ""); sub(/[ \t\r]+$/, ""); v = $0 } END { printf "%s", v }' \
+      "${env_file}" >"${SECRETS_DIR}/identity-key" 2>/dev/null || : >"${SECRETS_DIR}/identity-key"
+  )
+}
+
+# signed_admin_status <out file>: the harness's GET /admin/status probe as uat-harness, signed with the Console's key
+# when there is one. A gateway refuses a request signed in the second it started or the two after (its restart rule),
+# so a 401 right after a restart is tried once more, 3 s later, with a new signature. Prints the status.
+signed_admin_status() {
+  local code attempt
+  for attempt in 1 2; do
+    write_identity_key_file
+    node "${HERE}/lib/sign-identity.js" header --key-file "${SECRETS_DIR}/identity-key" --method GET \
+      --target /admin/status --user-id uat-harness --role admin >"${SECRETS_DIR}/h-identity" 2>/dev/null || : >"${SECRETS_DIR}/h-identity"
+    code=$(curl -s -o "$1" -w '%{http_code}' \
+      -H @"${SECRETS_DIR}/h-auth" -H @"${SECRETS_DIR}/h-admin" -H @"${SECRETS_DIR}/h-identity" \
+      -H "x-mindstone-user-id: uat-harness" -H "x-mindstone-user-role: admin" \
+      "${GW_URL}/admin/status" 2>/dev/null || true)
+    [[ "${code}" == 401 && "${attempt}" == 1 ]] || break
+    sleep 3
+  done
+  printf '%s' "${code}"
 }
 
 secret_sources() {
@@ -357,6 +415,7 @@ teardown() {
   fi
 
   stop_ent_stub
+  stop_teams_stub
   if [[ "${COMPOSE_STARTED}" == 1 || -d "${COMPOSE_DIR}" ]] && [[ -f "${OVERRIDE_FILE}" ]]; then
     compose logs --no-color --timestamps console >"${LOG_DIR}/console.log" 2>&1
     compose logs --no-color --timestamps mongodb >"${LOG_DIR}/mongodb.log" 2>&1
@@ -571,15 +630,18 @@ summary() {
   local j16_status j16_line
   j16_status=$(awk -F'\t' '$1=="J16"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
   j16_line="J16 Users (no sign-up; the Admin's account changes; disable stops work): ${j16_status:-MISSING}; $([[ "${INSTALL_MODE}" == stack ]] && echo "in the gate (stack install)" || { [[ "${EXPECT_USERS}" == 1 ]] && echo "in the gate (UAT_EXPECT_USERS=1)" || echo "not in the gate (it is on the stack install, or set UAT_EXPECT_USERS=1)"; }); never in the DEMO SUBSET"
-  local j27_status j27_line
-  j27_status=$(awk -F'\t' '$1=="J27"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
-  j27_line="J27 the agent saves what it is told (five facts, then from an earlier message): ${j27_status:-MISSING}; $([[ "${EXPECT_MEMORY_SAVE}" == 1 ]] && echo "in the gate (UAT_EXPECT_MEMORY_SAVE=1)" || echo "not in the gate (set UAT_EXPECT_MEMORY_SAVE=1 to require it)"); never in the DEMO SUBSET"
   local j14_status j14_line
   j14_status=$(awk -F'\t' '$1=="J14"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
   j14_line="J14 usage and cost report (My usage, Usage): ${j14_status:-MISSING}; $([[ "${EXPECT_USAGE}" == 1 ]] && echo "in the gate (UAT_EXPECT_USAGE=1)" || echo "not in the gate (set UAT_EXPECT_USAGE=1 to require it)"); never in the DEMO SUBSET"
   local j15_status j15_line
   j15_status=$(awk -F'\t' '$1=="J15"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
   j15_line="J15 shell tools (Settings, then a command in chat): ${j15_status:-MISSING}; $([[ "${EXPECT_SHELL_TOOLS}" == 1 ]] && echo "in the gate (UAT_EXPECT_SHELL_TOOLS=1)" || echo "not in the gate (set UAT_EXPECT_SHELL_TOOLS=1 to require it)"); never in the DEMO SUBSET"
+  local j26_status j26_line
+  j26_status=$(awk -F'\t' '$1=="J26"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
+  j26_line="J26 Microsoft Teams set up in the Console (Settings, the stub Bot Connector): ${j26_status:-MISSING}; $([[ "${EXPECT_TEAMS_SETUP}" == 1 ]] && echo "in the gate (UAT_EXPECT_TEAMS_SETUP=1)" || echo "not in the gate (set UAT_EXPECT_TEAMS_SETUP=1 to require it)"); native install only; never in the DEMO SUBSET"
+  local j27_status j27_line
+  j27_status=$(awk -F'\t' '$1=="J27"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
+  j27_line="J27 the agent saves what it is told (five facts, then from an earlier message): ${j27_status:-MISSING}; $([[ "${EXPECT_MEMORY_SAVE}" == 1 ]] && echo "in the gate (UAT_EXPECT_MEMORY_SAVE=1)" || echo "not in the gate (set UAT_EXPECT_MEMORY_SAVE=1 to require it)"); never in the DEMO SUBSET"
   j12_line="J12 settings parity (every setup choice on Settings): ${j12_status:-MISSING}; $([[ "${EXPECT_SETTINGS_PARITY}" == 1 ]] && echo "in the gate (UAT_EXPECT_SETTINGS_PARITY=1)" || echo "not in the gate (set UAT_EXPECT_SETTINGS_PARITY=1 to require it)"); never in the DEMO SUBSET"
 
   if [[ -f "${EVIDENCE}/findings.md" ]]; then
@@ -619,8 +681,9 @@ summary() {
   log "$(colour_for "${j11_status:-MISSING}")${j11_line}${c_reset}"
   log "$(colour_for "${j12_status:-MISSING}")${j12_line}${c_reset}"
   log "$(colour_for "${j14_status:-MISSING}")${j14_line}${c_reset}"
-  log "$(colour_for "${j27_status:-MISSING}")${j27_line}${c_reset}"
   log "$(colour_for "${j15_status:-MISSING}")${j15_line}${c_reset}"
+  log "$(colour_for "${j26_status:-MISSING}")${j26_line}${c_reset}"
+  log "$(colour_for "${j27_status:-MISSING}")${j27_line}${c_reset}"
   log "$(colour_for "${j0_status:-MISSING}")${j0_line}${c_reset}"
   log "$(colour_for "${j16_status:-MISSING}")${j16_line}${c_reset}"
   local ran_by="${UAT_RAN_BY:-unnamed (set UAT_RAN_BY)}"
@@ -649,9 +712,11 @@ summary() {
     echo
     echo "**${j14_line}.**"
     echo
-    echo "**${j27_line}.**"
-    echo
     echo "**${j15_line}.**"
+    echo
+    echo "**${j26_line}.**"
+    echo
+    echo "**${j27_line}.**"
     echo "**${j0_line}.**"
     echo
     echo "**${j16_line}.**"
@@ -685,6 +750,8 @@ summary() {
     echo "- enterprise endpoint expected:  $([[ "${EXPECT_ENTERPRISE}" == 1 ]] && echo '**yes** (`UAT_EXPECT_ENTERPRISE=1`: J11 is in the gate and FAILs without the enterprise form)' || echo 'no (`UAT_EXPECT_ENTERPRISE` unset: J11 is PENDING without the enterprise form, and not in the gate)')"
     echo "- settings parity expected: $([[ "${EXPECT_SETTINGS_PARITY}" == 1 ]] && echo '**yes** (`UAT_EXPECT_SETTINGS_PARITY=1`: J12 is in the gate and FAILs without "Your setup" on Settings)' || echo 'no (`UAT_EXPECT_SETTINGS_PARITY` unset: J12 is PENDING without "Your setup" on Settings, and not in the gate)')"
     echo "- shell tools expected: $([[ "${EXPECT_SHELL_TOOLS}" == 1 ]] && echo '**yes** (`UAT_EXPECT_SHELL_TOOLS=1`: J15 is in the gate and FAILs without Shell tools on Settings)' || echo 'no (`UAT_EXPECT_SHELL_TOOLS` unset: J15 is PENDING without Shell tools on Settings, and not in the gate)')"
+    echo "- Teams setup expected: $([[ "${EXPECT_TEAMS_SETUP}" == 1 ]] && echo '**yes** (`UAT_EXPECT_TEAMS_SETUP=1`: J26 is in the gate and FAILs without the Teams card, off the native install, or without the stub Bot Connector)' || echo 'no (`UAT_EXPECT_TEAMS_SETUP` unset: J26 is PENDING without the Teams card, and not in the gate)')"
+    echo "- memory saves expected: $([[ "${EXPECT_MEMORY_SAVE}" == 1 ]] && echo '**yes** (`UAT_EXPECT_MEMORY_SAVE=1`: J27 is in the gate and FAILs unless five facts in one message are all saved and a fact from an earlier message is saved from it)' || echo 'no (`UAT_EXPECT_MEMORY_SAVE` unset: J27 runs, and is not in the gate)')"
     echo "- user journeys expected: $(user_journeys_on)"
     echo "- usage report expected: $([[ "${EXPECT_USAGE}" == 1 ]] && echo '**yes** (`UAT_EXPECT_USAGE=1`: J14 is in the gate and FAILs without the usage report)' || echo 'no (`UAT_EXPECT_USAGE` unset: J14 is PENDING without the usage report, and not in the gate)')"
     [[ "${MSA_REPO}" != "${MSA_REPO_DEFAULT}" ]] && echo "- **MindStone-Agent repo overridden:** \`${MSA_REPO}\` (install.sh from \`${MSA_RAW}\`)"
@@ -762,8 +829,9 @@ CONSOLE_URL="http://localhost:${CONSOLE_PORT}"
   echo "expect_persona_builder=${EXPECT_PERSONA_BUILDER}"
   echo "expect_settings_parity=${EXPECT_SETTINGS_PARITY}"
   echo "expect_usage=${EXPECT_USAGE}"
-  echo "expect_memory_save=${EXPECT_MEMORY_SAVE}"
   echo "expect_shell_tools=${EXPECT_SHELL_TOOLS}"
+  echo "expect_teams_setup=${EXPECT_TEAMS_SETUP}"
+  echo "expect_memory_save=${EXPECT_MEMORY_SAVE}"
   for f in ${USER_JOURNEY_FLAGS}; do printf '%s=%s\n' "$(printf '%s' "${f#UAT_}" | tr 'A-Z' 'a-z')" "${!f:-0}"; done
   echo "selftest_break_scaffold=${UAT_SELFTEST_BREAK_SCAFFOLD:-0}"
   echo "j0_session_trail=${UAT_J0_SESSION_TRAIL:-0}"
@@ -1059,10 +1127,7 @@ for _ in $(seq 1 60); do curl -sf -m 2 "${GW_URL}/health" >/dev/null 2>&1 && bre
 with=$(curl -s -o /dev/null -w '%{http_code}' -H @"${SECRETS_DIR}/h-auth" "${GW_URL}/v1/models")
 without=$(curl -s -o /dev/null -w '%{http_code}' "${GW_URL}/v1/models")
 # HARNESS probe (not in the README): the admin API is on and reports "not onboarded".
-admin_status=$(curl -s -o "${SCRATCH}/admin-status.json" -w '%{http_code}' \
-  -H @"${SECRETS_DIR}/h-auth" -H @"${SECRETS_DIR}/h-admin" \
-  -H "x-mindstone-user-id: uat-harness" -H "x-mindstone-user-role: admin" \
-  "${GW_URL}/admin/status" 2>/dev/null || true)
+admin_status=$(signed_admin_status "${SCRATCH}/admin-status.json")
 deviation "An extra check the README doesn't have: \`GET /admin/status\` on the gateway (as a harness admin), to record that the gateway starts *not onboarded*. J7 and J8 also probe gateway admin routes that #104/#105 will add (GET only) and require 404."
 onboarded=$(node -e 'try{const s=require(process.argv[1]);process.stdout.write(String(s.onboarded))}catch{process.stdout.write("unknown")}' "${SCRATCH}/admin-status.json" 2>/dev/null)
 if [[ "${with}" == 200 && "${without}" == 401 ]]; then
@@ -1269,7 +1334,17 @@ CURRENT_STEP=X5
 # And the user journeys' scaffolding: J0's probes, the stack-mode decision and the user-journey flags' gate wiring
 # (lib/user-journey.selftest.mjs), always without UAT_SELFTEST_BREAK_SCAFFOLD, which is J0's switch.
 # And J15's turn classification: no bash call (a), output differs (b), refused or errored (c) (lib/shell-evidence.selftest.mjs).
-x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0; x5_uj=0; x5_sh=0
+# And J15's restore plan: a step that failed part-way puts back only what changed (lib/shell-restore.selftest.mjs).
+# And the journey's button locators: every literal name is exact, or its line says why not (lib/locator-names.selftest.mjs).
+# And the clean-up writes made under a grant: a failed J9 or J12 step no longer leaves recall off, or advanced settings
+# on, without a restore failure saying so (lib/advanced-restore.selftest.mjs).
+# And J13 N7's stack-mode write of IDENTITY.md, against a fake docker (lib/stack-files.selftest.mjs).
+# And the reply wait every chat step uses (console #198): done is read from the Console's generation state, the
+# turn is this one, and an unreadable turn status never passes (lib/reply-wait.selftest.mjs); each of its rules
+# broken must fail the case named for it (lib/reply-wait.mutation.mjs).
+# And J27's judging: the agent's own saves, a save from an earlier message, the per-turn cap, and its flag's gate
+# wiring (lib/agent-saves.selftest.mjs).
+x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0; x5_uj=0; x5_sh=0; x5_sr=0; x5_ln=0; x5_ar=0; x5_sf=0; x5_teams=0; x5_rw=0; x5_db=0; x5_sig=0; x5_as=0
 NODE_PATH="${PW_NODE_PATH}" node "${HERE}/lib/screen-check.selftest.mjs" >"${LOG_DIR}/screen-check-selftest.log" 2>&1 || x5_screen=$?
 NODE_PATH="${PW_NODE_PATH}" UAT_PORT_MIN="${PORT_MIN}" UAT_PORT_MAX="${PORT_MAX}" \
   node "${HERE}/lib/stall.selftest.mjs" >"${LOG_DIR}/stall-selftest.log" 2>&1 || x5_stall=$?
@@ -1279,12 +1354,19 @@ node "${HERE}/lib/persona-builder.selftest.mjs" >"${LOG_DIR}/persona-builder-sel
 node "${HERE}/lib/settings-parity.selftest.mjs" >"${LOG_DIR}/settings-parity-selftest.log" 2>&1 || x5_sp=$?
 env -u UAT_SELFTEST_BREAK_SCAFFOLD node "${HERE}/lib/user-journey.selftest.mjs" >"${LOG_DIR}/user-journey-selftest.log" 2>&1 || x5_uj=$?
 node "${HERE}/lib/shell-evidence.selftest.mjs" >"${LOG_DIR}/shell-evidence-selftest.log" 2>&1 || x5_sh=$?
-x5_as=0
+node "${HERE}/lib/shell-restore.selftest.mjs" >"${LOG_DIR}/shell-restore-selftest.log" 2>&1 || x5_sr=$?
+node "${HERE}/lib/locator-names.selftest.mjs" >"${LOG_DIR}/locator-names-selftest.log" 2>&1 || x5_ln=$?
+node "${HERE}/lib/advanced-restore.selftest.mjs" >"${LOG_DIR}/advanced-restore-selftest.log" 2>&1 || x5_ar=$?
+node "${HERE}/lib/stack-files.selftest.mjs" >"${LOG_DIR}/stack-files-selftest.log" 2>&1 || x5_sf=$?
+node "${HERE}/lib/teams-setup.selftest.mjs" >"${LOG_DIR}/teams-setup-selftest.log" 2>&1 || x5_teams=$?
+{ node "${HERE}/lib/reply-wait.selftest.mjs" && node "${HERE}/lib/reply-wait.mutation.mjs"; } >"${LOG_DIR}/reply-wait-selftest.log" 2>&1 || x5_rw=$?
+{ node "${HERE}/lib/doctor-before-setup.selftest.mjs" && node "${HERE}/lib/doctor-before-setup.mutation.mjs" && bash "${HERE}/lib/setup-module-state.selftest.sh"; } >"${LOG_DIR}/doctor-before-setup-selftest.log" 2>&1 || x5_db=$?
+node "${HERE}/lib/sign-identity.selftest.mjs" >"${LOG_DIR}/sign-identity-selftest.log" 2>&1 || x5_sig=$?
 node "${HERE}/lib/agent-saves.selftest.mjs" >"${LOG_DIR}/agent-saves-selftest.log" 2>&1 || x5_as=$?
-x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-evidence-selftest.log"); $(tail -n 1 "${LOG_DIR}/agent-saves-selftest.log")"
-x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/shell-evidence-selftest.log"), $(rel "${LOG_DIR}/agent-saves-selftest.log")"
-if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_sh}" == 0 && "${x5_as}" == 0 ]]; then
-  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate; J16 FAIL or MISSING fails the stack gate), J15's (a miss is classified as no bash call, output differs, or refused) and J27's (a capped, misattributed or unsaved save fails)" \
+x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-evidence-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-restore-selftest.log"); $(tail -n 1 "${LOG_DIR}/locator-names-selftest.log"); $(tail -n 1 "${LOG_DIR}/advanced-restore-selftest.log"); $(tail -n 1 "${LOG_DIR}/stack-files-selftest.log"); $(tail -n 1 "${LOG_DIR}/teams-setup-selftest.log"); $(tail -n 1 "${LOG_DIR}/reply-wait-selftest.log"); $(tail -n 1 "${LOG_DIR}/doctor-before-setup-selftest.log"); $(tail -n 1 "${LOG_DIR}/sign-identity-selftest.log"); $(tail -n 1 "${LOG_DIR}/agent-saves-selftest.log")"
+x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/shell-evidence-selftest.log"), $(rel "${LOG_DIR}/shell-restore-selftest.log"), $(rel "${LOG_DIR}/locator-names-selftest.log"), $(rel "${LOG_DIR}/advanced-restore-selftest.log"), $(rel "${LOG_DIR}/stack-files-selftest.log"), $(rel "${LOG_DIR}/teams-setup-selftest.log"), $(rel "${LOG_DIR}/reply-wait-selftest.log"), $(rel "${LOG_DIR}/doctor-before-setup-selftest.log"), $(rel "${LOG_DIR}/sign-identity-selftest.log"), $(rel "${LOG_DIR}/agent-saves-selftest.log")"
+if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_sh}" == 0 && "${x5_sr}" == 0 && "${x5_ln}" == 0 && "${x5_ar}" == 0 && "${x5_sf}" == 0 && "${x5_teams}" == 0 && "${x5_rw}" == 0 && "${x5_db}" == 0 && "${x5_sig}" == 0 && "${x5_as}" == 0 ]]; then
+  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate; J16 FAIL or MISSING fails the stack gate), J15's (a miss is classified as no bash call, output differs, or refused; a step that failed part-way puts back only what changed), the button locators' (every literal name is exact, or its line says why not), the grant-backed restores' (a restore refused for advanced settings is written under a grant, undone and read back after; a grant left on is reported), J26's (a saved secret in the config, a reply to a refused sender or missing counts fail) and J13 N7's stack-mode write (the exact docker compose exec, the text on stdin as given, paths outside the data dir refused, a failed exec throws) and the reply wait's (a disconnect snapshot on one poll is not an end; an earlier turn with the same text is never this one; an unreadable turn status never passes; a thrown wait is recorded; each rule broken fails its case) and S2's doctor judging (the doctor is judged first: only the documented pre-setup failure passes, whether or not the gateway can be read; any other failure, a second one or another title fails; a Result: ok passes only when the running gateway has no setup-incomplete module, and fails closed only when that is unknown; each rule broken fails its named case; the stack-mode read's exact docker compose exec and exit-status meanings) and the harness's identity signer (every contract test vector byte for byte; the query and body bound; nothing signed without a key) and J27's (a capped, misattributed or unsaved save fails)" \
     "${x5_evidence}" "${x5_notes}"
 else
   x5_failed=()
@@ -1295,7 +1377,15 @@ else
   [[ "${x5_sp}" == 0 ]] || x5_failed+=("J12's pieces failed their self-test")
   [[ "${x5_uj}" == 0 ]] || x5_failed+=("the user journeys' scaffolding failed its self-test")
   [[ "${x5_sh}" == 0 ]] || x5_failed+=("J15's turn classification failed its self-test")
-  [[ "${x5_as}" == 0 ]] || x5_failed+=("J27's judging failed its self-test")
+  [[ "${x5_sr}" == 0 ]] || x5_failed+=("J15's restore plan failed its self-test")
+  [[ "${x5_ln}" == 0 ]] || x5_failed+=("a button locator with a literal name is not exact and doesn't say why (lib/locator-names.selftest.mjs)")
+  [[ "${x5_ar}" == 0 ]] || x5_failed+=("the grant-backed restore failed its self-test (lib/advanced-restore.selftest.mjs)")
+  [[ "${x5_sf}" == 0 ]] || x5_failed+=("J13 N7's stack-mode write failed its self-test (lib/stack-files.selftest.mjs)")
+  [[ "${x5_teams}" == 0 ]] || x5_failed+=("J26's judging failed its self-test")
+  [[ "${x5_rw}" == 0 ]] || x5_failed+=("the reply wait failed its self-test or its mutation check (lib/reply-wait.selftest.mjs, lib/reply-wait.mutation.mjs)")
+  [[ "${x5_db}" == 0 ]] || x5_failed+=("S2's doctor judging or its stack-mode module read failed its self-test or mutation check (lib/doctor-before-setup.selftest.mjs, lib/doctor-before-setup.mutation.mjs, lib/setup-module-state.selftest.sh)")
+  [[ "${x5_sig}" == 0 ]] || x5_failed+=("the harness's identity signer failed its self-test (lib/sign-identity.selftest.mjs)")
+  [[ "${x5_as}" == 0 ]] || x5_failed+=("J27's judging failed its self-test (lib/agent-saves.selftest.mjs)")
   record X5 FAIL "$(IFS=';'; echo "${x5_failed[*]}" | sed 's/;/; /g')" "${x5_evidence}" "${x5_notes}"
 fi
 CURRENT_STEP=J
@@ -1342,6 +1432,33 @@ else
   stop_ent_stub
 fi
 { echo "ent_stub_port=${ENT_STUB_PORT}"; echo "ent_token=${ENT_TOKEN}"; } >>"${EVIDENCE}/run.env"
+
+# J26: MindStone-Agent's own stub Bot Connector (scripts/stub-teams-server.mjs at MSA_REF), natively only: the Teams
+# connector takes a stub only on loopback, and the stack's gateway container doesn't reach this host as loopback. It
+# plays Entra's token endpoint (for a per-run app id and a FAKE per-run client secret, generated here into a 0600 file
+# so X1 fails the run if it reaches the evidence), the OpenID metadata and keys, and the Bot Connector that signs and
+# posts activities. Stopped on exit. One that can't start doesn't stop the run: J26 says so (FAIL with its flag).
+TEAMS_STUB_URL=""
+TEAMS_APP_ID="$(node -e 'console.log(require("node:crypto").randomUUID())')"
+(umask 077; printf 'uat-fake-teams-secret-%s\n' "$(openssl rand -hex 16)" >"${SECRETS_DIR}/teams-app-secret")
+if [[ "${INSTALL_MODE}" == native && -f "${MSA_DIR}/scripts/stub-teams-server.mjs" ]] && TEAMS_STUB_PORT="$(pick_port "${GW_PORT}" "${CONSOLE_PORT}" "${ENT_STUB_PORT}")"; then
+  STUB_TEAMS_PORT="${TEAMS_STUB_PORT}" STUB_TEAMS_APP_ID="${TEAMS_APP_ID}" STUB_TEAMS_APP_PASSWORD="$(tr -d '\n' <"${SECRETS_DIR}/teams-app-secret")" \
+    node "${MSA_DIR}/scripts/stub-teams-server.mjs" >"${LOG_DIR}/j26-teams-stub.log" 2>&1 &
+  TEAMS_STUB_PID=$!
+  for _ in $(seq 1 20); do
+    curl -sf -m 2 "http://127.0.0.1:${TEAMS_STUB_PORT}/_test/stats" >/dev/null 2>&1 && { TEAMS_STUB_URL="http://127.0.0.1:${TEAMS_STUB_PORT}"; break; }
+    kill -0 "${TEAMS_STUB_PID}" 2>/dev/null || break
+    sleep 0.5
+  done
+  if [[ -n "${TEAMS_STUB_URL}" ]]; then
+    log "  J26 stub Bot Connector on port ${TEAMS_STUB_PORT} (per-run app id, fake per-run client secret)"
+    deviation "J26: MindStone-Agent's stub Bot Connector (\`scripts/stub-teams-server.mjs\`) listens on 127.0.0.1:${TEAMS_STUB_PORT} and stands in for Microsoft (Entra's token endpoint, the Bot Framework keys, the Bot Connector). The gateway accepts a loopback stand-in only because the harness starts it with \`MINDSTONE_TEAMS_ALLOW_STUB=1\`. Its token, OpenID metadata and service URLs are host settings the admin API and the Console refuse, so J26 writes them into the gateway's config.json, as the host would, and puts the Teams section and its stored secret back exactly as they were at the end."
+  else
+    log "  ${c_yellow}J26 stub Bot Connector didn't start (${LOG_DIR}/j26-teams-stub.log)${c_reset}"
+    stop_teams_stub
+  fi
+fi
+echo "teams_stub_port=${TEAMS_STUB_PORT:-}" >>"${EVIDENCE}/run.env"
 # Where the journey finds the gateway's files and Ollama. Stack mode: copies of the container's files
 # (lib/stack-files.js), and Ollama as the gateway's container reaches it (the harness's own probes use OLLAMA_URL).
 if [[ "${INSTALL_MODE}" == stack ]]; then
@@ -1354,6 +1471,8 @@ else
   PW_OLLAMA_BASE_URL="${OLLAMA_URL}/v1"
 fi
 rm -f "${EVIDENCE}/journey-results.tsv" "${EVIDENCE}/journey-state.json" "${EVIDENCE}/journey-flow.txt" "${EVIDENCE}/stalls.tsv" "${EVIDENCE}/restore-failures.tsv"
+# The journey's own calls to the gateway (J14's reads among them) are signed with the Console's key (MindStone-Agent #394).
+write_identity_key_file
 set +e
 (cd "${PW_DIR}" && \
   { [[ -z "${STACK_CA_FILE:-}" ]] || export NODE_EXTRA_CA_CERTS="${STACK_CA_FILE}"; } && \
@@ -1379,6 +1498,7 @@ set +e
   UAT_GATEWAY_URL="${GW_URL}" \
   UAT_GATEWAY_AUTH_HEADER_FILE="${SECRETS_DIR}/h-auth" \
   UAT_GATEWAY_ADMIN_HEADER_FILE="${SECRETS_DIR}/h-admin" \
+  UAT_IDENTITY_KEY_FILE="${SECRETS_DIR}/identity-key" \
   UAT_GATEWAY_LOG="${PW_GATEWAY_LOG}" \
   UAT_TRANSCRIPT_DIR="${PW_DATA_DIR}/transcripts" \
   UAT_DATA_DIR="${PW_DATA_DIR}" \
@@ -1386,9 +1506,13 @@ set +e
   UAT_EXPECT_PERSONA_BUILDER="${EXPECT_PERSONA_BUILDER}" \
   UAT_EXPECT_SETTINGS_PARITY="${EXPECT_SETTINGS_PARITY}" \
   UAT_EXPECT_USAGE="${EXPECT_USAGE}" \
-  UAT_EXPECT_MEMORY_SAVE="${EXPECT_MEMORY_SAVE}" \
   UAT_EXPECT_SHELL_TOOLS="${EXPECT_SHELL_TOOLS}" \
   UAT_EXPECT_USERS="${EXPECT_USERS}" \
+  UAT_EXPECT_TEAMS_SETUP="${EXPECT_TEAMS_SETUP}" \
+  UAT_EXPECT_MEMORY_SAVE="${EXPECT_MEMORY_SAVE}" \
+  UAT_TEAMS_STUB_URL="${TEAMS_STUB_URL}" \
+  UAT_TEAMS_APP_ID="${TEAMS_APP_ID}" \
+  UAT_TEAMS_SECRET_FILE="${SECRETS_DIR}/teams-app-secret" \
   UAT_EXPECT_WEB_ACCESS="${UAT_EXPECT_WEB_ACCESS:-0}" \
   UAT_EXPECT_MULTIUSER="${UAT_EXPECT_MULTIUSER:-0}" \
   UAT_EXPECT_USER_POLICY="${UAT_EXPECT_USER_POLICY:-0}" \
@@ -1407,6 +1531,7 @@ set +e
 PW_RC=${PIPESTATUS[0]}
 set -e
 stop_ent_stub
+stop_teams_stub
 if [[ -f "${EVIDENCE}/journey-results.tsv" ]]; then
   cat "${EVIDENCE}/journey-results.tsv" >>"${STEPS_TSV}"
   [[ -z "$(tail -c 1 "${STEPS_TSV}")" ]] || echo >>"${STEPS_TSV}" # an unterminated last row stays a row

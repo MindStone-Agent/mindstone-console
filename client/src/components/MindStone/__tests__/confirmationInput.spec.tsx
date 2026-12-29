@@ -4,7 +4,8 @@
  * button is disabled, and sends the normalized phrase.
  */
 import { MemoryRouter } from 'react-router-dom';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { renderWithQueryClient } from 'test/queryClient';
 import MindStoneOnboardingView from '../OnboardingView';
 import MindStoneSettingsView from '../SettingsView';
 
@@ -19,6 +20,11 @@ jest.mock('librechat-data-provider', () => ({
   },
 }));
 const mockLocalize = (key: string) => key;
+/** The chat's lists and the chat page's conversation, for Start a chat; not under test here. */
+jest.mock('../setupChatReady', () => ({
+  useSetupChatLists: () => undefined,
+  useClearSetupChat: () => () => undefined,
+}));
 jest.mock('~/hooks', () => ({
   useLocalize: () => mockLocalize,
   useAuthContext: () => ({ user: { id: 'u1', role: 'ADMIN' } }),
@@ -46,7 +52,7 @@ describe.each(VIEWS)('%s view: advanced-settings confirmation', (_name, View) =>
   });
 
   async function setup() {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <View />
       </MemoryRouter>,

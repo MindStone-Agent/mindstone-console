@@ -1,4 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
+import { isRemoteDiagramSourcesError } from '~/utils/diagram/sources';
+import { isDiagramNotDrawnError } from '~/utils/diagram/notDrawn';
 import { useMermaid } from './useMermaid';
 
 /**
@@ -83,6 +85,8 @@ interface UseDebouncedMermaidOptions {
   minLength?: number;
   /** Key to force re-render (e.g., for retry functionality) */
   key?: number;
+  /** Diagrams with the same scope (their assistant message) share a renderer frame. */
+  scope?: string;
 }
 
 export const useDebouncedMermaid = ({
@@ -92,6 +96,7 @@ export const useDebouncedMermaid = ({
   delay = 500,
   minLength = 15,
   key = 0,
+  scope,
 }: UseDebouncedMermaidOptions) => {
   // Check if content looks complete on initial mount or when content changes significantly
   // Using refs to capture state and detect significant content changes (e.g., user edits message)
@@ -179,6 +184,7 @@ export const useDebouncedMermaid = ({
     content: shouldRender ? debouncedContent : '',
     id: id ? `${id}-${key}` : undefined,
     theme,
+    scope,
   });
 
   // Track error count
@@ -191,8 +197,16 @@ export const useDebouncedMermaid = ({
     }
   }, [result.error, result.svg]);
 
-  // Show error after multiple failures OR if forced render (retry) with error
-  const shouldShowError = shouldRender && result.error && (errorCount > 2 || forceRender);
+  /* Show an error after multiple failures, or on a forced render (retry). A diagram refused for
+   * loading from other hosts, or too large to sanitize, is decided from its text, is never
+   * retried, and shows at once. */
+  const shouldShowError =
+    shouldRender &&
+    result.error &&
+    (errorCount > 2 ||
+      forceRender ||
+      isRemoteDiagramSourcesError(result.error) ||
+      isDiagramNotDrawnError(result.error));
 
   return {
     ...result,

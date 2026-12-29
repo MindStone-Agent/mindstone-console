@@ -7,16 +7,18 @@ import {
   cleanupTimestampedStorage,
   migrateExistingEntries,
 } from '../timestamps';
+import { ownTabStorage } from 'test/storageOwner';
 
 describe('timestamps', () => {
   beforeEach(() => {
     localStorage.clear();
+    ownTabStorage();
     jest.clearAllMocks();
   });
 
   describe('setTimestamp', () => {
     it('should set only timestamp in localStorage', () => {
-      const key = 'test-key';
+      const key = `${LocalStorageKeys.LAST_MCP_}test-key` as const;
 
       setTimestamp(key);
 
@@ -27,7 +29,7 @@ describe('timestamps', () => {
 
   describe('setTimestampedValue', () => {
     it('should set value and timestamp in localStorage', () => {
-      const key = 'test-key';
+      const key = `${LocalStorageKeys.LAST_MCP_}test-key` as const;
       const value = { data: 'test' };
 
       setTimestampedValue(key, value);
@@ -39,7 +41,7 @@ describe('timestamps', () => {
 
   describe('getTimestampedValue', () => {
     it('should return value if timestamp is valid', () => {
-      const key = 'test-key';
+      const key = `${LocalStorageKeys.LAST_MCP_}test-key` as const;
       const value = { data: 'test' };
 
       localStorage.setItem(key, JSON.stringify(value));
@@ -50,7 +52,7 @@ describe('timestamps', () => {
     });
 
     it('should return null and clean up if timestamp is too old', () => {
-      const key = 'test-key';
+      const key = `${LocalStorageKeys.LAST_MCP_}test-key` as const;
       const value = { data: 'test' };
       const oldTimestamp = Date.now() - 3 * 24 * 60 * 60 * 1000; // 3 days ago
 
@@ -64,7 +66,7 @@ describe('timestamps', () => {
     });
 
     it('should return value if no timestamp exists (backward compatibility)', () => {
-      const key = 'test-key';
+      const key = `${LocalStorageKeys.LAST_MCP_}test-key` as const;
       const value = { data: 'test' };
 
       localStorage.setItem(key, JSON.stringify(value));
@@ -76,7 +78,7 @@ describe('timestamps', () => {
 
   describe('removeTimestampedValue', () => {
     it('should remove both value and timestamp', () => {
-      const key = 'test-key';
+      const key = `${LocalStorageKeys.LAST_MCP_}test-key` as const;
 
       localStorage.setItem(key, 'value');
       localStorage.setItem(`${key}_TIMESTAMP`, Date.now().toString());

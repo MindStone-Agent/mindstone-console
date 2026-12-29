@@ -3,6 +3,8 @@ export * from './acl/accessControlService';
 export * from './acl/insightsPermissions';
 export * from './acl/middleware';
 export * from './acl/principals';
+export * from './acl/directory';
+export * from './acl/codes';
 export * from './acl/search';
 export * from './credentials';
 /* Artifacts */
@@ -17,6 +19,11 @@ export * from './auth';
 export * from './apiKeys';
 /* MindStone Console #160 */
 export * from './mindstone/accountState';
+export * from './mindstone/replyStatus';
+export * from './mindstone/answeredBy';
+export * from './mindstone/agentNamesWrite';
+export * from './mindstone/localProviderKey';
+export * from './mindstone/storedSecretOwner';
 /* MCP */
 export * from './mcp/mcpConfig';
 export * from './mcp/authority';

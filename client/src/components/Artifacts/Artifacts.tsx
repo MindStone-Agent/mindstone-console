@@ -117,6 +117,8 @@ export default function Artifacts() {
     currentArtifact,
     orderedArtifactIds,
     setCurrentArtifactId,
+    isPreviewRun,
+    runPreview,
   } = useArtifacts();
 
   const restoreArtifactTriggerFocus = useCallback(() => {
@@ -431,10 +433,11 @@ export default function Artifacts() {
                 isVisible && !isClosing ? 'translate-x-0 opacity-100' : 'translate-x-2 opacity-0',
               )}
             >
-              {/* Refresh drives the Sandpack preview client; the Mermaid
-                  renderer has no such client and offers its own retry, so the
-                  action would spin over an unchanged diagram. */}
-              {displayedTab === 'preview' && !isMermaidArtifact && (
+              {/* Refresh drives the Sandpack preview client, which exists only
+                  once the preview has run; the Mermaid renderer has no such
+                  client and offers its own retry, so the action would spin over
+                  an unchanged diagram. */}
+              {displayedTab === 'preview' && !isMermaidArtifact && isPreviewRun && (
                 <Button
                   size="icon"
                   variant="ghost"
@@ -523,6 +526,8 @@ export default function Artifacts() {
                 artifact={currentArtifact}
                 previewRef={previewRef as React.MutableRefObject<SandpackPreviewRef>}
                 isSharedConvo={isSharedConvo}
+                isPreviewRun={isPreviewRun}
+                onRunPreview={runPreview}
                 onMermaidExportReady={handleMermaidExportReady}
               />
             </div>

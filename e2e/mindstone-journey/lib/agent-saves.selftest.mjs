@@ -39,6 +39,7 @@ check(out('gate_memory_save_required 1') === 'J27' && out('gate_memory_save_requ
 check(out('gate_memory_save_uncounted 0') === 'J27' && out('gate_memory_save_uncounted') === 'J27' && out('gate_memory_save_uncounted 1') === '', 'gate.sh: J27 is uncounted exactly when its flag is off');
 check(has(out('echo "$GATE_OPTIONAL_STEPS"'), 'J27') && has(out('echo "$GATE_DEMO_UNCOUNTED"'), 'J27') && !has(out('gate_demo_steps'), 'J27'), 'gate.sh: J27 is a known row and never in the DEMO SUBSET');
 check(!has(out('gate_required_steps 1 1 1 1 1'), 'J27') && out('gate_uncounted 1 1 1 1 1') === '', "gate.sh: the other flags' functions (J15 shell tools included) don't bring J27 in or leave it out");
+check(out('gate_teams_setup_required 1') === 'J26' && out('gate_teams_setup_uncounted 0') === 'J26' && !has(out('gate_memory_save_required 1'), 'J26') && !has(out('gate_memory_save_uncounted 0'), 'J26'), "gate.sh: J26's Teams-setup functions don't bring J27 in or leave it out, and the memory-save flag never touches J26");
 // No id collision: J27 is the memory-save journey (it was J25 until browser access took that id); J15 is shell tools,
 // J16 Users, and J17 to J25 the flag-gated user journeys (J24 the sandbox, J25 browser access).
 const userIds = out('echo "$GATE_USER_JOURNEYS"').split(/\s+/).flatMap((entry) => (entry.split(':')[1] ?? '').split(','));

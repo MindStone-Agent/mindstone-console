@@ -11,9 +11,11 @@ const mindstone = require('./mindstone');
 const mindstoneModelNames = require('./mindstoneModelNames');
 const mindstoneUsage = require('./mindstoneUsage');
 const mindstonePlan = require('./mindstonePlan');
+const mindstoneTeams = require('./mindstoneTeams');
 const mindstoneAppearance = require('./mindstoneAppearance');
 const mindstoneUsers = require('./mindstoneUsers');
 const mindstonePassword = require('./mindstonePassword');
+const mindstoneUserAgents = require('./mindstoneUserAgents');
 const adminGroups = require('./admin/groups');
 const adminRoles = require('./admin/roles');
 const adminSkills = require('./admin/skills');
@@ -55,9 +57,11 @@ module.exports = {
   mindstoneModelNames,
   mindstoneUsage,
   mindstonePlan,
+  mindstoneTeams,
   mindstoneAppearance,
   mindstoneUsers,
   mindstonePassword,
+  mindstoneUserAgents,
   insights,
   rum,
   mcp,

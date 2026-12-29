@@ -4,6 +4,8 @@ const readline = require('readline');
 const mongoose = require('mongoose');
 const { User } = require('@librechat/data-schemas').createModels(mongoose);
 require('module-alias')({ base: path.resolve(__dirname, '..', 'api') });
+const { isLocalAccount } = require('@librechat/api');
+const { PASSWORD_HASH_ROUNDS } = require('~/server/services/MindStone/passwordHash');
 const { askSilentQuestion } = require('./helpers');
 const connect = require('./connect');
 
@@ -21,15 +23,59 @@ const question = (query) => {
   );
 };
 
+/**
+ * Finds the account a password would be set on. An account that signs in with single sign-on is
+ * refused: a password stored on it would never be used.
+ * @param {string} email
+ * @returns {Promise<{ user: object } | { error: string }>}
+ */
+const findLocalAccount = async (email) => {
+  const user = await User.findOne({ email });
+  if (!user) {
+    return { error: 'User not found!' };
+  }
+  if (!isLocalAccount(user)) {
+    return {
+      error: `This account signs in with single sign-on (${user.provider}), so a password set here would not be used. Nothing was changed.`,
+    };
+  }
+  return { user };
+};
+
+/**
+ * Sets the password of a local account, ends its sessions, and records the credential change, so
+ * a reset link issued before it is refused.
+ * @param {string} email
+ * @param {string} newPassword
+ * @returns {Promise<{ ok: true } | { ok: false, error: string }>}
+ */
+const setLocalPassword = async (email, newPassword) => {
+  const found = await findLocalAccount(email);
+  if (found.error) {
+    return { ok: false, error: found.error };
+  }
+  const salt = await bcrypt.genSalt(PASSWORD_HASH_ROUNDS);
+  const hashedPassword = await bcrypt.hash(newPassword, salt);
+  await User.updateOne(
+    { _id: found.user._id },
+    {
+      password: hashedPassword,
+      passwordVersion: Date.now(), // Invalidate old sessions
+      credentialsChangedAt: new Date(),
+    },
+  );
+  return { ok: true };
+};
+
 const resetPassword = async () => {
   try {
     await connect();
 
     const email = await question('Enter user email: ');
-    const user = await User.findOne({ email });
+    const found = await findLocalAccount(email);
 
-    if (!user) {
-      console.error('User not found!');
+    if (found.error) {
+      console.error(found.error);
       process.exit(1);
     }
 
@@ -52,16 +98,11 @@ const resetPassword = async () => {
       validPassword = true;
     }
 
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(newPassword, salt);
-
-    await User.updateOne(
-      { email },
-      {
-        password: hashedPassword,
-        passwordVersion: Date.now(), // Invalidate old sessions
-      },
-    );
+    const result = await setLocalPassword(email, newPassword);
+    if (!result.ok) {
+      console.error(result.error);
+      process.exit(1);
+    }
 
     console.log('Password successfully reset!');
     process.exit(0);
@@ -71,4 +112,8 @@ const resetPassword = async () => {
   }
 };
 
-resetPassword();
+if (require.main === module) {
+  resetPassword();
+}
+
+module.exports = { findLocalAccount, setLocalPassword };

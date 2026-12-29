@@ -21,6 +21,7 @@ const {
   applyCspNonce,
   createCspPolicy,
   shellCacheHeaders,
+  configuredIconUrls,
   escapeHtmlAttribute,
   ErrorController,
   memoryDiagnostics,
@@ -61,7 +62,14 @@ const {
   waitForKeyvRedisClient,
   warnOnUnreachableDeliveryPaths,
   createCodeApiUploadRegistry,
+  loadMindStoneIdentityKey,
 } = require('@librechat/api');
+
+/**
+ * The MindStone identity signing key (MindStone-Agent #394): read once, right after the environment is
+ * loaded and before anything can start a child process; the variable is then left empty in process.env.
+ */
+loadMindStoneIdentityKey();
 const { connectDb, indexSync } = require('~/db');
 const {
   updateAccessPermissions,
@@ -88,6 +96,8 @@ const { getAppConfig } = require('./services/Config');
 const staticCache = require('./utils/staticCache');
 const noIndex = require('./middleware/noIndex');
 const routes = require('./routes');
+const { mountMindStoneRoutes } = require('./routes/mindstoneMounts');
+const { startTeamsAdminsSender } = require('./services/MindStone/teamsAdmins');
 const agentEventMethods = require('~/models');
 
 /** Route admin file-config MIME patterns through a linear-time engine (ReDoS-safe) on upload. */
@@ -224,6 +234,9 @@ const startServer = async () => {
   }
 
   await runAsSystem(seedDatabase);
+  /* MindStone-Agent #786: the Teams Admin list, at boot and every 60 s, on the leader only. After the
+   * seed, so the Admin role's capabilities the list checks are in place. */
+  startTeamsAdminsSender();
   /* Recover stuck `status: 'pending'` records from a crash mid-render.
    * `runAsSystem` is required — `File` is tenant-isolated and strict
    * mode rejects unscoped queries. Lazy sweep in the preview endpoint
@@ -298,7 +311,7 @@ const startServer = async () => {
 
   indexHTML = injectAppTitle(indexHTML, process.env.APP_TITLE);
 
-  const cspPolicy = createCspPolicy();
+  const cspPolicy = createCspPolicy(process.env, { imageUrls: configuredIconUrls(appConfig) });
   const shellCache = shellCacheHeaders(cspPolicy != null);
 
   const sendIndexHtml = (req, res) => {
@@ -406,12 +419,15 @@ const startServer = async () => {
   app.use('/api/code-environments', routes.codeEnvironments);
   app.use('/api/admin/langfuse', routes.adminLangfuse);
   app.use('/api/admin/grants', routes.adminGrants);
-  app.use('/api/mindstone', routes.mindstone);
+  /** A User's own agents (#267) ahead of the Admin pages, whose role check would take the path. */
+  mountMindStoneRoutes(app, routes);
   /** Display names for MindStone's models, for every signed-in user (#53). */
   app.use('/api/mindstone-model-names', routes.mindstoneModelNames);
   /* The usage and cost report (MindStone-Agent #323): every signed-in user, their own usage; admins everyone's. */
   app.use('/api/mindstone-usage', routes.mindstoneUsage);
   app.use('/api/mindstone-plan', routes.mindstonePlan);
+  /* A person's own Teams link (MindStone-Agent #491): every signed-in user, their own link only. */
+  app.use('/api/mindstone-teams', routes.mindstoneTeams);
   app.use('/api/mindstone-appearance', routes.mindstoneAppearance);
   app.use('/api/mindstone-users', routes.mindstoneUsers);
   app.use('/api/admin/groups', routes.adminGroups);

@@ -119,7 +119,8 @@ const renderArtifacts = async ({
     </RecoilRoot>,
   );
 
-  await screen.findByRole('button', { name: 'Refresh' });
+  /* The preview tab is open: it shows the Run card until a preview is run. */
+  await screen.findByTestId('artifact-run-card');
 };
 
 describe('Artifacts fullscreen preview', () => {
@@ -197,7 +198,7 @@ describe('Artifacts fullscreen preview', () => {
     await renderArtifacts({ includeStateControls: true });
 
     fireEvent.click(screen.getByRole('button', { name: clearArtifactsLabel }));
-    expect(screen.queryByRole('button', { name: 'Refresh' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Preview' })).not.toBeInTheDocument();
 
     act(() => {
       setFullscreenElement(null);

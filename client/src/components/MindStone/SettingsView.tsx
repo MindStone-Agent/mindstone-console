@@ -2,7 +2,9 @@
  * MindStone settings (MindStone-Agent #38, P2): the Console's view of the
  * gateway admin API, through the server-side proxy at /api/mindstone/admin.
  * Onboarding checklist, per-section config editing (secrets masked), secret
- * storage, and the advanced-settings permission.
+ * storage, and the advanced-settings permission. The raw agents section is
+ * offered only with advanced settings on (MindStone-Agent #534); the Models
+ * page shows each agent's model and sets the available models.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -10,10 +12,13 @@ import { request } from 'librechat-data-provider';
 import type { TranslationKeys } from '~/hooks';
 import type { StatusSteps } from './steps';
 import { CONFIRMATION, confirmationMatches, normalizeConfirmation } from './confirmation';
+import TeamsConnector, { type TeamsStatusRow } from './TeamsConnector';
 import SystemStatus, { type SystemStatusData } from './SystemStatus';
 import { useAuthContext, useLocalize } from '~/hooks';
 import AgentDescriptions from './AgentDescriptions';
+import UsersAgentsCard from './UsersAgentsCard';
 import RestartGateway from './RestartGateway';
+import { changedOnly } from './configPatch';
 import UpdatesCard from './UpdatesCard';
 import { linkableStep } from './steps';
 import ShellTools from './ShellTools';
@@ -51,6 +56,8 @@ const SECTIONS = [
   'workspace',
   'tools',
 ];
+/** The raw sections shown only with advanced settings on. */
+const ADVANCED_SECTIONS = new Set(['agents']);
 
 /** Checklist names; a step the gateway adds later shows its own name. */
 const STEP_LABELS: Partial<Record<string, TranslationKeys>> = {
@@ -127,6 +134,17 @@ export default function MindStoneSettingsView() {
     void load();
   }, [load]);
 
+  const advancedOn = permissions?.advancedSettings === true;
+  const sections = useMemo(
+    () => SECTIONS.filter((name) => advancedOn || !ADVANCED_SECTIONS.has(name)),
+    [advancedOn],
+  );
+  // The last permissions read found advanced settings off (turned off here, say) while the agents
+  // section was open: back to routing. An expiry shows only at the next read (a save or a reload).
+  useEffect(() => {
+    if (!sections.includes(section)) setSection('routing');
+  }, [sections, section]);
+
   useEffect(() => {
     setDraft(JSON.stringify(config?.[section] ?? {}, null, 2));
   }, [config, section]);
@@ -151,11 +169,12 @@ export default function MindStoneSettingsView() {
   const save = async () => {
     if (draftError) return;
     try {
-      // The gateway refuses the save (412) if the config changed since this page read it.
+      // The gateway refuses the save (412) if the config changed since this page read it. Only what the admin
+      // changed is sent (configPatch.ts), so the host's own settings shown in the section aren't sent back.
       const query = etag ? `?ifMatch=${encodeURIComponent(etag)}` : '';
       const result = (await request.patch(
         `${BASE}/config/${section}${query}`,
-        JSON.parse(draft),
+        changedOnly(config?.[section], JSON.parse(draft)),
       )) as {
         changed: string[];
         restartRequired: boolean;
@@ -342,6 +361,23 @@ export default function MindStoneSettingsView() {
           />
         )}
 
+        {/* Microsoft Teams (MindStone-Agent #405): the connector's settings, its switch and its status. */}
+        {status && config && (
+          <TeamsConnector
+            config={config}
+            etag={etag}
+            status={
+              (status.system?.connectors ?? []).find(
+                (row) => row && typeof row === 'object' && row.connectorId === 'teams',
+              ) as TeamsStatusRow | undefined
+            }
+            onSaved={async ({ restartRequired }) => {
+              if (restartRequired) setRestartNeeded(true);
+              await load();
+            }}
+          />
+        )}
+
         {/* Web tools (MindStone-Agent #342): on for the owner by default; the switch turns them off. */}
         {status && (
           <WebTools
@@ -354,7 +390,19 @@ export default function MindStoneSettingsView() {
 
         {/* The plan tool (MindStone-Agent #342 item 3): on for the owner by default; the switch turns it off or on. */}
         {status && <PlanTool config={config} etag={etag} onSaved={load} />}
-        {status && <ShellTools />}
+        {status && (
+          <ShellTools
+            advanced={permissions ? permissions.advancedSettings === true : undefined}
+            onUnlocked={load}
+          />
+        )}
+        {/* Users' agents (MindStone-Agent #555): on or off and each person's limit; changes need advanced settings. */}
+        {status && (
+          <UsersAgentsCard
+            advanced={permissions ? permissions.advancedSettings === true : undefined}
+            onUnlocked={load}
+          />
+        )}
 
         {/* Updates (MindStone-Agent #322): versions, the newest release and its notes. */}
         {status && <UpdatesCard className={card} />}
@@ -471,13 +519,21 @@ export default function MindStoneSettingsView() {
                     onChange={(e) => setSection(e.target.value)}
                     aria-label={localize('com_mindstone_config_section')}
                   >
-                    {SECTIONS.map((name) => (
+                    {sections.map((name) => (
                       <option key={name} value={name}>
                         {name}
                       </option>
                     ))}
                   </select>
                 </label>
+                {permissions && !advancedOn && (
+                  <p
+                    className="mb-2 text-sm text-text-secondary"
+                    data-testid="ms-config-agents-locked"
+                  >
+                    {localize('com_mindstone_config_agents_locked')}
+                  </p>
+                )}
                 <p className="mb-2 text-sm text-text-secondary">
                   {localize('com_mindstone_secrets_hint', { 0: '{ "set": true }' })}
                 </p>

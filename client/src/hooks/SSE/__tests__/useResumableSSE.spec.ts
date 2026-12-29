@@ -10,6 +10,7 @@ import {
   request,
 } from 'librechat-data-provider';
 import type { TMessage, TSubmission } from 'librechat-data-provider';
+import { MINDSTONE_REPLY_STATUS_EVENT, mindstoneReplyStatusAtom } from '~/store/replyStatus';
 import { pendingApprovalActionFamily } from '~/components/Chat/approval/state';
 
 type SSEEventListener = (e: Partial<MessageEvent> & { responseCode?: number }) => void;
@@ -53,6 +54,7 @@ jest.mock('sse.js', () => {
         _emit: (event, data = {}) => listeners[event]?.(data as MessageEvent),
       };
       mockSSEInstances.push(instance);
+      (globalThis as { mockOnSSECreate?: () => void }).mockOnSSECreate?.();
       return instance;
     }) as jest.Mock & { CLOSED: number };
   SSE.CLOSED = 2;
@@ -181,12 +183,19 @@ jest.mock('~/store', () => ({
   },
 }));
 
+const mockNavigate = jest.fn();
+jest.mock('react-router-dom', () => ({
+  ...jest.requireActual('react-router-dom'),
+  useNavigate: () => mockNavigate,
+}));
+
 jest.mock('~/hooks/AuthContext', () => ({
   useAuthContext: () => ({ token: 'test-token', isAuthenticated: true }),
 }));
 
 const mockFetchStreamStatus = jest.fn();
 const mockGetConversationById = jest.fn();
+const mockGetMessagesByConvoId = jest.fn();
 const mockConvertSteersToQueued = jest.fn();
 const mockPostGenerationRequest = jest.fn();
 
@@ -256,6 +265,7 @@ jest.mock('librechat-data-provider', () => {
     dataService: {
       ...actual.dataService,
       getConversationById: (...args: unknown[]) => mockGetConversationById(...args),
+      getMessagesByConvoId: (...args: unknown[]) => mockGetMessagesByConvoId(...args),
     },
     createPayload: jest.fn(() => ({
       payload: { model: 'gpt-4o' },
@@ -269,6 +279,8 @@ jest.mock('librechat-data-provider', () => {
         generationCreatedAt: 1000,
       }),
       refreshToken: jest.fn(),
+      refreshTokenForTab: jest.fn(),
+      isFreshLoadPending: jest.fn(() => false),
       dispatchTokenUpdatedEvent: jest.fn(),
     },
   };
@@ -399,12 +411,18 @@ describe('useResumableSSE', () => {
       conversationId: CONV_ID,
       endpoint: 'agents',
     });
+    mockGetMessagesByConvoId.mockReset();
+    mockGetMessagesByConvoId.mockResolvedValue([]);
+    mockNavigate.mockClear();
     (request.post as jest.Mock).mockReset();
     (request.post as jest.Mock).mockResolvedValue({
       streamId: 'stream-123',
       generationCreatedAt: 1000,
     });
     (request.refreshToken as jest.Mock).mockReset();
+    (request.refreshTokenForTab as jest.Mock).mockReset();
+    (request.isFreshLoadPending as jest.Mock).mockReset();
+    (request.isFreshLoadPending as jest.Mock).mockReturnValue(false);
     (request.dispatchTokenUpdatedEvent as jest.Mock).mockReset();
     mockPostGenerationRequest.mockReset();
     mockPostGenerationRequest.mockImplementation((url: string, body: Record<string, unknown>) =>
@@ -500,73 +518,283 @@ describe('useResumableSSE', () => {
     unmount();
   });
 
-  it('invalidates the stream conversation id on 404 for a new conversation', async () => {
-    /* Key-aware: the conversation cache helpers now run a second, pinned-keyed pass,
-       and a fixed return value would attribute those writes to allConversations. */
-    mockFindAll.mockImplementation((queryKey?: unknown) => [
-      { queryKey: [(queryKey as unknown[])[0]] },
-    ]);
-    const submission = buildSubmission({
-      conversation: {},
-      userMessage: {
+  describe('a new chat whose stream answers 404 because its turn already ended (console #282)', () => {
+    const newChatSubmission = () =>
+      buildSubmission({
+        conversation: {},
+        userMessage: {
+          messageId: 'msg-1',
+          conversationId: null,
+          text: 'Hello',
+          isCreatedByUser: true,
+          sender: 'User',
+          parentMessageId: Constants.NO_PARENT,
+        },
+        initialResponse: {
+          messageId: 'msg-1_',
+          conversationId: null,
+          text: '',
+          isCreatedByUser: false,
+          sender: 'Assistant',
+        },
+      });
+    const saved = [
+      {
         messageId: 'msg-1',
-        conversationId: null,
+        parentMessageId: Constants.NO_PARENT,
+        conversationId: 'stream-123',
         text: 'Hello',
         isCreatedByUser: true,
-        sender: 'User',
-        parentMessageId: Constants.NO_PARENT,
       },
-      initialResponse: {
-        messageId: 'msg-1_',
-        conversationId: null,
-        text: '',
+      {
+        messageId: 'resp-1',
+        parentMessageId: 'msg-1',
+        conversationId: 'stream-123',
+        text: 'The saved reply',
         isCreatedByUser: false,
-        sender: 'Assistant',
       },
-    });
-    const chatHelpers = buildChatHelpers();
+    ] as TMessage[];
+    /** The conversation list writes, by updater, as the cache helpers make them. */
+    const listWrites = () =>
+      mockSetQueryData.mock.calls.filter(
+        ([queryKey]) => Array.isArray(queryKey) && queryKey[0] === QueryKeys.allConversations,
+      );
+    const applyToList = (updater: unknown, ids: string[]) =>
+      (
+        updater as (data: {
+          pages: { conversations: { conversationId: string }[]; nextCursor: null }[];
+          pageParams: never[];
+        }) => { pages: { conversations: { conversationId: string }[] }[] }
+      )({
+        pages: [
+          { conversations: ids.map((conversationId) => ({ conversationId })), nextCursor: null },
+        ],
+        pageParams: [],
+      }).pages[0].conversations.map((c) => c.conversationId);
 
-    const { unmount } = renderHook(() => useResumableSSE(submission, chatHelpers));
-
-    await act(async () => {
-      await Promise.resolve();
+    beforeEach(() => {
+      /* Key-aware: the conversation cache helpers run a second, pinned-keyed pass, and a
+         fixed return value would attribute those writes to allConversations. */
+      mockFindAll.mockImplementation((queryKey?: unknown) => [
+        { queryKey: [(queryKey as unknown[])[0]] },
+      ]);
+      window.history.replaceState(window.history.state, '', `/c/${Constants.NEW_CONVO}`);
+    });
+    afterEach(() => {
+      window.history.replaceState(window.history.state, '', '/');
     });
 
-    const sse = getLastSSE();
-    await act(async () => {
-      sse._emit('error', { responseCode: 404 });
+    const renderNewChat404 = async () => {
+      const chatHelpers = buildChatHelpers();
+      const { rerender, unmount } = renderHook(
+        ({ submission }) => useResumableSSE(submission, chatHelpers),
+        { initialProps: { submission: newChatSubmission() as TSubmission | null } },
+      );
+      await flushMicrotasks();
+      const sse = getLastSSE();
+      return { sse, chatHelpers, rerender, unmount };
+    };
+
+    it("reads the saved messages with a fetch of its own, shows them and moves to the chat's address", async () => {
+      mockGetConversationById.mockResolvedValue({
+        conversationId: 'stream-123',
+        endpoint: 'agents',
+        title: 'Saved chat',
+      });
+      mockFetchQuery.mockResolvedValue(saved);
+      const { sse, chatHelpers, unmount } = await renderNewChat404();
+      await act(async () => {
+        sse._emit('error', { responseCode: 404 });
+      });
+      await flushMicrotasks();
+
+      // The read has its own fetch: a new chat's key has no reader to supply one.
+      const read = mockFetchQuery.mock.calls.find(
+        ([options]) => (options as { queryKey: unknown[] }).queryKey[1] === 'stream-123',
+      )?.[0] as { queryFn?: () => unknown } | undefined;
+      expect(read?.queryFn).toEqual(expect.any(Function));
+      await read?.queryFn?.();
+      expect(mockGetMessagesByConvoId).toHaveBeenCalledWith('stream-123');
+
+      // The conversation is looked up by this turn's own id, and nothing else.
+      expect(mockGetConversationById).toHaveBeenCalledTimes(1);
+      expect(mockGetConversationById).toHaveBeenCalledWith('stream-123');
+
+      // Kept in the sidebar (no prune), shown, and the router moves to it.
+      const writes = listWrites();
+      expect(writes.map(([, updater]) => applyToList(updater, ['stream-123', 'other']))).toEqual(
+        writes.map(() => ['stream-123', 'other']),
+      );
+      expect(chatHelpers.setConversation).toHaveBeenCalled();
+      expect(chatHelpers.setMessages).toHaveBeenCalledWith(saved);
+      expect(mockSetQueryData).toHaveBeenCalledWith([QueryKeys.messages, 'stream-123'], saved);
+      expect(mockNavigate).toHaveBeenCalledWith('/c/stream-123', { replace: true });
+      expect(chatHelpers.newConversation).not.toHaveBeenCalled();
+      expect(mockRemoveQueries).toHaveBeenCalledWith({
+        queryKey: ['streamStatus', 'stream-123'],
+      });
+      unmount();
     });
 
-    expect(mockInvalidateQueries).toHaveBeenCalledWith({
-      queryKey: [QueryKeys.messages, 'stream-123'],
-      refetchType: 'none',
-    });
-    expect(mockRemoveQueries).toHaveBeenCalledWith({
-      queryKey: ['streamStatus', 'stream-123'],
+    it('goes back to a new chat when the turn saved no conversation', async () => {
+      mockGetConversationById.mockRejectedValue({ response: { status: 404 } });
+      mockFetchQuery.mockResolvedValue(saved);
+      const { sse, chatHelpers, unmount } = await renderNewChat404();
+      await act(async () => {
+        sse._emit('error', { responseCode: 404 });
+      });
+      await flushMicrotasks();
+
+      const writes = listWrites();
+      expect(applyToList(writes[writes.length - 1][1], ['stream-123', 'other'])).toEqual(['other']);
+      expect(mockSetQueryData).toHaveBeenCalledWith([QueryKeys.messages, Constants.NEW_CONVO], []);
+      expect(chatHelpers.newConversation).toHaveBeenCalledWith({
+        template: { conversationId: Constants.NEW_CONVO },
+      });
+      expect(chatHelpers.setMessages).not.toHaveBeenCalled();
+      expect(chatHelpers.setConversation).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      unmount();
     });
 
-    const allConversationWrites = mockSetQueryData.mock.calls.filter(
-      ([queryKey]) => Array.isArray(queryKey) && queryKey[0] === QueryKeys.allConversations,
-    );
-    expect(allConversationWrites).toHaveLength(2);
+    it('keeps the chat and leaves the page where it is when the lookup fails for another reason', async () => {
+      mockGetConversationById.mockRejectedValue({ response: { status: 503 } });
+      const { sse, chatHelpers, unmount } = await renderNewChat404();
+      await act(async () => {
+        sse._emit('error', { responseCode: 404 });
+      });
+      await flushMicrotasks();
 
-    const removeUpdater = allConversationWrites[1][1] as (data: {
-      pages: { conversations: { conversationId: string }[]; nextCursor: null }[];
-      pageParams: never[];
-    }) => { pages: { conversations: { conversationId: string }[] }[] };
-    const result = removeUpdater({
-      pages: [
-        {
-          conversations: [{ conversationId: 'stream-123' }, { conversationId: 'other' }],
-          nextCursor: null,
-        },
-      ],
-      pageParams: [],
+      const writes = listWrites();
+      expect(applyToList(writes[writes.length - 1][1], ['stream-123', 'other'])).toEqual([
+        'stream-123',
+        'other',
+      ]);
+      expect(chatHelpers.newConversation).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(mockInvalidateQueries).toHaveBeenCalledWith({
+        queryKey: [QueryKeys.allConversations],
+      });
+      unmount();
     });
-    expect(result.pages[0].conversations).toEqual([{ conversationId: 'other' }]);
-    unmount();
+
+    it('keeps the saved reply but neither adopts the chat nor moves when the page left it during the lookup', async () => {
+      let answer: (value: unknown) => void = () => undefined;
+      mockGetConversationById.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      mockFetchQuery.mockResolvedValue(saved);
+      const { sse, chatHelpers, unmount } = await renderNewChat404();
+      await act(async () => {
+        sse._emit('error', { responseCode: 404 });
+      });
+      await flushMicrotasks();
+      expect(mockGetConversationById).toHaveBeenCalledWith('stream-123');
+
+      // Back to an older chat: the address changes, the submission (and so the subscription) doesn't.
+      window.history.replaceState(window.history.state, '', '/c/other');
+      await act(async () => {
+        answer({ conversationId: 'stream-123', endpoint: 'agents' });
+      });
+      await flushMicrotasks();
+
+      expect(chatHelpers.setConversation).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      expect(mockSetQueryData).toHaveBeenCalledWith([QueryKeys.messages, 'stream-123'], saved);
+      unmount();
+    });
+
+    it('leaves the reply blank when the lookup fails on the network (nothing is set over it)', async () => {
+      mockGetConversationById.mockRejectedValue(new Error('Network Error'));
+      mockFetchQuery.mockResolvedValue(saved);
+      const { sse, chatHelpers, unmount } = await renderNewChat404();
+      await act(async () => {
+        sse._emit('error', { responseCode: 404 });
+      });
+      await flushMicrotasks();
+
+      expect(chatHelpers.setMessages).not.toHaveBeenCalled();
+      expect(chatHelpers.setConversation).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      unmount();
+    });
+
+    describe('under a base path (a Console served from /sub/)', () => {
+      let base: HTMLBaseElement;
+      beforeEach(() => {
+        base = document.createElement('base');
+        base.setAttribute('href', '/sub/');
+        document.head.appendChild(base);
+        window.history.replaceState(window.history.state, '', `/sub/c/${Constants.NEW_CONVO}`);
+      });
+      afterEach(() => {
+        base.remove();
+      });
+
+      it("moves the router to the chat's address when the chat is found", async () => {
+        mockGetConversationById.mockResolvedValue({
+          conversationId: 'stream-123',
+          endpoint: 'agents',
+        });
+        mockFetchQuery.mockResolvedValue(saved);
+        const { sse, chatHelpers, unmount } = await renderNewChat404();
+        await act(async () => {
+          sse._emit('error', { responseCode: 404 });
+        });
+        await flushMicrotasks();
+
+        expect(chatHelpers.setConversation).toHaveBeenCalled();
+        expect(mockNavigate).toHaveBeenCalledWith('/c/stream-123', { replace: true });
+        unmount();
+      });
+
+      it('goes back to a new chat when the turn saved no conversation', async () => {
+        mockGetConversationById.mockRejectedValue({ response: { status: 404 } });
+        mockFetchQuery.mockResolvedValue(saved);
+        const { sse, chatHelpers, unmount } = await renderNewChat404();
+        await act(async () => {
+          sse._emit('error', { responseCode: 404 });
+        });
+        await flushMicrotasks();
+
+        expect(chatHelpers.newConversation).toHaveBeenCalledWith({
+          template: { conversationId: Constants.NEW_CONVO },
+        });
+        unmount();
+      });
+    });
+
+    it('does nothing to the page when another chat took the pane while the lookup was pending', async () => {
+      let answer: (value: unknown) => void = () => undefined;
+      mockGetConversationById.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+      );
+      const { sse, chatHelpers, rerender, unmount } = await renderNewChat404();
+      await act(async () => {
+        sse._emit('error', { responseCode: 404 });
+      });
+      await flushMicrotasks();
+      expect(mockGetConversationById).toHaveBeenCalledWith('stream-123');
+
+      // The person starts another chat: this pane's submission changes.
+      rerender({ submission: null });
+      await act(async () => {
+        answer({ conversationId: 'stream-123', endpoint: 'agents' });
+      });
+      await flushMicrotasks();
+
+      expect(chatHelpers.setConversation).not.toHaveBeenCalled();
+      expect(chatHelpers.setMessages).not.toHaveBeenCalled();
+      expect(mockNavigate).not.toHaveBeenCalled();
+      unmount();
+    });
   });
-
   it('reconciles conversations via refetch instead of removing them on a resume 404', async () => {
     /* Key-aware: the conversation cache helpers now run a second, pinned-keyed pass,
        and a fixed return value would attribute those writes to allConversations. */
@@ -928,6 +1156,166 @@ describe('useResumableSSE', () => {
       }),
     );
     unmount();
+  });
+
+  it('a MindStone reply status sets the line under the reply and goes no further; the next text clears it (MindStone-Agent #416)', async () => {
+    const submission = buildSubmission({
+      conversation: { conversationId: 'stream-123' },
+      userMessage: {
+        messageId: 'msg-1',
+        conversationId: 'stream-123',
+        text: 'Hello',
+        isCreatedByUser: true,
+        sender: 'User',
+        parentMessageId: Constants.NO_PARENT,
+      },
+      initialResponse: {
+        messageId: 'msg-1_',
+        conversationId: 'stream-123',
+        text: '',
+        isCreatedByUser: false,
+        sender: 'Assistant',
+      },
+    });
+    const { unmount } = renderHook(() => useResumableSSE(submission, buildChatHelpers()));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const sse = getLastSSE();
+    await act(async () => {
+      sse._emit('message', {
+        data: JSON.stringify({
+          created: true,
+          message: { messageId: 'msg-1', conversationId: 'stream-123' },
+        }),
+      });
+    });
+    mockStepHandler.mockClear();
+    await act(async () => {
+      sse._emit('message', {
+        data: JSON.stringify({
+          event: MINDSTONE_REPLY_STATUS_EVENT,
+          data: {
+            status: 'reply_held',
+            text: 'Writing a proposal for your approval…',
+            conversationId: 'stream-123',
+          },
+        }),
+      });
+    });
+    expect(getDefaultStore().get(mindstoneReplyStatusAtom)?.text).toBe(
+      'Writing a proposal for your approval…',
+    );
+    expect(mockStepHandler).not.toHaveBeenCalled();
+    await act(async () => {
+      sse._emit('message', {
+        data: JSON.stringify({
+          event: 'on_message_delta',
+          data: { id: 'step-1', delta: { content: [] } },
+        }),
+      });
+    });
+    expect(getDefaultStore().get(mindstoneReplyStatusAtom)).toBeNull();
+    unmount();
+  });
+
+  describe('the MindStone reply status is cleared so a stale line never shows on the next reply (MindStone-Agent #416)', () => {
+    const resumableSubmission = () =>
+      buildSubmission({
+        conversation: { conversationId: 'stream-123' },
+        userMessage: {
+          messageId: 'msg-1',
+          conversationId: 'stream-123',
+          text: 'Hello',
+          isCreatedByUser: true,
+          sender: 'User',
+          parentMessageId: Constants.NO_PARENT,
+        },
+        initialResponse: {
+          messageId: 'msg-1_',
+          conversationId: 'stream-123',
+          text: '',
+          isCreatedByUser: false,
+          sender: 'Assistant',
+        },
+      });
+    const setStatus = () =>
+      getDefaultStore().set(mindstoneReplyStatusAtom, {
+        text: 'Writing a proposal for your approval…',
+        conversationId: 'stream-123',
+      });
+
+    it('when a new submission starts (its start re-runs the stream effect, whose cleanup clears it)', async () => {
+      setStatus();
+      const { unmount } = renderHook(() =>
+        useResumableSSE(resumableSubmission(), buildChatHelpers()),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(getLastSSE()).toBeDefined();
+      expect(getDefaultStore().get(mindstoneReplyStatusAtom)).toBeNull();
+      unmount();
+    });
+
+    it('when the stream re-subscribes after a dropped connection, before the new stream opens', async () => {
+      jest.useFakeTimers();
+      const { unmount } = renderHook(() =>
+        useResumableSSE(resumableSubmission(), buildChatHelpers()),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const first = getLastSSE();
+      await act(async () => {
+        first._emit('error', { responseCode: 500 });
+      });
+      // Set after the failure cleared it: only the re-subscription can clear it now.
+      setStatus();
+      let atCreate: unknown = 'not created';
+      (globalThis as { mockOnSSECreate?: () => void }).mockOnSSECreate = () => {
+        atCreate = getDefaultStore().get(mindstoneReplyStatusAtom);
+      };
+      try {
+        await act(async () => {
+          jest.advanceTimersByTime(60_000);
+          await Promise.resolve();
+        });
+        expect(getLastSSE()).not.toBe(first);
+        expect(atCreate).toBeNull();
+      } finally {
+        delete (globalThis as { mockOnSSECreate?: () => void }).mockOnSSECreate;
+        unmount();
+      }
+    });
+
+    it('on a transport failure', async () => {
+      const { unmount } = renderHook(() =>
+        useResumableSSE(resumableSubmission(), buildChatHelpers()),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      setStatus();
+      // A server error: the hook schedules a reconnect (not a teardown), and the status is read before it fires.
+      await act(async () => {
+        getLastSSE()._emit('error', { responseCode: 500 });
+      });
+      expect(getDefaultStore().get(mindstoneReplyStatusAtom)).toBeNull();
+      unmount();
+    });
+
+    it('on unmount', async () => {
+      const { unmount } = renderHook(() =>
+        useResumableSSE(resumableSubmission(), buildChatHelpers()),
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+      setStatus();
+      unmount();
+      expect(getDefaultStore().get(mindstoneReplyStatusAtom)).toBeNull();
+    });
   });
 
   it('queues run step events until created hydrates the submission', async () => {
@@ -1338,7 +1726,7 @@ describe('useResumableSSE', () => {
   });
 
   it('preserves the generation protocol header across a 401 token refresh', async () => {
-    (request.refreshToken as jest.Mock).mockResolvedValueOnce({ token: 'refreshed-token' });
+    (request.refreshTokenForTab as jest.Mock).mockResolvedValueOnce('refreshed-token');
     const submission = buildSubmission();
     const chatHelpers = buildChatHelpers();
 
@@ -1355,8 +1743,64 @@ describe('useResumableSSE', () => {
       Authorization: 'Bearer refreshed-token',
       'X-LibreChat-Generation-Protocol': '2',
     });
-    expect(request.dispatchTokenUpdatedEvent).toHaveBeenCalledWith('refreshed-token');
+    expect(request.refreshTokenForTab).toHaveBeenCalledTimes(1);
     expect(sse.stream).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
+  it('a 401 whose refresh answers for another account does not open the stream again', async () => {
+    // The session now answers for another account, and the tab is on its way to a fresh load.
+    (request.refreshToken as jest.Mock).mockResolvedValue({ token: 'another-account-token' });
+    (request.refreshTokenForTab as jest.Mock).mockImplementation(async () => {
+      (request.isFreshLoadPending as jest.Mock).mockReturnValue(true);
+      return null;
+    });
+    const submission = buildSubmission();
+    const chatHelpers = buildChatHelpers();
+
+    const { unmount } = renderHook(() => useResumableSSE(submission, chatHelpers));
+    await flushMicrotasks();
+    const sse = getLastSSE();
+    const headersBefore = { ...sse.headers };
+
+    await act(async () => {
+      sse._emit('error', { responseCode: 401 });
+      await Promise.resolve();
+    });
+
+    expect(request.refreshTokenForTab).toHaveBeenCalledTimes(1);
+    expect(request.dispatchTokenUpdatedEvent).not.toHaveBeenCalled();
+    expect(sse.headers).toEqual(headersBefore);
+    expect(sse.stream).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it('while the tab loads fresh, a 401 on the stream neither reconnects nor ends the run', async () => {
+    jest.useFakeTimers();
+    (request.refreshTokenForTab as jest.Mock).mockImplementation(async () => {
+      (request.isFreshLoadPending as jest.Mock).mockReturnValue(true);
+      return null;
+    });
+    const submission = buildSubmission();
+    const chatHelpers = buildChatHelpers();
+
+    const { unmount } = renderHook(() => useResumableSSE(submission, chatHelpers));
+    await flushMicrotasks();
+    const sse = getLastSSE();
+    const streams = mockSSEInstances.length;
+    mockSetIsSubmitting.mockClear();
+
+    await act(async () => {
+      sse._emit('error', { responseCode: 401 });
+      await Promise.resolve();
+    });
+    await advanceRetryTimer(60_000);
+
+    expect(request.refreshTokenForTab).toHaveBeenCalledTimes(1);
+    expect(sse.close).not.toHaveBeenCalled();
+    expect(mockSSEInstances).toHaveLength(streams);
+    expect(mockSetIsSubmitting).not.toHaveBeenCalled();
+    expect(mockErrorHandler).not.toHaveBeenCalled();
     unmount();
   });
 
@@ -4447,6 +4891,7 @@ describe('useResumableSSE', () => {
 
     expect(mockFetchQuery).toHaveBeenCalledWith({
       queryKey: [QueryKeys.messages, CONV_ID],
+      queryFn: expect.any(Function),
     });
     expect(mockSettleAppliedSteerParts).toHaveBeenCalledWith(CONV_ID, persisted);
     unmount();
@@ -4700,6 +5145,232 @@ describe('useResumableSSE', () => {
       }),
     );
     unmount();
+  });
+  describe('a finished turn is not sent again when the chat view mounts again (console #288)', () => {
+    /** The clears this hook asked for: each is an updater that clears only its own submission. */
+    const clears = () =>
+      mockSetSubmission.mock.calls
+        .map(([value]) => value)
+        .filter((value): value is (current: unknown) => unknown => typeof value === 'function');
+    const expectClearsOnly = (own: TSubmission) => {
+      const updaters = clears();
+      expect(updaters.length).toBeGreaterThan(0);
+      const other = { ...own };
+      for (const updater of updaters) {
+        expect(updater(own)).toBeNull();
+        expect(updater(other)).toBe(other);
+      }
+    };
+
+    it('clears the submission when the turn finishes (FINAL)', async () => {
+      const submission = buildSubmission();
+      const { unmount } = renderHook(() => useResumableSSE(submission, buildChatHelpers()));
+      await flushMicrotasks();
+      await act(async () => {
+        getLastSSE()._emit('message', {
+          data: JSON.stringify({
+            final: true,
+            conversation: { conversationId: CONV_ID },
+            requestMessage: { messageId: 'msg-1', conversationId: CONV_ID },
+            responseMessage: { messageId: 'resp-1', conversationId: CONV_ID },
+          }),
+        });
+      });
+      await flushMicrotasks();
+      expect(mockFinalHandler).toHaveBeenCalled();
+      expectClearsOnly(submission);
+      unmount();
+    });
+
+    it("empties the new-chat key when a first message's turn finishes, so a later new chat starts empty", async () => {
+      const submission = buildSubmission({
+        conversation: {},
+        userMessage: {
+          messageId: 'msg-1',
+          conversationId: null,
+          text: 'Hello',
+          isCreatedByUser: true,
+          sender: 'User',
+          parentMessageId: Constants.NO_PARENT,
+        },
+        initialResponse: {
+          messageId: 'msg-1_',
+          conversationId: null,
+          text: '',
+          isCreatedByUser: false,
+          sender: 'Assistant',
+        },
+      });
+      const { unmount } = renderHook(() => useResumableSSE(submission, buildChatHelpers()));
+      await flushMicrotasks();
+      mockSetQueryData.mockClear();
+      await act(async () => {
+        getLastSSE()._emit('message', {
+          data: JSON.stringify({
+            final: true,
+            conversation: { conversationId: 'stream-123' },
+            requestMessage: { messageId: 'msg-1', conversationId: 'stream-123' },
+            responseMessage: { messageId: 'resp-1', conversationId: 'stream-123' },
+          }),
+        });
+      });
+      await flushMicrotasks();
+      expect(mockSetQueryData).toHaveBeenCalledWith([QueryKeys.messages, Constants.NEW_CONVO], []);
+      expectClearsOnly(submission);
+      unmount();
+    });
+
+    it('clears the submission when the turn ends in an error', async () => {
+      const submission = buildSubmission();
+      const { unmount } = renderHook(() => useResumableSSE(submission, buildChatHelpers()));
+      await flushMicrotasks();
+      await act(async () => {
+        getLastSSE()._emit('error', { data: JSON.stringify({ text: 'the model failed' }) });
+      });
+      await flushMicrotasks();
+      expect(mockErrorHandler).toHaveBeenCalled();
+      expectClearsOnly(submission);
+      unmount();
+    });
+
+    it('clears the submission when the stream answers 404 (the job is gone)', async () => {
+      const submission = buildSubmission();
+      const { unmount } = renderHook(() => useResumableSSE(submission, buildChatHelpers()));
+      await flushMicrotasks();
+      await act(async () => {
+        getLastSSE()._emit('error', { responseCode: 404 });
+      });
+      await flushMicrotasks();
+      expect(mockSetRunEnd).toHaveBeenCalledWith(expect.objectContaining({ outcome: 'aborted' }));
+      expectClearsOnly(submission);
+      unmount();
+    });
+
+    it('re-attaches to its own stream, and sends nothing, when the view mounts again on a submission it started', async () => {
+      const submission = buildSubmission();
+      const first = renderHook(() => useResumableSSE(submission, buildChatHelpers()));
+      await flushMicrotasks();
+      expect(mockPostGenerationRequest).toHaveBeenCalledTimes(1);
+      first.unmount();
+
+      mockFetchStreamStatus.mockResolvedValue({ active: true, streamId: 'stream-123' });
+      const second = renderHook(() => useResumableSSE(submission, buildChatHelpers()));
+      await flushMicrotasks();
+
+      expect(mockPostGenerationRequest).toHaveBeenCalledTimes(1);
+      expect(mockFetchStreamStatus).toHaveBeenCalledWith('stream-123');
+      expect(getLastSSE()._url).toContain('/api/agents/chat/stream/stream-123?resume=true');
+      second.unmount();
+    });
+
+    it('reads back a started submission whose turn ended while the view was away, and sends nothing', async () => {
+      const submission = buildSubmission();
+      const first = renderHook(() => useResumableSSE(submission, buildChatHelpers()));
+      await flushMicrotasks();
+      first.unmount();
+      const sseCount = mockSSEInstances.length;
+
+      mockFetchStreamStatus.mockResolvedValue({ active: false });
+      const second = renderHook(() => useResumableSSE(submission, buildChatHelpers()));
+      await flushMicrotasks();
+
+      expect(mockPostGenerationRequest).toHaveBeenCalledTimes(1);
+      expect(mockGetConversationById).toHaveBeenCalledWith('stream-123');
+      expect(mockSSEInstances).toHaveLength(sseCount);
+      expect(mockSetSubmission).toHaveBeenCalledWith(null);
+      second.unmount();
+    });
+  });
+
+  describe("the retry ceiling reads a new chat's saved reply back (upstream LibreChat #18531)", () => {
+    it("after the retry ceiling, reads back a new chat's saved reply with a fetch of its own and keeps the chat", async () => {
+      jest.useFakeTimers();
+      mockFindAll.mockImplementation((queryKey?: unknown) => [
+        { queryKey: [(queryKey as unknown[])[0]] },
+      ]);
+      const saved = [
+        {
+          messageId: 'msg-1',
+          parentMessageId: Constants.NO_PARENT,
+          conversationId: 'stream-123',
+          text: 'Hello',
+          isCreatedByUser: true,
+        },
+        {
+          messageId: 'resp-1',
+          parentMessageId: 'msg-1',
+          conversationId: 'stream-123',
+          text: 'The saved reply',
+          isCreatedByUser: false,
+        },
+      ] as TMessage[];
+      mockFetchStreamStatus.mockResolvedValue({ active: false, status: 'complete' });
+      mockGetConversationById.mockResolvedValue({
+        conversationId: 'stream-123',
+        endpoint: 'agents',
+      });
+      mockFetchQuery.mockResolvedValue(saved);
+      const submission = buildSubmission({
+        conversation: {},
+        userMessage: {
+          messageId: 'msg-1',
+          conversationId: null,
+          text: 'Hello',
+          isCreatedByUser: true,
+          sender: 'User',
+          parentMessageId: Constants.NO_PARENT,
+        },
+        initialResponse: {
+          messageId: 'msg-1_',
+          conversationId: null,
+          text: '',
+          isCreatedByUser: false,
+          sender: 'Assistant',
+        },
+      });
+      const chatHelpers = buildChatHelpers();
+      const { unmount } = renderHook(() => useResumableSSE(submission, chatHelpers));
+      await flushMicrotasks();
+
+      for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000]) {
+        const current = getLastSSE();
+        await act(async () => {
+          current._emit('error');
+          await Promise.resolve();
+        });
+        await advanceRetryTimer(delay);
+      }
+      await act(async () => {
+        getLastSSE()._emit('error');
+        await Promise.resolve();
+      });
+      await flushMicrotasks();
+
+      const read = mockFetchQuery.mock.calls.find(
+        ([options]) => (options as { queryKey: unknown[] }).queryKey[1] === 'stream-123',
+      )?.[0] as { queryFn?: () => unknown } | undefined;
+      expect(read?.queryFn).toEqual(expect.any(Function));
+      expect(mockGetConversationById).toHaveBeenCalledWith('stream-123');
+      expect(chatHelpers.setConversation).toHaveBeenCalled();
+      expect(chatHelpers.setMessages).toHaveBeenCalledWith(saved);
+      const listWrites = mockSetQueryData.mock.calls.filter(
+        ([queryKey]) => Array.isArray(queryKey) && queryKey[0] === QueryKeys.allConversations,
+      );
+      for (const [, updater] of listWrites) {
+        const kept = (
+          updater as (data: {
+            pages: { conversations: { conversationId: string }[]; nextCursor: null }[];
+            pageParams: never[];
+          }) => { pages: { conversations: { conversationId: string }[] }[] }
+        )({
+          pages: [{ conversations: [{ conversationId: 'stream-123' }], nextCursor: null }],
+          pageParams: [],
+        }).pages[0].conversations.map((c) => c.conversationId);
+        expect(kept).toContain('stream-123');
+      }
+      expect(mockSetSubmission).toHaveBeenCalledWith(null);
+      unmount();
+    });
   });
 });
 

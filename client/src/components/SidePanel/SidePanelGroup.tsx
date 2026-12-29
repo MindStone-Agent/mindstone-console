@@ -1,6 +1,7 @@
 import { useState, memo } from 'react';
 import { useDefaultLayout } from 'react-resizable-panels';
 import { ResizablePanel, ResizablePanelGroup, useMediaQuery } from '@librechat/client';
+import { guardedLocalStorage } from '~/utils/localStorage';
 import ArtifactsPanel from './ArtifactsPanel';
 
 const PANEL_IDS_SINGLE = ['messages-view'];
@@ -19,7 +20,7 @@ const SidePanelGroup = memo(({ panel, children }: SidePanelProps) => {
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({
     id: 'side-panel-layout',
     panelIds: panel != null ? PANEL_IDS_SPLIT : PANEL_IDS_SINGLE,
-    storage: localStorage,
+    storage: guardedLocalStorage,
   });
 
   const minSizeMain = panel != null ? '15' : '30';

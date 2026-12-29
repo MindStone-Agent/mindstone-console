@@ -450,6 +450,16 @@ export function resolveTheme(theme: ThemeDefinition, mode: ThemeMode): ResolvedT
         }
       : {};
 
+  /**
+   * The favorite star wore series 4 until it had its own token (#159), so a theme that paints its own
+   * slot 4 chose the star's color with it and checked it on its own surfaces. It keeps that color
+   * rather than taking the bundled gold; any theme takes the gold, or another color, by naming the token.
+   */
+  const favoriteFallback =
+    customColors?.['rgb-favorite'] === undefined && customColors?.['rgb-series-4'] !== undefined
+      ? { 'rgb-favorite': customColors['rgb-series-4'] }
+      : {};
+
   return {
     version: THEME_VERSION,
     name: theme.name,
@@ -465,6 +475,7 @@ export function resolveTheme(theme: ThemeDefinition, mode: ThemeMode): ResolvedT
       ...chartWidgetStrokeFallback,
       ...seriesEightFallback,
       ...verifiedFallback,
+      ...favoriteFallback,
     } as Required<IThemeRGB>,
     appearance: { ...defaultAppearance, ...definition?.appearance },
     /** Mode last: a mode override is more specific than the theme-wide set. */

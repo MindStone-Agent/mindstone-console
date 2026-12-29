@@ -8,16 +8,22 @@ import useArtifactProps from '~/hooks/Artifacts/useArtifactProps';
 import { ArtifactCodeEditor } from './ArtifactCodeEditor';
 import { useCodeState } from '~/Providers/EditorContext';
 import { ArtifactPreview } from './ArtifactPreview';
+import ArtifactRunCard from './ArtifactRunCard';
 import { useShareContext } from '~/Providers';
 
 export default function SandboxArtifactTabs({
   artifact,
   previewRef,
   isSharedConvo,
+  isPreviewRun,
+  onRunPreview,
 }: {
   artifact: Artifact;
   previewRef: React.MutableRefObject<SandpackPreviewRef>;
   isSharedConvo?: boolean;
+  /** Whether the user clicked Run on this artifact, at this version. */
+  isPreviewRun: boolean;
+  onRunPreview: (artifact: Artifact) => void;
 }) {
   const { currentCode, setCurrentCode } = useCodeState();
   const { shareId } = useShareContext();
@@ -43,6 +49,7 @@ export default function SandboxArtifactTabs({
   }, [artifact.id, setCurrentCode]);
 
   const { files, fileKey, template, sharedProps } = useArtifactProps({ artifact });
+  const editedCode = hasCurrentArtifactCode ? currentCode : undefined;
 
   return (
     <div className="flex h-full w-full flex-col">
@@ -64,15 +71,27 @@ export default function SandboxArtifactTabs({
         className="h-full w-full flex-grow overflow-hidden"
         tabIndex={-1}
       >
-        <ArtifactPreview
-          files={files}
-          fileKey={fileKey}
-          template={template}
-          previewRef={previewRef}
-          sharedProps={sharedProps}
-          currentCode={hasCurrentArtifactCode ? currentCode : undefined}
-          startupConfig={resolvedStartupConfig}
-        />
+        {isPreviewRun ? (
+          <ArtifactPreview
+            files={files}
+            fileKey={fileKey}
+            template={template}
+            previewRef={previewRef}
+            sharedProps={sharedProps}
+            currentCode={editedCode}
+            startupConfig={resolvedStartupConfig}
+          />
+        ) : (
+          <ArtifactRunCard
+            code={editedCode ?? artifact.content ?? ''}
+            files={files}
+            fileKey={fileKey}
+            template={template}
+            currentCode={editedCode}
+            startupConfig={resolvedStartupConfig}
+            onRun={() => onRunPreview(artifact)}
+          />
+        )}
       </Tabs.Content>
     </div>
   );

@@ -8,7 +8,7 @@ const request = require('supertest');
 const bcrypt = require('bcryptjs');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
-const { createModels } = require('@librechat/data-schemas');
+const { createModels, isValidObjectIdString } = require('@librechat/data-schemas');
 const { SystemRoles, PrincipalType } = require('librechat-data-provider');
 
 jest.mock('~/server/middleware', () => ({
@@ -32,6 +32,20 @@ jest.mock('~/server/controllers/UserController', () => ({
   deleteUserAccount: (...args) => mockDeleteUserAccount(...args),
   stopAccountWork: (...args) => mockStopAccountWork(...args),
   resumeAccountSchedules: (...args) => mockResumeAccountSchedules(...args),
+}));
+
+// MindStone-Agent #491: the gateway's Teams revoke, answered here (its own spec covers the wire).
+const mockRevokeTeamsLink = jest.fn(async () => true);
+const mockRefreshTeamsLinkRole = jest.fn(async () => true);
+jest.mock('~/server/services/MindStone/teamsLinks', () => ({
+  revokeTeamsLink: (...args) => mockRevokeTeamsLink(...args),
+  refreshTeamsLinkRole: (...args) => mockRefreshTeamsLinkRole(...args),
+}));
+
+// MindStone-Agent #786: the Teams Admin list push, asked for after each change (its own spec covers the wire).
+const mockRequestTeamsAdminsPush = jest.fn(async () => 'pushed');
+jest.mock('~/server/services/MindStone/teamsAdmins', () => ({
+  requestTeamsAdminsPush: (...args) => mockRequestTeamsAdminsPush(...args),
 }));
 
 jest.mock('~/server/services/Config', () => ({
@@ -70,6 +84,13 @@ async function makeUser({
 }
 
 const as = (id) => ({ 'x-test-user': id });
+const until = async (check, ms = 5_000) => {
+  const deadline = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('timed out waiting');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+};
 /** The audit log is append-only, so a test reads only what was written since it began. */
 let since;
 const auditDocs = () =>
@@ -106,6 +127,12 @@ beforeEach(async () => {
   }
   mockDeleteUserAccount.mockReset();
   mockResumeAccountSchedules.mockReset();
+  mockRevokeTeamsLink.mockReset();
+  mockRevokeTeamsLink.mockImplementation(async () => true);
+  mockRefreshTeamsLinkRole.mockReset();
+  mockRefreshTeamsLinkRole.mockImplementation(async () => true);
+  mockRequestTeamsAdminsPush.mockReset();
+  mockRequestTeamsAdminsPush.mockImplementation(async () => 'pushed');
   mockDeleteUserAccount.mockImplementation(async ({ user }) => {
     await mongoose.models.User.deleteOne({ _id: user._id });
   });
@@ -456,6 +483,73 @@ describe('Users routes (console #160)', () => {
     expect(seenAtStop).toEqual({ disabled: true, sessions: 0 });
   });
 
+  describe("the account's Teams link (MindStone-Agent #491)", () => {
+    it('a Disable revokes it as the Admin, once the account is disabled', async () => {
+      let disabledAtRevoke;
+      mockRevokeTeamsLink.mockImplementationOnce(async () => {
+        disabledAtRevoke = (await db.getUserById(userId)).disabledAt instanceof Date;
+        return true;
+      });
+      await request(app)
+        .post(`/api/mindstone-users/${userId}/disable`)
+        .set(as(adminId))
+        .expect(200);
+      expect(mockRevokeTeamsLink).toHaveBeenCalledTimes(1);
+      expect(mockRevokeTeamsLink.mock.calls[0][0]).toEqual({
+        targetId: userId,
+        targetRole: SystemRoles.USER,
+        admin: { id: adminId, role: SystemRoles.ADMIN },
+      });
+      expect(disabledAtRevoke).toBe(true);
+    });
+
+    it('a revoke the gateway does not confirm leaves the Disable unconfirmed, and Stop running work retries it', async () => {
+      mockRevokeTeamsLink.mockImplementationOnce(async () => false);
+      const res = await request(app)
+        .post(`/api/mindstone-users/${userId}/disable`)
+        .set(as(adminId));
+      expect([res.status, res.body.code]).toEqual([500, 'stop_unconfirmed']);
+      expect((await db.getUserById(userId)).disabledAt).toBeInstanceOf(Date);
+      await request(app)
+        .post(`/api/mindstone-users/${userId}/stop-work`)
+        .set(as(adminId))
+        .expect(200);
+      expect(mockRevokeTeamsLink).toHaveBeenCalledTimes(2);
+      expect(mockRevokeTeamsLink.mock.calls[1][0]).toMatchObject({
+        targetId: userId,
+        admin: { id: adminId },
+      });
+    });
+
+    it('a Delete revokes it first; one the gateway does not confirm deletes nothing and records nothing', async () => {
+      mockRevokeTeamsLink.mockImplementationOnce(async () => false);
+      const res = await request(app)
+        .delete(`/api/mindstone-users/${userId}`)
+        .set(as(adminId))
+        .send({ confirm: 'user@example.com' });
+      expect([res.status, res.body.code]).toEqual([502, 'teams_link_unconfirmed']);
+      expect(mockDeleteUserAccount).not.toHaveBeenCalled();
+      expect(await mongoose.models.User.countDocuments({ _id: userId })).toBe(1);
+      expect(await auditDocs()).toEqual([]);
+      await request(app)
+        .delete(`/api/mindstone-users/${userId}`)
+        .set(as(adminId))
+        .send({ confirm: 'user@example.com' })
+        .expect(200);
+      expect(mockRevokeTeamsLink.mock.calls[1][0]).toEqual({
+        targetId: userId,
+        targetRole: SystemRoles.USER,
+        admin: { id: adminId, role: SystemRoles.ADMIN },
+      });
+      expect(mockDeleteUserAccount).toHaveBeenCalledTimes(1);
+      // And once more after it, for a link made while the deletion ran.
+      expect(mockRevokeTeamsLink).toHaveBeenCalledTimes(3);
+      expect(mockRevokeTeamsLink.mock.invocationCallOrder[2]).toBeGreaterThan(
+        mockDeleteUserAccount.mock.invocationCallOrder[0],
+      );
+    });
+  });
+
   it('a Disable whose running work cannot be confirmed stopped says so, and the account stays disabled', async () => {
     mockStopAccountWork.mockRejectedValueOnce(
       new Error('Timed out draining detached subagent tasks'),
@@ -463,7 +557,7 @@ describe('Users routes (console #160)', () => {
     const res = await request(app).post(`/api/mindstone-users/${userId}/disable`).set(as(adminId));
     expect(res.status).toBe(500);
     expect(res.body.error).toMatch(
-      /disabled, but ending its sessions and stopping what it had running couldn't all be confirmed\. Use Stop running work/,
+      /disabled, but ending its sessions, removing its Teams link and stopping what it had running couldn't all be confirmed\. Use Stop running work/,
     );
     expect(res.body).toMatchObject({ code: 'stop_unconfirmed', user: { status: 'disabled' } });
     expect((await db.getUserById(userId)).disabledAt).toBeInstanceOf(Date);
@@ -765,9 +859,206 @@ describe('Users routes (console #160)', () => {
     expect(await bcrypt.compare(PASSWORD, stored.password)).toBe(false);
     expect(stored.mustChangePassword).toBe(true);
     expect(await mongoose.models.Session.countDocuments({ user: userId })).toBe(0);
+    // MindStone-Agent #786: the Teams Admin list is sent after the reset is saved.
+    expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(1);
     const [entry] = await auditDocs();
     expect(entry.action).toBe('user.password_reset');
     expect(JSON.stringify(entry)).not.toContain(res.body.temporaryPassword);
+  });
+
+  it('a password reset sends the Teams Admin list even when ending the sessions fails (MindStone-Agent #786)', async () => {
+    const users = require('~/server/services/MindStone/users');
+    const spy = jest.spyOn(users, 'revokeSessions').mockRejectedValue(new Error('sessions down'));
+    try {
+      const res = await request(app)
+        .post(`/api/mindstone-users/${userId}/reset-password`)
+        .set(as(adminId));
+      expect(res.status).toBe(500);
+      const stored = await mongoose.models.User.findById(userId).lean();
+      expect(stored.mustChangePassword).toBe(true);
+      expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  describe('a move away from Admin and its Teams link (MindStone-Agent #786)', () => {
+    const demote = () =>
+      request(app)
+        .patch(`/api/mindstone-users/${otherAdminId}`)
+        .set(as(adminId))
+        .send({ role: 'USER' });
+
+    it('a refresh and a revoke that are both unconfirmed answer 502; the role change itself stays saved', async () => {
+      mockRefreshTeamsLinkRole.mockImplementationOnce(async () => false);
+      mockRevokeTeamsLink.mockImplementationOnce(async () => false);
+      const res = await demote();
+      expect(res.status).toBe(502);
+      expect(res.body).toMatchObject({
+        code: 'teams_link_unconfirmed',
+        error:
+          "The role changed, but its Teams link couldn't be updated. Revoke it on the Users page.",
+        user: { id: otherAdminId, role: 'USER' },
+      });
+      expect((await db.getUserById(otherAdminId)).role).toBe('USER');
+      expect((await auditDocs()).map((e) => [e.action, e.metadata])).toEqual([
+        ['user.updated', { fields: 'role', roleFrom: 'ADMIN', roleTo: 'USER' }],
+      ]);
+      expect(mockRevokeTeamsLink).toHaveBeenCalledWith({
+        targetId: otherAdminId,
+        targetRole: 'USER',
+        admin: { id: adminId, role: SystemRoles.ADMIN },
+      });
+      // And the Admin list is pushed, which drops the person whatever the link says.
+      expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(1);
+    });
+
+    it('a refresh that is unconfirmed and a revoke that is confirmed answer 200', async () => {
+      mockRefreshTeamsLinkRole.mockImplementationOnce(async () => false);
+      const res = await demote().expect(200);
+      expect(res.body.user.role).toBe('USER');
+      expect(mockRefreshTeamsLinkRole).toHaveBeenCalledWith({
+        targetId: otherAdminId,
+        role: 'USER',
+      });
+      expect(mockRevokeTeamsLink).toHaveBeenCalledTimes(1);
+      expect(mockRevokeTeamsLink.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mockRefreshTeamsLinkRole.mock.invocationCallOrder[0],
+      );
+      expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(1);
+    });
+
+    it('a confirmed refresh is enough: no revoke', async () => {
+      await demote().expect(200);
+      expect(mockRevokeTeamsLink).not.toHaveBeenCalled();
+      expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(1);
+    });
+
+    it('a move toward Admin whose refresh is unconfirmed stands, with no revoke (a stale link only refuses)', async () => {
+      mockRefreshTeamsLinkRole.mockImplementationOnce(async () => false);
+      await request(app)
+        .patch(`/api/mindstone-users/${userId}`)
+        .set(as(adminId))
+        .send({ role: 'ADMIN' })
+        .expect(200);
+      expect(mockRevokeTeamsLink).not.toHaveBeenCalled();
+      expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(1);
+    });
+
+    it('a refresh or a revoke that throws counts as unconfirmed, never as done', async () => {
+      const boom = async () => {
+        throw new Error('boom');
+      };
+      mockRefreshTeamsLinkRole.mockImplementationOnce(boom);
+      await demote().expect(200);
+      expect(mockRevokeTeamsLink).toHaveBeenCalledTimes(1);
+      await request(app)
+        .patch(`/api/mindstone-users/${otherAdminId}`)
+        .set(as(adminId))
+        .send({ role: 'ADMIN' })
+        .expect(200);
+      mockRefreshTeamsLinkRole.mockImplementationOnce(boom);
+      mockRevokeTeamsLink.mockImplementationOnce(boom);
+      const res = await demote();
+      expect([res.status, res.body.code]).toEqual([502, 'teams_link_unconfirmed']);
+      expect((await db.getUserById(otherAdminId)).role).toBe('USER');
+      expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  describe('the Teams Admin list is pushed right after each change (MindStone-Agent #786)', () => {
+    /** The pushes asked for, each with what the database said about the account at that moment. */
+    let pushedAt;
+    beforeEach(() => {
+      pushedAt = [];
+      mockRequestTeamsAdminsPush.mockImplementation(async () => {
+        const user = await mongoose.models.User.findById(otherAdminId).lean();
+        pushedAt.push(user ? { role: user.role, disabled: Boolean(user.disabledAt) } : 'gone');
+        return 'pushed';
+      });
+    });
+
+    it('after a role change, once it is saved; not after an edit that changes no role', async () => {
+      await request(app)
+        .patch(`/api/mindstone-users/${otherAdminId}`)
+        .set(as(adminId))
+        .send({ name: 'Renamed' })
+        .expect(200);
+      expect(mockRequestTeamsAdminsPush).not.toHaveBeenCalled();
+      await request(app)
+        .patch(`/api/mindstone-users/${otherAdminId}`)
+        .set(as(adminId))
+        .send({ role: 'USER' })
+        .expect(200);
+      await until(() => pushedAt.length === 1);
+      expect(pushedAt).toEqual([{ role: 'USER', disabled: false }]);
+    });
+
+    it('after a Disable and an Enable, each once it is saved', async () => {
+      await request(app)
+        .post(`/api/mindstone-users/${otherAdminId}/disable`)
+        .set(as(adminId))
+        .expect(200);
+      await until(() => pushedAt.length === 1);
+      expect(pushedAt).toEqual([{ role: 'ADMIN', disabled: true }]);
+      await request(app)
+        .post(`/api/mindstone-users/${otherAdminId}/enable`)
+        .set(as(adminId))
+        .expect(200);
+      await until(() => pushedAt.length === 2);
+      expect(pushedAt[1]).toEqual({ role: 'ADMIN', disabled: false });
+    });
+
+    it('after a Delete, finished or not; never for one refused before it began', async () => {
+      await request(app)
+        .delete(`/api/mindstone-users/${otherAdminId}`)
+        .set(as(adminId))
+        .send({ confirm: 'nobody@example.com' })
+        .expect(400);
+      mockRevokeTeamsLink.mockImplementationOnce(async () => false);
+      await request(app)
+        .delete(`/api/mindstone-users/${otherAdminId}`)
+        .set(as(adminId))
+        .send({ confirm: 'admin2@example.com' })
+        .expect(502);
+      expect(mockRequestTeamsAdminsPush).not.toHaveBeenCalled();
+      await request(app)
+        .delete(`/api/mindstone-users/${otherAdminId}`)
+        .set(as(adminId))
+        .send({ confirm: 'admin2@example.com' })
+        .expect(200);
+      await until(() => pushedAt.length === 1);
+      expect(pushedAt).toEqual(['gone']);
+      mockDeleteUserAccount.mockImplementationOnce(async () => {
+        throw new Error('the message store failed');
+      });
+      await request(app)
+        .delete(`/api/mindstone-users/${userId}`)
+        .set(as(adminId))
+        .send({ confirm: 'user@example.com' })
+        .expect(500);
+      expect(mockRequestTeamsAdminsPush).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it('no account can have the Console’s own gateway identity as its id (MindStone-Agent #786)', async () => {
+    // A person's id is a Mongo ObjectId; the literal the Console signs as itself can't be one.
+    await expect(
+      db.createUser(
+        {
+          _id: 'mindstone-console',
+          name: 'x',
+          email: 'console@example.com',
+          username: 'console',
+          provider: 'local',
+          emailVerified: true,
+        },
+        undefined,
+        true,
+        true,
+      ),
+    ).rejects.toThrow(/Cast to ObjectId failed/);
+    expect(isValidObjectIdString('mindstone-console')).toBe(false);
   });
 
   it('edits fields, records which changed (and the role move), and refuses another account’s email', async () => {
@@ -779,6 +1070,30 @@ describe('Users routes (console #160)', () => {
     expect(res.body.user).toMatchObject({ name: 'Renamed', role: 'ADMIN' });
     const [entry] = await auditDocs();
     expect(entry.metadata).toEqual({ fields: 'name,role', roleFrom: 'USER', roleTo: 'ADMIN' });
+    // MindStone-Agent #491: the gateway is told the new role, so a linked Teams account's default follows.
+    expect(mockRefreshTeamsLinkRole).toHaveBeenCalledWith({ targetId: userId, role: 'ADMIN' });
+    mockRefreshTeamsLinkRole.mockClear();
+    await request(app)
+      .patch(`/api/mindstone-users/${userId}`)
+      .set(as(adminId))
+      .send({ name: 'Again' })
+      .expect(200);
+    expect(mockRefreshTeamsLinkRole).not.toHaveBeenCalled();
+    // MindStone-Agent #786: the link's role gates approval cards in Teams, so a move away from Admin whose
+    // refresh the gateway doesn't confirm revokes the link (as the Admin); the change stands once it's gone.
+    mockRefreshTeamsLinkRole.mockImplementationOnce(async () => false);
+    const unconfirmed = await request(app)
+      .patch(`/api/mindstone-users/${userId}`)
+      .set(as(adminId))
+      .send({ role: 'USER' })
+      .expect(200);
+    expect(unconfirmed.body.user.role).toBe('USER');
+    expect(mockRefreshTeamsLinkRole).toHaveBeenLastCalledWith({ targetId: userId, role: 'USER' });
+    expect(mockRevokeTeamsLink).toHaveBeenCalledWith({
+      targetId: userId,
+      targetRole: 'USER',
+      admin: { id: adminId, role: SystemRoles.ADMIN },
+    });
     const clash = await request(app)
       .patch(`/api/mindstone-users/${userId}`)
       .set(as(adminId))

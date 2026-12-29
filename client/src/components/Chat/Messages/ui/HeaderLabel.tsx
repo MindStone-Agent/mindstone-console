@@ -4,6 +4,8 @@ import { cn } from '~/utils';
 type HeaderLabelProps = {
   label: string;
   hoverLabel?: string | null;
+  /** The whole label as a tooltip, when `label` is it cut to fit (MindStone-Agent #417). */
+  title?: string;
 };
 
 /** Agents and assistants are keyed by document id, and a message's `model`
@@ -57,16 +59,21 @@ const labelSlot =
  *  `revealOnRowHoverClasses` in `../styles`: the row itself or a descendant
  *  that is not a text-entry control. Both halves matter here for the same
  *  reasons they matter to the timestamp and the footer actions. */
-export default function HeaderLabel({ label, hoverLabel }: HeaderLabelProps) {
+export default function HeaderLabel({ label, hoverLabel, title }: HeaderLabelProps) {
   const localize = useLocalize();
 
   if (!hoverLabel || hoverLabel === label) {
-    return <span className="min-w-0 truncate">{label}</span>;
+    return (
+      <span className="min-w-0 truncate" title={title} data-testid="message-sender-label">
+        {label}
+      </span>
+    );
   }
 
   return (
-    <span className="group/label inline-grid min-w-0 max-w-full">
+    <span className="group/label inline-grid min-w-0 max-w-full" title={title}>
       <span
+        data-testid="message-sender-label"
         className={cn(
           labelSlot,
           'group-hover/label:-translate-y-1 group-hover/label:opacity-0 group-hover/label:blur-[2px]',

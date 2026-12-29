@@ -1,5 +1,6 @@
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
+import { renderWithQueryClient } from 'test/queryClient';
 import SettingsView from '../SettingsView';
 
 jest.mock('~/hooks', () => ({
@@ -32,7 +33,7 @@ describe('MindStone settings page: Overview, then Advanced', () => {
   afterEach(() => mockGet.mockReset());
 
   async function renderPage() {
-    render(
+    renderWithQueryClient(
       <MemoryRouter>
         <SettingsView />
       </MemoryRouter>,

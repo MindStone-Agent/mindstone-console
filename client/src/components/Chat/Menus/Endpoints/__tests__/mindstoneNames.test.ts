@@ -104,6 +104,20 @@ describe('a model in the "@" mention list', () => {
     });
   });
 
+  it('reads a name holding bidi controls in order without them, and as its id when nothing else is left', () => {
+    /** Every bidi embedding, override and isolate control (U+202A to U+202E, U+2066 to U+2069). */
+    const controls = '\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069';
+    const held = {
+      'mindstone/analyst': `${controls}Threat\u2067 Analyst\u2069\u202E`,
+      'mindstone/blank': controls,
+    };
+    expect(mentionModelLabel('MindStone', 'mindstone/analyst', held)).toEqual({
+      label: 'Threat Analyst',
+      model: 'mindstone/analyst',
+    });
+    expect(mentionModelLabel('MindStone', 'mindstone/blank', held).label).toBe('mindstone/blank');
+  });
+
   it('reads as its id when there is no name, and for any other endpoint', () => {
     expect(mentionModelLabel('MindStone', 'mindstone/other', names)).toEqual({
       label: 'mindstone/other',

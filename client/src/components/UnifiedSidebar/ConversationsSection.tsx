@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, useMemo, memo, useRef } from 'react';
 import { useAtomValue } from 'jotai';
 import { useRecoilValue } from 'recoil';
 import { useMediaQuery } from '@librechat/client';
+import { LocalStorageKeys } from 'librechat-data-provider';
 import type { InfiniteQueryObserverResult } from '@tanstack/react-query';
 import type { ConversationListResponse } from 'librechat-data-provider';
 import type { List } from 'react-virtualized';
@@ -34,7 +35,10 @@ const ConversationsSection = memo(() => {
   const { isAuthenticated } = useAuthContext();
   useTitleGeneration(isAuthenticated);
 
-  const [isChatsExpanded, setIsChatsExpanded] = useLocalStorage('chatsExpanded', true);
+  const [isChatsExpanded, setIsChatsExpanded] = useLocalStorage(
+    LocalStorageKeys.CHATS_EXPANDED,
+    true,
+  );
 
   const tags = useAtomValue(chatFilterTagsAtom);
   const sort = useAtomValue(chatSortAtom);

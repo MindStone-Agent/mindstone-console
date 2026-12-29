@@ -35,6 +35,8 @@ const {
 const { processDeleteRequest } = require('~/server/services/Files/process');
 const subagentThreadTaskStore = require('~/server/services/Endpoints/agents/subagentThreadStore');
 const accountUsers = require('~/server/services/MindStone/users');
+const { revokeTeamsLink } = require('~/server/services/MindStone/teamsLinks');
+const { requestTeamsAdminsPush } = require('~/server/services/MindStone/teamsAdmins');
 const {
   drainAgentTriggerDeliveriesForUser,
   prepareAgentTriggerUserPurge,
@@ -704,14 +706,28 @@ const deleteUserController = async (req, res) => {
           failClosed,
           metadata: { self: true },
         });
+      // MindStone-Agent #491: the account's Teams link goes first, as the person themselves. If the
+      // gateway can't confirm it, nothing is deleted.
+      if (!(await revokeTeamsLink({ targetId: user.id, targetRole: user.role }))) {
+        return "Your Teams link couldn't be removed, so your account wasn't deleted. Try again in a moment.";
+      }
       await record('pending', true);
       try {
         await deleteUserAccount(req);
       } catch (error) {
         await record('failure');
         throw error;
+      } finally {
+        // MindStone-Agent #786: once a delete has begun, finished or not, the Teams Admin list is pushed.
+        requestTeamsAdminsPush();
       }
       await record('success');
+      // A link made while the deletion ran (#491) goes too; best effort, since the account is gone.
+      if (!(await revokeTeamsLink({ targetId: user.id, targetRole: user.role }))) {
+        logger.error(
+          '[deleteUserController] the Teams link check after a delete was not confirmed',
+        );
+      }
       return null;
     });
     if (refused) {

@@ -2,6 +2,10 @@ import { useMemo } from 'react';
 import { useRecoilValue } from 'recoil';
 import { AgentCapabilities, PermissionTypes, Permissions } from 'librechat-data-provider';
 import type { SettingsContextValue } from './types';
+import {
+  teamsLinkAvailable as linkAvailable,
+  useTeamsLink,
+} from '~/components/MindStone/TeamsLinkSettings';
 import useProviderKeys from '../SettingsTabs/ProviderKeys/useProviderKeys';
 import { useHasAccess, useAuthContext, useGetAgentsConfig } from '~/hooks';
 import usePersonalizationAccess from '~/hooks/usePersonalizationAccess';
@@ -29,6 +33,8 @@ export function useSettingsContext(): SettingsContextValue {
 
   const balanceEnabled = startupConfig?.balance?.enabled === true;
   const langfuseConnectionAccess = startupConfig?.langfuseConnectionAccess === true;
+  // MindStone-Agent #491: Users' agents are on, so a person can link their Teams account.
+  const teamsLinkAvailable = linkAvailable(useTeamsLink().state);
   const adminPanelURL = startupConfig?.adminPanelURL ?? '';
   const isLocalProvider = user?.provider === 'local';
   const twoFactorEnabled = user?.twoFactorEnabled === true;
@@ -59,6 +65,7 @@ export function useSettingsContext(): SettingsContextValue {
       engineTTS,
       langfuseConnectionAccess,
       adminPanelURL,
+      teamsLinkAvailable,
     }),
     [
       balanceEnabled,
@@ -76,6 +83,7 @@ export function useSettingsContext(): SettingsContextValue {
       engineTTS,
       langfuseConnectionAccess,
       adminPanelURL,
+      teamsLinkAvailable,
     ],
   );
 }

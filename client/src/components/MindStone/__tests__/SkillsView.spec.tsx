@@ -155,7 +155,8 @@ describe('MindStone Skill Builder page', () => {
     expect(big).not.toHaveTextContent('com_mindstone_skill_state_active');
     // Without skills on demand, the old wording: it is not the on-demand one.
     expect(big).not.toHaveTextContent('com_mindstone_skill_state_over_budget_on_demand');
-    expect(screen.getByText('com_mindstone_skill_installed_list 2')).toBeInTheDocument();
+    // Two installed, one of them on: the over-budget one isn't counted as on (its row doesn't say On).
+    expect(screen.getByText('com_mindstone_skill_installed_list 2 1')).toBeInTheDocument();
     expect(screen.getByText('com_mindstone_skill_draft_list 2')).toBeInTheDocument();
     // A broken skill shows its error and can't be opened.
     const broken = screen.getByTestId('ms-skill-draft-broken');
@@ -1275,6 +1276,104 @@ describe('MindStone Skill Builder page', () => {
       });
     });
 
+    describe('when the installed skill is off by default, nothing says Disabled (MindStone-Agent #462)', () => {
+      const OFF = {
+        id: 'weekly-report',
+        label: 'Weekly report',
+        source: 'installed',
+        inPrompt: false,
+        disabled: true,
+        offByDefault: true,
+      };
+      const PENDING = { id: 'weekly-report', label: 'Weekly report', source: 'draft' };
+
+      const editOff = async () => {
+        world({
+          skills: [OFF],
+          details: {
+            'weekly-report?source=installed': { ...INSTALLED, disabled: true, offByDefault: true },
+            'weekly-report?source=draft': { ...INSTALLED, source: 'draft' },
+          },
+        });
+        renderPage();
+        fireEvent.click(
+          named(
+            await row('ms-skill-installed-weekly-report'),
+            'com_mindstone_skill_edit_named Weekly report',
+          ),
+        );
+        return screen.findByRole('note');
+      };
+
+      it('Edit says the installed skill is Off', async () => {
+        const note = await editOff();
+        expect(note).toHaveTextContent('com_mindstone_skill_edit_installed_off_note Weekly report');
+        expect(note).not.toHaveTextContent(
+          /_disabled_note|com_mindstone_skill_edit_installed_note/,
+        );
+      });
+
+      it('saving a draft of it says the installed skill stays Off', async () => {
+        await editOff();
+        mockPost.mockResolvedValueOnce({
+          ok: true,
+          skill: { id: 'weekly-report', source: 'draft' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'com_mindstone_skill_save_draft' }));
+        await waitFor(() =>
+          expect(screen.getByRole('status')).toHaveTextContent(
+            'com_mindstone_skill_draft_saved_off weekly-report',
+          ),
+        );
+        expect(screen.getByRole('status')).not.toHaveTextContent(/draft_saved_(disabled|active)/);
+      });
+
+      it('Install says the skill stays Off', async () => {
+        world({
+          skills: [OFF, PENDING],
+          details: {
+            'weekly-report?source=installed': { ...INSTALLED, disabled: true, offByDefault: true },
+          },
+        });
+        renderPage();
+        const draft = await row('ms-skill-draft-weekly-report');
+        fireEvent.click(named(draft, 'com_mindstone_skill_install_named Weekly report'));
+        mockPost.mockResolvedValueOnce({
+          ok: true,
+          skill: { id: 'weekly-report', source: 'installed' },
+        });
+        fireEvent.click(
+          within(within(draft).getByRole('group')).getByRole('button', {
+            name: 'com_mindstone_skill_install_replace_confirm Weekly report',
+          }),
+        );
+        await waitFor(() =>
+          expect(screen.getByRole('status')).toHaveTextContent(
+            'com_mindstone_skill_installed_off weekly-report',
+          ),
+        );
+        expect(screen.getByRole('status')).not.toHaveTextContent('installed_disabled');
+      });
+
+      it('a skill the active persona turned on is live: its draft row never says Off', async () => {
+        world({
+          skills: [
+            {
+              ...OFF,
+              disabled: undefined,
+              inPrompt: true,
+              onWithPersona: 'Business Development Specialist',
+            },
+            PENDING,
+          ],
+        });
+        renderPage();
+        const draft = await row('ms-skill-draft-weekly-report');
+        expect(draft).toHaveTextContent(/com_mindstone_skill_state_draft_replaces(?!_)/);
+        expect(draft).not.toHaveTextContent(/draft_replaces_(off|disabled)/);
+      });
+    });
+
     it('says when the gateway cannot read its list of disabled skills', async () => {
       mockGet.mockImplementation((url: string) => {
         if (url === `${BASE}/skills`)
@@ -1293,6 +1392,71 @@ describe('MindStone Skill Builder page', () => {
       expect(await row('ms-skill-installed-weekly-report')).toHaveTextContent(
         'com_mindstone_skill_state_disabled',
       );
+    });
+  });
+
+  describe("the skills note's refusals on the page (MindStone-Agent #462)", () => {
+    const NOTE = {
+      show: true,
+      state: 'open',
+      usage: { known: true },
+      etag: '"etag-1"',
+      skills: [
+        { id: 'deck-review', label: 'Deck review', lastLoad: null, listedBy: [], unused: true },
+      ],
+    };
+    beforeEach(() => {
+      mockGet.mockImplementation((url: string) => {
+        if (url === `${BASE}/skills`) return Promise.resolve({ skills: [] });
+        if (url === `${BASE}/permissions`)
+          return Promise.resolve({ permissions: { advancedSettings: true } });
+        if (url === `${BASE}/skill-defaults`) return Promise.resolve({ note: NOTE });
+        return Promise.reject(new Error(`unexpected ${url}`));
+      });
+    });
+
+    it('a refusal that leaves no note to show is an error on the page, and the list is read again', async () => {
+      mockPost.mockRejectedValueOnce(
+        refusal(409, {
+          code: 'not_on',
+          error: 'not a built-in skill that is on here: deck-review',
+          note: { ...NOTE, show: false, skills: [] },
+        }),
+      );
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_trim' }));
+      fireEvent.click(
+        screen.getByRole('button', { name: 'com_mindstone_skill_note_confirm_one 1' }),
+      );
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent(
+          'com_mindstone_skill_note_gone not a built-in skill that is on here: deck-review',
+        ),
+      );
+      expect(screen.getByRole('status')).toHaveClass('text-status-error');
+      expect(screen.queryByTestId('ms-skill-note')).toBeNull();
+      await waitFor(() =>
+        expect(mockGet.mock.calls.filter(([url]) => url === `${BASE}/skills`)).toHaveLength(2),
+      );
+      await waitFor(() => expect(screen.getByRole('status')).toHaveFocus());
+    });
+
+    it('a note closed elsewhere is said as news, not an error', async () => {
+      mockPost.mockRejectedValueOnce(
+        refusal(409, {
+          code: 'note_closed',
+          error: 'the note was closed (trimmed) since it was read; nothing changed',
+          note: { ...NOTE, show: false, state: 'trimmed' },
+        }),
+      );
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: 'com_mindstone_skill_note_keep' }));
+      await waitFor(() =>
+        expect(screen.getByRole('status')).toHaveTextContent(
+          'com_mindstone_skill_note_changed_closed',
+        ),
+      );
+      expect(screen.getByRole('status')).toHaveClass('text-status-success');
     });
   });
 
@@ -1530,5 +1694,218 @@ describe('fieldsFromSkill (MindStone-Agent #287)', () => {
     expect(fieldsFromSkill({ ...skill, outline: true }).instructions).toBe('');
     expect(fieldsFromSkill({ ...skill, outline: false }).instructions).toBe('# Own\n');
     expect(fieldsFromSkill(skill).instructions).toBe('# Own\n');
+  });
+});
+
+describe('Skill states on the Skills page (MindStone-Agent #462)', () => {
+  const ROWS = [
+    { id: 'qa', label: 'QA', description: 'Reviews work', source: 'installed', inPrompt: true },
+    {
+      id: 'deck-review',
+      label: 'Deck review',
+      description: 'Reviews decks',
+      source: 'installed',
+      inPrompt: false,
+      disabled: true,
+      offByDefault: true,
+    },
+    {
+      id: 'control-mapping',
+      label: 'Control mapping',
+      description: 'Maps controls',
+      source: 'installed',
+      inPrompt: false,
+      disabled: true,
+      offByDefault: true,
+      listedBy: [
+        { kind: 'persona', id: 'grc-compliance-analyst', name: 'GRC / Compliance Analyst' },
+      ],
+    },
+    {
+      id: 'market-research',
+      label: 'Market research',
+      description: 'Researches',
+      source: 'installed',
+      inPrompt: true,
+      offByDefault: true,
+      onWithPersona: 'Business Development Specialist',
+    },
+    {
+      id: 'weekly-report',
+      label: 'Weekly report',
+      description: 'Writes the report',
+      source: 'installed',
+      inPrompt: true,
+    },
+    {
+      id: 'old-one',
+      label: 'Old one',
+      description: 'Turned off by an Admin',
+      source: 'installed',
+      inPrompt: false,
+      disabled: true,
+    },
+  ];
+  const states = (advanced: boolean) =>
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${BASE}/skills`) return Promise.resolve({ skills: ROWS, loadOnDemand: true });
+      if (url === `${BASE}/permissions`)
+        return Promise.resolve({ permissions: { advancedSettings: advanced } });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+  afterEach(() => {
+    mockGet.mockReset();
+    mockPost.mockReset();
+  });
+
+  it('labels each state: On (default), On, Off, Off on with, On with, Disabled', async () => {
+    states(true);
+    renderPage();
+    expect(await screen.findByTestId('ms-skill-installed-qa')).toHaveTextContent(
+      'com_mindstone_skill_state_on_default',
+    );
+    expect(screen.getByTestId('ms-skill-installed-weekly-report')).toHaveTextContent(
+      'com_mindstone_skill_state_active',
+    );
+    const off = screen.getByTestId('ms-skill-installed-deck-review');
+    expect(off).toHaveTextContent('com_mindstone_skill_state_off');
+    expect(off).not.toHaveTextContent('com_mindstone_skill_state_disabled');
+    expect(screen.getByTestId('ms-skill-installed-control-mapping')).toHaveTextContent(
+      'com_mindstone_skill_state_off_with GRC / Compliance Analyst',
+    );
+    expect(screen.getByTestId('ms-skill-installed-market-research')).toHaveTextContent(
+      'com_mindstone_skill_state_on_with Business Development Specialist',
+    );
+    expect(screen.getByTestId('ms-skill-installed-old-one')).toHaveTextContent(
+      'com_mindstone_skill_state_disabled',
+    );
+  });
+
+  it('the installed heading counts every installed skill, and as on only the rows that say On', async () => {
+    states(true);
+    renderPage();
+    await screen.findByTestId('ms-skill-installed-qa');
+    // Six installed: qa On (default), weekly-report On, market-research On with a persona; deck-review Off,
+    // control-mapping Off on with, old-one Disabled. Three are on.
+    expect(
+      screen.getByRole('heading', { name: 'com_mindstone_skill_installed_list 6 3' }),
+    ).toBeInTheDocument();
+  });
+
+  it('offers Turn on for a skill off by default, and Enable only for one an Admin disabled', async () => {
+    states(true);
+    renderPage();
+    const off = await screen.findByTestId('ms-skill-installed-deck-review');
+    expect(
+      within(off).getByRole('button', { name: 'com_mindstone_skill_turn_on_named Deck review' }),
+    ).toHaveTextContent('com_mindstone_skill_turn_on');
+    const disabled = screen.getByTestId('ms-skill-installed-old-one');
+    expect(
+      within(disabled).getByRole('button', { name: 'com_mindstone_skill_enable_named Old one' }),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('ms-skill-installed-market-research')).getByRole('button', {
+        name: 'com_mindstone_skill_disable_named Market research',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('Turn on is the Enable action, and says it turned the skill on', async () => {
+    states(true);
+    mockPost.mockResolvedValue({ ok: true, id: 'deck-review', disabled: false });
+    renderPage();
+    const off = await screen.findByTestId('ms-skill-installed-deck-review');
+    fireEvent.click(
+      within(off).getByRole('button', { name: 'com_mindstone_skill_turn_on_named Deck review' }),
+    );
+    await waitFor(() => expect(mockPost).toHaveBeenCalledWith(`${BASE}/skills/deck-review/enable`));
+    expect(
+      await screen.findByText('com_mindstone_skill_turned_on Deck review'),
+    ).toBeInTheDocument();
+  });
+
+  it('Turn on needs advanced settings, as Enable does', async () => {
+    states(false);
+    renderPage();
+    const off = await screen.findByTestId('ms-skill-installed-deck-review');
+    expect(
+      within(off).getByRole('button', { name: 'com_mindstone_skill_turn_on_named Deck review' }),
+    ).toBeDisabled();
+  });
+
+  it('never says Disabled about a skill that is Off by default: a draft of it, its install confirm', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${BASE}/skills`)
+        return Promise.resolve({
+          skills: [
+            ...ROWS,
+            { id: 'deck-review', label: 'Deck review', description: 'My edit', source: 'draft' },
+          ],
+          loadOnDemand: true,
+        });
+      if (url === `${BASE}/permissions`)
+        return Promise.resolve({ permissions: { advancedSettings: true } });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    renderPage();
+    const draft = await screen.findByTestId('ms-skill-draft-deck-review');
+    expect(draft).toHaveTextContent('com_mindstone_skill_state_draft_replaces_off');
+    expect(draft).not.toHaveTextContent('_disabled');
+    fireEvent.click(
+      within(draft).getByRole('button', { name: 'com_mindstone_skill_install_named Deck review' }),
+    );
+    expect(
+      await screen.findByText('com_mindstone_skill_confirm_install_replace_off Deck review'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/confirm_install_replace_disabled/)).toBeNull();
+  });
+
+  it('a skill an Admin disabled still reads Disabled on its draft row', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${BASE}/skills`)
+        return Promise.resolve({
+          skills: [
+            ...ROWS,
+            { id: 'old-one', label: 'Old one', description: 'Edit', source: 'draft' },
+          ],
+          loadOnDemand: true,
+        });
+      if (url === `${BASE}/permissions`)
+        return Promise.resolve({ permissions: { advancedSettings: true } });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    renderPage();
+    expect(await screen.findByTestId('ms-skill-draft-old-one')).toHaveTextContent(
+      'com_mindstone_skill_state_draft_replaces_disabled',
+    );
+  });
+
+  it('shows On with a persona and over the budget together', async () => {
+    mockGet.mockImplementation((url: string) => {
+      if (url === `${BASE}/skills`)
+        return Promise.resolve({
+          skills: [
+            {
+              id: 'market-research',
+              label: 'Market research',
+              description: 'Researches',
+              source: 'installed',
+              inPrompt: false,
+              overBudget: true,
+              offByDefault: true,
+              onWithPersona: 'Business Development Specialist',
+            },
+          ],
+          loadOnDemand: true,
+        });
+      if (url === `${BASE}/permissions`)
+        return Promise.resolve({ permissions: { advancedSettings: true } });
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+    renderPage();
+    const row = await screen.findByTestId('ms-skill-installed-market-research');
+    expect(row).toHaveTextContent(
+      'com_mindstone_skill_state_on_with Business Development Specialist · com_mindstone_skill_state_over_budget_on_demand',
+    );
   });
 });

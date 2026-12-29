@@ -22,6 +22,9 @@ import type { Endpoint } from '~/common';
 import useMindStoneModelNames, {
   MINDSTONE_ENDPOINT,
   withMindStoneMenuModels,
+  isOwnAgentModel,
+  pickerNames,
+  withoutUnnamedOwnAgents,
   mindStoneMenuDescriptions,
   useMindStoneModelDescriptions,
 } from './useMindStoneModelNames';
@@ -211,13 +214,21 @@ export const useEndpoints = ({
       ) {
         // A custom endpoint's value is its configured name, not an EModelEndpoint member.
         const isMindStone = (ep as string) === MINDSTONE_ENDPOINT;
-        const listed = withMindStoneMenuModels(modelsQuery.data)?.[ep] ?? [];
+        const menuModels = withMindStoneMenuModels(modelsQuery.data)?.[ep] ?? [];
+        // The caller's own agents are listed by name only (console #268), never under their ids.
+        const listed = isMindStone
+          ? withoutUnnamedOwnAgents(menuModels, mindStoneModelNames)
+          : menuModels;
+        // Whether the caller owns an agent, named yet or not: an owner always gets the menu (console #268).
+        if (isMindStone) {
+          result.ownsAgent = menuModels.some(isOwnAgentModel);
+        }
         result.models = listed.map((model) => ({
           name: model,
           isGlobal: false,
         }));
         if (isMindStone && mindStoneModelNames) {
-          result.modelNames = mindStoneModelNames;
+          result.modelNames = pickerNames(mindStoneModelNames);
         }
         const descriptions = mindStoneMenuDescriptions(ep, mindStoneModelDescriptions);
         if (descriptions) {

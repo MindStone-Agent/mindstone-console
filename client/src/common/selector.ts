@@ -13,6 +13,8 @@ export interface Endpoint {
   modelNames?: Record<string, string>;
   /** One line of plain text shown under a model's name in the menu, such as a MindStone agent's description. */
   modelDescriptions?: Record<string, string>;
+  /** MindStone: the caller owns a User agent, whether or not its name is known yet (console #268). */
+  ownsAgent?: boolean;
   modelIcons?: Record<string, string | undefined>;
   searchAliases?: string[];
 }

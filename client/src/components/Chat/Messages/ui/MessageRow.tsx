@@ -6,6 +6,8 @@ import { cn } from '~/utils';
 type MessageRowProps = {
   id?: string;
   label: string;
+  /** The whole label as a tooltip, when `label` is it cut to fit. */
+  labelTitle?: string;
   hoverLabel?: string | null;
   icon: ReactNode;
   children: ReactNode;
@@ -39,6 +41,7 @@ export default function MessageRow({
   id,
   icon,
   label,
+  labelTitle,
   hoverLabel,
   footer,
   children,
@@ -99,7 +102,7 @@ export default function MessageRow({
                 {icon}
               </span>
               <span className="sr-only">{headerPrefix}</span>
-              <HeaderLabel label={label} hoverLabel={hoverLabel} />
+              <HeaderLabel label={label} hoverLabel={hoverLabel} title={labelTitle} />
               <MessageTimestamp value={timestamp} className="ml-auto shrink-0 font-normal" />
             </h2>
           ))}

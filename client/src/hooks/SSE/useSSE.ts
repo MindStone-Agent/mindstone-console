@@ -20,6 +20,7 @@ import type {
 } from 'librechat-data-provider';
 import type { EventHandlerParams } from './useEventHandlers';
 import type { TResData } from '~/common';
+import { applyMindStoneReplyStatusEvent, clearMindStoneReplyStatus } from './mindstoneReplyStatus';
 import { clearComposerDrafts, applyPendingAction, findPendingActionMessageIndex } from '~/utils';
 import { pendingApprovalActionFamily } from '~/components/Chat/approval/state';
 import { useGetStartupConfig, useGetUserBalance } from '~/data-provider';
@@ -97,6 +98,8 @@ export default function useSSE(
     }
 
     let { userMessage } = submission;
+    // A status line from an earlier reply never shows on this one.
+    clearMindStoneReplyStatus(jotaiStore);
 
     const payloadData = createPayload(submission);
     let { payload } = payloadData;
@@ -121,6 +124,9 @@ export default function useSSE(
 
     sse.addEventListener('message', (e: MessageEvent) => {
       const data = JSON.parse(e.data);
+      if (applyMindStoneReplyStatusEvent(jotaiStore, data)) {
+        return;
+      }
 
       if (data.final != null) {
         /** A queued delta flush reading the older streaming copy must never
@@ -261,12 +267,15 @@ export default function useSSE(
     });
 
     sse.addEventListener('error', async (e: MessageEvent) => {
+      clearMindStoneReplyStatus(jotaiStore);
       /* @ts-ignore */
       if (e.responseCode === 401) {
         /* token expired, refresh and retry */
         try {
-          const refreshResponse = await request.refreshToken();
-          const token = refreshResponse?.token ?? '';
+          const token = await request.refreshTokenForTab();
+          if (request.isFreshLoadPending()) {
+            return;
+          }
           if (!token) {
             throw new Error('Token refresh failed.');
           }
@@ -275,7 +284,6 @@ export default function useSSE(
             Authorization: `Bearer ${token}`,
           };
 
-          request.dispatchTokenUpdatedEvent(token);
           sse.stream();
           return;
         } catch (error) {
@@ -307,6 +315,7 @@ export default function useSSE(
     sse.stream();
 
     return () => {
+      clearMindStoneReplyStatus(jotaiStore);
       const isCancelled = sse.readyState <= 1;
       sse.close();
       if (isCancelled) {

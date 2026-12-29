@@ -10,6 +10,7 @@ import type {
 } from 'librechat-data-provider';
 import { revealedQueuedTurnFamily } from '~/store/steer';
 import useChatFunctions from '../useChatFunctions';
+import { ownTabStorage } from 'test/storageOwner';
 import { isPasteSubmitted } from '~/utils';
 
 const mockNavigate = jest.fn();
@@ -448,6 +449,8 @@ describe('useChatFunctions ask attachments', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockGetQueryData.mockReturnValue({});
+    // The submitted pastes are per-user saved data, written only while the tab owns it (console #268).
+    ownTabStorage();
   });
 
   /** The server titles an attachment-only turn from the submitted filenames

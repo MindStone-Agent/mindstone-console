@@ -35,6 +35,7 @@ const {
   configMiddleware,
   messageUserLimiter,
 } = require('~/server/middleware');
+const { ownedGenerationOrMissing } = require('~/server/middleware/validate/ownedGeneration');
 const SteerController = require('~/server/controllers/agents/steer');
 const {
   AgentQueuedTurnEnqueueController,
@@ -79,11 +80,6 @@ function toSavedAbortRow(saved, submitted) {
   };
 }
 
-/** Untenanted jobs (pre-multi-tenancy) remain accessible if the userId check passes. */
-function hasTenantMismatch(job, user) {
-  return job.metadata?.tenantId != null && job.metadata.tenantId !== user.tenantId;
-}
-
 /** Protocol selected before a job has been authorized/read. This is used for
  * validation, not-found, and authorization envelopes; it never leaks an
  * existing job's marker to an unauthorized caller. */
@@ -98,6 +94,18 @@ function negotiateRequestGenerationProtocol(req) {
 function sendGenerationJson(res, status, body, generationProtocolVersion) {
   res.set(GENERATION_PROTOCOL_HEADER, String(generationProtocolVersion));
   return res.status(status).json({ ...body, generationProtocolVersion });
+}
+
+/** A stop for a generation the caller doesn't own (another user's or another tenant's) gets
+ * this same answer as a stop for one that doesn't exist: nothing is stopped, and nothing
+ * about the generation is returned. */
+function sendAbortJobNotFound(res, streamId, generationProtocolVersion) {
+  return sendGenerationJson(
+    res,
+    404,
+    { error: 'Job not found', streamId },
+    generationProtocolVersion,
+  );
 }
 
 async function sendJoblessStatus(req, res, conversationId) {
@@ -201,7 +209,8 @@ router.get('/chat/stream/:streamId', async (req, res) => {
     result?.unsubscribe();
   });
 
-  const job = await GenerationJobManager.getJob(streamId);
+  /** Someone else's generation (or one with no recorded owner) reads as a missing one. */
+  const job = await ownedGenerationOrMissing(req, streamId);
   if (attachmentAbortController.signal.aborted) {
     return;
   }
@@ -215,17 +224,6 @@ router.get('/chat/stream/:streamId', async (req, res) => {
       },
       requestProtocolVersion,
     );
-  }
-
-  // Every job has an owner at creation time. Treat a missing/corrupt owner as
-  // unauthorized instead of turning malformed store state into a public
-  // stream for anyone who knows the conversation id.
-  if (job.metadata?.userId !== req.user.id) {
-    return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);
-  }
-
-  if (hasTenantMismatch(job, req.user)) {
-    return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);
   }
 
   const generationProtocolVersion = negotiateExistingGenerationProtocol(req, job);
@@ -379,7 +377,7 @@ router.get('/chat/stream/:streamId', async (req, res) => {
       let currentJob;
       let currentJobReadSucceeded = false;
       try {
-        currentJob = await GenerationJobManager.getJob(streamId);
+        currentJob = await ownedGenerationOrMissing(req, streamId);
         currentJobReadSucceeded = true;
       } catch (error) {
         logger.warn(`[AgentStream] Failed to reconcile fenced subscription for ${streamId}`, error);
@@ -389,11 +387,7 @@ router.get('/chat/stream/:streamId', async (req, res) => {
         return;
       }
 
-      const currentJobAuthorized =
-        currentJobReadSucceeded &&
-        (!currentJob ||
-          (currentJob.metadata?.userId === req.user.id &&
-            !hasTenantMismatch(currentJob, req.user)));
+      const currentJobAuthorized = currentJobReadSucceeded;
       const generationReplaced =
         currentJobAuthorized &&
         currentJob != null &&
@@ -456,8 +450,8 @@ router.get('/chat/status/:conversationId', async (req, res) => {
   const { conversationId } = req.params;
   const requestProtocolVersion = negotiateRequestGenerationProtocol(req);
 
-  // streamId === conversationId, so we can use getJob directly
-  let job = await GenerationJobManager.getJob(conversationId);
+  // streamId === conversationId. Someone else's generation reads as no generation.
+  let job = await ownedGenerationOrMissing(req, conversationId);
 
   if (!job) {
     return sendJoblessStatus(req, res, conversationId);
@@ -470,26 +464,17 @@ router.get('/chat/status/:conversationId', async (req, res) => {
    * B's content. Verify the epoch after each read and discard mismatched
    * snapshots; every replacement snapshot is re-authorized before use. */
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (job.metadata?.userId !== req.user.id || hasTenantMismatch(job, req.user)) {
-      return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);
-    }
     if (!Number.isSafeInteger(job.createdAt) || job.createdAt < 0) {
       return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);
     }
 
     const authorizedCreatedAt = job.createdAt;
     resumeState = await GenerationJobManager.getResumeState(conversationId, authorizedCreatedAt);
-    const verifiedJob = await GenerationJobManager.getJob(conversationId);
+    const verifiedJob = await ownedGenerationOrMissing(req, conversationId);
     if (!verifiedJob) {
       return sendJoblessStatus(req, res, conversationId);
     }
     if (verifiedJob.createdAt === authorizedCreatedAt) {
-      if (
-        verifiedJob.metadata?.userId !== req.user.id ||
-        hasTenantMismatch(verifiedJob, req.user)
-      ) {
-        return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);
-      }
       job = verifiedJob;
       snapshotVerified = true;
       break;
@@ -628,7 +613,8 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
     const abortCandidate = abortKey?.split(':')[0];
     const abortKeyCandidate = abortCandidate && abortCandidate !== 'new' ? abortCandidate : null;
     let jobStreamId = streamCandidate || conversationCandidate || abortKeyCandidate || null;
-    let job = jobStreamId ? await GenerationJobManager.getJob(jobStreamId) : null;
+    /** Someone else's generation reads as no generation, on every path below. */
+    let job = jobStreamId ? await ownedGenerationOrMissing(req, jobStreamId) : null;
 
     /** Fallback only for the explicit new-conversation placeholder. An unknown
      * concrete id (including a typo/stale tab) must never abort an unrelated
@@ -644,12 +630,10 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
       );
       const candidates = [];
       for (const activeJobId of activeJobIds) {
-        const activeJob = await GenerationJobManager.getJob(activeJobId);
+        const activeJob = await ownedGenerationOrMissing(req, activeJobId);
         if (
           !activeJob ||
           (activeJob.status !== 'running' && activeJob.status !== 'requires_action') ||
-          activeJob.metadata?.userId !== userId ||
-          hasTenantMismatch(activeJob, req.user) ||
           (generationCreatedAt != null && activeJob.createdAt !== generationCreatedAt)
         ) {
           continue;
@@ -674,16 +658,6 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
     logger.debug(`[AgentStream] Computed jobStreamId: ${jobStreamId}`);
 
     if (job && jobStreamId) {
-      if (job.metadata?.userId !== userId) {
-        logger.warn(
-          `[AgentStream] Unauthorized abort attempt for ${jobStreamId} by user ${userId}`,
-        );
-        return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);
-      }
-
-      if (hasTenantMismatch(job, req.user)) {
-        return sendGenerationJson(res, 403, { error: 'Unauthorized' }, requestProtocolVersion);
-      }
       const generationProtocolVersion = negotiateExistingGenerationProtocol(req, job);
       responseProtocolVersion = generationProtocolVersion;
       res.set(GENERATION_PROTOCOL_HEADER, String(generationProtocolVersion));
@@ -949,7 +923,7 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
           });
         }
 
-        const currentJob = await GenerationJobManager.getJob(jobStreamId);
+        const currentJob = await ownedGenerationOrMissing(req, jobStreamId);
         if (currentJob && currentJob.createdAt !== job.createdAt) {
           return res.status(409).json({ code: 'RUN_REPLACED', generationProtocolVersion });
         }
@@ -1058,12 +1032,7 @@ router.post('/chat/abort', configMiddleware, async (req, res, next) => {
     }
 
     logger.warn(`[AgentStream] Job not found for streamId: ${jobStreamId}`);
-    return sendGenerationJson(
-      res,
-      404,
-      { error: 'Job not found', streamId: jobStreamId },
-      requestProtocolVersion,
-    );
+    return sendAbortJobNotFound(res, jobStreamId, requestProtocolVersion);
   } catch (error) {
     logger.error('[AgentStream] Abort request failed', error);
     if (res.headersSent) {

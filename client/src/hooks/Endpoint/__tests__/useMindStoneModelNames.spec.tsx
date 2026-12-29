@@ -471,3 +471,17 @@ describe('useMindStoneModelNames and useMindStoneModelDescriptions', () => {
     });
   });
 });
+
+describe('a read of the names refused by the per-user limit (429)', () => {
+  it('keeps the names it had', async () => {
+    const client = newClient();
+    const { result } = renderHook(() => useMindStoneModelNames(true), { wrapper: wrapper(client) });
+    await waitFor(() => expect(result.current).toEqual(NAMES));
+    mockGet.mockRejectedValue({ response: { status: 429, data: { code: 'rate_limited' } } });
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['mindstoneModelNames'] });
+    });
+    expect(mockGet).toHaveBeenCalledTimes(2);
+    expect(result.current).toEqual(NAMES);
+  });
+});

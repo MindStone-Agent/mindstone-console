@@ -16,6 +16,8 @@ const mockToggleFavoriteModel = jest.fn();
 
 jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string) => key,
+  /** A User: an Admin's MindStone menu is the agent picker (EndpointItem.agentPicker.spec.tsx). */
+  useAuthContext: () => ({ user: { role: 'USER' } }),
   useFavorites: () => ({
     isFavoriteModel: (model: string, endpoint: string) => mockIsFavoriteModel(model, endpoint),
     toggleFavoriteModel: (favorite: { model: string; endpoint: string }) =>

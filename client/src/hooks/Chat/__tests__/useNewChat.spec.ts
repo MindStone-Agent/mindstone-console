@@ -37,6 +37,8 @@ const mockState = {
   foreignLiveAttachmentIds: [] as string[],
   foreignDraftedIds: [] as string[],
   retainedPassInFlight: false,
+  /** Whether this tab may make a deletion on its own: not once its saves are refused. */
+  deletionsAllowed: true,
   persistedPendingDiscardIds: [] as string[],
   retainedListener: null as (() => void) | null,
   pendingDiscardListener: null as (() => void) | null,
@@ -195,6 +197,10 @@ jest.mock('~/utils', () => ({
   },
 }));
 
+jest.mock('~/utils/localStorage', () => ({
+  deferredDeletionsAllowed: () => mockState.deletionsAllowed,
+}));
+
 jest.mock('~/data-provider', () => ({
   useGetFiles: () => ({ data: mockState.fileList }),
   useDeleteFilesMutation: () => ({ mutateAsync: mockDeleteFiles }),
@@ -247,7 +253,59 @@ describe('useNewChat', () => {
     mockState.foreignLiveAttachmentIds = [];
     mockState.foreignDraftedIds = [];
     mockState.retainedPassInFlight = false;
+    mockState.deletionsAllowed = true;
     mockScheduleRetainedRetry.mockClear();
+  });
+
+  it("TS1 a tab whose saves are refused deletes no paste on New Chat, though its account's other tab sent it", () => {
+    /** Her two tabs, both left open after another account signed in elsewhere in the browser:
+     * this one still shows her paste, and the other sent it. That tab's sent mark and its claims
+     * live only in its own memory, since its saves are refused too, so nothing here protects the
+     * paste but the refusal itself. */
+    mockState.saveDrafts = true;
+    mockState.deletionsAllowed = false;
+    mockState.markedPasteIds = ['sent-elsewhere'];
+    mockState.files = new Map([
+      [
+        'sent-elsewhere',
+        {
+          file_id: 'sent-elsewhere',
+          progress: 1,
+          filepath: '/uploads/sent-elsewhere.txt',
+          source: 'local',
+        },
+      ],
+    ]);
+    mockState.fileList = [
+      { file_id: 'sent-elsewhere', filepath: '/uploads/sent-elsewhere.txt', source: 'local' },
+    ];
+    const { result } = renderHook(() => useNewChat());
+
+    act(() => result.current.startNewChat());
+
+    expect(mockDeleteFiles).not.toHaveBeenCalled();
+  });
+
+  it('TS2 a tab whose saves are refused retries no retained or pending deletion', async () => {
+    mockState.deletionsAllowed = false;
+    mockState.retainedDeletions = [
+      { file_id: 'retained-file', filepath: '/uploads/retained.txt', source: 'local' },
+    ];
+    mockState.persistedPendingDiscardIds = ['pending-file'];
+    mockState.fileList = [
+      { file_id: 'retained-file', filepath: '/uploads/retained.txt', source: 'local' },
+      { file_id: 'pending-file', filepath: '/uploads/pending.txt', source: 'local' },
+    ];
+    const { rerender } = renderHook(() => useNewChat());
+    await act(async () => {
+      rerender();
+      mockState.retainedListener?.();
+    });
+
+    expect(mockDeleteFiles).not.toHaveBeenCalled();
+    // The work is left where it is: nothing deleted, nothing dropped.
+    expect(mockState.retainedDeletions).toHaveLength(1);
+    expect(mockState.persistedPendingDiscardIds).toEqual(['pending-file']);
   });
 
   it('clears the outgoing conversation before resetting', () => {

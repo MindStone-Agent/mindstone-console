@@ -1,6 +1,9 @@
-import { EModelEndpoint, Constants } from 'librechat-data-provider';
+import { EModelEndpoint, Constants, tQueryParamsSchema } from 'librechat-data-provider';
 import type { TConversation, TPreset } from 'librechat-data-provider';
-import createChatSearchParams from './createChatSearchParams';
+import createChatSearchParams, {
+  processValidSettings,
+  LINK_INSTRUCTION_FIELDS,
+} from './createChatSearchParams';
 
 describe('createChatSearchParams', () => {
   describe('conversation inputs', () => {
@@ -359,5 +362,127 @@ describe('createChatSearchParams', () => {
       expect(result.toString()).toBe('');
       expect(result instanceof URLSearchParams).toBe(true);
     });
+  });
+});
+
+describe("processValidSettings: a link's settings", () => {
+  it('leave out promptPrefix and keep the other settings', () => {
+    const settings = processValidSettings({
+      endpoint: 'MindStone',
+      model: 'mindstone/analyst',
+      promptPrefix: 'From a link',
+      temperature: '0.5',
+    });
+    expect(settings).toEqual({
+      endpoint: 'MindStone',
+      model: 'mindstone/analyst',
+      temperature: 0.5,
+    });
+    expect('promptPrefix' in settings).toBe(false);
+  });
+
+  it('leave out promptPrefix when it is the only setting', () => {
+    expect(processValidSettings({ promptPrefix: 'From a link' })).toEqual({});
+  });
+});
+
+/**
+ * One value for each link setting, as a link's address carries it. Every key of `tQueryParamsSchema`
+ * is named here or in `LINK_INSTRUCTION_FIELDS`, so a setting added to the schema has to be placed in
+ * one or the other before these tests pass.
+ */
+const LINK_SETTING_VALUES: Record<string, string> = {
+  spec: 'a-spec',
+  maxContextTokens: '4096',
+  resendFiles: 'true',
+  imageDetail: 'auto',
+  model: 'mindstone/analyst',
+  temperature: '0.5',
+  presence_penalty: '0.5',
+  frequency_penalty: '0.5',
+  top_p: '0.5',
+  max_tokens: '512',
+  reasoning_effort: 'low',
+  reasoning_summary: 'auto',
+  reasoning_mode: 'standard',
+  reasoning_context: 'auto',
+  verbosity: 'low',
+  useResponsesApi: 'true',
+  web_search: 'true',
+  url_context: 'true',
+  disableStreaming: 'true',
+  topP: '0.5',
+  topK: '5',
+  maxOutputTokens: '512',
+  promptCache: 'true',
+  promptCacheTtl: '5m',
+  thinking: 'true',
+  thinkingBudget: '1024',
+  thinkingLevel: 'low',
+  effort: 'low',
+  thinkingDisplay: 'auto',
+  region: 'us-east-1',
+  maxTokens: '512',
+  agent_id: 'agent_from_link',
+  assistant_id: 'asst_from_link',
+  append_current_datetime: 'true',
+  fileTokenLimit: '1000',
+  endpoint: EModelEndpoint.assistants,
+};
+/** Link settings a link's address can't set: their schema takes no single text value. */
+const LINK_SETTINGS_WITH_NO_TEXT_VALUE = ['stop'];
+
+describe('processValidSettings: a link sets no run instructions', () => {
+  const schemaKeys = Object.keys(tQueryParamsSchema.shape).sort();
+
+  it('names every link setting as either run instructions or a setting a link keeps', () => {
+    expect(schemaKeys).toEqual(
+      [
+        ...LINK_INSTRUCTION_FIELDS,
+        ...Object.keys(LINK_SETTING_VALUES),
+        ...LINK_SETTINGS_WITH_NO_TEXT_VALUE,
+      ].sort(),
+    );
+  });
+
+  it('the run instruction fields are promptPrefix and instructions', () => {
+    expect([...LINK_INSTRUCTION_FIELDS].sort()).toEqual(['instructions', 'promptPrefix']);
+  });
+
+  it.each(['promptPrefix', 'instructions'])(
+    'leaves out %s on its own and with every other setting, on every endpoint',
+    (field) => {
+      expect(processValidSettings({ [field]: 'From a link' })).toEqual({});
+      for (const endpoint of [...Object.values(EModelEndpoint), 'MindStone']) {
+        const settings = processValidSettings({
+          ...LINK_SETTING_VALUES,
+          endpoint,
+          [field]: 'From a link',
+        });
+        expect(field in settings).toBe(false);
+        expect(JSON.stringify(settings)).not.toContain('From a link');
+      }
+    },
+  );
+
+  it('leaves out both instruction fields from an Assistants link and keeps its other settings', () => {
+    const settings = processValidSettings({
+      endpoint: EModelEndpoint.assistants,
+      assistant_id: 'asst_from_link',
+      instructions: 'LINK-INSTRUCTIONS',
+      promptPrefix: 'LINK-PREFIX',
+      append_current_datetime: 'true',
+    });
+    expect(settings).toEqual({
+      endpoint: EModelEndpoint.assistants,
+      assistant_id: 'asst_from_link',
+      append_current_datetime: true,
+    });
+  });
+
+  it.each(Object.entries(LINK_SETTING_VALUES))('keeps %s from a link', (key, value) => {
+    const settings = processValidSettings({ [key]: value });
+    expect(key in settings).toBe(true);
+    expect((settings as Record<string, unknown>)[key]).not.toBeUndefined();
   });
 });

@@ -1,24 +1,17 @@
 import React from 'react';
-import mermaid from 'mermaid';
 import { SWRConfig } from 'swr';
 import { ThemeContext } from '@librechat/client';
 import { renderHook, waitFor } from '@testing-library/react';
+import { renderDiagramInFrame } from '~/utils/diagram/frame';
 import useMermaid from '../useMermaid';
 
-jest.mock('mermaid', () => ({
-  __esModule: true,
-  default: {
-    parse: jest.fn(),
-    initialize: jest.fn(),
-    render: jest.fn(),
-  },
+/** mermaid runs in the sandboxed frame; each call carries the config it would be initialized with. */
+jest.mock('~/utils/diagram/frame', () => ({
+  renderDiagramInFrame: jest.fn(),
 }));
 
-const mermaidMock = mermaid as unknown as {
-  parse: jest.Mock;
-  initialize: jest.Mock;
-  render: jest.Mock;
-};
+const frameMock = renderDiagramInFrame as jest.Mock;
+const configOf = (call: number) => frameMock.mock.calls[call][0].config;
 
 const CONTENT = 'graph TD;\nA-->B;';
 
@@ -50,9 +43,8 @@ const wrapper = ({ children }: { children: React.ReactNode }) => (
 describe('useMermaid cache key', () => {
   beforeEach(() => {
     appearance = { resolvedMode: 'light', highContrast: false };
-    mermaidMock.parse.mockResolvedValue(true);
-    mermaidMock.initialize.mockImplementation(() => undefined);
-    mermaidMock.render.mockResolvedValue({ svg: '<svg id="d"><g></g></svg>' });
+    frameMock.mockReset();
+    frameMock.mockResolvedValue('<svg id="d"><g></g></svg>');
   });
 
   /** The cache key used to short-circuit to `customTheme` alone, so switching
@@ -63,20 +55,20 @@ describe('useMermaid cache key', () => {
       wrapper,
     });
 
-    await waitFor(() => expect(mermaidMock.render).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(frameMock).toHaveBeenCalledTimes(1));
 
     appearance = { resolvedMode: 'light', highContrast: true };
     rerender();
 
-    await waitFor(() => expect(mermaidMock.render).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(frameMock).toHaveBeenCalledTimes(2));
 
-    const [first, second] = mermaidMock.initialize.mock.calls;
-    expect(first[0].theme).toBe('forest');
-    expect(first[0].themeVariables).toBeUndefined();
+    const [first, second] = [configOf(0), configOf(1)];
+    expect(first.theme).toBe('forest');
+    expect(first.themeVariables).toBeUndefined();
     /** `base` is the only built-in theme mermaid applies `themeVariables` to, so
      *  the contrast palette has to outrank the caller's theme. */
-    expect(second[0].theme).toBe('base');
-    expect(second[0].themeVariables).toEqual(expect.objectContaining({ primaryColor: '#ffffff' }));
+    expect(second.theme).toBe('base');
+    expect(second.themeVariables).toEqual(expect.objectContaining({ primaryColor: '#ffffff' }));
   });
 
   it('keeps the contrast palette ahead of a caller-supplied config theme', async () => {
@@ -86,9 +78,9 @@ describe('useMermaid cache key', () => {
       { wrapper },
     );
 
-    await waitFor(() => expect(mermaidMock.initialize).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(frameMock).toHaveBeenCalledTimes(1));
 
-    const [config] = mermaidMock.initialize.mock.calls[0];
+    const config = configOf(0);
     expect(config.theme).toBe('base');
     expect(config.themeVariables).toEqual(expect.objectContaining({ primaryColor: '#000000' }));
   });
@@ -98,12 +90,12 @@ describe('useMermaid cache key', () => {
       wrapper,
     });
 
-    await waitFor(() => expect(mermaidMock.render).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(frameMock).toHaveBeenCalledTimes(1));
 
     appearance = { resolvedMode: 'dark', highContrast: false };
     rerender();
 
-    await waitFor(() => expect(mermaidMock.render).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(frameMock).toHaveBeenCalledTimes(2));
   });
 
   it('reuses the cached SVG while the appearance holds still', async () => {
@@ -111,11 +103,11 @@ describe('useMermaid cache key', () => {
       wrapper,
     });
 
-    await waitFor(() => expect(mermaidMock.render).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(frameMock).toHaveBeenCalledTimes(1));
 
     rerender();
     rerender();
 
-    await waitFor(() => expect(mermaidMock.render).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(frameMock).toHaveBeenCalledTimes(1));
   });
 });

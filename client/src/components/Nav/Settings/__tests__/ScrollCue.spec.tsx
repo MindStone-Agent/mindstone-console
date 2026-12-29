@@ -52,4 +52,34 @@ describe('Settings scroll cue (console #169)', () => {
     });
     expect(screen.queryByTestId('settings-scroll-cue')).toBeNull();
   });
+
+  it('takes its fade colour as an option, and a conflicting class replaces the default (#178)', () => {
+    const { container } = render(
+      <ScrollCue className="area" fadeClassName="h-6 from-surface-secondary" cueTestId="cue">
+        <p />
+      </ScrollCue>,
+    );
+    const area = container.querySelector('.area') as HTMLElement;
+    size(area, { scrollHeight: 900, clientHeight: 500 });
+    act(() => {
+      area.dispatchEvent(new Event('scroll'));
+    });
+    const cue = screen.getByTestId('cue');
+    expect(cue).toHaveClass('h-6', 'from-surface-secondary', 'sticky', 'bottom-0');
+    expect(cue).not.toHaveClass('h-10');
+  });
+
+  it('keeps the Settings dialog default: its own colour and test id', () => {
+    const { container } = render(
+      <ScrollCue className="area">
+        <p />
+      </ScrollCue>,
+    );
+    const area = container.querySelector('.area') as HTMLElement;
+    size(area, { scrollHeight: 900, clientHeight: 500 });
+    act(() => {
+      area.dispatchEvent(new Event('scroll'));
+    });
+    expect(screen.getByTestId('settings-scroll-cue')).toHaveClass('from-surface-dialog', 'h-10');
+  });
 });

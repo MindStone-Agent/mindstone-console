@@ -1211,6 +1211,16 @@ export type CodeWorkerEnrollmentPolicy = NonNullable<
   NonNullable<z.infer<typeof agentsEndpointSchema>['statefulCodeSessions']>['principalWorkers']
 >;
 
+/** Deployment tuning cannot remove the parser's deadline or process admission ceiling. */
+export const spreadsheetParsingSchema = z
+  .object({
+    timeoutMs: z.number().int().min(100).max(60_000).default(5000),
+    maxConcurrent: z.number().int().min(1).max(8).default(2),
+  })
+  .strict();
+
+export type SpreadsheetParsing = z.infer<typeof spreadsheetParsingSchema>;
+
 export const agentsEndpointSchema = baseEndpointSchema
   .omit({ baseURL: true })
   .merge(
@@ -1842,6 +1852,12 @@ export enum RateLimitPrefix {
 }
 
 export const rateLimitSchema = z.object({
+  twoFactorManagement: z
+    .object({
+      /** Shared budget; setup needs enable, verify, and confirm within five minutes. */
+      requestsPerFiveMinutes: z.number().int().min(3).optional().default(7),
+    })
+    .optional(),
   agentEvents: z
     .object({
       userMax: z.number().int().positive().optional(),
@@ -2975,6 +2991,7 @@ export const configSchema = z.object({
     })
     .optional(),
   rateLimits: rateLimitSchema.optional(),
+  spreadsheetParsing: spreadsheetParsingSchema.optional(),
   fileConfig: fileConfigSchema.optional(),
   modelSpecs: specsConfigSchema.optional(),
   filters: filtersConfigSchema.optional(),
@@ -4307,7 +4324,258 @@ export enum LocalStorageKeys {
   PIN_WEB_SEARCH_ = 'PIN_WEB_SEARCH_',
   /** Pin state for Code Interpreter per conversation ID */
   PIN_CODE_INTERPRETER_ = 'PIN_CODE_INTERPRETER_',
+  /** Key for the user's favorite models and agents */
+  FAVORITES = 'favorites',
+  /** The file ids of pastes sent on a message, kept so a cleanup never deletes a sent paste */
+  SUBMITTED_PASTES = 'librechat-submitted-paste-file-ids',
+  /** Prefix for each open tab's presence record, with the ids of the files attached in it */
+  TAB_PRESENCE_ = 'librechat-live-tab:',
+  /** The account the per-user keys here belong to, for every tab of the site */
+  STORAGE_OWNER = 'storageOwner',
+  /** The code workspace last used per account, agent and environment */
+  CODE_WORKSPACE_PREFERENCES = 'codeWorkspacePreferences',
+  /** The speech-to-text engine: the browser's own, or the server's */
+  ENGINE_STT = 'engineSTT',
+  /** The text-to-speech engine: the browser's own, or the server's */
+  ENGINE_TTS = 'engineTTS',
+  /** Sort order of the chat list */
+  CHAT_LIST_SORT = 'chatListSort',
+  /** Interface language */
+  LANGUAGE = 'lang',
+  /** Flat (rather than threaded) message view */
+  FLAT_THREAD = 'LC_FLAT_THREAD',
+  /** Width of the side panel */
+  SIDEBAR_WIDTH = 'side:width',
+  SIDEBAR_EXPANDED = 'unifiedSidebarExpanded',
+  KEEP_SCREEN_AWAKE = 'keepScreenAwake',
+  NEW_CHAT_SWITCH_TO_HISTORY = 'newChatSwitchToHistory',
+  CHAT_TITLE_IN_TAB = 'chatTitleInTab',
+  ENTER_TO_SEND = 'enterToSend',
+  DURING_RUN_DEFAULT_ACTION = 'duringRunDefaultAction',
+  /** Whether a message sent during a run interrupts it by default. Cleared with the session: it decides what a send
+   * does to the account's own run */
+  STEER_INTERRUPTS_BY_DEFAULT = 'steerInterruptsByDefault',
+  MAXIMIZE_CHAT_SPACE = 'maximizeChatSpace',
+  CHAT_DIRECTION = 'chatDirection',
+  SAVE_DRAFTS = 'saveDrafts',
+  COLLAPSE_LONG_USER_MESSAGES = 'collapseLongUserMessages',
+  PASTE_LONG_TEXT_AS_FILE = 'pasteLongTextAsFile',
+  SHOW_SCROLL_BUTTON = 'showScrollButton',
+  SAVE_BADGES_STATE = 'saveBadgesState',
+  CLIENT_IMAGE_RESIZE = 'clientImageResize',
+  COPY_RICH_TEXT = 'copyRichText',
+  MODULAR_CHAT = 'modularChat',
+  LATEX_PARSING = 'LaTeXParsing',
+  CENTER_FORM_ON_LANDING = 'centerFormOnLanding',
+  MOBILE_DRAWER_STRIP = 'mobileDrawerStrip',
+  SHOW_FOOTER = 'showFooter',
+  AT_COMMAND = 'atCommand',
+  PLUS_COMMAND = 'plusCommand',
+  SLASH_COMMAND = 'slashCommand',
+  DOLLAR_COMMAND = 'dollarCommand',
+  CONVERSATION_MODE = 'conversationMode',
+  ADVANCED_MODE = 'advancedMode',
+  SPEECH_TO_TEXT = 'speechToText',
+  LANGUAGE_STT = 'languageSTT',
+  AUTO_TRANSCRIBE_AUDIO = 'autoTranscribeAudio',
+  DECIBEL_VALUE = 'decibelValue',
+  AUTO_SEND_TEXT = 'autoSendText',
+  TEXT_TO_SPEECH = 'textToSpeech',
+  VOICE = 'voice',
+  CLOUD_BROWSER_VOICES = 'cloudBrowserVoices',
+  LANGUAGE_TTS = 'languageTTS',
+  AUTOMATIC_PLAYBACK = 'automaticPlayback',
+  PLAYBACK_RATE = 'playbackRate',
+  CACHE_TTS = 'cacheTTS',
+  USERNAME_DISPLAY = 'UsernameDisplay',
+  /** Whether the pinned chats section is expanded */
+  PINNED_SECTION_EXPANDED = 'pinnedSectionExpanded',
+  /** Whether the projects section is expanded */
+  PROJECTS_SECTION_EXPANDED = 'projectsSectionExpanded',
+  /** Whether the projects section was toggled by hand */
+  PROJECTS_SECTION_TOGGLED = 'projectsSectionToggled',
+  /** Whether the chat list is expanded */
+  CHATS_EXPANDED = 'chatsExpanded',
+  /** Whether the chat scrolls to new messages */
+  AUTO_SCROLL = 'autoScroll',
+  /** 12 or 24 hour clock */
+  CLOCK_FORMAT = 'clockFormat',
+  /** Text size */
+  FONT_SIZE = 'fontSize',
+  /** The banners dismissed */
+  HIDE_BANNER_HINT = 'hideBannerHint',
+  /** Keyboard shortcuts changed in the settings. Cleared with the session: a shortcut can act at once on the
+   * account's own chats */
+  CUSTOM_KEYBOARD_SHORTCUTS = 'customKeyboardShortcuts',
+  /** Whether keyboard shortcuts are on */
+  KEYBOARD_SHORTCUTS_ENABLED = 'keyboardShortcutsEnabled',
+  /** Which tool buttons the composer shows, in order */
+  CHAT_BADGES = 'chatBadges',
+  /** Whether choosing a prompt sends it at once */
+  AUTO_SEND_PROMPTS = 'autoSendPrompts',
+  /** Whether a prompt's new version becomes its production version. Cleared with the session: it decides what a save
+   * does to the account's own prompts */
+  ALWAYS_MAKE_PROD = 'alwaysMakeProd',
+  /** The prompt editor's view */
+  PROMPTS_EDITOR_MODE = 'promptsEditorMode',
+  /** Whether a reply's thinking is shown */
+  SHOW_THINKING = 'showThinking',
+  /** Whether replies stream smoothly */
+  SMOOTH_STREAMING = 'smoothStreaming',
+  /** Whether the open chat is temporary */
+  IS_TEMPORARY = 'isTemporary',
+  /** Whether a new chat starts as temporary */
+  DEFAULT_TEMPORARY_CHAT = 'defaultTemporaryChat',
+  /** Whether the context breakdown is expanded */
+  CONTEXT_BREAKDOWN_EXPANDED = 'contextBreakdownExpanded',
+  /** First day of the week */
+  WEEK_START = 'weekStart',
+  /** The side panel open last */
+  ACTIVE_PANEL = 'side:active-panel',
+  /** Size of a shared chat's artifacts panel */
+  SHARE_ARTIFACTS_PANEL_SIZE = 'share:artifacts-panel-size',
+  /** Default size of a shared chat's artifacts panel */
+  SHARE_ARTIFACTS_PANEL_SIZE_DEFAULT = 'share:artifacts-panel-size-default',
+  /** The MindStone theme */
+  MS_THEME = 'ms-theme',
+  /** The MindStone theme's light or dark mode */
+  MS_THEME_MODE = 'ms-theme-mode',
 }
+
+const DISPLAY = 'a display preference of this browser, like the theme; it holds no content';
+const INPUT =
+  'how this browser sends or enters text; it holds no content and chooses no agent, model, endpoint, file or tool';
+const PASTE_AS_FILE =
+  'whether a long paste in this browser is attached as a text file instead of filling the message box; it holds no content and chooses no agent, model, endpoint or tool';
+const SPEECH =
+  'a speech setting of this browser (on or off, language, level, playback speed, cache); it holds no content and chooses no endpoint';
+const FORK_OPTION =
+  "a fork option of the user's own fork requests (which messages a fork copies, and whether to ask); one account's choice, with no content";
+
+/**
+ * The `LocalStorageKeys` that stay when a session's client state is cleared (signing out, or an
+ * open tab loading fresh for the account now signed in), each with the reason. A key stays only if it
+ * holds no account's content and steers no action (which agent, model or endpoint gets a message, or
+ * which files or tools are used), or if it is read only to prevent a deletion. Every other
+ * `LocalStorageKeys` value, and every key that starts with one, is cleared then, so a key added to the
+ * enum is cleared too unless it is listed here with its reason.
+ */
+export const LOCAL_STORAGE_KEYS_NOT_PER_USER: Partial<Record<LocalStorageKeys, string>> = {
+  [LocalStorageKeys.APP_TITLE]:
+    'the app title from the server config, the same for every account and read before sign-in',
+  [LocalStorageKeys.FORK_SETTING]: FORK_OPTION,
+  [LocalStorageKeys.REMEMBER_FORK_OPTION]: FORK_OPTION,
+  [LocalStorageKeys.FORK_SPLIT_AT_TARGET]: FORK_OPTION,
+  [LocalStorageKeys.ENABLE_USER_MSG_MARKDOWN]: DISPLAY,
+  [LocalStorageKeys.AUTO_EXPAND_TOOLS]: DISPLAY,
+  [LocalStorageKeys.CHAT_LIST_SORT]: DISPLAY,
+  [LocalStorageKeys.LANGUAGE]: 'the interface language of this browser, read before sign-in',
+  [LocalStorageKeys.FLAT_THREAD]: DISPLAY,
+  [LocalStorageKeys.SIDEBAR_WIDTH]: DISPLAY,
+  [LocalStorageKeys.SIDEBAR_EXPANDED]: DISPLAY,
+  [LocalStorageKeys.KEEP_SCREEN_AWAKE]: DISPLAY,
+  [LocalStorageKeys.NEW_CHAT_SWITCH_TO_HISTORY]: DISPLAY,
+  [LocalStorageKeys.CHAT_TITLE_IN_TAB]: DISPLAY,
+  [LocalStorageKeys.ENTER_TO_SEND]: INPUT,
+  [LocalStorageKeys.DURING_RUN_DEFAULT_ACTION]: INPUT,
+  [LocalStorageKeys.MAXIMIZE_CHAT_SPACE]: DISPLAY,
+  [LocalStorageKeys.CHAT_DIRECTION]: DISPLAY,
+  [LocalStorageKeys.SAVE_DRAFTS]:
+    'whether this browser keeps drafts; the drafts themselves are cleared, and this holds no content',
+  [LocalStorageKeys.COLLAPSE_LONG_USER_MESSAGES]: DISPLAY,
+  [LocalStorageKeys.PASTE_LONG_TEXT_AS_FILE]: PASTE_AS_FILE,
+  [LocalStorageKeys.SHOW_SCROLL_BUTTON]: DISPLAY,
+  [LocalStorageKeys.SAVE_BADGES_STATE]: DISPLAY,
+  [LocalStorageKeys.CLIENT_IMAGE_RESIZE]:
+    'whether this browser downscales images before upload; it holds no content and chooses no file',
+  [LocalStorageKeys.COPY_RICH_TEXT]: DISPLAY,
+  [LocalStorageKeys.MODULAR_CHAT]: DISPLAY,
+  [LocalStorageKeys.LATEX_PARSING]: DISPLAY,
+  [LocalStorageKeys.CENTER_FORM_ON_LANDING]: DISPLAY,
+  [LocalStorageKeys.MOBILE_DRAWER_STRIP]: DISPLAY,
+  [LocalStorageKeys.SHOW_FOOTER]: DISPLAY,
+  [LocalStorageKeys.AT_COMMAND]: INPUT,
+  [LocalStorageKeys.PLUS_COMMAND]: INPUT,
+  [LocalStorageKeys.SLASH_COMMAND]: INPUT,
+  [LocalStorageKeys.DOLLAR_COMMAND]: INPUT,
+  [LocalStorageKeys.ADVANCED_MODE]: INPUT,
+  [LocalStorageKeys.SPEECH_TO_TEXT]: SPEECH,
+  [LocalStorageKeys.LANGUAGE_STT]: SPEECH,
+  [LocalStorageKeys.DECIBEL_VALUE]: SPEECH,
+  [LocalStorageKeys.TEXT_TO_SPEECH]: SPEECH,
+  [LocalStorageKeys.LANGUAGE_TTS]: SPEECH,
+  [LocalStorageKeys.PLAYBACK_RATE]: SPEECH,
+  [LocalStorageKeys.CACHE_TTS]: SPEECH,
+  [LocalStorageKeys.USERNAME_DISPLAY]: DISPLAY,
+  [LocalStorageKeys.PINNED_SECTION_EXPANDED]: DISPLAY,
+  [LocalStorageKeys.PROJECTS_SECTION_EXPANDED]: DISPLAY,
+  [LocalStorageKeys.PROJECTS_SECTION_TOGGLED]: DISPLAY,
+  [LocalStorageKeys.CHATS_EXPANDED]: DISPLAY,
+  [LocalStorageKeys.AUTO_SCROLL]: DISPLAY,
+  [LocalStorageKeys.CLOCK_FORMAT]: DISPLAY,
+  [LocalStorageKeys.FONT_SIZE]: DISPLAY,
+  [LocalStorageKeys.HIDE_BANNER_HINT]:
+    "which of the app's banners were dismissed; display, with no content",
+  [LocalStorageKeys.KEYBOARD_SHORTCUTS_ENABLED]: INPUT,
+  [LocalStorageKeys.CHAT_BADGES]:
+    'display only: which tool buttons the composer shows, and in what order; the tool toggles themselves are cleared, and this holds no content',
+  [LocalStorageKeys.PROMPTS_EDITOR_MODE]: DISPLAY,
+  [LocalStorageKeys.SHOW_THINKING]: DISPLAY,
+  [LocalStorageKeys.SMOOTH_STREAMING]: DISPLAY,
+  [LocalStorageKeys.CONTEXT_BREAKDOWN_EXPANDED]: DISPLAY,
+  [LocalStorageKeys.WEEK_START]: DISPLAY,
+  [LocalStorageKeys.ACTIVE_PANEL]: DISPLAY,
+  [LocalStorageKeys.SHARE_ARTIFACTS_PANEL_SIZE]: DISPLAY,
+  [LocalStorageKeys.SHARE_ARTIFACTS_PANEL_SIZE_DEFAULT]: DISPLAY,
+  [LocalStorageKeys.MS_THEME]: DISPLAY,
+  [LocalStorageKeys.MS_THEME_MODE]: DISPLAY,
+  [LocalStorageKeys.SUBMITTED_PASTES]:
+    'the file ids of sent pastes, read only by readSubmittedPastes (client/src/utils/files.ts:741), which only ever stops a cleanup from deleting a sent paste; a second reader that did anything else would break this rule',
+};
+
+/**
+ * The `LocalStorageKeys` the client also writes with text after them: an index, a conversation id, a
+ * tab id, or a `_TIMESTAMP` suffix. A key that starts with one of these is that key's.
+ */
+export const LOCAL_STORAGE_KEY_FAMILIES = [
+  LocalStorageKeys.TEXT_DRAFT,
+  LocalStorageKeys.FILES_DRAFT,
+  LocalStorageKeys.ASST_ID_PREFIX,
+  LocalStorageKeys.AGENT_ID_PREFIX,
+  LocalStorageKeys.LAST_CONVO_SETUP,
+  LocalStorageKeys.LAST_MCP_,
+  LocalStorageKeys.LAST_CODE_TOGGLE_,
+  LocalStorageKeys.LAST_WEB_SEARCH_TOGGLE_,
+  LocalStorageKeys.LAST_FILE_SEARCH_TOGGLE_,
+  LocalStorageKeys.LAST_ARTIFACTS_TOGGLE_,
+  LocalStorageKeys.LAST_SKILLS_TOGGLE_,
+  LocalStorageKeys.LAST_MEMORY_TOGGLE_,
+  LocalStorageKeys.PIN_MCP_,
+  LocalStorageKeys.PIN_WEB_SEARCH_,
+  LocalStorageKeys.PIN_CODE_INTERPRETER_,
+  LocalStorageKeys.TAB_PRESENCE_,
+] as const;
+
+/** A `LocalStorageKeys` value the client writes with text after it. */
+export type LocalStorageKeyFamily = (typeof LOCAL_STORAGE_KEY_FAMILIES)[number];
+
+/**
+ * Key prefixes a library builds its own keys under, written through the client's write helper and
+ * kept when a session's client state is cleared, each with the reason.
+ */
+export const KEPT_LOCAL_STORAGE_KEY_FAMILIES = {
+  'react-resizable-panels:':
+    "the side panel's layout, saved by react-resizable-panels; a display preference, with no content",
+} as const;
+
+/** A key under one of `KEPT_LOCAL_STORAGE_KEY_FAMILIES`. */
+export type KeptLocalStorageKey = `${keyof typeof KEPT_LOCAL_STORAGE_KEY_FAMILIES}${string}`;
+
+/** Every key the client's write helper takes: a `LocalStorageKeys` value, one of its families, or a kept library key. */
+export type LocalStorageKey =
+  | LocalStorageKeys
+  | `${LocalStorageKeyFamily}${string}`
+  | KeptLocalStorageKey;
 
 export enum ForkOptions {
   /** Key for direct path option */

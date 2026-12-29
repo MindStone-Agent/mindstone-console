@@ -182,9 +182,26 @@ row_reasons() {
   return 0
 }
 
+# J26, Microsoft Teams set up in the Console (MindStone-Agent #405 part 1): the Admin saves the Teams card on
+# Settings, the stub Bot Connector's messages are answered or refused, and the card shows the counts. Native install
+# only (the connector takes a stub only on loopback); in the gate only with UAT_EXPECT_TEAMS_SETUP=1, never in the DEMO
+# SUBSET. Its own two functions, so the other flags' functions are unchanged.
+GATE_OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS} J26"
+GATE_DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED} J26"
+# gate_teams_setup_required <expect_teams_setup 0|1>: " J26" with the flag, else nothing.
+gate_teams_setup_required() {
+  [[ "${1:-0}" == 1 ]] && printf ' J26'
+  return 0
+}
+# gate_teams_setup_uncounted <expect_teams_setup 0|1>: " J26" without the flag, else nothing.
+gate_teams_setup_uncounted() {
+  [[ "${1:-0}" == 1 ]] || printf ' J26'
+  return 0
+}
+
 # J27, the agent's own saves (MindStone-Agent #407): five facts in one message, then a fact from an earlier message.
 # Runs in both install modes, in the gate only with UAT_EXPECT_MEMORY_SAVE=1 (whether the model calls memory_save is
-# the model's call), never in the DEMO SUBSET. Its own two functions, so the flags' functions above are unchanged.
+# the model's call), never in the DEMO SUBSET. Its own two functions, so the other flags' functions are unchanged.
 GATE_OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS} J27"
 GATE_DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED} J27"
 # gate_memory_save_required <expect_memory_save 0|1>: " J27" with the flag, else nothing.

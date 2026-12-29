@@ -15,6 +15,8 @@ import {
   extractBaseURL,
   isUserProvided,
   resolveHeaders,
+  signMindStoneIdentity,
+  loadMindStoneIdentityKey,
   deriveBaseURL,
   logAxiosError,
   inputSchema,
@@ -238,11 +240,19 @@ export async function fetchModels({
     // Resolve template variables (e.g. {{LIBRECHAT_OPENID_ID_TOKEN}}) in the
     // configured headers, mirroring fetchOllamaModels above. Without this,
     // placeholder strings are forwarded literally on the model-fetch path.
-    const resolvedHeaders = resolveHeaders({
-      headers: headers ?? undefined,
-      user: userObject,
-      stripUnresolved: true,
-    });
+    // The resolved map is this call's final one, so the MindStone identity
+    // signature (MindStone-Agent #394) is made over it, with no model: the
+    // model list. A map that forwards no identity gets none.
+    // The signing key leaves process.env before any `${...}` template here is expanded.
+    loadMindStoneIdentityKey();
+    const resolvedHeaders = signMindStoneIdentity(
+      resolveHeaders({
+        headers: headers ?? undefined,
+        user: userObject,
+        stripUnresolved: true,
+      }),
+      { model: null },
+    );
 
     const options: AxiosRequestConfig & {
       headers: Record<string, string>;

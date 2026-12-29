@@ -1,5 +1,6 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
+import { LocalStorageKeys } from 'librechat-data-provider';
 
 import translationEn from './en/translation.json';
 
@@ -173,7 +174,7 @@ function readStoredLanguage() {
     return undefined;
   }
 
-  const raw = localStorage.getItem('lang');
+  const raw = localStorage.getItem(LocalStorageKeys.LANGUAGE);
   if (!raw) {
     return undefined;
   }

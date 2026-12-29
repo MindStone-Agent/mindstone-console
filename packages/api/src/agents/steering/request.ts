@@ -16,6 +16,7 @@ import {
 } from '~/stream/interfaces/IJobStore';
 import { toSteerFileRef, collectFileIds, buildOwnerFilter } from './refs';
 import { GenerationJobManager } from '~/stream/GenerationJobManager';
+import { getOwnedGeneration, isOwnedBy } from '~/user/generations';
 import { isSteeringSupported } from './runtime';
 import { getReferencedQuotes } from '~/utils';
 
@@ -225,14 +226,6 @@ async function resolveSteerFiles(
     resolved.push(ref);
   }
   return { files: resolved, fileIds: ids };
-}
-
-/** Untenanted jobs (pre-multi-tenancy) remain accessible if the userId check passes. */
-function hasTenantMismatch(
-  metadata: { tenantId?: string } | undefined,
-  user: SteerRequestUser,
-): boolean {
-  return metadata?.tenantId != null && metadata.tenantId !== user.tenantId;
 }
 
 /** DELIBERATELY quote-independent and display-metadata-independent: the
@@ -459,13 +452,12 @@ async function handleSteerRequestInternal(
    * lost-ACK proof and the client can resend already-accepted text. The host
    * and request still have to advertise v2 before any receipt surface is
    * touched; the receipt itself then proves that its generation was v2. */
-  const job = await GenerationJobManager.getJob(streamId);
+  /** Someone else's generation reads as no generation, and someone else's receipt as no
+   * receipt, so this route answers both exactly as it answers a missing run. */
+  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);
   if (protocol.value === 2 && typeof clientSteerId === 'string') {
     const receipt = await GenerationJobManager.steering.getReceipt(streamId, clientSteerId);
-    if (receipt != null) {
-      if (receipt.userId !== (user.id ?? '') || hasTenantMismatch(receipt, user)) {
-        return { status: 403, body: { code: 'UNAUTHORIZED' } };
-      }
+    if (receipt != null && isOwnedBy(receipt, user)) {
       /** This is observation of an already-committed action, not a new agent
        * mutation. Re-running mutable agent ACL here can turn a lost 202 into
        * a definite 403 even though the queued words can still apply, causing
@@ -508,15 +500,6 @@ async function handleSteerRequestInternal(
   }
   if (job.status === 'complete' || job.status === 'error' || job.status === 'aborted') {
     return { status: 404, body: { code: 'NO_ACTIVE_RUN' } };
-  }
-  // Job creation always records an owner. Missing/corrupt ownership must fail
-  // closed rather than authorizing anyone who knows the conversation id.
-  if (job.metadata?.userId !== user.id) {
-    logger.warn(`[handleSteerRequest] Unauthorized steer attempt for ${streamId} by ${user.id}`);
-    return { status: 403, body: { code: 'UNAUTHORIZED' } };
-  }
-  if (hasTenantMismatch(job.metadata, user)) {
-    return { status: 403, body: { code: 'UNAUTHORIZED' } };
   }
   if (expectedGeneration.value != null && job.createdAt !== expectedGeneration.value) {
     return { status: 409, body: { code: 'RUN_REPLACED' } };
@@ -581,7 +564,9 @@ async function handleSteerRequestInternal(
    * this replica IS the owner the probe is redundant anyway: the flag it
    * would consult is the one this process already wrote at `createJob`.
    */
-  const owner = wantsPreempt ? ((await GenerationJobManager.getJob(streamId)) ?? job) : job;
+  const owner = wantsPreempt
+    ? ((await getOwnedGeneration(streamId, user, GenerationJobManager)) ?? job)
+    : job;
   /**
    * The re-read may have crossed a replacement. Every guard above — ownership,
    * tenant, paused-state, agent ACL — was evaluated against `job`, so a
@@ -672,8 +657,8 @@ async function handleSteerRequestInternal(
       ) {
         return { status: 409, body: { code: 'STEER_IDEMPOTENCY_CONFLICT' } };
       }
-      if (result.userId !== (user.id ?? '') || hasTenantMismatch(result, user)) {
-        return { status: 403, body: { code: 'UNAUTHORIZED' } };
+      if (!isOwnedBy(result, user)) {
+        return { status: 404, body: { code: 'NO_ACTIVE_RUN' } };
       }
       if (
         expectedGeneration.value != null &&
@@ -708,7 +693,7 @@ async function handleSteerRequestInternal(
      * (agent ACL and attachment resolution can both await). Preserve the
      * paused contract for this same generation: clients queue on 409, while
      * 404 intentionally converts terminal/replaced runs into normal sends. */
-    const liveJob = await GenerationJobManager.getJob(streamId);
+    const liveJob = await getOwnedGeneration(streamId, user, GenerationJobManager);
     if (liveJob?.createdAt === owner.createdAt && liveJob.status === 'requires_action') {
       return { status: 409, body: { code: 'RUN_PAUSED' } };
     }
@@ -856,22 +841,20 @@ async function handleSteerCancelInternal(
 
   const streamId = conversationId;
   const clientSteerId = typeof body.clientSteerId === 'string' ? body.clientSteerId : undefined;
-  const job = await GenerationJobManager.getJob(streamId);
+  /** Someone else's generation reads as no generation, and someone else's receipt as no
+   * receipt, so this route answers both exactly as it answers a missing run. */
+  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);
   let sawReceipt = false;
   const readOwnedReceipt = async (): Promise<SteerReceipt | null | 'unauthorized'> => {
     if (protocol.value !== 2 || clientSteerId == null) {
       return null;
     }
     const receipt = await GenerationJobManager.steering.getReceipt(streamId, clientSteerId);
-    if (receipt == null) {
+    if (receipt == null || !isOwnedBy(receipt, user)) {
       return null;
     }
     sawReceipt = true;
-    if (
-      receipt.userId !== (user.id ?? '') ||
-      hasTenantMismatch(receipt, user) ||
-      receipt.item.steerId !== steerId
-    ) {
+    if (receipt.item.steerId !== steerId) {
       return 'unauthorized';
     }
     return receipt;
@@ -946,13 +929,6 @@ async function handleSteerCancelInternal(
       protocol.value = 1;
     }
     return { status: 200, body: { removed: false } };
-  }
-  if (job.metadata?.userId !== user.id) {
-    logger.warn(`[handleSteerCancel] Unauthorized cancel attempt for ${streamId} by ${user.id}`);
-    return { status: 403, body: { code: 'UNAUTHORIZED' } };
-  }
-  if (hasTenantMismatch(job.metadata, user)) {
-    return { status: 403, body: { code: 'UNAUTHORIZED' } };
   }
   if (expectedGeneration.value != null && job.createdAt !== expectedGeneration.value) {
     return { status: 409, body: { code: 'RUN_REPLACED' } };
@@ -1051,19 +1027,13 @@ async function handleSteerArmInternal(
   }
 
   const streamId = conversationId;
-  const job = await GenerationJobManager.getJob(streamId);
+  /** Someone else's generation reads as no generation: the same `armed: false`. */
+  const job = await getOwnedGeneration(streamId, user, GenerationJobManager);
   if (!job) {
     protocol.value = 1;
     return { status: 200, body: { armed: false } };
   }
   capProtocolToJob(protocol, job);
-  if (job.metadata?.userId !== user.id) {
-    logger.warn(`[handleSteerArm] Unauthorized arm attempt for ${streamId} by ${user.id}`);
-    return { status: 403, body: { code: 'UNAUTHORIZED' } };
-  }
-  if (hasTenantMismatch(job.metadata, user)) {
-    return { status: 403, body: { code: 'UNAUTHORIZED' } };
-  }
   if (expectedGeneration.value != null && job.createdAt !== expectedGeneration.value) {
     return { status: 409, body: { code: 'RUN_REPLACED' } };
   }

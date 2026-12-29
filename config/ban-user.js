@@ -2,9 +2,15 @@ const path = require('path');
 const mongoose = require('mongoose');
 const { User } = require('@librechat/data-schemas').createModels(mongoose);
 const { ViolationTypes } = require('librechat-data-provider');
+const { isEnabled } = require('@librechat/api');
 require('module-alias')({ base: path.resolve(__dirname, '..', 'api') });
 const { askQuestion, silentExit } = require('./helpers');
 const banViolation = require('~/cache/banViolation');
+const {
+  revokeTeamsLink,
+  teamsGatewayConfigured,
+} = require('~/server/services/MindStone/teamsLinks');
+const { pushTeamsAdmins } = require('~/server/services/MindStone/teamsAdmins');
 const connect = require('./connect');
 
 (async () => {
@@ -17,13 +23,18 @@ const connect = require('./connect');
   let email = '';
   let duration = '';
 
-  if (process.argv.length >= 4) {
+  // The email and duration are the arguments that aren't flags (--no-gateway, MindStone-Agent #786).
+  const args = process.argv.slice(2).filter((arg) => !arg.startsWith('--'));
+  if (args.length >= 2) {
     // Check if there are enough command-line arguments.
-    email = process.argv[2];
-    duration = parseInt(process.argv[3]); // Parse the duration as an integer.
+    email = args[0];
+    duration = parseInt(args[1]); // Parse the duration as an integer.
   } else {
-    console.orange('Usage: npm run ban-user <email> <duration>');
+    console.orange('Usage: npm run ban-user <email> <duration> [--no-gateway]');
     console.orange('Note: if you do not pass in the arguments, you will be prompted for them.');
+    console.orange(
+      'Note: without BAN_VIOLATIONS=true no ban is recorded and an Admin stays an Admin in the Console. Its Teams link is still removed and the Teams Admin list sent, so it can no longer decide approvals in Teams.',
+    );
     console.purple('--------------------------');
   }
 
@@ -74,6 +85,43 @@ const connect = require('./connect');
   };
 
   await banViolation(req, res, errorMessage);
+  // banViolation records nothing without BAN_VIOLATIONS (api/cache/banViolation.js). The Teams link and the
+  // Admin list below still go, which is right: the person meant to be banned loses Teams approvals either way.
+  if (!isEnabled(process.env.BAN_VIOLATIONS)) {
+    console.yellow(
+      'BAN_VIOLATIONS is not true, so no ban was recorded and the account keeps its Console access. Its Teams link is still removed.',
+    );
+  }
+
+  // MindStone-Agent #786: a banned account's Teams link goes too, as the account itself, so a banned Admin
+  // can't decide approvals in Teams. The ban stands either way; the script ends non-zero when the link's
+  // removal isn't confirmed. Without the gateway's settings here it ends non-zero too, unless
+  // --no-gateway says this Console has no gateway (and so no Teams links).
+  const uid = user._id.toString();
+  if (!teamsGatewayConfigured()) {
+    if (!process.argv.includes('--no-gateway')) {
+      console.red(
+        `The account is banned, but MINDSTONE_GATEWAY_URL, MINDSTONE_GATEWAY_TOKEN or MINDSTONE_ADMIN_TOKEN isn't set here, so its Teams link can't be removed. Run this where the Console's gateway settings are set, or remove the link as an Admin (DELETE /admin/teams/links/${uid} on the gateway). Pass --no-gateway when this Console has no gateway.`,
+      );
+      silentExit(1);
+      return;
+    }
+  } else {
+    const revoked = await revokeTeamsLink({ targetId: uid, targetRole: user.role });
+    // The Teams Admin list leaves out a banned account: pushed once, whatever the revoke answered.
+    if ((await pushTeamsAdmins({ requireLeader: false })) === 'failed') {
+      console.yellow(
+        "The Teams Admin list couldn't be sent to the gateway now. The running Console sends it again within a minute.",
+      );
+    }
+    if (!revoked) {
+      console.red(
+        `The account is banned, but its Teams link couldn't be removed on the gateway. Run this again, or remove it as an Admin: DELETE /admin/teams/links/${uid}.`,
+      );
+      silentExit(1);
+      return;
+    }
+  }
 
   silentExit(0);
 })();
