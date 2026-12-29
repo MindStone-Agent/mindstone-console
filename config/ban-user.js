@@ -91,12 +91,12 @@ const connect = require('./connect');
   // Admin list below still go, which is right: the person meant to be banned loses Teams approvals either way.
   if (!isEnabled(process.env.BAN_VIOLATIONS)) {
     console.yellow(
-      'BAN_VIOLATIONS is not true, so no ban was recorded and the account keeps its Console access. Its Teams link is still removed.',
+      'BAN_VIOLATIONS is not true, so no ban was recorded and the account keeps its Console access. The script still goes on to remove its Teams link.',
     );
   }
   if (ban === 'failed') {
     console.red(
-      "The ban couldn't be recorded: the ban store couldn't be written, so the account isn't banned and keeps its Console access. Its Teams link is still removed. Run this again once the ban store can be written.",
+      "The ban couldn't be recorded: the ban store couldn't be written, so the account isn't banned and keeps its Console access. The script still goes on to remove its Teams link. Run this again once the ban store can be written.",
     );
   }
   // Said only when a ban was written.

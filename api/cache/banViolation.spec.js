@@ -165,4 +165,33 @@ describe('banViolation', () => {
     await banViolation(req, res, errorMessage);
     expect(errorMessage.ban).toBeFalsy();
   });
+
+  it("DR1: answers 'written' once the account's ban is written, 'failed' when that write fails, and nothing when it bans no one", async () => {
+    const { breakBanStore, mendBanStore, banLogRecordOf } = require('~/test/banStoreDown');
+    const crossing = () => ({ ...errorMessage, prev_count: 19, violation_count: 20 });
+    await expect(banViolation(req, res, crossing())).resolves.toBe('written');
+    // The account's record can't be written, the address's still can: the answer is the account's.
+    breakBanStore({ keys: banLogRecordOf(errorMessage.user_id), writes: true, reads: false });
+    try {
+      await expect(banViolation(req, res, crossing())).resolves.toBe('failed');
+    } finally {
+      mendBanStore();
+    }
+    const noThreshold = { ...errorMessage, prev_count: 1, violation_count: 2 };
+    await expect(banViolation(req, res, noThreshold)).resolves.toBeUndefined();
+    await expect(banViolation(req, res, { ...crossing(), duration: -1 })).resolves.toBeUndefined();
+    await expect(banViolation(req, res, null)).resolves.toBeUndefined();
+    // With bans off: the module reads BAN_VIOLATIONS when it loads.
+    const saved = process.env.BAN_VIOLATIONS;
+    process.env.BAN_VIOLATIONS = 'false';
+    let bansOff;
+    try {
+      jest.isolateModules(() => {
+        bansOff = require('./banViolation');
+      });
+    } finally {
+      process.env.BAN_VIOLATIONS = saved;
+    }
+    await expect(bansOff(req, res, crossing())).resolves.toBeUndefined();
+  });
 });

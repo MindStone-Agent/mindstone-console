@@ -173,6 +173,18 @@ describe('Ban user CLI and the Teams link (MindStone-Agent #786)', () => {
     ]).toEqual([false, true]);
   });
 
+  it('DR2: a ban that could not be recorded still removes the Teams link and pushes the list, then exits non-zero', async () => {
+    mockBanViolation.mockResolvedValueOnce('failed');
+    expect(await runCli()).toBe(1);
+    expect(mockRevokeTeamsLink).toHaveBeenCalledWith({ targetId: USER_ID, targetRole: 'ADMIN' });
+    expect(mockPushTeamsAdmins).toHaveBeenCalledTimes(1);
+    const said = JSON.stringify(console.log.mock.calls);
+    expect([
+      said.includes("The ban couldn't be recorded"),
+      said.includes('The account is banned'),
+    ]).toEqual([true, false]);
+  });
+
   it('a list push that fails says so, and does not fail a ban whose link was removed', async () => {
     mockPushTeamsAdmins.mockResolvedValueOnce('failed');
     expect(await runCli()).toBe(0);

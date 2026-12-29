@@ -66,6 +66,14 @@ const BAN_USER_SPEC = {
   cwd: join(ROOT, 'config'),
   spec: '__tests__/ban-user.banStore.spec.js',
 };
+const BAN_USER_MOCKED_SPEC = {
+  cwd: join(ROOT, 'config'),
+  spec: '__tests__/ban-user.spec.js',
+};
+const BAN_SPEC = {
+  cwd: join(ROOT, 'api'),
+  spec: 'cache/banViolation.spec.js',
+};
 const USERS_SPEC = {
   cwd: join(ROOT, 'api'),
   spec: 'server/routes/__tests__/mindstoneUsers.spec.js',
@@ -97,6 +105,10 @@ const TR12 = `${Q} TR12: a revoke confirmed after the link routes' gateway timeo
 const BU = 'the ban-user CLI and the ban store (BAN_VIOLATIONS on)';
 const TU1 = `${BU} TU1: an account whose id is an ObjectId gets a ban record keyed by its id as a string, and a ban check on it then refuses`;
 const TU2 = `${BU} TU2: a ban the store can't write ends the script non-zero, saying the ban wasn't recorded`;
+const DR1 =
+  "banViolation DR1: answers 'written' once the account's ban is written, 'failed' when that write fails, and nothing when it bans no one";
+const DR2 =
+  'Ban user CLI and the Teams link (MindStone-Agent #786) DR2: a ban that could not be recorded still removes the Teams link and pushes the list, then exits non-zero';
 const TL1 =
   "the Teams link routes (MindStone-Agent #491) TL1: every link route waits on the gateway for LINK_ROUTE_TIMEOUT_MS, the wait the ban's revoke queue is sized from";
 const TF5 =
@@ -372,6 +384,52 @@ const MUTANTS = [
     replace: "  return 'written';",
     run: BAN_USER_SPEC,
     kills: [TU2],
+  },
+  {
+    id: 'MBU3b',
+    name: 'banViolation answers that a ban was written when its write failed (its own spec)',
+    file: BAN,
+    find: "  return accountWritten ? 'written' : 'failed';",
+    replace: "  return 'written';",
+    run: BAN_SPEC,
+    kills: [DR1],
+  },
+  {
+    id: 'MHM1',
+    name: "banViolation answers 'written' with bans off",
+    file: BAN,
+    find: '  if (!isEnabled(BAN_VIOLATIONS)) {\n    return;\n  }',
+    replace: "  if (!isEnabled(BAN_VIOLATIONS)) {\n    return 'written';\n  }",
+    run: BAN_SPEC,
+    kills: [DR1],
+  },
+  {
+    id: 'MHM2',
+    name: "banViolation answers 'written' when no threshold is crossed",
+    file: BAN,
+    find: '  if (prevThreshold >= currentThreshold) {\n    return;\n  }',
+    replace: "  if (prevThreshold >= currentThreshold) {\n    return 'written';\n  }",
+    run: BAN_SPEC,
+    kills: [DR1],
+  },
+  {
+    id: 'MHM3',
+    name: "banViolation answers 'written' for a soft ban (no duration)",
+    file: BAN,
+    find: '  if (duration <= 0) {\n    return;\n  }',
+    replace: "  if (duration <= 0) {\n    return 'written';\n  }",
+    run: BAN_SPEC,
+    kills: [DR1],
+  },
+  {
+    id: 'MHM4',
+    name: "ban-user exits as soon as the ban couldn't be written, before the Teams link",
+    file: BAN_USER,
+    find: '  // Said only when a ban was written.\n',
+    replace:
+      "  if (ban === 'failed') {\n    silentExit(1);\n    return;\n  }\n  // Said only when a ban was written.\n",
+    run: BAN_USER_MOCKED_SPEC,
+    kills: [DR2],
   },
   {
     id: 'MTL1',
