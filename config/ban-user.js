@@ -145,8 +145,8 @@ const connect = require('./connect');
     ? 'the gateway confirmed its Teams link is removed.'
     : 'no Teams link was removed (--no-gateway).';
   // The duration is in milliseconds on the command line and in minutes at the prompt.
-  const length =
-    duration < 60000 ? `${duration} ms` : `${Number((duration / 60000).toFixed(2))} minutes`;
+  const mins = Number((duration / 60000).toFixed(2));
+  const length = duration < 60000 ? `${duration} ms` : `${mins} minute${mins === 1 ? '' : 's'}`;
   if (banWritten) {
     console.green(`The account is banned for ${length}, and ${linkDone}`);
   } else if (!bansOn) {
