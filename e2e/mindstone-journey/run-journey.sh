@@ -80,6 +80,8 @@ EXPECT_SHELL_TOOLS="${UAT_EXPECT_SHELL_TOOLS:-0}"
 # J26 (Microsoft Teams set up in the Console, MindStone-Agent #405 part 1) is in the gate only with
 # UAT_EXPECT_TEAMS_SETUP=1. It runs natively only, against the stub Bot Connector this script starts.
 EXPECT_TEAMS_SETUP="${UAT_EXPECT_TEAMS_SETUP:-0}"
+# J27 (the agent's own saves, MindStone-Agent #407) is in the gate only with UAT_EXPECT_MEMORY_SAVE=1.
+EXPECT_MEMORY_SAVE="${UAT_EXPECT_MEMORY_SAVE:-0}"
 # The user journeys (MindStone-Agent #387, scaffolding #388): J17 to J25, each in the gate only with its flag, run on
 # the stack install only (lib/gate.sh GATE_USER_JOURNEYS). J0, the scaffolding's own journey, is required on the stack
 # install, and so is J16, the Users journey (console #160), which UAT_EXPECT_USERS=1 requires on any install
@@ -89,13 +91,13 @@ USER_JOURNEY_VALUES=()
 for f in ${USER_JOURNEY_FLAGS}; do USER_JOURNEY_VALUES+=("${!f:-0}"); done
 EXPECT_USERS="${UAT_EXPECT_USERS:-0}"
 # Every row the gate needs, each exactly once and each PASS.
-REQUIRED_STEPS="$(gate_required_steps "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_required "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_required "${INSTALL_MODE}" "${EXPECT_USERS}")$(gate_teams_setup_required "${EXPECT_TEAMS_SETUP}")"
+REQUIRED_STEPS="$(gate_required_steps "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_required "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_required "${INSTALL_MODE}" "${EXPECT_USERS}")$(gate_teams_setup_required "${EXPECT_TEAMS_SETUP}")$(gate_memory_save_required "${EXPECT_MEMORY_SAVE}")"
 # The demo subset: everything but the features still being built (J7 Skill Builder, J8 persona drafting).
 # J9 (memory recall across chats) is on the demo path, so it stays in: while it is PENDING, the subset is NOT PASSED.
 DEMO_STEPS="$(gate_demo_steps)"
 OPTIONAL_STEPS="${GATE_OPTIONAL_STEPS}"
 # The steps each verdict leaves out, Playwright's exit and stalls included.
-GATE_UNCOUNTED="$(gate_uncounted "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_uncounted "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_uncounted "${INSTALL_MODE}" "${EXPECT_USERS}")$(gate_teams_setup_uncounted "${EXPECT_TEAMS_SETUP}")"
+GATE_UNCOUNTED="$(gate_uncounted "${EXPECT_ENTERPRISE}" "${EXPECT_PERSONA_BUILDER}" "${EXPECT_SETTINGS_PARITY}" "${EXPECT_USAGE}" "${EXPECT_SHELL_TOOLS}")$(gate_user_uncounted "${INSTALL_MODE}" "${USER_JOURNEY_VALUES[@]}")$(gate_users_uncounted "${INSTALL_MODE}" "${EXPECT_USERS}")$(gate_teams_setup_uncounted "${EXPECT_TEAMS_SETUP}")$(gate_memory_save_uncounted "${EXPECT_MEMORY_SAVE}")"
 DEMO_UNCOUNTED="${GATE_DEMO_UNCOUNTED}"
 T0=$(date +%s)
 GW_PORT=""
@@ -175,6 +177,7 @@ esac
 [[ "${EXPECT_USAGE}" == 0 || "${EXPECT_USAGE}" == 1 ]] || die "UAT_EXPECT_USAGE must be 0 or 1, not ${EXPECT_USAGE}"
 [[ "${EXPECT_SHELL_TOOLS}" == 0 || "${EXPECT_SHELL_TOOLS}" == 1 ]] || die "UAT_EXPECT_SHELL_TOOLS must be 0 or 1, not ${EXPECT_SHELL_TOOLS}"
 [[ "${EXPECT_TEAMS_SETUP}" == 0 || "${EXPECT_TEAMS_SETUP}" == 1 ]] || die "UAT_EXPECT_TEAMS_SETUP must be 0 or 1, not ${EXPECT_TEAMS_SETUP}"
+[[ "${EXPECT_MEMORY_SAVE}" == 0 || "${EXPECT_MEMORY_SAVE}" == 1 ]] || die "UAT_EXPECT_MEMORY_SAVE must be 0 or 1, not ${EXPECT_MEMORY_SAVE}"
 for f in ${USER_JOURNEY_FLAGS}; do
   [[ "${!f:-0}" == 0 || "${!f:-0}" == 1 ]] || die "${f} must be 0 or 1, not ${!f}"
 done
@@ -636,6 +639,9 @@ summary() {
   local j26_status j26_line
   j26_status=$(awk -F'\t' '$1=="J26"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
   j26_line="J26 Microsoft Teams set up in the Console (Settings, the stub Bot Connector): ${j26_status:-MISSING}; $([[ "${EXPECT_TEAMS_SETUP}" == 1 ]] && echo "in the gate (UAT_EXPECT_TEAMS_SETUP=1)" || echo "not in the gate (set UAT_EXPECT_TEAMS_SETUP=1 to require it)"); native install only; never in the DEMO SUBSET"
+  local j27_status j27_line
+  j27_status=$(awk -F'\t' '$1=="J27"{print $2; exit}' "${STEPS_TSV}" 2>/dev/null)
+  j27_line="J27 the agent saves what it is told (five facts, then from an earlier message): ${j27_status:-MISSING}; $([[ "${EXPECT_MEMORY_SAVE}" == 1 ]] && echo "in the gate (UAT_EXPECT_MEMORY_SAVE=1)" || echo "not in the gate (set UAT_EXPECT_MEMORY_SAVE=1 to require it)"); never in the DEMO SUBSET"
   j12_line="J12 settings parity (every setup choice on Settings): ${j12_status:-MISSING}; $([[ "${EXPECT_SETTINGS_PARITY}" == 1 ]] && echo "in the gate (UAT_EXPECT_SETTINGS_PARITY=1)" || echo "not in the gate (set UAT_EXPECT_SETTINGS_PARITY=1 to require it)"); never in the DEMO SUBSET"
 
   if [[ -f "${EVIDENCE}/findings.md" ]]; then
@@ -677,6 +683,7 @@ summary() {
   log "$(colour_for "${j14_status:-MISSING}")${j14_line}${c_reset}"
   log "$(colour_for "${j15_status:-MISSING}")${j15_line}${c_reset}"
   log "$(colour_for "${j26_status:-MISSING}")${j26_line}${c_reset}"
+  log "$(colour_for "${j27_status:-MISSING}")${j27_line}${c_reset}"
   log "$(colour_for "${j0_status:-MISSING}")${j0_line}${c_reset}"
   log "$(colour_for "${j16_status:-MISSING}")${j16_line}${c_reset}"
   local ran_by="${UAT_RAN_BY:-unnamed (set UAT_RAN_BY)}"
@@ -708,6 +715,9 @@ summary() {
     echo "**${j15_line}.**"
     echo
     echo "**${j26_line}.**"
+    echo
+    echo "**${j27_line}.**"
+    echo
     echo "**${j0_line}.**"
     echo
     echo "**${j16_line}.**"
@@ -742,6 +752,7 @@ summary() {
     echo "- settings parity expected: $([[ "${EXPECT_SETTINGS_PARITY}" == 1 ]] && echo '**yes** (`UAT_EXPECT_SETTINGS_PARITY=1`: J12 is in the gate and FAILs without "Your setup" on Settings)' || echo 'no (`UAT_EXPECT_SETTINGS_PARITY` unset: J12 is PENDING without "Your setup" on Settings, and not in the gate)')"
     echo "- shell tools expected: $([[ "${EXPECT_SHELL_TOOLS}" == 1 ]] && echo '**yes** (`UAT_EXPECT_SHELL_TOOLS=1`: J15 is in the gate and FAILs without Shell tools on Settings)' || echo 'no (`UAT_EXPECT_SHELL_TOOLS` unset: J15 is PENDING without Shell tools on Settings, and not in the gate)')"
     echo "- Teams setup expected: $([[ "${EXPECT_TEAMS_SETUP}" == 1 ]] && echo '**yes** (`UAT_EXPECT_TEAMS_SETUP=1`: J26 is in the gate and FAILs without the Teams card, off the native install, or without the stub Bot Connector)' || echo 'no (`UAT_EXPECT_TEAMS_SETUP` unset: J26 is PENDING without the Teams card, and not in the gate)')"
+    echo "- memory saves expected: $([[ "${EXPECT_MEMORY_SAVE}" == 1 ]] && echo '**yes** (`UAT_EXPECT_MEMORY_SAVE=1`: J27 is in the gate and FAILs unless five facts in one message are all saved and a fact from an earlier message is saved from it)' || echo 'no (`UAT_EXPECT_MEMORY_SAVE` unset: J27 runs, and is not in the gate)')"
     echo "- user journeys expected: $(user_journeys_on)"
     echo "- usage report expected: $([[ "${EXPECT_USAGE}" == 1 ]] && echo '**yes** (`UAT_EXPECT_USAGE=1`: J14 is in the gate and FAILs without the usage report)' || echo 'no (`UAT_EXPECT_USAGE` unset: J14 is PENDING without the usage report, and not in the gate)')"
     [[ "${MSA_REPO}" != "${MSA_REPO_DEFAULT}" ]] && echo "- **MindStone-Agent repo overridden:** \`${MSA_REPO}\` (install.sh from \`${MSA_RAW}\`)"
@@ -821,6 +832,7 @@ CONSOLE_URL="http://localhost:${CONSOLE_PORT}"
   echo "expect_usage=${EXPECT_USAGE}"
   echo "expect_shell_tools=${EXPECT_SHELL_TOOLS}"
   echo "expect_teams_setup=${EXPECT_TEAMS_SETUP}"
+  echo "expect_memory_save=${EXPECT_MEMORY_SAVE}"
   for f in ${USER_JOURNEY_FLAGS}; do printf '%s=%s\n' "$(printf '%s' "${f#UAT_}" | tr 'A-Z' 'a-z')" "${!f:-0}"; done
   echo "selftest_break_scaffold=${UAT_SELFTEST_BREAK_SCAFFOLD:-0}"
   echo "j0_session_trail=${UAT_J0_SESSION_TRAIL:-0}"
@@ -1331,7 +1343,9 @@ CURRENT_STEP=X5
 # And the reply wait every chat step uses (console #198): done is read from the Console's generation state, the
 # turn is this one, and an unreadable turn status never passes (lib/reply-wait.selftest.mjs); each of its rules
 # broken must fail the case named for it (lib/reply-wait.mutation.mjs).
-x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0; x5_uj=0; x5_sh=0; x5_sr=0; x5_ln=0; x5_ar=0; x5_sf=0; x5_teams=0; x5_rw=0; x5_db=0; x5_sig=0
+# And J27's judging: the agent's own saves, a save from an earlier message, the per-turn cap, and its flag's gate
+# wiring (lib/agent-saves.selftest.mjs).
+x5_screen=0; x5_stall=0; x5_ent=0; x5_pb=0; x5_sp=0; x5_uj=0; x5_sh=0; x5_sr=0; x5_ln=0; x5_ar=0; x5_sf=0; x5_teams=0; x5_rw=0; x5_db=0; x5_sig=0; x5_as=0
 NODE_PATH="${PW_NODE_PATH}" node "${HERE}/lib/screen-check.selftest.mjs" >"${LOG_DIR}/screen-check-selftest.log" 2>&1 || x5_screen=$?
 NODE_PATH="${PW_NODE_PATH}" UAT_PORT_MIN="${PORT_MIN}" UAT_PORT_MAX="${PORT_MAX}" \
   node "${HERE}/lib/stall.selftest.mjs" >"${LOG_DIR}/stall-selftest.log" 2>&1 || x5_stall=$?
@@ -1349,10 +1363,11 @@ node "${HERE}/lib/teams-setup.selftest.mjs" >"${LOG_DIR}/teams-setup-selftest.lo
 { node "${HERE}/lib/reply-wait.selftest.mjs" && node "${HERE}/lib/reply-wait.mutation.mjs"; } >"${LOG_DIR}/reply-wait-selftest.log" 2>&1 || x5_rw=$?
 { node "${HERE}/lib/doctor-before-setup.selftest.mjs" && node "${HERE}/lib/doctor-before-setup.mutation.mjs" && bash "${HERE}/lib/setup-module-state.selftest.sh"; } >"${LOG_DIR}/doctor-before-setup-selftest.log" 2>&1 || x5_db=$?
 node "${HERE}/lib/sign-identity.selftest.mjs" >"${LOG_DIR}/sign-identity-selftest.log" 2>&1 || x5_sig=$?
-x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-evidence-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-restore-selftest.log"); $(tail -n 1 "${LOG_DIR}/locator-names-selftest.log"); $(tail -n 1 "${LOG_DIR}/advanced-restore-selftest.log"); $(tail -n 1 "${LOG_DIR}/stack-files-selftest.log"); $(tail -n 1 "${LOG_DIR}/teams-setup-selftest.log"); $(tail -n 1 "${LOG_DIR}/reply-wait-selftest.log"); $(tail -n 1 "${LOG_DIR}/doctor-before-setup-selftest.log"); $(tail -n 1 "${LOG_DIR}/sign-identity-selftest.log")"
-x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/shell-evidence-selftest.log"), $(rel "${LOG_DIR}/shell-restore-selftest.log"), $(rel "${LOG_DIR}/locator-names-selftest.log"), $(rel "${LOG_DIR}/advanced-restore-selftest.log"), $(rel "${LOG_DIR}/stack-files-selftest.log"), $(rel "${LOG_DIR}/teams-setup-selftest.log"), $(rel "${LOG_DIR}/reply-wait-selftest.log"), $(rel "${LOG_DIR}/doctor-before-setup-selftest.log"), $(rel "${LOG_DIR}/sign-identity-selftest.log")"
-if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_sh}" == 0 && "${x5_sr}" == 0 && "${x5_ln}" == 0 && "${x5_ar}" == 0 && "${x5_sf}" == 0 && "${x5_teams}" == 0 && "${x5_rw}" == 0 && "${x5_db}" == 0 && "${x5_sig}" == 0 ]]; then
-  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate; J16 FAIL or MISSING fails the stack gate), J15's (a miss is classified as no bash call, output differs, or refused; a step that failed part-way puts back only what changed), the button locators' (every literal name is exact, or its line says why not), the grant-backed restores' (a restore refused for advanced settings is written under a grant, undone and read back after; a grant left on is reported), J26's (a saved secret in the config, a reply to a refused sender or missing counts fail) and J13 N7's stack-mode write (the exact docker compose exec, the text on stdin as given, paths outside the data dir refused, a failed exec throws) and the reply wait's (a disconnect snapshot on one poll is not an end; an earlier turn with the same text is never this one; an unreadable turn status never passes; a thrown wait is recorded; each rule broken fails its case) and S2's doctor judging (the doctor is judged first: only the documented pre-setup failure passes, whether or not the gateway can be read; any other failure, a second one or another title fails; a Result: ok passes only when the running gateway has no setup-incomplete module, and fails closed only when that is unknown; each rule broken fails its named case; the stack-mode read's exact docker compose exec and exit-status meanings) and the harness's identity signer (every contract test vector byte for byte; the query and body bound; nothing signed without a key)" \
+node "${HERE}/lib/agent-saves.selftest.mjs" >"${LOG_DIR}/agent-saves-selftest.log" 2>&1 || x5_as=$?
+x5_notes="$(tail -n 1 "${LOG_DIR}/screen-check-selftest.log"); $(tail -n 1 "${LOG_DIR}/stall-selftest.log"); $(tail -n 1 "${LOG_DIR}/enterprise-selftest.log"); $(tail -n 1 "${LOG_DIR}/persona-builder-selftest.log"); $(tail -n 1 "${LOG_DIR}/settings-parity-selftest.log"); $(tail -n 1 "${LOG_DIR}/user-journey-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-evidence-selftest.log"); $(tail -n 1 "${LOG_DIR}/shell-restore-selftest.log"); $(tail -n 1 "${LOG_DIR}/locator-names-selftest.log"); $(tail -n 1 "${LOG_DIR}/advanced-restore-selftest.log"); $(tail -n 1 "${LOG_DIR}/stack-files-selftest.log"); $(tail -n 1 "${LOG_DIR}/teams-setup-selftest.log"); $(tail -n 1 "${LOG_DIR}/reply-wait-selftest.log"); $(tail -n 1 "${LOG_DIR}/doctor-before-setup-selftest.log"); $(tail -n 1 "${LOG_DIR}/sign-identity-selftest.log"); $(tail -n 1 "${LOG_DIR}/agent-saves-selftest.log")"
+x5_evidence="$(rel "${LOG_DIR}/screen-check-selftest.log"), $(rel "${LOG_DIR}/stall-selftest.log"), $(rel "${LOG_DIR}/enterprise-selftest.log"), $(rel "${LOG_DIR}/persona-builder-selftest.log"), $(rel "${LOG_DIR}/settings-parity-selftest.log"), $(rel "${LOG_DIR}/user-journey-selftest.log"), $(rel "${LOG_DIR}/shell-evidence-selftest.log"), $(rel "${LOG_DIR}/shell-restore-selftest.log"), $(rel "${LOG_DIR}/locator-names-selftest.log"), $(rel "${LOG_DIR}/advanced-restore-selftest.log"), $(rel "${LOG_DIR}/stack-files-selftest.log"), $(rel "${LOG_DIR}/teams-setup-selftest.log"), $(rel "${LOG_DIR}/reply-wait-selftest.log"), $(rel "${LOG_DIR}/doctor-before-setup-selftest.log"), $(rel "${LOG_DIR}/sign-identity-selftest.log"), $(rel "${LOG_DIR}/agent-saves-selftest.log")"
+if [[ "${x5_screen}" == 0 && "${x5_stall}" == 0 && "${x5_ent}" == 0 && "${x5_pb}" == 0 && "${x5_sp}" == 0 && "${x5_uj}" == 0 && "${x5_sh}" == 0 && "${x5_sr}" == 0 && "${x5_ln}" == 0 && "${x5_ar}" == 0 && "${x5_sf}" == 0 && "${x5_teams}" == 0 && "${x5_rw}" == 0 && "${x5_db}" == 0 && "${x5_sig}" == 0 && "${x5_as}" == 0 ]]; then
+  record X5 PASS "the on-screen check's self-test (a reply only in the user's bubble, or hidden, is not found), the stall self-test (no answer is a named STALL, within its timeout), J11's (the stub endpoint takes only its key, and logs none), J10's (a private KB recalled under another persona fails the isolation check), J12's (old vectors left behind by a silent embedding change fail; the chat must run on the model chosen on Settings) and the user journeys' (a broken probe assertion fails; a user-journey flag for an unwritten journey fails the gate; J16 FAIL or MISSING fails the stack gate), J15's (a miss is classified as no bash call, output differs, or refused; a step that failed part-way puts back only what changed), the button locators' (every literal name is exact, or its line says why not), the grant-backed restores' (a restore refused for advanced settings is written under a grant, undone and read back after; a grant left on is reported), J26's (a saved secret in the config, a reply to a refused sender or missing counts fail) and J13 N7's stack-mode write (the exact docker compose exec, the text on stdin as given, paths outside the data dir refused, a failed exec throws) and the reply wait's (a disconnect snapshot on one poll is not an end; an earlier turn with the same text is never this one; an unreadable turn status never passes; a thrown wait is recorded; each rule broken fails its case) and S2's doctor judging (the doctor is judged first: only the documented pre-setup failure passes, whether or not the gateway can be read; any other failure, a second one or another title fails; a Result: ok passes only when the running gateway has no setup-incomplete module, and fails closed only when that is unknown; each rule broken fails its named case; the stack-mode read's exact docker compose exec and exit-status meanings) and the harness's identity signer (every contract test vector byte for byte; the query and body bound; nothing signed without a key) and J27's (a capped, misattributed or unsaved save fails)" \
     "${x5_evidence}" "${x5_notes}"
 else
   x5_failed=()
@@ -1371,6 +1386,7 @@ else
   [[ "${x5_rw}" == 0 ]] || x5_failed+=("the reply wait failed its self-test or its mutation check (lib/reply-wait.selftest.mjs, lib/reply-wait.mutation.mjs)")
   [[ "${x5_db}" == 0 ]] || x5_failed+=("S2's doctor judging or its stack-mode module read failed its self-test or mutation check (lib/doctor-before-setup.selftest.mjs, lib/doctor-before-setup.mutation.mjs, lib/setup-module-state.selftest.sh)")
   [[ "${x5_sig}" == 0 ]] || x5_failed+=("the harness's identity signer failed its self-test (lib/sign-identity.selftest.mjs)")
+  [[ "${x5_as}" == 0 ]] || x5_failed+=("J27's judging failed its self-test (lib/agent-saves.selftest.mjs)")
   record X5 FAIL "$(IFS=';'; echo "${x5_failed[*]}" | sed 's/;/; /g')" "${x5_evidence}" "${x5_notes}"
 fi
 CURRENT_STEP=J
@@ -1494,6 +1510,7 @@ set +e
   UAT_EXPECT_SHELL_TOOLS="${EXPECT_SHELL_TOOLS}" \
   UAT_EXPECT_USERS="${EXPECT_USERS}" \
   UAT_EXPECT_TEAMS_SETUP="${EXPECT_TEAMS_SETUP}" \
+  UAT_EXPECT_MEMORY_SAVE="${EXPECT_MEMORY_SAVE}" \
   UAT_TEAMS_STUB_URL="${TEAMS_STUB_URL}" \
   UAT_TEAMS_APP_ID="${TEAMS_APP_ID}" \
   UAT_TEAMS_SECRET_FILE="${SECRETS_DIR}/teams-app-secret" \
