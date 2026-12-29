@@ -12,7 +12,9 @@
  * - a gateway without its admin API enabled confirms no Teams link change, for each caller: the ban's
  *   revoke, Disable, Delete and a move away from Admin (services/MindStone/teamsLinks.js);
  * - the ban-user script records the ban under the account's id as a string, and exits non-zero when the
- *   ban can't be written (config/ban-user.js, banViolation's answer).
+ *   ban can't be written (config/ban-user.js, banViolation's answer);
+ * - the ban-user script decides its ban at any configured BAN_INTERVAL (banViolation's own interval), exits
+ *   non-zero with bans on whenever no ban was written, and ends with one line saying what was done.
  *
  * Each mutant breaks one part in the real code; a test named for it must then fail on an assertion. A mutant
  * counts as killed only when all of this holds:
@@ -70,6 +72,10 @@ const BAN_USER_MOCKED_SPEC = {
   cwd: join(ROOT, 'config'),
   spec: '__tests__/ban-user.spec.js',
 };
+const BAN_USER_INTERVAL_SPEC = {
+  cwd: join(ROOT, 'config'),
+  spec: '__tests__/ban-user.banInterval.spec.js',
+};
 const BAN_SPEC = {
   cwd: join(ROOT, 'api'),
   spec: 'cache/banViolation.spec.js',
@@ -105,6 +111,13 @@ const TR12 = `${Q} TR12: a revoke confirmed after the link routes' gateway timeo
 const BU = 'the ban-user CLI and the ban store (BAN_VIOLATIONS on)';
 const TU1 = `${BU} TU1: an account whose id is an ObjectId gets a ban record keyed by its id as a string, and a ban check on it then refuses`;
 const TU2 = `${BU} TU2: a ban the store can't write ends the script non-zero, saying the ban wasn't recorded`;
+const BI = 'the ban-user CLI at each BAN_INTERVAL (BAN_VIOLATIONS on)';
+const BI3 = `${BI} BI3: BAN_INTERVAL 21: the ban is written, the account refused, its sessions removed, and the script says so and exits 0`;
+const BI4 = `${BI} BI4: BAN_INTERVAL 100: the ban is written, the account refused, its sessions removed, and the script says so and exits 0`;
+const BUM = 'Ban user CLI and the Teams link (MindStone-Agent #786)';
+const BI6 = `${BUM} BI6: with bans on, a ban that was not decided says so plainly, still removes the Teams link, and exits non-zero`;
+const BI7 = `${BUM} BI7: a written ban whose Teams link the gateway confirmed removed ends with one line saying both, and exits 0`;
+const BI8 = `${BUM} BI8: with bans off, the last line says plainly that no ban was recorded because bans are off, and the script exits 0`;
 const DR1 =
   "banViolation DR1: answers 'written' once the account's ban is written, 'failed' when that write fails, and nothing when it bans no one";
 const DR2 =
@@ -371,7 +384,7 @@ const MUTANTS = [
     id: 'MBU2',
     name: "ban-user exits 0 when the ban couldn't be written",
     file: BAN_USER,
-    find: "  silentExit(ban === 'failed' ? 1 : 0);",
+    find: '  silentExit(bansOn && !banWritten ? 1 : 0);',
     replace: '  silentExit(0);',
     run: BAN_USER_SPEC,
     kills: [TU2],
@@ -393,6 +406,42 @@ const MUTANTS = [
     replace: "  return 'written';",
     run: BAN_SPEC,
     kills: [DR1],
+  },
+  {
+    id: 'MBI1',
+    name: 'ban-user reports a fixed violation count (20), not one threshold at the configured BAN_INTERVAL',
+    file: BAN_USER,
+    find: '    violation_count: banViolation.banInterval,',
+    replace: '    violation_count: 20,',
+    run: BAN_USER_INTERVAL_SPEC,
+    kills: [BI3, BI4],
+  },
+  {
+    id: 'MBI2',
+    name: 'ban-user exits non-zero only when the ban store failed, not when bans are on and no ban was decided',
+    file: BAN_USER,
+    find: '  silentExit(bansOn && !banWritten ? 1 : 0);',
+    replace: "  silentExit(ban === 'failed' ? 1 : 0);",
+    run: BAN_USER_MOCKED_SPEC,
+    kills: [BI6],
+  },
+  {
+    id: 'MBI3',
+    name: "ban-user's last line is left out when the ban was written",
+    file: BAN_USER,
+    find: '    console.green(`The account is banned for ${length}, and ${linkDone}`);\n',
+    replace: '',
+    run: BAN_USER_MOCKED_SPEC,
+    kills: [BI7],
+  },
+  {
+    id: 'MBI4',
+    name: "ban-user's last line with bans off doesn't say bans are off",
+    file: BAN_USER,
+    find: 'No ban was recorded: bans are off (BAN_VIOLATIONS), so the account keeps its Console access; ${linkDone}',
+    replace: 'No ban was recorded, so the account keeps its Console access; ${linkDone}',
+    run: BAN_USER_MOCKED_SPEC,
+    kills: [BI8],
   },
   {
     id: 'MHM1',

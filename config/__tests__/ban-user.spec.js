@@ -192,4 +192,78 @@ describe('Ban user CLI and the Teams link (MindStone-Agent #786)', () => {
       "The Teams Admin list couldn't be sent to the gateway now",
     );
   });
+
+  /** Runs the CLI with BAN_VIOLATIONS set to `value` (undefined: unset), then puts it back. */
+  const withBans = async (value) => {
+    const saved = process.env.BAN_VIOLATIONS;
+    if (value === undefined) delete process.env.BAN_VIOLATIONS;
+    else process.env.BAN_VIOLATIONS = value;
+    try {
+      return await runCli();
+    } finally {
+      if (saved === undefined) delete process.env.BAN_VIOLATIONS;
+      else process.env.BAN_VIOLATIONS = saved;
+    }
+  };
+
+  it('BI6: with bans on, a ban that was not decided says so plainly, still removes the Teams link, and exits non-zero', async () => {
+    mockBanViolation.mockResolvedValueOnce(undefined);
+    expect(await withBans('true')).toBe(1);
+    expect(mockRevokeTeamsLink).toHaveBeenCalledWith({ targetId: USER_ID, targetRole: 'ADMIN' });
+    const said = JSON.stringify(console.log.mock.calls);
+    expect([
+      said.includes("The ban wasn't recorded: no ban was decided for this account"),
+      said.includes(
+        'No ban was recorded, so the account keeps its Console access; the gateway confirmed its Teams link is removed.',
+      ),
+      said.includes('The account is banned'),
+    ]).toEqual([true, true, false]);
+  });
+
+  it('BI7: a written ban whose Teams link the gateway confirmed removed ends with one line saying both, and exits 0', async () => {
+    expect(await withBans('true')).toBe(0);
+    expect(JSON.stringify(console.log.mock.calls)).toContain(
+      'The account is banned for 10 minutes, and the gateway confirmed its Teams link is removed.',
+    );
+  });
+
+  it('BI10: a command-line duration under a minute is said in milliseconds, not as 0 minutes', async () => {
+    process.argv = ['node', 'ban-user.js', 'banned@example.com', '60'];
+    expect(await withBans('true')).toBe(0);
+    expect(mockBanViolation.mock.calls[0][2]).toMatchObject({ duration: 60 });
+    expect(JSON.stringify(console.log.mock.calls)).toContain(
+      'The account is banned for 60 ms, and the gateway confirmed its Teams link is removed.',
+    );
+  });
+
+  it('BI11: a ban of exactly one minute is said as "1 minute"', async () => {
+    process.argv = ['node', 'ban-user.js', 'banned@example.com', '60000'];
+    expect(await withBans('true')).toBe(0);
+    expect(JSON.stringify(console.log.mock.calls)).toContain(
+      'The account is banned for 1 minute, and the gateway confirmed its Teams link is removed.',
+    );
+  });
+
+  it('BI8: with bans off, the last line says plainly that no ban was recorded because bans are off, and the script exits 0', async () => {
+    mockBanViolation.mockResolvedValueOnce(undefined);
+    expect(await withBans(undefined)).toBe(0);
+    const said = JSON.stringify(console.log.mock.calls);
+    expect([
+      said.includes(
+        'No ban was recorded: bans are off (BAN_VIOLATIONS), so the account keeps its Console access; the gateway confirmed its Teams link is removed.',
+      ),
+      said.includes('The account is banned'),
+    ]).toEqual([true, false]);
+  });
+
+  it('BI9: with bans off and --no-gateway, the last line says no ban was recorded and no Teams link was removed, and the script exits 0', async () => {
+    mockTeamsGatewayConfigured.mockReturnValue(false);
+    process.argv = ['node', 'ban-user.js', 'banned@example.com', '600000', '--no-gateway'];
+    mockBanViolation.mockResolvedValueOnce(undefined);
+    expect(await withBans(undefined)).toBe(0);
+    expect(mockRevokeTeamsLink).not.toHaveBeenCalled();
+    expect(JSON.stringify(console.log.mock.calls)).toContain(
+      'No ban was recorded: bans are off (BAN_VIOLATIONS), so the account keeps its Console access; no Teams link was removed (--no-gateway).',
+    );
+  });
 });
