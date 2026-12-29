@@ -68,8 +68,17 @@ beforeAll(async () => {
         body: Buffer.concat(chunks),
         headers: req.headers,
       });
-      const { status = 200, body = '{"ok":true}', type = 'application/json' } = answer(req);
+      const {
+        status = 200,
+        body = '{"ok":true}',
+        type = 'application/json',
+        cut = false,
+      } = answer(req);
       res.writeHead(status, { 'content-type': type });
+      if (cut) {
+        // The headers and part of the body go out, then the connection drops: the body never arrives whole.
+        return res.write(body, () => setTimeout(() => res.socket?.destroy(), 50));
+      }
       res.end(body);
     });
   });
@@ -361,6 +370,20 @@ describe('the revoke (MindStone-Agent #491)', () => {
       }
     }
     expect(got).toEqual(want);
+  });
+
+  it('TF5b: a JSON 404 whose body never arrives whole confirms nothing (the revoke, both ways, and the role refresh)', async () => {
+    const { refreshTeamsLinkRole } = require('~/server/services/MindStone/teamsLinks');
+    answer = () => ({ status: 404, body: '{"ok":false,"error":"the admin', cut: true });
+    seen = [];
+    expect([
+      await revokeTeamsLink({ targetId: TARGET, admin: CALLERS.admin }),
+      await revokeTeamsLink({ targetId: TARGET, targetRole: 'USER' }),
+      await refreshTeamsLinkRole({ targetId: TARGET, role: 'USER' }),
+    ]).toEqual([false, false, false]);
+    // Each call reached the gateway. That the headers came back and only the body failed is what the
+    // mutation check's MF5b shows: with an unreadable body counted as confirmed, this row fails.
+    expect(seen.map((r) => r.method)).toEqual(['DELETE', 'DELETE', 'GET']);
   });
 
   it('a gateway that cannot be reached is not confirmed; no gateway configured has nothing to revoke', async () => {

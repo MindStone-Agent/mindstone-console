@@ -31,6 +31,7 @@
  *   node scripts/mindstone-teams-link-bans-mutation.mjs                    # every jest mutant
  *   node scripts/mindstone-teams-link-bans-mutation.mjs --only MB1,MR3     # mutants with these ids (or names containing them)
  *   node scripts/mindstone-teams-link-bans-mutation.mjs --real-gateway     # and the real-gateway rows
+ *   node scripts/mindstone-teams-link-bans-mutation.mjs --anchors          # only check each mutant's text is found once
  * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
  */
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -85,8 +86,11 @@ const TRV = `${Q} TRV: a pass that leaves revokes waiting logs how many and how 
 const TR9 = `${R} TR9: a link code asked for just before the ban, and issued after its first revoke is confirmed, is ended by a later revoke`;
 const TR10 = `${Q} TR10: a record queued again while its revoke is on its way stays for the new ban: removed only as it was read`;
 const TR11 = `${Q} TR11: a gateway without its admin API enabled confirms no revoke: it stays queued, and is counted as waiting`;
+const TR12 = `${Q} TR12: a revoke confirmed after the link routes' gateway timeout, but inside the 20 s settle window, is kept and sent again`;
 const TF5 =
   'the revoke (MindStone-Agent #491) TF5: a gateway without its admin API enabled confirms nothing; every other answer means what it did (the revoke, both ways, and the role refresh)';
+const TF5B =
+  'the revoke (MindStone-Agent #491) TF5b: a JSON 404 whose body never arrives whole confirms nothing (the revoke, both ways, and the role refresh)';
 const U =
   'Users routes (console #160) a gateway without its admin API enabled confirms no Teams link change';
 const TF5_DISABLE = `${U} TF5-disable: a Disable is left unconfirmed, as for any revoke the gateway does not confirm`;
@@ -313,6 +317,24 @@ const MUTANTS = [
     kills: [TR10],
   },
   {
+    id: 'MR14',
+    name: "the settle window ends with the link routes' gateway timeout (its margin dropped)",
+    file: QUEUE,
+    find: 'const SETTLE_MS = LINK_ROUTE_TIMEOUT_MS + SETTLE_MARGIN_MS;',
+    replace: 'const SETTLE_MS = LINK_ROUTE_TIMEOUT_MS;',
+    run: QUEUE_SPEC,
+    kills: [TR12],
+  },
+  {
+    id: 'MR14b',
+    name: "the settle window is shorter than the link routes' gateway timeout (5 s)",
+    file: QUEUE,
+    find: 'const SETTLE_MS = LINK_ROUTE_TIMEOUT_MS + SETTLE_MARGIN_MS;',
+    replace: 'const SETTLE_MS = 5_000;',
+    run: QUEUE_SPEC,
+    kills: [TR12],
+  },
+  {
     id: 'MRV3',
     name: 'a revoke kept only to settle is counted as waiting',
     file: QUEUE,
@@ -329,6 +351,15 @@ const MUTANTS = [
     replace: '  return true;',
     run: TEAMS_SPEC,
     kills: [TF5],
+  },
+  {
+    id: 'MF5b',
+    name: 'a JSON 404 whose body never arrives whole counts as a confirmation',
+    file: LINKS,
+    find: '    text = await response.text();\n  } catch {\n    return false;',
+    replace: '    text = await response.text();\n  } catch {\n    return true;',
+    run: TEAMS_SPEC,
+    kills: [TF5B],
   },
   {
     id: 'MF5-ban',
@@ -371,6 +402,7 @@ const MUTANTS = [
 const args = process.argv.slice(2);
 let only;
 let realGateway = false;
+let anchorsOnly = false;
 for (let i = 0; i < args.length; i += 1) {
   const arg = args[i];
   if (arg.startsWith('--only=')) {
@@ -380,12 +412,27 @@ for (let i = 0; i < args.length; i += 1) {
     i += 1;
   } else if (arg === '--real-gateway') {
     realGateway = true;
+  } else if (arg === '--anchors') {
+    anchorsOnly = true;
   } else {
     console.log(
-      `FAIL usage: node scripts/mindstone-teams-link-bans-mutation.mjs [--only <ids>] [--real-gateway] (got ${JSON.stringify(arg)})`,
+      `FAIL usage: node scripts/mindstone-teams-link-bans-mutation.mjs [--only <ids>] [--real-gateway] [--anchors] (got ${JSON.stringify(arg)})`,
     );
     process.exit(2);
   }
+}
+if (anchorsOnly) {
+  // Each mutant's text must be found exactly once in its file; nothing is changed or run.
+  let stale = 0;
+  for (const mutant of MUTANTS) {
+    const count = readFileSync(join(ROOT, mutant.file), 'utf8').split(mutant.find).length - 1;
+    if (count !== 1) stale += 1;
+    console.log(
+      `${count === 1 ? 'ok' : 'FAIL'} ${mutant.id}: found ${count} time(s) in ${mutant.file}`,
+    );
+  }
+  console.log(stale ? `\nanchors: ${stale} stale` : `\nanchors: all ${MUTANTS.length} found once`);
+  process.exit(stale ? 1 : 0);
 }
 if (realGateway && !process.env.E2E_MSA_DIR) {
   console.log(

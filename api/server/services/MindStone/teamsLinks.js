@@ -24,6 +24,14 @@ const { gatewayBase, gatewayRequest } = require('./gateway');
 
 const TIMEOUT_MS = 15_000;
 
+/**
+ * How long a person's own Teams link route (routes/mindstoneTeams.js: the link code, the link's agent,
+ * reading and removing it) waits on the gateway. A link code request that passed the ban check can reach
+ * the gateway up to this long after it, so a ban's revoke queue keeps each record past it
+ * (teamsLinkRevokes.js SETTLE_MS).
+ */
+const LINK_ROUTE_TIMEOUT_MS = 15_000;
+
 /** Whether this process can reach a gateway (its address and both credentials are set). */
 function teamsGatewayConfigured() {
   return Boolean(
@@ -41,7 +49,7 @@ const ADMIN_API_NOT_ENABLED = 'the admin API is not enabled on this gateway';
 /**
  * Whether the gateway confirmed a revoke or a role refresh: a 200, or its JSON 404 (no link, or a gateway
  * from before #491). A 404 that isn't JSON is likely a gateway URL pointing at another server, and the
- * admin API's own 404 (a gateway without its admin API enabled) never reached the link, so neither counts.
+ * admin API's own 404 (a gateway without its admin API enabled) didn't reach the link, so neither counts.
  * A JSON 404 whose body can't be read counts as not confirmed: it could be either.
  */
 async function confirmedByGateway(response) {
@@ -130,4 +138,9 @@ async function refreshTeamsLinkRole({ targetId, role }) {
   }
 }
 
-module.exports = { revokeTeamsLink, refreshTeamsLinkRole, teamsGatewayConfigured };
+module.exports = {
+  LINK_ROUTE_TIMEOUT_MS,
+  revokeTeamsLink,
+  refreshTeamsLinkRole,
+  teamsGatewayConfigured,
+};

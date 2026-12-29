@@ -29,11 +29,11 @@ const {
   gatewayRequest,
   identityRefusal,
 } = require('~/server/services/MindStone/gateway');
+const { LINK_ROUTE_TIMEOUT_MS } = require('~/server/services/MindStone/teamsLinks');
 const { mindStoneUserLimiter } = require('~/server/middleware/limiters/mindstoneUserLimiter');
 
 const router = express.Router();
 
-const TIMEOUT_MS = 15_000;
 /** A User agent's id, as the gateway makes them; the gateway checks it is the caller's own. */
 const USER_AGENT_ID = /^ua-[a-z0-9]{1,64}$/;
 
@@ -60,7 +60,8 @@ async function relay(req, res, { method, path, body }) {
       ...(body === undefined
         ? {}
         : { body: JSON.stringify(body), contentType: 'application/json' }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      // The one wait every route here makes on the gateway; the ban's revoke queue is sized to outlast it.
+      signal: AbortSignal.timeout(LINK_ROUTE_TIMEOUT_MS),
     });
     // Users' agents off (or a gateway from before #491): the gateway's JSON 404. A read answers it as "not
     // available", so the browser doesn't log a failed request on every Settings open; the card stays hidden.

@@ -10,7 +10,9 @@
  *   whose first pass runs at startup;
  * - a queued revoke whose ban has ended is dropped unsent;
  * - the ban's own request never waits for the gateway, and isn't failed when the queue can't be written;
- * - a pass that leaves revokes waiting logs how many and how long the oldest has waited, never an account.
+ * - a pass that leaves revokes waiting logs how many and how long the oldest has waited, without naming an
+ *   account;
+ * - a revoke confirmed after the link routes' gateway timeout, but inside the settle window, is kept.
  */
 const http = require('http');
 const mongoose = require('mongoose');
@@ -35,6 +37,7 @@ const { logger } = require('@librechat/data-schemas');
 const { getLogStores } = require('~/cache');
 const banViolation = require('~/cache/banViolation');
 const { drainTeamsLinkRevokes } = require('../teamsLinkRevokes');
+const { LINK_ROUTE_TIMEOUT_MS } = require('../teamsLinks');
 const {
   testIdentityKey,
   verifiesFor,
@@ -165,11 +168,11 @@ afterEach(async () => {
 const banOf = (user, overrides = {}) =>
   banViolation(requestOf(user), { clearCookie: jest.fn() }, { ...violation(user), ...overrides });
 const queued = () => mongoose.connection.db.collection(QUEUE).find({}).toArray();
-/** Every queued record as last queued LATER ago: past the settle window. */
-const pastSettle = () =>
+/** Every queued record as last queued `ago` ms back (by default LATER: past the settle window). */
+const pastSettle = (ago = LATER) =>
   mongoose.connection.db
     .collection(QUEUE)
-    .updateMany({}, { $set: { requestedAt: new Date(Date.now() - LATER) } });
+    .updateMany({}, { $set: { requestedAt: new Date(Date.now() - ago) } });
 const requests = () => seen.map((r) => [r.method, r.url]);
 const waitingLines = () =>
   logger.warn.mock.calls.filter(
@@ -441,6 +444,24 @@ describe('a ban ends the Teams link (Teams link: honor account bans)', () => {
       '[mindstone] Teams link revokes waiting for the gateway: 1',
     ]);
     mode = 'ok';
+    await drainTeamsLinkRevokes();
+    expect(await queued()).toEqual([]);
+  });
+
+  it("TR12: a revoke confirmed after the link routes' gateway timeout, but inside the 20 s settle window, is kept and sent again", async () => {
+    const user = account();
+    await banOf(user);
+    await drainTeamsLinkRevokes();
+    // As if the ban were 1 s past the routes' timeout (16 s), then 4 s past it (19 s): a code request the
+    // route was still waiting on could have been issued after this revoke, so each is kept.
+    for (const past of [1_000, 4_000]) {
+      await pastSettle(LINK_ROUTE_TIMEOUT_MS + past);
+      seen = [];
+      await drainTeamsLinkRevokes();
+      expect([past, requests()]).toEqual([past, [['DELETE', '/user/teams/link']]]);
+      expect([past, (await queued()).map((r) => r.userId)]).toEqual([past, [user.id]]);
+    }
+    await pastSettle();
     await drainTeamsLinkRevokes();
     expect(await queued()).toEqual([]);
   });

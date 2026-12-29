@@ -14,23 +14,25 @@
  *
  * A link code asked for just before the reason began can still be issued after the first revoke is
  * confirmed: its request passed the ban check first, and the link routes give the gateway up to 15 s
- * (routes/mindstoneTeams.js TIMEOUT_MS). So a record goes only on a revoke sent at least SETTLE_MS after it
+ * (teamsLinks.js LINK_ROUTE_TIMEOUT_MS). So a record goes only on a revoke sent at least SETTLE_MS after it
  * was last queued; an earlier confirmation keeps it, and a later pass sends it again. A record is removed
  * only as it was read (its `requestedAt`), so one queued again during a pass stays for its new reason.
  *
- * Each pass that leaves revokes waiting logs how many, and how long the oldest has waited; never an account.
+ * Each pass that leaves revokes waiting logs how many, and how long the oldest has waited, without naming
+ * an account.
  */
 const mongoose = require('mongoose');
 const { logger } = require('@librechat/data-schemas');
 const { describeBanStoreError } = require('@librechat/api');
-const { revokeTeamsLink, teamsGatewayConfigured } = require('./teamsLinks');
+const { LINK_ROUTE_TIMEOUT_MS, revokeTeamsLink, teamsGatewayConfigured } = require('./teamsLinks');
 
 const DRAIN_INTERVAL_MS = 30_000;
 /**
- * The link routes' 15 s gateway timeout (routes/mindstoneTeams.js), with 5 s for the gateway to act on a
- * request it took just before that timeout and for clocks between Console servers.
+ * The link routes' gateway timeout (LINK_ROUTE_TIMEOUT_MS, 15 s), with SETTLE_MARGIN_MS for the gateway to
+ * act on a request it took just before that timeout and for clocks between Console servers: 20 s.
  */
-const SETTLE_MS = 20_000;
+const SETTLE_MARGIN_MS = 5_000;
+const SETTLE_MS = LINK_ROUTE_TIMEOUT_MS + SETTLE_MARGIN_MS;
 const REASONS = ['ban'];
 
 const revokeSchema = new mongoose.Schema(
@@ -199,6 +201,7 @@ function stopTeamsLinkRevokeDrain() {
 
 module.exports = {
   DRAIN_INTERVAL_MS,
+  SETTLE_MARGIN_MS,
   SETTLE_MS,
   queueTeamsLinkRevoke,
   drainTeamsLinkRevokes,
