@@ -144,7 +144,7 @@ const DR2 =
 const TL1 =
   "the Teams link routes (MindStone-Agent #491) TL1: every link route waits on the gateway for LINK_ROUTE_TIMEOUT_MS, the wait the ban's revoke queue is sized from";
 const TF5 =
-  'the revoke (MindStone-Agent #491) TF5: from an older gateway, the admin API's own 404 and a 404 that carries a code confirm nothing; a JSON 404 without one confirms (the revoke, both ways, and the role refresh)';
+  'the revoke (MindStone-Agent #491) TF5: from an older gateway, a 404 from the admin API itself or one that carries a code confirms nothing; a JSON 404 without one confirms (the revoke, both ways, and the role refresh)';
 const TF5B =
   'the revoke (MindStone-Agent #491) TF5b: a JSON 404 whose body never arrives whole confirms nothing (the revoke, both ways, and the role refresh)';
 const U =
