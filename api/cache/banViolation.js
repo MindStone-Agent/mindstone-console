@@ -121,3 +121,8 @@ const banViolation = async (req, res, errorMessage) => {
 };
 
 module.exports = banViolation;
+/**
+ * The violation count that crosses one ban threshold: BAN_INTERVAL as this module reads it (20 when unset).
+ * config/ban-user.js reports this many violations, so its ban is decided for any configured interval.
+ */
+module.exports.banInterval = interval;

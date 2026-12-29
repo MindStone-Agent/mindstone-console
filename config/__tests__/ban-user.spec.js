@@ -192,4 +192,48 @@ describe('Ban user CLI and the Teams link (MindStone-Agent #786)', () => {
       "The Teams Admin list couldn't be sent to the gateway now",
     );
   });
+
+  /** Runs the CLI with BAN_VIOLATIONS set to `value` (undefined: unset), then puts it back. */
+  const withBans = async (value) => {
+    const saved = process.env.BAN_VIOLATIONS;
+    if (value === undefined) delete process.env.BAN_VIOLATIONS;
+    else process.env.BAN_VIOLATIONS = value;
+    try {
+      return await runCli();
+    } finally {
+      if (saved === undefined) delete process.env.BAN_VIOLATIONS;
+      else process.env.BAN_VIOLATIONS = saved;
+    }
+  };
+
+  it('BI6: with bans on, a ban that was not decided says so plainly, still removes the Teams link, and exits non-zero', async () => {
+    mockBanViolation.mockResolvedValueOnce(undefined);
+    expect(await withBans('true')).toBe(1);
+    expect(mockRevokeTeamsLink).toHaveBeenCalledWith({ targetId: USER_ID, targetRole: 'ADMIN' });
+    const said = JSON.stringify(console.log.mock.calls);
+    expect([
+      said.includes("The ban wasn't recorded: no ban was decided for this account"),
+      said.includes('No ban was recorded, and the gateway confirmed its Teams link is removed.'),
+      said.includes('The account is banned'),
+    ]).toEqual([true, true, false]);
+  });
+
+  it('BI7: a written ban whose Teams link the gateway confirmed removed ends with one line saying both, and exits 0', async () => {
+    expect(await withBans('true')).toBe(0);
+    expect(JSON.stringify(console.log.mock.calls)).toContain(
+      'The account is banned for 10 minutes, and the gateway confirmed its Teams link is removed.',
+    );
+  });
+
+  it('BI8: with bans off, the last line says no ban was recorded and the link was removed, and the script exits 0', async () => {
+    mockBanViolation.mockResolvedValueOnce(undefined);
+    expect(await withBans(undefined)).toBe(0);
+    const said = JSON.stringify(console.log.mock.calls);
+    expect([
+      said.includes(
+        'No ban was recorded (BAN_VIOLATIONS is not true), and the gateway confirmed its Teams link is removed.',
+      ),
+      said.includes('The account is banned'),
+    ]).toEqual([true, false]);
+  });
 });

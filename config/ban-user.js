@@ -78,7 +78,9 @@ const connect = require('./connect');
 
   const errorMessage = {
     type: ViolationTypes.CONCURRENT,
-    violation_count: 20,
+    // One threshold's worth of violations at the configured BAN_INTERVAL (banViolation's own value), so the ban
+    // is decided whatever the interval is.
+    violation_count: banViolation.banInterval,
     // The ban store's keys are strings: the account's id as a string, as every ban check reads it.
     user_id: user._id.toString(),
     prev_count: 0,
@@ -87,9 +89,10 @@ const connect = require('./connect');
 
   const ban = await banViolation(req, res, errorMessage);
   const banWritten = ban === 'written';
+  const bansOn = isEnabled(process.env.BAN_VIOLATIONS);
   // banViolation records nothing without BAN_VIOLATIONS (api/cache/banViolation.js). The Teams link and the
   // Admin list below still go, which is right: the person meant to be banned loses Teams approvals either way.
-  if (!isEnabled(process.env.BAN_VIOLATIONS)) {
+  if (!bansOn) {
     console.yellow(
       'BAN_VIOLATIONS is not true, so no ban was recorded and the account keeps its Console access. The script still goes on to remove its Teams link.',
     );
@@ -97,6 +100,11 @@ const connect = require('./connect');
   if (ban === 'failed') {
     console.red(
       "The ban couldn't be recorded: the ban store couldn't be written, so the account isn't banned and keeps its Console access. The script still goes on to remove its Teams link. Run this again once the ban store can be written.",
+    );
+  } else if (bansOn && !banWritten) {
+    // Bans are on, but banViolation decided no ban (it answered neither 'written' nor 'failed').
+    console.red(
+      "The ban wasn't recorded: no ban was decided for this account, so it isn't banned and keeps its Console access. The script still goes on to remove its Teams link.",
     );
   }
   // Said only when a ban was written.
@@ -132,8 +140,21 @@ const connect = require('./connect');
     }
   }
 
-  // A ban that couldn't be written ends the script non-zero, after the Teams link went.
-  silentExit(ban === 'failed' ? 1 : 0);
+  // One line that says what was done, whatever happened before it.
+  const linkDone = teamsGatewayConfigured()
+    ? 'and the gateway confirmed its Teams link is removed.'
+    : 'and no Teams link was removed (--no-gateway).';
+  const minutes = Number((duration / 60000).toFixed(2));
+  if (banWritten) {
+    console.green(`The account is banned for ${minutes} minutes, ${linkDone}`);
+  } else if (!bansOn) {
+    console.yellow(`No ban was recorded (BAN_VIOLATIONS is not true), ${linkDone}`);
+  } else {
+    console.red(`No ban was recorded, ${linkDone}`);
+  }
+
+  // With bans on, a ban that wasn't written (for any reason) ends the script non-zero, after the Teams link went.
+  silentExit(bansOn && !banWritten ? 1 : 0);
 })();
 
 process.on('uncaughtException', (err) => {
