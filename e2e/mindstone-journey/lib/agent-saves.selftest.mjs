@@ -14,17 +14,22 @@ const event = (learnedId, extra = {}) => ({ role: 'event', metadata: { event: 'a
 const items = [item('m1', quotes[0]), item('m2', quotes[1])];
 const entries = [{ role: 'user', id: 'u1' }, event('m1'), event('m2')];
 check(savedQuotesReasons({ items, entries, quotes }).length === 0, 'two saved quotes pass');
-check(savedQuotesReasons({ items, entries: [entries[0], event('m1'), { ...event('m2'), metadata: { ...event('m2').metadata, outcome: 'duplicate' } }], quotes }).length === 0, 'a duplicate (saved by an earlier run) passes');
+check(savedQuotesReasons({ items, entries: [entries[0], event('m1'), { ...event('m2'), metadata: { ...event('m2').metadata, outcome: 'duplicate' } }], quotes }).length === 0, 'a duplicate (the same quote saved twice in the turn) passes');
 check(savedQuotesReasons({ items: [items[0]], entries, quotes }).length === 1, 'a missing memory fails');
 check(savedQuotesReasons({ items: [items[0], item('m2', quotes[1], 'learned')], entries, quotes }).length === 1, 'a memory implicit learning kept (not the agent) fails');
 check(savedQuotesReasons({ items: [items[0], { id: 'm2', source: 'agent_save', excerpt: `${LEAD_IN}"Hi. ${quotes[1]}"` }], entries, quotes }).length === 1, 'a quote only inside another memory fails');
 check(savedQuotesReasons({ items, entries: [event('m1')], quotes }).length === 1, 'a memory with no event in this conversation fails');
 check(savedQuotesReasons({ items, entries: [...entries, { role: 'event', metadata: { event: 'agent_memory_save', outcome: 'refused', reason: 'over_cap' } }], quotes }).length === 1, 'a capped call fails');
 check(savedQuotesReasons({ items: undefined, entries, quotes }).length === 1, 'no list fails');
+// The gateway also takes a quote that stops just before its closing period, and stores it as sent.
+check(savedQuotesReasons({ items: [item('m1', 'Call me Ana'), items[1]], entries, quotes }).length === 0, 'a quote saved without its closing period passes');
+check(savedQuotesReasons({ items: [item('m1', 'me Ana.'), items[1]], entries, quotes }).length === 1, 'a fragment of the fact fails');
+check(savedQuotesReasons({ items: [item('m1', 'Call me Ana..'), items[1]], entries, quotes }).length === 1, 'a quote with an extra mark fails');
 const quote = 'My bike is called Spoke-x1.';
 const eItems = [item('b1', quote)];
 const good = { items: eItems, entries: [event('b1', { from: 'earlier', sourceMessageIds: ['u2'] })], quote, earlierMessageId: 'u2', savedBeforeAsk: false };
 check(earlierSaveReasons(good).length === 0, 'a save from the earlier message passes');
+check(earlierSaveReasons({ ...good, items: [item('b1', 'My bike is called Spoke-x1')] }).length === 0, 'a save from the earlier message without its closing period passes');
 check(earlierSaveReasons({ ...good, entries: [event('b1', { from: 'current', sourceMessageIds: ['u3'] })] }).length === 2, 'a save from the current message fails');
 check(earlierSaveReasons({ ...good, entries: [event('b1', { from: 'earlier', sourceMessageIds: ['u1'] })] }).length === 1, 'a save citing another message fails');
 check(earlierSaveReasons({ ...good, savedBeforeAsk: true }).length === 1, 'a fact saved when it was typed fails (from earlier not exercised)');

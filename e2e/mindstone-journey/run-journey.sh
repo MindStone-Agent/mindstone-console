@@ -717,6 +717,7 @@ summary() {
     echo "**${j26_line}.**"
     echo
     echo "**${j27_line}.**"
+    echo
     echo "**${j0_line}.**"
     echo
     echo "**${j16_line}.**"

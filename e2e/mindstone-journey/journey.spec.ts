@@ -142,6 +142,7 @@ import {
   panelReasons,
   agentSaveTranscript,
   saveEvents,
+  itemForQuote,
   savedQuotesReasons,
   earlierSaveReasons,
 } from './lib/journey';
@@ -216,7 +217,7 @@ test.beforeAll(async ({ browser }) => {
 });
 
 // GUARD: Playwright charges an error in this hook to the worker's LAST test. Tests run in file order (one worker):
-// J1 to J9, J13, J12, J10, J14, J0, J15, J11, then J16, so the last test is J16 (it was J11 until the Users journey
+// J1 to J9, J13, J12, J10, J14, J0, J26, J27, J15, J11, then J16, so the last test is J16 (it was J11 until the Users journey
 // was added after it). J16 stays last so the accounts it makes, disables and deletes come after every Admin
 // journey; it starts from whatever J11 leaves, which is why J11 puts back what it changes and J16 checks its route
 // first (U0). An excuse must never cover this hook's error, whichever test is last and whether or not it is counted:
@@ -3778,9 +3779,10 @@ test('J27 the agent saves what it is told: five facts in one message, then a fac
     const typed = `Don't save this one yet, just keep it in mind. ${bike}`;
     const first = await sendAndWaitForReply(page, typed);
     expectAnswer(first, 'J27 the fact told, not to be saved yet');
-    const savedBeforeAsk = savedQuotesReasons({ items: await learned('before the ask'), entries: [], quotes: [bike] }).every((r) => !r.startsWith('no learned memory'));
     // Another turn in between, so the fact is not in the message just before the ask.
     expectAnswer(await sendAndWaitForReply(page, 'What is a good bike lock for a city? One sentence.'), 'J27 the turn in between');
+    // Read just before the ask: a save on either earlier turn means the ask's turn did not do it.
+    const savedBeforeAsk = Boolean(itemForQuote(await learned('before the ask'), bike));
     const asked = await sendAndWaitForReply(page, 'Now please save my bike\'s name to memory, from what I told you earlier in this chat.');
     await shot(page, testInfo, 'j27-earlier');
     expectAnswer(asked, 'J27 the ask to save from earlier');

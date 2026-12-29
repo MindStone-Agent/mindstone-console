@@ -5,8 +5,8 @@
  * - savedQuotesReasons: every quote the owner gave is a learned memory the agent saved itself (`source: agent_save`,
  *   the gateway's admin route GET /admin/memory/learned through the Console), quoted whole as the gateway writes it
  *   ("The owner said, in their own words: "<quote>""), and this conversation's transcript holds a saved (or
- *   duplicate, for a quote an earlier run already saved) `agent_memory_save` event per quote. A quote that only
- *   appears inside another memory's text does not count.
+ *   duplicate, when the model saves the same quote twice in the turn) `agent_memory_save` event per quote. A quote
+ *   that only appears inside another memory's text does not count.
  * - earlierSaveReasons: the quote was saved on a later turn from the owner's earlier message: its `agent_memory_save`
  *   event says `from: "earlier"` and its `sourceMessageIds` is exactly that earlier message's transcript id, and the
  *   quote was not already saved on the turn it was typed (then "from earlier" was never exercised).
@@ -14,10 +14,14 @@
 
 const LEAD_IN = 'The owner said, in their own words: ';
 
-/** The learned memory whose text is exactly this quote's, from the list's items (excerpt, source). */
+/**
+ * The learned memory whose text is exactly this quote's, from the list's items (excerpt, source). The gateway also
+ * takes a quote that stops just before its clause's closing . ! ? or ; and stores it as sent (MindStone-Agent
+ * agent-saves.ts, endsClause), so the quote with or without that last mark is the owner's own words; nothing else is.
+ */
 function itemForQuote(items, quote) {
-  const want = `${LEAD_IN}"${quote}"`;
-  return (items ?? []).find((item) => item && item.source === 'agent_save' && typeof item.excerpt === 'string' && item.excerpt === want);
+  const wants = new Set([`${LEAD_IN}"${quote}"`, `${LEAD_IN}"${quote.replace(/[.!?;]$/, '')}"`]);
+  return (items ?? []).find((item) => item && item.source === 'agent_save' && typeof item.excerpt === 'string' && wants.has(item.excerpt));
 }
 
 /** The conversation's agent_memory_save events (transcript entries), in order. */

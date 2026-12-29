@@ -1985,10 +1985,11 @@ export const { teamsDecision, savedTeamsReasons, repliesReasons, statusReasons, 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const agentSaves = require('./agent-saves-evidence.js') as {
   saveEvents: (entries: unknown[]) => Array<Record<string, unknown>>;
+  itemForQuote: (items: unknown[] | undefined, quote: string) => Record<string, unknown> | undefined;
   savedQuotesReasons: (arg: { items: unknown[] | undefined; entries: unknown[]; quotes: string[] }) => string[];
   earlierSaveReasons: (arg: { items: unknown[] | undefined; entries: unknown[]; quote: string; earlierMessageId?: string; savedBeforeAsk: boolean }) => string[];
 };
-export const { saveEvents, savedQuotesReasons, earlierSaveReasons } = agentSaves;
+export const { saveEvents, itemForQuote, savedQuotesReasons, earlierSaveReasons } = agentSaves;
 
 /**
  * What a probe expects: a status (or one of several), or a refusal (401 or 403; 404 too only with notFoundOk, for an
