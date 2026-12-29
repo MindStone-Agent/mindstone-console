@@ -177,8 +177,9 @@ const MUTANTS = [
     id: 'MR4',
     name: "any answer from the gateway counts as the revoke's confirmation",
     file: LINKS,
-    find: '    if (response.status === 200) return true;',
-    replace: '    if (response.status < 600) return true;',
+    // The revoke's confirmation rule, confirmedByGateway (shared with the role refresh since MindStone-Agent #786).
+    find: '  if (response.status === 200) return true;\n  return response.status === 404 &&',
+    replace: '  if (response.status < 600) return true;\n  return response.status === 404 &&',
     run: QUEUE_SPEC,
     kills: [TR4],
   },
