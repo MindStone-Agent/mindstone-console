@@ -398,11 +398,11 @@ describe('the revoke (MindStone-Agent #491)', () => {
     }
   });
 
-  it('TF5: a gateway without its admin API enabled confirms nothing; every other answer means what it did (the revoke, both ways, and the role refresh)', async () => {
+  it('TF5: from an older gateway, the admin API's own 404 and a 404 that carries a code confirm nothing; a JSON 404 without one confirms (the revoke, both ways, and the role refresh)', async () => {
     const { refreshTeamsLinkRole } = require('~/server/services/MindStone/teamsLinks');
     const ADMIN_OFF = 'the admin API is not enabled on this gateway';
     const json404 = (body) => ({ status: 404, body: JSON.stringify(body) });
-    // [the gateway's answer, confirmed now]; only the admin API's own 404 changed (it was confirmed before).
+    // [the gateway's answer, confirmed], from a gateway older than the codes (0.3.22-beta's /health).
     const cases = [
       [{ status: 200, body: '{"ok":true,"removed":true}' }, true],
       [{ status: 201, body: '{"ok":true}' }, false],

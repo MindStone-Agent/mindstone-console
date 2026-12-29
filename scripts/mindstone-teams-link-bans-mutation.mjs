@@ -56,6 +56,7 @@ const CHECK_BAN = 'api/server/middleware/checkBan.js';
 const BAN = 'api/cache/banViolation.js';
 const QUEUE = 'api/server/services/MindStone/teamsLinkRevokes.js';
 const LINKS = 'api/server/services/MindStone/teamsLinks.js';
+const USERS_ROUTE = 'api/server/routes/mindstoneUsers.js';
 const SERVER = 'api/server/index.js';
 const ROUTE_SPEC = {
   cwd: join(ROOT, 'api'),
@@ -143,7 +144,7 @@ const DR2 =
 const TL1 =
   "the Teams link routes (MindStone-Agent #491) TL1: every link route waits on the gateway for LINK_ROUTE_TIMEOUT_MS, the wait the ban's revoke queue is sized from";
 const TF5 =
-  'the revoke (MindStone-Agent #491) TF5: a gateway without its admin API enabled confirms nothing; every other answer means what it did (the revoke, both ways, and the role refresh)';
+  'the revoke (MindStone-Agent #491) TF5: from an older gateway, the admin API's own 404 and a 404 that carries a code confirm nothing; a JSON 404 without one confirms (the revoke, both ways, and the role refresh)';
 const TF5B =
   'the revoke (MindStone-Agent #491) TF5b: a JSON 404 whose body never arrives whole confirms nothing (the revoke, both ways, and the role refresh)';
 const U =
@@ -170,6 +171,7 @@ const TC_DISABLE = `${UC} TC-disable: a Disable whose revoke gets a 404 (no code
 const TC_STOP = `${UC} TC-stop: Stop running work whose revoke gets a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) is left unconfirmed`;
 const TC_DELETE = `${UC} TC-delete: a Delete whose revoke gets a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) deletes nothing`;
 const TC_ROLE = `${UC} TC-role: a move away from Admin whose refresh and revoke get a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) answers 502`;
+const TC_ROLE_OFF = `${UC} TC-role-off: with Users' agents off, a move away from Admin whose refresh gets user_api_disabled ends the link with the Admin's revoke, and the change is done`;
 const TR13 = `${Q} TR13: a gateway that sends codes (0.3.24-beta) confirms a ban's revoke only with a 200: a 404 with no code, endpoint_not_found, user_api_disabled or admin_api_disabled keeps it queued, and a 200 with removed: 0 removes it`;
 const TR14 = `${R} TR14: a ban's revoke that a gateway that sends codes (0.3.24-beta) answers with a 404 stays queued, past the settle window; its 200 with removed: 0 ends it`;
 const WIRE = 'on the wire, against a gateway that sends codes (Console #419)';
@@ -858,6 +860,24 @@ const MUTANTS = [
     replace: "  if (kind === 'older' && false) {",
     run: TEAMS_SPEC,
     kills: [TC7],
+  },
+  {
+    id: 'MC19',
+    name: "a move away from Admin whose refresh isn't confirmed doesn't fall back to the Admin's revoke",
+    file: USERS_ROUTE,
+    find: '        revokeTeamsLink({ targetId, targetRole: role, admin: revokingAdmin(req) }),',
+    replace: '        Promise.resolve(false),',
+    run: USERS_SPEC,
+    kills: [TC_ROLE_OFF],
+  },
+  {
+    id: 'MC20',
+    name: 'a pre-release part with a leading zero or an empty part is read (0.3.24-beta.01, 0.3.24-beta..1)',
+    file: LINKS,
+    find: "  const PART = '(?:0|[1-9]\\\\d{0,8}|\\\\d*[A-Za-z-][0-9A-Za-z-]*)';",
+    replace: "  const PART = '[0-9A-Za-z-]*';",
+    run: TEAMS_SPEC,
+    kills: [TC12],
   },
 ];
 

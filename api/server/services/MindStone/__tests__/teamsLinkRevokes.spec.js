@@ -489,7 +489,7 @@ describe('a ban ends the Teams link (Teams link: honor account bans)', () => {
     const unconfirmed = [
       '{"ok":false,"error":"not found"}',
       '{"ok":false,"error":"not found","code":"endpoint_not_found"}',
-      '{"ok":false,"error":"Users\' agents are not enabled on this gateway","code":"user_api_disabled"}',
+      '{"ok":false,"error":"not found","code":"user_api_disabled"}',
       '{"ok":false,"error":"the admin API is not enabled on this gateway","code":"admin_api_disabled"}',
     ];
     reply = { status: 404, body: unconfirmed[0] };
