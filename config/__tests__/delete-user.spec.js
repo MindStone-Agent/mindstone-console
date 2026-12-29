@@ -43,19 +43,29 @@ jest.mock('@librechat/data-schemas', () => ({
   createModels: () => new Proxy({}, { get: (_target, prop) => mockModelFor(prop) }),
   createMethods: () => mockMethods,
   runAsSystem: (operation) => operation(),
+  // The real revoke (the TC rows) and its request signing log through it.
+  logger: { error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn() },
 }));
-jest.mock('@librechat/api', () => ({
-  waitForKeyvRedisClient: jest.fn(async () => undefined),
-  createStreamServices: jest.fn(() => ({ isRedis: true })),
-  GenerationJobManager: {
-    configure: jest.fn(),
-    initialize: jest.fn(),
-    getCleanupBlockingJobIdsForUser: (...args) => mockGetCleanupBlockingJobIdsForUser(...args),
-    abortJob: (...args) => mockAbortJob(...args),
-    destroy: (...args) => mockDestroy(...args),
-  },
-  revokeUserCodeEnvironmentWorkers: (...args) => mockRevokeUserCodeEnvironmentWorkers(...args),
-}));
+jest.mock('@librechat/api', () => {
+  // The gateway client's signing (api/server/services/MindStone/gateway.js), real, for the TC rows.
+  const identity = jest.requireActual('../../packages/api/src/utils/mindstoneIdentity');
+  return {
+    signMindStoneRequest: identity.signMindStoneRequest,
+    isConsoleSystemUserId: identity.isConsoleSystemUserId,
+    CONSOLE_SYSTEM_USER_ID: identity.CONSOLE_SYSTEM_USER_ID,
+    IDENTITY_SIGNATURE_HEADER: identity.IDENTITY_SIGNATURE_HEADER,
+    waitForKeyvRedisClient: jest.fn(async () => undefined),
+    createStreamServices: jest.fn(() => ({ isRedis: true })),
+    GenerationJobManager: {
+      configure: jest.fn(),
+      initialize: jest.fn(),
+      getCleanupBlockingJobIdsForUser: (...args) => mockGetCleanupBlockingJobIdsForUser(...args),
+      abortJob: (...args) => mockAbortJob(...args),
+      destroy: (...args) => mockDestroy(...args),
+    },
+    revokeUserCodeEnvironmentWorkers: (...args) => mockRevokeUserCodeEnvironmentWorkers(...args),
+  };
+});
 jest.mock('~/cache/getLogStores', () => jest.fn());
 jest.mock('~/server/services/MindStone/teamsLinks', () => ({
   revokeTeamsLink: (...args) => mockRevokeTeamsLink(...args),
@@ -196,6 +206,100 @@ describe('Delete user CLI', () => {
       expect(mockModelFor('User').findOne).toHaveBeenCalledWith({ email: 'deleted@example.com' });
       expect(mockMethods.deleteUserById).toHaveBeenCalled();
       expect(mockRevokeTeamsLink).not.toHaveBeenCalled();
+    });
+
+    describe('on the wire, against a gateway that sends codes (Console #419)', () => {
+      // The real revoke (services/MindStone/teamsLinks.js) against a stub gateway whose GET /health says
+      // 0.3.24-beta (MIN_GATEWAY_WITH_CODES): from it nothing but a 200 confirms the link's removal.
+      const http = require('http');
+      const {
+        testIdentityKey,
+      } = require('../../packages/api/src/utils/__tests__/helpers/identity');
+      const actual = jest.requireActual('~/server/services/MindStone/teamsLinks');
+      const ENV = [
+        'MINDSTONE_GATEWAY_URL',
+        'MINDSTONE_GATEWAY_TOKEN',
+        'MINDSTONE_ADMIN_TOKEN',
+        'MINDSTONE_IDENTITY_SIGNING_KEY',
+      ];
+      /** 404s from a gateway that sends codes: no code, and its refusals that never reached a link. */
+      const UNCONFIRMED = [
+        '{"ok":false,"error":"not found"}',
+        '{"ok":false,"error":"not found","code":"endpoint_not_found"}',
+        '{"ok":false,"error":"Users\' agents are not enabled on this gateway","code":"user_api_disabled"}',
+        '{"ok":false,"error":"the admin API is not enabled on this gateway","code":"admin_api_disabled"}',
+      ];
+      let gateway;
+      let savedEnv;
+      let asked;
+      /** How the gateway answers the account's own unlink: { status, body }. */
+      let unlinkAnswer;
+
+      beforeAll(async () => {
+        savedEnv = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
+        gateway = http.createServer((req, res) => {
+          req.resume();
+          req.on('end', () => {
+            if (req.method === 'GET' && req.url === '/health') {
+              res.writeHead(200, { 'content-type': 'application/json' });
+              return res.end(
+                '{"ok":true,"service":"mindstone-agent-gateway","version":"0.3.24-beta","paths":{}}',
+              );
+            }
+            asked.push([req.method, req.url]);
+            res.writeHead(unlinkAnswer.status, { 'content-type': 'application/json' });
+            res.end(unlinkAnswer.body);
+          });
+        });
+        // Inside an assigned range when MINDSTONE_SMOKE_PORT_BASE gives one (the base plus 62).
+        const base = Number(process.env.MINDSTONE_SMOKE_PORT_BASE);
+        const port = Number.isInteger(base) && base > 0 ? base + 62 : 0;
+        await new Promise((resolve) => gateway.listen(port, '127.0.0.1', resolve));
+        process.env.MINDSTONE_GATEWAY_URL = `http://127.0.0.1:${gateway.address().port}/v1`;
+        process.env.MINDSTONE_GATEWAY_TOKEN = 'service-token-synthetic';
+        process.env.MINDSTONE_ADMIN_TOKEN = 'admin-token-synthetic';
+        process.env.MINDSTONE_IDENTITY_SIGNING_KEY = testIdentityKey().privateKey;
+      });
+
+      afterAll(async () => {
+        gateway.closeAllConnections?.();
+        await new Promise((resolve) => gateway.close(resolve));
+        for (const [name, value] of Object.entries(savedEnv)) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+      });
+
+      beforeEach(() => {
+        asked = [];
+        mockRevokeTeamsLink.mockImplementation(actual.revokeTeamsLink);
+        mockTeamsGatewayConfigured.mockImplementation(actual.teamsGatewayConfigured);
+      });
+
+      it('TC-delete-user: a revoke the gateway answers with a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) deletes nothing and exits non-zero', async () => {
+        for (const body of UNCONFIRMED) {
+          unlinkAnswer = { status: 404, body };
+          asked = [];
+          mockAskQuestion.mockReset().mockResolvedValueOnce('y').mockResolvedValueOnce('n');
+          expect([body, await runCli()]).toEqual([body, 1]);
+          expect([body, asked]).toEqual([body, [['DELETE', '/user/teams/link']]]);
+        }
+        expect(mockMethods.beginAgentTriggerUserDeletion).not.toHaveBeenCalled();
+        expect(mockMethods.deleteUserById).not.toHaveBeenCalled();
+        expect(JSON.stringify(logSpy.mock.calls)).toContain(
+          "The account's Teams link couldn't be removed on the gateway, so nothing was deleted.",
+        );
+      });
+
+      it('TC-delete-user-done: a 200 with removed: 0 is done: the account is deleted, the link checked again after, and the script exits 0', async () => {
+        unlinkAnswer = { status: 200, body: '{"ok":true,"removed":0}' };
+        expect(await runCli()).toBe(0);
+        expect(mockMethods.deleteUserById).toHaveBeenCalledTimes(1);
+        expect(asked).toEqual([
+          ['DELETE', '/user/teams/link'],
+          ['DELETE', '/user/teams/link'],
+        ]);
+      });
     });
   });
 

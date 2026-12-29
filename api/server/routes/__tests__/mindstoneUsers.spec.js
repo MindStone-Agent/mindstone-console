@@ -552,7 +552,9 @@ describe('Users routes (console #160)', () => {
 
   describe('a gateway without its admin API enabled confirms no Teams link change', () => {
     // The real revoke and role refresh, on the wire, against a gateway whose every answer is the admin
-    // API's own JSON 404 (MindStone-Agent admin-api.ts): each caller takes its unconfirmed path.
+    // API's own JSON 404 (MindStone-Agent admin-api.ts): each caller takes its unconfirmed path. Its
+    // GET /health answers as an older gateway (0.3.22-beta, below MIN_GATEWAY_WITH_CODES), so these
+    // rows test the older gateway's rule; /health is kept out of `asked`.
     const http = require('http');
     const {
       testIdentityKey,
@@ -573,6 +575,12 @@ describe('Users routes (console #160)', () => {
       gateway = http.createServer((req, res) => {
         req.resume();
         req.on('end', () => {
+          if (req.method === 'GET' && req.url === '/health') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            return res.end(
+              '{"ok":true,"service":"mindstone-agent-gateway","version":"0.3.22-beta","paths":{}}',
+            );
+          }
           asked.push([req.method, req.url]);
           res.writeHead(404, { 'content-type': 'application/json' });
           res.end('{"ok":false,"error":"the admin API is not enabled on this gateway"}');
@@ -634,6 +642,184 @@ describe('Users routes (console #160)', () => {
         ['DELETE', `/admin/teams/links/${otherAdminId}`],
       ]);
       expect((await db.getUserById(otherAdminId)).role).toBe('USER');
+    });
+  });
+
+  describe('a gateway that sends codes (0.3.24-beta) confirms a Teams link change only with a 200 (Console #419)', () => {
+    // The real revoke and role refresh, on the wire, against a gateway whose GET /health says 0.3.24-beta
+    // (MIN_GATEWAY_WITH_CODES, MindStone-Agent #845). From it nothing but a 200 confirms: each caller
+    // takes its unconfirmed path on a 404, whatever its body says, and a 200 with removed: 0 (the revoke)
+    // or linked: false (the role refresh) is done. /health is kept out of `asked`.
+    const http = require('http');
+    const {
+      testIdentityKey,
+    } = require('../../../../packages/api/src/utils/__tests__/helpers/identity');
+    const actual = jest.requireActual('~/server/services/MindStone/teamsLinks');
+    const ENV = [
+      'MINDSTONE_GATEWAY_URL',
+      'MINDSTONE_GATEWAY_TOKEN',
+      'MINDSTONE_ADMIN_TOKEN',
+      'MINDSTONE_IDENTITY_SIGNING_KEY',
+    ];
+    /** 404s from a gateway that sends codes: no code, and its refusals that never reached a link. */
+    const UNCONFIRMED = [
+      '{"ok":false,"error":"not found"}',
+      '{"ok":false,"error":"not found","code":"endpoint_not_found"}',
+      '{"ok":false,"error":"Users\' agents are not enabled on this gateway","code":"user_api_disabled"}',
+      '{"ok":false,"error":"the admin API is not enabled on this gateway","code":"admin_api_disabled"}',
+    ];
+    /** The gateway's 200 when there is no link: removed 0 (a revoke), linked false (a role refresh). */
+    const NO_LINK_200 = (req) =>
+      req.method === 'GET'
+        ? { status: 200, body: '{"ok":true,"linked":false,"agentId":null}' }
+        : { status: 200, body: '{"ok":true,"removed":0}' };
+    let gateway;
+    let savedEnv;
+    let asked;
+    /** How the gateway answers a link request: { status, body }, or a function of the request. */
+    let linkAnswer;
+    let nextAccount = 0;
+    const account = (role = SystemRoles.USER, disabledAt = null) =>
+      makeUser({ email: `coded${nextAccount++}@example.com`, role, disabledAt });
+
+    beforeAll(async () => {
+      savedEnv = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
+      gateway = http.createServer((req, res) => {
+        req.resume();
+        req.on('end', () => {
+          if (req.method === 'GET' && req.url === '/health') {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            return res.end(
+              '{"ok":true,"service":"mindstone-agent-gateway","version":"0.3.24-beta","paths":{}}',
+            );
+          }
+          asked.push([req.method, req.url]);
+          const { status, body } = typeof linkAnswer === 'function' ? linkAnswer(req) : linkAnswer;
+          res.writeHead(status, { 'content-type': 'application/json' });
+          res.end(body);
+        });
+      });
+      // Inside an assigned range when MINDSTONE_SMOKE_PORT_BASE gives one (the base plus 60).
+      const base = Number(process.env.MINDSTONE_SMOKE_PORT_BASE);
+      const port = Number.isInteger(base) && base > 0 ? base + 60 : 0;
+      await new Promise((resolve) => gateway.listen(port, '127.0.0.1', resolve));
+      process.env.MINDSTONE_GATEWAY_URL = `http://127.0.0.1:${gateway.address().port}/v1`;
+      process.env.MINDSTONE_GATEWAY_TOKEN = 'service-token-synthetic';
+      process.env.MINDSTONE_ADMIN_TOKEN = 'admin-token-synthetic';
+      process.env.MINDSTONE_IDENTITY_SIGNING_KEY = testIdentityKey().privateKey;
+    });
+
+    afterAll(async () => {
+      gateway.closeAllConnections?.();
+      await new Promise((resolve) => gateway.close(resolve));
+      for (const [name, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    });
+
+    beforeEach(() => {
+      asked = [];
+      linkAnswer = { status: 404, body: UNCONFIRMED[0] };
+      mockRevokeTeamsLink.mockImplementation(actual.revokeTeamsLink);
+      mockRefreshTeamsLinkRole.mockImplementation(actual.refreshTeamsLinkRole);
+    });
+
+    it('TC-disable: a Disable whose revoke gets a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) is left unconfirmed', async () => {
+      for (const body of UNCONFIRMED) {
+        linkAnswer = { status: 404, body };
+        asked = [];
+        const id = await account();
+        const res = await request(app).post(`/api/mindstone-users/${id}/disable`).set(as(adminId));
+        expect([body, res.status, res.body.code]).toEqual([body, 500, 'stop_unconfirmed']);
+        expect([body, asked]).toEqual([body, [['DELETE', `/admin/teams/links/${id}`]]]);
+        expect((await db.getUserById(id)).disabledAt).toBeInstanceOf(Date);
+      }
+    });
+
+    it('TC-stop: Stop running work whose revoke gets a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) is left unconfirmed', async () => {
+      const id = await account(SystemRoles.USER, new Date());
+      for (const body of UNCONFIRMED) {
+        linkAnswer = { status: 404, body };
+        asked = [];
+        const res = await request(app)
+          .post(`/api/mindstone-users/${id}/stop-work`)
+          .set(as(adminId));
+        expect([body, res.status, res.body.code]).toEqual([body, 500, 'stop_unconfirmed']);
+        expect([body, asked]).toEqual([body, [['DELETE', `/admin/teams/links/${id}`]]]);
+      }
+    });
+
+    it('TC-delete: a Delete whose revoke gets a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) deletes nothing', async () => {
+      for (const body of UNCONFIRMED) {
+        linkAnswer = { status: 404, body };
+        asked = [];
+        const res = await request(app)
+          .delete(`/api/mindstone-users/${userId}`)
+          .set(as(adminId))
+          .send({ confirm: 'user@example.com' });
+        expect([body, res.status, res.body.code]).toEqual([body, 502, 'teams_link_unconfirmed']);
+        expect([body, asked]).toEqual([body, [['DELETE', `/admin/teams/links/${userId}`]]]);
+      }
+      expect(mockDeleteUserAccount).not.toHaveBeenCalled();
+      expect(await mongoose.models.User.countDocuments({ _id: userId })).toBe(1);
+    });
+
+    it('TC-role: a move away from Admin whose refresh and revoke get a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) answers 502', async () => {
+      for (const body of UNCONFIRMED) {
+        linkAnswer = { status: 404, body };
+        asked = [];
+        const id = await account(SystemRoles.ADMIN);
+        const res = await request(app)
+          .patch(`/api/mindstone-users/${id}`)
+          .set(as(adminId))
+          .send({ role: 'USER' });
+        expect([body, res.status, res.body.code]).toEqual([body, 502, 'teams_link_unconfirmed']);
+        expect([body, asked]).toEqual([
+          body,
+          [
+            ['GET', '/user/teams/link'],
+            ['DELETE', `/admin/teams/links/${id}`],
+          ],
+        ]);
+        expect((await db.getUserById(id)).role).toBe('USER');
+      }
+    });
+
+    it('TC-done: a 200 with removed: 0 (the revoke) or linked: false (the role refresh) is done, for a Disable, Stop running work, a move away from Admin and a Delete', async () => {
+      linkAnswer = NO_LINK_200;
+      const disabled = await account();
+      const off = await request(app)
+        .post(`/api/mindstone-users/${disabled}/disable`)
+        .set(as(adminId));
+      const stop = await request(app)
+        .post(`/api/mindstone-users/${disabled}/stop-work`)
+        .set(as(adminId));
+      const demoted = await account(SystemRoles.ADMIN);
+      const role = await request(app)
+        .patch(`/api/mindstone-users/${demoted}`)
+        .set(as(adminId))
+        .send({ role: 'USER' });
+      const gone = await request(app)
+        .delete(`/api/mindstone-users/${userId}`)
+        .set(as(adminId))
+        .send({ confirm: 'user@example.com' });
+      expect([off.status, stop.status, role.status, gone.status, gone.body]).toEqual([
+        200,
+        200,
+        200,
+        200,
+        { deleted: true },
+      ]);
+      // A confirmed refresh needs no revoke; the Delete checks again after the deletion.
+      expect(asked).toEqual([
+        ['DELETE', `/admin/teams/links/${disabled}`],
+        ['DELETE', `/admin/teams/links/${disabled}`],
+        ['GET', '/user/teams/link'],
+        ['DELETE', `/admin/teams/links/${userId}`],
+        ['DELETE', `/admin/teams/links/${userId}`],
+      ]);
+      expect(mockDeleteUserAccount).toHaveBeenCalledTimes(1);
     });
   });
 

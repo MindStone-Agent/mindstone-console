@@ -10,7 +10,10 @@
  * - Reading and removing the link stay open to a banned account.
  * - A link code asked for just before a ban, and issued only after the ban's first revoke was confirmed,
  *   is ended by the revoke a later pass sends (the real `banViolation` and revoke queue).
- * The store fails under the real store client (api/test/banStoreDown.js).
+ * - From a gateway that sends codes (0.3.24-beta and later, Console #419), a ban's revoke is confirmed
+ *   only by a 200: a 404 keeps it queued.
+ * The store fails under the real store client (api/test/banStoreDown.js). The stub gateway answers GET
+ * /health from `health` (by default an older gateway, 0.3.22-beta) and keeps it out of `seen`.
  */
 const http = require('http');
 const express = require('express');
@@ -64,6 +67,9 @@ const BAN_ANSWER = {
 };
 /** The error controller's answer to an error it has no answer for. */
 const ERROR_ANSWER = { status: 500, body: 'An unknown error occurred.' };
+/** The gateway's GET /health at this version. */
+const healthAt = (version) =>
+  JSON.stringify({ ok: true, service: 'mindstone-agent-gateway', version, paths: {} });
 
 let mongoServer;
 let gateway;
@@ -75,6 +81,10 @@ let savedAgent;
 let holdCodes;
 let heldCodes;
 let liveCodes;
+/** The body of the stub gateway's GET /health (not recorded in `seen`). */
+let health;
+/** TR14: how the stub gateway answers the account's own unlink ({ status, body }), when set. */
+let unlinkReply;
 
 const portOf = (offset) => {
   const base = Number(process.env.MINDSTONE_SMOKE_PORT_BASE);
@@ -100,6 +110,10 @@ beforeAll(async () => {
   gateway = http.createServer((req, res) => {
     req.resume();
     req.on('end', () => {
+      if (req.method === 'GET' && req.url === '/health') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        return res.end(health);
+      }
       seen.push([req.method, req.url]);
       const account = req.headers['x-mindstone-user-id'];
       const answer = () => {
@@ -113,6 +127,10 @@ beforeAll(async () => {
           answer();
         };
         return holdCodes ? heldCodes.push(issue) : issue();
+      }
+      if (req.method === 'DELETE' && req.url === '/user/teams/link' && unlinkReply) {
+        res.writeHead(unlinkReply.status, { 'content-type': 'application/json' });
+        return res.end(unlinkReply.body);
       }
       if (req.method === 'DELETE' && req.url === '/user/teams/link') liveCodes.delete(account);
       answer();
@@ -165,6 +183,8 @@ beforeEach(async () => {
   holdCodes = false;
   heldCodes = [];
   liveCodes = new Set();
+  health = healthAt('0.3.22-beta');
+  unlinkReply = undefined;
   process.env.BAN_VIOLATIONS = 'true';
   await Promise.all([
     mongoose.connection.db.collection('logs').deleteMany({}),
@@ -175,6 +195,7 @@ beforeEach(async () => {
 afterEach(async () => {
   mendBanStore();
   holdCodes = false;
+  unlinkReply = undefined;
   for (const issue of heldCodes.splice(0)) issue();
   await drainTeamsLinkRevokes().catch(() => undefined);
 });
@@ -293,6 +314,30 @@ describe('Teams link routes and bans (Teams link: honor account bans)', () => {
       .updateMany({}, { $set: { requestedAt: new Date(Date.now() - LATER) } });
     await drainTeamsLinkRevokes();
     expect(liveCodes.has(BANNED.id)).toBe(false);
+    expect(await mongoose.connection.db.collection(QUEUE).find({}).toArray()).toEqual([]);
+  });
+
+  it("TR14: a ban's revoke that a gateway that sends codes (0.3.24-beta) answers with a 404 stays queued, past the settle window; its 200 with removed: 0 ends it", async () => {
+    const ip = '198.51.100.30';
+    health = healthAt('0.3.24-beta');
+    // A 404 with no code: an older gateway's rule would confirm it.
+    unlinkReply = { status: 404, body: '{"ok":false,"error":"not found"}' };
+    await banViolation(
+      { ip, user: { ...BANNED } },
+      { clearCookie: jest.fn() },
+      { type: 'concurrent', user_id: BANNED.id, prev_count: 19, violation_count: 20 },
+    );
+    await drainTeamsLinkRevokes();
+    await mongoose.connection.db
+      .collection(QUEUE)
+      .updateMany({}, { $set: { requestedAt: new Date(Date.now() - LATER) } });
+    seen = [];
+    await drainTeamsLinkRevokes();
+    expect(seen).toEqual([['DELETE', '/user/teams/link']]);
+    const left = await mongoose.connection.db.collection(QUEUE).find({}).toArray();
+    expect(left.map((r) => r.userId)).toEqual([BANNED.id]);
+    unlinkReply = { status: 200, body: '{"ok":true,"removed":0}' };
+    await drainTeamsLinkRevokes();
     expect(await mongoose.connection.db.collection(QUEUE).find({}).toArray()).toEqual([]);
   });
 });

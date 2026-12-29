@@ -2021,6 +2021,121 @@ describe('setupOpenId', () => {
       expect(mockRevokeTeamsLink).not.toHaveBeenCalled();
       expect(mockRequestTeamsAdminsPush).not.toHaveBeenCalled();
     });
+
+    describe('on the wire, against a gateway that sends codes (Console #419)', () => {
+      // The real revoke (services/MindStone/teamsLinks.js) against a stub gateway whose GET /health says
+      // 0.3.24-beta (MIN_GATEWAY_WITH_CODES): from it nothing but a 200 confirms the revoke.
+      const http = require('http');
+      const {
+        testIdentityKey,
+      } = require('../../packages/api/src/utils/__tests__/helpers/identity');
+      const actual = jest.requireActual('~/server/services/MindStone/teamsLinks');
+      const ENV = [
+        'MINDSTONE_GATEWAY_URL',
+        'MINDSTONE_GATEWAY_TOKEN',
+        'MINDSTONE_ADMIN_TOKEN',
+        'MINDSTONE_IDENTITY_SIGNING_KEY',
+      ];
+      /** 404s from a gateway that sends codes: no code, and its refusals that never reached a link. */
+      const UNCONFIRMED = [
+        '{"ok":false,"error":"not found"}',
+        '{"ok":false,"error":"not found","code":"endpoint_not_found"}',
+        '{"ok":false,"error":"Users\' agents are not enabled on this gateway","code":"user_api_disabled"}',
+        '{"ok":false,"error":"the admin API is not enabled on this gateway","code":"admin_api_disabled"}',
+      ];
+      let gateway;
+      let savedEnv;
+      let asked;
+      /** How the gateway answers the account's own unlink: { status, body }. */
+      let unlinkAnswer;
+      /** The revoke the sign-in started (never awaited by it). */
+      let revoking;
+      /** Waits until the sign-in's revoke and what follows it (the log line) have run. */
+      const settled = async () => {
+        for (let i = 0; i < 200 && !revoking; i += 1) await flush();
+        await revoking;
+        await flush();
+      };
+      const notConfirmedLines = () =>
+        require('@librechat/data-schemas').logger.warn.mock.calls.filter(
+          ([message]) =>
+            typeof message === 'string' &&
+            message.includes('the Teams link revoke after an Admin demotion was not confirmed'),
+        );
+
+      beforeAll(async () => {
+        savedEnv = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
+        gateway = http.createServer((req, res) => {
+          req.resume();
+          req.on('end', () => {
+            if (req.method === 'GET' && req.url === '/health') {
+              res.writeHead(200, { 'content-type': 'application/json' });
+              return res.end(
+                '{"ok":true,"service":"mindstone-agent-gateway","version":"0.3.24-beta","paths":{}}',
+              );
+            }
+            asked.push([req.method, req.url]);
+            res.writeHead(unlinkAnswer.status, { 'content-type': 'application/json' });
+            res.end(unlinkAnswer.body);
+          });
+        });
+        // Inside an assigned range when MINDSTONE_SMOKE_PORT_BASE gives one (the base plus 63).
+        const base = Number(process.env.MINDSTONE_SMOKE_PORT_BASE);
+        const port = Number.isInteger(base) && base > 0 ? base + 63 : 0;
+        await new Promise((resolve) => gateway.listen(port, '127.0.0.1', resolve));
+        process.env.MINDSTONE_GATEWAY_URL = `http://127.0.0.1:${gateway.address().port}/v1`;
+        process.env.MINDSTONE_GATEWAY_TOKEN = 'service-token-synthetic';
+        process.env.MINDSTONE_ADMIN_TOKEN = 'admin-token-synthetic';
+        process.env.MINDSTONE_IDENTITY_SIGNING_KEY = testIdentityKey().privateKey;
+      });
+
+      afterAll(async () => {
+        gateway.closeAllConnections?.();
+        await new Promise((resolve) => gateway.close(resolve));
+        for (const [name, value] of Object.entries(savedEnv)) {
+          if (value === undefined) delete process.env[name];
+          else process.env[name] = value;
+        }
+      });
+
+      beforeEach(() => {
+        asked = [];
+        revoking = undefined;
+        mockRevokeTeamsLink.mockImplementation((input) => {
+          revoking = actual.revokeTeamsLink(input);
+          return revoking;
+        });
+        jwtDecode.mockReturnValue({ roles: ['requiredRole'], permissions: ['not-admin'] });
+      });
+
+      it('TC-openid: a demotion at sign-in whose revoke gets a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) is logged as not confirmed', async () => {
+        for (const body of UNCONFIRMED) {
+          unlinkAnswer = { status: 404, body };
+          asked = [];
+          revoking = undefined;
+          require('@librechat/data-schemas').logger.warn.mockClear();
+          const { user } = await validate(tokenset);
+          await settled();
+          expect([body, user.role, asked, notConfirmedLines().length]).toEqual([
+            body,
+            'USER',
+            [['DELETE', '/user/teams/link']],
+            1,
+          ]);
+        }
+      });
+
+      it('TC-openid-done: a 200 with removed: 0 is a confirmed revoke: nothing is logged as not confirmed', async () => {
+        unlinkAnswer = { status: 200, body: '{"ok":true,"removed":0}' };
+        const { user } = await validate(tokenset);
+        await settled();
+        expect([user.role, asked, notConfirmedLines().length]).toEqual([
+          'USER',
+          [['DELETE', '/user/teams/link']],
+          0,
+        ]);
+      });
+    });
   });
 
   it('should demote existing admin user when admin role is removed from token', async () => {
