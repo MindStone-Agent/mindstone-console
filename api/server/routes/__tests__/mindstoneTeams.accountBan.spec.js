@@ -8,6 +8,8 @@
  * - A ban store that can't be read refuses both (the error controller's answer), and its details stay out
  *   of the log. With BAN_VIOLATIONS off the store isn't read.
  * - Reading and removing the link stay open to a banned account.
+ * - A link code asked for just before a ban, and issued only after the ban's first revoke was confirmed,
+ *   is ended by the revoke a later pass sends (the real `banViolation` and revoke queue).
  * The store fails under the real store client (api/test/banStoreDown.js).
  */
 const http = require('http');
@@ -28,11 +30,18 @@ jest.mock('~/server/middleware', () => ({
 jest.mock('~/server/middleware/limiters/mindstoneUserLimiter', () => ({
   mindStoneUserLimiter: (req, res, next) => next(),
 }));
+// The ban's sessions step, as banViolation.spec.js stands it in (TR9 bans through banViolation).
+jest.mock('~/models', () => ({
+  ...jest.requireActual('~/models'),
+  deleteAllUserSessions: jest.fn().mockResolvedValue(true),
+}));
 
 const { logger } = require('@librechat/data-schemas');
 const { ErrorController } = require('@librechat/api');
 const { getLogStores } = require('~/cache');
 const { breakBanStore, mendBanStore, storeDetailsLogged } = require('~/test/banStoreDown');
+const banViolation = require('~/cache/banViolation');
+const { drainTeamsLinkRevokes } = require('~/server/services/MindStone/teamsLinkRevokes');
 const {
   testIdentityKey,
 } = require('../../../../packages/api/src/utils/__tests__/helpers/identity');
@@ -44,6 +53,9 @@ const OTHER = { id: '6650f1c2a9b3e4d5f6a7b812', role: 'USER' };
 const ROW_IP = '198.51.100.21';
 const BANNED_IP = '198.51.100.22';
 const HOUR = 60 * 60 * 1000;
+const QUEUE = 'mindstone_teams_link_revokes';
+/** Well past the revoke queue's settle window (SETTLE_MS, 20 s). */
+const LATER = 60_000;
 const BAN_ANSWER = {
   status: 403,
   body: JSON.stringify({
@@ -59,6 +71,10 @@ let consoleServer;
 let seen;
 let savedEnv;
 let savedAgent;
+/** TR9: link-code requests the stub gateway holds while set, and the accounts it has issued a live code. */
+let holdCodes;
+let heldCodes;
+let liveCodes;
 
 const portOf = (offset) => {
   const base = Number(process.env.MINDSTONE_SMOKE_PORT_BASE);
@@ -85,8 +101,21 @@ beforeAll(async () => {
     req.resume();
     req.on('end', () => {
       seen.push([req.method, req.url]);
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end('{"ok":true,"code":"ABCD-EFGH-IJKL-MNOP","linked":true}');
+      const account = req.headers['x-mindstone-user-id'];
+      const answer = () => {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"ok":true,"code":"ABCD-EFGH-IJKL-MNOP","linked":true}');
+      };
+      // As the gateway does: issuing a code keeps it for the account; the account's unlink ends its codes.
+      if (req.method === 'POST' && req.url === '/user/teams/link-code') {
+        const issue = () => {
+          liveCodes.add(account);
+          answer();
+        };
+        return holdCodes ? heldCodes.push(issue) : issue();
+      }
+      if (req.method === 'DELETE' && req.url === '/user/teams/link') liveCodes.delete(account);
+      answer();
     });
   });
   await new Promise((resolve) => gateway.listen(portOf(55), '127.0.0.1', resolve));
@@ -133,12 +162,21 @@ afterAll(async () => {
 beforeEach(async () => {
   mendBanStore();
   seen = [];
+  holdCodes = false;
+  heldCodes = [];
+  liveCodes = new Set();
   process.env.BAN_VIOLATIONS = 'true';
-  await mongoose.connection.db.collection('logs').deleteMany({});
+  await Promise.all([
+    mongoose.connection.db.collection('logs').deleteMany({}),
+    mongoose.connection.db.collection(QUEUE).deleteMany({}),
+  ]);
 });
 
-afterEach(() => {
+afterEach(async () => {
   mendBanStore();
+  holdCodes = false;
+  for (const issue of heldCodes.splice(0)) issue();
+  await drainTeamsLinkRevokes().catch(() => undefined);
 });
 
 const ban = (key) =>
@@ -223,5 +261,38 @@ describe('Teams link routes and bans (Teams link: honor account bans)', () => {
       ['GET', '/user/teams/link'],
       ['DELETE', '/user/teams/link'],
     ]);
+  });
+
+  it('TR9: a link code asked for just before the ban, and issued after its first revoke is confirmed, is ended by a later revoke', async () => {
+    const ip = '198.51.100.29';
+    const until = async (check) => {
+      const end = Date.now() + 5000;
+      while (Date.now() < end && !check()) await new Promise((r) => setTimeout(r, 10));
+      return check();
+    };
+    // The code request passes checkBan (no ban yet) and waits at the gateway.
+    holdCodes = true;
+    const asked = send('banned', 'post', 'link-code', { body: {}, ip }).then((res) => res);
+    expect(await until(() => heldCodes.length === 1)).toBe(true);
+    // The ban lands; its revoke is sent and confirmed while the code request still waits.
+    await banViolation(
+      { ip, user: { ...BANNED } },
+      { clearCookie: jest.fn() },
+      { type: 'concurrent', user_id: BANNED.id, prev_count: 19, violation_count: 20 },
+    );
+    await drainTeamsLinkRevokes();
+    expect(seen).toContainEqual(['DELETE', '/user/teams/link']);
+    expect(liveCodes.has(BANNED.id)).toBe(false);
+    // Only now does the gateway issue the code.
+    for (const issue of heldCodes.splice(0)) issue();
+    expect((await asked).status).toBe(200);
+    expect(liveCodes.has(BANNED.id)).toBe(true);
+    // A pass after the settle window sends the revoke again, which ends the code.
+    await mongoose.connection.db
+      .collection(QUEUE)
+      .updateMany({}, { $set: { requestedAt: new Date(Date.now() - LATER) } });
+    await drainTeamsLinkRevokes();
+    expect(liveCodes.has(BANNED.id)).toBe(false);
+    expect(await mongoose.connection.db.collection(QUEUE).find({}).toArray()).toEqual([]);
   });
 });

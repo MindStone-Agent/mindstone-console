@@ -5,9 +5,12 @@
  *   link's agent; a ban store that can't be read refuses; with BAN_VIOLATIONS off the store isn't read;
  *   reading and removing the link stay open (routes/mindstoneTeams.js);
  * - a ban ends the account's Teams link through a queue that keeps a revoke the gateway hasn't confirmed,
- *   through gateway downtime and a Console restart, drops it once the ban has ended, never holds up the ban's
- *   own request, and logs what is waiting without naming an account (api/cache/banViolation.js,
- *   services/MindStone/teamsLinkRevokes.js).
+ *   through gateway downtime and a Console restart, sends it once more after the settle window (a code asked
+ *   for just before the ban), removes a record only as it was read, drops it once the ban has ended, never
+ *   holds up the ban's own request, and logs what is waiting without naming an account
+ *   (api/cache/banViolation.js, services/MindStone/teamsLinkRevokes.js);
+ * - a gateway without its admin API enabled confirms no Teams link change, for each caller: the ban's
+ *   revoke, Disable, Delete and a move away from Admin (services/MindStone/teamsLinks.js).
  *
  * Each mutant breaks one part in the real code; a test named for it must then fail on an assertion. A mutant
  * counts as killed only when all of this holds:
@@ -18,8 +21,9 @@
  * - the same named tests pass on the unmutated code (the control run, done first, once per spec).
  * With --real-gateway, the mutants that name real-gateway rows are also run against
  * scripts/mindstone-teams-link-bans-real-gateway.mjs (E2E_MSA_DIR set, as that script needs): its control
- * run must pass every row, and each such mutant must turn one of its named rows into `FAIL <row>:`. A mutant
- * with real-gateway rows only (the startup wiring) runs only then.
+ * run must pass every row, and each such mutant must turn one of its named rows into `FAIL <row>: <what>`,
+ * with the failure the mutant is expected to cause in <what> (another failure of the row is not a kill). A
+ * mutant with real-gateway rows only (the startup wiring, the timer) runs only then.
  * Every file is restored after its mutant, and also when the run stops early: on SIGINT (Ctrl-C) or SIGTERM,
  * on a thrown error, or on any other exit. The api workspace's specs load @librechat/api from
  * packages/api/dist: build it first (`npm run build:api`).
@@ -50,6 +54,14 @@ const QUEUE_SPEC = {
   cwd: join(ROOT, 'api'),
   spec: 'server/services/MindStone/__tests__/teamsLinkRevokes.spec.js',
 };
+const TEAMS_SPEC = {
+  cwd: join(ROOT, 'api'),
+  spec: 'server/routes/__tests__/mindstoneTeams.spec.js',
+};
+const USERS_SPEC = {
+  cwd: join(ROOT, 'api'),
+  spec: 'server/routes/__tests__/mindstoneUsers.spec.js',
+};
 const REAL_GATEWAY = join(ROOT, 'scripts', 'mindstone-teams-link-bans-real-gateway.mjs');
 
 const R = 'Teams link routes and bans (Teams link: honor account bans)';
@@ -70,6 +82,22 @@ const TR6 = `${Q} TR6: a queued revoke whose ban has ended is dropped unsent`;
 const TR7 = `${Q} TR7: the ban's own request doesn't wait for the gateway`;
 const TR8 = `${Q} TR8: a queue that can't be written doesn't fail the ban: the revoke is tried once at once, and the failure is logged by kind`;
 const TRV = `${Q} TRV: a pass that leaves revokes waiting logs how many and how long the oldest has waited, never an account`;
+const TR9 = `${R} TR9: a link code asked for just before the ban, and issued after its first revoke is confirmed, is ended by a later revoke`;
+const TR10 = `${Q} TR10: a record queued again while its revoke is on its way stays for the new ban: removed only as it was read`;
+const TR11 = `${Q} TR11: a gateway without its admin API enabled confirms no revoke: it stays queued, and is counted as waiting`;
+const TF5 =
+  'the revoke (MindStone-Agent #491) TF5: a gateway without its admin API enabled confirms nothing; every other answer means what it did (the revoke, both ways, and the role refresh)';
+const U =
+  'Users routes (console #160) a gateway without its admin API enabled confirms no Teams link change';
+const TF5_DISABLE = `${U} TF5-disable: a Disable is left unconfirmed, as for any revoke the gateway does not confirm`;
+const TF5_DELETE = `${U} TF5-delete: a Delete deletes nothing, as for any revoke the gateway does not confirm`;
+const TF5_ROLE = `${U} TF5-role: a move away from Admin answers 502, as when neither the refresh nor the revoke is confirmed`;
+
+/** The rule as it was before a gateway without its admin API enabled was told apart: any JSON 404 confirms. */
+const ANY_JSON_404 =
+  "response.status === 200 || (response.status === 404 && /json/i.test(response.headers.get('content-type') ?? ''))";
+const REVOKE_SITE = '    if (await confirmedByGateway(response)) return true;\n    logger.error(';
+const REFRESH_SITE = '    if (await confirmedByGateway(response)) return true;\n    logger.warn(';
 
 const LINK_CODE = "router.post('/link-code', checkBan, (req, res) =>";
 
@@ -83,7 +111,7 @@ const MUTANTS = [
     replace: "router.post('/link-code', (req, res) =>",
     run: ROUTE_SPEC,
     kills: [TB1],
-    real: ['RG-B2'],
+    real: [{ row: 'RG-B2', says: "code, agent change, the banned address's code, read: [200," }],
   },
   {
     id: 'MB7',
@@ -150,7 +178,7 @@ const MUTANTS = [
     replace: '    void ({\n      userId: user_id,',
     run: QUEUE_SPEC,
     kills: [TR1],
-    real: ['RG-B1'],
+    real: [{ row: 'RG-B1', says: 'u is still linked 10 s after the ban' }],
   },
   {
     id: 'MR2',
@@ -166,12 +194,11 @@ const MUTANTS = [
     id: 'MR3',
     name: "a revoke the gateway didn't confirm is removed from the queue anyway",
     file: QUEUE,
-    find: '    if (await revokeTeamsLink({ targetId: record.userId, targetRole: record.role })) {\n      await revokes().deleteOne({ _id: record._id });\n      done.confirmed += 1;\n    }',
+    find: '    if (await revokeTeamsLink({ targetId: record.userId, targetRole: record.role })) {',
     replace:
-      '    await revokeTeamsLink({ targetId: record.userId, targetRole: record.role });\n    await revokes().deleteOne({ _id: record._id });\n    done.confirmed += 1;',
+      '    if ((await revokeTeamsLink({ targetId: record.userId, targetRole: record.role })) || true) {',
     run: QUEUE_SPEC,
     kills: [TR3],
-    real: ['RG-B3'],
   },
   {
     id: 'MR4',
@@ -246,7 +273,98 @@ const MUTANTS = [
     replace: '  if (false && startTeamsLinkRevokeDrain()) {',
     run: null,
     kills: [],
-    real: ['RG-B4'],
+    real: [{ row: 'RG-B4', says: 'x is still linked 20 s after the Console started again' }],
+  },
+  {
+    id: 'MR10',
+    name: "a ban's record doesn't carry the ban's end",
+    file: BAN,
+    find: '      endsAt: expiresAt,\n',
+    replace: '',
+    run: QUEUE_SPEC,
+    kills: [TR3],
+  },
+  {
+    id: 'MR11',
+    name: 'a revoke confirmed within the settle window removes the record (no later revoke)',
+    file: QUEUE,
+    find: '      if (sentAt - requestedAtOf(record).getTime() >= SETTLE_MS) {',
+    replace: '      if (true) {',
+    run: ROUTE_SPEC,
+    kills: [TR9],
+  },
+  {
+    id: 'MR12',
+    name: 'no pass every 30 seconds: only the startup pass and a new record start one',
+    file: QUEUE,
+    find: '  timer = setInterval(drainLogged, DRAIN_INTERVAL_MS);',
+    replace: '  timer = setTimeout(() => undefined, 0);',
+    run: null,
+    kills: [],
+    real: [{ row: 'RG-B3', says: 'w was still linked' }],
+  },
+  {
+    id: 'MR13',
+    name: 'a record is removed by its id alone, even when it was queued again during the pass',
+    file: QUEUE,
+    find: 'revokes().deleteOne({ _id: record._id, requestedAt: record.requestedAt ?? null })',
+    replace: 'revokes().deleteOne({ _id: record._id })',
+    run: QUEUE_SPEC,
+    kills: [TR10],
+  },
+  {
+    id: 'MRV3',
+    name: 'a revoke kept only to settle is counted as waiting',
+    file: QUEUE,
+    find: '      !settling.has(String(record._id)) ||\n',
+    replace: '      true ||\n',
+    run: QUEUE_SPEC,
+    kills: [TR1],
+  },
+  {
+    id: 'MF5',
+    name: "the admin API's own 404 counts as a confirmation again (the rule)",
+    file: LINKS,
+    find: '  return body?.error !== ADMIN_API_NOT_ENABLED;',
+    replace: '  return true;',
+    run: TEAMS_SPEC,
+    kills: [TF5],
+  },
+  {
+    id: 'MF5-ban',
+    name: "the ban's revoke takes the admin API's own 404 as a confirmation",
+    file: LINKS,
+    find: REVOKE_SITE,
+    replace: `    if (${ANY_JSON_404}) return true;\n    logger.error(`,
+    run: QUEUE_SPEC,
+    kills: [TR11],
+  },
+  {
+    id: 'MF5-disable',
+    name: "a Disable's revoke takes the admin API's own 404 as a confirmation",
+    file: LINKS,
+    find: REVOKE_SITE,
+    replace: `    if (${ANY_JSON_404}) return true;\n    logger.error(`,
+    run: USERS_SPEC,
+    kills: [TF5_DISABLE],
+  },
+  {
+    id: 'MF5-delete',
+    name: "a Delete's revoke takes the admin API's own 404 as a confirmation",
+    file: LINKS,
+    find: REVOKE_SITE,
+    replace: `    if (${ANY_JSON_404}) return true;\n    logger.error(`,
+    run: USERS_SPEC,
+    kills: [TF5_DELETE],
+  },
+  {
+    id: 'MF5-role',
+    name: "a role refresh takes the admin API's own 404 as a confirmation",
+    file: LINKS,
+    find: REFRESH_SITE,
+    replace: `    if (${ANY_JSON_404}) return true;\n    logger.warn(`,
+    run: USERS_SPEC,
+    kills: [TF5_ROLE],
   },
 ];
 
@@ -357,8 +475,8 @@ function runSpec({ cwd, spec }, names) {
 }
 
 /**
- * Runs the real-gateway script; returns each row's result (`ok` or `FAIL`) and whether it got as far as
- * its rows (a setup failure is not a kill).
+ * Runs the real-gateway script; returns each row's result (`ok` or `FAIL`, with what the row said) and
+ * whether it got as far as its rows (a setup failure is not a kill).
  */
 function runRealGateway() {
   const run = spawnSync(process.execPath, [REAL_GATEWAY], {
@@ -370,8 +488,8 @@ function runRealGateway() {
   if (run.signal === 'SIGINT' || run.signal === 'SIGTERM') stop(run.signal);
   const rows = {};
   for (const line of (run.stdout ?? '').split('\n')) {
-    const match = /^(ok|FAIL) (RG-B\d)[ :]/.exec(line);
-    if (match) rows[match[2]] = match[1];
+    const match = /^(ok|FAIL) (RG-B\d)[ :](.*)$/.exec(line);
+    if (match) rows[match[2]] = { verdict: match[1], says: match[3] };
   }
   return {
     reached: 'RG-B0' in rows,
@@ -401,10 +519,10 @@ if (realGateway && selected.some((m) => m.real)) {
   const control = runRealGateway();
   const rows = ['RG-B0', 'RG-B1', 'RG-B2', 'RG-B3', 'RG-B4'];
   for (const name of rows) {
-    if (control.rows[name] !== 'ok') {
+    if (control.rows[name]?.verdict !== 'ok') {
       problems += 1;
       console.log(
-        `FAIL control: real-gateway ${name} is ${control.rows[name] ?? 'not run'} on the unmutated code`,
+        `FAIL control: real-gateway ${name} is ${control.rows[name]?.verdict ?? 'not run'} on the unmutated code`,
       );
     }
   }
@@ -457,15 +575,27 @@ for (const mutant of selected) {
     }
     if (realGateway && mutant.real) {
       const real = runRealGateway();
-      const red = mutant.real.filter((name) => real.rows[name] === 'FAIL');
+      // A kill is the named row failing the way the mutant should make it fail; another failure is not.
+      const red = mutant.real.filter(
+        ({ row, says }) => real.rows[row]?.verdict === 'FAIL' && real.rows[row].says.includes(says),
+      );
+      for (const { row, says } of mutant.real) {
+        if (real.rows[row]?.verdict === 'FAIL' && !real.rows[row].says.includes(says)) {
+          console.log(
+            `   ${mutant.id}: ${row} failed, but not with "${says}" (${real.rows[row].says.trim()}): not a kill`,
+          );
+        }
+      }
       if (real.reached && red.length) {
         verdicts.push('KILLED (real gateway)');
-        console.log(`ok ${mutant.id} ${mutant.name}: the real gateway's ${red.join(', ')} failed`);
+        console.log(
+          `ok ${mutant.id} ${mutant.name}: the real gateway's ${red.map(({ row, says }) => `${row} ("${says}")`).join(', ')} failed`,
+        );
       } else {
         problems += 1;
         verdicts.push('SURVIVED (real gateway)');
         console.log(
-          `FAIL ${mutant.id} ${mutant.name}: the real gateway's ${mutant.real.join(', ')} ${real.reached ? 'passed' : 'never ran'}\n${real.tail}`,
+          `FAIL ${mutant.id} ${mutant.name}: the real gateway's ${mutant.real.map(({ row }) => row).join(', ')} ${real.reached ? 'did not fail as expected' : 'never ran'}\n${real.tail}`,
         );
       }
     }

@@ -2,10 +2,12 @@
  * A ban ends the account's Teams link (services/MindStone/teamsLinkRevokes.js, from api/cache/banViolation.js),
  * on the wire against a stub gateway that records every request as it arrives, with the real ban store and
  * the real revoke queue on an in-memory MongoDB:
- * - a ban sends the account's own revoke (DELETE /user/teams/link, signed as the account), and a confirmed
- *   revoke leaves nothing queued; no ban, no revoke;
- * - a gateway that can't take it (down, or an answer that isn't a confirmation) keeps it queued, and a later
- *   pass sends it; so does a new Console process (a restart), whose first pass runs at startup;
+ * - a ban sends the account's own revoke (DELETE /user/teams/link, signed as the account); a revoke the
+ *   gateway confirms within the settle window (SETTLE_MS) is sent again by a later pass, and only one sent
+ *   after it leaves nothing queued; a record queued again during a pass stays; no ban, no revoke;
+ * - a gateway that can't take it (down, an answer that isn't a confirmation, or a gateway without its admin
+ *   API enabled) keeps it queued, and a later pass sends it; so does a new Console process (a restart),
+ *   whose first pass runs at startup;
  * - a queued revoke whose ban has ended is dropped unsent;
  * - the ban's own request never waits for the gateway, and isn't failed when the queue can't be written;
  * - a pass that leaves revokes waiting logs how many and how long the oldest has waited, never an account.
@@ -44,12 +46,19 @@ const KEY = testIdentityKey();
 const SIGNATURE = 'x-mindstone-identity-signature';
 const QUEUE = 'mindstone_teams_link_revokes';
 const HOUR = 60 * 60 * 1000;
+/** Well past the settle window (SETTLE_MS, 20 s): how far back a row moves a record's `requestedAt`. */
+const LATER = 60_000;
+/** The gateway's JSON 404 when its admin API isn't enabled (MindStone-Agent admin-api.ts). */
+const ADMIN_API_OFF = '{"ok":false,"error":"the admin API is not enabled on this gateway"}';
 
 let mongoServer;
 let mongoUri;
 let gateway;
 let seen;
-/** How the stub gateway answers: ok, down (the connection drops), unavailable (503), html404, hold. */
+/**
+ * How the stub gateway answers: ok, down (the connection drops), unavailable (503), html404, adminOff (the
+ * admin API's own JSON 404), hold.
+ */
 let mode;
 let held;
 let savedEnv;
@@ -111,6 +120,7 @@ beforeAll(async () => {
         return reply(503, '{"ok":false,"code":"teams_links_unavailable"}');
       }
       if (mode === 'html404') return reply(404, '<html>not here</html>', 'text/html');
+      if (mode === 'adminOff') return reply(404, ADMIN_API_OFF);
       return reply(200, '{"ok":true,"removed":true}');
     });
   });
@@ -155,7 +165,16 @@ afterEach(async () => {
 const banOf = (user, overrides = {}) =>
   banViolation(requestOf(user), { clearCookie: jest.fn() }, { ...violation(user), ...overrides });
 const queued = () => mongoose.connection.db.collection(QUEUE).find({}).toArray();
+/** Every queued record as last queued LATER ago: past the settle window. */
+const pastSettle = () =>
+  mongoose.connection.db
+    .collection(QUEUE)
+    .updateMany({}, { $set: { requestedAt: new Date(Date.now() - LATER) } });
 const requests = () => seen.map((r) => [r.method, r.url]);
+const waitingLines = () =>
+  logger.warn.mock.calls.filter(
+    ([message]) => typeof message === 'string' && message.includes('waiting for the gateway'),
+  );
 const until = async (check, ms = 5000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -188,17 +207,29 @@ describe('a ban ends the Teams link (Teams link: honor account bans)', () => {
   it("TR1: a banned account loses its Teams link at the ban: the account's own revoke, signed, and nothing left queued", async () => {
     const user = account();
     const errorMessage = violation(user);
+    logger.warn.mockClear();
     await banViolation(requestOf(user), { clearCookie: jest.fn() }, errorMessage);
     await drainTeamsLinkRevokes();
     expect(errorMessage.ban).toBe(true);
     expect(await getLogStores(ViolationTypes.BAN).get(user.id)).toBeTruthy();
-    expect(requests()).toEqual([['DELETE', '/user/teams/link']]);
+    // The ban's own pass, and the one this drain queued behind it, each send the revoke.
+    const sent = requests().length;
+    expect(sent).toBeGreaterThanOrEqual(1);
+    expect(requests()).toEqual(Array(sent).fill(['DELETE', '/user/teams/link']));
     expect(signedFor(seen[0])).toEqual({
       scope: 'request',
       who: [user.id, 'USER'],
       admin: 'admin-token-synthetic',
       verifies: true,
     });
+    // Confirmed within the settle window: kept for one more revoke, and not counted as waiting.
+    expect((await queued()).map((r) => [r.userId, r.reason])).toEqual([[user.id, 'ban']]);
+    expect(waitingLines()).toEqual([]);
+    await pastSettle();
+    seen = [];
+    await drainTeamsLinkRevokes();
+    expect(requests()).toEqual([['DELETE', '/user/teams/link']]);
+    expect(signedFor(seen[0]).who).toEqual([user.id, 'USER']);
     expect(await queued()).toEqual([]);
   });
 
@@ -227,7 +258,14 @@ describe('a ban ends the Teams link (Teams link: honor account bans)', () => {
     mode = 'down';
     await banOf(user);
     await drainTeamsLinkRevokes();
-    expect((await queued()).map((r) => [r.userId, r.reason])).toEqual([[user.id, 'ban']]);
+    // The gateway stays down past the settle window, and a pass then still keeps the revoke.
+    await pastSettle();
+    await drainTeamsLinkRevokes();
+    const [record] = await queued();
+    expect([record?.userId, record?.reason]).toEqual([user.id, 'ban']);
+    // The record carries the ban's own end.
+    const stored = await getLogStores(ViolationTypes.BAN).get(user.id);
+    expect(record?.endsAt?.getTime()).toBe(stored.expiresAt);
     mode = 'ok';
     seen = [];
     await drainTeamsLinkRevokes();
@@ -240,6 +278,9 @@ describe('a ban ends the Teams link (Teams link: honor account bans)', () => {
     const user = account();
     mode = 'unavailable';
     await banOf(user);
+    await drainTeamsLinkRevokes();
+    // Past the settle window, so a confirmation would remove it at once.
+    await pastSettle();
     await drainTeamsLinkRevokes();
     expect((await queued()).length).toBe(1);
     mode = 'html404';
@@ -256,6 +297,8 @@ describe('a ban ends the Teams link (Teams link: honor account bans)', () => {
     await banOf(user);
     await drainTeamsLinkRevokes();
     expect((await queued()).length).toBe(1);
+    // The restart comes after the settle window.
+    await pastSettle();
     mode = 'ok';
     seen = [];
     // A new Console process: its own modules and its own connection to the same database.
@@ -304,7 +347,12 @@ describe('a ban ends the Teams link (Teams link: honor account bans)', () => {
     clearTimeout(timer);
     expect(outcome).toBe('resolved');
     expect(await until(() => held.length === 1)).toBe(true);
+    // Answered at once from here on, so the pass this drain queues isn't held too.
+    mode = 'ok';
     for (const release of held.splice(0)) release();
+    await drainTeamsLinkRevokes();
+    // Confirmed within the settle window, so a later pass sends it once more.
+    await pastSettle();
     await drainTeamsLinkRevokes();
     expect(await queued()).toEqual([]);
   });
@@ -349,5 +397,51 @@ describe('a ban ends the Teams link (Teams link: honor account bans)', () => {
     );
     const logged = JSON.stringify(queueLines());
     expect([logged.includes(first.id), logged.includes(second.id)]).toEqual([false, false]);
+  });
+
+  it('TR10: a record queued again while its revoke is on its way stays for the new ban: removed only as it was read', async () => {
+    const user = account();
+    const before = new Date(Date.now() - LATER);
+    await mongoose.connection.db.collection(QUEUE).insertOne({
+      userId: user.id,
+      reason: 'ban',
+      role: 'USER',
+      endsAt: new Date(Date.now() + HOUR),
+      queuedAt: before,
+      requestedAt: before,
+    });
+    mode = 'hold';
+    const first = drainTeamsLinkRevokes();
+    expect(await until(() => held.length === 1)).toBe(true);
+    // A new ban on the account while the first revoke waits at the gateway.
+    mode = 'ok';
+    await banOf(user);
+    for (const release of held.splice(0)) release();
+    await first;
+    await drainTeamsLinkRevokes();
+    // The new ban's own revoke was sent too, and its record waits to settle.
+    expect(requests().length).toBeGreaterThanOrEqual(2);
+    const left = await queued();
+    expect(left.length).toBe(1);
+    expect(left[0].requestedAt.getTime()).toBeGreaterThan(before.getTime());
+  });
+
+  it('TR11: a gateway without its admin API enabled confirms no revoke: it stays queued, and is counted as waiting', async () => {
+    const user = account();
+    mode = 'adminOff';
+    await banOf(user);
+    await drainTeamsLinkRevokes();
+    await pastSettle();
+    logger.warn.mockClear();
+    seen = [];
+    await drainTeamsLinkRevokes();
+    expect(requests()).toEqual([['DELETE', '/user/teams/link']]);
+    expect((await queued()).map((r) => r.userId)).toEqual([user.id]);
+    expect(waitingLines().map(([message]) => message.split(';')[0])).toEqual([
+      '[mindstone] Teams link revokes waiting for the gateway: 1',
+    ]);
+    mode = 'ok';
+    await drainTeamsLinkRevokes();
+    expect(await queued()).toEqual([]);
   });
 });

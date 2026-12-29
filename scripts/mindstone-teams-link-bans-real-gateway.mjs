@@ -587,6 +587,8 @@ await row(ROWS.B2, async () => {
 await row(ROWS.B3, async () => {
   await stop(gatewayProcess);
   await ban('w');
+  // links.json is read from disk: the ban's own revoke couldn't reach the stopped gateway.
+  check('RG-B3', isLinked('w'), 'w was not linked while the gateway was down');
   await startGateway();
   const restarted = Date.now();
   const gone = await until(() => !isLinked('w'), ONE_PASS_MS + 10_000, 500);

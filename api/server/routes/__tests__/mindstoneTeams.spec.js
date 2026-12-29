@@ -314,6 +314,55 @@ describe('the revoke (MindStone-Agent #491)', () => {
     }
   });
 
+  it('TF5: a gateway without its admin API enabled confirms nothing; every other answer means what it did (the revoke, both ways, and the role refresh)', async () => {
+    const { refreshTeamsLinkRole } = require('~/server/services/MindStone/teamsLinks');
+    const ADMIN_OFF = 'the admin API is not enabled on this gateway';
+    const json404 = (body) => ({ status: 404, body: JSON.stringify(body) });
+    // [the gateway's answer, confirmed now]; only the admin API's own 404 changed (it was confirmed before).
+    const cases = [
+      [{ status: 200, body: '{"ok":true,"removed":true}' }, true],
+      [{ status: 201, body: '{"ok":true}' }, false],
+      [{ status: 202, body: '{"ok":true}' }, false],
+      [json404({ ok: false, error: ADMIN_OFF }), false],
+      [json404({ ok: false, error: ADMIN_OFF, code: 'admin_off' }), false],
+      [json404({ ok: false, error: 'not found' }), true],
+      [json404({ ok: false, error: 'unknown admin endpoint' }), true],
+      [json404({ ok: false, error: 'not linked', code: 'not_linked' }), true],
+      [json404({ ok: false, error: ADMIN_OFF.toUpperCase() }), true],
+      [json404({ ok: false, error: `${ADMIN_OFF}.` }), true],
+      [json404({ ok: false }), true],
+      [json404([]), true],
+      [json404(null), true],
+      [{ status: 404, body: '{' }, true],
+      [{ status: 404, body: '' }, true],
+      [{ status: 404, body: '<html></html>', type: 'text/html' }, false],
+      [{ status: 404, body: ADMIN_OFF, type: 'text/plain' }, false],
+      [
+        { status: 401, body: '{"ok":false,"error":"the admin API needs the admin credential"}' },
+        false,
+      ],
+      [{ status: 403, body: '{"ok":false,"error":"the admin API needs the admin role"}' }, false],
+      [{ status: 429, body: '{"ok":false,"code":"rate_limited"}' }, false],
+      [{ status: 500, body: JSON.stringify({ ok: false, error: ADMIN_OFF }) }, false],
+      [{ status: 503, body: '{"ok":false,"code":"teams_links_unavailable"}' }, false],
+    ];
+    const calls = {
+      admin: () => revokeTeamsLink({ targetId: TARGET, admin: CALLERS.admin }),
+      self: () => revokeTeamsLink({ targetId: TARGET, targetRole: 'USER' }),
+      refresh: () => refreshTeamsLinkRole({ targetId: TARGET, role: 'USER' }),
+    };
+    const got = [];
+    const want = [];
+    for (const [reply, confirmed] of cases) {
+      answer = () => reply;
+      for (const [name, call] of Object.entries(calls)) {
+        got.push([name, reply.status, reply.body, await call()]);
+        want.push([name, reply.status, reply.body, confirmed]);
+      }
+    }
+    expect(got).toEqual(want);
+  });
+
   it('a gateway that cannot be reached is not confirmed; no gateway configured has nothing to revoke', async () => {
     const saved = process.env.MINDSTONE_GATEWAY_URL;
     process.env.MINDSTONE_GATEWAY_URL = 'http://127.0.0.1:1/v1';

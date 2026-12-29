@@ -12,6 +12,12 @@
  * - `ban`: the account was banned (`banViolation`). The record carries the ban's end; once the ban is over
  *   it is dropped unsent, since a revoke then could end a link the person made after the ban.
  *
+ * A link code asked for just before the reason began can still be issued after the first revoke is
+ * confirmed: its request passed the ban check first, and the link routes give the gateway up to 15 s
+ * (routes/mindstoneTeams.js TIMEOUT_MS). So a record goes only on a revoke sent at least SETTLE_MS after it
+ * was last queued; an earlier confirmation keeps it, and a later pass sends it again. A record is removed
+ * only as it was read (its `requestedAt`), so one queued again during a pass stays for its new reason.
+ *
  * Each pass that leaves revokes waiting logs how many, and how long the oldest has waited; never an account.
  */
 const mongoose = require('mongoose');
@@ -20,6 +26,11 @@ const { describeBanStoreError } = require('@librechat/api');
 const { revokeTeamsLink, teamsGatewayConfigured } = require('./teamsLinks');
 
 const DRAIN_INTERVAL_MS = 30_000;
+/**
+ * The link routes' 15 s gateway timeout (routes/mindstoneTeams.js), with 5 s for the gateway to act on a
+ * request it took just before that timeout and for clocks between Console servers.
+ */
+const SETTLE_MS = 20_000;
 const REASONS = ['ban'];
 
 const revokeSchema = new mongoose.Schema(
@@ -31,6 +42,8 @@ const revokeSchema = new mongoose.Schema(
     /** When the reason ends (a ban's end); after it the record is dropped unsent. None: until confirmed. */
     endsAt: { type: Date, default: null },
     queuedAt: { type: Date, required: true },
+    /** When the record was last queued (a new ban on the same account queues it again). */
+    requestedAt: { type: Date, default: null },
   },
   { collection: 'mindstone_teams_link_revokes', versionKey: false },
 );
@@ -68,21 +81,41 @@ function drainTeamsLinkRevokes() {
   return queued;
 }
 
+/** When a record was last queued (a record from before `requestedAt` was kept: when it was first queued). */
+const requestedAtOf = (record) => record.requestedAt ?? record.queuedAt;
+/** Removes a record only as it was read: one queued again since (a new `requestedAt`) stays. */
+const removeAsRead = (record) =>
+  revokes().deleteOne({ _id: record._id, requestedAt: record.requestedAt ?? null });
+
 async function runPass() {
-  const done = { confirmed: 0, ended: 0, waiting: 0 };
+  const done = { confirmed: 0, settling: 0, ended: 0, waiting: 0 };
+  /** The records confirmed this pass but kept to settle, by id, at the `requestedAt` they were read with. */
+  const settling = new Map();
   const records = await revokes().find({}).sort({ queuedAt: 1 }).lean();
   for (const record of records) {
     if (record.endsAt && record.endsAt.getTime() <= Date.now()) {
-      await revokes().deleteOne({ _id: record._id });
+      await removeAsRead(record);
       done.ended += 1;
       continue;
     }
+    const sentAt = Date.now();
     if (await revokeTeamsLink({ targetId: record.userId, targetRole: record.role })) {
-      await revokes().deleteOne({ _id: record._id });
-      done.confirmed += 1;
+      if (sentAt - requestedAtOf(record).getTime() >= SETTLE_MS) {
+        await removeAsRead(record);
+        done.confirmed += 1;
+      } else {
+        settling.set(String(record._id), record.requestedAt?.getTime() ?? null);
+        done.settling += 1;
+      }
     }
   }
-  const left = await revokes().find({}, { queuedAt: 1 }).sort({ queuedAt: 1 }).lean();
+  const left = (
+    await revokes().find({}, { queuedAt: 1, requestedAt: 1 }).sort({ queuedAt: 1 }).lean()
+  ).filter(
+    (record) =>
+      !settling.has(String(record._id)) ||
+      settling.get(String(record._id)) !== (record.requestedAt?.getTime() ?? null),
+  );
   done.waiting = left.length;
   if (left.length > 0) {
     const oldest = Math.max(0, Math.round((Date.now() - left[0].queuedAt.getTime()) / 1000));
@@ -124,7 +157,11 @@ async function queueTeamsLinkRevoke({ userId, reason, role, endsAt }) {
     await revokes().updateOne(
       { userId: targetId, reason },
       {
-        $set: { role: String(role ?? ''), endsAt: endsAt == null ? null : new Date(endsAt) },
+        $set: {
+          role: String(role ?? ''),
+          endsAt: endsAt == null ? null : new Date(endsAt),
+          requestedAt: new Date(),
+        },
         $setOnInsert: { queuedAt: new Date() },
       },
       { upsert: true },
@@ -162,6 +199,7 @@ function stopTeamsLinkRevokeDrain() {
 
 module.exports = {
   DRAIN_INTERVAL_MS,
+  SETTLE_MS,
   queueTeamsLinkRevoke,
   drainTeamsLinkRevokes,
   startTeamsLinkRevokeDrain,
