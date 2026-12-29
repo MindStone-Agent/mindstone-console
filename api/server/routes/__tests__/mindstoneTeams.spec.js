@@ -53,8 +53,11 @@ beforeAll(async () => {
       'MINDSTONE_GATEWAY_TOKEN',
       'MINDSTONE_ADMIN_TOKEN',
       'MINDSTONE_IDENTITY_SIGNING_KEY',
+      'BAN_VIOLATIONS',
     ].map((name) => [name, process.env[name]]),
   );
+  // The wire, with bans off (no ban store here); bans on these routes: mindstoneTeams.accountBan.spec.js.
+  process.env.BAN_VIOLATIONS = 'false';
   gateway = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
@@ -65,8 +68,17 @@ beforeAll(async () => {
         body: Buffer.concat(chunks),
         headers: req.headers,
       });
-      const { status = 200, body = '{"ok":true}', type = 'application/json' } = answer(req);
+      const {
+        status = 200,
+        body = '{"ok":true}',
+        type = 'application/json',
+        cut = false,
+      } = answer(req);
       res.writeHead(status, { 'content-type': type });
+      if (cut) {
+        // The headers and part of the body go out, then the connection drops: the body never arrives whole.
+        return res.write(body, () => setTimeout(() => res.socket?.destroy(), 50));
+      }
       res.end(body);
     });
   });
@@ -189,6 +201,24 @@ describe('the Teams link routes (MindStone-Agent #491)', () => {
     expect(seen).toEqual([]);
   });
 
+  it("TL1: every link route waits on the gateway for LINK_ROUTE_TIMEOUT_MS, the wait the ban's revoke queue is sized from", async () => {
+    const { LINK_ROUTE_TIMEOUT_MS } = require('~/server/services/MindStone/teamsLinks');
+    const timeout = jest.spyOn(AbortSignal, 'timeout');
+    try {
+      for (const route of ROUTES) {
+        timeout.mockClear();
+        await send('user', route.method, route.path, route.body);
+        expect([route.method, route.path, timeout.mock.calls]).toEqual([
+          route.method,
+          route.path,
+          [[LINK_ROUTE_TIMEOUT_MS]],
+        ]);
+      }
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it('a choice that is not a User agent id never reaches the gateway', async () => {
     for (const body of [
       {},
@@ -309,6 +339,69 @@ describe('the revoke (MindStone-Agent #491)', () => {
         await revokeTeamsLink({ targetId: TARGET, admin: CALLERS.admin }),
       ]).toEqual([reply.status, reply.type ?? 'json', confirmed]);
     }
+  });
+
+  it('TF5: a gateway without its admin API enabled confirms nothing; every other answer means what it did (the revoke, both ways, and the role refresh)', async () => {
+    const { refreshTeamsLinkRole } = require('~/server/services/MindStone/teamsLinks');
+    const ADMIN_OFF = 'the admin API is not enabled on this gateway';
+    const json404 = (body) => ({ status: 404, body: JSON.stringify(body) });
+    // [the gateway's answer, confirmed now]; only the admin API's own 404 changed (it was confirmed before).
+    const cases = [
+      [{ status: 200, body: '{"ok":true,"removed":true}' }, true],
+      [{ status: 201, body: '{"ok":true}' }, false],
+      [{ status: 202, body: '{"ok":true}' }, false],
+      [json404({ ok: false, error: ADMIN_OFF }), false],
+      [json404({ ok: false, error: ADMIN_OFF, code: 'admin_off' }), false],
+      [json404({ ok: false, error: 'not found' }), true],
+      [json404({ ok: false, error: 'unknown admin endpoint' }), true],
+      [json404({ ok: false, error: 'not linked', code: 'not_linked' }), true],
+      [json404({ ok: false, error: ADMIN_OFF.toUpperCase() }), true],
+      [json404({ ok: false, error: `${ADMIN_OFF}.` }), true],
+      [json404({ ok: false }), true],
+      [json404([]), true],
+      [json404(null), true],
+      [{ status: 404, body: '{' }, true],
+      [{ status: 404, body: '' }, true],
+      [{ status: 404, body: '<html></html>', type: 'text/html' }, false],
+      [{ status: 404, body: ADMIN_OFF, type: 'text/plain' }, false],
+      [
+        { status: 401, body: '{"ok":false,"error":"the admin API needs the admin credential"}' },
+        false,
+      ],
+      [{ status: 403, body: '{"ok":false,"error":"the admin API needs the admin role"}' }, false],
+      [{ status: 429, body: '{"ok":false,"code":"rate_limited"}' }, false],
+      [{ status: 500, body: JSON.stringify({ ok: false, error: ADMIN_OFF }) }, false],
+      [{ status: 503, body: '{"ok":false,"code":"teams_links_unavailable"}' }, false],
+    ];
+    const calls = {
+      admin: () => revokeTeamsLink({ targetId: TARGET, admin: CALLERS.admin }),
+      self: () => revokeTeamsLink({ targetId: TARGET, targetRole: 'USER' }),
+      refresh: () => refreshTeamsLinkRole({ targetId: TARGET, role: 'USER' }),
+    };
+    const got = [];
+    const want = [];
+    for (const [reply, confirmed] of cases) {
+      answer = () => reply;
+      for (const [name, call] of Object.entries(calls)) {
+        got.push([name, reply.status, reply.body, await call()]);
+        want.push([name, reply.status, reply.body, confirmed]);
+      }
+    }
+    expect(got).toEqual(want);
+  });
+
+  it('TF5b: a JSON 404 whose body never arrives whole confirms nothing (the revoke, both ways, and the role refresh)', async () => {
+    const { refreshTeamsLinkRole } = require('~/server/services/MindStone/teamsLinks');
+    answer = () => ({ status: 404, body: '{"ok":false,"error":"the admin', cut: true });
+    seen = [];
+    expect([
+      await revokeTeamsLink({ targetId: TARGET, admin: CALLERS.admin }),
+      await revokeTeamsLink({ targetId: TARGET, targetRole: 'USER' }),
+      await refreshTeamsLinkRole({ targetId: TARGET, role: 'USER' }),
+    ]).toEqual([false, false, false]);
+    // Each call reached the gateway. That the headers came back and only the body failed is what the
+    // mutation check's MF5b shows: with an unreadable body counted as confirmed, this row fails.
+    expect(seen.map((r) => r.method)).toEqual(['DELETE', 'DELETE', 'GET']);
   });
 
   it('a gateway that cannot be reached is not confirmed; no gateway configured has nothing to revoke', async () => {

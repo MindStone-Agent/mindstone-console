@@ -73,7 +73,8 @@ describe('Ban user CLI and the Teams link (MindStone-Agent #786)', () => {
         role: 'ADMIN',
       }),
     });
-    mockBanViolation.mockReset().mockResolvedValue(undefined);
+    // A ban decided and written, as banViolation answers then (its other answers are in the rows below).
+    mockBanViolation.mockReset().mockResolvedValue('written');
     mockAskQuestion.mockReset();
     mockRevokeTeamsLink.mockReset().mockResolvedValue(true);
     mockTeamsGatewayConfigured.mockReset().mockReturnValue(true);
@@ -132,6 +133,7 @@ describe('Ban user CLI and the Teams link (MindStone-Agent #786)', () => {
   it('without BAN_VIOLATIONS no ban is recorded, says so, and the link and the list still go', async () => {
     const saved = process.env.BAN_VIOLATIONS;
     delete process.env.BAN_VIOLATIONS;
+    mockBanViolation.mockResolvedValueOnce(undefined);
     try {
       expect(await runCli()).toBe(0);
     } finally {
@@ -155,6 +157,32 @@ describe('Ban user CLI and the Teams link (MindStone-Agent #786)', () => {
       else process.env.BAN_VIOLATIONS = saved;
     }
     expect(JSON.stringify(console.log.mock.calls)).not.toContain('BAN_VIOLATIONS is not true');
+  });
+
+  it('"The account is banned" is said only when a ban was written', async () => {
+    mockTeamsGatewayConfigured.mockReturnValue(false);
+    expect(await runCli()).toBe(1);
+    expect(JSON.stringify(console.log.mock.calls)).toContain('The account is banned, but');
+    console.log.mockClear();
+    mockBanViolation.mockResolvedValueOnce(undefined);
+    expect(await runCli()).toBe(1);
+    const said = JSON.stringify(console.log.mock.calls);
+    expect([
+      said.includes('The account is banned'),
+      said.includes('No ban was recorded, and'),
+    ]).toEqual([false, true]);
+  });
+
+  it('DR2: a ban that could not be recorded still removes the Teams link and pushes the list, then exits non-zero', async () => {
+    mockBanViolation.mockResolvedValueOnce('failed');
+    expect(await runCli()).toBe(1);
+    expect(mockRevokeTeamsLink).toHaveBeenCalledWith({ targetId: USER_ID, targetRole: 'ADMIN' });
+    expect(mockPushTeamsAdmins).toHaveBeenCalledTimes(1);
+    const said = JSON.stringify(console.log.mock.calls);
+    expect([
+      said.includes("The ban couldn't be recorded"),
+      said.includes('The account is banned'),
+    ]).toEqual([true, false]);
   });
 
   it('a list push that fails says so, and does not fail a ban whose link was removed', async () => {

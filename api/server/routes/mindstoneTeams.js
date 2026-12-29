@@ -12,20 +12,28 @@
  *   DELETE /link        -> DELETE /user/teams/link
  *   POST   /link-code   -> POST   /user/teams/link-code
  *   POST   /agents/<ua-id>/classification/reset -> POST /user/agents/<ua-id>/classification/reset
+ *
+ * Bans (with BAN_VIOLATIONS on): a banned account, or a request from a banned address, gets no link code
+ * and can't change its link's agent: `checkBan` answers before the gateway is asked, and a ban store that
+ * can't be read refuses (the error controller's answer), as the sign-in routes do. Reading and removing the
+ * link stay open, so a banned person can always see and end it. A ban also ends the link
+ * (services/MindStone/teamsLinkRevokes.js).
  */
 const express = require('express');
 const { logger } = require('@librechat/data-schemas');
 const { requireJwtAuth } = require('~/server/middleware');
+// Loaded by path, not through ~/server/middleware, so specs that mock that index keep working.
+const checkBan = require('~/server/middleware/checkBan');
 const {
   gatewayBase,
   gatewayRequest,
   identityRefusal,
 } = require('~/server/services/MindStone/gateway');
+const { LINK_ROUTE_TIMEOUT_MS } = require('~/server/services/MindStone/teamsLinks');
 const { mindStoneUserLimiter } = require('~/server/middleware/limiters/mindstoneUserLimiter');
 
 const router = express.Router();
 
-const TIMEOUT_MS = 15_000;
 /** A User agent's id, as the gateway makes them; the gateway checks it is the caller's own. */
 const USER_AGENT_ID = /^ua-[a-z0-9]{1,64}$/;
 
@@ -52,7 +60,8 @@ async function relay(req, res, { method, path, body }) {
       ...(body === undefined
         ? {}
         : { body: JSON.stringify(body), contentType: 'application/json' }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      // The one wait every route here makes on the gateway; the ban's revoke queue is sized to outlast it.
+      signal: AbortSignal.timeout(LINK_ROUTE_TIMEOUT_MS),
     });
     // Users' agents off (or a gateway from before #491): the gateway's JSON 404. A read answers it as "not
     // available", so the browser doesn't log a failed request on every Settings open; the card stays hidden.
@@ -92,7 +101,7 @@ async function relay(req, res, { method, path, body }) {
 router.use(requireJwtAuth);
 router.use(mindStoneUserLimiter);
 router.get('/link', (req, res) => relay(req, res, { method: 'GET', path: '/user/teams/link' }));
-router.put('/link', (req, res) => {
+router.put('/link', checkBan, (req, res) => {
   const agentId = req.body?.agentId;
   if (agentId !== null && !(typeof agentId === 'string' && USER_AGENT_ID.test(agentId))) {
     return res.status(422).json({
@@ -106,7 +115,7 @@ router.put('/link', (req, res) => {
 router.delete('/link', (req, res) =>
   relay(req, res, { method: 'DELETE', path: '/user/teams/link' }),
 );
-router.post('/link-code', (req, res) =>
+router.post('/link-code', checkBan, (req, res) =>
   relay(req, res, { method: 'POST', path: '/user/teams/link-code' }),
 );
 

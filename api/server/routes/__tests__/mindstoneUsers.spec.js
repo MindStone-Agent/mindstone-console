@@ -550,6 +550,93 @@ describe('Users routes (console #160)', () => {
     });
   });
 
+  describe('a gateway without its admin API enabled confirms no Teams link change', () => {
+    // The real revoke and role refresh, on the wire, against a gateway whose every answer is the admin
+    // API's own JSON 404 (MindStone-Agent admin-api.ts): each caller takes its unconfirmed path.
+    const http = require('http');
+    const {
+      testIdentityKey,
+    } = require('../../../../packages/api/src/utils/__tests__/helpers/identity');
+    const actual = jest.requireActual('~/server/services/MindStone/teamsLinks');
+    const ENV = [
+      'MINDSTONE_GATEWAY_URL',
+      'MINDSTONE_GATEWAY_TOKEN',
+      'MINDSTONE_ADMIN_TOKEN',
+      'MINDSTONE_IDENTITY_SIGNING_KEY',
+    ];
+    let gateway;
+    let savedEnv;
+    let asked;
+
+    beforeAll(async () => {
+      savedEnv = Object.fromEntries(ENV.map((name) => [name, process.env[name]]));
+      gateway = http.createServer((req, res) => {
+        req.resume();
+        req.on('end', () => {
+          asked.push([req.method, req.url]);
+          res.writeHead(404, { 'content-type': 'application/json' });
+          res.end('{"ok":false,"error":"the admin API is not enabled on this gateway"}');
+        });
+      });
+      // Inside an assigned range when MINDSTONE_SMOKE_PORT_BASE gives one (the base plus 57).
+      const base = Number(process.env.MINDSTONE_SMOKE_PORT_BASE);
+      const port = Number.isInteger(base) && base > 0 ? base + 57 : 0;
+      await new Promise((resolve) => gateway.listen(port, '127.0.0.1', resolve));
+      process.env.MINDSTONE_GATEWAY_URL = `http://127.0.0.1:${gateway.address().port}/v1`;
+      process.env.MINDSTONE_GATEWAY_TOKEN = 'service-token-synthetic';
+      process.env.MINDSTONE_ADMIN_TOKEN = 'admin-token-synthetic';
+      process.env.MINDSTONE_IDENTITY_SIGNING_KEY = testIdentityKey().privateKey;
+    });
+
+    afterAll(async () => {
+      gateway.closeAllConnections?.();
+      await new Promise((resolve) => gateway.close(resolve));
+      for (const [name, value] of Object.entries(savedEnv)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    });
+
+    beforeEach(() => {
+      asked = [];
+      mockRevokeTeamsLink.mockImplementation(actual.revokeTeamsLink);
+      mockRefreshTeamsLinkRole.mockImplementation(actual.refreshTeamsLinkRole);
+    });
+
+    it('TF5-disable: a Disable is left unconfirmed, as for any revoke the gateway does not confirm', async () => {
+      const res = await request(app)
+        .post(`/api/mindstone-users/${userId}/disable`)
+        .set(as(adminId));
+      expect([res.status, res.body.code]).toEqual([500, 'stop_unconfirmed']);
+      expect(asked).toEqual([['DELETE', `/admin/teams/links/${userId}`]]);
+      expect((await db.getUserById(userId)).disabledAt).toBeInstanceOf(Date);
+    });
+
+    it('TF5-delete: a Delete deletes nothing, as for any revoke the gateway does not confirm', async () => {
+      const res = await request(app)
+        .delete(`/api/mindstone-users/${userId}`)
+        .set(as(adminId))
+        .send({ confirm: 'user@example.com' });
+      expect([res.status, res.body.code]).toEqual([502, 'teams_link_unconfirmed']);
+      expect(asked).toEqual([['DELETE', `/admin/teams/links/${userId}`]]);
+      expect(mockDeleteUserAccount).not.toHaveBeenCalled();
+      expect(await mongoose.models.User.countDocuments({ _id: userId })).toBe(1);
+    });
+
+    it('TF5-role: a move away from Admin answers 502, as when neither the refresh nor the revoke is confirmed', async () => {
+      const res = await request(app)
+        .patch(`/api/mindstone-users/${otherAdminId}`)
+        .set(as(adminId))
+        .send({ role: 'USER' });
+      expect([res.status, res.body.code]).toEqual([502, 'teams_link_unconfirmed']);
+      expect(asked).toEqual([
+        ['GET', '/user/teams/link'],
+        ['DELETE', `/admin/teams/links/${otherAdminId}`],
+      ]);
+      expect((await db.getUserById(otherAdminId)).role).toBe('USER');
+    });
+  });
+
   it('a Disable whose running work cannot be confirmed stopped says so, and the account stays disabled', async () => {
     mockStopAccountWork.mockRejectedValueOnce(
       new Error('Timed out draining detached subagent tasks'),

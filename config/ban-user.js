@@ -79,19 +79,28 @@ const connect = require('./connect');
   const errorMessage = {
     type: ViolationTypes.CONCURRENT,
     violation_count: 20,
-    user_id: user._id,
+    // The ban store's keys are strings: the account's id as a string, as every ban check reads it.
+    user_id: user._id.toString(),
     prev_count: 0,
     duration: duration,
   };
 
-  await banViolation(req, res, errorMessage);
+  const ban = await banViolation(req, res, errorMessage);
+  const banWritten = ban === 'written';
   // banViolation records nothing without BAN_VIOLATIONS (api/cache/banViolation.js). The Teams link and the
   // Admin list below still go, which is right: the person meant to be banned loses Teams approvals either way.
   if (!isEnabled(process.env.BAN_VIOLATIONS)) {
     console.yellow(
-      'BAN_VIOLATIONS is not true, so no ban was recorded and the account keeps its Console access. Its Teams link is still removed.',
+      'BAN_VIOLATIONS is not true, so no ban was recorded and the account keeps its Console access. The script still goes on to remove its Teams link.',
     );
   }
+  if (ban === 'failed') {
+    console.red(
+      "The ban couldn't be recorded: the ban store couldn't be written, so the account isn't banned and keeps its Console access. The script still goes on to remove its Teams link. Run this again once the ban store can be written.",
+    );
+  }
+  // Said only when a ban was written.
+  const lead = banWritten ? 'The account is banned, but' : 'No ban was recorded, and';
 
   // MindStone-Agent #786: a banned account's Teams link goes too, as the account itself, so a banned Admin
   // can't decide approvals in Teams. The ban stands either way; the script ends non-zero when the link's
@@ -101,7 +110,7 @@ const connect = require('./connect');
   if (!teamsGatewayConfigured()) {
     if (!process.argv.includes('--no-gateway')) {
       console.red(
-        `The account is banned, but MINDSTONE_GATEWAY_URL, MINDSTONE_GATEWAY_TOKEN or MINDSTONE_ADMIN_TOKEN isn't set here, so its Teams link can't be removed. Run this where the Console's gateway settings are set, or remove the link as an Admin (DELETE /admin/teams/links/${uid} on the gateway). Pass --no-gateway when this Console has no gateway.`,
+        `${lead} MINDSTONE_GATEWAY_URL, MINDSTONE_GATEWAY_TOKEN or MINDSTONE_ADMIN_TOKEN isn't set here, so its Teams link can't be removed. Run this where the Console's gateway settings are set, or remove the link as an Admin (DELETE /admin/teams/links/${uid} on the gateway). Pass --no-gateway when this Console has no gateway.`,
       );
       silentExit(1);
       return;
@@ -116,14 +125,15 @@ const connect = require('./connect');
     }
     if (!revoked) {
       console.red(
-        `The account is banned, but its Teams link couldn't be removed on the gateway. Run this again, or remove it as an Admin: DELETE /admin/teams/links/${uid}.`,
+        `${lead} its Teams link couldn't be removed on the gateway. Run this again, or remove it as an Admin: DELETE /admin/teams/links/${uid}.`,
       );
       silentExit(1);
       return;
     }
   }
 
-  silentExit(0);
+  // A ban that couldn't be written ends the script non-zero, after the Teams link went.
+  silentExit(ban === 'failed' ? 1 : 0);
 })();
 
 process.on('uncaughtException', (err) => {

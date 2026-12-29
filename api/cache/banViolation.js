@@ -2,6 +2,7 @@ const { logger } = require('@librechat/data-schemas');
 const { ViolationTypes } = require('librechat-data-provider');
 const { isEnabled, math, removePorts, describeBanStoreError } = require('@librechat/api');
 const { deleteAllUserSessions } = require('~/models');
+const { queueTeamsLinkRevoke } = require('~/server/services/MindStone/teamsLinkRevokes');
 const getLogStores = require('./getLogStores');
 
 const { BAN_VIOLATIONS, BAN_INTERVAL } = process.env ?? {};
@@ -25,8 +26,10 @@ const interval = math(BAN_INTERVAL, 20);
  * @param {string} errorMessage.user_id - ID of the user who committed the violation.
  * @param {number} errorMessage.violation_count - Number of violations committed by the user.
  *
- * @returns {Promise<void>}
- *
+ * @returns {Promise<'written' | 'failed' | undefined>} When a ban is decided: `'written'` once the
+ * account's ban record is written, `'failed'` when it couldn't be (the failure is logged, and the request
+ * goes on as before). Otherwise (bans off, no threshold crossed, a soft ban) nothing. Callers that don't
+ * read it (logViolation) are unchanged; config/ban-user.js reads it.
  */
 const banViolation = async (req, res, errorMessage) => {
   if (!isEnabled(BAN_VIOLATIONS)) {
@@ -78,12 +81,33 @@ const banViolation = async (req, res, errorMessage) => {
   const writeBan = (key, record) =>
     banLogs
       .set(key, record)
-      .catch((error) => logger.warn('[BAN] Failed to write a ban:', describeBanStoreError(error)));
+      .then(() => true)
+      .catch((error) => {
+        logger.warn('[BAN] Failed to write a ban:', describeBanStoreError(error));
+        return false;
+      });
 
   const expiresAt = Date.now() + duration;
-  await writeBan(user_id, { type, violation_count, duration, expiresAt });
+  const accountWritten = await writeBan(user_id, { type, violation_count, duration, expiresAt });
   if (req.ip) {
     await writeBan(req.ip, { type, user_id, violation_count, duration, expiresAt });
+  }
+
+  /**
+   * MindStone-Agent #491: the account's Teams link ends with the ban, the way Disable ends it. The revoke
+   * is queued, so a gateway that can't be reached now gets it on a later pass, until it confirms or the
+   * ban ends. This request waits for the queue's write only, never for the gateway, and is never failed
+   * by it.
+   */
+  try {
+    await queueTeamsLinkRevoke({
+      userId: user_id,
+      reason: 'ban',
+      role: req.user?.role,
+      endsAt: expiresAt,
+    });
+  } catch (error) {
+    logger.error('[BAN] The Teams link revoke was not queued:', describeBanStoreError(error));
   }
 
   errorMessage.ban = true;
@@ -93,7 +117,7 @@ const banViolation = async (req, res, errorMessage) => {
   // Through the signal, not the sender itself, which loads the ban check (a load cycle).
   require('~/server/services/MindStone/adminChangeSignal').adminChanged();
 
-  return;
+  return accountWritten ? 'written' : 'failed';
 };
 
 module.exports = banViolation;
