@@ -87,6 +87,8 @@ const TR9 = `${R} TR9: a link code asked for just before the ban, and issued aft
 const TR10 = `${Q} TR10: a record queued again while its revoke is on its way stays for the new ban: removed only as it was read`;
 const TR11 = `${Q} TR11: a gateway without its admin API enabled confirms no revoke: it stays queued, and is counted as waiting`;
 const TR12 = `${Q} TR12: a revoke confirmed after the link routes' gateway timeout, but inside the 20 s settle window, is kept and sent again`;
+const TL1 =
+  "the Teams link routes (MindStone-Agent #491) TL1: every link route waits on the gateway for LINK_ROUTE_TIMEOUT_MS, the wait the ban's revoke queue is sized from";
 const TF5 =
   'the revoke (MindStone-Agent #491) TF5: a gateway without its admin API enabled confirms nothing; every other answer means what it did (the revoke, both ways, and the role refresh)';
 const TF5B =
@@ -333,6 +335,15 @@ const MUTANTS = [
     replace: 'const SETTLE_MS = 5_000;',
     run: QUEUE_SPEC,
     kills: [TR12],
+  },
+  {
+    id: 'MTL1',
+    name: 'a link route waits on the gateway longer than the timeout the settle window is sized from',
+    file: ROUTES,
+    find: '      signal: AbortSignal.timeout(LINK_ROUTE_TIMEOUT_MS),',
+    replace: '      signal: AbortSignal.timeout(60_000),',
+    run: TEAMS_SPEC,
+    kills: [TL1],
   },
   {
     id: 'MRV3',

@@ -201,6 +201,24 @@ describe('the Teams link routes (MindStone-Agent #491)', () => {
     expect(seen).toEqual([]);
   });
 
+  it("TL1: every link route waits on the gateway for LINK_ROUTE_TIMEOUT_MS, the wait the ban's revoke queue is sized from", async () => {
+    const { LINK_ROUTE_TIMEOUT_MS } = require('~/server/services/MindStone/teamsLinks');
+    const timeout = jest.spyOn(AbortSignal, 'timeout');
+    try {
+      for (const route of ROUTES) {
+        timeout.mockClear();
+        await send('user', route.method, route.path, route.body);
+        expect([route.method, route.path, timeout.mock.calls]).toEqual([
+          route.method,
+          route.path,
+          [[LINK_ROUTE_TIMEOUT_MS]],
+        ]);
+      }
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it('a choice that is not a User agent id never reaches the gateway', async () => {
     for (const body of [
       {},
