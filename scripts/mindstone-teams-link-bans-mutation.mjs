@@ -10,7 +10,9 @@
  *   holds up the ban's own request, and logs what is waiting without naming an account
  *   (api/cache/banViolation.js, services/MindStone/teamsLinkRevokes.js);
  * - a gateway without its admin API enabled confirms no Teams link change, for each caller: the ban's
- *   revoke, Disable, Delete and a move away from Admin (services/MindStone/teamsLinks.js).
+ *   revoke, Disable, Delete and a move away from Admin (services/MindStone/teamsLinks.js);
+ * - the ban-user script records the ban under the account's id as a string, and exits non-zero when the
+ *   ban can't be written (config/ban-user.js, banViolation's answer).
  *
  * Each mutant breaks one part in the real code; a test named for it must then fail on an assertion. A mutant
  * counts as killed only when all of this holds:
@@ -59,6 +61,11 @@ const TEAMS_SPEC = {
   cwd: join(ROOT, 'api'),
   spec: 'server/routes/__tests__/mindstoneTeams.spec.js',
 };
+const BAN_USER = 'config/ban-user.js';
+const BAN_USER_SPEC = {
+  cwd: join(ROOT, 'config'),
+  spec: '__tests__/ban-user.banStore.spec.js',
+};
 const USERS_SPEC = {
   cwd: join(ROOT, 'api'),
   spec: 'server/routes/__tests__/mindstoneUsers.spec.js',
@@ -87,6 +94,9 @@ const TR9 = `${R} TR9: a link code asked for just before the ban, and issued aft
 const TR10 = `${Q} TR10: a record queued again while its revoke is on its way stays for the new ban: removed only as it was read`;
 const TR11 = `${Q} TR11: a gateway without its admin API enabled confirms no revoke: it stays queued, and is counted as waiting`;
 const TR12 = `${Q} TR12: a revoke confirmed after the link routes' gateway timeout, but inside the 20 s settle window, is kept and sent again`;
+const BU = 'the ban-user CLI and the ban store (BAN_VIOLATIONS on)';
+const TU1 = `${BU} TU1: an account whose id is an ObjectId gets a ban record keyed by its id as a string, and a ban check on it then refuses`;
+const TU2 = `${BU} TU2: a ban the store can't write ends the script non-zero, saying the ban wasn't recorded`;
 const TL1 =
   "the Teams link routes (MindStone-Agent #491) TL1: every link route waits on the gateway for LINK_ROUTE_TIMEOUT_MS, the wait the ban's revoke queue is sized from";
 const TF5 =
@@ -335,6 +345,33 @@ const MUTANTS = [
     replace: 'const SETTLE_MS = 5_000;',
     run: QUEUE_SPEC,
     kills: [TR12],
+  },
+  {
+    id: 'MBU1',
+    name: "ban-user passes the account's id as MongoDB returns it (an ObjectId), not as a string",
+    file: BAN_USER,
+    find: '    user_id: user._id.toString(),',
+    replace: '    user_id: user._id,',
+    run: BAN_USER_SPEC,
+    kills: [TU1],
+  },
+  {
+    id: 'MBU2',
+    name: "ban-user exits 0 when the ban couldn't be written",
+    file: BAN_USER,
+    find: "  silentExit(ban === 'failed' ? 1 : 0);",
+    replace: '  silentExit(0);',
+    run: BAN_USER_SPEC,
+    kills: [TU2],
+  },
+  {
+    id: 'MBU3',
+    name: 'banViolation answers that a ban was written when its write failed',
+    file: BAN,
+    find: "  return accountWritten ? 'written' : 'failed';",
+    replace: "  return 'written';",
+    run: BAN_USER_SPEC,
+    kills: [TU2],
   },
   {
     id: 'MTL1',

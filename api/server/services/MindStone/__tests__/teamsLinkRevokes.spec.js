@@ -370,9 +370,10 @@ describe('a ban ends the Teams link (Teams link: honor account bans)', () => {
       return original.apply(this, args);
     });
     const errorMessage = violation(user);
+    // The ban itself is recorded: banViolation answers 'written', and doesn't reject.
     await expect(
       banViolation(requestOf(user), { clearCookie: jest.fn() }, errorMessage),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe('written');
     expect(errorMessage.ban).toBe(true);
     expect(await until(() => seen.length === 1)).toBe(true);
     expect(requests()).toEqual([['DELETE', '/user/teams/link']]);
