@@ -227,6 +227,15 @@ describe('Ban user CLI and the Teams link (MindStone-Agent #786)', () => {
     );
   });
 
+  it('BI10: a command-line duration under a minute is said in milliseconds, not as 0 minutes', async () => {
+    process.argv = ['node', 'ban-user.js', 'banned@example.com', '60'];
+    expect(await withBans('true')).toBe(0);
+    expect(mockBanViolation.mock.calls[0][2]).toMatchObject({ duration: 60 });
+    expect(JSON.stringify(console.log.mock.calls)).toContain(
+      'The account is banned for 60 ms, and the gateway confirmed its Teams link is removed.',
+    );
+  });
+
   it('BI8: with bans off, the last line says plainly that no ban was recorded because bans are off, and the script exits 0', async () => {
     mockBanViolation.mockResolvedValueOnce(undefined);
     expect(await withBans(undefined)).toBe(0);

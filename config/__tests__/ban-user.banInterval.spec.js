@@ -40,6 +40,8 @@ let userId;
 let otherId;
 /** The CLI's own mongoose (its module registry's), connected by the stood-in connect. */
 let cliMongoose;
+/** The interval the CLI's own banViolation read when it loaded. */
+let cliInterval;
 
 const portOf = (offset) => {
   const base = Number(process.env.MINDSTONE_SMOKE_PORT_BASE);
@@ -69,6 +71,7 @@ const runCli = (before) =>
       try {
         before?.();
         require('../ban-user');
+        cliInterval = require('~/cache/banViolation').banInterval;
       } catch (error) {
         reject(error);
       }
@@ -158,12 +161,17 @@ afterEach(async () => {
   jest.restoreAllMocks();
   await cliMongoose?.disconnect();
   cliMongoose = undefined;
+  // Last, after the cleanup: nothing (a .env file read by the CLI's dotenv, say) gave the CLI gateway settings,
+  // so no gateway was reached.
+  expect(GATEWAY_ENV.filter((name) => process.env[name] !== undefined)).toEqual([]);
 });
 
 describe('the ban-user CLI at each BAN_INTERVAL (BAN_VIOLATIONS on)', () => {
-  const banned = async () => {
+  /** The run at `interval` (what the CLI's banViolation must have read): the ban written, and so on. */
+  const banned = async (interval) => {
     expect(await sessionsOf(userId)).toBe(2);
     expect(await runCli()).toBe(0);
+    expect(cliInterval).toBe(interval);
     const record = await getLogStores(ViolationTypes.BAN).get(userId);
     expect(record?.duration).toBe(600000);
     expect(await isUserBanned(userId)).toBe(true);
@@ -177,22 +185,24 @@ describe('the ban-user CLI at each BAN_INTERVAL (BAN_VIOLATIONS on)', () => {
 
   it('BI1: BAN_INTERVAL unset: the ban is written, the account refused, its sessions removed, and the script says so and exits 0', async () => {
     useBanInterval(undefined);
-    await banned();
+    await banned(20);
+    // Still unset after the run (a .env file can't have set it for the CLI).
+    expect(process.env.BAN_INTERVAL).toBeUndefined();
   });
 
   it('BI2: BAN_INTERVAL 20: the ban is written, the account refused, its sessions removed, and the script says so and exits 0', async () => {
     useBanInterval('20');
-    await banned();
+    await banned(20);
   });
 
   it('BI3: BAN_INTERVAL 21: the ban is written, the account refused, its sessions removed, and the script says so and exits 0', async () => {
     useBanInterval('21');
-    await banned();
+    await banned(21);
   });
 
   it('BI4: BAN_INTERVAL 100: the ban is written, the account refused, its sessions removed, and the script says so and exits 0', async () => {
     useBanInterval('100');
-    await banned();
+    await banned(100);
   });
 
   it("BI5: BAN_INTERVAL 21 and a ban store that can't be written: the script says plainly the ban wasn't recorded and exits non-zero", async () => {

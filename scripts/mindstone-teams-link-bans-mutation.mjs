@@ -429,7 +429,7 @@ const MUTANTS = [
     id: 'MBI3',
     name: "ban-user's last line is left out when the ban was written",
     file: BAN_USER,
-    find: '    console.green(`The account is banned for ${minutes} minutes, and ${linkDone}`);\n',
+    find: '    console.green(`The account is banned for ${length}, and ${linkDone}`);\n',
     replace: '',
     run: BAN_USER_MOCKED_SPEC,
     kills: [BI7],

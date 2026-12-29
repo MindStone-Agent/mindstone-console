@@ -111,7 +111,7 @@ const connect = require('./connect');
   const lead = banWritten ? 'The account is banned, but' : 'No ban was recorded, and';
 
   // MindStone-Agent #786: a banned account's Teams link goes too, as the account itself, so a banned Admin
-  // can't decide approvals in Teams. The ban stands either way; the script ends non-zero when the link's
+  // can't decide approvals in Teams. A written ban stands either way; the script ends non-zero when the link's
   // removal isn't confirmed. Without the gateway's settings here it ends non-zero too, unless
   // --no-gateway says this Console has no gateway (and so no Teams links).
   const uid = user._id.toString();
@@ -144,9 +144,11 @@ const connect = require('./connect');
   const linkDone = teamsGatewayConfigured()
     ? 'the gateway confirmed its Teams link is removed.'
     : 'no Teams link was removed (--no-gateway).';
-  const minutes = Number((duration / 60000).toFixed(2));
+  // The duration is in milliseconds on the command line and in minutes at the prompt.
+  const length =
+    duration < 60000 ? `${duration} ms` : `${Number((duration / 60000).toFixed(2))} minutes`;
   if (banWritten) {
-    console.green(`The account is banned for ${minutes} minutes, and ${linkDone}`);
+    console.green(`The account is banned for ${length}, and ${linkDone}`);
   } else if (!bansOn) {
     console.yellow(
       `No ban was recorded: bans are off (BAN_VIOLATIONS), so the account keeps its Console access; ${linkDone}`,
