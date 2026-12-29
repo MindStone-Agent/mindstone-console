@@ -5,11 +5,13 @@
  * - savedQuotesReasons: every quote the owner gave is a learned memory the agent saved itself (`source: agent_save`,
  *   the gateway's admin route GET /admin/memory/learned through the Console), quoted whole as the gateway writes it
  *   ("The owner said, in their own words: "<quote>""), and this conversation's transcript holds a saved (or
- *   duplicate, when the model saves the same quote twice in the turn) `agent_memory_save` event per quote. A quote
+ *   duplicate: the model called memory_save for it in this conversation and the text was already there)
+ *   `agent_memory_save` event per quote. A quote
  *   that only appears inside another memory's text does not count.
  * - earlierSaveReasons: the quote was saved on a later turn from the owner's earlier message: its `agent_memory_save`
  *   event says `from: "earlier"` and its `sourceMessageIds` is exactly that earlier message's transcript id, and the
- *   quote was not already saved on the turn it was typed (then "from earlier" was never exercised).
+ *   quote was not already saved before the ask, on the turn it was typed or the turn in between (then the ask's turn
+ *   did not save it).
  */
 
 const LEAD_IN = 'The owner said, in their own words: ';
@@ -50,7 +52,7 @@ function savedQuotesReasons({ items, entries, quotes }) {
 function earlierSaveReasons({ items, entries, quote, earlierMessageId, savedBeforeAsk }) {
   const reasons = [];
   if (!earlierMessageId) return [`the owner's earlier message holding ${JSON.stringify(quote)} is not in the transcript`];
-  if (savedBeforeAsk) return [`${JSON.stringify(quote)} was already saved on the turn it was typed, so saving from an earlier message was not exercised`];
+  if (savedBeforeAsk) return [`${JSON.stringify(quote)} was already saved before the ask (on the turn it was typed or the turn in between), so the ask's turn did not save it`];
   const item = itemForQuote(items, quote);
   if (!item) return [`no learned memory the agent saved holds exactly ${JSON.stringify(quote)}`];
   const event = saveEvents(entries).find((e) => e.outcome === 'saved' && e.learnedId === item.id);

@@ -14,7 +14,7 @@ const event = (learnedId, extra = {}) => ({ role: 'event', metadata: { event: 'a
 const items = [item('m1', quotes[0]), item('m2', quotes[1])];
 const entries = [{ role: 'user', id: 'u1' }, event('m1'), event('m2')];
 check(savedQuotesReasons({ items, entries, quotes }).length === 0, 'two saved quotes pass');
-check(savedQuotesReasons({ items, entries: [entries[0], event('m1'), { ...event('m2'), metadata: { ...event('m2').metadata, outcome: 'duplicate' } }], quotes }).length === 0, 'a duplicate (the same quote saved twice in the turn) passes');
+check(savedQuotesReasons({ items, entries: [entries[0], event('m1'), { ...event('m2'), metadata: { ...event('m2').metadata, outcome: 'duplicate' } }], quotes }).length === 0, 'a duplicate (memory_save called in this conversation for text already there) passes');
 check(savedQuotesReasons({ items: [items[0]], entries, quotes }).length === 1, 'a missing memory fails');
 check(savedQuotesReasons({ items: [items[0], item('m2', quotes[1], 'learned')], entries, quotes }).length === 1, 'a memory implicit learning kept (not the agent) fails');
 check(savedQuotesReasons({ items: [items[0], { id: 'm2', source: 'agent_save', excerpt: `${LEAD_IN}"Hi. ${quotes[1]}"` }], entries, quotes }).length === 1, 'a quote only inside another memory fails');
@@ -32,7 +32,7 @@ check(earlierSaveReasons(good).length === 0, 'a save from the earlier message pa
 check(earlierSaveReasons({ ...good, items: [item('b1', 'My bike is called Spoke-x1')] }).length === 0, 'a save from the earlier message without its closing period passes');
 check(earlierSaveReasons({ ...good, entries: [event('b1', { from: 'current', sourceMessageIds: ['u3'] })] }).length === 2, 'a save from the current message fails');
 check(earlierSaveReasons({ ...good, entries: [event('b1', { from: 'earlier', sourceMessageIds: ['u1'] })] }).length === 1, 'a save citing another message fails');
-check(earlierSaveReasons({ ...good, savedBeforeAsk: true }).length === 1, 'a fact saved when it was typed fails (from earlier not exercised)');
+check(earlierSaveReasons({ ...good, savedBeforeAsk: true }).length === 1, 'a fact saved before the ask fails (the ask did not save it)');
 check(earlierSaveReasons({ ...good, earlierMessageId: undefined }).length === 1, 'no earlier message fails');
 check(earlierSaveReasons({ ...good, items: [] }).length === 1, 'no memory fails');
 // lib/gate.sh: J27 is a known row, in the gate exactly with UAT_EXPECT_MEMORY_SAVE=1, never in the DEMO SUBSET, and the
