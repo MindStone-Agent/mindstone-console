@@ -162,6 +162,8 @@ const TC7 = `${W} TC7: an older gateway (0.3.22-beta, 0.3.23-beta, 0.3.24-alpha)
 const TC8 = `${W} TC8: a version at or above 0.3.24-beta by SemVer precedence sends codes; one below it, or one that is not a plain version, is older`;
 const TC9 = `${W} TC9: a gateway upgraded between two answers is judged by what it is at each: the same JSON 404 is confirmed from 0.3.23-beta, then not from 0.3.24-beta`;
 const TC10 = `${W} TC10: a gateway downgraded between two answers is judged by what it is at each: the same JSON 404 is not confirmed from 0.3.24-beta, then confirmed from 0.3.23-beta`;
+const TC11 = `${W} TC11: from a gateway judged older (an older version, or one it cannot read), a JSON 404 that carries a code is not confirmed; the same 404 without one is`;
+const TC12 = `${W} TC12: a version not in SemVer form (a number with a leading zero, an empty or leading-zero pre-release part) is read as older`;
 const UC =
   'Users routes (console #160) a gateway that sends codes (0.3.24-beta) confirms a Teams link change only with a 200 (Console #419)';
 const TC_DISABLE = `${UC} TC-disable: a Disable whose revoke gets a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) is left unconfirmed`;
@@ -778,8 +780,8 @@ const MUTANTS = [
     id: 'MC10',
     name: 'a version with something before it is read (v0.3.24-beta, a leading space)',
     file: LINKS,
-    find: '  const match = /^(\\d{1,9})',
-    replace: '  const match = /(\\d{1,9})',
+    find: '    `^${NUMBER}\\\\.${NUMBER}',
+    replace: '    `${NUMBER}\\\\.${NUMBER}',
     run: TEAMS_SPEC,
     kills: [TC8],
   },
@@ -829,6 +831,33 @@ const MUTANTS = [
     replace: 'const HEALTH_TIMEOUT_MS = 60_000;',
     run: TEAMS_SPEC,
     kills: [TC5],
+  },
+  {
+    id: 'MC16',
+    name: 'the older rule takes a 404 that carries a code as confirmed',
+    file: LINKS,
+    find: "  if (typeof body?.code === 'string') {\n    return false;\n  }\n",
+    replace: '',
+    run: TEAMS_SPEC,
+    kills: [TC11],
+  },
+  {
+    id: 'MC17',
+    name: 'a version number with a leading zero is read (00.3.24-beta counts as 0.3.24-beta)',
+    file: LINKS,
+    find: "  const NUMBER = '(0|[1-9]\\\\d{0,8})';",
+    replace: "  const NUMBER = '(\\\\d{1,9})';",
+    run: TEAMS_SPEC,
+    kills: [TC12],
+  },
+  {
+    id: 'MC18',
+    name: 'an older gateway is judged as one /health does not identify (nothing it answers confirms)',
+    file: LINKS,
+    find: "  if (kind === 'older') {",
+    replace: "  if (kind === 'older' && false) {",
+    run: TEAMS_SPEC,
+    kills: [TC7],
   },
 ];
 

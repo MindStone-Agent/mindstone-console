@@ -59,10 +59,13 @@ const ADMIN_API_NOT_ENABLED = 'the admin API is not enabled on this gateway';
  * (`+abc123`) is allowed and, as SemVer says, doesn't change the version's rank.
  */
 function parseGatewayVersion(text) {
-  const match =
-    /^(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:-([0-9A-Za-z.-]{1,64}))?(?:\+[0-9A-Za-z.-]{1,64})?$/.exec(
-      typeof text === 'string' ? text : '',
-    );
+  // SemVer's own form: numbers without leading zeros, and pre-release parts that are not empty (a numeric part
+  // without leading zeros either).
+  const NUMBER = '(0|[1-9]\\d{0,8})';
+  const PART = '(?:0|[1-9]\\d{0,8}|\\d*[A-Za-z-][0-9A-Za-z-]*)';
+  const match = new RegExp(
+    `^${NUMBER}\\.${NUMBER}\\.${NUMBER}(?:-(${PART}(?:\\.${PART}){0,15}))?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+){0,15})?$`,
+  ).exec(typeof text === 'string' && text.length <= 128 ? text : '');
   if (!match) {
     return null;
   }
@@ -154,6 +157,12 @@ async function confirmedByOlderGateway(response) {
     body = JSON.parse(text);
   } catch {
     return true;
+  }
+  // An older gateway's 404s on these routes carry no `code`; one that does came from a gateway that sends codes
+  // (judged older only because its version couldn't be read, or it changed since /health was read), whose coded
+  // 404s don't reach a link.
+  if (typeof body?.code === 'string') {
+    return false;
   }
   return body?.error !== ADMIN_API_NOT_ENABLED;
 }

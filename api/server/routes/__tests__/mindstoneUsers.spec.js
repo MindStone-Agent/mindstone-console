@@ -665,7 +665,7 @@ describe('Users routes (console #160)', () => {
     const UNCONFIRMED = [
       '{"ok":false,"error":"not found"}',
       '{"ok":false,"error":"not found","code":"endpoint_not_found"}',
-      '{"ok":false,"error":"Users\' agents are not enabled on this gateway","code":"user_api_disabled"}',
+      '{"ok":false,"error":"not found","code":"user_api_disabled"}',
       '{"ok":false,"error":"the admin API is not enabled on this gateway","code":"admin_api_disabled"}',
     ];
     /** The gateway's 200 when there is no link: removed 0 (a revoke), linked false (a role refresh). */
@@ -784,6 +784,25 @@ describe('Users routes (console #160)', () => {
         ]);
         expect((await db.getUserById(id)).role).toBe('USER');
       }
+    });
+
+    it('TC-role-off: with Users\' agents off, a move away from Admin whose refresh gets user_api_disabled ends the link with the Admin\'s revoke, and the change is done', async () => {
+      linkAnswer = (req) =>
+        req.method === 'GET'
+          ? { status: 404, body: '{"ok":false,"error":"not found","code":"user_api_disabled"}' }
+          : { status: 200, body: '{"ok":true,"removed":1}' };
+      asked = [];
+      const id = await account(SystemRoles.ADMIN);
+      const res = await request(app)
+        .patch(`/api/mindstone-users/${id}`)
+        .set(as(adminId))
+        .send({ role: 'USER' });
+      expect(res.status).toBe(200);
+      expect(asked).toEqual([
+        ['GET', '/user/teams/link'],
+        ['DELETE', `/admin/teams/links/${id}`],
+      ]);
+      expect((await db.getUserById(id)).role).toBe('USER');
     });
 
     it('TC-done: a 200 with removed: 0 (the revoke) or linked: false (the role refresh) is done, for a Disable, Stop running work, a move away from Admin and a Delete', async () => {

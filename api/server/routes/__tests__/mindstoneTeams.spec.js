@@ -411,7 +411,8 @@ describe('the revoke (MindStone-Agent #491)', () => {
       [json404({ ok: false, error: ADMIN_OFF, code: 'admin_off' }), false],
       [json404({ ok: false, error: 'not found' }), true],
       [json404({ ok: false, error: 'unknown admin endpoint' }), true],
-      [json404({ ok: false, error: 'not linked', code: 'not_linked' }), true],
+      // A 404 with a code comes from a gateway that sends codes; the older rule doesn't take it as confirmed.
+      [json404({ ok: false, error: 'not linked', code: 'not_linked' }), false],
       [json404({ ok: false, error: ADMIN_OFF.toUpperCase() }), true],
       [json404({ ok: false, error: `${ADMIN_OFF}.` }), true],
       [json404({ ok: false }), true],
@@ -529,11 +530,7 @@ describe('which gateway answered (Console #419)', () => {
     const cases = [
       NOT_FOUND,
       json404({ ok: false, error: 'not found', code: 'endpoint_not_found' }),
-      json404({
-        ok: false,
-        error: "Users' agents are not enabled on this gateway",
-        code: 'user_api_disabled',
-      }),
+      json404({ ok: false, error: 'not found', code: 'user_api_disabled' }),
       json404({ ok: false, error: ADMIN_OFF, code: 'admin_api_disabled' }),
       json404({ ok: false, error: 'not found', code: 'not_found' }),
       json404({ ok: false, error: 'not linked', code: 'not_linked' }),
@@ -734,5 +731,34 @@ describe('which gateway answered (Console #419)', () => {
     health = gatewayHealth('0.3.23-beta');
     const after = await each(NOT_FOUND);
     expect([before, after]).toEqual([all(false), all(true)]);
+  });
+
+  it('TC11: from a gateway judged older (an older version, or one it cannot read), a JSON 404 that carries a code is not confirmed; the same 404 without one is', async () => {
+    const coded = [
+      json404({ ok: false, error: 'not found', code: 'user_api_disabled' }),
+      json404({ ok: false, error: 'unknown admin endpoint', code: 'endpoint_not_found' }),
+      json404({ ok: false, error: 'not found', code: 'not_found' }),
+    ];
+    const got = [];
+    const want = [];
+    for (const version of ['0.3.23-beta', 'unknown', 'v0.3.24-beta']) {
+      health = gatewayHealth(version);
+      for (const reply of coded) {
+        got.push([version, reply.body, await each(reply)]);
+        want.push([version, reply.body, all(false)]);
+      }
+      got.push([version, 'no code', await each(NOT_FOUND)]);
+      want.push([version, 'no code', all(true)]);
+    }
+    expect(got).toEqual(want);
+  });
+
+  it('TC12: a version not in SemVer form (a number with a leading zero, an empty or leading-zero pre-release part) is read as older', async () => {
+    const got = [];
+    for (const version of ['00.3.24-beta', '0.03.24-beta', '0.3.024-beta', '0.3.24-beta..1', '0.3.24-beta.01', '0.3.24-', '0.3.24+']) {
+      health = gatewayHealth(version);
+      got.push([version, await each(NOT_FOUND)]);
+    }
+    expect(got).toEqual(got.map(([version]) => [version, all(true)]));
   });
 });
