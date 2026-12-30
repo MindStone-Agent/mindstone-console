@@ -6,8 +6,30 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.19-beta] - 2026-12-30
+
+Tested with **MindStone-Agent 0.3.24-beta**.
+
 ### What's new for you
-- **Teams link changes and the gateway's version.** With MindStone-Agent 0.3.24-beta or later, a Teams link removal or role update counts as done only when the gateway answers it with a `200`. Any other answer leaves the change unfinished, as when the gateway can't be reached. To tell which gateway answered, the Console reads `/health` at the gateway's address. If a proxy there answers `/health` itself, or asks for credentials for it, only a `200` counts as done, whatever the gateway's version. With Users' agents off on a gateway at 0.3.24-beta or later, a move away from Admin removes the person's Teams link, since the gateway doesn't serve the role update then. The person links Teams again (a new code from the Console, sent to the bot) once Users' agents are back on.
+- **Teams link changes count only when the gateway confirms them.** With MindStone-Agent 0.3.24-beta or later, a Teams link removal or role update counts as done only when the gateway answers it with a `200`. Any other answer is handled as when the gateway can't be reached. For any answer but a `200`, the Console reads `/health` at the gateway's address to tell which gateway gave it. If a proxy there answers `/health` itself, or asks for credentials for it, only a `200` counts as done, whatever the gateway's version. An older gateway's answers are judged as they were before this release. With Users' agents off on a gateway at 0.3.24-beta or later, a move away from Admin removes the person's Teams link, since the gateway doesn't serve the role update then. The person links Teams again (a new code from the Console, sent to the bot) once Users' agents are back on.
+
+### Before you upgrade
+- **Upgrade MindStone-Agent to 0.3.24-beta with this release.** It is the gateway this release is tested with, and the first that sends error codes: from it on, only a `200` counts as a Teams link change done.
+- **With Users' agents off on MindStone-Agent 0.3.24-beta or later, moving someone away from Admin now ends their Teams link.** They link Teams again once Users' agents are back on.
+
+### Known limits
+- **Teams approval cards pause while the gateway has no fresh list from the Console.** While the Console is down, or hasn't sent its list yet, no card is posted in Teams, and approvals are decided on the Console's Approvals page (MindStone-Agent #786).
+- **A change made outside the Console's Users page and scripts reaches Teams within about 3 minutes.** A direct database edit, or `access:admin` or `manage:configs` taken from the Admin role, takes effect in Teams at the Console's next send, or when the gateway's list runs out (MindStone-Agent #786).
+- **A tab left open after another account signs in on the same browser saves no chat state.** It saves none while the browser's saved state belongs to another account, or to none (console #268).
+- **Setup's Start a chat can leave its first hello in the message box.** When the chat's lists haven't loaded yet, or failed to load, the hello waits in the box for you to send, and nothing is sent. If you leave setup before it finishes turning off setup access, no chat opens.
+- **A new chat's reply can stay blank after a network error.** If the page can't fetch a new chat's saved conversation because of a network error, the reply stays blank, and a follow-up typed there isn't sent, until you open the chat again or reload the page.
+- **Users can't create their own agents from the Console's pages yet.** With Users' agents on, the Console's Agents pages are still for Admins only, so no page yet lets a User create an agent of their own. A linked User with no agent of their own is answered in Teams by the install's agent.
+- **The Users' agents card restarts the gateway only where the gateway can restart itself.** The Docker stack can. Elsewhere the change is saved, and applies once you restart the gateway on its host.
+- **Recall isn't checked against classification levels yet.** After you reset your Teams conversation's classification level, recall can still bring earlier messages back.
+- **With bans on, a ban check on a MongoDB that doesn't answer waits 30 seconds before it refuses,** including when a person asks for a Teams link code or changes which agent answers their link. That is the MongoDB driver's server selection time, and no readiness signal reports the ban store yet.
+- **If the Console can't save a ban's Teams link removal to its database, it tries the removal once and doesn't retry it.**
+- **A Disable whose Teams link removal isn't confirmed isn't retried on its own.** While the account is still disabled, press Stop running work to try the removal again (console #412).
+- **In dark mode, most chart series colors share one lightness band.** They can't be told apart in grayscale, and the token meter has no cue besides color yet.
 
 ### Changed
 - **A Teams link change is judged by which gateway answered** (#419, MindStone-Agent #845). Each Teams link removal and role refresh the Console makes (Disable, Stop running work, Delete, a move away from Admin, a ban, an OpenID sign-in that removes the Admin role, a person deleting their own account, and the `ban-user` and `delete-user` scripts) counts as done on a `200`; with no link, the gateway answers `200` with `removed: false` (a removal) or `linked: false` (a role refresh). For any other answer, `api/server/services/MindStone/teamsLinks.js` reads the gateway's `GET /health` (no credentials sent, no redirect followed, a 5 second limit), once for each such answer.
@@ -656,7 +678,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.18-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.19-beta...HEAD
+[0.2.19-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.18-beta...v0.2.19-beta
 [0.2.18-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.17-beta...v0.2.18-beta
 [0.2.17-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.16-beta...v0.2.17-beta
 [0.2.16-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.15-beta...v0.2.16-beta
