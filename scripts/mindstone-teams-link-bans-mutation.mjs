@@ -11,6 +11,12 @@
  *   (api/cache/banViolation.js, services/MindStone/teamsLinkRevokes.js);
  * - a gateway without its admin API enabled confirms no Teams link change, for each caller: the ban's
  *   revoke, Disable, Delete and a move away from Admin (services/MindStone/teamsLinks.js);
+ * - which gateway answered decides what a Teams link answer that isn't a 200 means (Console #419): the
+ *   gateway's GET /health, read for each such answer with no credentials and no redirect followed. From a
+ *   gateway at or above 0.3.24-beta (SemVer precedence) nothing but a 200 confirms, for each caller (the
+ *   ban's revoke, Disable, Stop running work, Delete, a move away from Admin, the ban-user and delete-user
+ *   scripts, an OpenID demotion and a person deleting their own account); an older gateway keeps the older
+ *   rule; a /health that doesn't answer as the gateway (a proxy, another server, a timeout) confirms nothing;
  * - the ban-user script records the ban under the account's id as a string, and exits non-zero when the
  *   ban can't be written (config/ban-user.js, banViolation's answer);
  * - the ban-user script decides its ban at any configured BAN_INTERVAL (banViolation's own interval), exits
@@ -50,6 +56,7 @@ const CHECK_BAN = 'api/server/middleware/checkBan.js';
 const BAN = 'api/cache/banViolation.js';
 const QUEUE = 'api/server/services/MindStone/teamsLinkRevokes.js';
 const LINKS = 'api/server/services/MindStone/teamsLinks.js';
+const USERS_ROUTE = 'api/server/routes/mindstoneUsers.js';
 const SERVER = 'api/server/index.js';
 const ROUTE_SPEC = {
   cwd: join(ROOT, 'api'),
@@ -83,6 +90,18 @@ const BAN_SPEC = {
 const USERS_SPEC = {
   cwd: join(ROOT, 'api'),
   spec: 'server/routes/__tests__/mindstoneUsers.spec.js',
+};
+const DELETE_USER_SPEC = {
+  cwd: join(ROOT, 'config'),
+  spec: '__tests__/delete-user.spec.js',
+};
+const OPENID_SPEC = {
+  cwd: join(ROOT, 'api'),
+  spec: 'strategies/openidStrategy.spec.js',
+};
+const SELF_DELETE_SPEC = {
+  cwd: join(ROOT, 'api'),
+  spec: 'server/controllers/__tests__/deleteUser.spec.js',
 };
 const REAL_GATEWAY = join(ROOT, 'scripts', 'mindstone-teams-link-bans-real-gateway.mjs');
 
@@ -125,7 +144,7 @@ const DR2 =
 const TL1 =
   "the Teams link routes (MindStone-Agent #491) TL1: every link route waits on the gateway for LINK_ROUTE_TIMEOUT_MS, the wait the ban's revoke queue is sized from";
 const TF5 =
-  'the revoke (MindStone-Agent #491) TF5: a gateway without its admin API enabled confirms nothing; every other answer means what it did (the revoke, both ways, and the role refresh)';
+  'the revoke (MindStone-Agent #491) TF5: from an older gateway, a 404 from the admin API itself or one that carries a code confirms nothing; a JSON 404 without one confirms (the revoke, both ways, and the role refresh)';
 const TF5B =
   'the revoke (MindStone-Agent #491) TF5b: a JSON 404 whose body never arrives whole confirms nothing (the revoke, both ways, and the role refresh)';
 const U =
@@ -133,12 +152,46 @@ const U =
 const TF5_DISABLE = `${U} TF5-disable: a Disable is left unconfirmed, as for any revoke the gateway does not confirm`;
 const TF5_DELETE = `${U} TF5-delete: a Delete deletes nothing, as for any revoke the gateway does not confirm`;
 const TF5_ROLE = `${U} TF5-role: a move away from Admin answers 502, as when neither the refresh nor the revoke is confirmed`;
+const W = 'which gateway answered (Console #419)';
+const TC1 = `${W} TC1: a 200 confirms without reading /health; from a gateway that sends codes, a 200 with removed: 0 (the revoke, both ways) or linked: false (the role refresh) is done`;
+const TC2 = `${W} TC2: from a gateway that sends codes (0.3.24-beta), nothing but a 200 confirms: a 404 with no code, endpoint_not_found, user_api_disabled, admin_api_disabled, not_found or not_linked is not done (the revoke, both ways, and the role refresh)`;
+const TC3 = `${W} TC3: /health is read for each answer that is not a 200, as a plain GET with no credentials and no identity`;
+const TC4 = `${W} TC4: a /health that doesn't answer as the gateway (a proxy or another server) confirms nothing, not even the JSON 404 an older gateway's /health would confirm`;
+const TC5 = `${W} TC5: a /health that doesn't answer within 5 s, or whose connection drops, confirms nothing`;
+const TC6 = `${W} TC6: a /health that redirects is not followed, so the gateway is not identified and nothing confirms`;
+const TC7 = `${W} TC7: an older gateway (0.3.22-beta, 0.3.23-beta, 0.3.24-alpha) keeps the older rule: its JSON 404 confirms, the admin API's own 404 and a 404 that isn't JSON don't`;
+const TC8 = `${W} TC8: a version at or above 0.3.24-beta by SemVer precedence sends codes; one below it, or one that is not a plain version, is older`;
+const TC9 = `${W} TC9: a gateway upgraded between two answers is judged by what it is at each: the same JSON 404 is confirmed from 0.3.23-beta, then not from 0.3.24-beta`;
+const TC10 = `${W} TC10: a gateway downgraded between two answers is judged by what it is at each: the same JSON 404 is not confirmed from 0.3.24-beta, then confirmed from 0.3.23-beta`;
+const TC11 = `${W} TC11: from a gateway judged older (an older version, or one it cannot read), a JSON 404 that carries a code is not confirmed; the same 404 without one is`;
+const TC12 = `${W} TC12: a version not in SemVer form (a number with a leading zero, an empty or leading-zero pre-release part) is read as older`;
+const UC =
+  'Users routes (console #160) a gateway that sends codes (0.3.24-beta) confirms a Teams link change only with a 200 (Console #419)';
+const TC_DISABLE = `${UC} TC-disable: a Disable whose revoke gets a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) is left unconfirmed`;
+const TC_STOP = `${UC} TC-stop: Stop running work whose revoke gets a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) is left unconfirmed`;
+const TC_DELETE = `${UC} TC-delete: a Delete whose revoke gets a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) deletes nothing`;
+const TC_ROLE = `${UC} TC-role: a move away from Admin whose refresh and revoke get a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) answers 502`;
+const TC_ROLE_OFF = `${UC} TC-role-off: with Users' agents off, a move away from Admin whose refresh gets user_api_disabled ends the link with the Admin's revoke, and the change is done`;
+const TR13 = `${Q} TR13: a gateway that sends codes (0.3.24-beta) confirms a ban's revoke only with a 200: a 404 with no code, endpoint_not_found, user_api_disabled or admin_api_disabled keeps it queued, and a 200 with removed: 0 removes it`;
+const TR14 = `${R} TR14: a ban's revoke that a gateway that sends codes (0.3.24-beta) answers with a 404 stays queued, past the settle window; its 200 with removed: 0 ends it`;
+const WIRE = 'on the wire, against a gateway that sends codes (Console #419)';
+const TC_BAN_USER = `${BUM} ${WIRE} TC-ban-user: a revoke the gateway answers with a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) leaves the link: the script says it couldn't be removed and exits non-zero`;
+const TC_DELETE_USER = `Delete user CLI the account's Teams link (MindStone-Agent #491) ${WIRE} TC-delete-user: a revoke the gateway answers with a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) deletes nothing and exits non-zero`;
+const TC_OPENID = `setupOpenId an Admin demoted at sign-in, and Teams (MindStone-Agent #786) ${WIRE} TC-openid: a demotion at sign-in whose revoke gets a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled) is logged as not confirmed`;
+const TC_SELF_DELETE = `deleteUserController - ${WIRE} TC-self-delete: a person deleting their own account, whose unlink gets a 404 (no code, endpoint_not_found, user_api_disabled, admin_api_disabled), deletes nothing and records nothing`;
 
 /** The rule as it was before a gateway without its admin API enabled was told apart: any JSON 404 confirms. */
 const ANY_JSON_404 =
   "response.status === 200 || (response.status === 404 && /json/i.test(response.headers.get('content-type') ?? ''))";
 const REVOKE_SITE = '    if (await confirmedByGateway(response)) return true;\n    logger.error(';
 const REFRESH_SITE = '    if (await confirmedByGateway(response)) return true;\n    logger.warn(';
+/** Where confirmedByGateway hands an answer that isn't a 200 to the older gateway's rule. */
+const OLDER_RULE = "  if (kind === 'older') {\n    return confirmedByOlderGateway(response);";
+/** The coded gateway judged by the older gateway's rule (its error text): what the codes replace. */
+const TEXT_MATCHING = "  if (kind !== 'unknown') {\n    return confirmedByOlderGateway(response);";
+/** confirmedByGateway's 200, before /health is read. */
+const TWO_HUNDRED_FIRST =
+  '  if (response.status === 200) {\n    return true;\n  }\n  const kind = await gatewayKind();';
 
 const LINK_CODE = "router.post('/link-code', checkBan, (req, res) =>";
 
@@ -246,8 +299,9 @@ const MUTANTS = [
     name: "any answer from the gateway counts as the revoke's confirmation",
     file: LINKS,
     // The revoke's confirmation rule, confirmedByGateway (shared with the role refresh since MindStone-Agent #786).
-    find: '  if (response.status === 200) return true;\n  if (response.status !== 404 ||',
-    replace: '  if (response.status < 600) return true;\n  if (response.status !== 404 ||',
+    find: TWO_HUNDRED_FIRST,
+    replace:
+      '  if (response.status < 600) {\n    return true;\n  }\n  const kind = await gatewayKind();',
     run: QUEUE_SPEC,
     kills: [TR4],
   },
@@ -551,6 +605,279 @@ const MUTANTS = [
     replace: `    if (${ANY_JSON_404}) return true;\n    logger.warn(`,
     run: USERS_SPEC,
     kills: [TF5_ROLE],
+  },
+  // Console #419: which gateway answered decides what an answer that isn't a 200 means.
+  {
+    id: 'MC1',
+    name: 'a gateway that sends codes is judged by its error text (the older rule) (the rule)',
+    file: LINKS,
+    find: OLDER_RULE,
+    replace: TEXT_MATCHING,
+    run: TEAMS_SPEC,
+    kills: [TC2],
+  },
+  {
+    id: 'MC1-disable',
+    name: "a Disable's revoke from a gateway that sends codes is judged by its error text",
+    file: LINKS,
+    find: OLDER_RULE,
+    replace: TEXT_MATCHING,
+    run: USERS_SPEC,
+    kills: [TC_DISABLE],
+  },
+  {
+    id: 'MC1-stop',
+    name: "Stop running work's revoke from a gateway that sends codes is judged by its error text",
+    file: LINKS,
+    find: OLDER_RULE,
+    replace: TEXT_MATCHING,
+    run: USERS_SPEC,
+    kills: [TC_STOP],
+  },
+  {
+    id: 'MC1-delete',
+    name: "a Delete's revoke from a gateway that sends codes is judged by its error text",
+    file: LINKS,
+    find: OLDER_RULE,
+    replace: TEXT_MATCHING,
+    run: USERS_SPEC,
+    kills: [TC_DELETE],
+  },
+  {
+    id: 'MC1-role',
+    name: "a move away from Admin's refresh and revoke from a gateway that sends codes are judged by their error text",
+    file: LINKS,
+    find: OLDER_RULE,
+    replace: TEXT_MATCHING,
+    run: USERS_SPEC,
+    kills: [TC_ROLE],
+  },
+  {
+    id: 'MC1-ban',
+    name: "the ban queue's revoke from a gateway that sends codes is judged by its error text",
+    file: LINKS,
+    find: OLDER_RULE,
+    replace: TEXT_MATCHING,
+    run: QUEUE_SPEC,
+    kills: [TR13],
+  },
+  {
+    id: 'MC1-ban-route',
+    name: "a ban's revoke from a gateway that sends codes is judged by its error text (the ban routes' spec)",
+    file: LINKS,
+    find: OLDER_RULE,
+    replace: TEXT_MATCHING,
+    run: ROUTE_SPEC,
+    kills: [TR14],
+  },
+  {
+    id: 'MC1-ban-user',
+    name: "the ban-user script's revoke from a gateway that sends codes is judged by its error text",
+    file: LINKS,
+    find: OLDER_RULE,
+    replace: TEXT_MATCHING,
+    run: BAN_USER_MOCKED_SPEC,
+    kills: [TC_BAN_USER],
+  },
+  {
+    id: 'MC1-delete-user',
+    name: "the delete-user script's revoke from a gateway that sends codes is judged by its error text",
+    file: LINKS,
+    find: OLDER_RULE,
+    replace: TEXT_MATCHING,
+    run: DELETE_USER_SPEC,
+    kills: [TC_DELETE_USER],
+  },
+  {
+    id: 'MC1-openid',
+    name: "an OpenID demotion's revoke from a gateway that sends codes is judged by its error text",
+    file: LINKS,
+    find: OLDER_RULE,
+    replace: TEXT_MATCHING,
+    run: OPENID_SPEC,
+    kills: [TC_OPENID],
+  },
+  {
+    id: 'MC1-self-delete',
+    name: "a person's own unlink, deleting their account, from a gateway that sends codes is judged by its error text",
+    file: LINKS,
+    find: OLDER_RULE,
+    replace: TEXT_MATCHING,
+    run: SELF_DELETE_SPEC,
+    kills: [TC_SELF_DELETE],
+  },
+  {
+    id: 'MC2',
+    name: 'a /health from a proxy or another server is taken as an older gateway (its service not checked)',
+    file: LINKS,
+    find: "  if (body?.service !== 'mindstone-agent-gateway') {\n    return 'unknown';\n  }\n",
+    replace: '',
+    run: TEAMS_SPEC,
+    kills: [TC4],
+  },
+  {
+    id: 'MC3',
+    name: "a /health that fails or isn't JSON is taken as an older gateway",
+    file: LINKS,
+    find: "    body = JSON.parse(await response.text());\n  } catch {\n    return 'unknown';",
+    replace: "    body = JSON.parse(await response.text());\n  } catch {\n    return 'older';",
+    run: TEAMS_SPEC,
+    kills: [TC4, TC5, TC6],
+  },
+  {
+    id: 'MC4',
+    name: "a /health answered with a status other than 200 is read as the gateway's",
+    file: LINKS,
+    find: "    if (response.status !== 200) {\n      await response.body?.cancel().catch(() => undefined);\n      return 'unknown';\n    }\n",
+    replace: '',
+    run: TEAMS_SPEC,
+    kills: [TC4],
+  },
+  {
+    id: 'MC5',
+    name: "a gateway /health doesn't identify is judged by the older rule",
+    file: LINKS,
+    find: OLDER_RULE,
+    replace: "  if (kind !== 'coded') {\n    return confirmedByOlderGateway(response);",
+    run: TEAMS_SPEC,
+    kills: [TC4, TC5, TC6],
+  },
+  {
+    id: 'MC6',
+    name: "the version's pre-release is ignored (0.3.24-alpha counts as 0.3.24-beta)",
+    file: LINKS,
+    find: "    pre: match[4] === undefined ? [] : match[4].split('.'),",
+    replace: '    pre: [],',
+    run: TEAMS_SPEC,
+    kills: [TC7, TC8],
+  },
+  {
+    id: 'MC7',
+    name: 'versions are compared as text (0.3.9 above 0.3.24-beta, 0.3.24 below it)',
+    file: LINKS,
+    find: "  return version && versionAtLeast(version, minimum) ? 'coded' : 'older';",
+    replace: "  return version && body.version >= MIN_GATEWAY_WITH_CODES ? 'coded' : 'older';",
+    run: TEAMS_SPEC,
+    kills: [TC8],
+  },
+  {
+    id: 'MC8',
+    name: 'a release is ranked below its own pre-releases (0.3.24 below 0.3.24-beta)',
+    file: LINKS,
+    find: '    return a.pre.length === 0;',
+    replace: '    return b.pre.length === 0;',
+    run: TEAMS_SPEC,
+    kills: [TC8],
+  },
+  {
+    id: 'MC9',
+    name: 'a numeric pre-release part is ranked above a word (0.3.24-1 above 0.3.24-beta)',
+    file: LINKS,
+    find: '      return bn;',
+    replace: '      return an;',
+    run: TEAMS_SPEC,
+    kills: [TC8],
+  },
+  {
+    id: 'MC10',
+    name: 'a version with something before it is read (v0.3.24-beta, a leading space)',
+    file: LINKS,
+    find: '    `^${NUMBER}\\\\.${NUMBER}',
+    replace: '    `${NUMBER}\\\\.${NUMBER}',
+    run: TEAMS_SPEC,
+    kills: [TC8],
+  },
+  {
+    id: 'MC11',
+    name: '/health is read with the service token and the admin credential',
+    file: LINKS,
+    find: "    const response = await fetch(`${gatewayBase()}/health`, {\n      redirect: 'error',",
+    replace:
+      "    const response = await fetch(`${gatewayBase()}/health`, {\n      headers: {\n        authorization: `Bearer ${process.env.MINDSTONE_GATEWAY_TOKEN}`,\n        'x-mindstone-admin-token': process.env.MINDSTONE_ADMIN_TOKEN,\n      },\n      redirect: 'error',",
+    run: TEAMS_SPEC,
+    kills: [TC3],
+  },
+  {
+    id: 'MC12',
+    name: 'a /health that redirects is followed',
+    file: LINKS,
+    find: "      redirect: 'error',\n      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),",
+    replace: "      redirect: 'follow',\n      signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),",
+    run: TEAMS_SPEC,
+    kills: [TC6],
+  },
+  {
+    id: 'MC13',
+    name: 'a 200 reads /health too',
+    file: LINKS,
+    find: TWO_HUNDRED_FIRST,
+    replace:
+      '  const kind = await gatewayKind();\n  if (response.status === 200) {\n    return true;\n  }',
+    run: TEAMS_SPEC,
+    kills: [TC1],
+  },
+  {
+    id: 'MC14',
+    name: "the gateway's kind is read once and kept (an upgrade or downgrade is missed)",
+    file: LINKS,
+    find: '  const kind = await gatewayKind();',
+    replace: '  const kind = (globalThis.mindstoneGatewayKind ??= await gatewayKind());',
+    run: TEAMS_SPEC,
+    kills: [TC9, TC10],
+  },
+  {
+    id: 'MC15',
+    name: 'the /health read waits 60 s, not 5 s',
+    file: LINKS,
+    find: 'const HEALTH_TIMEOUT_MS = 5_000;',
+    replace: 'const HEALTH_TIMEOUT_MS = 60_000;',
+    run: TEAMS_SPEC,
+    kills: [TC5],
+  },
+  {
+    id: 'MC16',
+    name: 'the older rule takes a 404 that carries a code as confirmed',
+    file: LINKS,
+    find: "  if (typeof body?.code === 'string') {\n    return false;\n  }\n",
+    replace: '',
+    run: TEAMS_SPEC,
+    kills: [TC11],
+  },
+  {
+    id: 'MC17',
+    name: 'a version number with a leading zero is read (00.3.24-beta counts as 0.3.24-beta)',
+    file: LINKS,
+    find: "  const NUMBER = '(0|[1-9]\\\\d{0,8})';",
+    replace: "  const NUMBER = '(\\\\d{1,9})';",
+    run: TEAMS_SPEC,
+    kills: [TC12],
+  },
+  {
+    id: 'MC18',
+    name: 'an older gateway is judged as one /health does not identify (nothing it answers confirms)',
+    file: LINKS,
+    find: "  if (kind === 'older') {",
+    replace: "  if (kind === 'older' && false) {",
+    run: TEAMS_SPEC,
+    kills: [TC7],
+  },
+  {
+    id: 'MC19',
+    name: "a move away from Admin whose refresh isn't confirmed doesn't fall back to the Admin's revoke",
+    file: USERS_ROUTE,
+    find: '        revokeTeamsLink({ targetId, targetRole: role, admin: revokingAdmin(req) }),',
+    replace: '        Promise.resolve(false),',
+    run: USERS_SPEC,
+    kills: [TC_ROLE_OFF],
+  },
+  {
+    id: 'MC20',
+    name: 'a pre-release part with a leading zero or an empty part is read (0.3.24-beta.01, 0.3.24-beta..1)',
+    file: LINKS,
+    find: "  const PART = '(?:0|[1-9]\\\\d{0,8}|\\\\d*[A-Za-z-][0-9A-Za-z-]*)';",
+    replace: "  const PART = '[0-9A-Za-z-]*';",
+    run: TEAMS_SPEC,
+    kills: [TC12],
   },
 ];
 

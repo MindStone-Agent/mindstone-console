@@ -12,7 +12,11 @@
  * - the ban's own request never waits for the gateway, and isn't failed when the queue can't be written;
  * - a pass that leaves revokes waiting logs how many and how long the oldest has waited, without naming an
  *   account;
- * - a revoke confirmed after the link routes' gateway timeout, but inside the settle window, is kept.
+ * - a revoke confirmed after the link routes' gateway timeout, but inside the settle window, is kept;
+ * - from a gateway that sends codes (0.3.24-beta and later, Console #419) only a 200 confirms a revoke.
+ *
+ * The stub gateway answers GET /health from `health` (by default an older gateway, 0.3.22-beta, whose
+ * rule the other rows test) and keeps it out of `seen`.
  */
 const http = require('http');
 const mongoose = require('mongoose');
@@ -53,6 +57,9 @@ const HOUR = 60 * 60 * 1000;
 const LATER = 60_000;
 /** The gateway's JSON 404 when its admin API isn't enabled (MindStone-Agent admin-api.ts). */
 const ADMIN_API_OFF = '{"ok":false,"error":"the admin API is not enabled on this gateway"}';
+/** The gateway's GET /health at this version. */
+const healthAt = (version) =>
+  JSON.stringify({ ok: true, service: 'mindstone-agent-gateway', version, paths: {} });
 
 let mongoServer;
 let mongoUri;
@@ -60,9 +67,12 @@ let gateway;
 let seen;
 /**
  * How the stub gateway answers: ok, down (the connection drops), unavailable (503), html404, adminOff (the
- * admin API's own JSON 404), hold.
+ * admin API's own JSON 404), hold, reply (`reply`: { status, body }).
  */
 let mode;
+let reply;
+/** The body of the stub gateway's GET /health (not recorded in `seen`). */
+let health;
 let held;
 let savedEnv;
 let savedAgent;
@@ -107,6 +117,11 @@ beforeAll(async () => {
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
+      const send = (status, body, type = 'application/json') => {
+        res.writeHead(status, { 'content-type': type });
+        res.end(body);
+      };
+      if (req.method === 'GET' && req.url === '/health') return send(200, health);
       seen.push({
         method: req.method,
         url: req.url,
@@ -114,17 +129,14 @@ beforeAll(async () => {
         headers: req.headers,
       });
       if (mode === 'down') return req.socket.destroy();
-      const reply = (status, body, type = 'application/json') => {
-        res.writeHead(status, { 'content-type': type });
-        res.end(body);
-      };
-      if (mode === 'hold') return held.push(() => reply(200, '{"ok":true,"removed":true}'));
+      if (mode === 'hold') return held.push(() => send(200, '{"ok":true,"removed":true}'));
       if (mode === 'unavailable') {
-        return reply(503, '{"ok":false,"code":"teams_links_unavailable"}');
+        return send(503, '{"ok":false,"code":"teams_links_unavailable"}');
       }
-      if (mode === 'html404') return reply(404, '<html>not here</html>', 'text/html');
-      if (mode === 'adminOff') return reply(404, ADMIN_API_OFF);
-      return reply(200, '{"ok":true,"removed":true}');
+      if (mode === 'html404') return send(404, '<html>not here</html>', 'text/html');
+      if (mode === 'adminOff') return send(404, ADMIN_API_OFF);
+      if (mode === 'reply') return send(reply.status, reply.body);
+      return send(200, '{"ok":true,"removed":true}');
     });
   });
   await new Promise((resolve) => gateway.listen(portOf(56), '127.0.0.1', resolve));
@@ -151,6 +163,8 @@ beforeEach(async () => {
   seen = [];
   held = [];
   mode = 'ok';
+  reply = undefined;
+  health = healthAt('0.3.22-beta');
   await Promise.all([
     mongoose.connection.db.collection(QUEUE).deleteMany({}),
     mongoose.connection.db.collection('logs').deleteMany({}),
@@ -160,6 +174,7 @@ beforeEach(async () => {
 afterEach(async () => {
   jest.restoreAllMocks();
   mode = 'ok';
+  health = healthAt('0.3.22-beta');
   for (const release of held.splice(0)) release();
   await drainTeamsLinkRevokes().catch(() => undefined);
 });
@@ -463,6 +478,33 @@ describe('a ban ends the Teams link (Teams link: honor account bans)', () => {
       expect([past, (await queued()).map((r) => r.userId)]).toEqual([past, [user.id]]);
     }
     await pastSettle();
+    await drainTeamsLinkRevokes();
+    expect(await queued()).toEqual([]);
+  });
+
+  it("TR13: a gateway that sends codes (0.3.24-beta) confirms a ban's revoke only with a 200: a 404 with no code, endpoint_not_found, user_api_disabled or admin_api_disabled keeps it queued, and a 200 with removed: 0 removes it", async () => {
+    const user = account();
+    health = healthAt('0.3.24-beta');
+    mode = 'reply';
+    const unconfirmed = [
+      '{"ok":false,"error":"not found"}',
+      '{"ok":false,"error":"not found","code":"endpoint_not_found"}',
+      '{"ok":false,"error":"not found","code":"user_api_disabled"}',
+      '{"ok":false,"error":"the admin API is not enabled on this gateway","code":"admin_api_disabled"}',
+    ];
+    reply = { status: 404, body: unconfirmed[0] };
+    await banOf(user);
+    await drainTeamsLinkRevokes();
+    // Past the settle window, so a confirmation would remove it at once.
+    await pastSettle();
+    for (const body of unconfirmed) {
+      reply = { status: 404, body };
+      seen = [];
+      await drainTeamsLinkRevokes();
+      expect([body, requests()]).toEqual([body, [['DELETE', '/user/teams/link']]]);
+      expect([body, (await queued()).map((r) => r.userId)]).toEqual([body, [user.id]]);
+    }
+    reply = { status: 200, body: '{"ok":true,"removed":0}' };
     await drainTeamsLinkRevokes();
     expect(await queued()).toEqual([]);
   });

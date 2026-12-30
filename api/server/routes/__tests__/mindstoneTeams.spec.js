@@ -8,7 +8,14 @@
  * - a read the gateway answers with its JSON 404 (Users' agents off) is "not available", and a code is
  *   never cached on the way;
  * - the revoke is the Admin's own when an Admin made the change, the person's when they delete their own
- *   account, and is confirmed only by a 200 or the gateway's JSON 404.
+ *   account, and is confirmed by a 200; any other answer is judged by which gateway gave it, from its
+ *   GET /health (Console #419): from a gateway at or above 0.3.24-beta (MIN_GATEWAY_WITH_CODES) nothing
+ *   but a 200 confirms, from an older one a JSON 404 does (not the admin API's own), and when /health
+ *   doesn't answer as the gateway nothing does.
+ *
+ * The stub gateway answers GET /health from `health` (by default an older gateway, 0.3.22-beta) and keeps
+ * those requests out of `seen`, in `healthSeen`. So the rows before the TC rows test the older gateway's
+ * rule as they did before /health was read; the TC rows test which gateway answered.
  */
 const http = require('http');
 const express = require('express');
@@ -39,10 +46,30 @@ const CALLERS = {
   admin: { id: '6650f1c2a9b3e4d5f6a7b801', role: 'ADMIN' },
 };
 
+/** The gateway's GET /health, as MindStone-Agent answers it, at this version. */
+const gatewayHealth = (version) => ({
+  body: JSON.stringify({
+    ok: true,
+    service: 'mindstone-agent-gateway',
+    version,
+    paths: { admin: '/admin', user: '/user' },
+  }),
+});
+/** An older gateway (below MIN_GATEWAY_WITH_CODES): every row before the TC rows runs against it. */
+const OLDER_HEALTH = gatewayHealth('0.3.22-beta');
+/** A gateway that sends codes (MindStone-Agent #845). */
+const CODED_HEALTH = gatewayHealth('0.3.24-beta');
+
 let gateway;
 let consoleServer;
 let seen;
 let answer;
+/** How GET /health answers: { status, body, type, location, hang, drop }. */
+let health;
+/** The GET /health requests (kept out of `seen`). */
+let healthSeen;
+/** /health answers held open (`hang`), ended after each test. */
+const hanging = [];
 let savedEnv;
 let savedAgent;
 
@@ -62,6 +89,27 @@ beforeAll(async () => {
     const chunks = [];
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
+      // GET /health (and /health-moved, where a redirecting /health points): answered from `health`, and
+      // recorded in `healthSeen`, not `seen`, so each row's `seen` is the link requests alone.
+      if (req.method === 'GET' && (req.url === '/health' || req.url === '/health-moved')) {
+        healthSeen.push({ method: req.method, url: req.url, headers: req.headers });
+        if (req.url === '/health-moved') {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          return res.end(OLDER_HEALTH.body);
+        }
+        const {
+          status = 200,
+          body = '',
+          type = 'application/json',
+          location,
+          hang = false,
+          drop = false,
+        } = health;
+        if (drop) return req.socket.destroy();
+        if (hang) return hanging.push(res);
+        res.writeHead(status, { 'content-type': type, ...(location ? { location } : {}) });
+        return res.end(body);
+      }
       seen.push({
         method: req.method,
         url: req.url,
@@ -106,6 +154,7 @@ beforeAll(async () => {
 afterAll(async () => {
   http.globalAgent = savedAgent;
   await new Promise((resolve) => consoleServer.close(resolve));
+  gateway.closeAllConnections?.();
   await new Promise((resolve) => gateway.close(resolve));
   for (const [name, value] of Object.entries(savedEnv)) {
     if (value === undefined) delete process.env[name];
@@ -116,6 +165,12 @@ afterAll(async () => {
 beforeEach(() => {
   seen = [];
   answer = () => ({});
+  health = OLDER_HEALTH;
+  healthSeen = [];
+});
+
+afterEach(() => {
+  for (const res of hanging.splice(0)) res.destroy();
 });
 
 function send(caller, method, path, body) {
@@ -269,6 +324,8 @@ describe('the Teams link routes (MindStone-Agent #491)', () => {
 });
 
 describe('the revoke (MindStone-Agent #491)', () => {
+  // Every row here runs against an older gateway's /health (the default `health`, 0.3.22-beta), so each
+  // answer that isn't a 200 is judged by the older gateway's rule (confirmedByOlderGateway).
   const { revokeTeamsLink } = require('~/server/services/MindStone/teamsLinks');
   const TARGET = '6650f1c2a9b3e4d5f6a7b8ff';
 
@@ -341,11 +398,11 @@ describe('the revoke (MindStone-Agent #491)', () => {
     }
   });
 
-  it('TF5: a gateway without its admin API enabled confirms nothing; every other answer means what it did (the revoke, both ways, and the role refresh)', async () => {
+  it('TF5: from an older gateway, a 404 from the admin API itself or one that carries a code confirms nothing; a JSON 404 without one confirms (the revoke, both ways, and the role refresh)', async () => {
     const { refreshTeamsLinkRole } = require('~/server/services/MindStone/teamsLinks');
     const ADMIN_OFF = 'the admin API is not enabled on this gateway';
     const json404 = (body) => ({ status: 404, body: JSON.stringify(body) });
-    // [the gateway's answer, confirmed now]; only the admin API's own 404 changed (it was confirmed before).
+    // [the gateway's answer, confirmed], from a gateway older than the codes (0.3.22-beta's /health).
     const cases = [
       [{ status: 200, body: '{"ok":true,"removed":true}' }, true],
       [{ status: 201, body: '{"ok":true}' }, false],
@@ -354,7 +411,8 @@ describe('the revoke (MindStone-Agent #491)', () => {
       [json404({ ok: false, error: ADMIN_OFF, code: 'admin_off' }), false],
       [json404({ ok: false, error: 'not found' }), true],
       [json404({ ok: false, error: 'unknown admin endpoint' }), true],
-      [json404({ ok: false, error: 'not linked', code: 'not_linked' }), true],
+      // A 404 with a code comes from a gateway that sends codes; the older rule doesn't take it as confirmed.
+      [json404({ ok: false, error: 'not linked', code: 'not_linked' }), false],
       [json404({ ok: false, error: ADMIN_OFF.toUpperCase() }), true],
       [json404({ ok: false, error: `${ADMIN_OFF}.` }), true],
       [json404({ ok: false }), true],
@@ -413,5 +471,302 @@ describe('the revoke (MindStone-Agent #491)', () => {
     expect(await revokeTeamsLink({ targetId: TARGET, admin: CALLERS.admin })).toBe(true);
     expect(seen).toEqual([]);
     process.env.MINDSTONE_GATEWAY_URL = saved;
+  });
+});
+
+describe('which gateway answered (Console #419)', () => {
+  const {
+    revokeTeamsLink,
+    refreshTeamsLinkRole,
+    MIN_GATEWAY_WITH_CODES,
+  } = require('~/server/services/MindStone/teamsLinks');
+  const TARGET = '6650f1c2a9b3e4d5f6a7b8fe';
+  const ADMIN_OFF = 'the admin API is not enabled on this gateway';
+  const json404 = (body) => ({ status: 404, body: JSON.stringify(body) });
+  /** A JSON 404 with no code: an older gateway's "no link", which its rule confirms. */
+  const NOT_FOUND = json404({ ok: false, error: 'not found' });
+  const calls = {
+    admin: () => revokeTeamsLink({ targetId: TARGET, admin: CALLERS.admin }),
+    self: () => revokeTeamsLink({ targetId: TARGET, targetRole: 'USER' }),
+    refresh: () => refreshTeamsLinkRole({ targetId: TARGET, role: 'USER' }),
+  };
+  /** Every call (the revoke, both ways, and the role refresh) against this answer: [name, confirmed]. */
+  const each = async (reply) => {
+    answer = typeof reply === 'function' ? reply : () => reply;
+    const got = [];
+    for (const [name, call] of Object.entries(calls)) {
+      got.push([name, await call()]);
+    }
+    return got;
+  };
+  const all = (confirmed) => Object.keys(calls).map((name) => [name, confirmed]);
+  /** The gateway's 200 when there is no link (MindStone-Agent #845): removed 0, or linked false. */
+  const NO_LINK_200 = (req) =>
+    req.method === 'GET'
+      ? { status: 200, body: '{"ok":true,"linked":false,"agentId":null}' }
+      : { status: 200, body: '{"ok":true,"removed":0}' };
+
+  it('TC1: a 200 confirms without reading /health; from a gateway that sends codes, a 200 with removed: 0 (the revoke, both ways) or linked: false (the role refresh) is done', async () => {
+    expect(MIN_GATEWAY_WITH_CODES).toBe('0.3.24-beta');
+    for (const served of [CODED_HEALTH, OLDER_HEALTH, { body: 'OK', type: 'text/plain' }]) {
+      health = served;
+      healthSeen = [];
+      expect([served.body, await each(NO_LINK_200), healthSeen.length]).toEqual([
+        served.body,
+        all(true),
+        0,
+      ]);
+    }
+    const once = [
+      ['DELETE', `/admin/teams/links/${TARGET}`],
+      ['DELETE', '/user/teams/link'],
+      ['GET', '/user/teams/link'],
+    ];
+    expect(seen.map((r) => [r.method, r.url])).toEqual([...once, ...once, ...once]);
+  });
+
+  it('TC2: from a gateway that sends codes (0.3.24-beta), nothing but a 200 confirms: a 404 with no code, endpoint_not_found, user_api_disabled, admin_api_disabled, not_found or not_linked is not done (the revoke, both ways, and the role refresh)', async () => {
+    health = CODED_HEALTH;
+    const cases = [
+      NOT_FOUND,
+      json404({ ok: false, error: 'not found', code: 'endpoint_not_found' }),
+      json404({ ok: false, error: 'not found', code: 'user_api_disabled' }),
+      json404({ ok: false, error: ADMIN_OFF, code: 'admin_api_disabled' }),
+      json404({ ok: false, error: 'not found', code: 'not_found' }),
+      json404({ ok: false, error: 'not linked', code: 'not_linked' }),
+      json404({ ok: false }),
+      { status: 404, body: '' },
+      { status: 404, body: '{' },
+      { status: 201, body: '{"ok":true}' },
+      { status: 500, body: '{"ok":false}' },
+      { status: 503, body: '{"ok":false,"code":"teams_links_unavailable"}' },
+    ];
+    const got = [];
+    const want = [];
+    for (const reply of cases) {
+      got.push([reply.status, reply.body, await each(reply)]);
+      want.push([reply.status, reply.body, all(false)]);
+    }
+    expect(got).toEqual(want);
+    // Each answer was judged by its own /health read.
+    expect(healthSeen.length).toBe(cases.length * 3);
+  });
+
+  it('TC3: /health is read for each answer that is not a 200, as a plain GET with no credentials and no identity', async () => {
+    health = CODED_HEALTH;
+    await each(NOT_FOUND);
+    expect(healthSeen.map((r) => [r.method, r.url])).toEqual(Array(3).fill(['GET', '/health']));
+    expect(
+      healthSeen.map((r) =>
+        Object.keys(r.headers).filter((name) => /^(authorization|cookie|x-mindstone-)/i.test(name)),
+      ),
+    ).toEqual([[], [], []]);
+    // The link requests carried both credentials and the identity, so the check above can fail.
+    expect(
+      seen.map((r) =>
+        Boolean(
+          r.headers.authorization &&
+            r.headers['x-mindstone-admin-token'] &&
+            r.headers['x-mindstone-user-id'] &&
+            r.headers[SIGNATURE],
+        ),
+      ),
+    ).toEqual([true, true, true]);
+  });
+
+  it("TC4: a /health that doesn't answer as the gateway (a proxy or another server) confirms nothing, not even the JSON 404 an older gateway's /health would confirm", async () => {
+    // From an older gateway this 404 is confirmed, so each answer below that isn't is told apart.
+    health = OLDER_HEALTH;
+    expect(await each(NOT_FOUND)).toEqual(all(true));
+    const proxies = [
+      { body: 'OK', type: 'text/plain' },
+      { body: '<html><body>ok</body></html>', type: 'text/html' },
+      { body: '{"status":"ok"}' },
+      { body: JSON.stringify({ ok: true, service: 'nginx', version: '0.3.22-beta' }) },
+      {
+        body: JSON.stringify({
+          ok: true,
+          service: 'MindStone-Agent-Gateway',
+          version: '0.3.22-beta',
+        }),
+      },
+      { body: JSON.stringify({ ok: true, version: '0.3.22-beta' }) },
+      { body: 'null' },
+      { body: '[]' },
+      { body: '' },
+      { status: 404, body: OLDER_HEALTH.body },
+      { status: 500, body: OLDER_HEALTH.body },
+      { status: 503, body: OLDER_HEALTH.body },
+    ];
+    const got = [];
+    const want = [];
+    for (const served of proxies) {
+      health = served;
+      got.push([served.status ?? 200, served.body, await each(NOT_FOUND)]);
+      want.push([served.status ?? 200, served.body, all(false)]);
+    }
+    expect(got).toEqual(want);
+  });
+
+  it("TC5: a /health that doesn't answer within 5 s, or whose connection drops, confirms nothing", async () => {
+    const real = AbortSignal.timeout.bind(AbortSignal);
+    // The 5 s wait is shortened to 200 ms here; every wait asked for is recorded.
+    const timeout = jest
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => real(ms === 5_000 ? 200 : ms));
+    try {
+      health = OLDER_HEALTH;
+      expect(await each(NOT_FOUND)).toEqual(all(true));
+      // Each call: the link request's own wait, then the /health read's 5 s.
+      expect(timeout.mock.calls).toEqual(
+        Array(3)
+          .fill([[15_000], [5_000]])
+          .flat(),
+      );
+      for (const served of [{ hang: true }, { drop: true }]) {
+        health = served;
+        expect([JSON.stringify(served), await each(NOT_FOUND)]).toEqual([
+          JSON.stringify(served),
+          all(false),
+        ]);
+      }
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it('TC6: a /health that redirects is not followed, so the gateway is not identified and nothing confirms', async () => {
+    // Where it points (/health-moved) answers as an older gateway, whose rule would confirm this 404.
+    for (const status of [301, 302, 307, 308]) {
+      health = { status, location: '/health-moved', body: '' };
+      healthSeen = [];
+      expect([status, await each(NOT_FOUND)]).toEqual([status, all(false)]);
+      expect([status, healthSeen.map((r) => r.url)]).toEqual([
+        status,
+        ['/health', '/health', '/health'],
+      ]);
+    }
+  });
+
+  it("TC7: an older gateway (0.3.22-beta, 0.3.23-beta, 0.3.24-alpha) keeps the older rule: its JSON 404 confirms, the admin API's own 404 and a 404 that isn't JSON don't", async () => {
+    for (const version of ['0.3.22-beta', '0.3.23-beta', '0.3.24-alpha']) {
+      health = gatewayHealth(version);
+      expect([version, await each(NOT_FOUND)]).toEqual([version, all(true)]);
+      expect([version, await each(json404({ ok: false, error: ADMIN_OFF }))]).toEqual([
+        version,
+        all(false),
+      ]);
+      const html = { status: 404, body: '<html></html>', type: 'text/html' };
+      expect([version, await each(html)]).toEqual([version, all(false)]);
+    }
+  });
+
+  it('TC8: a version at or above 0.3.24-beta by SemVer precedence sends codes; one below it, or one that is not a plain version, is older', async () => {
+    const CODES = [
+      '0.3.24-beta',
+      '0.3.24',
+      '0.3.24-beta.0',
+      '0.3.24-beta.1',
+      '0.3.24-rc.1',
+      '0.3.25-alpha',
+      '0.4.0-alpha',
+      '0.10.0',
+      '1.0.0',
+      '10.0.0',
+      // Build metadata doesn't change a version's rank.
+      '0.3.24-beta+abc123',
+      '0.3.25+build.7',
+    ];
+    const OLDER = [
+      '0.3.23',
+      '0.3.23-beta',
+      '0.3.23-beta+abc123',
+      '0.3.24-alpha',
+      '0.3.24-alpha.9',
+      '0.3.24-Beta',
+      '0.3.24-1',
+      '0.3.9',
+      '0.2.99',
+      'garbage',
+      'v0.3.24-beta',
+      ' 0.3.24-beta',
+      '0.3.24-beta ',
+      '0.3.24-beta\n',
+      '0.3',
+      '',
+      null,
+      324,
+      undefined,
+    ];
+    /** 'codes' when the JSON 404 isn't confirmed, 'older' when it is (the older rule). */
+    const judged = async (version) => {
+      health = { body: JSON.stringify({ ok: true, service: 'mindstone-agent-gateway', version }) };
+      answer = () => NOT_FOUND;
+      return (await calls.admin()) ? 'older' : 'codes';
+    };
+    const got = [];
+    const want = [];
+    for (const version of CODES) {
+      got.push([version, await judged(version)]);
+      want.push([version, 'codes']);
+    }
+    for (const version of OLDER) {
+      got.push([version, await judged(version)]);
+      want.push([version, 'older']);
+    }
+    expect(got).toEqual(want);
+  });
+
+  it('TC9: a gateway upgraded between two answers is judged by what it is at each: the same JSON 404 is confirmed from 0.3.23-beta, then not from 0.3.24-beta', async () => {
+    health = gatewayHealth('0.3.23-beta');
+    const before = await each(NOT_FOUND);
+    health = CODED_HEALTH;
+    const after = await each(NOT_FOUND);
+    expect([before, after]).toEqual([all(true), all(false)]);
+  });
+
+  it('TC10: a gateway downgraded between two answers is judged by what it is at each: the same JSON 404 is not confirmed from 0.3.24-beta, then confirmed from 0.3.23-beta', async () => {
+    health = CODED_HEALTH;
+    const before = await each(NOT_FOUND);
+    health = gatewayHealth('0.3.23-beta');
+    const after = await each(NOT_FOUND);
+    expect([before, after]).toEqual([all(false), all(true)]);
+  });
+
+  it('TC11: from a gateway judged older (an older version, or one it cannot read), a JSON 404 that carries a code is not confirmed; the same 404 without one is', async () => {
+    const coded = [
+      json404({ ok: false, error: 'not found', code: 'user_api_disabled' }),
+      json404({ ok: false, error: 'unknown admin endpoint', code: 'endpoint_not_found' }),
+      json404({ ok: false, error: 'not found', code: 'not_found' }),
+    ];
+    const got = [];
+    const want = [];
+    for (const version of ['0.3.23-beta', 'unknown', 'v0.3.24-beta']) {
+      health = gatewayHealth(version);
+      for (const reply of coded) {
+        got.push([version, reply.body, await each(reply)]);
+        want.push([version, reply.body, all(false)]);
+      }
+      got.push([version, 'no code', await each(NOT_FOUND)]);
+      want.push([version, 'no code', all(true)]);
+    }
+    expect(got).toEqual(want);
+  });
+
+  it('TC12: a version not in SemVer form (a number with a leading zero, an empty or leading-zero pre-release part) is read as older', async () => {
+    const got = [];
+    for (const version of [
+      '00.3.24-beta',
+      '0.03.24-beta',
+      '0.3.024-beta',
+      '0.3.24-beta..1',
+      '0.3.24-beta.01',
+      '0.3.24-',
+      '0.3.24+',
+    ]) {
+      health = gatewayHealth(version);
+      got.push([version, await each(NOT_FOUND)]);
+    }
+    expect(got).toEqual(got.map(([version]) => [version, all(true)]));
   });
 });

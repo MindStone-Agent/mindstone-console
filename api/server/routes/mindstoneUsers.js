@@ -256,8 +256,9 @@ const TEAMS_LINK_ROLE_UNCONFIRMED =
  * After a role change is saved: the account's Teams link takes the new role. The link's role picks its
  * default agent (an Admin's is the shared agent), and it gates approval cards in Teams too
  * (MindStone-Agent #786): a sender decides one only while their link's role is admin and they are on the
- * Console's Admin list. So a move away from Admin must be confirmed: the refresh (a 200, or the gateway's
- * JSON 404 for no link), or else the link revoked, as the Admin. Returns false only when neither was
+ * Console's Admin list. So a move away from Admin must be confirmed: the refresh (a 200; any
+ * other answer is judged by which gateway gave it, teamsLinks.js confirmedByGateway), or else
+ * the link revoked, as the Admin. Returns false only when neither was
  * confirmed for a move away from Admin. Either way the Admin list is pushed right after.
  */
 async function teamsLinkFollowsRole(req, target, role) {
