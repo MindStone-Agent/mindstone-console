@@ -197,6 +197,25 @@ export default function MemoryLearning({
   const [undone, setUndone] = useState<string | null>(null);
   /** Whether the gateway learns on the configured decision model, from the first page. */
   const [support, setSupport] = useState<LearningSupport | null>(null);
+  /** What the card says about it: nothing until the gateway has checked the model. */
+  const supportLine = ((): string | null => {
+    if (!support?.support || support.support === 'not_checked') {
+      return null;
+    }
+    if (support.support === 'measured') {
+      return localize('com_mindstone_learn_supported');
+    }
+    if (typeof support.suggested === 'string' && support.suggested) {
+      return localize('com_mindstone_learn_not_measured_suggest', {
+        0: visibleText(support.suggested),
+      });
+    }
+    return localize('com_mindstone_learn_not_measured');
+  })();
+  const measuredList: unknown = support?.measured;
+  const supportMeasured = Array.isArray(measuredList)
+    ? measuredList.map((m) => visibleText(String(m)))
+    : [];
 
   const readPage = useCallback(async (before?: string) => {
     const query = before ? `?before=${encodeURIComponent(before)}` : '';
@@ -338,23 +357,27 @@ export default function MemoryLearning({
             {localize('com_mindstone_learn_not_opted_in')}
           </p>
         )}
-        {learningOn && implicitOn && decisionModel !== '' && support?.support && support.support !== 'not_checked' && (
+        {learningOn && implicitOn && decisionModel !== '' && supportLine && (
           <div className="mt-2 text-sm" data-testid="ms-learn-support">
-            <p>
-              {support.support === 'measured'
-                ? localize('com_mindstone_learn_supported')
-                : typeof support.suggested === 'string' && support.suggested
-                  ? localize('com_mindstone_learn_not_measured_suggest', { 0: visibleText(support.suggested) })
-                  : localize('com_mindstone_learn_not_measured')}
-            </p>
-            {(support.digest || (Array.isArray(support.measured) && support.measured.length > 0) || support.reason) && (
+            <p>{supportLine}</p>
+            {(support?.digest || supportMeasured.length > 0 || support?.reason) && (
               <details className="mt-1 text-text-secondary" data-testid="ms-learn-support-details">
                 <summary>{localize('com_mindstone_learn_support_details')}</summary>
-                {support.digest && <p>{localize('com_mindstone_learn_support_digest', { 0: visibleText(support.digest) })}</p>}
-                {Array.isArray(support.measured) && support.measured.length > 0 && (
-                  <p>{localize('com_mindstone_learn_support_measured', { 0: support.measured.map((m) => visibleText(String(m))).join(', ') })}</p>
+                {support?.digest && (
+                  <p>
+                    {localize('com_mindstone_learn_support_digest', {
+                      0: visibleText(support.digest),
+                    })}
+                  </p>
                 )}
-                {support.reason && <p>{visibleText(support.reason)}</p>}
+                {supportMeasured.length > 0 && (
+                  <p>
+                    {localize('com_mindstone_learn_support_measured', {
+                      0: supportMeasured.join(', '),
+                    })}
+                  </p>
+                )}
+                {support?.reason && <p>{visibleText(support.reason)}</p>}
               </details>
             )}
           </div>
