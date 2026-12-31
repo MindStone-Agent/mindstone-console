@@ -487,6 +487,18 @@ describe('whether learning on its own runs on the decision model (MindStone-Agen
     );
   });
 
+  it("shows the gateway's fix as plain text, never as HTML or markdown", async () => {
+    const fix =
+      'set routing.backgroundDecisionModel to ollama/<b>x</b> [docs](https://example.com/x)';
+    learningSupport = { support: 'unsupported', digest: '5eed00000000', fix };
+    renderLearning(optedIn);
+    const text = (await screen.findByTestId('ms-learn-support')).querySelector('p');
+    expect(text?.textContent).toContain('<b>x</b>');
+    expect(text?.textContent).toContain('[docs](https://example.com/x)');
+    expect(text?.querySelector('b')).toBeNull();
+    expect(text?.querySelector('a')).toBeNull();
+  });
+
   it('says not measured, naming the model that is, when the gateway sends no fix (an older gateway)', async () => {
     learningSupport = {
       support: 'unsupported',
