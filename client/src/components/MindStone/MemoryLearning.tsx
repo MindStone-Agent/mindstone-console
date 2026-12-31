@@ -51,7 +51,23 @@ export type LearnedMemory = {
   recentWeightChanges?: WeightChange[];
 };
 
-type LearnedPage = { ok?: boolean; items?: LearnedMemory[]; next?: string };
+/**
+ * Whether the gateway learns on the configured decision model (MindStone-Agent #317): only a model whose digest passed
+ * learning's measurement. Absent from an older gateway.
+ */
+export type LearningSupport = {
+  support?: string;
+  digest?: string;
+  measured?: string[];
+  suggested?: string;
+  reason?: string;
+};
+type LearnedPage = {
+  ok?: boolean;
+  items?: LearnedMemory[];
+  next?: string;
+  decisionModel?: { learning?: LearningSupport };
+};
 type MemoryConfig = {
   memory?: { learning?: { enabled?: boolean }; implicitLearning?: { enabled?: boolean } };
   routing?: { backgroundDecisionModel?: string };
@@ -179,13 +195,17 @@ export default function MemoryLearning({
   const [undoing, setUndoing] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [undone, setUndone] = useState<string | null>(null);
+  /** Whether the gateway learns on the configured decision model, from the first page. */
+  const [support, setSupport] = useState<LearningSupport | null>(null);
 
   const readPage = useCallback(async (before?: string) => {
     const query = before ? `?before=${encodeURIComponent(before)}` : '';
     const page = await request.get<LearnedPage>(`${BASE}/memory/learned${query}`);
+    const learning = page?.decisionModel?.learning;
     return {
       items: Array.isArray(page?.items) ? page.items : [],
       next: typeof page?.next === 'string' ? page.next : undefined,
+      support: learning && typeof learning === 'object' ? learning : null,
     };
   }, []);
 
@@ -194,6 +214,7 @@ export default function MemoryLearning({
       const page = await readPage();
       setItems(page.items);
       setNext(page.next);
+      setSupport(page.support);
       setListError(null);
     } catch (error) {
       setItems(null);
@@ -316,6 +337,27 @@ export default function MemoryLearning({
           <p className="mt-2 text-sm" data-testid="ms-learn-not-opted-in">
             {localize('com_mindstone_learn_not_opted_in')}
           </p>
+        )}
+        {learningOn && implicitOn && decisionModel !== '' && support?.support && support.support !== 'not_checked' && (
+          <div className="mt-2 text-sm" data-testid="ms-learn-support">
+            <p>
+              {support.support === 'measured'
+                ? localize('com_mindstone_learn_supported')
+                : typeof support.suggested === 'string' && support.suggested
+                  ? localize('com_mindstone_learn_not_measured_suggest', { 0: visibleText(support.suggested) })
+                  : localize('com_mindstone_learn_not_measured')}
+            </p>
+            {(support.digest || (Array.isArray(support.measured) && support.measured.length > 0) || support.reason) && (
+              <details className="mt-1 text-text-secondary" data-testid="ms-learn-support-details">
+                <summary>{localize('com_mindstone_learn_support_details')}</summary>
+                {support.digest && <p>{localize('com_mindstone_learn_support_digest', { 0: visibleText(support.digest) })}</p>}
+                {Array.isArray(support.measured) && support.measured.length > 0 && (
+                  <p>{localize('com_mindstone_learn_support_measured', { 0: support.measured.map((m) => visibleText(String(m))).join(', ') })}</p>
+                )}
+                {support.reason && <p>{visibleText(support.reason)}</p>}
+              </details>
+            )}
+          </div>
         )}
         {learningOn && decisionModel === '' && (
           <p className="mt-2 text-sm" data-testid="ms-learn-no-model">
