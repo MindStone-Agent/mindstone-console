@@ -3981,6 +3981,7 @@
   "com_mindstone_learn_supported": "Supported: learning on its own runs on this decision model.",
   "com_mindstone_learn_not_measured": "Not measured for learning, so nothing is learned on its own with this decision model.",
   "com_mindstone_learn_not_measured_suggest": "Not measured for learning, so nothing is learned on its own with this decision model; {{0}} is.",
+  "com_mindstone_learn_not_measured_fix": "Not measured for learning, so nothing is learned on its own with this decision model. Fix: {{0}}",
   "com_mindstone_learn_support_details": "Details",
   "com_mindstone_learn_support_digest": "This model's digest: {{0}}",
   "com_mindstone_learn_support_measured": "Measured for learning: {{0}}",

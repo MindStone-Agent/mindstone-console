@@ -464,7 +464,30 @@ describe('whether learning on its own runs on the decision model (MindStone-Agen
     );
   });
 
-  it('says not measured, naming the model that is, with what is measured under details', async () => {
+  it("shows the gateway's fix as it is, naming no model to switch to, when it sends one", async () => {
+    const fix =
+      "ollama/nimble:latest already names nimble:latest, but its digest 5eed00000000 isn't the measured one (6aa3fde96874), so learning stays off on it until that digest is measured; setting the same model again changes nothing";
+    learningSupport = {
+      support: 'unsupported',
+      digest: '5eed00000000',
+      measured: ['nimble:latest 6aa3fde96874'],
+      suggested: 'nimble:latest',
+      fix,
+    };
+    renderLearning(optedIn);
+    const line = await screen.findByTestId('ms-learn-support');
+    expect(line.querySelector('p')).toHaveTextContent(
+      `com_mindstone_learn_not_measured_fix:${fix}`,
+    );
+    expect(line.querySelector('p')?.textContent).not.toContain(
+      'com_mindstone_learn_not_measured_suggest',
+    );
+    expect(screen.getByTestId('ms-learn-support-details')).toHaveTextContent(
+      'com_mindstone_learn_support_digest:5eed00000000',
+    );
+  });
+
+  it('says not measured, naming the model that is, when the gateway sends no fix (an older gateway)', async () => {
     learningSupport = {
       support: 'unsupported',
       digest: '7954dce22bc6',
@@ -475,6 +498,9 @@ describe('whether learning on its own runs on the decision model (MindStone-Agen
     const line = await screen.findByTestId('ms-learn-support');
     expect(line.querySelector('p')).toHaveTextContent(
       'com_mindstone_learn_not_measured_suggest:nimble:latest',
+    );
+    expect(line.querySelector('p')?.textContent).not.toContain(
+      'com_mindstone_learn_not_measured_fix',
     );
     expect(screen.getByTestId('ms-learn-support-details')).toHaveTextContent(
       'com_mindstone_learn_support_measured:nimble:latest 6aa3fde96874',

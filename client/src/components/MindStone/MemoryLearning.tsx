@@ -61,6 +61,8 @@ export type LearningSupport = {
   measured?: string[];
   suggested?: string;
   reason?: string;
+  /** The gateway's fix when learning doesn't run on the model (the same text as doctor's), shown as it is. */
+  fix?: string;
 };
 type LearnedPage = {
   ok?: boolean;
@@ -204,6 +206,11 @@ export default function MemoryLearning({
     }
     if (support.support === 'measured') {
       return localize('com_mindstone_learn_supported');
+    }
+    // The gateway's own fix, as it is: it never names the model already set as the one to switch to. A gateway that
+    // sends no fix gets the line below.
+    if (typeof support.fix === 'string' && support.fix) {
+      return localize('com_mindstone_learn_not_measured_fix', { 0: visibleText(support.fix) });
     }
     if (typeof support.suggested === 'string' && support.suggested) {
       return localize('com_mindstone_learn_not_measured_suggest', {
