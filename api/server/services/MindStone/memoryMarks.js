@@ -70,13 +70,14 @@ function markBody(body) {
 }
 
 /**
- * Whether the conversation is the user's own, read from the Console's own record (LibreChat's conversation owner).
- * false for an unknown conversation and for another person's alike. Throws when the record can't be read.
+ * Whether the conversation is the user's own, read from the Console's own record (LibreChat's conversation owner),
+ * by the user and the conversation id together, so only the caller's own record can match. false for an unknown
+ * conversation and for another person's alike. Throws when the record can't be read.
  */
 async function ownsConversation(conversationId, userId) {
   // Required here, not at load: the routers load without a database in their specs.
-  const { searchConversation } = require('~/models');
-  const conversation = await searchConversation(conversationId, 'user');
+  const { getConvo } = require('~/models');
+  const conversation = await getConvo(String(userId), conversationId);
   return Boolean(conversation) && String(conversation.user) === String(userId);
 }
 

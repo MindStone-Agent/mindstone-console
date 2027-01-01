@@ -51,7 +51,7 @@ const T = {
   OWN1: `${OWNER} OWN1 admin proxy: another person's conversation and an unknown one get the same 404, on the list and the mark, and nothing is sent`,
   OWN2: `${OWNER} OWN2 user router: on one's own agent, another User's conversation and an unknown one get the same 404, on the list and the mark, and nothing is sent`,
   NX1: `${ELSE} NX1 nothing else new: no other memory or conversation path is forwarded by either proxy`,
-  CC1: `${ELSE} CC1 Cache-Control: private, no-store on the list and mark answers of both proxies, refusals included`,
+  CC1: `${ELSE} CC1 Cache-Control: private, no-store on the list and mark answers of both proxies, these routes' own refusals included`,
 };
 
 const USER_LIST_ROW = `  {
@@ -255,6 +255,22 @@ const MUTANTS = [
     find: "{ param: 'conversationId', check: isConversationId, refusal: [400, CONVERSATION_INVALID] }",
     replace: "{ param: 'conversationId', check: () => true, refusal: [400, CONVERSATION_INVALID] }",
     kills: [T.MU5],
+  },
+  {
+    id: 'MM22',
+    name: "the owner lookup asked with the user and the conversation swapped (no one's own conversation is found)",
+    file: CHECKS,
+    find: '  const conversation = await getConvo(String(userId), conversationId);\n',
+    replace: '  const conversation = await getConvo(conversationId, String(userId));\n',
+    kills: [T.MA1, T.MU1],
+  },
+  {
+    id: 'MM23',
+    name: 'the owner lookup made on the conversation id in lower case (another case read as one’s own)',
+    file: CHECKS,
+    find: '  const conversation = await getConvo(String(userId), conversationId);\n',
+    replace: '  const conversation = await getConvo(String(userId), conversationId.toLowerCase());\n',
+    kills: [T.OWN1, T.OWN2],
   },
 ];
 

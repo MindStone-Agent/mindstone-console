@@ -55,13 +55,15 @@ jest.mock('~/server/middleware/limiters/mindstoneUserLimiter', () => ({
 const mockOwners = new Map();
 const mockOwnerRead = { fail: false, calls: [] };
 jest.mock('~/models', () => ({
-  searchConversation: async (conversationId, fields) => {
-    mockOwnerRead.calls.push([conversationId, fields]);
+  // As the Console's record answers getConvo(user, conversationId), findOne({ user, conversationId }): a record only
+  // when both match, exactly as given (no case folding), and otherwise none.
+  getConvo: async (user, conversationId) => {
+    mockOwnerRead.calls.push([user, conversationId]);
     if (mockOwnerRead.fail) {
-      throw new Error('Error searching conversation');
+      throw new Error('Error getting single conversation');
     }
-    return mockOwners.has(conversationId)
-      ? { conversationId, user: mockOwners.get(conversationId) }
+    return typeof user === 'string' && mockOwners.get(conversationId) === user
+      ? { conversationId, user }
       : null;
   },
 }));
@@ -317,6 +319,28 @@ function signedAsReceived(received) {
 /** The body the gateway received, parsed, with its bytes: the order of its keys is part of what is checked. */
 const sentText = (received) => received.body.toString('utf8');
 
+/**
+ * Marks whose JSON holds a `__proto__` or `constructor` key, as raw text (an object literal can't carry a
+ * `__proto__` key as data): as an extra key, and in place of one of the three.
+ */
+function prototypeMarks(conversationId) {
+  const ids = `"memoryId":"${MEMORY}","conversationId":"${conversationId}"`;
+  return [
+    ['an extra __proto__ key', `{${ids},"outcome":"helped","__proto__":{"x":1}}`],
+    ['an extra constructor key', `{${ids},"outcome":"helped","constructor":{"x":1}}`],
+    ['__proto__ in place of outcome', `{${ids},"__proto__":"helped"}`],
+    ['constructor in place of outcome', `{${ids},"constructor":"helped"}`],
+  ];
+}
+
+/** One mark sent as this raw JSON text, as `who`. */
+const sendRaw = (who, path, text) =>
+  request(consoleServer)
+    .post(path)
+    .set('x-test-caller', who)
+    .set('content-type', 'application/json')
+    .send(text);
+
 /** Every body a mark can't be, each with what is wrong with it. */
 function badMarks(conversationId) {
   const good = mark(conversationId);
@@ -504,6 +528,10 @@ describe('the admin proxy', () => {
       const res = await send('admin', 'post', ADMIN_MARK, body);
       expect([what, res.status, res.body]).toEqual([what, 400, GW_INVALID]);
     }
+    for (const [what, text] of prototypeMarks(CONVERSATIONS.admin)) {
+      const res = await sendRaw('admin', ADMIN_MARK, text);
+      expect([what, res.status, res.body]).toEqual([what, 400, GW_INVALID]);
+    }
     expect(seen).toEqual([]);
   });
 });
@@ -659,6 +687,10 @@ describe('the user agents router', () => {
       const res = await send('one', 'post', userMark(), body);
       expect([what, res.status, res.body]).toEqual([what, 400, GW_INVALID]);
     }
+    for (const [what, text] of prototypeMarks(CONVERSATIONS.one)) {
+      const res = await sendRaw('one', userMark(), text);
+      expect([what, res.status, res.body]).toEqual([what, 400, GW_INVALID]);
+    }
     expect(seen).toEqual([]);
   });
 });
@@ -666,7 +698,14 @@ describe('the user agents router', () => {
 describe('whose conversation', () => {
   it("OWN1 admin proxy: another person's conversation and an unknown one get the same 404, on the list and the mark, and nothing is sent", async () => {
     const answers = [];
-    for (const conversationId of [CONVERSATIONS.one, CONVERSATIONS.readOnly, UNKNOWN]) {
+    // The Admin's own conversation id in another case is another id: unknown, never read as the Admin's own.
+    const otherCase = CONVERSATIONS.admin.toUpperCase();
+    for (const conversationId of [
+      CONVERSATIONS.one,
+      CONVERSATIONS.readOnly,
+      UNKNOWN,
+      otherCase,
+    ]) {
       answers.push(await send('admin', 'get', adminList(conversationId)));
       answers.push(await send('admin', 'post', ADMIN_MARK, mark(conversationId)));
     }
@@ -684,14 +723,17 @@ describe('whose conversation', () => {
       ]);
     }
     expect(seen).toEqual([]);
-    // Each was read from the Console's own record, by the id named.
-    expect(mockOwnerRead.calls.map(([id]) => id)).toEqual([
-      CONVERSATIONS.one,
-      CONVERSATIONS.one,
-      CONVERSATIONS.readOnly,
-      CONVERSATIONS.readOnly,
-      UNKNOWN,
-      UNKNOWN,
+    // Each was read from the Console's own record, by the caller and the id named, exactly as sent.
+    const asked = (id) => [CALLERS.admin.id, id];
+    expect(mockOwnerRead.calls).toEqual([
+      asked(CONVERSATIONS.one),
+      asked(CONVERSATIONS.one),
+      asked(CONVERSATIONS.readOnly),
+      asked(CONVERSATIONS.readOnly),
+      asked(UNKNOWN),
+      asked(UNKNOWN),
+      asked(otherCase),
+      asked(otherCase),
     ]);
     // The Admin's own conversation still goes.
     const own = await send('admin', 'get', adminList(CONVERSATIONS.admin));
@@ -701,7 +743,9 @@ describe('whose conversation', () => {
 
   it("OWN2 user router: on one's own agent, another User's conversation and an unknown one get the same 404, on the list and the mark, and nothing is sent", async () => {
     const answers = [];
-    for (const conversationId of [CONVERSATIONS.two, CONVERSATIONS.admin, UNKNOWN]) {
+    // User one's own conversation id in another case is another id: unknown, never read as hers.
+    const otherCase = CONVERSATIONS.one.toUpperCase();
+    for (const conversationId of [CONVERSATIONS.two, CONVERSATIONS.admin, UNKNOWN, otherCase]) {
       answers.push(await send('one', 'get', userList(conversationId)));
       answers.push(await send('one', 'post', userMark(), mark(conversationId)));
     }
@@ -719,6 +763,7 @@ describe('whose conversation', () => {
       ]);
     }
     expect(seen).toEqual([]);
+    expect(mockOwnerRead.calls.map(([user]) => user)).toEqual(Array(8).fill(CALLERS.one.id));
     // User two's own conversation is his: he reaches it on his own agent.
     const own = await send('two', 'get', userList(CONVERSATIONS.two));
     expect(own.status).toBe(200);
@@ -812,7 +857,9 @@ describe('what else is forwarded', () => {
     }
   });
 
-  it('CC1 Cache-Control: private, no-store on the list and mark answers of both proxies, refusals included', async () => {
+  it("CC1 Cache-Control: private, no-store on the list and mark answers of both proxies, these routes' own refusals included", async () => {
+    // The refusals these routes make themselves: a bad mark, a conversation that isn't the caller's, a gateway
+    // failure. The Admin proxy's shared sign-in and role checks answer before these routes and set no header here.
     const answers = [
       ['admin list', await send('admin', 'get', adminList(CONVERSATIONS.admin))],
       ['admin mark', await send('admin', 'post', ADMIN_MARK, mark(CONVERSATIONS.admin))],
