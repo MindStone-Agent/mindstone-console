@@ -8,10 +8,10 @@
 import { existsSync, readFileSync } from 'fs';
 import { dirname, join, resolve } from 'path';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import MemoryMarksPanel, { MemoryMarks } from '../MemoryMarks';
-import { markRoute } from '../memoryMarks';
 import type { MarkRoute } from '../memoryMarks';
+import MemoryMarksPanel, { MemoryMarks } from '../MemoryMarks';
 import english from '~/locales/en/translation.json';
+import { markRoute } from '../memoryMarks';
 
 const strings = english as Record<string, string>;
 const text = (key: string, value?: string) =>
