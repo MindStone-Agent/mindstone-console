@@ -6,6 +6,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Added
+- **The Memory page says whether learning on its own runs on your decision model.** With implicit learning opted into and a decision model set, MindStone-Agent learns only on a decision model whose digest passed learning's measurement (MindStone-Agent #317). The learning card now says "Supported" for such a model, or that the model isn't measured for learning, with MindStone-Agent's fix as it gives it (the same text as `mindstone doctor`; for a re-pulled nimble:latest it names both digests and doesn't tell you to set the model you have). A gateway that sends no fix gets the line naming the measured model (nimble:latest today). The model's digest and what is measured are under Details. With an older gateway, or before the gateway has checked the model, nothing changes. `MemoryLearning.spec.tsx` covers it.
+
 ## [0.2.19-beta] - 2026-12-30
 
 Tested with **MindStone-Agent 0.3.24-beta**.
