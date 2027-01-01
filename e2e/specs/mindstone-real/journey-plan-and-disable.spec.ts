@@ -3,8 +3,9 @@
  *
  *   JP1  the plan card after a conversation change (the UAT journey's J12 plan step): the Admin's chat writes a plan
  *        (the harness's tool model calls the gateway's `todo` tool), a new chat writes another, and the page holds
- *        exactly one plan card, the new chat's. Every moment two or more plan cards are in the page is recorded, with
- *        each card's steps and its ancestors. Needs the tool model (E2E_REAL_TOOL_MODEL=1); skipped otherwise.
+ *        exactly one plan card, the new chat's: with the new chat loaded at /c/new (JP1a, as J12 does) and opened
+ *        from the open chat in the same page (JP1b). Every moment two or more plan cards are in the page is
+ *        recorded, with each card's steps and its ancestors. Needs the tool model (E2E_REAL_TOOL_MODEL=1).
  *   JP2  Disable on the Users page while the account's reply is waiting on the model (the UAT journey's J16 U4):
  *        "Disabled <email>" shows, and every request the Admin's page makes from the click on is recorded (method,
  *        path, status and time). The account is enabled again at the end.
@@ -43,9 +44,17 @@ test.afterAll(async () => {
   }
 });
 
-/** Starts a new chat on Juniper and sends `message`; resolves once the chat has its own address. */
-async function send(page: Page, message: string) {
-  await page.goto('/c/new');
+/**
+ * Starts a new chat on Juniper and sends `message`; resolves once the chat has its own address. `inPage`: the new
+ * chat is opened from the open one with the New chat button, in the same page, not by loading /c/new.
+ */
+async function send(page: Page, message: string, inPage = false) {
+  if (inPage) {
+    await page.getByTestId('new-chat-button').first().click();
+    await page.waitForURL(/\/c\/new/, { timeout: 30_000 });
+  } else {
+    await page.goto('/c/new');
+  }
   const menu = await openMindStoneMenu(page);
   await menu.getByRole('option').filter({ hasText: 'Juniper' }).first().click();
   await expect(page.getByTestId('model-selector-name').first()).toHaveText('Juniper');
@@ -68,10 +77,14 @@ async function planCards(page: Page) {
   );
 }
 
-test('JP1: after a conversation change the page holds one plan card, the new chat’s', async () => {
+/**
+ * A chat that writes a plan, then another chat that writes a second one, opened by loading /c/new (as the journey's
+ * J12 does) or from the open chat in the same page (`inPage`). The page must hold one plan card, the second chat's.
+ */
+async function twoPlans(label: string, inPage: boolean) {
   test.skip(process.env.E2E_REAL_TOOL_MODEL !== '1', 'needs the tool model (E2E_REAL_TOOL_MODEL=1)');
   const info = test.info();
-  // Every moment the page holds two or more plan cards, from the first load on.
+  // Every moment the page holds two or more plan cards, from each load on.
   await admin.addInitScript(() => {
     const seen: Array<{ at: number; path: string; cards: string[] }> = [];
     (window as unknown as { __planCards: typeof seen }).__planCards = seen;
@@ -86,16 +99,17 @@ test('JP1: after a conversation change the page holds one plan card, the new cha
       }
     }).observe(document, { childList: true, subtree: true });
   });
-  await send(admin, 'E2E-PLAN-first write a plan for three small texts');
+  const one = `${label}one`;
+  const two = `${label}two`;
+  await send(admin, `E2E-PLAN-${one} write a plan for three small texts`);
   await expect(admin.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({ timeout: 60_000 });
   await expect(admin.getByTestId('ms-plan')).toHaveCount(1, { timeout: 30_000 });
-  await expect(admin.getByTestId('ms-plan')).toContainText('Tagline first');
+  await expect(admin.getByTestId('ms-plan')).toContainText(`Tagline ${one}`);
   const first = admin.url();
 
-  // As the journey does: a new chat from the last one, and a second plan.
-  await send(admin, 'E2E-PLAN-second write another plan for three small texts');
+  await send(admin, `E2E-PLAN-${two} write another plan for three small texts`, inPage);
   await expect(admin.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({ timeout: 60_000 });
-  await expect(admin.getByTestId('ms-plan').filter({ hasText: 'Tagline second' })).toBeVisible({
+  await expect(admin.getByTestId('ms-plan').filter({ hasText: `Tagline ${two}` })).toBeVisible({
     timeout: 30_000,
   });
   // Settled: whatever is still there now stays.
@@ -105,15 +119,23 @@ test('JP1: after a conversation change the page holds one plan card, the new cha
     () => (window as unknown as { __planCards: unknown[] }).__planCards,
   );
   const evidence = { first, second: admin.url(), cards, moments };
-  await info.attach('jp1-plan-cards.json', {
+  await info.attach(`${label}-plan-cards.json`, {
     body: JSON.stringify(evidence, null, 2),
     contentType: 'application/json',
   });
-  await admin.screenshot({ path: info.outputPath('jp1-plan-cards.png') });
+  await admin.screenshot({ path: info.outputPath(`${label}-plan-cards.png`) });
   // The journey's own check: strict, one card.
   await expect(admin.getByTestId('ms-plan'), JSON.stringify(evidence)).toBeVisible();
-  expect(cards.map((card) => card.text.includes('Tagline second'))).toEqual([true]);
+  expect(cards.map((card) => card.text.includes(`Tagline ${two}`))).toEqual([true]);
   expect(moments).toEqual([]);
+}
+
+test('JP1a: a new chat loaded at /c/new after a chat with a plan holds one plan card, the new chat’s', async () => {
+  await twoPlans('jp1a', false);
+});
+
+test('JP1b: a new chat opened in the same page after a chat with a plan holds one plan card, the new chat’s', async () => {
+  await twoPlans('jp1b', true);
 });
 
 test('JP2: Disable on the Users page says "Disabled <email>" while the account’s reply waits on the model', async () => {
