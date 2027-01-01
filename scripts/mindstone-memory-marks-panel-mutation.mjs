@@ -59,7 +59,7 @@ const T = {
   H1: `${H} H1 owner and owner_helped: "Your mark: times used +1 (This helped)", never "Your settings"`,
   H3: `${H} H3 an owner change with no reason (a settings change) or another reason still reads Your settings, and a mark's reason is named only on an owner change`,
   CHAT_C11: `ChatView child-thread execution identity C11 the memories panel is mounted for an open conversation with its agent, and never on a read-only subagent thread or the landing page`,
-  CHAT_C16: `ChatView child-thread execution identity C16 moving from one conversation to another leaves exactly one plan card and one memories panel, the new conversation’s`,
+  CHAT_C16: `ChatView child-thread execution identity C16 exactly one plan card and one memories panel, the open conversation’s, through re-renders and moves between conversations, with no duplicate key`,
 };
 
 /** Each mutant: one exact replacement, the spec it runs, and the tests (full names) any of which must kill it. */

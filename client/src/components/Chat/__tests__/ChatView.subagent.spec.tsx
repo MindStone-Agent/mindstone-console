@@ -160,7 +160,7 @@ describe('ChatView child-thread execution identity', () => {
     expect(screen.queryByTestId('memory-marks')).toBeNull();
   });
 
-  it('C16 moving from one conversation to another leaves exactly one plan card and one memories panel, the new conversation’s', () => {
+  it('C16 exactly one plan card and one memories panel, the open conversation’s, through re-renders and moves between conversations, with no duplicate key', () => {
     const duplicateKey = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       const open = (id: string) => {
@@ -174,14 +174,22 @@ describe('ChatView child-thread execution identity', () => {
       };
       open('c-first');
       const { rerender } = render(<ChatView />);
+      const one = (id: string) => {
+        const cards = screen.getAllByTestId('plan-card').map((el) => el.dataset.conversation);
+        const panels = screen.getAllByTestId('memory-marks').map((el) => el.dataset.conversation);
+        return [id, cards, panels];
+      };
+      // The same conversation rendered again and again, as the panel's read and a reply make it.
+      for (const step of [10, 11, 12]) {
+        rerender(<ChatView index={step} />);
+        expect(one('c-first')).toEqual(['c-first', ['c-first'], ['c-first']]);
+      }
       // Another conversation, then another again: each move changes both siblings' keys at once.
       for (const [step, id] of ['c-second', 'c-third'].entries()) {
         open(id);
         // A new props object each time, so the memoized view renders again.
         rerender(<ChatView index={step} />);
-        const cards = screen.getAllByTestId('plan-card').map((el) => el.dataset.conversation);
-        const panels = screen.getAllByTestId('memory-marks').map((el) => el.dataset.conversation);
-        expect([id, cards, panels]).toEqual([id, [id], [id]]);
+        expect(one(id)).toEqual([id, [id], [id]]);
       }
       const messages = duplicateKey.mock.calls.map((call) => String(call[0]));
       expect(messages.filter((text) => text.includes('same key'))).toEqual([]);
