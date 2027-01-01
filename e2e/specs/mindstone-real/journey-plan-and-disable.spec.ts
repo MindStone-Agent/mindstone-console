@@ -1,9 +1,10 @@
 /**
  * Two journey steps, in a real browser against the real gateway, with what the page did recorded as evidence:
  *
- *   JP1  the plan card after a conversation change (the UAT journey's J12 plan step): the Admin's chat writes a plan
- *        (the harness's tool model calls the gateway's `todo` tool), a new chat writes another, and the page holds
- *        exactly one plan card, the new chat's: with the new chat loaded at /c/new (JP1a, as J12 does) and opened
+ *   JP1  one plan card through a chat and after a new chat (the UAT journey's J12 plan step): the Admin's chat writes a
+ *        plan (the harness's tool model calls the gateway's `todo` tool) and the page holds exactly one plan card, its
+ *        own; a new chat writes another, and the page holds exactly one plan card, the new chat's: with the new chat
+ *        loaded at /c/new (JP1a, as J12 does) and opened
  *        from the open chat in the same page (JP1b). Every moment two or more plan cards are in the page is
  *        recorded, with each card's steps and its ancestors. Needs the tool model (E2E_REAL_TOOL_MODEL=1).
  *   JP2  Disable on the Users page while the account's reply is waiting on the model (the UAT journey's J16 U4):
@@ -26,7 +27,6 @@ import {
 } from './real';
 
 needsRealGateway();
-test.describe.configure({ mode: 'serial' });
 
 /** Keeps `value` as a JSON file in the row's output folder, and attaches it to the report. */
 async function keep(name: string, value: unknown) {
