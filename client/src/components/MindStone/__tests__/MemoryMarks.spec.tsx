@@ -2,7 +2,7 @@
  * "Memories in this chat" (console #432), against stand-ins for the two proxies' routes, in the English the page ships
  * with: which route a chat uses (none for a User on MindStone's own agents), what the list shows (titles, how and when,
  * never an id), the two marks and their answers (counted, already counted, each failure), the line about the cap, the
- * sending state, when the list is read, and that an Admin's answer shows its count and a User's never does.
+ * sending state, when the list is read, and that a mark's answer shows the count it moved, for an Admin and a User.
  * scripts/mindstone-memory-marks-panel-mutation.mjs breaks each rule in the code and checks the test named for it fails.
  */
 import { existsSync, readFileSync } from 'fs';
@@ -490,38 +490,35 @@ describe('the memories panel', () => {
     );
   });
 
-  it("C12 a User's mark shows no count, for own and shared memories alike, even when the answer carries weights", async () => {
+  it("C12 a User's mark on their own agent shows the count it moved, for each outcome, as an Admin's does", async () => {
     mockUser = { role: 'USER' };
     marks = [
       { data: applied('helped', { hits: 7, prevented: 4 }) },
       { data: applied('prevented', { hits: 8, prevented: 6 }) },
-      { data: capped('helped', { hits: 9, prevented: 6 }) },
+      { data: capped('helped', { hits: 8, prevented: 6 }) },
     ];
     await openPanel(USER_ROUTE);
     click('Heron bell tower', 'helped');
     await waitFor(() =>
-      expect(within(row('Heron bell tower')).getByTestId('ms-marks-counted')).toHaveTextContent(
-        text('com_mindstone_marks_counted'),
+      expect(within(row('Heron bell tower')).getByTestId('ms-marks-counted').textContent).toBe(
+        text('com_mindstone_marks_counted_hits', '7'),
       ),
     );
     click('Workshop key', 'prevented');
     await waitFor(() =>
-      expect(within(row('Workshop key')).getByTestId('ms-marks-counted')).toHaveTextContent(
-        text('com_mindstone_marks_counted'),
+      expect(within(row('Workshop key')).getByTestId('ms-marks-counted').textContent).toBe(
+        text('com_mindstone_marks_counted_prevented', '6'),
       ),
     );
+    // Already counted: the line says so, and the count line stays as it was.
     click('Workshop key', 'helped');
     await waitFor(() =>
       expect(within(row('Workshop key')).getByTestId('ms-marks-capped')).toHaveTextContent(
         text('com_mindstone_marks_capped'),
       ),
     );
-    const panel = screen.getByTestId('ms-marks-list').textContent ?? '';
-    expect(panel).not.toMatch(/[4-9]/);
-    expect(panel).not.toContain('Times used');
-    expect(panel).not.toContain('Prevented a mistake:');
-    expect(within(row('Heron bell tower')).getByTestId('ms-marks-counted').textContent).toBe(
-      text('com_mindstone_marks_counted'),
+    expect(within(row('Workshop key')).getByTestId('ms-marks-counted').textContent).toBe(
+      text('com_mindstone_marks_counted_prevented', '6'),
     );
     expect(mockPost.mock.calls.map(([url]) => url)).toEqual([
       USER_ROUTE.mark,

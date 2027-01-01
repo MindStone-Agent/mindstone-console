@@ -14,7 +14,7 @@ import { planConversationId } from './PlanCard';
 /** A User agent's model: `mindstone/` and the gateway's own id rule (MindStone-Agent ROUTE_USER_AGENT_ID). */
 const USER_AGENT_MODEL = /^mindstone\/(ua-[a-z0-9]{1,61})$/;
 
-/** The two routes for one conversation, and whose they are: an Admin's answers show counts, a User agent's don't. */
+/** The two routes for one conversation, and whose they are: the Admin pages' or a User agent's own. */
 export type MarkRoute = { kind: 'admin' | 'user'; list: string; mark: string };
 
 export function markRoute(input: {
