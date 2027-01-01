@@ -7,7 +7,7 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 ## [Unreleased]
 
 ### What's new for you
-- **Mark a memory from the chat.** When memories come up in a conversation, the new Memories in this chat panel above the message box lists them, and you can mark each one This helped or This prevented a mistake. Each mark counts once per memory, chat and day, and the agent ranks with it from the next reply. It works for the Admin on MindStone's agents and for everyone on their own agents. The memory's history then shows the mark as "Your mark", with which one it was.
+- **Mark a memory from the chat.** When memories come up in a conversation, the new Memories in this chat panel above the message box lists them, and you can mark each one This helped or This prevented a mistake. Each mark counts once per memory, chat and day (the day is counted in UTC), and the agent ranks with it from the next reply. It works for the Admin on MindStone's agents and for everyone on their own agents. The memory's history then shows the mark as "Your mark", with which one it was.
 
 ### Before you upgrade
 - **Marks need MindStone-Agent 0.3.25-beta or later.** It is the first gateway with the routes the panel uses. With an older gateway, no panel shows.
@@ -15,7 +15,7 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 ### Known limits
 - **A mark can't be taken back.** The panel says so; MindStone-Agent has no undo for a mark yet.
 - **A User can't mark memories in a chat with MindStone's own agents.** The gateway has no route for it yet, so the panel shows only on the User's own agents there.
-- **The panel shows no count until you mark.** The list of memories carries no counts, so a count shows only in a mark's answer. A User's panel shows no count at all, since a shared memory's count holds other people's marks.
+- **The panel shows no count until you mark.** The list of memories carries no counts, so a count shows only in a mark's answer. A User's panel shows no count at all, since a shared memory's count includes other people's use.
 - **A conversation that changed agents lists only its current agent's memories.**
 
 ### Added

@@ -365,6 +365,8 @@ describe('the memories panel', () => {
     expect(text('com_mindstone_marks_cap')).toContain(
       'once as "This helped" and once as "This prevented a mistake"',
     );
+    // The gateway counts its day in UTC, and the line says so.
+    expect(screen.getByTestId('ms-marks-cap')).toHaveTextContent('The day is counted in UTC');
     fireEvent.click(screen.getByTestId('ms-marks-toggle'));
     expect(screen.queryByTestId('ms-marks-cap')).toBeNull();
     fireEvent.click(screen.getByTestId('ms-marks-toggle'));

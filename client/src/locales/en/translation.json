@@ -4036,7 +4036,7 @@
   "com_mindstone_weights_history_unavailable": "The history couldn't be read.",
   "com_mindstone_marks_title": "Memories in this chat",
   "com_mindstone_marks_count": "({{0}})",
-  "com_mindstone_marks_cap": "You can mark each memory once as \"This helped\" and once as \"This prevented a mistake\" in this chat each day. A mark can't be taken back.",
+  "com_mindstone_marks_cap": "You can mark each memory once as \"This helped\" and once as \"This prevented a mistake\" in this chat each day. The day is counted in UTC, and a mark can't be taken back.",
   "com_mindstone_marks_untitled": "A memory without a title",
   "com_mindstone_marks_how_injected": "Recalled automatically",
   "com_mindstone_marks_how_searched": "Found by the agent's search",

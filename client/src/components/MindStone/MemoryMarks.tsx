@@ -10,7 +10,8 @@
  *
  * What reaches the page from the gateway: each memory's title, how it came up and when, and from a mark's answer
  * only whether it counted and, for an Admin, the one count it moved. A memory's id is sent back, never shown. A
- * User's panel shows no count: the list holds shared memories too, and their counts are the install's.
+ * User's panel shows no count: the list holds shared memories too, and a shared memory's count includes other
+ * people's use.
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { request, SystemRoles } from 'librechat-data-provider';
@@ -165,7 +166,8 @@ export function MemoryMarks({
         }));
         return;
       }
-      // An Admin's answer shows the count it moved; a User's shows none (a shared memory's count holds others' marks).
+      // An Admin's answer shows the count it moved; a User's shows none (a shared memory's count includes other
+      // people's use).
       let counted = localize('com_mindstone_marks_counted');
       if (route.kind === 'admin' && result.count !== undefined) {
         counted = localize(
