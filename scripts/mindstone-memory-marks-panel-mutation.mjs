@@ -211,7 +211,7 @@ const MUTANTS = [
   },
   {
     id: 'PM18',
-    name: "the panel given the plan card's key (the last conversation's card left behind)",
+    name: "the panel given the plan card's key (a plan card left behind on every render)",
     file: CHAT,
     spec: CHAT_SPEC,
     find: "                            key={`memory-marks-${conversationId ?? 'none'}`}\n",
