@@ -72,7 +72,9 @@ jest.mock('~/data-provider', () => ({
   }),
 }));
 /** The plan card and the memories panel have their own specs; here only where they are mounted counts. */
-jest.mock('~/components/MindStone/PlanCard', () => () => <div data-testid="plan-card" />);
+jest.mock('~/components/MindStone/PlanCard', () => (props: Record<string, unknown>) => (
+  <div data-testid="plan-card" data-conversation={String(props.conversationId)} />
+));
 jest.mock('~/components/MindStone/MemoryMarks', () => (props: Record<string, unknown>) => (
   <div
     data-testid="memory-marks"
@@ -156,6 +158,36 @@ describe('ChatView child-thread execution identity', () => {
     render(<ChatView />);
     expect(screen.getByTestId('landing')).toBeInTheDocument();
     expect(screen.queryByTestId('memory-marks')).toBeNull();
+  });
+
+  it('C16 moving from one conversation to another leaves exactly one plan card and one memories panel, the new conversation’s', () => {
+    const duplicateKey = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const open = (id: string) => {
+        mockConversationId = id;
+        mockConversation = {
+          conversationId: id,
+          title: id,
+          endpoint: 'MindStone',
+          model: 'mindstone/ua-abc123',
+        };
+      };
+      open('c-first');
+      const { rerender } = render(<ChatView />);
+      // Another conversation, then another again: each move changes both siblings' keys at once.
+      for (const [step, id] of ['c-second', 'c-third'].entries()) {
+        open(id);
+        // A new props object each time, so the memoized view renders again.
+        rerender(<ChatView index={step} />);
+        const cards = screen.getAllByTestId('plan-card').map((el) => el.dataset.conversation);
+        const panels = screen.getAllByTestId('memory-marks').map((el) => el.dataset.conversation);
+        expect([id, cards, panels]).toEqual([id, [id], [id]]);
+      }
+      const messages = duplicateKey.mock.calls.map((call) => String(call[0]));
+      expect(messages.filter((text) => text.includes('same key'))).toEqual([]);
+    } finally {
+      duplicateKey.mockRestore();
+    }
   });
 
   it('renders a child without a standalone identity as view-only', () => {
