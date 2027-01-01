@@ -4048,6 +4048,7 @@
   "com_mindstone_marks_counted_prevented": "Counted. Prevented a mistake: {{0}}",
   "com_mindstone_marks_capped": "Already counted today for this chat.",
   "com_mindstone_marks_gone": "This memory can't be marked here any more.",
+  "com_mindstone_marks_forbidden": "You don't have permission to mark memories.",
   "com_mindstone_marks_busy": "Too many requests. Try again in a moment.",
   "com_mindstone_marks_failed": "Couldn't save your mark. Try again.",
   "com_mindstone_starters": "Things to try",

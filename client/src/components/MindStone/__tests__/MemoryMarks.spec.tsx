@@ -332,6 +332,19 @@ describe('the memories panel', () => {
     );
   });
 
+  it('C15 a mark refused for permission (403) says so plainly, with no hint to try again', async () => {
+    marks = [{ status: 403, data: { message: 'Forbidden' } }];
+    await openPanel();
+    click('Heron bell tower', 'helped');
+    const alert = () => within(row('Heron bell tower')).getByRole('alert');
+    await waitFor(() =>
+      expect(alert()).toHaveTextContent("You don't have permission to mark memories."),
+    );
+    expect(alert().textContent).toBe(text('com_mindstone_marks_forbidden'));
+    expect(alert().textContent).not.toMatch(/try again/i);
+    expect(within(row('Heron bell tower')).getByTestId('ms-marks-counted')).toHaveTextContent('');
+  });
+
   it("C7 sending: both of the row's buttons are disabled, and a second click sends nothing until the answer comes", async () => {
     await openPanel();
     holdUrls = new Set([ADMIN_ROUTE.mark]);

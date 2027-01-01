@@ -108,14 +108,20 @@ export function markResult(answer: unknown, outcome: Outcome): MarkResult | unde
   };
 }
 
-/** Why a mark failed, for its line: the memory can't be marked here any more, too many requests, or anything else. */
-export type MarkFailure = 'gone' | 'busy' | 'failed';
+/**
+ * Why a mark failed, for its line: the memory can't be marked here any more, no permission to mark (an Admin who may
+ * read the configuration but not change it), too many requests, or anything else.
+ */
+export type MarkFailure = 'gone' | 'forbidden' | 'busy' | 'failed';
 
 export function markFailure(error: unknown): MarkFailure {
   const response = (error as { response?: { status?: number; data?: { code?: unknown } } })
     ?.response;
   if (response?.status === 404 && response.data?.code === 'memory_not_found') {
     return 'gone';
+  }
+  if (response?.status === 403) {
+    return 'forbidden';
   }
   if (response?.status === 429 || response?.data?.code === 'rate_limited') {
     return 'busy';

@@ -31,6 +31,7 @@ const HOW_LABELS: Readonly<Record<string, TranslationKeys>> = {
 
 const FAILURE_LABELS: Readonly<Record<MarkFailure, TranslationKeys>> = {
   gone: 'com_mindstone_marks_gone',
+  forbidden: 'com_mindstone_marks_forbidden',
   busy: 'com_mindstone_marks_busy',
   failed: 'com_mindstone_marks_failed',
 };

@@ -51,6 +51,7 @@ const T = {
   C11: `${P} C11 no panel and no read on a new or pending conversation, and none on a shared link: the share page never loads the chat view or the panel`,
   C12: `${P} C12 a User's mark shows no count, for own and shared memories alike, even when the answer carries weights`,
   C14: `${P} C14 from a mark's answer only whether it counted and its one count reach the page: no other weight, and no memory id`,
+  C15: `${P} C15 a mark refused for permission (403) says so plainly, with no hint to try again`,
   H1: `${H} H1 owner and owner_helped: "Your mark: times used +1 (This helped)", never "Your settings"`,
   H3: `${H} H3 an owner change with no reason (a settings change) or another reason still reads Your settings, and a mark's reason is named only on an owner change`,
   CHAT_C11: `ChatView child-thread execution identity C11 the memories panel is mounted for an open conversation with its agent, and never on a read-only subagent thread or the landing page`,
@@ -193,6 +194,15 @@ const MUTANTS = [
     find: '  if (!id || !isMindStoneAgentModel(input.endpoint, input.model)) {\n',
     replace: '  if (!isMindStoneAgentModel(input.endpoint, input.model)) {\n',
     kills: [T.C11],
+  },
+  {
+    id: 'PM16',
+    name: 'a mark refused for permission shown as a failure to try again',
+    file: HELPER,
+    spec: PANEL_SPEC,
+    find: "  if (response?.status === 403) {\n    return 'forbidden';\n  }\n",
+    replace: '',
+    kills: [T.C15],
   },
 ];
 
