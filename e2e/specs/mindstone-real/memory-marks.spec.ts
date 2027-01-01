@@ -6,8 +6,8 @@
  *   MK1  the Admin on the default agent: the panel lists the recalled memory by title; This helped counts it (times
  *        used 1, in the page and in the file), a second This helped says it's already counted (still 1), and This
  *        prevented a mistake counts that (prevented 1); after a reload the panel lists it again
- *   MK2  User one on her own agent: the same panel; This helped counts it in her agent's file, the page shows no
- *        number, and a second click says it's already counted
+ *   MK2  User one on her own agent: the same panel; This helped counts it (times used 1, in the page and in her
+ *        agent's file), and a second click says it's already counted (still 1)
  *   MK3  across people: User two can't list or mark through User one's conversation, on her agent or his own (the
  *        Console's 404), nor through his own conversation on her agent (the gateway's agent_unavailable), and her
  *        conversation's page shows him no panel; User one can't use the Admin pages' route, and the Admin can't use
@@ -165,20 +165,20 @@ test('MK1: the Admin marks a recalled memory on the default agent, and its count
   await shot(admin, info, 'mk1-reload');
 });
 
-test('MK2: User one marks a recalled memory on her own agent, in her agent’s record, and sees no count', async () => {
+test('MK2: User one marks a recalled memory on her own agent, and its count moves in the page and in her agent’s record', async () => {
   const info = test.info();
   expect(await fields(QUARRY.name, agents.one)).toEqual({ hits: null, prevented: null });
   made.oneChat = await chatWith(one, 'Marks', `Where is the ${QUARRY.title}?`);
   const row = await openRow(one, QUARRY.title);
   await shot(one, info, 'mk2-listed');
   await row.getByRole('button', { name: 'This helped' }).click();
-  await expect(row.getByTestId('ms-marks-counted')).toHaveText('Counted.');
+  await expect(row.getByTestId('ms-marks-counted')).toHaveText(COUNTED_HITS(1));
   expect(await fields(QUARRY.name, agents.one)).toEqual({ hits: 1, prevented: null });
   await shot(one, info, 'mk2-counted');
   await row.getByRole('button', { name: 'This helped' }).click();
   await expect(row.getByTestId('ms-marks-capped')).toHaveText(CAPPED);
+  await expect(row.getByTestId('ms-marks-counted')).toHaveText(COUNTED_HITS(1));
   expect(await fields(QUARRY.name, agents.one)).toEqual({ hits: 1, prevented: null });
-  await expect(one.getByTestId('ms-marks')).not.toContainText('Times used');
   await shot(one, info, 'mk2-already-counted');
   // The memory's id, for MK3: from her own list, through her own route.
   const listed = await api(
