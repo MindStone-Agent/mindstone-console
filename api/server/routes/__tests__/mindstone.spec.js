@@ -2543,6 +2543,28 @@ describe('MindStone file downloads (MindStone-Agent #219)', () => {
     expect(res.headers['cache-control']).toBe('no-store');
   });
 
+  it('passes a page the agent built (text/html) on as application/octet-stream, still a .html attachment with nosniff and a sandbox CSP (MindStone-Agent #902)', async () => {
+    // The gateway serves an agent-built page as text/html, as an attachment. The Console never passes text/html
+    // on: the browser saves the file under its .html name and never renders it in the Console's origin.
+    const disposition = 'attachment; filename="planner.html"; filename*=UTF-8\'\'planner.html';
+    const page = '<!doctype html><script>document.title="ran"</script><p>planner</p>\n';
+    fetchMock.mockImplementation(async () =>
+      fileAnswer(200, [page], {
+        'content-type': 'text/html',
+        'content-disposition': disposition,
+        'content-length': String(Buffer.byteLength(page)),
+      }),
+    );
+    const res = await download('readOnly', `${ID}/planner.html`);
+    expect(res.status).toBe(200);
+    expect(res.body.toString()).toBe(page);
+    expect(res.headers['content-type']).toBe('application/octet-stream');
+    expect(res.headers['content-disposition']).toBe(disposition);
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['content-security-policy']).toBe("sandbox; default-src 'none'");
+    expect(res.headers['cache-control']).toBe('no-store');
+  });
+
   it('allows JSON exactly: script and other JSON-like types stay application/octet-stream (MindStone-Agent #426)', async () => {
     for (const type of [
       'text/javascript',
