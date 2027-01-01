@@ -214,7 +214,7 @@ const MUTANTS = [
     name: "the panel given the plan card's key (the last conversation's card left behind)",
     file: CHAT,
     spec: CHAT_SPEC,
-    find: '                            key={`memory-marks-${conversationId ?? \'none\'}`}\n',
+    find: "                            key={`memory-marks-${conversationId ?? 'none'}`}\n",
     replace: "                            key={conversationId ?? 'none'}\n",
     kills: [T.CHAT_C16],
   },

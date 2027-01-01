@@ -77,7 +77,11 @@ async function planCards(page: Page) {
   return page.evaluate(() =>
     [...document.querySelectorAll('[data-testid="ms-plan"]')].map((card) => {
       const chain: string[] = [];
-      for (let el: Element | null = card.parentElement; el && el !== document.body; el = el.parentElement) {
+      for (
+        let el: Element | null = card.parentElement;
+        el && el !== document.body;
+        el = el.parentElement
+      ) {
         const id = el.getAttribute('data-testid');
         chain.push(`${el.tagName.toLowerCase()}${id ? `[data-testid=${id}]` : ''}`);
       }
@@ -100,7 +104,10 @@ async function planCards(page: Page) {
  * J12 does) or from the open chat in the same page (`inPage`). The page must hold one plan card, the second chat's.
  */
 async function twoPlans(label: string, inPage: boolean) {
-  test.skip(process.env.E2E_REAL_TOOL_MODEL !== '1', 'needs the tool model (E2E_REAL_TOOL_MODEL=1)');
+  test.skip(
+    process.env.E2E_REAL_TOOL_MODEL !== '1',
+    'needs the tool model (E2E_REAL_TOOL_MODEL=1)',
+  );
   const info = test.info();
   // Every moment the page holds two or more plan cards, from each load on.
   await admin.addInitScript(() => {
@@ -120,7 +127,9 @@ async function twoPlans(label: string, inPage: boolean) {
   const one = `${label}one`;
   const two = `${label}two`;
   await send(admin, `E2E-PLAN-${one} write a plan for three small texts`);
-  await expect(admin.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({ timeout: 60_000 });
+  await expect(admin.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({
+    timeout: 60_000,
+  });
   await expect(admin.getByTestId('ms-plan').first()).toBeVisible({ timeout: 30_000 });
   // Settled for a while, then what the page holds, kept as evidence before it is judged.
   await admin.waitForTimeout(10_000);
@@ -131,7 +140,9 @@ async function twoPlans(label: string, inPage: boolean) {
   const first = admin.url();
 
   await send(admin, `E2E-PLAN-${two} write another plan for three small texts`, inPage);
-  await expect(admin.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({ timeout: 60_000 });
+  await expect(admin.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({
+    timeout: 60_000,
+  });
   await expect(admin.getByTestId('ms-plan').filter({ hasText: `Tagline ${two}` })).toBeVisible({
     timeout: 30_000,
   });
@@ -173,8 +184,7 @@ test('JP2: Disable on the Users page says "Disabled <email>" while the accountâ€
   await admin.goto('/mindstone/users');
   const row = admin.getByTestId(`ms-user-${email}`);
   await expect(row).toBeVisible({ timeout: 30_000 });
-  const requests: Array<{ method: string; path: string; status: number | string; ms: number }> =
-    [];
+  const requests: Array<{ method: string; path: string; status: number | string; ms: number }> = [];
   const started = new Map<unknown, number>();
   const t0 = Date.now();
   admin.on('request', (r) => started.set(r, Date.now()));
@@ -215,9 +225,9 @@ test('JP2: Disable on the Users page says "Disabled <email>" while the accountâ€
     // Put the account back as it was.
     await control('POST', '/__control/latency', {});
     const users = await api(admin, 'GET', `/api/mindstone-users?q=${encodeURIComponent(email)}`);
-    const id = (users.json as unknown as { users?: Array<{ id: string; email: string }> }).users?.find(
-      (u) => u.email === email,
-    )?.id;
+    const id = (
+      users.json as unknown as { users?: Array<{ id: string; email: string }> }
+    ).users?.find((u) => u.email === email)?.id;
     if (id) await api(admin, 'POST', `/api/mindstone-users/${id}/enable`, {});
   }
   // Disabled in under 20 s: the Disable doesn't wait for the held model request to end on its own.
