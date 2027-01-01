@@ -217,7 +217,9 @@ function ChatView({ index = 0, project }: { index?: number; project?: TChatProje
                         )}
                         {!isLandingPage && !isSubagentThreadReadOnly && (
                           <MindStoneMemoryMarks
-                            key={conversationId ?? 'none'}
+                            // Its own key: siblings sharing the plan card's key leave the last
+                            // conversation's card behind when the conversation changes.
+                            key={`memory-marks-${conversationId ?? 'none'}`}
                             conversationId={conversationId}
                             endpoint={activeConversation?.endpoint}
                             model={activeConversation?.model}

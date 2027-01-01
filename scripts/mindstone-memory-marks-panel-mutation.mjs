@@ -59,6 +59,7 @@ const T = {
   H1: `${H} H1 owner and owner_helped: "Your mark: times used +1 (This helped)", never "Your settings"`,
   H3: `${H} H3 an owner change with no reason (a settings change) or another reason still reads Your settings, and a mark's reason is named only on an owner change`,
   CHAT_C11: `ChatView child-thread execution identity C11 the memories panel is mounted for an open conversation with its agent, and never on a read-only subagent thread or the landing page`,
+  CHAT_C16: `ChatView child-thread execution identity C16 moving from one conversation to another leaves exactly one plan card and one memories panel, the new conversation’s`,
 };
 
 /** Each mutant: one exact replacement, the spec it runs, and the tests (full names) any of which must kill it. */
@@ -207,6 +208,15 @@ const MUTANTS = [
     find: "  if (response?.status === 403) {\n    return 'forbidden';\n  }\n",
     replace: '',
     kills: [T.C15],
+  },
+  {
+    id: 'PM18',
+    name: "the panel given the plan card's key (the last conversation's card left behind)",
+    file: CHAT,
+    spec: CHAT_SPEC,
+    find: '                            key={`memory-marks-${conversationId ?? \'none\'}`}\n',
+    replace: "                            key={conversationId ?? 'none'}\n",
+    kills: [T.CHAT_C16],
   },
 ];
 
