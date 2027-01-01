@@ -46,7 +46,9 @@
  *                                                         the lines the tool model's `bash` call wrote for `mark`
  *   With E2E_REAL_TOOL_MODEL=1 the gateway runs Pi's `bash` built-in for the Console's turns
  *   (routing.pi.gatewayBuiltinTools), and a user message holding `E2E-TOOL-<mark>` gets one `bash` call that
- *   appends a line to <runtime>/side-<mark>.txt; its tool result gets the stub's reply. Off by default.
+ *   appends a line to <runtime>/side-<mark>.txt; its tool result gets the stub's reply. A user message holding
+ *   `E2E-PLAN-<mark>` gets one call of the gateway's `todo` tool instead: a plan of three steps, each naming the mark,
+ *   which the Console's plan card shows. Off by default.
  *     GET  /__control/info                                { msaHead, gateway, runtime, gatewayPid, gatewayStarts,
  *                                                         holdTurns }: the gateway process running now, and how many
  *                                                         times this run started one
@@ -623,21 +625,38 @@ const messageText = (message) => {
 function answerWithToolCall(body, res) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const last = messages[messages.length - 1];
-  const mark =
-    last?.role === 'user' ? messageText(last).match(/E2E-TOOL-([A-Za-z0-9-]{1,64})/) : null;
-  if (!TOOL_MODEL || !mark) {
+  const text = last?.role === 'user' ? messageText(last) : '';
+  const mark = text.match(/E2E-TOOL-([A-Za-z0-9-]{1,64})/);
+  const plan = text.match(/E2E-PLAN-([A-Za-z0-9-]{1,64})/);
+  if (!TOOL_MODEL || (!mark && !plan)) {
     return false;
   }
-  const call = {
-    id: `call-${mark[1]}`,
-    type: 'function',
-    function: {
-      name: 'bash',
-      arguments: JSON.stringify({
-        command: `echo ran >> ${path.join(runtime, `side-${mark[1]}.txt`)}`,
-      }),
-    },
-  };
+  const call = plan
+    ? {
+        // The gateway's own `todo` tool: a plan of three steps, each naming the mark, as a model writes one.
+        id: `call-plan-${plan[1]}`,
+        type: 'function',
+        function: {
+          name: 'todo',
+          arguments: JSON.stringify({
+            items: [
+              { text: `Tagline ${plan[1]}`, status: 'done' },
+              { text: `Blurb ${plan[1]}`, status: 'in_progress' },
+              { text: `Tweet ${plan[1]}`, status: 'pending' },
+            ],
+          }),
+        },
+      }
+    : {
+        id: `call-${mark[1]}`,
+        type: 'function',
+        function: {
+          name: 'bash',
+          arguments: JSON.stringify({
+            command: `echo ran >> ${path.join(runtime, `side-${mark[1]}.txt`)}`,
+          }),
+        },
+      };
   const base = { id: 'tool-model', created: 1, model: body.model };
   if (body.stream) {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
