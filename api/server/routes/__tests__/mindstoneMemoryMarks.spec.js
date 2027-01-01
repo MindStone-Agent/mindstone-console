@@ -573,11 +573,7 @@ describe('the user agents router', () => {
           role,
         ]);
         expect(headers['x-mindstone-conversation-id']).toBeUndefined();
-        expect([who, received.url, signedAsReceived(received)]).toEqual([
-          who,
-          received.url,
-          true,
-        ]);
+        expect([who, received.url, signedAsReceived(received)]).toEqual([who, received.url, true]);
         const values = receivedValues(headers);
         expect(
           verifiesFor(headers[SIGNATURE], KEY.publicKey, {

@@ -117,12 +117,16 @@ beforeEach(() => {
 
 /** Renders the panel for one route and opens it once the list is shown. */
 async function openPanel(route: MarkRoute = ADMIN_ROUTE, conversationId = C1) {
-  const view = render(<MemoryMarks conversationId={conversationId} route={route} isSubmitting={false} />);
+  const view = render(
+    <MemoryMarks conversationId={conversationId} route={route} isSubmitting={false} />,
+  );
   fireEvent.click(await screen.findByTestId('ms-marks-toggle'));
   return view;
 }
 const row = (title: string) =>
-  screen.getAllByTestId('ms-marks-row').find((li) => li.textContent?.includes(title)) as HTMLElement;
+  screen
+    .getAllByTestId('ms-marks-row')
+    .find((li) => li.textContent?.includes(title)) as HTMLElement;
 const click = (title: string, outcome: 'helped' | 'prevented') =>
   fireEvent.click(within(row(title)).getByTestId(`ms-marks-${outcome}`));
 
@@ -156,7 +160,12 @@ describe('the memories panel', () => {
       mockUser = { role };
       mockGet.mockClear();
       const { container, unmount } = render(
-        <MemoryMarksPanel conversationId={C1} endpoint={endpoint} model={model} isSubmitting={false} />,
+        <MemoryMarksPanel
+          conversationId={C1}
+          endpoint={endpoint}
+          model={model}
+          isSubmitting={false}
+        />,
       );
       if (url) {
         await screen.findByTestId('ms-marks');
@@ -172,8 +181,12 @@ describe('the memories panel', () => {
     expect(ADMIN_ROUTE.mark).toBe('/api/mindstone/admin/memory/feedback');
     // The conversation id is encoded in the path.
     expect(
-      markRoute({ conversationId: 'a/b?c', endpoint: 'MindStone', model: 'mindstone/default', isAdmin: true })
-        ?.list,
+      markRoute({
+        conversationId: 'a/b?c',
+        endpoint: 'MindStone',
+        model: 'mindstone/default',
+        isAdmin: true,
+      })?.list,
     ).toBe('/api/mindstone/admin/conversations/a%2Fb%3Fc/memories');
   });
 
@@ -186,7 +199,11 @@ describe('the memories panel', () => {
     const { container, unmount } = await openPanel();
     expect(screen.getByTestId('ms-marks-count')).toHaveTextContent('(3)');
     const titles = screen.getAllByTestId('ms-marks-title').map((p) => p.textContent);
-    expect(titles).toEqual(['Heron bell tower', text('com_mindstone_marks_untitled'), 'Workshop key']);
+    expect(titles).toEqual([
+      'Heron bell tower',
+      text('com_mindstone_marks_untitled'),
+      'Workshop key',
+    ]);
     const metas = screen.getAllByTestId('ms-marks-meta').map((p) => p.textContent);
     expect(metas[0]).toBe(`${text('com_mindstone_marks_how_injected')} · 1 hour ago`);
     expect(metas[2]).toBe(
@@ -206,10 +223,15 @@ describe('the memories panel', () => {
     for (const reply of failures) {
       lists[ADMIN_ROUTE.list] = reply;
       mockGet.mockClear();
-      const view = render(<MemoryMarks conversationId={C1} route={ADMIN_ROUTE} isSubmitting={false} />);
+      const view = render(
+        <MemoryMarks conversationId={C1} route={ADMIN_ROUTE} isSubmitting={false} />,
+      );
       await waitFor(() => expect(mockGet).toHaveBeenCalledTimes(1));
       await act(async () => undefined);
-      expect([reply.status ?? 'empty', view.container.innerHTML]).toEqual([reply.status ?? 'empty', '']);
+      expect([reply.status ?? 'empty', view.container.innerHTML]).toEqual([
+        reply.status ?? 'empty',
+        '',
+      ]);
       view.unmount();
     }
   });
@@ -253,7 +275,9 @@ describe('the memories panel', () => {
     const counted = () => within(row('Heron bell tower')).getByTestId('ms-marks-counted');
     const note = () => within(row('Heron bell tower')).getByTestId('ms-marks-capped');
     click('Heron bell tower', 'helped');
-    await waitFor(() => expect(counted()).toHaveTextContent(text('com_mindstone_marks_counted_hits', '1')));
+    await waitFor(() =>
+      expect(counted()).toHaveTextContent(text('com_mindstone_marks_counted_hits', '1')),
+    );
     expect(note()).toHaveTextContent('');
     click('Heron bell tower', 'helped');
     await waitFor(() => expect(note()).toHaveTextContent(text('com_mindstone_marks_capped')));
@@ -271,12 +295,18 @@ describe('the memories panel', () => {
   it('C6 failures: each says why in an alert, and the buttons work again', async () => {
     const cases: Array<[Reply, string]> = [
       [
-        { status: 404, data: { ok: false, code: 'memory_not_found', error: 'no memory you can mark' } },
+        {
+          status: 404,
+          data: { ok: false, code: 'memory_not_found', error: 'no memory you can mark' },
+        },
         'com_mindstone_marks_gone',
       ],
       [{ status: 429, data: { ok: false, code: 'rate_limited' } }, 'com_mindstone_marks_busy'],
       [{ status: 502, data: { ok: false } }, 'com_mindstone_marks_failed'],
-      [{ status: 404, data: { ok: false, code: 'conversation_not_found' } }, 'com_mindstone_marks_failed'],
+      [
+        { status: 404, data: { ok: false, code: 'conversation_not_found' } },
+        'com_mindstone_marks_failed',
+      ],
       [{ network: true }, 'com_mindstone_marks_failed'],
       [{ data: { ok: true } }, 'com_mindstone_marks_failed'],
     ];
@@ -288,16 +318,18 @@ describe('the memories panel', () => {
         expect(within(row('Heron bell tower')).getByRole('alert')).toHaveTextContent(text(key)),
       );
       for (const outcome of ['helped', 'prevented']) {
-        expect(within(row('Heron bell tower')).getByTestId(`ms-marks-${outcome}`)).not.toHaveAttribute(
-          'aria-disabled',
-        );
+        expect(
+          within(row('Heron bell tower')).getByTestId(`ms-marks-${outcome}`),
+        ).not.toHaveAttribute('aria-disabled');
       }
       expect(within(row('Heron bell tower')).getByTestId('ms-marks-counted')).toHaveTextContent('');
     }
     // A mark that then counts takes the alert away.
     marks = [{ data: applied('helped', { hits: 4 }) }];
     click('Heron bell tower', 'helped');
-    await waitFor(() => expect(within(row('Heron bell tower')).getByRole('alert')).toHaveTextContent(''));
+    await waitFor(() =>
+      expect(within(row('Heron bell tower')).getByRole('alert')).toHaveTextContent(''),
+    );
   });
 
   it("C7 sending: both of the row's buttons are disabled, and a second click sends nothing until the answer comes", async () => {
@@ -318,7 +350,9 @@ describe('the memories panel', () => {
     // The clicked button keeps focus while its mark is on its way.
     expect(document.activeElement).toBe(helped);
     // The other row is not held back.
-    expect(within(row('Workshop key')).getByTestId('ms-marks-helped')).not.toHaveAttribute('aria-disabled');
+    expect(within(row('Workshop key')).getByTestId('ms-marks-helped')).not.toHaveAttribute(
+      'aria-disabled',
+    );
     await act(async () => held.get(ADMIN_ROUTE.mark)?.());
     await waitFor(() => expect(helped).not.toHaveAttribute('aria-disabled'));
     expect(prevented).not.toHaveAttribute('aria-disabled');
@@ -328,7 +362,9 @@ describe('the memories panel', () => {
   it('C8 the cap line is shown whenever the panel is open', async () => {
     await openPanel();
     expect(screen.getByTestId('ms-marks-cap')).toHaveTextContent(text('com_mindstone_marks_cap'));
-    expect(text('com_mindstone_marks_cap')).toContain('once as "This helped" and once as "This prevented a mistake"');
+    expect(text('com_mindstone_marks_cap')).toContain(
+      'once as "This helped" and once as "This prevented a mistake"',
+    );
     fireEvent.click(screen.getByTestId('ms-marks-toggle'));
     expect(screen.queryByTestId('ms-marks-cap')).toBeNull();
     fireEvent.click(screen.getByTestId('ms-marks-toggle'));
@@ -349,7 +385,9 @@ describe('the memories panel', () => {
       screen.getByTestId('ms-marks-list'),
     );
     const group = screen.getByRole('group', { name: markup });
-    expect(within(group).getByRole('button', { name: text('com_mindstone_marks_helped') })).toBeInTheDocument();
+    expect(
+      within(group).getByRole('button', { name: text('com_mindstone_marks_helped') }),
+    ).toBeInTheDocument();
     expect(
       within(group).getByRole('button', { name: text('com_mindstone_marks_prevented') }),
     ).toBeInTheDocument();
@@ -361,7 +399,12 @@ describe('the memories panel', () => {
 
   it("C10 read timing: after the messages load and again when a reply finishes, never while one streams; another conversation's list is never shown", async () => {
     const { rerender } = render(
-      <MemoryMarks conversationId={C1} route={ADMIN_ROUTE} isSubmitting={false} messagesLoaded={false} />,
+      <MemoryMarks
+        conversationId={C1}
+        route={ADMIN_ROUTE}
+        isSubmitting={false}
+        messagesLoaded={false}
+      />,
     );
     await act(async () => undefined);
     expect(mockGet).not.toHaveBeenCalled();
@@ -380,19 +423,30 @@ describe('the memories panel', () => {
       model: 'mindstone/default',
       isAdmin: true,
     }) as MarkRoute;
-    lists[route2.list] = listed({ memoryId: 'memory:memory/other.md', title: 'Osprey nest', how: ['read'] });
+    lists[route2.list] = listed({
+      memoryId: 'memory:memory/other.md',
+      title: 'Osprey nest',
+      how: ['read'],
+    });
     holdUrls = new Set([route2.list]);
     rerender(<MemoryMarks conversationId={C2} route={route2} isSubmitting={false} />);
     expect(screen.queryByTestId('ms-marks')).toBeNull();
     await act(async () => held.get(route2.list)?.());
     fireEvent.click(await screen.findByTestId('ms-marks-toggle'));
-    expect(screen.getAllByTestId('ms-marks-title').map((p) => p.textContent)).toEqual(['Osprey nest']);
+    expect(screen.getAllByTestId('ms-marks-title').map((p) => p.textContent)).toEqual([
+      'Osprey nest',
+    ]);
   });
 
   it('C11 no panel and no read on a new or pending conversation, and none on a shared link: the share page never loads the chat view or the panel', async () => {
     for (const conversationId of ['new', 'PENDING', '', null, undefined]) {
       expect(
-        markRoute({ conversationId, endpoint: 'MindStone', model: 'mindstone/default', isAdmin: true }),
+        markRoute({
+          conversationId,
+          endpoint: 'MindStone',
+          model: 'mindstone/default',
+          isAdmin: true,
+        }),
       ).toBeUndefined();
       const { container, unmount } = render(
         <MemoryMarksPanel
@@ -454,7 +508,11 @@ describe('the memories panel', () => {
     expect(within(row('Heron bell tower')).getByTestId('ms-marks-counted').textContent).toBe(
       text('com_mindstone_marks_counted'),
     );
-    expect(mockPost.mock.calls.map(([url]) => url)).toEqual([USER_ROUTE.mark, USER_ROUTE.mark, USER_ROUTE.mark]);
+    expect(mockPost.mock.calls.map(([url]) => url)).toEqual([
+      USER_ROUTE.mark,
+      USER_ROUTE.mark,
+      USER_ROUTE.mark,
+    ]);
   });
 
   it("C13 an Admin's mark shows the count it moved, for each outcome", async () => {
@@ -493,7 +551,12 @@ describe('the memories panel', () => {
             critical: true,
             evergreen: true,
             half_life_days: 45,
-            lastRecalled: { at: '2026-07-04T05:06:07.000Z', rank: 77, similarity: 0.66, score: 0.55 },
+            lastRecalled: {
+              at: '2026-07-04T05:06:07.000Z',
+              rank: 77,
+              similarity: 0.66,
+              score: 0.55,
+            },
           },
         },
       },

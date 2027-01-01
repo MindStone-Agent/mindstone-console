@@ -123,7 +123,7 @@ describe('ChatView child-thread execution identity', () => {
     mockMessages = [{ messageId: 'message-1' }];
   });
 
-  it("C11 the memories panel is mounted for an open conversation with its agent, and never on a read-only subagent thread or the landing page", () => {
+  it('C11 the memories panel is mounted for an open conversation with its agent, and never on a read-only subagent thread or the landing page', () => {
     mockConversationId = 'c-open';
     mockConversation = {
       conversationId: 'c-open',

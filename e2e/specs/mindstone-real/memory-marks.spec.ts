@@ -49,7 +49,8 @@ const agents: Record<'one' | 'two', string> = { one: '', two: '' };
 const made: { adminChat?: string; oneChat?: string; oneMemory?: string } = {};
 
 /** A memory file as the gateway keeps one: its title in the front matter, its words in the body. */
-const memoryText = (title: string) => `---\nname: ${title}\n---\n\n${title} is where the notes are kept.\n`;
+const memoryText = (title: string) =>
+  `---\nname: ${title}\n---\n\n${title} is where the notes are kept.\n`;
 
 test.beforeAll(async ({ browser, request }) => {
   await registerPeople(request);
@@ -62,7 +63,10 @@ test.beforeAll(async ({ browser, request }) => {
   expect((await session(one)).role).toBe('USER');
   agents.one = (await createAgent(one, 'Marks', 'Keeps field notes.')).id;
   agents.two = (await createAgent(two, 'Ledger', 'Keeps the ledger.')).id;
-  await control('POST', '/__control/memory-file', { name: BELL.name, text: memoryText(BELL.title) });
+  await control('POST', '/__control/memory-file', {
+    name: BELL.name,
+    text: memoryText(BELL.title),
+  });
   await control('POST', '/__control/memory-file', {
     agentId: agents.one,
     name: QUARRY.name,
@@ -121,7 +125,10 @@ async function shot(page: Page, info: TestInfo, name: string) {
 
 /** The marked memory's counts in the gateway's own record. */
 const fields = (name: string, agentId?: string) =>
-  control('POST', '/__control/memory-fields', { name, ...(agentId ? { agentId } : {}) }) as Promise<{
+  control('POST', '/__control/memory-fields', {
+    name,
+    ...(agentId ? { agentId } : {}),
+  }) as Promise<{
     hits: number | null;
     prevented: number | null;
   }>;
@@ -179,8 +186,9 @@ test('MK2: User one marks a recalled memory on her own agent, in her agent’s r
     `/api/mindstone/agents/${agents.one}/conversations/${made.oneChat}/memories`,
   );
   expect(listed.status).toBe(200);
-  const memories = (listed.json as unknown as { memories: Array<{ memoryId: string; title?: string }> })
-    .memories;
+  const memories = (
+    listed.json as unknown as { memories: Array<{ memoryId: string; title?: string }> }
+  ).memories;
   made.oneMemory = memories.find((memory) => memory.title === QUARRY.title)?.memoryId;
   expect(made.oneMemory).toBeTruthy();
 });
@@ -190,14 +198,32 @@ test("MK3: no one reaches another person's conversation, list or mark", async ()
   const her = made.oneChat as string;
   const mark = { memoryId: made.oneMemory, conversationId: her, outcome: 'helped' };
   // User two on User one's agent: the gateway's own not-found for an agent he can't use.
-  const onHers = await api(two, 'GET', `/api/mindstone/agents/${agents.one}/conversations/${her}/memories`);
+  const onHers = await api(
+    two,
+    'GET',
+    `/api/mindstone/agents/${agents.one}/conversations/${her}/memories`,
+  );
   expect(onHers.status).toBe(404);
-  const markOnHers = await api(two, 'POST', `/api/mindstone/agents/${agents.one}/memory/feedback`, mark);
+  const markOnHers = await api(
+    two,
+    'POST',
+    `/api/mindstone/agents/${agents.one}/memory/feedback`,
+    mark,
+  );
   expect(markOnHers.status).toBe(404);
   // User two on his own agent, naming her conversation: the Console's own 404.
-  const onHis = await api(two, 'GET', `/api/mindstone/agents/${agents.two}/conversations/${her}/memories`);
+  const onHis = await api(
+    two,
+    'GET',
+    `/api/mindstone/agents/${agents.two}/conversations/${her}/memories`,
+  );
   expect([onHis.status, onHis.json.code]).toEqual([404, 'conversation_not_found']);
-  const markOnHis = await api(two, 'POST', `/api/mindstone/agents/${agents.two}/memory/feedback`, mark);
+  const markOnHis = await api(
+    two,
+    'POST',
+    `/api/mindstone/agents/${agents.two}/memory/feedback`,
+    mark,
+  );
   expect([markOnHis.status, markOnHis.json.code]).toEqual([404, 'conversation_not_found']);
   // Her conversation's page, opened by him: no panel, and no list read answers him.
   const reads = watchMemories(two);
@@ -223,8 +249,14 @@ test('MK4: no panel when nothing came up, for a User on the default agent, or on
   const info = test.info();
   // A chat that recalls nothing: the list is read and is empty, and no panel shows.
   const adminReads = watchMemories(admin);
-  await chatWith(admin, 'Juniper', `Quokka saxophone weather ${crypto.randomBytes(3).toString('hex')}?`);
-  await expect.poll(() => adminReads.filter((r) => r.status() === 200).length, { timeout: 30_000 }).toBeGreaterThan(0);
+  await chatWith(
+    admin,
+    'Juniper',
+    `Quokka saxophone weather ${crypto.randomBytes(3).toString('hex')}?`,
+  );
+  await expect
+    .poll(() => adminReads.filter((r) => r.status() === 200).length, { timeout: 30_000 })
+    .toBeGreaterThan(0);
   for (const response of adminReads.filter((r) => r.status() === 200)) {
     expect(((await response.json()) as { memories: unknown[] }).memories).toEqual([]);
   }
@@ -252,10 +284,14 @@ test('MK4: no panel when nothing came up, for a User on the default agent, or on
   const viewer = await admin.context().newPage();
   const shareRequests: string[] = [];
   viewer.on('request', (r) => {
-    if (/\/memories(\?|$)|memory\/feedback/.test(new URL(r.url()).pathname)) shareRequests.push(r.url());
+    if (/\/memories(\?|$)|memory\/feedback/.test(new URL(r.url()).pathname)) {
+      shareRequests.push(r.url());
+    }
   });
   await viewer.goto(`/share/${shareId}`);
-  await expect(viewer.getByText(STUB_REPLY, { exact: true }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(viewer.getByText(STUB_REPLY, { exact: true }).first()).toBeVisible({
+    timeout: 30_000,
+  });
   await viewer.waitForTimeout(3_000);
   await expect(viewer.getByTestId('ms-marks')).toHaveCount(0);
   expect(shareRequests).toEqual([]);

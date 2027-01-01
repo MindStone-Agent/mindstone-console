@@ -37,7 +37,9 @@ const OUTCOMES = new Set(['helped', 'prevented']);
 
 /** True for a conversation id the Console forwards: the gateway's shape, and never a dot segment. */
 function isConversationId(value) {
-  return typeof value === 'string' && CONVERSATION_ID.test(value) && value !== '.' && value !== '..';
+  return (
+    typeof value === 'string' && CONVERSATION_ID.test(value) && value !== '.' && value !== '..'
+  );
 }
 
 /**
@@ -88,7 +90,9 @@ async function conversationRefusal(conversationId, userId, where) {
       return undefined;
     }
   } catch (error) {
-    logger.error(`[mindstone] ${where}: the conversation's owner could not be read (${error?.name})`);
+    logger.error(
+      `[mindstone] ${where}: the conversation's owner could not be read (${error?.name})`,
+    );
     return { status: 500, body: OWNER_UNREADABLE };
   }
   return { status: 404, body: CONVERSATION_NOT_FOUND };

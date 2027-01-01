@@ -96,12 +96,10 @@ export function markResult(answer: unknown, outcome: Outcome): MarkResult | unde
     return undefined;
   }
   const weights = body?.weights;
-  const value =
-    weights !== null && typeof weights === 'object'
-      ? outcome === 'helped'
-        ? weights.hits
-        : weights.prevented
-      : undefined;
+  let value: unknown;
+  if (weights !== null && typeof weights === 'object') {
+    value = outcome === 'helped' ? weights.hits : weights.prevented;
+  }
   return {
     result,
     ...(typeof value === 'number' && Number.isSafeInteger(value) && value >= 0

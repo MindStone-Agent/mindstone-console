@@ -99,8 +99,8 @@ const MUTANTS = [
     name: 'the count read from the wrong field',
     file: HELPER,
     spec: PANEL_SPEC,
-    find: '        ? weights.hits\n        : weights.prevented\n',
-    replace: '        ? weights.prevented\n        : weights.hits\n',
+    find: "    value = outcome === 'helped' ? weights.hits : weights.prevented;\n",
+    replace: "    value = outcome === 'helped' ? weights.prevented : weights.hits;\n",
     kills: [T.C3],
   },
   {
@@ -180,7 +180,8 @@ const MUTANTS = [
     name: 'the panel mounted on a read-only subagent thread',
     file: CHAT,
     spec: CHAT_SPEC,
-    find: '                        {!isLandingPage && !isSubagentThreadReadOnly && (\n                          <MindStoneMemoryMarks\n',
+    find:
+      '                        {!isLandingPage && !isSubagentThreadReadOnly && (\n                          <MindStoneMemoryMarks\n',
     replace: '                        {!isLandingPage && (\n                          <MindStoneMemoryMarks\n',
     kills: [T.CHAT_C11],
   },

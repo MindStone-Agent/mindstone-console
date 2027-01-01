@@ -140,7 +140,13 @@ describe('a mark from the chat in the history line', () => {
       .getAllByTestId('ms-weights-change')
       .map((li) => (li.textContent ?? '').replace(`${new Date(USED).toLocaleString()}: `, ''));
   const show = (...changes: Array<Record<string, unknown>>) =>
-    render(<MemoryWeights memoryId="memory:memory/a.md" weights={{ hits: 4 }} recentWeightChanges={changes} />);
+    render(
+      <MemoryWeights
+        memoryId="memory:memory/a.md"
+        weights={{ hits: 4 }}
+        recentWeightChanges={changes}
+      />,
+    );
 
   it('H1 owner and owner_helped: "Your mark: times used +1 (This helped)", never "Your settings"', () => {
     show(change('owner', 'hits', 'owner_helped'));
