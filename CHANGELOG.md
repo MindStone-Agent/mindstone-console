@@ -6,17 +6,36 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+## [0.2.21-beta] - 2027-01-01
+
+Tested with **MindStone-Agent 0.3.25-beta**.
+
 ### What's new for you
-- **Mark a memory from the chat.** When memories come up in a conversation, the new Memories in this chat panel above the message box lists them, and you can mark each one This helped or This prevented a mistake. Each mark counts once per memory, chat and day (the day is counted in UTC), and the agent ranks with it from the next reply. It works for the Admin on MindStone's agents and for everyone on their own agents. The memory's history then shows the mark as "Your mark", with which one it was.
+- **Mark a memory from the chat.** When memories come up in a conversation, the new Memories in this chat panel above the message box lists the ones you can mark, and you can mark each one This helped or This prevented a mistake. Each mark counts once per memory, chat and day (the day is counted in UTC), and Ranked Recall ranks with it from the next reply. It works for the Admin on MindStone's agents and for everyone on their own agents. On the Memory page, a learned memory's history then shows the Admin's mark as "Your mark", with which one it was.
 
 ### Before you upgrade
 - **Marks need MindStone-Agent 0.3.25-beta or later.** It is the first gateway with the routes the panel uses. With an older gateway, no panel shows.
 
 ### Known limits
 - **A mark can't be taken back.** The panel says so; MindStone-Agent has no undo for a mark yet.
-- **A User can't mark memories in a chat with MindStone's own agents.** The gateway has no route for it yet, so the panel shows only on the User's own agents there.
-- **The panel shows no count until you mark.** The list of memories carries no counts, so a count shows only in a mark's answer.
-- **A conversation that changed agents lists only its current agent's memories.**
+- **A User can't mark memories in a chat with MindStone's own agents.** The gateway has no route for it yet, so for a User the panel shows only in chats with their own agents.
+- **The panel shows no Times used or Prevented a mistake count until a mark counts.** The list of memories carries no counts, so a count shows only in the answer to a mark that counted.
+- **A conversation that moved between a User's own agent and another agent lists only the memories that came up with the agent it's on now.**
+- **The panel lists only memories you can mark.** Knowledge base documents don't show, and for the Admin neither do memories kept from Teams or other chats outside the Console.
+- **Marks on your own agents' memories, and on anything but a learned memory, have no history in the Console yet.**
+- **Marks are made in the chat, not on the Memory page.** The Memory page has no mark buttons, and shows counts and history only on the learned memories of MindStone's agents.
+- **Teams approval cards pause while the gateway has no fresh list from the Console.** While the Console is down, or hasn't sent its list yet, no card is posted in Teams, and approvals are decided on the Console's Approvals page (MindStone-Agent #786).
+- **A change made outside the Console's Users page and scripts reaches Teams within about 3 minutes.** A direct database edit, or `access:admin` or `manage:configs` taken from the Admin role, takes effect in Teams at the Console's next send, or when the gateway's list runs out (MindStone-Agent #786).
+- **A tab left open after another account signs in on the same browser saves no chat state.** It saves none while the browser's saved state belongs to another account, or to none (console #268).
+- **Setup's Start a chat can leave its first hello in the message box.** When the chat's lists haven't loaded yet, or failed to load, the hello waits in the box for you to send, and nothing is sent. If you leave setup before it finishes turning off setup access, no chat opens.
+- **A new chat's reply can stay blank after a network error.** If the page can't fetch a new chat's saved conversation because of a network error, the reply stays blank, and a follow-up typed there isn't sent, until you open the chat again or reload the page.
+- **Users can't create their own agents from the Console's pages yet.** With Users' agents on, the Console's Agents pages are still for Admins only, so no page yet lets a User create an agent of their own. A linked User with no agent of their own is answered in Teams by the install's agent.
+- **The Users' agents card restarts the gateway only where the gateway can restart itself.** The Docker stack can. Elsewhere the change is saved, and applies once you restart the gateway on its host.
+- **Recall isn't checked against classification levels yet.** After you reset your Teams conversation's classification level, recall can still bring earlier messages back.
+- **With bans on, a ban check on a MongoDB that doesn't answer waits 30 seconds before it refuses,** including when a person asks for a Teams link code or changes which agent answers their link. That is the MongoDB driver's server selection time, and no readiness signal reports the ban store yet.
+- **If the Console can't save a ban's Teams link removal to its database, it tries the removal once and doesn't retry it.**
+- **A Disable whose Teams link removal isn't confirmed isn't retried on its own.** While the account is still disabled, press Stop running work to try the removal again (console #412).
+- **In dark mode, most chart series colors share one lightness band.** They can't be told apart in grayscale, and the token meter has no cue besides color yet.
 
 ### Added
 - **Memories in this chat, and a mark on one (console #432).** The Admin pages' proxy forwards `GET conversations/<id>/memories` and `POST memory/feedback` to the gateway's admin routes, and the user agents router forwards `GET <agent>/conversations/<id>/memories` and `POST <agent>/memory/feedback` to the gateway's routes for the caller's own agent, with the same signed identity and checks as the routes before them. The conversation must be the caller's own Console conversation: another person's and an unknown one get the same `404 conversation_not_found`, and nothing reaches the gateway. A mark's body is exactly `memoryId`, `conversationId` and `outcome`, checked as the gateway checks it and sent as rebuilt from those values. Both answers carry `Cache-Control: private, no-store`. No other memory or conversation route is forwarded. `mindstoneMemoryMarks.spec.js` and `scripts/mindstone-memory-marks-proxy-mutation.mjs` cover it.
