@@ -29,6 +29,13 @@
  *                                                         lets the next removal finish
  *     POST /__control/config   { multiUser }              merges into the gateway's multiUser config (read per
  *                                                         request)
+ *     POST /__control/memory   { on }                     merges MindStone-Agent's lexical recall over memory files
+ *                                                         into the gateway's memory config (no embedding model), or
+ *                                                         puts back what was there (read per request)
+ *     POST /__control/memory-file { agentId?, name, text } writes one memory file, <name>.md, into the default
+ *                                                         store's memory folder or an existing User agent's
+ *     POST /__control/memory-fields { agentId?, name }    { hits, prevented } from that file's front matter: the
+ *                                                         gateway's own record of the marks (null when absent)
  *     POST /__control/latency  { ms }                     the hold on each model request from now on (0 to 60000);
  *                                                         no `ms` puts back E2E_REAL_MODEL_LATENCY_MS
  *     POST /__control/model-fail { on }                   while on, each model request answers 500, so the turn
@@ -39,7 +46,9 @@
  *                                                         the lines the tool model's `bash` call wrote for `mark`
  *   With E2E_REAL_TOOL_MODEL=1 the gateway runs Pi's `bash` built-in for the Console's turns
  *   (routing.pi.gatewayBuiltinTools), and a user message holding `E2E-TOOL-<mark>` gets one `bash` call that
- *   appends a line to <runtime>/side-<mark>.txt; its tool result gets the stub's reply. Off by default.
+ *   appends a line to <runtime>/side-<mark>.txt; its tool result gets the stub's reply. A user message holding
+ *   `E2E-PLAN-<mark>` gets one call of the gateway's `todo` tool instead: a plan of three steps, each naming the mark,
+ *   which the Console's plan card shows. Off by default.
  *     GET  /__control/info                                { msaHead, gateway, runtime, gatewayPid, gatewayStarts,
  *                                                         holdTurns }: the gateway process running now, and how many
  *                                                         times this run started one
@@ -395,6 +404,46 @@ function agentFolder(agentId) {
   return path.join(dataDir, 'agents', agentId);
 }
 
+/**
+ * MindStone-Agent's lexical recall over memory files, with no embedding model (its own smoke,
+ * scripts/smoke-experiential-weighting.sh): a memory file whose words a message shares is recalled into that turn.
+ */
+const LEXICAL_RECALL = {
+  autoRecall: true,
+  vectorStore: 'memory',
+  files: { enabled: true },
+  index: { enabled: false },
+  recall: { minScore: 0.05, maxResults: 8, maxPromptTokens: 4000 },
+};
+/** The memory config before `POST /__control/memory { on: true }`, put back by `on: false`. */
+let memoryBefore;
+
+/**
+ * The memory folder a control writes to or reads from: the default store's (`<data>/memory`), or a User agent's
+ * (`<data>/agents/<id>/memory`, the agent's folder must exist). One memory file by a plain name, `<name>.md`, in it.
+ * undefined for anything else.
+ */
+function memoryFile(agentId, name) {
+  if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}\.md$/.test(name)) {
+    return undefined;
+  }
+  if (agentId === undefined) {
+    return path.join(dataDir, 'memory', name);
+  }
+  const folder = agentFolder(agentId);
+  if (!folder || !fs.existsSync(folder)) {
+    return undefined;
+  }
+  return path.join(folder, 'memory', name);
+}
+
+/** A whole-number field of a memory file's front matter (`hits: 1`), or null when the file has none. */
+function frontMatterCount(text, field) {
+  const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text);
+  const line = match ? new RegExp(`^${field}:\\s*(\\d+)\\s*$`, 'm').exec(match[1]) : null;
+  return line ? Number(line[1]) : null;
+}
+
 const controls = {
   'POST /__control/signing': ({ refuse }) => {
     if (typeof refuse !== 'boolean') {
@@ -463,6 +512,53 @@ const controls = {
     writeConfig(config);
     return [200, { ok: true, multiUser: config.multiUser }];
   },
+  'POST /__control/memory': ({ on }) => {
+    if (typeof on !== 'boolean') {
+      return [400, { error: 'on must be true or false' }];
+    }
+    const config = readConfig();
+    if (on) {
+      if (memoryBefore === undefined) {
+        memoryBefore = { had: Object.hasOwn(config, 'memory'), value: config.memory };
+      }
+      config.memory = { ...(config.memory ?? {}), ...LEXICAL_RECALL };
+    } else if (memoryBefore !== undefined) {
+      if (memoryBefore.had) {
+        config.memory = memoryBefore.value;
+      } else {
+        delete config.memory;
+      }
+      memoryBefore = undefined;
+    }
+    writeConfig(config);
+    return [200, { ok: true, recall: on }];
+  },
+  'POST /__control/memory-file': ({ agentId, name, text }) => {
+    const file = memoryFile(agentId, name);
+    if (!file || typeof text !== 'string' || text.length > 10_000) {
+      return [
+        400,
+        {
+          error:
+            "name must be <letters, digits and dashes>.md, agentId absent or an existing User agent's id, text at most 10000 characters",
+        },
+      ];
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, text);
+    return [200, { ok: true }];
+  },
+  'POST /__control/memory-fields': ({ agentId, name }) => {
+    const file = memoryFile(agentId, name);
+    if (!file || !fs.existsSync(file)) {
+      return [400, { error: 'no such memory file' }];
+    }
+    const text = fs.readFileSync(file, 'utf8');
+    return [
+      200,
+      { hits: frontMatterCount(text, 'hits'), prevented: frontMatterCount(text, 'prevented') },
+    ];
+  },
   'POST /__control/model-fail': ({ on }) => {
     if (typeof on !== 'boolean') {
       return [400, { error: 'on must be true or false' }];
@@ -523,27 +619,46 @@ const messageText = (message) => {
 };
 
 /**
- * With E2E_REAL_TOOL_MODEL=1, a model request whose last message is a user message holding `E2E-TOOL-<mark>`
- * gets one `bash` call that appends a line to <runtime>/side-<mark>.txt. Answers true when it answered.
+ * With E2E_REAL_TOOL_MODEL=1, a model request whose last message is a user message holding `E2E-PLAN-<mark>` gets
+ * one call of the gateway's `todo` tool (a plan of three steps naming the mark), and one holding `E2E-TOOL-<mark>`
+ * gets one `bash` call that appends a line to <runtime>/side-<mark>.txt (the plan wins when both are there).
+ * Answers true when it answered.
  */
 function answerWithToolCall(body, res) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
   const last = messages[messages.length - 1];
-  const mark =
-    last?.role === 'user' ? messageText(last).match(/E2E-TOOL-([A-Za-z0-9-]{1,64})/) : null;
-  if (!TOOL_MODEL || !mark) {
+  const text = last?.role === 'user' ? messageText(last) : '';
+  const mark = text.match(/E2E-TOOL-([A-Za-z0-9-]{1,64})/);
+  const plan = text.match(/E2E-PLAN-([A-Za-z0-9-]{1,64})/);
+  if (!TOOL_MODEL || (!mark && !plan)) {
     return false;
   }
-  const call = {
-    id: `call-${mark[1]}`,
-    type: 'function',
-    function: {
-      name: 'bash',
-      arguments: JSON.stringify({
-        command: `echo ran >> ${path.join(runtime, `side-${mark[1]}.txt`)}`,
-      }),
-    },
-  };
+  const call = plan
+    ? {
+        // The gateway's own `todo` tool: a plan of three steps, each naming the mark, as a model writes one.
+        id: `call-plan-${plan[1]}`,
+        type: 'function',
+        function: {
+          name: 'todo',
+          arguments: JSON.stringify({
+            items: [
+              { text: `Tagline ${plan[1]}`, status: 'done' },
+              { text: `Blurb ${plan[1]}`, status: 'in_progress' },
+              { text: `Tweet ${plan[1]}`, status: 'pending' },
+            ],
+          }),
+        },
+      }
+    : {
+        id: `call-${mark[1]}`,
+        type: 'function',
+        function: {
+          name: 'bash',
+          arguments: JSON.stringify({
+            command: `echo ran >> ${path.join(runtime, `side-${mark[1]}.txt`)}`,
+          }),
+        },
+      };
   const base = { id: 'tool-model', created: 1, model: body.model };
   if (body.stream) {
     res.writeHead(200, { 'content-type': 'text/event-stream' });

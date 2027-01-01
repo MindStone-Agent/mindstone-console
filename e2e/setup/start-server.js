@@ -146,11 +146,14 @@ async function maybeStartMemoryMongo() {
   const started = Date.now();
   // On stderr, which a Playwright web server shows by default, so a slow start is in the run's log.
   console.error(`[e2e] Starting memory MongoDB (waiting up to ${launchTimeout} ms)`);
+  // E2E_MONGO_PORT puts it on a set port, for a run that must keep to its own ports; otherwise any free one.
+  const fixedPort = Number(process.env.E2E_MONGO_PORT);
   mongoServer = await MongoMemoryServer.create({
     instance: {
       dbName,
       ip: '127.0.0.1',
       launchTimeout,
+      ...(Number.isInteger(fixedPort) && fixedPort > 0 ? { port: fixedPort } : {}),
     },
   });
   process.env.MONGO_URI = withDbName(mongoServer.getUri(), dbName);

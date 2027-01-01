@@ -350,6 +350,8 @@ describe('the route table', () => {
       'GET options': 15_000,
       'PATCH agent': 15_000,
       'DELETE agent': 45_000,
+      'GET conversation-memories': 15_000,
+      'POST memory-feedback': 15_000,
     });
   });
 });
@@ -787,6 +789,14 @@ describe('the id rule and what is not forwarded', () => {
       ['get', '/options/'],
       ['get', '//options'],
       ['delete', `/x/${ID}`],
+      // Only the two memory-mark routes are forwarded (console #432): no other memory or conversation path.
+      ['get', `/${ID}/memory/weights?id=memory%3Amemory%2Fa.md`],
+      ['post', `/${ID}/memory/settings`],
+      ['get', `/${ID}/memory/learned`],
+      ['get', `/${ID}/conversations/c1/plan`],
+      ['get', `/${ID}/conversations/c1`],
+      ['get', `/${ID}/conversations/c1/memories/x`],
+      ['post', `/${ID}/memory/feedback/x`],
     ];
     for (const [method, path] of paths) {
       const res = await send(caller('USER'), method, path, method === 'get' ? undefined : {});

@@ -4,10 +4,11 @@
  * field at all), side by side. The first shows its plain labels; the second shows the memory exactly as before.
  */
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import type { LearnedMemory } from '../MemoryLearning';
 import english from '~/locales/en/translation.json';
 import MemoryLearning from '../MemoryLearning';
+import MemoryWeights from '../MemoryWeights';
 
 const strings = english as Record<string, string>;
 jest.mock('~/hooks', () => {
@@ -123,4 +124,54 @@ it('shows plain labels on a weighted row, and nothing new on a row from an older
   expect(within(older).queryByTestId('ms-weights')).toBeNull();
   expect(older.textContent).not.toContain('Last recalled');
   expect(within(older).queryByRole('alert')).toBeNull();
+});
+
+/** A person's own mark from the chat (console #432), as the gateway logs it, beside the changes it must not relabel. */
+describe('a mark from the chat in the history line', () => {
+  const change = (source: string, field: 'hits' | 'prevented', reason?: string) => ({
+    at: USED,
+    source,
+    changes: { [field]: { delta: 1, total: 4 }, last_applied: { value: USED } },
+    ...(reason ? { reason } : {}),
+  });
+  /** Each history line's text after its time, in order. */
+  const lines = () =>
+    screen
+      .getAllByTestId('ms-weights-change')
+      .map((li) => (li.textContent ?? '').replace(`${new Date(USED).toLocaleString()}: `, ''));
+  const show = (...changes: Array<Record<string, unknown>>) =>
+    render(
+      <MemoryWeights
+        memoryId="memory:memory/a.md"
+        weights={{ hits: 4 }}
+        recentWeightChanges={changes}
+      />,
+    );
+
+  it('H1 owner and owner_helped: "Your mark: times used +1 (This helped)", never "Your settings"', () => {
+    show(change('owner', 'hits', 'owner_helped'));
+    expect(lines()).toEqual(['Your mark: times used +1 (This helped)']);
+    expect(screen.getByTestId('ms-weights').textContent).not.toContain('Your settings');
+  });
+
+  it('H2 owner and owner_prevented: "Your mark: prevented a mistake +1 (This prevented a mistake)"', () => {
+    show(change('owner', 'prevented', 'owner_prevented'));
+    expect(lines()).toEqual(['Your mark: prevented a mistake +1 (This prevented a mistake)']);
+  });
+
+  it("H3 an owner change with no reason (a settings change) or another reason still reads Your settings, and a mark's reason is named only on an owner change", () => {
+    show(
+      change('owner', 'hits'),
+      { at: USED, source: 'owner', changes: { critical: { value: true } }, reason: 'memory_read' },
+      change('agent', 'hits', 'owner_helped'),
+    );
+    expect(lines()).toEqual([
+      'Your settings: times used +1',
+      'Your settings: marked important (the agent opened this memory)',
+    ]);
+    // Only the row's latest two are shown inline; the third is checked alone.
+    cleanup();
+    show(change('agent', 'hits', 'owner_helped'));
+    expect(lines()).toEqual(['The agent: times used +1']);
+  });
 });
