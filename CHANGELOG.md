@@ -6,6 +6,24 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### What's new for you
+- **Mark a memory from the chat.** When memories come up in a conversation, the new Memories in this chat panel above the message box lists them, and you can mark each one This helped or This prevented a mistake. Each mark counts once per memory, chat and day, and the agent ranks with it from the next reply. It works for the Admin on MindStone's agents and for everyone on their own agents. The memory's history then shows the mark as "Your mark", with which one it was.
+
+### Before you upgrade
+- **Marks need MindStone-Agent 0.3.25-beta or later.** It is the first gateway with the routes the panel uses. With an older gateway, no panel shows.
+
+### Known limits
+- **A mark can't be taken back.** The panel says so; MindStone-Agent has no undo for a mark yet.
+- **A User can't mark memories in a chat with MindStone's own agents.** The gateway has no route for it yet, so the panel shows only on the User's own agents there.
+- **The panel shows no count until you mark.** The list of memories carries no counts, so a count shows only in a mark's answer. A User's panel shows no count at all, since a shared memory's count holds other people's marks.
+- **A conversation that changed agents lists only its current agent's memories.**
+
+### Added
+- **Memories in this chat, and a mark on one (console #432).** The Admin pages' proxy forwards `GET conversations/<id>/memories` and `POST memory/feedback` to the gateway's admin routes, and the user agents router forwards `GET <agent>/conversations/<id>/memories` and `POST <agent>/memory/feedback` to the gateway's routes for the caller's own agent, with the same signed identity and checks as the routes before them. The conversation must be the caller's own Console conversation: another person's and an unknown one get the same `404 conversation_not_found`, and nothing reaches the gateway. A mark's body is exactly `memoryId`, `conversationId` and `outcome`, checked as the gateway checks it and sent as rebuilt from those values. Both answers carry `Cache-Control: private, no-store`. No other memory or conversation route is forwarded. `mindstoneMemoryMarks.spec.js` and `scripts/mindstone-memory-marks-proxy-mutation.mjs` cover it.
+- **The Memories in this chat panel.** Collapsed by default, it lists each memory by title with how and when it came up, the daily cap in one line, and each mark's answer: "Counted.", with the count it moved for an Admin on MindStone's agents, or "Already counted today for this chat." It reads the list once the conversation's messages load and again when a reply finishes, and shows nothing when nothing came up or the read fails. It doesn't show on a read-only subagent thread or a shared link. `MemoryMarks.spec.tsx` and `scripts/mindstone-memory-marks-panel-mutation.mjs` cover it.
+- **A mark's history line.** An owner change with the reason `owner_helped` or `owner_prevented` reads "Your mark" and names the mark; an owner change with any other reason, or none, still reads "Your settings". `MemoryWeights.labels.spec.tsx` covers it.
+- **The real-gateway journey `memory-marks.spec.ts`.** The harness gains controls for MindStone-Agent's lexical recall over memory files, for writing a memory file, and for reading its counts back from the gateway's own record. The journey marks a recalled memory as the Admin and as a User and checks the count in that record, checks that one person can't list or mark through another's conversation, and checks that no panel shows when nothing came up, for a User on MindStone's own agents, or on a shared link. `E2E_MONGO_PORT` puts that run's memory MongoDB on a set port.
+
 ## [0.2.20-beta] - 2027-01-01
 
 Tested with **MindStone-Agent 0.3.25-beta**.
