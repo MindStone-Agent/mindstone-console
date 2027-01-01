@@ -273,7 +273,8 @@ const MUTANTS = [
     name: 'the owner lookup made on the conversation id in lower case (another case read as one’s own)',
     file: CHECKS,
     find: '  const conversation = await getConvo(String(userId), conversationId);\n',
-    replace: '  const conversation = await getConvo(String(userId), conversationId.toLowerCase());\n',
+    replace:
+      '  const conversation = await getConvo(String(userId), conversationId.toLowerCase());\n',
     kills: [T.OWN1, T.OWN2],
   },
 ];

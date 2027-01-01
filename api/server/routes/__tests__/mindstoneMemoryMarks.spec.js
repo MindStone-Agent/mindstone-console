@@ -700,12 +700,7 @@ describe('whose conversation', () => {
     const answers = [];
     // The Admin's own conversation id in another case is another id: unknown, never read as the Admin's own.
     const otherCase = CONVERSATIONS.admin.toUpperCase();
-    for (const conversationId of [
-      CONVERSATIONS.one,
-      CONVERSATIONS.readOnly,
-      UNKNOWN,
-      otherCase,
-    ]) {
+    for (const conversationId of [CONVERSATIONS.one, CONVERSATIONS.readOnly, UNKNOWN, otherCase]) {
       answers.push(await send('admin', 'get', adminList(conversationId)));
       answers.push(await send('admin', 'post', ADMIN_MARK, mark(conversationId)));
     }
