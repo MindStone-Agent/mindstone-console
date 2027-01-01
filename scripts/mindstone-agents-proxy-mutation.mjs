@@ -116,8 +116,8 @@ const MUTANTS = [
     id: 'P10',
     name: "the caller's own role sent, not admin",
     file: PROXY,
-    find: "      method: req.method,\n      identity: { userId, role: 'admin' },\n",
-    replace: '      method: req.method,\n      identity: { userId, role: req.user.role },\n',
+    find: "        method: req.method,\n        identity: { userId, role: 'admin' },\n",
+    replace: '        method: req.method,\n        identity: { userId, role: req.user.role },\n',
     kills: [
       `${ROLE} admin role forced: the gateway is told role "admin" and the session user, whatever the browser sends`,
     ],
@@ -136,9 +136,9 @@ const MUTANTS = [
     id: 'P12',
     name: 'signed for another role than the one sent',
     file: GATEWAY,
-    find: '    body: bytes,\n    headers,\n  });',
+    find: '    body: bytes,\n    headers,\n    system: system === true,\n  });',
     replace:
-      "    body: bytes,\n    headers: { ...headers, 'x-mindstone-user-role': 'user' },\n  });",
+      "    body: bytes,\n    headers: { ...headers, 'x-mindstone-user-role': 'user' },\n    system: system === true,\n  });",
     kills: [
       `${ROLE} signed as the proxy signs: each agents request verifies for exactly what the gateway received`,
     ],
