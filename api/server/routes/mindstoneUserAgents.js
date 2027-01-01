@@ -15,6 +15,9 @@
  *   own not-found answer, so a malformed id, an unknown one and another user's look the same.
  * - What isn't forwarded gets the gateway's own answers: its 405 for a method a route doesn't take, its plain
  *   404 for a path no row has.
+ * - The memory-mark rows (console #432): the list of memories that came up in a conversation, and a mark on one.
+ *   The conversation must be the caller's own (services/MindStone/memoryMarks.js), and a mark's body is checked and
+ *   rebuilt from its three values; pinned in __tests__/mindstoneMemoryMarks.spec.js.
  * - If-Match comes only from ?ifMatch= (the browser's request helper can't set headers).
  * - `Cache-Control: private, no-store` on every answer, refusals included; the per-user limiter on every request.
  * - The gateway's 4xx JSON passes through, except a 401 or a refusal of the signed identity: those mean the
@@ -35,6 +38,12 @@ const {
   identityRefusal,
 } = require('~/server/services/MindStone/gateway');
 const { mindStoneUserLimiter } = require('~/server/middleware/limiters/mindstoneUserLimiter');
+const {
+  MARK_INVALID,
+  conversationRefusal,
+  isConversationId,
+  markBody,
+} = require('~/server/services/MindStone/memoryMarks');
 
 const router = express.Router();
 
@@ -86,11 +95,28 @@ const GENERIC_502 = Object.freeze({
 });
 
 /**
+ * The gateway's answer for a conversation id it can't read in a memories path (MindStone-Agent user-api.ts, the
+ * conversation-memories row).
+ */
+const CONVERSATION_INVALID = Object.freeze({
+  ok: false,
+  error: "a conversation's memories need a conversation id (one line, at most 256 characters)",
+  code: 'conversation_invalid',
+});
+
+/** An agent id segment in the memory-mark rows (console #432): the gateway's own check. */
+const MARK_AGENT_ID = { param: 'agentId', check: (id) => USER_AGENT_ID.test(id) };
+
+/**
  * The route table. Each row: its name; its segments after /api/mindstone/agents (a string is literal, an object
- * a parameter with its check); the methods it takes, each with its options (body: the JSON body is sent;
- * ifMatch: ?ifMatch= is sent as If-Match; timeoutMs); the gateway's 405 text for any other method; and the
- * gateway path, built from the checked parameters. Rows are tried in order, so a literal row comes before a
- * parameter row with as many segments.
+ * a parameter with its check, and the answer when the check fails: the gateway's not-found for an agent id unless
+ * the row says otherwise); the methods it takes, each with its options (body: the JSON body is sent;
+ * ifMatch: ?ifMatch= is sent as If-Match; mark: the body is a memory mark, checked and rebuilt; timeoutMs); the
+ * gateway's 405 text for any other method; and the gateway path, built from the checked parameters. Rows are tried in
+ * order, so a literal row comes before a parameter row with as many segments.
+ *
+ * The two memory-mark rows (console #432) name a conversation (the list's path, the mark's body): it must be the
+ * caller's own Console conversation, or the answer is a 404 and nothing is sent.
  */
 const ROUTES = [
   {
@@ -116,6 +142,26 @@ const ROUTES = [
     },
     notAllowed: 'This route takes PATCH or DELETE.',
     gatewayPath: ({ agentId }) => `/user/agents/${encodeURIComponent(agentId)}`,
+  },
+  {
+    name: 'conversation-memories',
+    segments: [
+      MARK_AGENT_ID,
+      'conversations',
+      { param: 'conversationId', check: isConversationId, refusal: [400, CONVERSATION_INVALID] },
+      'memories',
+    ],
+    methods: { GET: {} },
+    notAllowed: 'This route takes GET.',
+    gatewayPath: ({ agentId, conversationId }) =>
+      `/user/agents/${encodeURIComponent(agentId)}/conversations/${encodeURIComponent(conversationId)}/memories`,
+  },
+  {
+    name: 'memory-feedback',
+    segments: [MARK_AGENT_ID, 'memory', 'feedback'],
+    methods: { POST: { body: true, mark: true } },
+    notAllowed: 'This route takes POST.',
+    gatewayPath: ({ agentId }) => `/user/agents/${encodeURIComponent(agentId)}/memory/feedback`,
   },
 ];
 
@@ -183,16 +229,19 @@ function matchRoute(segments, raw) {
 }
 
 /**
- * Each parameter passes its check on the segment exactly as the browser sent it, as the gateway checks its raw
- * path (a segment that didn't decode, or that was percent-encoded, never does).
+ * The first parameter that fails its check, or undefined when each passes. A parameter is checked on the segment
+ * exactly as the browser sent it, as the gateway checks its raw path (a segment that didn't decode, or that was
+ * percent-encoded, never passes). Parameters are checked in path order, so an agent id comes first, as at the gateway.
  */
-function paramsPass(row, params, raw) {
-  return row.segments.every(
+function failingParam(row, params, raw) {
+  return row.segments.find(
     (part, i) =>
-      typeof part === 'string' ||
-      (typeof params[part.param] === 'string' &&
+      typeof part !== 'string' &&
+      !(
+        typeof params[part.param] === 'string' &&
         params[part.param] === raw[i] &&
-        part.check(params[part.param])),
+        part.check(params[part.param])
+      ),
   );
 }
 
@@ -217,8 +266,15 @@ async function relay(req, res) {
   if (!options) {
     return res.status(405).json({ ok: false, error: row.notAllowed, code: 'method_not_allowed' });
   }
-  if (!paramsPass(row, params, raw)) {
-    return res.status(404).json(AGENT_UNAVAILABLE);
+  const failing = failingParam(row, params, raw);
+  if (failing) {
+    const [status, body] = failing.refusal ?? [404, AGENT_UNAVAILABLE];
+    return res.status(status).json(body);
+  }
+  // A memory mark: exactly { memoryId, conversationId, outcome }, as the gateway checks it; sent as rebuilt.
+  const mark = options.mark ? markBody(req.body) : undefined;
+  if (options.mark && !mark) {
+    return res.status(400).json(MARK_INVALID);
   }
   /** Headers beyond the credentials and identity, which gatewayRequest adds. */
   const headers = {};
@@ -243,6 +299,15 @@ async function relay(req, res) {
   if (!userId) {
     return res.status(401).json({ ok: false, error: 'no signed-in user' });
   }
+  // The conversation a memory-mark row names must be the caller's own: another person's and an unknown one get the
+  // same 404, and nothing is sent.
+  const conversationId = mark?.conversationId ?? params.conversationId;
+  if (conversationId !== undefined) {
+    const refusal = await conversationRefusal(conversationId, userId, `user agents ${row.name}`);
+    if (refusal) {
+      return res.status(refusal.status).json(refusal.body);
+    }
+  }
   try {
     const response = await gatewayRequest({
       path: row.gatewayPath(params),
@@ -252,7 +317,7 @@ async function relay(req, res) {
       admin: true,
       headers,
       ...(options.body
-        ? { contentType: 'application/json', body: JSON.stringify(req.body ?? {}) }
+        ? { contentType: 'application/json', body: JSON.stringify(mark ?? req.body ?? {}) }
         : {}),
       signal: AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS),
     });

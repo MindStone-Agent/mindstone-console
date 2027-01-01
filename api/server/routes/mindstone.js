@@ -33,6 +33,11 @@ const {
   localProviderKeySourceProblem,
   storedSecretOwnerProblem,
 } = require('@librechat/api');
+const {
+  MARK_INVALID,
+  conversationRefusal,
+  markBody,
+} = require('~/server/services/MindStone/memoryMarks');
 const { clearNamesCache } = require('./mindstoneModelNames');
 const { HOST_ONLY_KEYS } = require('./hostOnlyKeys');
 
@@ -90,6 +95,12 @@ const WEIGHTS_MEMORY_ID =
  * configured agent.
  */
 const AGENT_PATH = /^agents\/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/;
+/**
+ * The memories that came up in one conversation (console #432): its id one line of 1 to 256 characters, as the
+ * gateway takes it, and never `.` or `..` (resolved as path segments on the way to the gateway).
+ */
+// eslint-disable-next-line no-control-regex -- refusing control characters is the point
+const MEMORIES_PATH = /^conversations\/(?!\.\.?\/)[^/\u0000-\u001F\u007F]{1,256}\/memories$/;
 
 /** The gateway admin endpoints the Console may reach, and nothing else. */
 const ALLOWED = [
@@ -179,6 +190,11 @@ const ALLOWED = [
   // One memory's experiential weighting, read only (MindStone-Agent #188): its ranker fields and latest weight
   // changes. The id goes as ?id=, checked against WEIGHTS_MEMORY_ID below; the gateway applies its owner rule.
   { method: 'GET', path: /^memory\/weights$/ },
+  // The memories that came up in one of the Admin's own conversations, and the Admin's own mark on one ("This
+  // helped", "This prevented a mistake"; MindStone-Agent #188, console #432). Segments as they arrived, so an encoded
+  // slash can't make up either path; the conversation must be the Admin's own (memoryMarkRefusal below).
+  { method: 'GET', path: MEMORIES_PATH, segments: 3 },
+  { method: 'POST', path: /^memory\/feedback$/, segments: 2 },
   // Four segments as they arrived, so an encoded slash (`<id>%2Fundo`) can't make up the path.
   { method: 'POST', path: LEARNED_UNDO_PATH, segments: 4 },
   { method: 'GET', path: /^personas$/ },
@@ -760,6 +776,36 @@ function channelsPatchProblem(path, body) {
   return undefined;
 }
 
+/** True for the two memory-mark paths (console #432); `path` is the part after /admin/. */
+function isMemoryMarkPath(method, path) {
+  return (
+    (method === 'GET' && MEMORIES_PATH.test(path)) ||
+    (method === 'POST' && path === 'memory/feedback')
+  );
+}
+
+/**
+ * The memory-mark checks (console #432), made before anything is sent: the conversation named (the list's path
+ * segment, or the mark's conversationId) must be the Admin's own Console conversation, and a mark's body must be
+ * exactly { memoryId, conversationId, outcome } in the gateway's shapes. Answers { refusal } for the browser, or
+ * { body } with the mark as it is sent (rebuilt from the checked values only), or {} for any other path.
+ */
+async function memoryMarkCheck(method, path, segments, body, userId) {
+  if (method === 'GET' && MEMORIES_PATH.test(path)) {
+    const refusal = await conversationRefusal(segments[1], userId, 'memories in a conversation');
+    return refusal ? { refusal } : {};
+  }
+  if (method === 'POST' && path === 'memory/feedback') {
+    const mark = markBody(body);
+    if (!mark) {
+      return { refusal: { status: 400, body: MARK_INVALID } };
+    }
+    const refusal = await conversationRefusal(mark.conversationId, userId, 'a memory mark');
+    return refusal ? { refusal } : { body: mark };
+  }
+  return {};
+}
+
 // Express 5 path syntax: a named wildcard, whose value is an array of segments.
 router.all(
   '/admin/*path',
@@ -781,6 +827,10 @@ router.all(
     );
     if (!allowed) {
       return res.status(404).json({ ok: false, error: 'unknown MindStone admin endpoint' });
+    }
+    if (isMemoryMarkPath(req.method, path)) {
+      // A conversation's memories and their titles are the Admin's own: never kept by a shared cache.
+      res.set('Cache-Control', 'private, no-store');
     }
     if (req.method === 'PATCH') {
       const problem = channelsPatchProblem(path, req.body);
@@ -813,6 +863,10 @@ router.all(
     const userId = req.user?.id ?? req.user?._id;
     if (!userId) {
       return res.status(401).json({ ok: false, error: 'no signed-in user' });
+    }
+    const markCheck = await memoryMarkCheck(req.method, path, segments, req.body, userId);
+    if (markCheck.refusal) {
+      return res.status(markCheck.refusal.status).json(markCheck.refusal.body);
     }
     /** Headers beyond the credentials and identity, which gatewayRequest adds. */
     const headers = {};
@@ -920,7 +974,8 @@ router.all(
         admin: true,
         contentType: 'application/json',
         headers,
-        body: req.method === 'GET' ? undefined : JSON.stringify(req.body ?? {}),
+        // A memory mark goes as rebuilt from its checked values; every other body as the page sent it.
+        body: req.method === 'GET' ? undefined : JSON.stringify(markCheck.body ?? req.body ?? {}),
         signal: AbortSignal.any([
           AbortSignal.timeout(
             ROUTE_TIMEOUT_MS[path] ??
