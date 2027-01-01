@@ -6,6 +6,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Added
+- **The Memory page says whether learning on its own runs on your decision model.** With implicit learning opted into and a decision model set, MindStone-Agent learns only on a decision model whose digest passed learning's measurement (MindStone-Agent #317). The learning card now says "Supported" for such a model, or that the model isn't measured for learning, with MindStone-Agent's fix as it gives it (the same text as `mindstone doctor`; for a re-pulled nimble:latest it names both digests and doesn't tell you to set the model you have). A gateway that sends no fix gets the line naming the measured model (nimble:latest today). The model's digest and what is measured are under Details. With an older gateway, or before the gateway has checked the model, nothing changes. `MemoryLearning.spec.tsx` covers it.
+
 ### Changed
 - **A page the agent builds downloads as a file, and is never shown in the Console (MindStone-Agent #902; no behavior change).** MindStone-Agent now serves a page the agent built as `text/html`, always as an attachment. The Console already passes any type outside its list on as `application/octet-stream`, with the gateway's attachment name, `nosniff` and a sandbox CSP, so the browser saves the `.html` file. `api/server/routes/__tests__/mindstone.spec.js` now pins that for `text/html`.
 

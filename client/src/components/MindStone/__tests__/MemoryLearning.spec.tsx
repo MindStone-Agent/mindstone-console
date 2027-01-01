@@ -29,6 +29,8 @@ let pageSize: number;
 let advanced: boolean;
 let undoFailure: { status: number; data: Json } | null;
 let config: Json;
+/** The gateway's decisionModel.learning on the learned list (absent: an older gateway). */
+let learningSupport: Json | undefined;
 
 const mockGet = jest.fn(async (url: string) => {
   if (url === `${BASE}/config`) return { config, etag: '"e1"' };
@@ -41,6 +43,7 @@ const mockGet = jest.fn(async (url: string) => {
       ok: true,
       items,
       ...(rest.length > pageSize ? { next: items[items.length - 1].id } : {}),
+      ...(learningSupport ? { decisionModel: { learning: learningSupport } } : {}),
     };
   }
   throw new Error(`unexpected GET ${url}`);
@@ -125,6 +128,7 @@ beforeEach(() => {
   pageSize = 20;
   advanced = false;
   undoFailure = null;
+  learningSupport = undefined;
   config = { routing: { backgroundDecisionModel: 'ollama/qwen3' }, memory: {} };
   jest.clearAllMocks();
 });
@@ -440,5 +444,109 @@ describe('the learning switch (MindStone-Agent #317)', () => {
     expect(await screen.findByTestId('ms-learn-no-model')).toHaveTextContent(
       'com_mindstone_learn_no_model',
     );
+  });
+});
+
+describe('whether learning on its own runs on the decision model (MindStone-Agent #317)', () => {
+  const optedIn = {
+    routing: { backgroundDecisionModel: 'ollama/nimble:latest' },
+    memory: { implicitLearning: { enabled: true } },
+  };
+
+  it('says supported in plain words, with the digest only under details', async () => {
+    learningSupport = { support: 'measured', digest: '6aa3fde96874', suggested: 'nimble:latest' };
+    renderLearning(optedIn);
+    const line = await screen.findByTestId('ms-learn-support');
+    expect(line.querySelector('p')).toHaveTextContent('com_mindstone_learn_supported');
+    expect(line.querySelector('p')?.textContent).not.toContain('6aa3fde96874');
+    expect(screen.getByTestId('ms-learn-support-details')).toHaveTextContent(
+      'com_mindstone_learn_support_digest:6aa3fde96874',
+    );
+  });
+
+  it("shows the gateway's fix as it is, naming no model to switch to, when it sends one", async () => {
+    const fix =
+      "ollama/nimble:latest already names nimble:latest, but its digest 5eed00000000 isn't the measured one (6aa3fde96874), so learning stays off on it until that digest is measured; setting the same model again changes nothing";
+    learningSupport = {
+      support: 'unsupported',
+      digest: '5eed00000000',
+      measured: ['nimble:latest 6aa3fde96874'],
+      suggested: 'nimble:latest',
+      fix,
+    };
+    renderLearning(optedIn);
+    const line = await screen.findByTestId('ms-learn-support');
+    expect(line.querySelector('p')).toHaveTextContent(
+      `com_mindstone_learn_not_measured_fix:${fix}`,
+    );
+    expect(line.querySelector('p')?.textContent).not.toContain(
+      'com_mindstone_learn_not_measured_suggest',
+    );
+    expect(screen.getByTestId('ms-learn-support-details')).toHaveTextContent(
+      'com_mindstone_learn_support_digest:5eed00000000',
+    );
+  });
+
+  it("shows the gateway's fix as plain text, never as HTML or markdown", async () => {
+    const fix =
+      'set routing.backgroundDecisionModel to ollama/<b>x</b> [docs](https://example.com/x)';
+    learningSupport = { support: 'unsupported', digest: '5eed00000000', fix };
+    renderLearning(optedIn);
+    const text = (await screen.findByTestId('ms-learn-support')).querySelector('p');
+    expect(text?.textContent).toContain('<b>x</b>');
+    expect(text?.textContent).toContain('[docs](https://example.com/x)');
+    expect(text?.querySelector('b')).toBeNull();
+    expect(text?.querySelector('a')).toBeNull();
+  });
+
+  it('says not measured, naming the model that is, when the gateway sends no fix (an older gateway)', async () => {
+    learningSupport = {
+      support: 'unsupported',
+      digest: '7954dce22bc6',
+      measured: ['nimble:latest 6aa3fde96874'],
+      suggested: 'nimble:latest',
+    };
+    renderLearning({ ...optedIn, routing: { backgroundDecisionModel: 'ollama/tev1:latest' } });
+    const line = await screen.findByTestId('ms-learn-support');
+    expect(line.querySelector('p')).toHaveTextContent(
+      'com_mindstone_learn_not_measured_suggest:nimble:latest',
+    );
+    expect(line.querySelector('p')?.textContent).not.toContain(
+      'com_mindstone_learn_not_measured_fix',
+    );
+    expect(screen.getByTestId('ms-learn-support-details')).toHaveTextContent(
+      'com_mindstone_learn_support_measured:nimble:latest 6aa3fde96874',
+    );
+  });
+
+  it('says not measured without a suggestion when the gateway names none', async () => {
+    learningSupport = { support: 'unreadable', reason: '/api/tags does not list tev1:latest' };
+    renderLearning(optedIn);
+    const line = await screen.findByTestId('ms-learn-support');
+    expect(line.querySelector('p')).toHaveTextContent('com_mindstone_learn_not_measured');
+    expect(screen.getByTestId('ms-learn-support-details')).toHaveTextContent(
+      '/api/tags does not list tev1:latest',
+    );
+  });
+
+  it('says nothing about it when not checked yet, opted out, with no model, or from an older gateway', async () => {
+    learningSupport = { support: 'not_checked', suggested: 'nimble:latest' };
+    renderLearning(optedIn);
+    await screen.findByTestId(`ms-learn-row-${ID_1}`);
+    expect(screen.queryByTestId('ms-learn-support')).toBeNull();
+    cleanup();
+    learningSupport = { support: 'unsupported', suggested: 'nimble:latest' };
+    renderLearning({ ...optedIn, memory: {} });
+    await screen.findByTestId(`ms-learn-row-${ID_1}`);
+    expect(screen.queryByTestId('ms-learn-support')).toBeNull();
+    cleanup();
+    renderLearning({ ...optedIn, routing: {} });
+    await screen.findByTestId(`ms-learn-row-${ID_1}`);
+    expect(screen.queryByTestId('ms-learn-support')).toBeNull();
+    cleanup();
+    learningSupport = undefined;
+    renderLearning(optedIn);
+    await screen.findByTestId(`ms-learn-row-${ID_1}`);
+    expect(screen.queryByTestId('ms-learn-support')).toBeNull();
   });
 });
