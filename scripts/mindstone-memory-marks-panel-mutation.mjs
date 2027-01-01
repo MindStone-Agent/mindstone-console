@@ -180,9 +180,9 @@ const MUTANTS = [
     name: 'the panel mounted on a read-only subagent thread',
     file: CHAT,
     spec: CHAT_SPEC,
-    find:
-      '                        {!isLandingPage && !isSubagentThreadReadOnly && (\n                          <MindStoneMemoryMarks\n',
-    replace: '                        {!isLandingPage && (\n                          <MindStoneMemoryMarks\n',
+    find: '                        {!isLandingPage && !isSubagentThreadReadOnly && (\n                          <MindStoneMemoryMarks\n',
+    replace:
+      '                        {!isLandingPage && (\n                          <MindStoneMemoryMarks\n',
     kills: [T.CHAT_C11],
   },
   {
