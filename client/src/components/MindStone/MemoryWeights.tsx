@@ -7,7 +7,8 @@
  * times used (hits), prevented a mistake (prevented), last used (last_applied), marked important
  * (critical), marked long-lasting (evergreen), fades by half every N days (half_life_days), and "Last recalled: <how
  * long ago>, rank N, similarity S" from the memory's latest auto-recall (lastRecalled). A change
- * says who made it (the agent, automatically, or the owner's settings), what changed and why.
+ * says who made it (the agent, automatically, the owner's settings, or the owner's own mark from a chat), what
+ * changed and why.
  *
  * An older gateway sends none of these fields: then nothing here is shown, never an error. Once the gateway sends
  * weights, the two counts always show (an absent count is 0: the gateway writes one only on a use); any other field
@@ -52,7 +53,31 @@ const SOURCE_LABELS: Readonly<Record<string, TranslationKeys>> = {
 const REASON_LABELS: Readonly<Record<string, TranslationKeys>> = {
   memory_read: 'com_mindstone_weights_reason_memory_read',
   decision_used_and_depended: 'com_mindstone_weights_reason_decision',
+  owner_helped: 'com_mindstone_weights_reason_owner_helped',
+  owner_prevented: 'com_mindstone_weights_reason_owner_prevented',
 };
+
+/**
+ * A person's own mark from the chat (console #432): an `owner` change with one of these reasons reads "Your mark"
+ * and says which mark it was. These reasons are named only on an `owner` change; an owner change with any other
+ * reason, or none (a settings change), still reads "Your settings".
+ */
+const OWNER_MARK_REASONS: ReadonlySet<string> = new Set(['owner_helped', 'owner_prevented']);
+
+/** Who made a change and why, as the history line names them. */
+function changeLabels(change: WeightChange): {
+  source: TranslationKeys;
+  reason: TranslationKeys | undefined;
+} {
+  const reason = change.reason;
+  const ownerMark = change.source === 'owner' && OWNER_MARK_REASONS.has(reason ?? '');
+  // A source this page doesn't know is shown under a neutral label; a reason it doesn't know is left out.
+  const source = ownerMark
+    ? 'com_mindstone_weights_source_owner_mark'
+    : (ownLabel(SOURCE_LABELS, change.source ?? '') ?? 'com_mindstone_weights_source_other');
+  const named = reason && (ownerMark || !OWNER_MARK_REASONS.has(reason));
+  return { source, reason: named ? ownLabel(REASON_LABELS, reason) : undefined };
+}
 
 /** A count as the page shows one: a whole number, 0 or more. Anything else is treated as absent. */
 const isCount = (value: unknown): value is number =>
@@ -266,10 +291,7 @@ function ChangeList({
     >
       {rows.map(({ change, what }, index) => {
         const when = shownTime(change.at);
-        // A source this page doesn't know is shown under a neutral label; a reason it doesn't know is left out.
-        const source =
-          ownLabel(SOURCE_LABELS, change.source ?? '') ?? 'com_mindstone_weights_source_other';
-        const reason = change.reason ? ownLabel(REASON_LABELS, change.reason) : undefined;
+        const { source, reason } = changeLabels(change);
         return (
           <li key={`${change.at ?? ''}-${index}`} data-testid="ms-weights-change">
             {when !== undefined && <span>{when}: </span>}

@@ -21,6 +21,7 @@ import { ChatContext, AddedChatContext, ChatFormProvider, useFileMapContext } fr
 import MindStoneStarterPrompts from '~/components/MindStone/StarterPrompts';
 import MindStoneUpdateBanner from '~/components/MindStone/UpdateBanner';
 import MindStoneSetupBanner from '~/components/MindStone/SetupBanner';
+import MindStoneMemoryMarks from '~/components/MindStone/MemoryMarks';
 import ApprovalProvider from './Messages/Content/ApprovalContext';
 import MindStonePlanCard from '~/components/MindStone/PlanCard';
 import ConversationStarters from './Input/ConversationStarters';
@@ -210,6 +211,16 @@ function ChatView({ index = 0, project }: { index?: number; project?: TChatProje
                           <MindStonePlanCard
                             key={conversationId ?? 'none'}
                             conversationId={conversationId}
+                            isSubmitting={isSubmitting}
+                            messagesLoaded={!isLoading}
+                          />
+                        )}
+                        {!isLandingPage && !isSubagentThreadReadOnly && (
+                          <MindStoneMemoryMarks
+                            key={conversationId ?? 'none'}
+                            conversationId={conversationId}
+                            endpoint={activeConversation?.endpoint}
+                            model={activeConversation?.model}
                             isSubmitting={isSubmitting}
                             messagesLoaded={!isLoading}
                           />
