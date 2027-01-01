@@ -6,11 +6,36 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
-### Added
-- **The Memory page says whether learning on its own runs on your decision model.** With implicit learning opted into and a decision model set, MindStone-Agent learns only on a decision model whose digest passed learning's measurement (MindStone-Agent #317). The learning card now says "Supported" for such a model, or that the model isn't measured for learning, with MindStone-Agent's fix as it gives it (the same text as `mindstone doctor`; for a re-pulled nimble:latest it names both digests and doesn't tell you to set the model you have). A gateway that sends no fix gets the line naming the measured model (nimble:latest today). The model's digest and what is measured are under Details. With an older gateway, or before the gateway has checked the model, nothing changes. `MemoryLearning.spec.tsx` covers it.
-
 ### Changed
 - **A page the agent builds downloads as a file, and is never shown in the Console (MindStone-Agent #902; no behavior change).** MindStone-Agent now serves a page the agent built as `text/html`, always as an attachment. The Console already passes any type outside its list on as `application/octet-stream`, with the gateway's attachment name, `nosniff` and a sandbox CSP, so the browser saves the `.html` file. `api/server/routes/__tests__/mindstone.spec.js` now pins that for `text/html`.
+
+## [0.2.20-beta] - 2027-01-01
+
+Tested with **MindStone-Agent 0.3.25-beta**.
+
+### What's new for you
+- **The Memory page says whether learning on its own runs on your decision model.** With implicit learning turned on and a decision model set, MindStone-Agent 0.3.25-beta learns only on a decision model whose digest passed learning's measurement. The learning card says "Supported: learning on its own runs on this decision model." for such a model. Otherwise it says the model isn't measured for learning, followed by MindStone-Agent's fix exactly as the gateway gives it, the same text as `mindstone doctor`. Details shows the model's digest and, when it isn't supported, the model that is, or why the digest couldn't be read.
+
+### Before you upgrade
+- **Upgrade MindStone-Agent to 0.3.25-beta with this release.** It is the gateway this release is tested with, and the first that tells the Console whether learning runs on the decision model. With an older gateway, the learning card is as before.
+
+### Known limits
+- **The Memory page can't mark a memory as helpful or as having prevented a mistake yet,** and this Console doesn't pass MindStone-Agent's mark routes on, so a User's agent can't be marked (#432). Counts show on learned memories only; a mark adds to "Times used" or "Prevented a mistake", and shows in history as "Your settings".
+- **Teams approval cards pause while the gateway has no fresh list from the Console.** While the Console is down, or hasn't sent its list yet, no card is posted in Teams, and approvals are decided on the Console's Approvals page (MindStone-Agent #786).
+- **A change made outside the Console's Users page and scripts reaches Teams within about 3 minutes.** A direct database edit, or `access:admin` or `manage:configs` taken from the Admin role, takes effect in Teams at the Console's next send, or when the gateway's list runs out (MindStone-Agent #786).
+- **A tab left open after another account signs in on the same browser saves no chat state.** It saves none while the browser's saved state belongs to another account, or to none (console #268).
+- **Setup's Start a chat can leave its first hello in the message box.** When the chat's lists haven't loaded yet, or failed to load, the hello waits in the box for you to send, and nothing is sent. If you leave setup before it finishes turning off setup access, no chat opens.
+- **A new chat's reply can stay blank after a network error.** If the page can't fetch a new chat's saved conversation because of a network error, the reply stays blank, and a follow-up typed there isn't sent, until you open the chat again or reload the page.
+- **Users can't create their own agents from the Console's pages yet.** With Users' agents on, the Console's Agents pages are still for Admins only, so no page yet lets a User create an agent of their own. A linked User with no agent of their own is answered in Teams by the install's agent.
+- **The Users' agents card restarts the gateway only where the gateway can restart itself.** The Docker stack can. Elsewhere the change is saved, and applies once you restart the gateway on its host.
+- **Recall isn't checked against classification levels yet.** After you reset your Teams conversation's classification level, recall can still bring earlier messages back.
+- **With bans on, a ban check on a MongoDB that doesn't answer waits 30 seconds before it refuses,** including when a person asks for a Teams link code or changes which agent answers their link. That is the MongoDB driver's server selection time, and no readiness signal reports the ban store yet.
+- **If the Console can't save a ban's Teams link removal to its database, it tries the removal once and doesn't retry it.**
+- **A Disable whose Teams link removal isn't confirmed isn't retried on its own.** While the account is still disabled, press Stop running work to try the removal again (console #412).
+- **In dark mode, most chart series colors share one lightness band.** They can't be told apart in grayscale, and the token meter has no cue besides color yet.
+
+### Added
+- **The Memory page says whether learning on its own runs on your decision model.** With implicit learning opted into and a decision model set, MindStone-Agent learns only on a decision model whose digest passed learning's measurement (MindStone-Agent #317). The learning card now says "Supported" for such a model, or that the model isn't measured for learning, with MindStone-Agent's fix as it gives it (the same text as `mindstone doctor`; for a re-pulled nimble:latest it names both digests and doesn't tell you to set the model you have). A gateway that sends no fix gets the line naming the measured model (nimble:latest today). The model's digest and what is measured are under Details. With an older gateway, or before the gateway has checked the model, nothing changes. `MemoryLearning.spec.tsx` covers it.
 
 ## [0.2.19-beta] - 2026-12-30
 
@@ -684,7 +709,8 @@ The first release of the MindStone Console on its own version line, based on Lib
   - Stop, Regenerate, titles and early-stop cases each get an answer, not an empty bubble or a refusal.
   - Whole conversations are sent with the client's parent id, so the gateway can tell an edited first message.
 
-[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.19-beta...HEAD
+[Unreleased]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.20-beta...HEAD
+[0.2.20-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.19-beta...v0.2.20-beta
 [0.2.19-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.18-beta...v0.2.19-beta
 [0.2.18-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.17-beta...v0.2.18-beta
 [0.2.17-beta]: https://github.com/MindStone-Agent/mindstone-console/compare/v0.2.16-beta...v0.2.17-beta
