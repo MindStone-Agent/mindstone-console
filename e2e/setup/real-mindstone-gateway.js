@@ -619,8 +619,10 @@ const messageText = (message) => {
 };
 
 /**
- * With E2E_REAL_TOOL_MODEL=1, a model request whose last message is a user message holding `E2E-TOOL-<mark>`
- * gets one `bash` call that appends a line to <runtime>/side-<mark>.txt. Answers true when it answered.
+ * With E2E_REAL_TOOL_MODEL=1, a model request whose last message is a user message holding `E2E-PLAN-<mark>` gets
+ * one call of the gateway's `todo` tool (a plan of three steps naming the mark), and one holding `E2E-TOOL-<mark>`
+ * gets one `bash` call that appends a line to <runtime>/side-<mark>.txt (the plan wins when both are there).
+ * Answers true when it answered.
  */
 function answerWithToolCall(body, res) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
