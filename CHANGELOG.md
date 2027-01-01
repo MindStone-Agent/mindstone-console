@@ -6,6 +6,9 @@ The MindStone Console has its own version line, in the root `package.json`'s `ve
 
 ## [Unreleased]
 
+### Changed
+- **A page the agent builds downloads as a file, and is never shown in the Console (MindStone-Agent #902; no behavior change).** MindStone-Agent now serves a page the agent built as `text/html`, always as an attachment. The Console already passes any type outside its list on as `application/octet-stream`, with the gateway's attachment name, `nosniff` and a sandbox CSP, so the browser saves the `.html` file. `api/server/routes/__tests__/mindstone.spec.js` now pins that for `text/html`.
+
 ## [0.2.19-beta] - 2026-12-30
 
 Tested with **MindStone-Agent 0.3.24-beta**.
