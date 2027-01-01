@@ -8,9 +8,10 @@
  *        prevented a mistake counts that (prevented 1); after a reload the panel lists it again
  *   MK2  User one on her own agent: the same panel; This helped counts it in her agent's file, the page shows no
  *        number, and a second click says it's already counted
- *   MK3  across people: User two can't list or mark through User one's conversation, on her agent or his own, and her
- *        conversation's page shows him no panel; User one can't use the Admin pages' route, and the Admin can't
- *        use User one's agent; her file's counts don't move
+ *   MK3  across people: User two can't list or mark through User one's conversation, on her agent or his own (the
+ *        Console's 404), nor through his own conversation on her agent (the gateway's agent_unavailable), and her
+ *        conversation's page shows him no panel; User one can't use the Admin pages' route, and the Admin can't use
+ *        User one's agent, with her conversation or his own; her file's counts don't move
  *   MK4  no panel: a chat that recalls nothing shows none, User one on the default agent asks nothing, and a shared
  *        link of the Admin's chat shows no panel and asks nothing
  * Screenshots of each state are kept in the run's output folder.
@@ -197,20 +198,40 @@ test("MK3: no one reaches another person's conversation, list or mark", async ()
   const info = test.info();
   const her = made.oneChat as string;
   const mark = { memoryId: made.oneMemory, conversationId: her, outcome: 'helped' };
-  // User two on User one's agent: the gateway's own not-found for an agent he can't use.
+  // User two on User one's agent, naming her conversation: the Console's own 404 (the conversation isn't his), and
+  // nothing reaches the gateway.
   const onHers = await api(
     two,
     'GET',
     `/api/mindstone/agents/${agents.one}/conversations/${her}/memories`,
   );
-  expect(onHers.status).toBe(404);
+  expect([onHers.status, onHers.json.code]).toEqual([404, 'conversation_not_found']);
   const markOnHers = await api(
     two,
     'POST',
     `/api/mindstone/agents/${agents.one}/memory/feedback`,
     mark,
   );
-  expect(markOnHers.status).toBe(404);
+  expect([markOnHers.status, markOnHers.json.code]).toEqual([404, 'conversation_not_found']);
+  // User two on User one's agent, naming his own conversation: the Console lets it through, and the gateway answers
+  // with its own not-found for an agent he can't use.
+  const his = await chatWith(two, 'Ledger', `Hello ledger ${TOKEN}`);
+  const onHersWithHis = await api(
+    two,
+    'GET',
+    `/api/mindstone/agents/${agents.one}/conversations/${his}/memories`,
+  );
+  expect([onHersWithHis.status, onHersWithHis.json.code]).toEqual([404, 'agent_unavailable']);
+  const markOnHersWithHis = await api(
+    two,
+    'POST',
+    `/api/mindstone/agents/${agents.one}/memory/feedback`,
+    { ...mark, conversationId: his },
+  );
+  expect([markOnHersWithHis.status, markOnHersWithHis.json.code]).toEqual([
+    404,
+    'agent_unavailable',
+  ]);
   // User two on his own agent, naming her conversation: the Console's own 404.
   const onHis = await api(
     two,
@@ -232,15 +253,23 @@ test("MK3: no one reaches another person's conversation, list or mark", async ()
   await expect(two.getByTestId('ms-marks')).toHaveCount(0);
   expect(reads.filter((response) => response.status() < 300).map((r) => r.url())).toEqual([]);
   await shot(two, info, 'mk3-her-conversation-as-two');
-  // User one on the Admin pages' route, and the Admin on User one's agent.
+  // User one on the Admin pages' route: the Admin role check's 403.
   const oneAsAdmin = await api(one, 'GET', `/api/mindstone/admin/conversations/${her}/memories`);
   expect(oneAsAdmin.status).toBe(403);
+  // The Admin on User one's agent, naming her conversation: the Console's own 404.
   const adminOnHers = await api(
     admin,
     'GET',
     `/api/mindstone/agents/${agents.one}/conversations/${her}/memories`,
   );
-  expect(adminOnHers.status).toBe(404);
+  expect([adminOnHers.status, adminOnHers.json.code]).toEqual([404, 'conversation_not_found']);
+  // The Admin on User one's agent, naming the Admin's own conversation: the gateway's own not-found.
+  const adminOnHersOwn = await api(
+    admin,
+    'GET',
+    `/api/mindstone/agents/${agents.one}/conversations/${made.adminChat}/memories`,
+  );
+  expect([adminOnHersOwn.status, adminOnHersOwn.json.code]).toEqual([404, 'agent_unavailable']);
   // Her record didn't move.
   expect(await fields(QUARRY.name, agents.one)).toEqual({ hits: 1, prevented: null });
 });
