@@ -16,7 +16,11 @@
  *
  *   node scripts/mindstone-memory-marks-proxy-mutation.mjs                # every mutant
  *   node scripts/mindstone-memory-marks-proxy-mutation.mjs --only MM4,MM7 # mutants with these ids (or names containing them)
- * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed".
+ * A filter that matches no mutant fails (exit 1), so a typo can't pass as "all killed". A mutant whose text isn't
+ * found exactly once is NOT APPLIED and fails the run too (exit 1): a mutant that can't be applied is a check that
+ * can't fail.
+ *
+ *   node scripts/mindstone-memory-marks-proxy-mutation.mjs --self-test  # shows that: a planted stale anchor fails a run
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -276,16 +280,22 @@ const MUTANTS = [
 
 const args = process.argv.slice(2);
 let only;
+let plantStale = false;
+let selfTest = false;
 for (let i = 0; i < args.length; i += 1) {
   const arg = args[i];
-  if (arg.startsWith('--only=')) {
+  if (arg === '--plant-stale') {
+    plantStale = true;
+  } else if (arg === '--self-test') {
+    selfTest = true;
+  } else if (arg.startsWith('--only=')) {
     only = arg.slice('--only='.length);
   } else if (arg === '--only' && args[i + 1] !== undefined && !args[i + 1].startsWith('--')) {
     only = args[i + 1];
     i += 1;
   } else {
     console.log(
-      `FAIL usage: node scripts/mindstone-memory-marks-proxy-mutation.mjs [--only <ids>] (got ${JSON.stringify(arg)})`,
+      `FAIL usage: node scripts/mindstone-memory-marks-proxy-mutation.mjs [--only <ids>] [--plant-stale] [--self-test] (got ${JSON.stringify(arg)})`,
     );
     process.exit(2);
   }
@@ -301,6 +311,38 @@ const selected = wanted
 if (selected.length === 0) {
   console.log(`FAIL no mutant matches --only ${JSON.stringify(only)}`);
   process.exit(1);
+}
+
+if (selfTest) {
+  // The check can fail: a run that includes a mutant whose text is in no file must exit non-zero, with that mutant
+  // NOT APPLIED, while the real mutant beside it is still killed.
+  const first = MUTANTS[0];
+  const run = spawnSync(
+    process.execPath,
+    [fileURLToPath(import.meta.url), '--only', first.id, '--plant-stale'],
+    { encoding: 'utf8', env: process.env },
+  );
+  const out = run.stdout ?? '';
+  const ok =
+    run.status !== 0 &&
+    /\| STALE \| [^|\n]* \| NOT APPLIED \|/.test(out) &&
+    new RegExp(`\\| ${first.id} \\| [^|\\n]* \\| KILLED \\|`).test(out);
+  console.log(
+    ok
+      ? `ok self-test: a planted stale anchor fails the run (exit ${run.status}; STALE NOT APPLIED, ${first.id} KILLED)`
+      : `FAIL self-test: a planted stale anchor did not fail the run as it must (exit ${run.status})\n${out}`,
+  );
+  process.exit(ok ? 0 : 1);
+}
+if (plantStale) {
+  // For the self-test: one more mutant, whose text is in no file, beside the first one selected.
+  selected.push({
+    ...selected[0],
+    id: 'STALE',
+    name: 'a planted stale anchor (its text is in no file)',
+    find: '\u0000a planted stale anchor: this text is in no file\u0000',
+    replace: '',
+  });
 }
 
 const scratch = mkdtempSync(join(tmpdir(), 'mindstone-memory-marks-mutation-'));
