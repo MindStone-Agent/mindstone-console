@@ -264,11 +264,10 @@ function MemoryRow({
             key={outcome}
             type="button"
             className={button}
-            // aria-disabled, not disabled: the button keeps focus while its mark is on its way.
+            // aria-disabled, not disabled: the button keeps focus while its mark is on its way. A click meanwhile
+            // sends nothing (markOne keeps the marks on their way).
             aria-disabled={row.sending ? true : undefined}
-            onClick={() => {
-              if (!row.sending) onMark(outcome);
-            }}
+            onClick={() => onMark(outcome)}
             data-testid={`ms-marks-${outcome}`}
           >
             {localize(

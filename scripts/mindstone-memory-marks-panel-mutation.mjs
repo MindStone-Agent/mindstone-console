@@ -81,8 +81,8 @@ const MUTANTS = [
     name: 'the outcome swapped on the prevented button',
     file: PANEL,
     spec: PANEL_SPEC,
-    find: '              if (!row.sending) onMark(outcome);\n',
-    replace: "              if (!row.sending) onMark(outcome === 'prevented' ? 'helped' : outcome);\n",
+    find: '            onClick={() => onMark(outcome)}\n',
+    replace: "            onClick={() => onMark(outcome === 'prevented' ? 'helped' : outcome)}\n",
     kills: [T.C4],
   },
   {
