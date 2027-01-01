@@ -29,6 +29,13 @@
  *                                                         lets the next removal finish
  *     POST /__control/config   { multiUser }              merges into the gateway's multiUser config (read per
  *                                                         request)
+ *     POST /__control/memory   { on }                     merges MindStone-Agent's lexical recall over memory files
+ *                                                         into the gateway's memory config (no embedding model), or
+ *                                                         puts back what was there (read per request)
+ *     POST /__control/memory-file { agentId?, name, text } writes one memory file, <name>.md, into the default
+ *                                                         store's memory folder or an existing User agent's
+ *     POST /__control/memory-fields { agentId?, name }    { hits, prevented } from that file's front matter: the
+ *                                                         gateway's own record of the marks (null when absent)
  *     POST /__control/latency  { ms }                     the hold on each model request from now on (0 to 60000);
  *                                                         no `ms` puts back E2E_REAL_MODEL_LATENCY_MS
  *     POST /__control/model-fail { on }                   while on, each model request answers 500, so the turn
@@ -395,6 +402,46 @@ function agentFolder(agentId) {
   return path.join(dataDir, 'agents', agentId);
 }
 
+/**
+ * MindStone-Agent's lexical recall over memory files, with no embedding model (its own smoke,
+ * scripts/smoke-experiential-weighting.sh): a memory file whose words a message shares is recalled into that turn.
+ */
+const LEXICAL_RECALL = {
+  autoRecall: true,
+  vectorStore: 'memory',
+  files: { enabled: true },
+  index: { enabled: false },
+  recall: { minScore: 0.05, maxResults: 8, maxPromptTokens: 4000 },
+};
+/** The memory config before `POST /__control/memory { on: true }`, put back by `on: false`. */
+let memoryBefore;
+
+/**
+ * The memory folder a control writes to or reads from: the default store's (`<data>/memory`), or a User agent's
+ * (`<data>/agents/<id>/memory`, the agent's folder must exist). One memory file by a plain name, `<name>.md`, in it.
+ * undefined for anything else.
+ */
+function memoryFile(agentId, name) {
+  if (typeof name !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}\.md$/.test(name)) {
+    return undefined;
+  }
+  if (agentId === undefined) {
+    return path.join(dataDir, 'memory', name);
+  }
+  const folder = agentFolder(agentId);
+  if (!folder || !fs.existsSync(folder)) {
+    return undefined;
+  }
+  return path.join(folder, 'memory', name);
+}
+
+/** A whole-number field of a memory file's front matter (`hits: 1`), or null when the file has none. */
+function frontMatterCount(text, field) {
+  const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text);
+  const line = match ? new RegExp(`^${field}:\\s*(\\d+)\\s*$`, 'm').exec(match[1]) : null;
+  return line ? Number(line[1]) : null;
+}
+
 const controls = {
   'POST /__control/signing': ({ refuse }) => {
     if (typeof refuse !== 'boolean') {
@@ -462,6 +509,53 @@ const controls = {
     config.multiUser = { ...config.multiUser, ...multiUser };
     writeConfig(config);
     return [200, { ok: true, multiUser: config.multiUser }];
+  },
+  'POST /__control/memory': ({ on }) => {
+    if (typeof on !== 'boolean') {
+      return [400, { error: 'on must be true or false' }];
+    }
+    const config = readConfig();
+    if (on) {
+      if (memoryBefore === undefined) {
+        memoryBefore = { had: Object.hasOwn(config, 'memory'), value: config.memory };
+      }
+      config.memory = { ...(config.memory ?? {}), ...LEXICAL_RECALL };
+    } else if (memoryBefore !== undefined) {
+      if (memoryBefore.had) {
+        config.memory = memoryBefore.value;
+      } else {
+        delete config.memory;
+      }
+      memoryBefore = undefined;
+    }
+    writeConfig(config);
+    return [200, { ok: true, recall: on }];
+  },
+  'POST /__control/memory-file': ({ agentId, name, text }) => {
+    const file = memoryFile(agentId, name);
+    if (!file || typeof text !== 'string' || text.length > 10_000) {
+      return [
+        400,
+        {
+          error:
+            "name must be <letters, digits and dashes>.md, agentId absent or an existing User agent's id, text at most 10000 characters",
+        },
+      ];
+    }
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, text);
+    return [200, { ok: true }];
+  },
+  'POST /__control/memory-fields': ({ agentId, name }) => {
+    const file = memoryFile(agentId, name);
+    if (!file || !fs.existsSync(file)) {
+      return [400, { error: 'no such memory file' }];
+    }
+    const text = fs.readFileSync(file, 'utf8');
+    return [
+      200,
+      { hits: frontMatterCount(text, 'hits'), prevented: frontMatterCount(text, 'prevented') },
+    ];
   },
   'POST /__control/model-fail': ({ on }) => {
     if (typeof on !== 'boolean') {

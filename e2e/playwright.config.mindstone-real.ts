@@ -14,7 +14,8 @@ import { getLocalE2EEnv } from './setup/env';
  *
  * E2E_MSA_DIR is a MindStone-Agent checkout (main aeb9de7e or later); it is installed and built when needed, unless
  * E2E_MSA_SKIP_BUILD=1. Ports: MINDSTONE_SMOKE_PORT_BASE (default 19800) plus 210 for the Console, 220 for the
- * gateway, 230 for the model stub and 240 for the controls; the run refuses to start when one is taken. Every run
+ * gateway, 230 for the model stub, 240 for the controls and 250 for the memory MongoDB; the run refuses to start when
+ * one of the first four is taken. Every run
  * starts from an empty database and a new gateway runtime folder.
  *
  * The Console's signing key is made here, once per run: the private key goes to the Console, the public key to the
@@ -23,7 +24,13 @@ import { getLocalE2EEnv } from './setup/env';
  */
 const rootPath = path.resolve(__dirname, '..');
 const base = Number(process.env.MINDSTONE_SMOKE_PORT_BASE || 19800);
-const ports = { console: base + 210, gateway: base + 220, stub: base + 230, control: base + 240 };
+const ports = {
+  console: base + 210,
+  gateway: base + 220,
+  stub: base + 230,
+  control: base + 240,
+  mongo: base + 250,
+};
 
 function consoleSigningKeys() {
   const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
@@ -110,6 +117,7 @@ export default defineConfig({
       env: {
         ...getLocalE2EEnv(),
         E2E_USE_MEMORY_MONGO: 'true',
+        E2E_MONGO_PORT: String(ports.mongo),
         CONFIG_PATH: path.resolve(rootPath, 'mindstone/librechat.yaml'),
         MINDSTONE_GATEWAY_URL: `${gatewayURL}/v1`,
         MINDSTONE_GATEWAY_TOKEN: process.env.E2E_REAL_GATEWAY_TOKEN as string,
