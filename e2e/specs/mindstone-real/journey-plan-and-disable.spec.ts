@@ -10,6 +10,7 @@
  *        "Disabled <email>" shows, and every request the Admin's page makes from the click on is recorded (method,
  *        path, status and time). The account is enabled again at the end.
  */
+import { writeFileSync } from 'fs';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import {
@@ -26,6 +27,14 @@ import {
 
 needsRealGateway();
 test.describe.configure({ mode: 'serial' });
+
+/** Keeps `value` as a JSON file in the row's output folder, and attaches it to the report. */
+async function keep(name: string, value: unknown) {
+  const info = test.info();
+  const path = info.outputPath(name);
+  writeFileSync(path, JSON.stringify(value, null, 2));
+  await info.attach(name, { path, contentType: 'application/json' });
+}
 
 let admin: Page;
 let two: Page;
@@ -116,10 +125,7 @@ async function twoPlans(label: string, inPage: boolean) {
   // Settled for a while, then what the page holds, kept as evidence before it is judged.
   await admin.waitForTimeout(10_000);
   const firstCards = await planCards(admin);
-  await info.attach(`${label}-first-chat.json`, {
-    body: JSON.stringify({ url: admin.url(), cards: firstCards }, null, 2),
-    contentType: 'application/json',
-  });
+  await keep(`${label}-first-chat.json`, { url: admin.url(), cards: firstCards });
   await admin.screenshot({ path: info.outputPath(`${label}-first-chat.png`) });
   expect(firstCards.map((card) => card.text.includes(`Tagline ${one}`))).toEqual([true]);
   const first = admin.url();
@@ -136,10 +142,7 @@ async function twoPlans(label: string, inPage: boolean) {
     () => (window as unknown as { __planCards: unknown[] }).__planCards,
   );
   const evidence = { first, second: admin.url(), cards, moments };
-  await info.attach(`${label}-plan-cards.json`, {
-    body: JSON.stringify(evidence, null, 2),
-    contentType: 'application/json',
-  });
+  await keep(`${label}-plan-cards.json`, evidence);
   await admin.screenshot({ path: info.outputPath(`${label}-plan-cards.png`) });
   // The journey's own check: strict, one card.
   await expect(admin.getByTestId('ms-plan'), JSON.stringify(evidence)).toBeVisible();
@@ -201,14 +204,12 @@ test('JP2: Disable on the Users page says "Disabled <email>" while the accountâ€
     });
     shownAfter = Date.now() - t0;
   } finally {
-    const evidence = {
+    // The page's reloads after the change (the list and the Teams links) finish too.
+    await admin.waitForTimeout(3_000);
+    await keep('jp2-disable-requests.json', {
       shownAfterMs: shownAfter ?? null,
       status: await admin.getByRole('status').allInnerTexts(),
       requests: requests.filter((r) => r.path.startsWith('/api/')),
-    };
-    await info.attach('jp2-disable-requests.json', {
-      body: JSON.stringify(evidence, null, 2),
-      contentType: 'application/json',
     });
     await admin.screenshot({ path: info.outputPath('jp2-disabled.png') });
     // Put the account back as it was.
