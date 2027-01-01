@@ -72,7 +72,16 @@ async function planCards(page: Page) {
         const id = el.getAttribute('data-testid');
         chain.push(`${el.tagName.toLowerCase()}${id ? `[data-testid=${id}]` : ''}`);
       }
-      return { text: (card as HTMLElement).innerText, ancestors: chain };
+      // The card's parent's children, in order: where each card sits beside the composer.
+      const siblings = [...(card.parentElement?.children ?? [])].map(
+        (el) => el.getAttribute('data-testid') ?? el.tagName.toLowerCase(),
+      );
+      return {
+        text: (card as HTMLElement).innerText,
+        path: location.pathname,
+        ancestors: chain,
+        siblings,
+      };
     }),
   );
 }
@@ -103,8 +112,16 @@ async function twoPlans(label: string, inPage: boolean) {
   const two = `${label}two`;
   await send(admin, `E2E-PLAN-${one} write a plan for three small texts`);
   await expect(admin.getByText(STUB_REPLY, { exact: true }).last()).toBeVisible({ timeout: 60_000 });
-  await expect(admin.getByTestId('ms-plan')).toHaveCount(1, { timeout: 30_000 });
-  await expect(admin.getByTestId('ms-plan')).toContainText(`Tagline ${one}`);
+  await expect(admin.getByTestId('ms-plan').first()).toBeVisible({ timeout: 30_000 });
+  // Settled for a while, then what the page holds, kept as evidence before it is judged.
+  await admin.waitForTimeout(10_000);
+  const firstCards = await planCards(admin);
+  await info.attach(`${label}-first-chat.json`, {
+    body: JSON.stringify({ url: admin.url(), cards: firstCards }, null, 2),
+    contentType: 'application/json',
+  });
+  await admin.screenshot({ path: info.outputPath(`${label}-first-chat.png`) });
+  expect(firstCards.map((card) => card.text.includes(`Tagline ${one}`))).toEqual([true]);
   const first = admin.url();
 
   await send(admin, `E2E-PLAN-${two} write another plan for three small texts`, inPage);
