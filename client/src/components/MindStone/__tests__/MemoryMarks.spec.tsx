@@ -532,7 +532,7 @@ function importedFrom(entry: string, src: string): Set<string> {
     seen.add(file);
     const source = readFileSync(file, 'utf8');
     for (const match of source.matchAll(pattern)) {
-      const spec = match[1] ?? match[2] ?? match[3];
+      const spec = match[1] ?? match[2] ?? match[3] ?? '';
       let base: string | undefined;
       if (spec.startsWith('~/')) base = join(src, spec.slice(2));
       else if (spec.startsWith('.')) base = resolve(dirname(file), spec);
